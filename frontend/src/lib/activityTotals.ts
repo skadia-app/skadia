@@ -1,4 +1,5 @@
 import type { Activity } from '@/api/types'
+import { countsInArea } from './activityCounting'
 
 export interface ActivityTotals {
   count: number
@@ -9,7 +10,13 @@ export interface ActivityTotals {
 
 type Summed = Pick<
   Activity,
-  'exclude_from_stats' | 'counted_totals' | 'distance_m' | 'moving_time_s' | 'elapsed_time_s' | 'elevation_gain_m'
+  | 'counting'
+  | 'counting_inherited'
+  | 'counted_totals'
+  | 'distance_m'
+  | 'moving_time_s'
+  | 'elapsed_time_s'
+  | 'elevation_gain_m'
 >
 
 /**
@@ -20,7 +27,7 @@ type Summed = Pick<
 export function sumActivities(activities: readonly Summed[]): ActivityTotals {
   const totals: ActivityTotals = { count: 0, distanceM: 0, durationS: 0, elevationM: 0 }
   for (const a of activities) {
-    if (a.exclude_from_stats) continue
+    if (!countsInArea(a, 'totals')) continue
     const counted = a.counted_totals ?? a
     totals.count += a.counted_totals?.count ?? 1
     totals.distanceM += counted.distance_m ?? 0

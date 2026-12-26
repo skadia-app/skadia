@@ -42,3 +42,4 @@
 - Lap course (segment editor): lap course (segment of the type “Lap”), lap (once around the course), finish, create lap, laps detected.
 - Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text).
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
+- Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.

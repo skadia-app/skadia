@@ -83,8 +83,8 @@ func TestHeatmapExclusionSurvivesOtherChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.IsVirtual || got.ExcludeFromHeatmap != tt.wantExcluded {
-				t.Fatalf("virtual/excluded = %v/%v, want false/%v", got.IsVirtual, got.ExcludeFromHeatmap, tt.wantExcluded)
+			if got.IsVirtual || got.Counting.Excluded("heatmap") != tt.wantExcluded {
+				t.Fatalf("virtual/excluded = %v/%v, want false/%v", got.IsVirtual, got.Counting.Excluded("heatmap"), tt.wantExcluded)
 			}
 		})
 	}
@@ -111,8 +111,8 @@ func TestReplacingWithVirtualRecordingExcludesFromHeatmap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if act.ExcludeFromHeatmap || !got.IsVirtual || !got.ExcludeFromHeatmap {
-		t.Fatalf("excluded before = %v, virtual/excluded after = %v/%v, want false, true/true", act.ExcludeFromHeatmap, got.IsVirtual, got.ExcludeFromHeatmap)
+	if act.Counting.Excluded("heatmap") || !got.IsVirtual || !got.Counting.Excluded("heatmap") {
+		t.Fatalf("excluded before = %v, virtual/excluded after = %v/%v, want false, true/true", act.Counting.Excluded("heatmap"), got.IsVirtual, got.Counting.Excluded("heatmap"))
 	}
 }
 
@@ -140,8 +140,8 @@ func TestAggregateParentMetricsKeepsHeatmapExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parent.IsVirtual || !parent.ExcludeFromHeatmap {
-		t.Fatalf("virtual/excluded = %v/%v, want false/true", parent.IsVirtual, parent.ExcludeFromHeatmap)
+	if parent.IsVirtual || !parent.Counting.Excluded("heatmap") {
+		t.Fatalf("virtual/excluded = %v/%v, want false/true", parent.IsVirtual, parent.Counting.Excluded("heatmap"))
 	}
 }
 
@@ -169,8 +169,8 @@ func TestAggregateParentMetricsVirtualOnlyIfAllLegsAre(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The first leg is virtual, the second is not.
-		if parent.IsVirtual != virtual || parent.ExcludeFromHeatmap != virtual {
-			t.Fatalf("after adding a leg with virtual=%v: parent virtual/excluded = %v/%v", virtual, parent.IsVirtual, parent.ExcludeFromHeatmap)
+		if parent.IsVirtual != virtual || parent.Counting.Excluded("heatmap") != virtual {
+			t.Fatalf("after adding a leg with virtual=%v: parent virtual/excluded = %v/%v", virtual, parent.IsVirtual, parent.Counting.Excluded("heatmap"))
 		}
 	}
 }

@@ -1,8 +1,26 @@
+import { allCounted } from '@/test/activityCounting'
+import { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { invalidateAfterCountingChange, invalidateAfterCountingEdit } from './countingInvalidation'
+import {
+  countingRefreshInvalidation,
+  invalidateAfterCountingChange,
+  invalidateAfterCountingEdit,
+  invalidateAfterRecordExclusion,
+} from './countingInvalidation'
 
 describe('invalidateAfterCountingChange', () => {
+  it('refreshes newly grouped legs and automatic members even if the cached activity was standalone', () => {
+    const qc = new QueryClient()
+    for (const id of ['one', 'two', 'other']) qc.setQueryData(['activity', id], { parent_id: null })
+    invalidateAfterCountingChange(qc, ['one', 'two'])
+    for (const id of ['one', 'two']) expect(qc.getQueryState(['activity', id])?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(['activity', 'other'])?.isInvalidated).toBe(false)
+    countingRefreshInvalidation.now(qc)
+    countingRefreshInvalidation.reset()
+    expect(qc.getQueryState(['activity', 'other'])?.isInvalidated).toBe(true)
+  })
+
   it('reaches everything that counts activities and nothing else', () => {
     const qc = new QueryClient()
     const counted = [
@@ -31,17 +49,42 @@ describe('invalidateAfterCountingChange', () => {
 })
 
 describe('invalidateAfterCountingEdit', () => {
-  const counted = { exclude_from_stats: false, exclude_from_heatmap: false, visibility: 'public' as const }
+  const counted = { counting: allCounted, visibility: 'public' as const }
 
-  it.each([
-    [{}, false],
-    [{ exclude_from_stats: true }, true],
-    [{ exclude_from_heatmap: true }, true],
-    [{ visibility: 'private' as const }, true],
-  ])('after %o', (change, refreshes) => {
+  it.each(COUNTING_AREAS)('refreshes for a changed %s switch, including inherited detail reads', area => {
     const qc = new QueryClient()
     qc.setQueryData(['calendar-pmc'], {})
-    invalidateAfterCountingEdit(qc, counted, { ...counted, ...change })
-    expect(qc.getQueryState(['calendar-pmc'])?.isInvalidated).toBe(refreshes)
+    qc.setQueryData(['activity', 'leg'], { parent_id: 'parent' })
+    qc.setQueryData(['activity', 'secondary'], { is_group_secondary: true })
+    invalidateAfterCountingEdit(qc, counted, { ...counted, counting: { ...allCounted, [area]: false } })
+    for (const key of [['calendar-pmc'], ['activity', 'leg'], ['activity', 'secondary']]) {
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true)
+    }
+  })
+
+  it('compares choices by value and also checks visibility', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(['calendar-pmc'], {})
+    invalidateAfterCountingEdit(qc, counted, { ...counted, counting: { ...allCounted } })
+    expect(qc.getQueryState(['calendar-pmc'])?.isInvalidated).toBe(false)
+    invalidateAfterCountingEdit(qc, counted, { ...counted, visibility: 'private' })
+    expect(qc.getQueryState(['calendar-pmc'])?.isInvalidated).toBe(true)
+  })
+})
+
+describe('invalidateAfterRecordExclusion', () => {
+  it.each(['__all__', 'dist_5km'])('updates the affected views for %s', category => {
+    const qc = new QueryClient()
+    const records = [
+      ['personal-records', '2025'],
+      ['pr-history', 'dist_5km'],
+      ['best-effort-exclusions'],
+      ['activity-best-efforts', 'other'],
+    ]
+    const allOnly = [['power-curve'], ['activity', 'a']]
+    for (const key of [...records, ...allOnly]) qc.setQueryData(key, {})
+    invalidateAfterRecordExclusion(qc, 'a', category)
+    for (const key of records) expect(qc.getQueryState(key)?.isInvalidated).toBe(true)
+    for (const key of allOnly) expect(qc.getQueryState(key)?.isInvalidated).toBe(category === '__all__')
   })
 })

@@ -28,7 +28,7 @@ export function invalidateOpenPairs(qc: QueryClient): Promise<void> {
 export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidationScope): void {
   // The primary recording of a group and the result of a fusion count for the
   // others.
-  invalidateAfterCountingChange(qc)
+  invalidateAfterCountingChange(qc, scope.regroupedIds)
 
   const { recordingGroupId } = scope
   if (recordingGroupId) {
@@ -37,9 +37,6 @@ export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidation
       predicate: ({ state }) =>
         (state.data as { recording_group_id?: string | null } | undefined)?.recording_group_id === recordingGroupId,
     })
-  }
-  for (const id of scope.regroupedIds ?? []) {
-    qc.invalidateQueries({ queryKey: ['activity', id] })
   }
 
   // Per-activity keys used across the detail page. Kept explicit rather than

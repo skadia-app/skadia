@@ -9,7 +9,8 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import { normalizeSportTuple, sportLabel } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
 import { modifierActionParam, modifierLabel } from '@/lib/sportModifiers'
-import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
+import { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
+import { editableFieldColumns, isCountingArea } from './counting'
 import { inputClass, optionLabel, findFieldDef, TRIGGER_LABEL_KEYS, actionAllowed } from './catalog'
 import { modifierValue, resolveTagSelection, type RuleTag } from './normalize'
 import {
@@ -168,10 +169,10 @@ export function ActionParams({
           onChange={e => onChange({ ...params, field: e.target.value })}
         >
           <option value="">{t('ruleEditor.conditionControls.choose')}</option>
-          {params.field && !RULE_SET_FIELD_COLUMNS.includes(params.field) && (
+          {params.field && !editableFieldColumns.includes(params.field) && (
             <option value={params.field}>{t('ruleEditor.unlisted', { value: params.field })}</option>
           )}
-          {RULE_SET_FIELD_COLUMNS.map(field => (
+          {editableFieldColumns.map(field => (
             <option key={field} value={field}>
               {t(`automationRules.summary.fields.${field}`)}
             </option>
@@ -418,19 +419,55 @@ export function ActionParams({
       </select>
     )
   }
-  if (action === 'set_exclude_from_stats' || action === 'set_exclude_from_heatmap') {
+  if (action === 'set_counting') {
+    const areas: unknown[] = Array.isArray(params.areas) ? params.areas : []
     return (
-      <select
-        value={typeof params.value === 'boolean' ? String(params.value) : ''}
-        onChange={e => onChange({ value: e.target.value === 'true' })}
-        className={inputClass + ' flex-1 min-w-0'}
-      >
-        <option value="" disabled>
-          {t('ruleEditor.conditionControls.choose')}
-        </option>
-        <option value="true">{t('ruleEditor.actionParams.yesExclude')}</option>
-        <option value="false">{t('ruleEditor.actionParams.noInclude')}</option>
-      </select>
+      <div className="min-w-0 flex-1 basis-56 space-y-2">
+        <select
+          aria-label={t('automationRules.summary.actions.set_counting')}
+          value={typeof params.counts === 'boolean' ? String(params.counts) : ''}
+          onChange={e => onChange({ ...params, counts: e.target.value === 'true' })}
+          className={inputClass + ' w-full'}
+        >
+          <option value="" disabled>
+            {t('ruleEditor.conditionControls.choose')}
+          </option>
+          <option value="true">{t('counting.rule.counts')}</option>
+          <option value="false">{t('counting.rule.excluded')}</option>
+        </select>
+        <fieldset className="min-w-0 text-sm">
+          <legend className="mb-1 font-medium">{t('counting.rule.areas')}</legend>
+          {areas.map(
+            (value, index) =>
+              !isCountingArea(value) && (
+                <button
+                  type="button"
+                  className="block break-all text-amber-700 dark:text-amber-300 underline"
+                  key={index}
+                  onClick={() => onChange({ ...params, areas: areas.filter((_, i) => i !== index) })}
+                >
+                  {t('ruleEditor.removeUnlisted', { value: typeof value === 'string' ? value : t('common.unknown') })}
+                </button>
+              ),
+          )}
+          {COUNTING_AREAS.map(area => (
+            <label key={area} className="flex items-center gap-2 py-1 cursor-pointer">
+              <input
+                type="checkbox"
+                className="shrink-0 accent-accent-DEFAULT"
+                checked={areas.includes(area)}
+                onChange={e =>
+                  onChange({
+                    ...params,
+                    areas: e.target.checked ? [...areas, area] : areas.filter(value => value !== area),
+                  })
+                }
+              />
+              {t(`counting.areas.${area}.label`)}
+            </label>
+          ))}
+        </fieldset>
+      </div>
     )
   }
   if (action === 'set_hide_map') {

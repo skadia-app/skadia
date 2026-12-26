@@ -91,15 +91,15 @@ func TestActivityEditVirtualHeatmapAndGear(t *testing.T) {
 		return a
 	}
 	a := apply(model.ActivityUpdate{IsVirtual: new(true), GearID: rawGear})
-	if !a.IsVirtual || !a.ExcludeFromHeatmap || a.GearID == nil || *a.GearID != gearID {
+	if !a.IsVirtual || !a.Counting.Excluded("heatmap") || a.GearID == nil || *a.GearID != gearID {
 		t.Fatal("expected virtual activity to be excluded from the heatmap and assigned gear")
 	}
-	_, err = db.UpdateActivity(ctx, id, user, &model.ActivityUpdate{ExcludeFromHeatmap: new(false), GearID: json.RawMessage("null")})
+	_, err = db.UpdateActivity(ctx, id, user, &model.ActivityUpdate{Counting: model.Counting{"heatmap": true}, GearID: json.RawMessage("null")})
 	if !errors.Is(err, ErrVirtualHeatmapRequired) {
 		t.Fatalf("virtual heatmap edit: %v", err)
 	}
-	a = apply(model.ActivityUpdate{IsVirtual: new(false), ExcludeFromHeatmap: new(true)})
-	if a.IsVirtual || !a.ExcludeFromHeatmap || a.GearID == nil || *a.GearID != gearID {
+	a = apply(model.ActivityUpdate{IsVirtual: new(false), Counting: model.Counting{"heatmap": false}})
+	if a.IsVirtual || !a.Counting.Excluded("heatmap") || a.GearID == nil || *a.GearID != gearID {
 		t.Fatal("explicit heatmap exclusion and unchanged assignment should survive clearing virtual")
 	}
 	if a := apply(model.ActivityUpdate{GearID: json.RawMessage("null")}); a.GearID != nil {

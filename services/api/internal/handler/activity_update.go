@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,10 +25,22 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 
-	update, ok := httputil.DecodeJSON[model.ActivityUpdate](w, r)
+	// Detect retired switches even when sent as null. Ignoring them would
+	// silently apply only the other edits in the same request.
+	body, ok := httputil.DecodeJSON[struct {
+		model.ActivityUpdate
+		LegacyStats   json.RawMessage `json:"exclude_from_stats"`
+		LegacyHeatmap json.RawMessage `json:"exclude_from_heatmap"`
+	}](w, r)
 	if !ok {
 		return
 	}
+	if body.LegacyStats != nil || body.LegacyHeatmap != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
+			"use counting to edit activity exclusions", r.URL.Path)
+		return
+	}
+	update := body.ActivityUpdate
 
 	existing, activity, err := h.DB.UpdateActivityWithSnapshot(r.Context(), id, userID, &update)
 	if errors.Is(err, database.ErrNotFound) || (err == nil && activity == nil) {

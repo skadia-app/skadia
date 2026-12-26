@@ -1,4 +1,6 @@
 import * as settings from '@/api/settings'
+import { countingRefreshInvalidation, invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
+import { allCounted } from '@/test/activityCounting'
 import { testHeatmapLoads } from '@/test/heatmapTiles'
 import type { ReactNode } from 'react'
 import { createPropertyExpression, latest, type StylePropertySpecification } from '@maplibre/maplibre-gl-style-spec'
@@ -133,6 +135,42 @@ describe('fullscreen heatmap', () => {
   }
 
   testHeatmapLoads(openFullscreen)
+
+  it('discards the last page’s tiles even if the refresh completed while the app was closed', () => {
+    const key = 'skadia-heatmap-revision-first'
+    const pending = Date.now() - 60_000
+    localStorage.setItem(key, String(pending))
+    try {
+      const { map } = openFullscreen(true)
+      const loaded = map.getSource('heatmap')!.tiles![0]
+      expect(loaded).not.toBe(buildHeatmapTileUrl('first', 600, undefined, pending))
+      expect(loaded).not.toBe(buildHeatmapTileUrl('first', 600))
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+
+  it('replaces cached tiles on a virtual switch and again after the refresh for this account only', () => {
+    const { client, map } = openFullscreen(true)
+    const url = () => map.getSource('heatmap')!.tiles![0]
+    const before = url()
+    const original = { counting: allCounted, visibility: 'private' as const, is_virtual: false }
+    try {
+      act(() => invalidateAfterCountingEdit(client, original, { ...original, is_virtual: true }))
+      const changed = url()
+      expect(changed).not.toBe(before)
+      act(() => countingRefreshInvalidation.now(client))
+      const refreshed = url()
+      expect(refreshed).not.toBe(changed)
+      const other = new QueryClient()
+      other.setQueryData(['me'], { user_id: 'second' })
+      act(() => countingRefreshInvalidation.now(other))
+      expect(url()).toBe(refreshed)
+    } finally {
+      countingRefreshInvalidation.reset()
+      for (const user of ['first', 'second']) localStorage.removeItem(`skadia-heatmap-revision-${user}`)
+    }
+  })
 
   it('recolors the heatmap in place beneath the track', () => {
     const { map, result } = openFullscreen(true)

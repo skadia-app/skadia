@@ -3060,14 +3060,14 @@
     "excluded": {
       "empty": "No excluded activities",
       "activityShort": "Activity {{id}}…",
-      "reincluding": "Reincluding…",
-      "reinclude": "Reinclude",
-      "description": "These activities were excluded from personal record scoring."
+      "reincluding": "Removing…",
+      "reinclude": "Remove exclusion",
+      "description": "You can include one category or the entire area again. Other exclusions stay in place."
     },
     "toasts": {
-      "reincluded": "Activity re-included",
-      "reincludeErrorTitle": "Could not reinclude activity",
-      "reincludeErrorMessage": "The activity could not be included again",
+      "reincluded": "Removed exclusion for {{category}}",
+      "reincludeErrorTitle": "Could not remove exclusion",
+      "reincludeErrorMessage": "Please try again.",
       "recalcAlreadyRunning": "Recalculation is already running",
       "recalcStarted": "Recalculation started",
       "recalcStartedMessage": "Personal records are recalculated in the background",
@@ -3515,8 +3515,6 @@
       "setModifier": "Set {{label}}",
       "setName": "Set title",
       "setIntensity": "Set intensity",
-      "setExcludeFromStats": "Exclude from statistics",
-      "setExcludeFromHeatmap": "Exclude from Heatmap",
       "setHideMap": "Hide map",
       "runTask": "Start task"
     },
@@ -3533,8 +3531,6 @@
       "noWithoutLabel": "No (no {{label}})",
       "newTitle": "New title",
       "chooseIntensity": "Choose intensity...",
-      "yesExclude": "Yes (exclude)",
-      "noInclude": "No (include)",
       "yesHideMap": "Yes (hide map)",
       "noShowMap": "No (show map)",
       "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct.",
@@ -3704,7 +3700,8 @@
         "set_field": "Set field",
         "run_task": "Start task",
         "notify": "Send notification",
-        "webhook": "Send webhook"
+        "webhook": "Send webhook",
+        "set_counting": "Set counting"
       },
       "fields": {
         "sport_type": "Sport type",
@@ -4167,17 +4164,12 @@
     },
     "sections": {
       "sportType": "Sport type",
-      "privacy": "Privacy",
-      "statistics": "Statistics"
+      "privacy": "Privacy"
     },
     "privacy": {
       "hideMap": "Hide map",
       "hideHeartRate": "Hide heart rate",
       "hidePower": "Hide power"
-    },
-    "statistics": {
-      "excludeFromHeatmap": "Exclude from Heatmap",
-      "excludeFromStats": "Exclude from statistics"
     },
     "tags": {
       "title": "Tags",
@@ -15588,6 +15580,52 @@
       "timeout": "The index did not answer in time. Try again later.",
       "too_large": "The index is larger than expected and was not loaded.",
       "changed": "The index answers in an unexpected way. You can still enter the map by hand."
+    }
+  },
+  "counting": {
+    "title": "Where does this activity count?",
+    "master": "Include in analysis",
+    "partial": "partly",
+    "masterHint": "Turning this off leaves equipment unchanged. Turning it on enables all available areas.",
+    "virtual": "Virtual activities never appear on the Heatmap.",
+    "parent": "Excluded by the multisport activity",
+    "primary": "Excluded by the primary recording",
+    "excluded": "Does not count towards {{areas}}.",
+    "areas": {
+      "totals": {
+        "label": "Totals and charts",
+        "description": "Includes the activity in statistics, yearly summaries and streaks."
+      },
+      "load": {
+        "label": "Training load",
+        "description": "Includes the activity in the training load curve and HRV comparison."
+      },
+      "records": {
+        "label": "Personal records and maximum heart rate",
+        "description": "Counts towards records, the power curve and detected maximum heart rate."
+      },
+      "segments": {
+        "label": "Segment leaderboards",
+        "description": "Counts towards rankings and personal segment times."
+      },
+      "places": {
+        "label": "Summits and places",
+        "description": "Counts towards visited summits and countries."
+      },
+      "heatmap": {
+        "label": "Heatmap",
+        "description": "Shows the track on the Heatmap and includes it in coverage."
+      },
+      "gear": {
+        "label": "Equipment distance",
+        "description": "Counts usage of equipment, parts and chains."
+      }
+    },
+    "rule": {
+      "areas": "Areas",
+      "counts": "Counts",
+      "excluded": "Does not count",
+      "required": "Choose at least one area and specify whether the activity counts."
     }
   }
 }

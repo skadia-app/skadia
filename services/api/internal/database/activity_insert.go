@@ -297,7 +297,6 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		IsElectric:           isElectric,
 		IsVirtual:            isVirtual,
 		IsCommute:            data.IsCommute,
-		ExcludeFromHeatmap:   isVirtual,
 		Counting:             model.LegacyCounting(false, isVirtual),
 		IsIndoor:             data.IsIndoor,
 		IsManualEntry:        data.IsManualEntry,

@@ -231,7 +231,7 @@ func sportContextChanged(before, after *model.Activity) bool {
 func HeatmapInputChanged(before, after *model.Activity) bool {
 	return before.HasGPS != after.HasGPS ||
 		before.IsGroupSecondary != after.IsGroupSecondary ||
-		before.ExcludeFromHeatmap != after.ExcludeFromHeatmap ||
+		before.Counting.Excluded("heatmap") != after.Counting.Excluded("heatmap") ||
 		before.IsVirtual != after.IsVirtual ||
 		before.SportType != after.SportType ||
 		!samePtr(before.SubType, after.SubType)
@@ -266,8 +266,6 @@ func SidecarInputChanged(before, after *model.Activity) bool {
 		!samePtr(before.WorkoutRpe, after.WorkoutRpe) ||
 		before.IsManualEntry != after.IsManualEntry ||
 		!samePtr(before.Source, after.Source) ||
-		before.ExcludeFromHeatmap != after.ExcludeFromHeatmap ||
-		before.ExcludeFromStats != after.ExcludeFromStats ||
 		!maps.Equal(before.Counting, after.Counting) ||
 		before.IsCommute != after.IsCommute ||
 		before.ExcludeLiftSubtraction != after.ExcludeLiftSubtraction ||

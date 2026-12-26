@@ -20,6 +20,7 @@ import {
   type UnitFormatOptions,
 } from '@/lib/units'
 import { fmtNumber } from '@/lib/format'
+import { countingAreaLabels, validCountingParams } from './counting'
 
 function fieldLabel(field: string, t: TFunction): string {
   const key = `automationRules.summary.fields.${field}`
@@ -162,6 +163,18 @@ function formatSportTupleConditionValue(value: unknown, t: TFunction, language: 
     .join(` ${t('ruleEditor.logic.or')} `)
 }
 
+export function formatCountingParams(params: Record<string, unknown> | undefined, t: TFunction): string {
+  if (!validCountingParams(params)) return t('automationRules.reasons.invalid_params')
+  const direction = t(params.counts ? 'counting.rule.counts' : 'counting.rule.excluded')
+  return [direction, countingAreaLabels(params.areas, t)].join(' · ')
+}
+
+function textEditGuard(action: string, params: Record<string, unknown>, t: TFunction): string {
+  if (action === 'set_description')
+    return t(params.only_if_empty === false ? 'ruleEditor.text.replace' : 'ruleEditor.text.onlyEmpty')
+  return params.overwrite_manual === true ? t('ruleEditor.text.overwrite') : ''
+}
+
 export function formatActionParams(
   action: string,
   params: Record<string, unknown> | undefined,
@@ -171,6 +184,7 @@ export function formatActionParams(
   language: SupportedLanguage,
   schedules?: UserTaskSchedule[],
 ): string {
+  if (action === 'set_counting') return formatCountingParams(params, t)
   if (!params) return ''
   if (!hasActionLabel(action, t)) return ''
   if (action === 'run_task') {
@@ -206,14 +220,7 @@ export function formatActionParams(
     return value === undefined ? t('common.unknown') : yesNo(value, t)
   }
   if (action === 'prepend_title' || action === 'append_title' || action === 'set_description') {
-    const guard =
-      action === 'set_description'
-        ? params.only_if_empty === false
-          ? t('ruleEditor.text.replace')
-          : t('ruleEditor.text.onlyEmpty')
-        : params.overwrite_manual === true
-          ? t('ruleEditor.text.overwrite')
-          : ''
+    const guard = textEditGuard(action, params, t)
     return ['"' + String(params.template ?? '') + '"', guard].filter(Boolean).join(' · ')
   }
   if (action === 'set_name') return `"${params.template || ''}"`

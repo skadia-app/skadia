@@ -10,6 +10,13 @@ import (
 // Reads include every area. A partial update only touches the keys supplied.
 type Counting map[string]bool
 
+// Excluded reports an explicit exclusion. An absent choice in a partial
+// snapshot must not turn into an exclusion.
+func (c Counting) Excluded(area string) bool {
+	counts, present := c[area]
+	return present && !counts
+}
+
 // CountingAreas also defines the order of the stored flags and the editor.
 // The old statistics switch covered only the first five areas.
 var CountingAreas = [...]string{"totals", "load", "records", "segments", "places", "heatmap", "gear"}
