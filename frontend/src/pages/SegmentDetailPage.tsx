@@ -21,6 +21,7 @@ import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
+import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
@@ -60,6 +61,7 @@ export default function SegmentDetailPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
+  const [showLeaderboard, setShowLeaderboard] = useState(false)
   const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
@@ -153,6 +155,15 @@ export default function SegmentDetailPage() {
               setDateTo(to || undefined)
             }}
           />
+          {!isImportedLift(segment) && (
+            <button
+              type="button"
+              onClick={() => setShowLeaderboard(true)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+            >
+              {t('segmentsList.leaderboard.title')}
+            </button>
+          )}
           {!isImportedLift(segment) && canManageSegment && (
             <button
               onClick={() => setShowEdit('all')}
@@ -238,6 +249,15 @@ export default function SegmentDetailPage() {
         </div>
       </div>
 
+      {showLeaderboard && !isImportedLift(segment) && (
+        <LeaderboardModal
+          key={segment.id}
+          segment={segment}
+          viewerId={me?.user_id}
+          ownRun={ownRun}
+          onClose={() => setShowLeaderboard(false)}
+        />
+      )}
       {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} onShare={() => setShowEdit('visibility')} />}
 
       {/* Title + Metadata */}

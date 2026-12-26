@@ -387,9 +387,31 @@ type SegmentVersionPeriod struct {
 	LeaderboardGroupID string     `json:"leaderboard_group_id"`
 }
 
+type SegmentLeaderboardDirections struct {
+	Forward bool `json:"forward"`
+	Reverse bool `json:"reverse"`
+}
+
+type SegmentLeaderboardCounts struct {
+	Forward int `json:"forward"`
+	Reverse int `json:"reverse"`
+}
+
+type SegmentLeaderboardGroup struct {
+	LeaderboardGroupID string                       `json:"leaderboard_group_id"`
+	Public             SegmentLeaderboardDirections `json:"public"`
+	Own                *SegmentLeaderboardCounts    `json:"own,omitempty"`
+}
+
+type SegmentLeaderboardSport struct {
+	SportType string                    `json:"sport_type"`
+	Groups    []SegmentLeaderboardGroup `json:"groups"`
+}
+
 type SegmentVersions struct {
-	ReferenceVersionID string                 `json:"reference_version_id,omitempty"`
-	Versions           []SegmentVersionPeriod `json:"versions"`
+	ReferenceVersionID string                    `json:"reference_version_id,omitempty"`
+	Versions           []SegmentVersionPeriod    `json:"versions"`
+	Sports             []SegmentLeaderboardSport `json:"sports"`
 }
 
 // SegmentPerformance represents a single effort on a segment with associated activity metadata.

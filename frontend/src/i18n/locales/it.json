@@ -11195,14 +11195,19 @@
     "leaderboard": {
       "title": "Classifica",
       "onlyMine": "Solo io",
-      "scopeAria": "Ambito classifica",
       "loading": "Caricamento classifica...",
       "empty": "Ancora nessuna voce",
-      "scopes": {
-        "currentVersion": "Versione attuale",
-        "equivalenceGroup": "Gruppo di equivalenza",
-        "overall": "Totale"
-      },
+      "period": "Periodo",
+      "current": "Attuale",
+      "overall": "Tutte le versioni",
+      "from": "dal {{date}}",
+      "until": "fino al {{date}}",
+      "range": "dal {{start}} al {{end}}",
+      "caution": "I tempi su versioni diverse del percorso sono solo in parte confrontabili.",
+      "emptyPeriod": "Ancora nessun tempo in questo periodo",
+      "privateOnly": "Solo tu puoi vedere i tuoi tempi.",
+      "showMine": "Mostra i miei tempi",
+      "failed": "Impossibile caricare la classifica.",
       "columns": {
         "rank": "Posizione",
         "athlete": "Atleta",

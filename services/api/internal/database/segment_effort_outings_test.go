@@ -426,10 +426,11 @@ func TestOneRecordingCountsOnCheckpointCourse(t *testing.T) {
 	f.group(f.riderID, primary, second)
 	f.ride(primary, 0, 61)
 	f.ride(second, 0, 60)
+	f.exec(`UPDATE segments SET course_kind = 'checkpoint_sequence' WHERE id = $1`, f.segmentID)
 	f.exec(`UPDATE segment_efforts SET matching_contract_key = 'checkpoint_sequence_v1', leaderboard_contract_key = 'checkpoint_sequence_v1',
 		leaderboard_version_policy_key = 'checkpoint_sequence_current_version' WHERE segment_id = $1`, f.segmentID)
 	f.exec(`UPDATE activities SET is_electric = true WHERE id = $1`, primary)
-	scope := segmentLeaderboardScope{checkpoint: true, versionID: f.versionID}
+	scope := segmentLeaderboardScope{versionID: f.versionID}
 	for mode, want := range map[string][]int{"all": {61}, "exclude_electric": nil} {
 		query, args := scope.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID, ElectricMode: mode})
 		got := []int{}

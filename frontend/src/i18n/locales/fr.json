@@ -11195,14 +11195,19 @@
     "leaderboard": {
       "title": "Classement",
       "onlyMine": "Moi uniquement",
-      "scopeAria": "Portée du classement",
       "loading": "Chargement du classement...",
       "empty": "Aucune entrée pour le moment",
-      "scopes": {
-        "currentVersion": "Version actuelle",
-        "equivalenceGroup": "Groupe d'équivalence",
-        "overall": "Total"
-      },
+      "period": "Période",
+      "current": "Actuelle",
+      "overall": "Toutes les versions",
+      "from": "à partir du {{date}}",
+      "until": "jusqu’au {{date}}",
+      "range": "du {{start}} au {{end}}",
+      "caution": "Les temps sur différentes versions du parcours ne sont que partiellement comparables.",
+      "emptyPeriod": "Pas encore de temps sur cette période",
+      "privateOnly": "Toi seul peux voir tes temps.",
+      "showMine": "Voir mes temps",
+      "failed": "Impossible de charger le classement.",
       "columns": {
         "rank": "Rang",
         "athlete": "Athlète",

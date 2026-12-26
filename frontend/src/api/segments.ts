@@ -113,7 +113,17 @@ export interface SegmentEffort {
   control_summary?: CheckpointControlSummary
 }
 
+export interface SegmentLeaderboardSport {
+  sport_type: string
+  groups: {
+    leaderboard_group_id: string
+    public: { forward: boolean; reverse: boolean }
+    own?: { forward: number; reverse: number }
+  }[]
+}
+
 export interface SegmentVersions {
+  sports: SegmentLeaderboardSport[]
   reference_version_id?: string
   versions: {
     id: string

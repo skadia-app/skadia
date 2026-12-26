@@ -59,6 +59,11 @@ func (f *effortCountingFixture) segment() (segmentID, versionID string) {
 	f.exec(`INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, valid_from_at, created_by)
 		VALUES ($1, $2, 1, ST_GeomFromText('LINESTRING(10 0, 10.02 0)', 4326), CURRENT_DATE, NULL, $3)`,
 		versionID, segmentID, f.ownerID)
+	f.t.Cleanup(func() {
+		if _, err := f.db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID); err != nil {
+			f.t.Errorf("delete test course: %v", err)
+		}
+	})
 	return segmentID, versionID
 }
 

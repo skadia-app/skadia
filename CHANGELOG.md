@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Open the leaderboard from a segment or the segment list and choose a sport, period and direction. You can compare all versions or see your own times, including private rides. `GET /api/v1/segments/{id}/versions` now lists sports, public directions and your own counts for each comparison group.
 - The segment history shows when the course changed. Your best time, average and trend use only comparable times. Other rides stay visible and are marked in the list. `GET /api/v1/segments/{id}/versions` lists the periods and comparison groups, and `GET /api/v1/segments/{id}/performances` now returns `comparable` for each time.
 - Changes to your private zones update your tracks and heatmap in the background, including zones imported with your account. The job appears in the jobs list and starts again after a server restart. Renaming a zone or changing its color leaves the map alone.
 - You choose which of your data the chat assistant may read: activities, health, gear, documents, photos, route planning, saved routes and places, tags and rules, and whether it may write its own queries. The switches are in the AI settings, together with the changes it may suggest. The assistant says when something you ask about is switched off. Everything stays readable until you change it; the text of documents stays off unless you turned it on. The API has `GET /api/v1/agent/rights-catalog` and `GET` and `PUT /api/v1/agent/accesses/assistant`.

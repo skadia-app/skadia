@@ -70,9 +70,8 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 // Line courses rank equivalent versions together. Checkpoint courses use
 // individual versions unless the caller explicitly requests a group.
 type segmentLeaderboardScope struct {
-	checkpoint bool
-	versionID  string
-	groupID    string
+	versionID string
+	groupID   string
 }
 
 func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeaderboardQuery) (*segmentLeaderboardScope, error) {
@@ -89,14 +88,14 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 		}
 		return nil, fmt.Errorf("load segment leaderboard course kind: %w", err)
 	}
-	scope := &segmentLeaderboardScope{checkpoint: courseKind == string(model.CourseKindCheckpointSequence)}
+	scope := &segmentLeaderboardScope{}
 	if q.Scope == "sport_overall" {
 		if strings.TrimSpace(q.SportType) == "" {
 			return nil, fmt.Errorf("%w: sport_overall leaderboard requires sport type", ErrSegmentValidation)
 		}
 		return scope, nil
 	}
-	if scope.checkpoint {
+	if courseKind == string(model.CourseKindCheckpointSequence) {
 		switch q.Scope {
 		case "current_version":
 			if activeVersionID == "" {
@@ -124,18 +123,16 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 	return scope, nil
 }
 
+// Prefer the live membership, falling back to the group stored with the effort.
+const leaderboardGroupSQL = "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)"
+
 // conditions selects the efforts q asks for, of all efforts of the segment.
 func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, args *segmentQueryArgs) string {
-	conditions := []string{"se.in_leaderboard"}
+	conditions := []string{effortEligibleSQL("se")}
 	if scope.versionID != "" {
 		conditions = append(conditions, "se.segment_version_id = "+args.bind(scope.versionID))
 	} else if scope.groupID != "" {
-		conditions = append(conditions, "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) = "+args.bind(scope.groupID)+"::uuid")
-	}
-	if scope.checkpoint {
-		conditions = append(conditions, "se.leaderboard_contract_key = 'checkpoint_sequence_v1'")
-	} else {
-		conditions = append(conditions, "se.leaderboard_contract_key = 'course_gps_v1'")
+		conditions = append(conditions, leaderboardGroupSQL+" = "+args.bind(scope.groupID)+"::uuid")
 	}
 	if q.SportType != "" {
 		conditions = append(conditions, "se.leaderboard_sport_type = "+args.bind(q.SportType))
@@ -170,7 +167,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       se.gear_id,
 			       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
 			       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
-			       COALESCE(current_gv.group_id::text, se.leaderboard_equivalence_group_id::text, '') AS equivalence_group_id,
+			       COALESCE(` + leaderboardGroupSQL + `::text, '') AS equivalence_group_id,
 			       se.leaderboard_sport_type,
 		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
 		       sv.version_number,
@@ -318,11 +315,11 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		WITH canonical AS (
 			SELECT se.id, se.started_at, se.user_id, se.elapsed_time_s,
 			       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
-			       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS equivalence_group_id,
+			       `+leaderboardGroupSQL+` AS equivalence_group_id,
 			       se.leaderboard_sport_type, se.leaderboard_direction,
 			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
 			       se.in_leaderboard IS TRUE
-			         AND `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
+			         AND `+effortCountsSQL(leaderboardGroupSQL)+` AS counts
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
 			`+currentLeaderboardGroupJoin("se.segment_version_id", "current_gv")+effortCountingJoin+`

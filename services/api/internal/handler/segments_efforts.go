@@ -37,10 +37,11 @@ func (h *Handler) visibleSegmentForResults(w http.ResponseWriter, r *http.Reques
 // GetSegmentVersions lists the periods visible to a leaderboard viewer.
 func (h *Handler) GetSegmentVersions(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if h.visibleSegmentForResults(w, r, id, middleware.GetUserID(r.Context())) == nil {
+	userID := middleware.GetUserID(r.Context())
+	if h.visibleSegmentForResults(w, r, id, userID) == nil {
 		return
 	}
-	versions, err := h.DB.GetSegmentVersions(r.Context(), id)
+	versions, err := h.DB.GetSegmentVersions(r.Context(), id, userID)
 	if err != nil {
 		slog.Error("get segment versions failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment versions", r.URL.Path)

@@ -86,6 +86,12 @@ func CountedEffortsOfUserSQL(user string) string {
 	)`
 }
 
+// effortEligibleSQL holds for an effort its segment lets into the leaderboards.
+// It expects the segment as s.
+func effortEligibleSQL(effort string) string {
+	return effort + `.in_leaderboard AND ` + effort + `.leaderboard_contract_key = ` + segmentCourseContractSQL("s.course_kind")
+}
+
 // effortOutsideZonesSQL holds for an effort that no privacy zone keeps from
 // others. Each recording counts by its own points.
 func effortOutsideZonesSQL(effort string) string {

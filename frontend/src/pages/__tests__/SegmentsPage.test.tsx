@@ -28,6 +28,7 @@ vi.mock('@/api/segments', async () => {
   return {
     ...actual,
     fetchSegments: mocks.fetchSegments,
+    fetchSegmentVersions: vi.fn().mockResolvedValue({ versions: [], sports: [] }),
     fetchSegmentLeaderboard: vi.fn().mockResolvedValue([]),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     deleteSegments: vi.fn().mockResolvedValue({ deleted: 0 }),
@@ -61,6 +62,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 
 vi.mock('@/lib/useActiveJobs', () => ({
   useActiveJobs: () => ({
+    jobs: [],
     isJobActiveForEntity: () => false,
   }),
 }))
@@ -99,7 +101,7 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const rendered = render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={queryClient}>
         <Routes>
@@ -122,6 +124,7 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
       </QueryClientProvider>
     </MemoryRouter>,
   )
+  return { ...rendered, queryClient }
 }
 
 describe('SegmentsPage filters', () => {
@@ -553,7 +556,7 @@ describe('SegmentsPage filters', () => {
       segments: [{ id: 'course', name: 'Course', sport_group: 'bike', segment_type: 'trail', segment_type_meta: {} }],
       has_more: false,
     })
-    renderSegmentsPage('/segments')
+    const { queryClient } = renderSegmentsPage('/segments')
     const trigger = await screen.findByTitle('Bestenliste')
     trigger.focus()
     fireEvent.click(trigger)
@@ -562,6 +565,12 @@ describe('SegmentsPage filters', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(dialog).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+
+    fireEvent.click(trigger)
+    mocks.fetchSegments.mockResolvedValue({ segments: [], has_more: false })
+    await act(() => queryClient.invalidateQueries({ queryKey: ['segments'] }))
+    await waitFor(() => expect(screen.queryByTitle('Bestenliste')).not.toBeInTheDocument())
+    expect(within(screen.getByRole('dialog', { name: 'Bestenliste' })).getByText('Course')).toBeInTheDocument()
   })
 
   it('exposes checkpoint course edit and delete actions in the list', async () => {
@@ -624,6 +633,8 @@ describe('SegmentsPage filters', () => {
     expect((await card('Drawn lift')).getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Bearbeiten' })).not.toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
+    expect((await card('Drawn lift')).getByTitle('Bestenliste')).toBeInTheDocument()
+    expect((await card('Imported lift')).queryByTitle('Bestenliste')).not.toBeInTheDocument()
     expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
     expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
   })

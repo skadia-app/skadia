@@ -33,7 +33,7 @@ import {
 } from '@/components/segment-editor/constants'
 import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { Pill } from '@/components/ui/Pill'
-import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { hasOwnSegmentRecalculation } from '@/lib/jobLabels'
 
 const SPORT_GROUP_ICONS: Record<string, string> = {
   bike: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z',
@@ -110,9 +110,8 @@ function VisibilityIcon({ segment }: { segment: Pick<Segment, 'visibility' | 'zo
 
 export default function SegmentsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const dateLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
 
   const sportGroup = searchParams.get('sport_group') ?? ''
   const segmentTypesParam = searchParams.get('segment_types')
@@ -202,7 +201,7 @@ export default function SegmentsPage() {
   const navigate = useNavigate()
   const { openModal } = useModal()
   const { addToast } = useToast()
-  const { isJobActiveForEntity } = useActiveJobs()
+  const { jobs, isJobActiveForEntity } = useActiveJobs()
   const { hideUnused, getSportColor } = useGlobalSportSettings()
   const { data: capabilities } = useCapabilities()
   const [localPendingIds, setLocalPendingIds] = useState<Set<string>>(new Set())
@@ -212,7 +211,7 @@ export default function SegmentsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectionMode, setSelectionMode] = useState(false)
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
-  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null)
+  const [openedSegment, setOpenedSegment] = useState<Segment | null>(null)
 
   const { data: me } = useQuery({
     queryKey: ['me'],
@@ -343,6 +342,8 @@ export default function SegmentsPage() {
   })
 
   const segments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
+  // The dialog stays open when a refresh drops the segment from the filtered list.
+  const selectedSegment = segments.find(s => s.id === openedSegment?.id) ?? openedSegment
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
   const fullSegmentEnrichmentAvailable = featureAvailable(capabilities, 'segment_enrichment_suggest')
   const hasHistoricalDifficulty = segments.some(
@@ -1048,22 +1049,24 @@ export default function SegmentsPage() {
                 <div
                   className={`flex items-center gap-1 flex-shrink-0 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:gap-0 pointer-coarse:[&>button]:p-3 ${selectionMode ? 'hidden' : isSegmentRecomputing(segment.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'}`}
                 >
-                  <button
-                    onClick={e => {
-                      e.stopPropagation()
-                      setSelectedSegmentId(segment.id)
-                    }}
-                    className="p-1 rounded text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors"
-                    title={t('segmentsList.leaderboard.title')}
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"
-                      />
-                    </svg>
-                  </button>
+                  {!isImportedLift(segment) && (
+                    <button
+                      onClick={e => {
+                        e.stopPropagation()
+                        setOpenedSegment(segment)
+                      }}
+                      className="p-1 rounded text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors"
+                      title={t('segmentsList.leaderboard.title')}
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"
+                        />
+                      </svg>
+                    </button>
+                  )}
                   {!isImportedLift(segment) && (segment.created_by === me?.user_id || me?.is_admin) && (
                     <button
                       aria-label={t('segmentDetail.actions.edit')}
@@ -1166,13 +1169,12 @@ export default function SegmentsPage() {
       )}
 
       {/* Leaderboard Modal */}
-      {selectedSegmentId && (
+      {selectedSegment && (
         <LeaderboardModal
-          segmentId={selectedSegmentId}
-          segmentName={segments.find(s => s.id === selectedSegmentId)?.name ?? t('segmentDetail.fallbackName')}
-          segment={segments.find(s => s.id === selectedSegmentId)}
-          onClose={() => setSelectedSegmentId(null)}
-          dateLocale={dateLocale}
+          segment={selectedSegment}
+          viewerId={me?.user_id}
+          ownRun={hasOwnSegmentRecalculation(jobs, selectedSegment.id, me?.user_id)}
+          onClose={() => setOpenedSegment(null)}
         />
       )}
 

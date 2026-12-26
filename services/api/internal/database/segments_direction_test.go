@@ -203,6 +203,16 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		t.Fatalf("leaderboard(is_reverse=false) len = %d, want 0", len(lbFwd))
 	}
 
+	periods, err := db.GetSegmentVersions(ctx, segID, userID)
+	if err != nil || len(periods.Sports) != 1 || len(periods.Sports[0].Groups) != 2 {
+		t.Fatalf("sports after reverse: %+v, %v", periods.Sports, err)
+	}
+	for _, g := range periods.Sports[0].Groups {
+		if g.Own == nil || g.Own.Forward != 0 || g.Own.Reverse != 1 || g.Public.Forward || !g.Public.Reverse {
+			t.Errorf("directions after reverse: %+v", g)
+		}
+	}
+
 	// 3. GetActivitySegmentEfforts (both activities report is_reverse = true and segment_type = standard)
 	for _, actID := range []string{actBefore, actAfter} {
 		efforts, err := db.GetActivitySegmentEfforts(ctx, actID)
@@ -489,7 +499,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 		id                       string
 		count, referencePosition int
 	}{{segPast, 3, 2}, {segFuture, 2, 1}, {segRetired, 0, 0}} {
-		periods, err := db.GetSegmentVersions(ctx, tc.id)
+		periods, err := db.GetSegmentVersions(ctx, tc.id, "")
 		if err != nil || periods.Versions == nil || len(periods.Versions) != tc.count {
 			t.Fatalf("versions: %+v, %v", periods, err)
 		}

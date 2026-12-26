@@ -149,11 +149,12 @@ func (db *DB) GetSegmentsForExportWithAccess(ctx context.Context, ids []string, 
 	return result, nil
 }
 
-// GetSegmentVersions reads the reference and the periods in one snapshot.
+// GetSegmentVersions reads periods and leaderboard choices in one snapshot.
 // The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
-func (db *DB) GetSegmentVersions(ctx context.Context, segmentID string) (model.SegmentVersions, error) {
-	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}}
-	rows, err := db.Pool.Query(ctx, `
+func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string) (model.SegmentVersions, error) {
+	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}, Sports: []model.SegmentLeaderboardSport{}}
+	err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
 		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
 		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
 		       COALESCE(current_gv.group_id::text, '')
@@ -166,18 +167,82 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID string) (model.S
 		  AND sv.matching_contract_version = 1
 		  AND sv.validity_basis <> 'rollback_retired'
 		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID)
+		if err != nil {
+			return fmt.Errorf("get segment versions: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v model.SegmentVersionPeriod
+			if err := rows.Scan(&result.ReferenceVersionID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
+				&v.IsCurrent, &v.LeaderboardGroupID); err != nil {
+				return fmt.Errorf("scan segment version: %w", err)
+			}
+			v.Position = len(result.Versions) + 1
+			result.Versions = append(result.Versions, v)
+		}
+		if err := rows.Err(); err != nil || len(result.Versions) == 0 {
+			return err
+		}
+		return readLeaderboardSports(ctx, tx, segmentID, viewerID, &result)
+	})
+	return result, err
+}
+
+// Choose the recording across the entire segment before filtering by eligibility,
+// sport, group or converted direction, exactly as for a filtered leaderboard.
+func leaderboardSportsSQL() string {
+	group := leaderboardGroupSQL
+	reverse := effectiveEffortIsReverseSQL("se", "sv", "ref_sv")
+	eligible := "(" + effortEligibleSQL("se") + ") IS TRUE"
+	partition := "se.leaderboard_sport_type, " + group + ", " + reverse + ", " + eligible
+	return `
+		WITH counted AS (
+			SELECT se.leaderboard_sport_type AS sport, ` + group + ` AS group_id,
+			       ` + reverse + ` AS is_reverse,
+			       se.user_id = NULLIF($2, '')::uuid AS own,
+			       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
+			       ` + eligible + ` AND ` + effortCountsSQL(partition) + ` AS counts
+			FROM segment_efforts se
+			JOIN segments s ON s.id = se.segment_id
+			JOIN segment_versions sv ON sv.id = se.segment_version_id
+			` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
+			JOIN activities act ON act.id = se.activity_id
+			` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + `
+			WHERE se.segment_id = $1 AND se.superseded_at IS NULL
+		)
+		SELECT sport, group_id,
+		       COUNT(*) FILTER (WHERE counts_publicly AND NOT is_reverse) > 0,
+		       COUNT(*) FILTER (WHERE counts_publicly AND is_reverse) > 0,
+		       COUNT(*) FILTER (WHERE own AND NOT is_reverse),
+		       COUNT(*) FILTER (WHERE own AND is_reverse)
+		FROM counted
+		WHERE counts AND (counts_publicly OR own) AND group_id IS NOT NULL
+		GROUP BY sport, group_id
+		ORDER BY SUM(COUNT(*) FILTER (WHERE counts_publicly)) OVER (PARTITION BY sport) DESC, sport, group_id`
+}
+
+func readLeaderboardSports(ctx context.Context, tx pgx.Tx, segmentID, viewerID string, result *model.SegmentVersions) error {
+	rows, err := tx.Query(ctx, leaderboardSportsSQL(), segmentID, viewerID)
 	if err != nil {
-		return result, fmt.Errorf("get segment versions: %w", err)
+		return fmt.Errorf("get leaderboard sports: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var v model.SegmentVersionPeriod
-		if err := rows.Scan(&result.ReferenceVersionID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
-			&v.IsCurrent, &v.LeaderboardGroupID); err != nil {
-			return result, fmt.Errorf("scan segment version: %w", err)
+		var sport string
+		var group model.SegmentLeaderboardGroup
+		var own model.SegmentLeaderboardCounts
+		if err := rows.Scan(&sport, &group.LeaderboardGroupID, &group.Public.Forward, &group.Public.Reverse,
+			&own.Forward, &own.Reverse); err != nil {
+			return fmt.Errorf("scan leaderboard sport: %w", err)
 		}
-		v.Position = len(result.Versions) + 1
-		result.Versions = append(result.Versions, v)
+		if viewerID != "" {
+			group.Own = &own
+		}
+		if len(result.Sports) == 0 || result.Sports[len(result.Sports)-1].SportType != sport {
+			result.Sports = append(result.Sports, model.SegmentLeaderboardSport{SportType: sport})
+		}
+		last := &result.Sports[len(result.Sports)-1]
+		last.Groups = append(last.Groups, group)
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
