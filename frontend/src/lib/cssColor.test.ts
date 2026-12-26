@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { customMarkerColor, DEFAULT_CUSTOM_MAP_COLOR, isHexColor, safeCssColor } from './cssColor'
+import {
+  contrastingText,
+  luminance,
+  customMarkerColor,
+  DEFAULT_CUSTOM_MAP_COLOR,
+  isHexColor,
+  safeCssColor,
+} from './cssColor'
 
 describe('safeCssColor', () => {
   it('keeps hex colors', () => {
@@ -44,5 +51,17 @@ describe('customMarkerColor', () => {
     expect(customMarkerColor(null, '#2244ff')).toBe('#2244ff')
     expect(customMarkerColor('red', '#2244ff')).toBe('#2244ff')
     expect(customMarkerColor(undefined, 'blue')).toBe(DEFAULT_CUSTOM_MAP_COLOR)
+  })
+})
+
+describe('contrastingText', () => {
+  it('chooses a legible foreground across saturated colors and the midtone crossover', () => {
+    for (const background of ['#FFFF00', '#0000FF', '#F97316', '#EA580C', '#767676', '#777777', '#fff', '#000']) {
+      const l = luminance(background)
+      const fg = luminance(contrastingText(background))
+      expect((Math.max(l, fg) + 0.05) / (Math.min(l, fg) + 0.05)).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(contrastingText('#FFFF00')).toBe('#000000')
+    expect(contrastingText('#0000FF')).toBe('#ffffff')
   })
 })

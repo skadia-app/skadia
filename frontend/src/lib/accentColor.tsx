@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { contrastingText } from './cssColor'
+import { createContext, useContext, useLayoutEffect, useState } from 'react'
 import { buildSkadiaFaviconDataUrl } from '@/components/SkadiaLogo'
 import { i18n } from '@/i18n/i18n'
 
@@ -156,6 +157,28 @@ export function deriveAccentEntry(hex500: string): AccentEntry {
   }
 }
 
+const filledButton =
+  ':is([class~="bg-accent-DEFAULT"][class~="hover:bg-accent-600"], [class~="bg-orange-500"][class~="hover:bg-orange-600"])'
+
+function accentTheme(selector: string, fill: string, hover: string) {
+  const foreground = contrastingText(fill)
+  const hoverForeground = contrastingText(hover)
+  // Interpolating from black to white text crosses the background luminance.
+  const instant =
+    foreground !== hoverForeground
+      ? `@media (hover: hover) { ${selector} ${filledButton} { transition-duration: 0s !important; } }`
+      : ''
+  return `${selector} {
+    --color-accent-DEFAULT: ${fill} !important;
+    --color-accent-600: ${hover} !important;
+    --color-orange-500: ${fill} !important;
+    --color-orange-600: ${hover} !important;
+    --accent-foreground: ${foreground};
+    --accent-hover-foreground: ${hoverForeground};
+  }
+  ${instant}`
+}
+
 export function applyAccentColor(entry: AccentEntry) {
   const root = document.documentElement
   root.style.setProperty('--color-orange-500', entry.shade500)
@@ -182,14 +205,6 @@ export function applyAccentColor(entry: AccentEntry) {
       })()
     : entry.shade600
 
-  // Compute foreground colors: use dark text/thumb when background is too light for white
-  // Light-mode threshold 55%: covers shade600 ≈ l=65% for near-white accents
-  // Dark-mode threshold 65%: shade400 is capped at 70%, palette orange is 65% (exactly not > 65)
-  const [, , lLightDefault] = hexToHsl(lightDefault)
-  const [, , lDarkDefault] = hexToHsl(entry.shade400)
-  const lightFg = lLightDefault > 55 ? '#171717' : '#ffffff'
-  const darkFg = lDarkDefault > 65 ? '#171717' : '#ffffff'
-
   let styleTag = document.getElementById('skadia-accent-override') as HTMLStyleElement | null
   if (!styleTag) {
     styleTag = document.createElement('style')
@@ -197,26 +212,11 @@ export function applyAccentColor(entry: AccentEntry) {
     document.head.appendChild(styleTag)
   }
   styleTag.textContent = [
-    // Light-mode overrides (noop for normal colors where lightDefault = shade500)
-    ':root {',
-    `  --color-accent-DEFAULT: ${lightDefault} !important;`,
-    `  --color-accent-600: ${lightHover} !important;`,
-    `  --color-orange-500: ${lightDefault} !important;`,
-    `  --color-orange-600: ${lightHover} !important;`,
-    '}',
-    // Light-mode foreground: button text + toggle thumb
-    `[class~="bg-accent-DEFAULT"], [class~="bg-orange-500"] { color: ${lightFg} !important; }`,
-    `[role="switch"][aria-checked="true"] span { background-color: ${lightFg} !important; }`,
-    // Dark-mode color overrides
-    '.dark {',
-    `  --color-accent-DEFAULT: ${entry.shade400} !important;`,
-    `  --color-accent-600: ${entry.shade500} !important;`,
-    `  --color-orange-500: ${entry.shade400} !important;`,
-    `  --color-orange-600: ${entry.shade500} !important;`,
-    '}',
-    // Dark-mode foreground: button text + toggle thumb
-    `.dark [class~="bg-accent-DEFAULT"], .dark [class~="bg-orange-500"] { color: ${darkFg} !important; }`,
-    `.dark [role="switch"][aria-checked="true"] span { background-color: ${darkFg} !important; }`,
+    accentTheme(':root:not(.dark)', lightDefault, lightHover),
+    accentTheme('.dark', entry.shade400, entry.shade500),
+    '[class~="bg-accent-DEFAULT"], [class~="bg-orange-500"] { color: var(--accent-foreground) !important; }',
+    '[role="switch"][aria-checked="true"] span { background-color: var(--accent-foreground) !important; }',
+    `@media (hover: hover) { ${filledButton}:hover { color: var(--accent-hover-foreground) !important; } }`,
   ].join('\n')
 
   const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
@@ -248,14 +248,13 @@ export function AccentColorProvider({ children }: { children: React.ReactNode })
       : ACCENT_PALETTE[0]
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyAccentColor(accent)
   }, [accent])
 
   function setAccent(entry: AccentEntry) {
     localStorage.setItem(STORAGE_KEY, entry.shade500)
     setAccentState(entry)
-    applyAccentColor(entry)
   }
 
   return <AccentColorContext.Provider value={{ accent, setAccent }}>{children}</AccentColorContext.Provider>
