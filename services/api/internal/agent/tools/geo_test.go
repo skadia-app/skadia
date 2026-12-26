@@ -62,7 +62,7 @@ func geoFeatures(t *testing.T, deps *Deps, userID string, args queryGeoFeaturesA
 // and the other values.
 func TestGeoFeaturesCountOutings(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	seed := testdb.SeedRecordingGroups(t, pool)
 	id := seed.Activities
 	exec := func(sql string, args ...any) {
@@ -164,7 +164,7 @@ func TestGeoFeaturesCountOutings(t *testing.T) {
 // level. A river is its name, since it consists of many ways. The number of places and the groups have to agree on that.
 func TestGeoFeaturesTellPlacesApart(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	userID := insertActivityToolUser(t, pool)
 	first, second := insertActivityToolActivity(t, pool, userID, "First"), insertActivityToolActivity(t, pool, userID, "Second")
 	if _, err := pool.Exec(t.Context(), `INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, admin_level) VALUES
@@ -301,7 +301,7 @@ func TestExecuteQueryGeoFeaturesSetsRLSContext(t *testing.T) {
 		t.Fatalf("insert geo tag: %v", err)
 	}
 
-	result, err := executeQueryGeoFeatures(context.Background(), &Deps{DB: &database.DB{Pool: pool}}, userID, json.RawMessage(`{
+	result, err := executeQueryGeoFeatures(context.Background(), readerDeps(t, &database.DB{Pool: pool}), userID, json.RawMessage(`{
 		"feature_type": "summit",
 		"date_from": "2025-01-01",
 		"date_to": "2025-12-31",

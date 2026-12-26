@@ -232,10 +232,11 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 		reg.Register(tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
-		DB:      db,
-		Audit:   agent.NewAuditWriter(db),
-		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Access:  grantedAccess(allowedTools...),
+		DB:       db,
+		Readonly: testdb.OpenReadonly(t),
+		Audit:    agent.NewAuditWriter(db),
+		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
+		Access:   grantedAccess(allowedTools...),
 	})
 }
 

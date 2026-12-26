@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -68,7 +69,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 		return nil, err
 	}
 	if deps == nil || deps.Readonly == nil {
-		return nil, fmt.Errorf("readonly pool is required")
+		return nil, agent.ReaderUnavailableError{}
 	}
 	db := &database.DB{Pool: deps.Readonly}
 	rule, err := loadDryRunRule(ctx, db, userID, in, deps)

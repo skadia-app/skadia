@@ -35,7 +35,7 @@ func TestSearchPhotosByContentMissingMLServiceReturnsEmptyPhotos(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestSearchPhotosByContentNoEmbeddingsReturnsNotIndexed(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestSearchPhotosByContentDB(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, MLBaseURL: server.URL}, userA, json.RawMessage(`{"query":"lake","limit":10}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userA, json.RawMessage(`{"query":"lake","limit":10}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}

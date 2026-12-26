@@ -38,7 +38,7 @@ func SearchPhotosByContentTool() *Tool {
 
 func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error) {
 	if _, err := readonlyPool(deps); err != nil {
-		return nil, fmt.Errorf("search_photos_by_content requires DB")
+		return nil, fmt.Errorf("search_photos_by_content: %w", err)
 	}
 	var req struct {
 		Query string `json:"query"`

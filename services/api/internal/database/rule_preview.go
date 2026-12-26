@@ -77,8 +77,10 @@ func ListActivityIDsForRulePreview(ctx context.Context, readonly *pgxpool.Pool, 
 }
 
 // RulePreviewTx pins selection, reference checks and both simulations to one
-// user-scoped snapshot, except for what PreviewSegments answers. Test and CLI
-// instances may have only the primary pool.
+// user-scoped snapshot, except for what PreviewSegments answers. It reads
+// through the read-only pool; an instance without one (tests, command-line
+// tools, and a server started without READONLY_DATABASE_URL) reads through
+// the primary pool instead.
 func (db *DB) RulePreviewTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
 	if userID == "" {
 		return ErrNotFound

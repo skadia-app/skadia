@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestReadonlyPoolPrefersReadonlyOverOwnerPool(t *testing.T) {
@@ -189,5 +191,188 @@ func TestReadonlyReadersNeedNoSQLAreas(t *testing.T) {
 	alerts, err := db.GetMaintenanceAlerts(t.Context(), userID, "")
 	if err != nil || len(alerts) != 1 || alerts[0].ComponentName != "Synthetic chain" {
 		t.Errorf("maintenance alerts = %+v, %v", alerts, err)
+	}
+}
+
+// readerDeps returns the deps of an installation with the read-only access
+// set up: read tools run under the read-only role.
+func readerDeps(t testing.TB, db *database.DB) *Deps {
+	t.Helper()
+	return &Deps{DB: db, Readonly: testdb.OpenReadonly(t)}
+}
+
+// readCallsWithoutReader holds the arguments of the tools that refuse an
+// empty call before they read. The IDs name nothing that exists. The tools
+// that ask the routing or coverage service get no arguments, so the test
+// sends nothing over the network.
+var readCallsWithoutReader = map[string]string{
+	"compare_periods":             `{"period1_start":"2025-01-01","period1_end":"2025-01-31","period2_start":"2025-02-01","period2_end":"2025-02-28"}`,
+	"dry_run_rule":                `{"rule_id":"00000000-0000-4000-8000-000000000003"}`,
+	"gear_component_detail":       `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
+	"gear_service_events":         `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
+	"geocode_place":               `{"query":"Synthetic Place"}`,
+	"get_activity_detail":         `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
+	"get_gear_documents":          `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
+	"get_gear_for_activity":       `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
+	"query_weather_at_point_time": `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
+	"resolve_entity":              `{"entity_type":"route","query":"test"}`,
+	"resolve_route_feature":       `{"query":"Synthetic Lake"}`,
+	"resolve_route_place":         `{"query":"Synthetic Place"}`,
+	"run_sql":                     `{"sql":"SELECT 1"}`,
+	"search_documents":            `{"query":"note"}`,
+	"search_pois_on_route":        `{"route_geometry":"{\"type\":\"LineString\",\"coordinates\":[[11.2,47.1],[11.21,47.11]]}"}`,
+}
+
+// answersWithoutReader lists the read tools that do not report a missing
+// read-only access, each with the reason.
+var answersWithoutReader = map[string]string{
+	"analyze_route_points":          "works on the given points and on routing files, reads no account data",
+	"gear_summary":                  "reads the account's gear totals through the main pool",
+	"get_agent_capability_manifest": "describes the tools, reads no data",
+	"get_agent_service_status":      "reports the state of the routing services; reads the routing profile through the main pool",
+	"get_routing_coverage":          "checks routing files; reads the routing profile through the main pool",
+	"list_routing_profiles":         "reads the routing profiles through the main pool",
+	"plan_route":                    "plans through the routing service; reads the routing profile through the main pool",
+	"plan_route_between":            "plans through the routing service; reads the routing profile through the main pool",
+	"suggest_route_goal":            "works on the given points and on routing files; reads the routing profile through the main pool",
+	"query_coverage":                "asks the coverage service, reads no account data",
+}
+
+// Without the read-only access a tool does not read through the owner pool
+// in its place: it reports that it is not available, and returns no data.
+func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
+	owner := testdb.Open(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: owner}
+	userID := insertActivityToolUser(t, owner)
+	insertActivityToolActivity(t, owner, userID, "Synthetic Morning Run")
+
+	deps := &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess("bulk_tag_activities")}
+	if pool, err := readonlyPool(deps); pool != nil || !errors.Is(err, agent.ReaderUnavailableError{}) {
+		t.Fatalf("readonlyPool without a reader = %v, %v; want no pool and ReaderUnavailableError", pool, err)
+	}
+
+	t.Run("every registered read tool", func(t *testing.T) {
+		all := NewRegistry()
+		RegisterAll(all)
+		everything := agent.DefaultAccessSettings()
+		everything.ReadScopes = append(everything.ReadScopes, agent.ScopeDocumentsText)
+		rights := agent.WithAccessRights(ctx, agent.NewAccessRights(everything))
+		toolDeps := &Deps{DB: db, SQLAgent: agent.NewSQLAgent(db)}
+		for name, reason := range answersWithoutReader {
+			if tool, ok := all.Get(name); !ok || tool.ExecuteRead == nil || strings.TrimSpace(reason) == "" {
+				t.Errorf("answersWithoutReader names %q, which is no registered read tool or has no reason", name)
+			}
+		}
+		for _, name := range all.Names() {
+			tool, _ := all.Get(name)
+			args := json.RawMessage(`{}`)
+			if call, ok := readCallsWithoutReader[name]; ok {
+				args = json.RawMessage(call)
+			}
+			var got any
+			var err error
+			switch {
+			case tool.ExecuteRead != nil:
+				got, err = tool.ExecuteRead(rights, toolDeps, userID, args)
+			case tool.ExecutePreview != nil:
+				got, err = tool.ExecutePreview(rights, &PreviewExecutionDeps{}, userID, args)
+			default:
+				continue
+			}
+			_, unavailable := errors.AsType[agent.ReaderUnavailableError](err)
+			if _, answers := answersWithoutReader[name]; answers {
+				if unavailable {
+					t.Errorf("%s is listed as answering without a reader, but reports that it is not available", name)
+				}
+				continue
+			}
+			if !unavailable || got != nil {
+				t.Errorf("%s without a reader = %v, %v; want no result and ReaderUnavailableError", name, got, err)
+			}
+		}
+	})
+
+	// The tools that take the name of a routing profile find the profile of
+	// the account through the main pool, and no profile of that name for
+	// another account.
+	t.Run("a routing profile of the account", func(t *testing.T) {
+		all := NewRegistry()
+		RegisterAll(all)
+		name := "Synthetic Hiking " + uuid.NewString()
+		profile, err := db.CreateRoutingProfile(ctx, userID, name, "hiking", []sport.Predicate{{Sport: "hiking"}}, sport.ModifierFilters{}, []byte(`{"profile":"hiking"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = owner.Exec(context.Background(), `DELETE FROM routing_profiles WHERE id = $1`, profile.ID)
+		})
+		toolDeps := &Deps{DB: db, RouteGoalSuggester: func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
+			return RouteGoalSuggestionResponse{}, errors.New("the test plans no route")
+		}}
+		key, _ := json.Marshal(name)
+		for tool, args := range map[string]string{
+			"get_routing_coverage":     `{"profile_key":` + string(key) + `}`,
+			"get_agent_service_status": `{"services":["coverage"],"bbox":{"min_lat":47.1,"min_lng":11.2,"max_lat":47.11,"max_lng":11.21},"profile_key":` + string(key) + `}`,
+			"suggest_route_goal":       `{"start":{"lat":47.1,"lng":11.2},"profile_key":` + string(key) + `}`,
+		} {
+			registered, _ := all.Get(tool)
+			for _, account := range []string{userID, uuid.NewString()} {
+				got, err := registered.ExecuteRead(ctx, toolDeps, account, json.RawMessage(args))
+				if err != nil {
+					t.Fatalf("%s: %v", tool, err)
+				}
+				coverage, _ := got.(map[string]any)
+				if nested, ok := coverage["coverage"].(map[string]any); ok {
+					coverage = nested
+				}
+				status, _ := coverage["profile"].(map[string]any)
+				want := "ok"
+				if account != userID {
+					want = "invalid"
+				}
+				if status["status"] != want {
+					t.Errorf("%s for the account %s: profile %v, want the status %q", tool, account, status, want)
+				}
+			}
+		}
+	})
+
+	// A write tool that selects its activities through the reader stops
+	// before it prepares anything.
+	prepared, err := prepareBulkTagActivities(ctx, deps, userID, json.RawMessage(`{"tag_name":"synthetic","mode":"add","selection":{"days":30}}`))
+	if prepared != nil || !errors.Is(err, agent.ReaderUnavailableError{}) {
+		t.Fatalf("bulk_tag_activities without a reader = %v, %v; want nothing prepared and ReaderUnavailableError", prepared, err)
+	}
+	if got := refusedCall(err); got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
+		t.Fatalf("refused write = %+v, want a blocked call without data", got)
+	}
+
+	reg := NewRegistry()
+	RegisterActivityTools(reg)
+	runtime := NewAgentToolRuntime(NewGateway(reg, deps))
+	call := func(tool, args string) (agent.ToolRuntimeResult, error) {
+		return runtime.Execute(ctx, agent.ToolRuntimeRequest{
+			UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-" + tool, ToolName: tool, Args: json.RawMessage(args),
+		}, nil)
+	}
+	t.Run("through the runtime", func(t *testing.T) {
+		got, err := call("query_activities", `{"days":30,"limit":10}`)
+		if !errors.Is(err, agent.ReaderUnavailableError{}) || !strings.Contains(err.Error(), "READONLY_DATABASE_URL") {
+			t.Fatalf("error = %v, want ReaderUnavailableError naming the setting", err)
+		}
+		if got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
+			t.Fatalf("result = %+v, want a blocked call without data", got)
+		}
+	})
+
+	// Positive control: the same call answers once the reader is there.
+	deps.Readonly = testdb.OpenReadonly(t)
+	got, err := call("query_activities", `{"days":30,"limit":10}`)
+	if err != nil || got.Outcome != agent.OutcomeSucceeded {
+		t.Fatalf("with a reader: %+v, %v", got, err)
+	}
+	if acts := got.Result.(map[string]any)["activities"].([]map[string]any); len(acts) != 1 || acts[0]["title"] != "Synthetic Morning Run" {
+		t.Fatalf("with a reader: activities = %#v", acts)
 	}
 }

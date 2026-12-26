@@ -119,8 +119,15 @@ func TestWorkshopAssistantReadsServiceHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The owner pool stands in for the reader in the checks of the content.
+	deps := &Deps{DB: fx.db, Readonly: fx.pool}
+	// Under the read-only role itself the account gets its own entries.
+	underReader, err := executeGearServiceEvents(ctx, readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"component_id":"`+part.ID+`"}`))
+	if err != nil || underReader.(map[string]any)["count"] != 2 {
+		t.Fatalf("under the read-only role: %+v, %v", underReader, err)
+	}
 	for _, args := range []string{`{"component_id":"` + part.ID + `"}`, `{"gear_id":"` + fx.gearID + `","order":"asc","limit":1}`} {
-		got, err := executeGearServiceEvents(ctx, &Deps{DB: fx.db}, fx.userID, json.RawMessage(args))
+		got, err := executeGearServiceEvents(ctx, deps, fx.userID, json.RawMessage(args))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +140,7 @@ func TestWorkshopAssistantReadsServiceHistory(t *testing.T) {
 			t.Fatalf("%s: %+v", args, events)
 		}
 	}
-	got, err := executeGearServiceEvents(ctx, &Deps{DB: fx.db}, fx.insertUser(t), json.RawMessage(`{"component_id":"`+part.ID+`"}`))
+	got, err := executeGearServiceEvents(ctx, deps, fx.insertUser(t), json.RawMessage(`{"component_id":"`+part.ID+`"}`))
 	if err != nil || got.(map[string]any)["count"] != 0 {
 		t.Fatalf("another account sees the part's work: %+v %v", got, err)
 	}

@@ -7,14 +7,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
-// readonlyPool resolves the preferred database pool for read-only agent tools.
-// When READONLY_DATABASE_URL is configured (deps.Readonly or
-// deps.DB.ReadonlyPool), queries run as skadia_readonly so PostgreSQL
-// Row-Level Security and read-only privileges are enforced. deps.DB.Pool is
-// only used as a fallback when no readonly pool is attached (e.g. focused unit
-// tests or instances launched without READONLY_DATABASE_URL).
+// readonlyPool returns the pool of the read-only role, under which row-level
+// security and the read-only privileges of the assistant apply. Without it the
+// tool is not available: there is no other pool to read from in its place.
 func readonlyPool(deps *Deps) (*pgxpool.Pool, error) {
 	if deps == nil {
 		return nil, fmt.Errorf("tool deps are required")
@@ -22,15 +21,10 @@ func readonlyPool(deps *Deps) (*pgxpool.Pool, error) {
 	if deps.Readonly != nil {
 		return deps.Readonly, nil
 	}
-	if deps.DB != nil {
-		if deps.DB.ReadonlyPool != nil {
-			return deps.DB.ReadonlyPool, nil
-		}
-		if deps.DB.Pool != nil {
-			return deps.DB.Pool, nil
-		}
+	if deps.DB != nil && deps.DB.ReadonlyPool != nil {
+		return deps.DB.ReadonlyPool, nil
 	}
-	return nil, fmt.Errorf("readonly database pool is required")
+	return nil, agent.ReaderUnavailableError{}
 }
 
 // withReadonlyUserTx executes fn inside a PostgreSQL READ ONLY transaction on
@@ -47,7 +41,7 @@ func withReadonlyUserTx(ctx context.Context, deps *Deps, userID string, fn func(
 
 func withReadonlyPoolUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, fn func(pgx.Tx) error) error {
 	if pool == nil {
-		return fmt.Errorf("readonly database pool is required")
+		return agent.ReaderUnavailableError{}
 	}
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {

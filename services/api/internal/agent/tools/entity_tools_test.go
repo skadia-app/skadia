@@ -130,8 +130,10 @@ func TestResolveSegmentEntityPermittedSelections(t *testing.T) {
 			}
 		}
 	}
-	t.Run("application pool", func(t *testing.T) {
-		assertSelections(t, &Deps{DB: db})
+	// The owner pool stands in for the reader: the rule holds without
+	// row-level security too.
+	t.Run("without row-level security", func(t *testing.T) {
+		assertSelections(t, &Deps{DB: db, Readonly: db.Pool})
 	})
 	t.Run("reader pools", func(t *testing.T) {
 		readerDB := &database.DB{Pool: pool}

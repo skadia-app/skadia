@@ -196,7 +196,7 @@ func TestWeatherAtPointTimeExplicitCoordinatesDefaultToStoredThenFetch(t *testin
 
 func TestQueryWeatherAtPointTimeStoredOnlyReturnsStoredWeatherAndDoesNotConsumeQuota(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	userID := uuid.NewString()
 	activityID := insertWeatherToolActivity(t, pool, userID, true)
 	insertWeatherToolReading(t, pool, activityID, time.Date(2026, 5, 12, 8, 30, 0, 0, time.UTC))
@@ -255,7 +255,7 @@ func TestQueryWeatherAtPointTimeFetchOnlyUnconfiguredForExplicitPoint(t *testing
 
 func TestQueryWeatherAtPointTimeStoredOnlyDoesNotExposeOtherUsersActivity(t *testing.T) {
 	pool := testdb.Open(t)
-	deps := &Deps{DB: &database.DB{Pool: pool}}
+	deps := readerDeps(t, &database.DB{Pool: pool})
 	ownerID := uuid.NewString()
 	otherUserID := uuid.NewString()
 	activityID := insertWeatherToolActivity(t, pool, ownerID, true)
