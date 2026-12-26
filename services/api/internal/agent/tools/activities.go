@@ -247,22 +247,7 @@ func executeAggregateStats(ctx context.Context, deps *Deps, userID string, raw j
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode aggregate_stats args: %w", err)
 	}
-	sql, params, criteria, err := buildAggregateStatsSQL(userID, args, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
-	if err != nil {
-		return nil, err
-	}
-	metric := args.metric()
-	return map[string]any{
-		"metric":   metric,
-		"unit":     metricUnits[metric],
-		"criteria": criteria,
-		"group_by": args.groupBy(),
-		"data":     rows,
-	}, nil
+	return args.aggregate().read(ctx, deps, userID)
 }
 
 func executeAggregateTimeSeries(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -270,7 +255,11 @@ func executeAggregateTimeSeries(ctx context.Context, deps *Deps, userID string, 
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode aggregate_time_series args: %w", err)
 	}
-	sql, params, criteria, err := buildAggregateTimeSeriesSQL(userID, args, time.Now().UTC())
+	return args.aggregate().read(ctx, deps, userID)
+}
+
+func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) (any, error) {
+	sql, params, criteria, err := a.query(userID, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -278,15 +267,11 @@ func executeAggregateTimeSeries(ctx context.Context, deps *Deps, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		row["period"] = dateString(row["period"])
-	}
-	metric := args.metric()
 	return map[string]any{
-		"metric":   metric,
-		"unit":     metricUnits[metric],
-		"bucket":   args.bucket(),
+		"metric":   a.metric,
+		"unit":     metricUnits[a.metric],
 		"criteria": criteria,
+		a.groupKey: a.group,
 		"data":     rows,
 	}, nil
 }
@@ -470,13 +455,6 @@ func (a queryActivitiesArgs) limit() int {
 	return min(max(*a.Limit, 1), 50)
 }
 
-func (a aggregateStatsArgs) metric() string {
-	if metricUnits[a.Metric] == "" {
-		return "count"
-	}
-	return a.Metric
-}
-
 func (a aggregateStatsArgs) groupBy() string {
 	switch a.GroupBy {
 	case "week", "month", "sport", "sport_tuple":
@@ -484,13 +462,6 @@ func (a aggregateStatsArgs) groupBy() string {
 	default:
 		return "none"
 	}
-}
-
-func (a aggregateTimeSeriesArgs) metric() string {
-	if metricUnits[a.Metric] == "" {
-		return "count"
-	}
-	return a.Metric
 }
 
 func (a aggregateTimeSeriesArgs) bucket() string {

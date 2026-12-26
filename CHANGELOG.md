@@ -208,6 +208,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The performance trend of a segment no longer has bright grid lines in the dark theme. Over less than half a year its axis shows days instead of repeating the same month.
 - When importing activities, the wizard now respects your choice to skip, fill in or replace existing activities. The date filter includes both selected days in your account time zone.
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
+- The chat assistant reports which activities and dates its statistics cover, counts outings in each group and leaves missing averages unknown instead of reporting zero.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.
 - Readiness answers `500` when your source setting cannot be read. Before, it could show an outdated result.

@@ -188,7 +188,7 @@ func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
 	var stats aggregateStatsArgs
 	stats.SportQuery = "Freiwasserschwimmen"
-	_, params, _, err := buildAggregateStatsSQL("user-1", stats, now)
+	_, params, _, err := stats.aggregate().query("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 	}
 	var series aggregateTimeSeriesArgs
 	series.SportQuery = "Gravel"
-	_, params, criteria, err := buildAggregateTimeSeriesSQL("user-1", series, now)
+	_, params, criteria, err := series.aggregate().query("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	deps := &Deps{Readonly: pool}
 	now := time.Now().UTC()
 
-	sql, params, _, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +708,7 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	query, args, _, err := buildAggregateStatsSQL(user, aggregateStatsArgs{Metric: "total_duration", AllHistory: true}, now)
+	query, args, _, err := aggregateStatsArgs{Metric: "total_duration", AllHistory: true}.aggregate().query(user, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	}
 	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
 	now := time.Now().UTC()
-	sql, params, _, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,13 +26,15 @@ var activityMetrics = map[string]activityMetric{
 	"total_duration":  {"COALESCE(SUM(o.elapsed_time_s), 0) / 3600.0", "COALESCE(SUM(u.elapsed_time_s), 0) / 3600.0"},
 	"count":           {"COUNT(*)", "COUNT(DISTINCT u.outing_id)"},
 	"total_elevation": {"COALESCE(SUM(o.elevation_gain_m), 0)", "COALESCE(SUM(u.elevation_gain_m), 0)"},
+	// In a sport group the sum spans all legs, but only outings with
+	// at least one known distance contribute to the denominator.
 	"avg_distance": {
-		"ROUND((COALESCE(AVG(o.distance_m), 0) / 1000.0)::numeric, 2)::float8",
-		"ROUND((COALESCE(SUM(u.distance_m) / NULLIF(COUNT(DISTINCT u.outing_id) FILTER (WHERE u.distance_m IS NOT NULL), 0), 0) / 1000.0)::numeric, 2)::float8",
+		"ROUND((AVG(o.distance_m) / 1000.0)::numeric, 2)::float8",
+		"ROUND((SUM(u.distance_m) / NULLIF(COUNT(DISTINCT u.outing_id) FILTER (WHERE u.distance_m IS NOT NULL), 0) / 1000.0)::numeric, 2)::float8",
 	},
 	"avg_heart_rate": {units: "ROUND(AVG(u.avg_heart_rate)::numeric, 1)::float8"},
-	"avg_speed":      {units: "ROUND((COALESCE(AVG(u.avg_speed_ms), 0) * 3.6)::numeric, 2)::float8"},
-	"avg_power":      {units: "ROUND(COALESCE(AVG(u.avg_power_w), 0)::numeric, 1)::float8"},
+	"avg_speed":      {units: "ROUND((AVG(u.avg_speed_ms) * 3.6)::numeric, 2)::float8"},
+	"avg_power":      {units: "ROUND(AVG(u.avg_power_w)::numeric, 1)::float8"},
 }
 
 // overTime returns the parts of a query for the metric that is not grouped by
@@ -43,6 +45,26 @@ func (m activityMetric) overTime(filter database.OutingFilter) (from, start, val
 		return "outings o", "o.started_at", m.outings, "COUNT(*)"
 	}
 	return "units u WHERE " + filter.UnitWithSportSQL(), "u.outing_started_at", m.units, "COUNT(DISTINCT u.outing_id)"
+}
+
+func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string) string {
+	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " "
+	if group == "sport" || group == "sport_tuple" {
+		label, keys := "u.sport_type AS period", "u.sport_type"
+		order := "value DESC NULLS LAST, period"
+		if group == "sport_tuple" {
+			label = "CASE WHEN u.sub_type IS NULL OR u.sub_type = '' THEN u.sport_type ELSE u.sport_type || '/' || u.sub_type END AS period, u.sport_type, u.sub_type"
+			keys += ", u.sub_type"
+			order += ", u.sport_type, u.sub_type NULLS LAST"
+		}
+		return sql + fmt.Sprintf("SELECT %s, %s AS value, COUNT(DISTINCT u.outing_id) AS activity_count FROM units u WHERE %s GROUP BY %s ORDER BY %s", label, m.units, filter.UnitWithSportSQL(), keys, order)
+	}
+	from, start, value, count := m.overTime(filter)
+	values := fmt.Sprintf("%s AS value, %s AS activity_count FROM %s", value, count, from)
+	if group == "none" {
+		return sql + "SELECT " + values
+	}
+	return sql + fmt.Sprintf("SELECT to_char(date_trunc('%s', %s), 'YYYY-MM-DD') AS period, %s GROUP BY period ORDER BY period", group, start, values)
 }
 
 // activityOutingFilter translates the criteria for the statistics. They mean the
@@ -96,35 +118,33 @@ func outingFilterForPeriod(area database.CountingArea, criteria activitySelectio
 	return filter
 }
 
-func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, err := activityOutingFilter(database.CountingTotals, args.criteria(args.AllHistory), now, defaultActivitySelectionDays)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	metric := activityMetrics[args.metric()]
-	from, start, value, count := metric.overTime(filter)
-	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " "
-	switch groupBy := args.groupBy(); groupBy {
-	case "week", "month":
-		sql += fmt.Sprintf("SELECT date_trunc('%s', %s)::date AS period, %s AS value FROM %s GROUP BY period ORDER BY period", groupBy, start, value, from)
-	case "sport":
-		sql += fmt.Sprintf("SELECT u.sport_type AS period, %s AS value FROM units u WHERE %s GROUP BY u.sport_type ORDER BY value DESC", metric.units, filter.UnitWithSportSQL())
-	case "sport_tuple":
-		sql += fmt.Sprintf("SELECT CASE WHEN u.sub_type IS NULL OR u.sub_type = '' THEN u.sport_type ELSE u.sport_type || '/' || u.sub_type END AS period, u.sport_type, u.sub_type, %s AS value FROM units u WHERE %s GROUP BY u.sport_type, u.sub_type ORDER BY value DESC", metric.units, filter.UnitWithSportSQL())
-	default:
-		sql += fmt.Sprintf("SELECT %s AS value, %s AS activity_count FROM %s", value, count, from)
-	}
-	return sql, filter.QueryArgs(userID), criteria, nil
+type activityAggregate struct {
+	criteria                activitySelectionCriteria
+	defaultDays             int
+	metric, groupKey, group string
 }
 
-func buildAggregateTimeSeriesSQL(userID string, args aggregateTimeSeriesArgs, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, err := activityOutingFilter(database.CountingTotals, args.criteria(), now, defaultActivityTrendDays)
+func (a aggregateStatsArgs) aggregate() activityAggregate {
+	return activityAggregate{a.criteria(a.AllHistory), defaultActivitySelectionDays, activityMetricName(a.Metric), "group_by", a.groupBy()}
+}
+
+func (a aggregateTimeSeriesArgs) aggregate() activityAggregate {
+	return activityAggregate{a.criteria(), defaultActivityTrendDays, activityMetricName(a.Metric), "bucket", a.bucket()}
+}
+
+func activityMetricName(name string) string {
+	if metricUnits[name] == "" {
+		return "count"
+	}
+	return name
+}
+
+func (a activityAggregate) query(userID string, now time.Time) (string, []any, map[string]any, error) {
+	filter, criteria, err := activityOutingFilter(database.CountingTotals, a.criteria, now, a.defaultDays)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	from, start, value, count := activityMetrics[args.metric()].overTime(filter)
-	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) +
-		fmt.Sprintf(" SELECT date_trunc('%s', %s)::date AS period, %s AS value, %s AS activity_count FROM %s GROUP BY period ORDER BY period", args.bucket(), start, value, count, from)
+	sql := activityMetrics[a.metric].aggregateSQL(filter, a.group)
 	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
@@ -151,7 +171,7 @@ func buildComparePeriodSQL(userID string, period activityDates, criteria activit
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +
-		"(SELECT ROUND(COALESCE(AVG(u.avg_heart_rate), 0)::numeric, 1)::float8 FROM units u WHERE " + filter.UnitWithSportSQL() + ") AS avg_heart_rate, " +
+		"(SELECT ROUND(AVG(u.avg_heart_rate)::numeric, 1)::float8 FROM units u WHERE " + filter.UnitWithSportSQL() + ") AS avg_heart_rate, " +
 		"ROUND(COALESCE(SUM(o.elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
 		"FROM outings o"
 	return sql, filter.QueryArgs(userID)
