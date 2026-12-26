@@ -349,7 +349,7 @@ describe('PrivacyZoneEditor save requests', () => {
     })
   })
 
-  it.each([false, true])('preserves polygon geometry and centroid when editing=%s', async editing => {
+  it.each([false, true])('sends the polygon and centroid only when drawing a new shape (editing=%s)', async editing => {
     const ring = [
       [20, 10],
       [22, 10],
@@ -375,15 +375,17 @@ describe('PrivacyZoneEditor save requests', () => {
     await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
     expect(mocks.apiClient).toHaveBeenCalledWith(editing ? '/privacy-zones/synthetic-zone' : '/privacy-zones', {
       method: editing ? 'PUT' : 'POST',
-      body: {
-        name: 'Polygon',
-        lat: 11,
-        lng: 21,
-        radius_m: 200,
-        color: editing ? '#123456' : '#F97316',
-        zone_type: 'polygon',
-        polygon,
-      },
+      body: editing
+        ? { name: 'Polygon', color: zone.color }
+        : {
+            name: 'Polygon',
+            lat: 11,
+            lng: 21,
+            radius_m: 200,
+            color: '#F97316',
+            zone_type: 'polygon',
+            polygon,
+          },
     })
   })
 })

@@ -409,19 +409,3 @@ func (db *DB) EnsureEffortZoneJobs(ctx context.Context) (int, error) {
 	}
 	return startUserJobs(users, func(u string) (bool, error) { return db.InsertEffortZoneJob(ctx, u) })
 }
-
-// startEffortZoneJob starts the job after a zone change at once. The sweep
-// would find the queued checks as well, so a failure is only logged.
-func (db *DB) startEffortZoneJob(ctx context.Context, userID string) {
-	ctx = context.WithoutCancel(ctx)
-	n, err := db.CountEffortZoneChecks(ctx, userID)
-	if err == nil && n > 0 {
-		var started bool
-		if started, err = db.InsertEffortZoneJob(ctx, userID); started {
-			db.wakeLeaseJobRunner(userID)
-		}
-	}
-	if err != nil {
-		slog.Warn("privacy zone checks of efforts start with the next sweep", "user_id", userID, "error", err)
-	}
-}

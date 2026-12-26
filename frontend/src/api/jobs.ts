@@ -76,6 +76,7 @@ export interface ActiveJob {
     | 'segment_matching'
     | 'counting_refresh'
     | 'segment_effort_zones'
+    | 'privacy_tracks'
     // Value plausibility
     | 'value_check'
     | 'stream_recompute'

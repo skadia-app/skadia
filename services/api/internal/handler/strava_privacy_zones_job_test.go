@@ -16,12 +16,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestStravaPrivacyZonesRecomputeFailureMarksJobFailed(t *testing.T) {
+func TestStravaPrivacyZonesImportCompletesBeforeTrackRefresh(t *testing.T) {
 	pool := fusionTestPool(t)
 	db := &database.DB{Pool: pool}
 	ctx := context.Background()
 
 	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM strava_import_jobs WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM user_privacy_zones WHERE user_id = $1`, userID)
@@ -55,7 +56,7 @@ func TestStravaPrivacyZonesRecomputeFailureMarksJobFailed(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
-			RAISE EXCEPTION 'simulated track_public recompute failure';
+			RAISE EXCEPTION 'synthetic private detail' USING ERRCODE = '55P03';
 		END;
 		$$;
 		CREATE TRIGGER `+fn+` BEFORE UPDATE OF track_public ON activity_tracks
@@ -102,7 +103,59 @@ func TestStravaPrivacyZonesRecomputeFailureMarksJobFailed(t *testing.T) {
 	}
 
 	job := waitForImportJobTerminal(t, h.GetStravaImportJob, "/api/v1/import/strava/jobs/{id}", "/api/v1/import/strava/jobs/", userID, startResp.JobID)
-	if job["status"] != "failed" {
-		t.Fatalf("job status = %v, want failed (job=%+v)", job["status"], job)
+	if job["status"] != "completed" {
+		t.Fatalf("job status = %v, want completed (job=%+v)", job["status"], job)
+	}
+
+	// A transient lock conflict leaves the request intact. Replace it with
+	// a persistent error and make the delayed lease available immediately.
+	logs := captureLogs(t)
+	for n := 1; n <= 2; n++ {
+		runPrivacyTracks(t, h, userID)
+		var retries int
+		if err := pool.QueryRow(ctx, `SELECT (metadata->>'lease_retries')::int FROM background_jobs WHERE user_id=$1 AND job_type=$2 AND status='running'`, userID, database.JobTypePrivacyTracks).Scan(&retries); err != nil || retries != n {
+			t.Fatalf("transient failure %d: retries=%d, %v", n, retries, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE background_jobs SET lease_until=NULL WHERE user_id=$1 AND job_type=$2 AND status='running'`, userID, database.JobTypePrivacyTracks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var untouched bool
+	if err := pool.QueryRow(ctx, `SELECT attempts=0 AND last_error IS NULL FROM privacy_track_refreshes WHERE user_id=$1`, userID).Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("transient error counted: %v, %v", untouched, err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic private detail'; END; $$;`); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		runPrivacyTracks(t, h, userID)
+		var attempts int
+		if err := pool.QueryRow(ctx, `SELECT attempts FROM privacy_track_refreshes WHERE user_id=$1 AND last_error IS NOT NULL AND last_error NOT LIKE '%synthetic private detail%' `, userID).Scan(&attempts); err != nil || attempts != attempt {
+			t.Fatalf("attempt %d: stored %d, error %v", attempt, attempts, err)
+		}
+	}
+	if strings.Contains(logs.String(), "synthetic private detail") {
+		t.Fatal("log contained raw database error")
+	}
+	if _, err := db.EnsurePrivacyTrackJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := db.ClaimUserLeaseJob(ctx, "fourth", userID, []string{database.JobTypePrivacyTracks}, time.Minute); err != nil || job != nil {
+		t.Fatalf("unexpected fourth attempt %v, %v", job, err)
+	}
+	if _, err := pool.Exec(ctx, "DROP TRIGGER "+fn+" ON activity_tracks"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.CreatePrivacyZone(ctx, userID, "End", 46, 8.03, 400, model.DefaultPrivacyZoneColor, "circle", nil); err != nil {
+		t.Fatal(err)
+	}
+	runPrivacyTracks(t, h, userID)
+	var refreshed bool
+	if err := pool.QueryRow(ctx, `SELECT track_public IS NOT NULL AND NOT ST_IsEmpty(track_public)
+ AND EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
+ AND NOT EXISTS(SELECT FROM privacy_track_refreshes WHERE user_id=$2)
+ FROM activity_tracks WHERE activity_id=$1`, act.ID, userID).Scan(&refreshed); err != nil || !refreshed {
+		t.Fatalf("refresh after a new change: %v, %v", refreshed, err)
 	}
 }

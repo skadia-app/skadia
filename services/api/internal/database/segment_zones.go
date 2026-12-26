@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
@@ -49,27 +50,33 @@ func LockZonesForEffortsTx(ctx context.Context, tx pgx.Tx, riderID string) error
 	return lockPrivacyZonesTx(ctx, tx, riderID, false)
 }
 
+// PrivacyZoneChange describes the effects of a committed zone edit.
+type PrivacyZoneChange struct {
+	model.ZoneHidden
+	ShapesChanged bool
+}
+
 // ChangePrivacyZonesTx runs change, which writes zones of the user. It is the
 // only way to write them. A new, larger, moved or enabled zone takes
 // precedence over earlier decisions: every visible segment, place and region
 // that lies in the added area becomes private, and the owner is notified. The
-// result names them. All efforts of the user are queued for a check against the
-// new zones, and nobody else sees them until then if the zones grew. If any of
-// this fails, the zones do not change either.
-func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) (hidden model.ZoneHidden, err error) {
+// result names them and reports whether active zone shapes changed.
+// Changed shapes queue both the track refresh and the check of all efforts.
+// Nobody else sees those efforts until the check finishes if the zones grew.
+func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) (result PrivacyZoneChange, err error) {
 	if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
-		return hidden, err
+		return result, err
 	}
 	before, err := activePrivacyZoneShapesTx(ctx, tx, userID)
 	if err != nil {
-		return hidden, err
+		return result, err
 	}
 	if err := change(tx); err != nil {
-		return hidden, err
+		return result, err
 	}
 	after, err := activePrivacyZoneShapesTx(ctx, tx, userID)
 	if err != nil {
-		return hidden, err
+		return result, err
 	}
 	// Zones that stay as they are do not take part: overlaying them with
 	// themselves would leave slivers along their borders.
@@ -80,22 +87,29 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 		}
 	}
 	if len(changed) == 0 && len(before) == len(after) {
-		return hidden, nil
+		return result, nil
 	}
 	added, err := addedZoneAreaTx(ctx, tx, changed, slices.Collect(maps.Values(before)))
 	if err != nil {
-		return hidden, err
+		return result, err
 	}
-	if err := enqueueEffortZoneChecksTx(ctx, tx, userID, added != nil); err != nil || added == nil {
-		return hidden, err
+	if err := enqueueEffortZoneChecksTx(ctx, tx, userID, added != nil); err != nil {
+		return result, err
 	}
-	if hidden.Segments, err = hideSegmentsInAreaTx(ctx, tx, userID, added, false, ""); err != nil {
-		return model.ZoneHidden{}, err
+	if err := enqueuePrivacyTrackRefreshTx(ctx, tx, userID); err != nil {
+		return result, err
 	}
-	if hidden.Places, hidden.Regions, err = hideTargetObjectsInAreaTx(ctx, tx, userID, added); err != nil {
-		return model.ZoneHidden{}, err
+	result.ShapesChanged = true
+	if added == nil {
+		return result, nil
 	}
-	return hidden, nil
+	if result.Segments, err = hideSegmentsInAreaTx(ctx, tx, userID, added, false, ""); err != nil {
+		return PrivacyZoneChange{}, err
+	}
+	if result.Places, result.Regions, err = hideTargetObjectsInAreaTx(ctx, tx, userID, added); err != nil {
+		return PrivacyZoneChange{}, err
+	}
+	return result, nil
 }
 
 // hideSegmentsInAreaTx makes the visible segments of the user that touch the
@@ -182,19 +196,38 @@ func notifyHiddenByZoneTx(ctx context.Context, tx pgx.Tx, userID string, notice 
 }
 
 // changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own and
-// starts the check of the efforts.
+// starts both jobs once the new shapes are visible.
 func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func(pgx.Tx) error) (model.ZoneHidden, error) {
-	var hidden model.ZoneHidden
+	var result PrivacyZoneChange
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var err error
-		hidden, err = ChangePrivacyZonesTx(ctx, tx, userID, change)
+		result, err = ChangePrivacyZonesTx(ctx, tx, userID, change)
 		return err
 	})
 	if err != nil {
 		return model.ZoneHidden{}, err
 	}
-	db.startEffortZoneJob(ctx, userID)
-	return hidden, nil
+	if result.ShapesChanged {
+		db.startZoneJob(ctx, userID, JobTypeSegmentEffortZones, db.CountEffortZoneChecks, db.InsertEffortZoneJob)
+		db.startZoneJob(ctx, userID, JobTypePrivacyTracks, db.CountPrivacyTrackRefreshes, db.InsertPrivacyTrackJob)
+	}
+	return result.ZoneHidden, nil
+}
+
+// A failed start after commit is harmless. The sweep finds the request.
+func (db *DB) startZoneJob(ctx context.Context, userID, jobType string,
+	count func(context.Context, string) (int64, error), insert func(context.Context, string) (bool, error)) {
+	ctx = context.WithoutCancel(ctx)
+	n, err := count(ctx, userID)
+	if err == nil && n > 0 {
+		var started bool
+		if started, err = insert(ctx, userID); started {
+			db.wakeLeaseJobRunner(userID)
+		}
+	}
+	if err != nil {
+		slog.Warn("zone job will start with the next sweep", "job_type", jobType, "user_id", userID, "error", err)
+	}
 }
 
 func activePrivacyZoneShapesTx(ctx context.Context, tx pgx.Tx, userID string) (map[string][]byte, error) {

@@ -112,6 +112,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeSegmentEffortZones: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runSegmentEffortZonesJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypePrivacyTracks: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runPrivacyTracksJob(ctx, job, workerID, ttl)
+	},
 	database.JobTypeWorkshopTakeover: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runWorkshopTakeoverJob(ctx, job, workerID, ttl)
 	},
@@ -126,6 +129,7 @@ var leaseJobLongTypes = map[string]bool{
 	database.JobTypeValueCheck:       true,
 	database.JobTypeValueBulk:        true,
 	database.JobTypeWorkshopTakeover: true,
+	database.JobTypePrivacyTracks:    true,
 }
 
 func leaseJobTypes() []string {
@@ -358,6 +362,7 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	r.ensureJobsOf(ctx, database.JobTypeCountingRefresh, r.db.EnsureCountingRefreshJobs)
 	r.ensureJobsOf(ctx, database.JobTypeValueTransition, r.db.EnsureValueTransitionJobs)
 	r.ensureJobsOf(ctx, database.JobTypeSegmentEffortZones, r.db.EnsureEffortZoneJobs)
+	r.ensureJobsOf(ctx, database.JobTypePrivacyTracks, r.db.EnsurePrivacyTrackJobs)
 	r.ensureWorkshopTakeoverJobs(ctx)
 }
 

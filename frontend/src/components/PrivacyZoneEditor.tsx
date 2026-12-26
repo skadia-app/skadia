@@ -204,6 +204,12 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // Polygon mode
       if (polygonPoints.length < 3 || !polygonClosed) return
       const polygonGeoJSON = buildPolygonGeoJSON(polygonPoints)
+      // The response can round the vertices. Sending them back would move the boundary.
+      if (zone?.zone_type === 'polygon' && polygonGeoJSON === buildPolygonGeoJSON(parseInitialPolygon())) {
+        const pin = offsetPinEnabled ? { lat: saveLat, lng: saveLng } : {}
+        updateMut.mutate({ id: zone.id, data: { name: trimmed, color, ...pin } })
+        return
+      }
       // If no offset pin, use centroid as the stored lat/lng
       const [cLng, cLat] = offsetPinEnabled
         ? [saveLng, saveLat]

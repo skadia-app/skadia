@@ -1545,6 +1545,7 @@
       "streamRecompute": "Ricalcolo dei dati del percorso",
       "valueTransition": "Modifica del valore",
       "valueBulk": "Modifica collettiva dei valori",
+      "privacyTracks": "Applica le zone private alle tracce e alla heatmap",
       "segmentEffortZones": "Verifica i tempi dei segmenti nelle zone private"
     },
     "status": {
