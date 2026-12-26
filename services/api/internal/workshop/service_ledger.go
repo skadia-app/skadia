@@ -274,8 +274,11 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 		}
 	}
 	// The first recorded work establishes a start the records left open.
+	corrections := map[string]int{}
 	for i := range l.Tasks {
-		if a := &l.Tasks[i]; a.UnknownStart && !first[a.ID].IsZero() {
+		a := &l.Tasks[i]
+		corrections[a.ID] = i
+		if a.UnknownStart && !first[a.ID].IsZero() {
 			a.Start, a.UnknownStart, a.StartStated = first[a.ID], false, true
 		}
 	}
@@ -284,27 +287,35 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 	}
 	for _, d := range s.Intervals {
 		ref := LegacyReference{legacyInterval, d.ID}
+		id := ref.JournalID()
+		oneOff := d.Recurring != nil && !*d.Recurring
+		cached := !hasLog[d.ID] && !d.LastServiceAt.IsZero()
 		if omit, err := skip(ref, d.PartID); err != nil {
 			return err
 		} else if omit {
+			// A correction replaces the definition, not the evidence of completion.
+			// Older journals may already have a later completion of the corrected task.
+			if i, ok := corrections[id]; ok && oneOff && cached && first[id].IsZero() {
+				a := &l.Tasks[i]
+				a.ImportedCompletion = a.OneOff && !a.UnknownStart && a.Start.Equal(d.LastServiceAt)
+			}
 			continue
 		}
-		id := ref.JournalID()
 		target := Target{PartTarget, d.PartID}
 		start := first[id]
-		if !hasLog[d.ID] && !d.LastServiceAt.IsZero() && (start.IsZero() || d.LastServiceAt.Before(start)) {
+		if cached && (start.IsZero() || d.LastServiceAt.Before(start)) {
 			start = d.LastServiceAt
 		}
 		unknown := start.IsZero()
 		if unknown {
 			start = takeover
 		}
-		a := MaintenanceTask{ID: id, Target: target, Start: start, Zone: cmp.Or(s.Zone, zone), OneOff: d.Recurring != nil && !*d.Recurring,
+		a := MaintenanceTask{ID: id, Target: target, Start: start, Zone: cmp.Or(s.Zone, zone), OneOff: oneOff,
 			Conditions: []MaintenanceCondition{{Metric: gearmetrics.LimitMetric(d.Metric), Limit: d.Limit}}}
 		if d.Recurring == nil || strings.TrimSpace(d.Name) == "" {
 			l.Conflicts = append(l.Conflicts, LegacyConflict{Target: target, Record: ref, Code: "service_definition_incomplete", Source: ref.Kind})
 		}
-		l.Tasks = append(l.Tasks, ServiceTask{MaintenanceTask: a, Name: d.Name, UnknownStart: unknown, StartStated: !unknown, ImportedCompletion: a.OneOff && !hasLog[d.ID] && !d.LastServiceAt.IsZero()})
+		l.Tasks = append(l.Tasks, ServiceTask{MaintenanceTask: a, Name: d.Name, UnknownStart: unknown, StartStated: !unknown, ImportedCompletion: oneOff && cached})
 	}
 	if len(replaced) > 0 {
 		return fmt.Errorf("unknown imported service")

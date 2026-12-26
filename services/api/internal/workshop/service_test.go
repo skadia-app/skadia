@@ -368,3 +368,31 @@ func TestCalendarIntervalBeginsAtFirstMounting(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceRenameKeepsImportedCompletion(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{Intervals: []LegacyServiceInterval{
+		{ID: "initial", PartID: part.ID, Name: "Initial", Metric: Uses, Limit: 5, Recurring: new(false), LastServiceAt: serviceAt(2)},
+	}}
+	task := serviceLedgerFor(t, nil, legacy).Tasks[0]
+	definition := task.Definition()
+	definition.Name = "Initial inspection"
+	rename := serviceOp(t, 1, "rename", part, 6, ServiceChange{Task: &definition, Legacy: task.Source()}, "")
+	view := func(history ...Operation) TaskStatus {
+		l := serviceLedgerFor(t, history, legacy)
+		return serviceViewFor(t, l, Projection{Zone: "UTC"}, NewUsageIndex(nil, time.UTC)).Tasks[0]
+	}
+	if a := view(rename); a.State != Completed || a.LastServiceID != "" || !a.Since.Equal(task.Start) {
+		t.Errorf("renamed task lost its completion: %+v", a)
+	}
+
+	// Older clients could record work after the rename. Its history must still replay.
+	work := serviceOp(t, 2, "work", part, 7, ServiceChange{Event: &ServiceWork{TaskIDs: []string{task.ID}}}, "")
+	if a := view(rename, work); a.State != Completed || a.LastServiceID != work.ID {
+		t.Fatalf("recorded completion lost: %+v", a)
+	}
+	cancel := serviceOp(t, 3, "cancel", part, 8, ServiceChange{}, work.ID)
+	if a := view(rename, work, cancel); a.State != Completed || a.LastServiceID != "" {
+		t.Fatalf("cancelling later work lost the original completion: %+v", a)
+	}
+}
