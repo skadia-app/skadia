@@ -343,7 +343,7 @@ func TestImportedLiftRequests(t *testing.T) {
 	runID := e.queueRun(t, e.imported)
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/recompute", `{"operation_id":"` + uuid.NewString() + `"}`},
-		{http.MethodPost, "/reverse", `{}`},
+		{http.MethodPost, "/reverse", reverseBody(t, e.h, e.imported, e.userID)},
 	} {
 		if status, answer := request(tc.method, tc.path, tc.body); status != http.StatusUnprocessableEntity || answer["code"] != "segment_lift_managed" {
 			t.Errorf("%s = %d %v, want 422 segment_lift_managed", tc.path, status, answer)

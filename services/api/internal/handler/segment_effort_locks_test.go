@@ -171,13 +171,27 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			return store(ctx, e, db, scope, &claim)
 		},
 	}
-	others := map[string]segmentLockStep{
-		"change of the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+	changeSegment := func(kind string) segmentLockStep {
+		return func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			_, err := db.UpdateSegment(ctx, e.drawn, e.userID, false, &model.SegmentUpdate{
 				Bidirectional: new(false),
-				VersionChange: &model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection},
+				VersionChange: &model.SegmentVersionChange{Kind: kind},
 			})
 			return err
+		}
+	}
+	others := map[string]segmentLockStep{
+		"change of the segment": changeSegment(model.SegmentVersionChangeCorrection),
+		"new segment version":   changeSegment(model.SegmentVersionChangeNew),
+		"reverse the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+			segment, err := db.GetSegmentWithOptions(ctx, e.drawn, e.userID, false, database.GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			if segment == nil {
+				return database.ErrSegmentNotFound
+			}
+			return db.ReverseSegment(ctx, e.drawn, e.userID, segment.State)
 		},
 		"deletion of the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			return db.DeleteSegment(ctx, e.userID, e.drawn, false)

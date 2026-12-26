@@ -123,7 +123,7 @@ func TestVersionOfTodayKeepsDetails_DB(t *testing.T) {
 
 	trailID := s.createOpen(t, `"segment_type":"trail","bidirectional":false,"segment_type_meta":{"mtb_scale":"3"}`)
 	expect("created", trailID, `{"mtb_scale": "3"}`)
-	s.request(t, http.MethodPost, "/api/v1/segments/"+trailID+"/reverse", s.userID, "", http.StatusOK)
+	s.request(t, http.MethodPost, "/api/v1/segments/"+trailID+"/reverse", s.userID, reverseBody(t, s.h, trailID, s.userID), http.StatusOK)
 	expect("reversed", trailID, `{"mtb_scale": "3"}`)
 
 	lapID := s.create(t, s.ride(t, lapRide(lapSquare400, lapSquare400)), `{"type":"LineString","coordinates":[[0,0],[0.0009,0],[0.0009,0.0009],[0,0.0009],[0,0]]}`)

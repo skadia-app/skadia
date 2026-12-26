@@ -43,6 +43,7 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 	r.Post("/api/v1/segments", h.CreateSegment)
 	r.Get("/api/v1/segments", h.ListSegments)
 	r.Get("/api/v1/segments/{id}", h.GetSegment)
+	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
 	userID := insertTestUser(t, pool)
 	body := `{
@@ -85,6 +86,10 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 		t.Fatalf("checkpoint list did not include %s: %#v", seg.ID, list.Segments)
 	}
 
+	if strings.Contains(rec.Body.String(), `"state":`) {
+		t.Fatal("segment list includes edit state")
+	}
+
 	rec = performSegmentRequest(t, r, http.MethodGet, "/api/v1/segments/"+seg.ID+"?include_geojson=true&include_controls=true", "", userID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status = %d, want 200; body: %s", rec.Code, rec.Body.String())
@@ -104,6 +109,11 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 	}
 	if detail.Controls[0].Role != model.CheckpointControlStart || detail.Controls[1].Role != model.CheckpointControlFinish {
 		t.Fatalf("detail control roles = %#v", detail.Controls)
+	}
+
+	rec = performSegmentRequest(t, r, http.MethodPost, "/api/v1/segments/"+seg.ID+"/reverse", reverseBody(t, h, seg.ID, userID), userID)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "checkpoint") {
+		t.Fatalf("reverse checkpoint status = %d, body: %s", rec.Code, rec.Body)
 	}
 
 	rec = performSegmentRequest(t, r, http.MethodGet, "/api/v1/segments?include_controls=true", "", userID)

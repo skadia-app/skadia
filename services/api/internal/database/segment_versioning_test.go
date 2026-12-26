@@ -117,9 +117,16 @@ func TestFollowUpSegmentVersionsConsistentAcrossSettingsReverseAndRoute(t *testi
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx) //nolint:errcheck
-		newVersionID, _, err := db.ReverseActiveSegmentVersionTx(ctx, tx, segmentID, actorID, "ignored-op-id")
+		if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, ownerID, false); err != nil {
+			t.Fatal(err)
+		}
+		at, err := currentDBTimeTx(ctx, tx)
 		if err != nil {
-			t.Fatalf("ReverseActiveSegmentVersionTx: %v", err)
+			t.Fatal(err)
+		}
+		newVersionID, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorID, at)
+		if err != nil {
+			t.Fatalf("reverseActiveSegmentVersionAtTx: %v", err)
 		}
 		if err := tx.Commit(ctx); err != nil {
 			t.Fatal(err)

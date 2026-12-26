@@ -236,7 +236,6 @@ type segmentFollowUpVersionInput struct {
 
 type segmentFollowUpVersionResult struct {
 	VersionID             string
-	EquivalenceGroupID    string
 	CompatibilityEvidence map[string]any
 }
 
@@ -349,13 +348,8 @@ func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, inp
 	if err := insertSegmentVersionRevisionTx(ctx, tx, input.SegmentID, input.ActorUserID, input.Operation, input.Reason, before, after, &at, nextFutureAt, recalcRunID, operationID); err != nil {
 		return res, err
 	}
-	groupID, err := activeLeaderboardEquivalenceGroupTx(ctx, tx, input.SegmentID, versionID)
-	if err != nil {
-		return res, err
-	}
 	return segmentFollowUpVersionResult{
 		VersionID:             versionID,
-		EquivalenceGroupID:    groupID,
 		CompatibilityEvidence: evidence,
 	}, nil
 }
@@ -465,21 +459,52 @@ func scanSegmentVersionRevisions(rows pgx.Rows) ([]model.SegmentVersionRevision,
 	return revisions, nil
 }
 
-func (db *DB) ReverseActiveSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, _ string) (string, string, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR UPDATE`, segmentID); err != nil {
-		return "", "", fmt.Errorf("lock segment for reverse: %w", err)
-	}
-	now, err := currentDBTimeTx(ctx, tx)
-	if err != nil {
-		return "", "", err
-	}
-	return db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorUserID, now)
+// ReverseSegment compares the editor's state only once the row lock is held.
+// A waiting request sees any version committed by the previous writer.
+func (db *DB) ReverseSegment(ctx context.Context, segmentID, actorUserID, expected string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		current, err := lockSegmentForUpdateTx(ctx, tx, segmentID, actorUserID, false)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSegmentNotFound
+		}
+		if expected == "" {
+			return ErrSegmentStateRequired
+		}
+		at, err := currentDBTimeTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		state, err := readSegmentEditState(ctx, tx, segmentID, actorUserID, false, &at)
+		if err != nil {
+			return err
+		}
+		if expected != state.token {
+			return ErrSegmentChanged
+		}
+		switch {
+		case current.mapLift:
+			return ErrSegmentOSMLift
+		case current.segmentType == SegmentTypeLap:
+			return ErrLapSegmentCannotBeReversed
+		case current.checkpoint:
+			return fmt.Errorf("%w: checkpoint courses cannot be reversed", ErrSegmentValidation)
+		case state.readOnly:
+			return ErrSegmentVersionsReadOnly
+		}
+		if _, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorUserID, at); err != nil {
+			return err
+		}
+		return UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
+	})
 }
 
-func (db *DB) reverseActiveSegmentVersionAtTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, at time.Time) (string, string, error) {
+func (db *DB) reverseActiveSegmentVersionAtTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, at time.Time) (string, error) {
 	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	// Swap uphill and downhill after capturing the before-snapshot and before
 	// inserting the reversed version, so both the revision log and the new
@@ -495,7 +520,7 @@ func (db *DB) reverseActiveSegmentVersionAtTx(ctx context.Context, tx pgx.Tx, se
 		  AND segment_type <> 'lift'
 		  AND climb_type IN ('bergauf', 'bergab')
 	`, segmentID); err != nil {
-		return "", "", fmt.Errorf("swap segment climb type on reverse: %w", err)
+		return "", fmt.Errorf("swap segment climb type on reverse: %w", err)
 	}
 	res, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
 		SegmentID:           segmentID,
@@ -509,9 +534,9 @@ func (db *DB) reverseActiveSegmentVersionAtTx(ctx context.Context, tx pgx.Tx, se
 		Recalculate:         true,
 	})
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	return res.VersionID, res.EquivalenceGroupID, nil
+	return res.VersionID, nil
 }
 
 func authorizeSegmentOwnerTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, isAdmin bool) error {
@@ -764,22 +789,6 @@ func equivalenceRetireVersionIDs(versionID, sourceVersionID string) []string {
 		return []string{versionID}
 	}
 	return []string{versionID, sourceVersionID}
-}
-
-func activeLeaderboardEquivalenceGroupTx(ctx context.Context, tx pgx.Tx, segmentID, versionID string) (string, error) {
-	var groupID string
-	if err := tx.QueryRow(ctx, `
-		SELECT gv.group_id
-		FROM segment_leaderboard_equivalence_group_versions gv
-		JOIN segment_leaderboard_equivalence_groups g ON g.id = gv.group_id
-		WHERE gv.segment_version_id = $1
-		  AND gv.leaderboard_surface = 'default'
-		  AND gv.retired_at IS NULL
-		  AND g.segment_id = $2
-	`, versionID, segmentID).Scan(&groupID); err != nil {
-		return "", fmt.Errorf("load active leaderboard equivalence group: %w", err)
-	}
-	return groupID, nil
 }
 
 func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operationID, reason string, fromAt, untilAt *time.Time) (*string, error) {

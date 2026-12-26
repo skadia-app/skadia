@@ -6442,6 +6442,8 @@
       "recalculating": "Las actividades se están evaluando de nuevo. Los tiempos y la clasificación aún pueden cambiar.",
       "reversedTitle": "Segmento invertido",
       "reversedMessage": "Los intentos anteriores siguen asignados a su versión original.",
+      "changed": "El segmento ha cambiado desde que lo abriste",
+      "changedMessage": "El cuadro de diálogo muestra ahora los nuevos valores. Se han descartado los cambios sin guardar.",
       "reverseFailed": "Error al invertir"
     },
     "modals": {

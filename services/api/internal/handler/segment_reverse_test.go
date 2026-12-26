@@ -17,25 +17,18 @@ type ReverseResponse struct {
 	EffortsUpdated int `json:"efforts_updated"`
 }
 
-// TestAdvisoryLockKeyForSegmentReverse derives a stable int64 from the segment UUID,
-// namespaced with "segment.reverse." so it cannot collide with advisory-locks
-// used elsewhere.
-func TestAdvisoryLockKeyForSegmentReverse(t *testing.T) {
-	k1 := advisoryLockKeyForSegmentReverse("00000000-0000-0000-0000-000000000001")
-	k2 := advisoryLockKeyForSegmentReverse("00000000-0000-0000-0000-000000000001")
-	if k1 != k2 {
-		t.Fatal("lock-key should be deterministic for same input")
+func TestReverseSegmentRejectsLap_DB(t *testing.T) {
+	pool := fusionTestPool(t)
+	user := insertTestUser(t, pool)
+	id := insertTestSegment(t, pool, user, TestSegmentOpts{SegmentType: "lap", Track: "LINESTRING(0 0,1 1,0 0)", Bidirectional: new(false)})
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Post("/segments/{id}/reverse", h.ReverseSegment)
+	rec := performSegmentRequest(t, r, http.MethodPost, "/segments/"+id+"/reverse", reverseBody(t, h, id, user), user)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "lap segments") {
+		t.Fatalf("lap: %d %s", rec.Code, rec.Body)
 	}
 }
-
-func TestErrLapSegmentCannotBeReversed(t *testing.T) {
-	err := errLapSegmentCannotBeReversed
-	if err == nil {
-		t.Fatal("errLapSegmentCannotBeReversed must not be nil")
-	}
-}
-
-// --- DB-integration tests ---
 
 func TestReverseSegmentFlipsGeometryAndEfforts_DB(t *testing.T) {
 	pool := fusionTestPool(t)
@@ -51,7 +44,7 @@ func TestReverseSegmentFlipsGeometryAndEfforts_DB(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
-	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
+	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", strings.NewReader(reverseBody(t, h, segmentID, userID)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -150,7 +143,7 @@ func TestReverseSegmentPreservesSameActivityOppositeDirectionEfforts_DB(t *testi
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
-	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
+	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", strings.NewReader(reverseBody(t, h, segmentID, userID)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -174,7 +167,7 @@ func TestReverseSegmentPreservesSameActivityOppositeDirectionEfforts_DB(t *testi
 	}
 }
 
-func TestReverseSegmentUsesActiveVersionBeforeFutureVersion_DB(t *testing.T) {
+func TestReverseSegmentRefusesFutureVersion_DB(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 
@@ -201,39 +194,17 @@ func TestReverseSegmentUsesActiveVersionBeforeFutureVersion_DB(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
-	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
+	req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", strings.NewReader(reverseBody(t, h, segmentID, userID)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("Code = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), "segment_versions_read_only") {
+		t.Fatalf("future: %d %s", rec.Code, rec.Body)
 	}
-
-	var versionNumber int
-	var validUntil time.Time
-	var track string
-	var reversed bool
-	err := pool.QueryRow(ctx, `
-		SELECT version_number, valid_until_at, ST_AsText(track), reversed
-		FROM segment_versions
-		WHERE segment_id = $1
-		ORDER BY version_number DESC
-		LIMIT 1`, segmentID).Scan(&versionNumber, &validUntil, &track, &reversed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if versionNumber != 3 {
-		t.Fatalf("new version_number = %d, want 3", versionNumber)
-	}
-	if !validUntil.Equal(futureAt) {
-		t.Fatalf("new valid_until_at = %v, want future boundary %v", validUntil, futureAt)
-	}
-	if track != "LINESTRING(2 2,1 1,0 0)" {
-		t.Fatalf("new track = %q, want reversed currently active v1 track", track)
-	}
-	if !reversed {
-		t.Fatal("new version is not marked as reversed against v1")
+	var versions int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM segment_versions WHERE segment_id=$1`, segmentID).Scan(&versions); err != nil || versions != 2 {
+		t.Fatalf("versions=%d, %v", versions, err)
 	}
 }
 
@@ -259,7 +230,7 @@ func TestReverseSegmentForbiddenForNonOwner_DB(t *testing.T) {
 	}
 }
 
-func TestReverseSegmentAllowsAdminOnForeignSegment_DB(t *testing.T) {
+func TestReverseSegmentRefusesAdminOnForeignSegment_DB(t *testing.T) {
 	pool := fusionTestPool(t)
 
 	ownerID := insertTestUser(t, pool)
@@ -276,8 +247,8 @@ func TestReverseSegmentAllowsAdminOnForeignSegment_DB(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Errorf("Code = %d, want 200", rec.Code)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("Code = %d, want 403", rec.Code)
 	}
 }
 
@@ -293,12 +264,12 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
-	// 2 concurrent requests
+	body := reverseBody(t, h, segmentID, userID)
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
 	for range 2 {
 		wg.Go(func() {
-			req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
+			req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", strings.NewReader(body))
 			req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
@@ -308,13 +279,14 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 	wg.Wait()
 	close(results)
 
+	counts := map[int]int{}
 	for code := range results {
-		if code != http.StatusOK {
-			t.Errorf("Concurrent reverse code = %d, want 200", code)
-		}
+		counts[code]++
+	}
+	if counts[200] != 1 || counts[409] != 1 {
+		t.Errorf("results=%v, want one success and one conflict", counts)
 	}
 
-	// Net effect of 2 reverses = original track
 	var track string
 	err := pool.QueryRow(context.Background(),
 		`SELECT ST_AsText(sv.track) FROM segment_versions sv
@@ -323,8 +295,8 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if track != "LINESTRING(0 0,1 1)" {
-		t.Errorf("track = %q, want LINESTRING(0 0,1 1)", track)
+	if track != "LINESTRING(1 1,0 0)" {
+		t.Errorf("track = %q, want LINESTRING(1 1,0 0)", track)
 	}
 }
 
@@ -339,7 +311,7 @@ func TestReverseSegmentSwapsClimbTypeAndRecordsRevision_DB(t *testing.T) {
 
 	reverseOnce := func(segID string) {
 		t.Helper()
-		req := httptest.NewRequest("POST", "/api/v1/segments/"+segID+"/reverse", nil)
+		req := httptest.NewRequest("POST", "/api/v1/segments/"+segID+"/reverse", strings.NewReader(reverseBody(t, h, segID, userID)))
 		req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

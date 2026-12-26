@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   openModal: vi.fn(),
   addToast: vi.fn(),
+  clearGroup: vi.fn(),
 }))
 
 vi.mock('@/api/segments', async () => {
@@ -38,7 +39,7 @@ vi.mock('@/lib/modal', () => ({
 }))
 
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: mocks.addToast }),
+  useToast: () => ({ addToast: mocks.addToast, clearGroup: mocks.clearGroup }),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -82,6 +83,7 @@ vi.mock('./target-objects/VisibilityAccessField', () => ({
 function segmentFixture(overrides: Partial<Segment> = {}): Segment {
   return {
     id: 'seg-1',
+    state: 'initial-state',
     name: 'Privates Segment',
     sport_group: 'bike',
     segment_type: 'standard',
@@ -99,6 +101,7 @@ function segmentFixture(overrides: Partial<Segment> = {}): Segment {
 }
 
 function renderModal(segment: Segment = segmentFixture(), focusVisibility = false) {
+  mocks.fetchSegment.mockResolvedValue(segment)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -120,13 +123,13 @@ describe('SegmentEditModal', () => {
     mocks.getMe.mockReset()
     mocks.openModal.mockReset()
     mocks.addToast.mockReset()
-    mocks.fetchSegment.mockImplementation((id: string) => Promise.resolve(segmentFixture({ id })))
+    mocks.clearGroup.mockReset()
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
   it('starts at the visibility on request', async () => {
     renderModal(segmentFixture(), true)
-    expect(screen.getByRole('combobox', { name: 'Sichtbarkeit' })).toHaveFocus()
+    expect(await screen.findByRole('combobox', { name: 'Sichtbarkeit' })).toHaveFocus()
   })
 
   it('marks checkpoint controls immutable and saves only changed metadata', async () => {
@@ -153,10 +156,10 @@ describe('SegmentEditModal', () => {
   it('offers no change between lap courses and other types', async () => {
     const offered = () => screen.getAllByRole('radio').map(pill => pill.textContent)
     const close = renderModal(segmentFixture({ segment_type: 'lap' }))
-    expect(offered()).toEqual(['Rundkurs'])
+    await waitFor(() => expect(offered()).toEqual(['Rundkurs']))
     close()
     renderModal()
-    expect(offered()).toContain('Standard')
+    await waitFor(() => expect(offered()).toContain('Standard'))
     expect(offered()).not.toContain('Rundkurs')
   })
 
@@ -511,7 +514,7 @@ describe('SegmentEditModal', () => {
     let known: (me: unknown) => void = () => {}
     mocks.getMe.mockReturnValueOnce(new Promise(resolve => (known = resolve)))
     renderModal()
-    expect(direction()).toBeDisabled()
+    await waitFor(() => expect(direction()).toBeDisabled())
     expect(screen.queryByText(/wem das Segment gehört/)).not.toBeInTheDocument()
     act(() => known({ user_id: 'user-1', is_admin: false }))
     await waitFor(() => expect(direction()).toBeEnabled())
@@ -544,7 +547,6 @@ describe('SegmentEditModal', () => {
     'announces elevation profile swap ($swap) in reverse dialog for $segment_type/$climb_type',
     async ({ segment_type, climb_type, effort_count, swap }) => {
       const seg = segmentFixture({ segment_type, climb_type, effort_count })
-      mocks.fetchSegment.mockResolvedValue(seg)
       renderModal(seg)
 
       const reverseBtn = await screen.findByRole('button', { name: /Richtung umkehren/ })
@@ -559,6 +561,68 @@ describe('SegmentEditModal', () => {
       }
     },
   )
+
+  it('retries a failed load and keeps focus inside the editor', async () => {
+    mocks.fetchSegment.mockRejectedValueOnce(new Error('offline'))
+    renderModal()
+    const dialog = screen.getByRole('dialog', { name: 'Segment bearbeiten' })
+    expect(within(dialog).getByRole('status')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Fehler beim Laden dieser Ansicht')
+    const retry = within(dialog).getByRole('button', { name: 'Erneut versuchen' })
+    retry.focus()
+    fireEvent.click(retry)
+    await screen.findByDisplayValue('Privates Segment')
+    expect(mocks.fetchSegment).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('dialog', { name: 'Segment bearbeiten' }).contains(document.activeElement)).toBe(true)
+  })
+
+  it('offers no reversal for a read-only timeline', async () => {
+    renderModal(segmentFixture({ versions_read_only: true }))
+    await screen.findByDisplayValue('Privates Segment')
+    expect(screen.queryByRole('button', { name: /Richtung umkehren/ })).not.toBeInTheDocument()
+  })
+
+  it('reverses the loaded snapshot and requires confirmation again after a conflict', async () => {
+    let loaded!: (segment: Segment) => void
+    mocks.fetchSegment
+      .mockReturnValueOnce(new Promise<Segment>(resolve => (loaded = resolve)))
+      .mockResolvedValueOnce(segmentFixture({ state: 'second', name: 'Updated' }))
+    mocks.reverseSegment
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce({ efforts_updated: 0 })
+    const close = renderModal(segmentFixture({ state: 'stale' }))
+    expect(screen.queryByRole('button', { name: /Richtung umkehren/ })).not.toBeInTheDocument()
+    loaded(segmentFixture({ state: 'first', name: 'Loaded' }))
+    const confirm = async () => {
+      const button = await screen.findByRole('button', { name: /Richtung umkehren/ })
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      press(await latestModal('Richtung umkehren?'), 'Umkehren')
+    }
+    fireEvent.change(await screen.findByDisplayValue('Loaded'), { target: { value: 'Unsaved' } })
+    await confirm()
+    await screen.findByDisplayValue('Updated')
+    expect(screen.getByRole('dialog', { name: 'Segment bearbeiten' }).contains(document.activeElement)).toBe(true)
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Das Segment wurde inzwischen geändert',
+        message: 'Der Dialog zeigt jetzt die neuen Werte. Nicht gespeicherte Eingaben wurden verworfen.',
+        group: expect.any(String),
+      }),
+    )
+    const conflictGroup = mocks.addToast.mock.calls[0][0].group
+    mocks.clearGroup.mockClear()
+    expect(mocks.reverseSegment.mock.calls).toEqual([['seg-1', 'first']])
+    expect(close).not.toHaveBeenCalled()
+    await confirm()
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(mocks.clearGroup).toHaveBeenCalledWith(conflictGroup)
+    expect(mocks.clearGroup.mock.invocationCallOrder[0]).toBeLessThan(mocks.reverseSegment.mock.invocationCallOrder[1])
+    expect(mocks.reverseSegment.mock.calls).toEqual([
+      ['seg-1', 'first'],
+      ['seg-1', 'second'],
+    ])
+  })
 
   it('invalidates all segment result query keys after reversing and after saving', async () => {
     const queryClient = new QueryClient({
@@ -579,10 +643,15 @@ describe('SegmentEditModal', () => {
 
     const reverseBtn = await screen.findByRole('button', { name: /Richtung umkehren/ })
     await waitFor(() => expect(reverseBtn).toBeEnabled())
+    mocks.fetchSegment.mockResolvedValueOnce(segmentFixture({ state: 'background' }))
+    await act(async () => queryClient.invalidateQueries({ queryKey: ['segment', seg.id] }))
+    expect(mocks.fetchSegment).toHaveBeenCalledOnce()
+    invalidateSpy.mockClear()
     fireEvent.click(reverseBtn)
     press(await latestModal('Richtung umkehren?'), 'Umkehren')
 
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(mocks.reverseSegment).toHaveBeenCalledWith(seg.id, seg.state)
     for (const key of SEGMENT_RESULT_QUERY_KEYS) {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
     }

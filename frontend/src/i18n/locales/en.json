@@ -6442,6 +6442,8 @@
       "recalculating": "Activities are being evaluated again. Times and the leaderboard may still change.",
       "reversedTitle": "Segment reversed",
       "reversedMessage": "Existing efforts stay assigned to their original version.",
+      "changed": "The segment has changed since you opened it",
+      "changedMessage": "The dialog now shows the latest values. Unsaved changes were discarded.",
       "reverseFailed": "Reverse failed"
     },
     "modals": {

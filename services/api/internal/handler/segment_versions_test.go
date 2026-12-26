@@ -220,7 +220,8 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE segment_versions SET validity_basis='rollback_retired' WHERE id=$1`, version); err != nil {
 		t.Fatal(err)
 	}
-	if got := get(owner, false, "", http.StatusOK); string(bytes.TrimSpace(got)) != `{"versions":[],"sports":[]}` {
+	var retired model.SegmentVersions
+	if got := get(owner, false, "", http.StatusOK); json.Unmarshal(got, &retired) != nil || retired.State == "" || len(retired.Versions) != 0 || len(retired.Sports) != 0 || retired.ReferenceVersionID != "" {
 		t.Fatalf("retired version: %s", got)
 	}
 }

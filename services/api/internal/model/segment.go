@@ -10,6 +10,8 @@ import (
 )
 
 type Segment struct {
+	State             string            `json:"state,omitempty"`
+	VersionsReadOnly  bool              `json:"versions_read_only,omitempty"`
 	ID                string            `json:"id" db:"id"`
 	CreatedBy         string            `json:"created_by" db:"created_by"`
 	Name              string            `json:"name" db:"name"`
@@ -385,6 +387,7 @@ type SegmentLeaderboardSport struct {
 }
 
 type SegmentVersions struct {
+	State              string                    `json:"state,omitempty"`
 	ReferenceVersionID string                    `json:"reference_version_id,omitempty"`
 	Versions           []SegmentVersionPeriod    `json:"versions"`
 	Sports             []SegmentLeaderboardSport `json:"sports"`

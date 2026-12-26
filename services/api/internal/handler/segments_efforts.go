@@ -41,7 +41,7 @@ func (h *Handler) GetSegmentVersions(w http.ResponseWriter, r *http.Request) {
 	if h.visibleSegmentForResults(w, r, id, userID) == nil {
 		return
 	}
-	versions, err := h.DB.GetSegmentVersions(r.Context(), id, userID)
+	versions, err := h.DB.GetSegmentVersions(r.Context(), id, userID, middleware.GetIsAdmin(r.Context()))
 	if err != nil {
 		slog.Error("get segment versions failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment versions", r.URL.Path)

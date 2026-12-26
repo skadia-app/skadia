@@ -1318,8 +1318,12 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 }
 
 func (db *DB) GetTargetOverlaySummary(ctx context.Context, subjectKind, subjectID string, targetVersionID *string) (*model.TargetOverlaySummary, error) {
+	return getTargetOverlaySummary(ctx, db.Pool, subjectKind, subjectID, targetVersionID)
+}
+
+func getTargetOverlaySummary(ctx context.Context, q dbQueryer, subjectKind, subjectID string, targetVersionID *string) (*model.TargetOverlaySummary, error) {
 	summary := &model.TargetOverlaySummary{}
-	if err := db.Pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT overlay_subject_kind, subject_id, target_version_id, visibility_scope,
 		       public_open_report_count, latest_report_at, current_condition_state,
 		       current_condition_severity, current_condition_observed_at,

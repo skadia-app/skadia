@@ -43,6 +43,8 @@ export interface CheckpointControlMapFeature {
 }
 
 export interface Segment {
+  state?: string
+  versions_read_only?: boolean
   id: string
   name: string
   segment_version_id?: string
@@ -123,6 +125,7 @@ export interface SegmentLeaderboardSport {
 }
 
 export interface SegmentVersions {
+  state?: string
   sports: SegmentLeaderboardSport[]
   reference_version_id?: string
   versions: {
@@ -601,8 +604,9 @@ export interface ReverseSegmentResponse {
   efforts_updated: number
 }
 
-export async function reverseSegment(segmentID: string): Promise<ReverseSegmentResponse> {
+export async function reverseSegment(segmentID: string, state: string): Promise<ReverseSegmentResponse> {
   return apiClient<ReverseSegmentResponse>(`/segments/${encodeURIComponent(segmentID)}/reverse`, {
     method: 'POST',
+    body: { state },
   })
 }
