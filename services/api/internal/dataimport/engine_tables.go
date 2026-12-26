@@ -42,6 +42,13 @@ func (e *Engine) runSingleTXPhase(
 		}
 	}
 
+	// Segments, places and regions are written in phase 3.
+	if phase == 3 {
+		if err := database.LockZonesForNewObjectsTx(ctx, tx, input.TargetUserID); err != nil {
+			return err
+		}
+	}
+
 	// Acquire the per-user tag/automation lifecycle advisory lock before any
 	// table row locks in phases that mutate tags, junctions, or rules.
 	if phase == 2 || phase == 6 || phase == 9 {

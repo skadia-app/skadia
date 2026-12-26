@@ -398,7 +398,7 @@ func TestWithdrawnRouteCourseCanBePublishedAgain(t *testing.T) {
 		_, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
 		return err
 	}
-	if err := publish(false); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+	if err := publish(false); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
 		t.Fatalf("publish again without confirmation: %v", err)
 	}
 	if err := publish(true); err != nil {

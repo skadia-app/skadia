@@ -243,25 +243,14 @@ func (db *DB) demoteSharedObjectsForScopeTx(ctx context.Context, tx pgx.Tx, scop
 	if err := setSegmentAccessTx(ctx, tx, segmentIDs, "private", nil); err != nil {
 		return err
 	}
-	placeIDs, err := demoteTargetObjectRowsForScopeTx(ctx, tx, "target_places", scopeID)
-	if err != nil {
-		return fmt.Errorf("demote shared target places for revoked scope: %w", err)
+	if _, _, err := makeTargetObjectsPrivateTx(ctx, tx, `visibility = 'shared' AND access_scope_id = $1`, scopeID); err != nil {
+		return err
 	}
-	for _, placeID := range placeIDs {
-		if err := rebuildTargetPlaceProjectionTx(ctx, tx, placeID); err != nil {
-			return err
-		}
-	}
-	regionIDs, err := demoteTargetObjectRowsForScopeTx(ctx, tx, "target_regions", scopeID)
-	if err != nil {
-		return fmt.Errorf("demote shared target regions for revoked scope: %w", err)
-	}
-	for _, regionID := range regionIDs {
-		if err := rebuildTargetRegionProjectionTx(ctx, tx, regionID); err != nil {
-			return err
-		}
-	}
-	collectionIDs, err := demoteTargetObjectRowsForScopeTx(ctx, tx, "target_collections", scopeID)
+	collectionIDs, err := returnedIDsTx(ctx, tx, `
+		UPDATE target_collections
+		SET visibility = 'private', access_scope_id = NULL, updated_at = NOW()
+		WHERE visibility = 'shared' AND access_scope_id = $1
+		RETURNING id`, scopeID)
 	if err != nil {
 		return fmt.Errorf("demote shared target collections for revoked scope: %w", err)
 	}
@@ -269,31 +258,6 @@ func (db *DB) demoteSharedObjectsForScopeTx(ctx context.Context, tx pgx.Tx, scop
 		return err
 	}
 	return nil
-}
-
-func demoteTargetObjectRowsForScopeTx(ctx context.Context, tx pgx.Tx, table, scopeID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `
-		UPDATE `+table+`
-		SET visibility = 'private',
-		    access_scope_id = NULL,
-		    updated_at = NOW()
-		WHERE visibility = 'shared'
-		  AND access_scope_id = $1
-		RETURNING id
-	`, scopeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 func insertObjectAccessGrant(ctx context.Context, q Querier, scopeID string, input model.ObjectAccessGrantInput) (*model.ObjectAccessGrant, error) {

@@ -11,12 +11,12 @@ import {
   listPrivacyZones,
   deletePrivacyZone,
   updatePrivacyZone,
+  type HiddenByZone,
   type PrivacyZone,
   type SavedPrivacyZone,
 } from '@/api/privacy'
-import type { SegmentRef } from '@/api/segments'
 import { createCommuteRuleFromZones } from '@/api/rules'
-import { HiddenSegmentsDialog } from '@/components/HiddenSegmentsDialog'
+import { HiddenByZoneDialog } from '@/components/HiddenByZoneDialog'
 import PrivacyZoneEditor from '@/components/PrivacyZoneEditor'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { circlePolygon } from '@/lib/geoUtils'
@@ -299,6 +299,10 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
   )
 }
 
+function mergeById<T extends { id: string }>(shown: T[] = [], added: T[]): T[] {
+  return [...shown.filter(({ id }) => !added.some(item => item.id === id)), ...added]
+}
+
 export default function PrivacySettingsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -307,7 +311,7 @@ export default function PrivacySettingsPage() {
   const [commuteZones, setCommuteZones] = useState<{ start: string; end: string } | null>(null)
   const { addToast } = useToast()
   const { openModal } = useModal()
-  const [hiddenSegments, setHiddenSegments] = useState<SegmentRef[]>([])
+  const [hidden, setHidden] = useState<HiddenByZone | null>(null)
 
   const commuteRuleMut = useMutation({
     mutationFn: () => createCommuteRuleFromZones(commuteZones!.start, commuteZones!.end),
@@ -352,14 +356,25 @@ export default function PrivacySettingsPage() {
 
   function handleZoneSaved(zone: SavedPrivacyZone) {
     queryClient.invalidateQueries({ queryKey: ['privacy-zones'] })
-    if (zone.hidden_segments.length === 0) return
-    queryClient.invalidateQueries({ queryKey: ['segments'] })
-    queryClient.invalidateQueries({ queryKey: ['segment'] })
+    const { hidden_segments: segments, hidden_places: places, hidden_regions: regions } = zone
+    if (segments.length + places.length + regions.length === 0) return
+    for (const key of [
+      'segments',
+      'segment',
+      'target-places',
+      'target-regions',
+      'target-object',
+      'target-collections',
+      'target-collection',
+    ]) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
     // The answer to a second change may arrive while the dialog still names the first ones.
-    setHiddenSegments(shown => [
-      ...shown.filter(segment => !zone.hidden_segments.some(({ id }) => id === segment.id)),
-      ...zone.hidden_segments,
-    ])
+    setHidden(shown => ({
+      segments: mergeById(shown?.segments, segments),
+      places: mergeById(shown?.places, places),
+      regions: mergeById(shown?.regions, regions),
+    }))
   }
 
   function handleEdit(zone: PrivacyZone) {
@@ -461,9 +476,7 @@ export default function PrivacySettingsPage() {
         </button>
       )}
 
-      {hiddenSegments.length > 0 && (
-        <HiddenSegmentsDialog segments={hiddenSegments} onClose={() => setHiddenSegments([])} />
-      )}
+      {hidden && <HiddenByZoneDialog hidden={hidden} onClose={() => setHidden(null)} />}
 
       {commuteZones !== null && (
         <ModalShell onClose={() => setCommuteZones(null)} maxWidth="max-w-md">

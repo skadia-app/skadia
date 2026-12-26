@@ -99,7 +99,11 @@ func (db *DB) UpdateTargetCollection(ctx context.Context, userID, id string, inp
 		}
 		return nil, fmt.Errorf("load target collection: %w", err)
 	}
-	if err := db.requireTargetObjectUpdatePermissions(ctx, userID, "collection", id, current.OwnerUserID, targetCollectionUpdatePermissions(input)); err != nil {
+	rights, err := targetUpdateRightsTx(ctx, tx, "collection", id, current.OwnerUserID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTargetUpdateRights(rights, targetCollectionUpdatePermissions(input)); err != nil {
 		return nil, err
 	}
 	if input.CollectionKind != nil {
@@ -191,6 +195,11 @@ func (db *DB) UpdateTargetCollection(ctx context.Context, userID, id string, inp
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit update target collection: %w", err)
 	}
+	// The answer holds what a following read would return.
+	if collection.OwnerUserID == nil || *collection.OwnerUserID != userID {
+		collection.EffectivePermissions = rights
+	}
+	redactTargetCollectionForViewer(collection, model.ListTargetCollectionsParams{UserID: userID})
 	return collection, nil
 }
 
@@ -286,10 +295,6 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 		args = append(args, "%"+strings.TrimSpace(params.Search)+"%")
 		page += fmt.Sprintf(" AND s.name ILIKE $%d", len(args))
 	}
-	if params.BBox != nil {
-		args = append(args, params.BBox.MinLon, params.BBox.MinLat, params.BBox.MaxLon, params.BBox.MaxLat)
-		page += fmt.Sprintf(" AND s.bounds && ST_MakeEnvelope($%d, $%d, $%d, $%d, 4326)", len(args)-3, len(args)-2, len(args)-1, len(args))
-	}
 	page += fmt.Sprintf(" ORDER BY s.updated_at DESC, s.collection_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	args = append(args, targetLimit(params.Limit), targetOffset(params.Offset))
 
@@ -306,7 +311,6 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 	query := `
 		SELECT s.collection_id, s.owner_user_id, s.lifecycle_owner_kind, s.lifecycle_owner_ref,
 		       s.name, s.collection_kind, s.visibility, s.access_scope_id,
-		       CASE WHEN s.bounds IS NULL THEN NULL ELSE ST_AsGeoJSON(s.bounds)::text END,
 		       ` + ownerCounts + `,
 		       pub.counts_by_kind, pub.counts_by_role,
 		       ` + governanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
@@ -326,7 +330,7 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 		if err := rows.Scan(
 			&summary.ID, &summary.OwnerUserID, &summary.LifecycleOwnerKind, &summary.LifecycleOwnerRef,
 			&summary.Name, &summary.CollectionKind, &summary.Visibility, &summary.AccessScopeID,
-			&summary.BoundsGeoJSON, &summary.OwnerMemberCount, &summary.PublicMemberCount,
+			&summary.OwnerMemberCount, &summary.PublicMemberCount,
 			&summary.OwnerCountsByKind, &summary.OwnerCountsByRole,
 			&summary.PublicCountsByKind, &summary.PublicCountsByRole,
 			&summary.EffectivePermissions,
@@ -367,13 +371,7 @@ func collectionMemberCountsSQL(collectionID, condition string) string {
 // publicCollectionMemberSQL reports whether everyone who may see the collection
 // may also see this member. alias names a target_collection_members row.
 func publicCollectionMemberSQL(alias string) string {
-	return "(" + targetKeptSQL(alias+".member_kind", alias+".member_id") + " AND " + publishedCollectionMemberSQL(alias) + ")"
-}
-
-// publishedCollectionMemberSQL is publicCollectionMemberSQL without regard to
-// deleted accounts.
-func publishedCollectionMemberSQL(alias string) string {
-	return strings.ReplaceAll(`(m.membership_visibility <> 'owner_only' AND CASE m.member_kind
+	return "(" + targetKeptSQL(alias+".member_kind", alias+".member_id") + " AND " + strings.ReplaceAll(`(m.membership_visibility <> 'owner_only' AND CASE m.member_kind
 		WHEN 'place' THEN EXISTS (SELECT 1 FROM target_places p WHERE p.id = m.member_id AND p.visibility = 'public' AND p.archived_at IS NULL)
 		WHEN 'region' THEN EXISTS (SELECT 1 FROM target_regions r WHERE r.id = m.member_id AND r.visibility = 'public' AND r.archived_at IS NULL)
 		WHEN 'collection' THEN EXISTS (SELECT 1 FROM target_collections c WHERE c.id = m.member_id AND c.visibility = 'public' AND c.archived_at IS NULL)
@@ -388,7 +386,7 @@ func publishedCollectionMemberSQL(alias string) string {
 		)
 		WHEN 'external_ref' THEN m.membership_visibility = 'public_safe'
 		ELSE false
-	END)`, "m.", alias+".")
+	END)`, "m.", alias+".") + ")"
 }
 
 func (db *DB) AddTargetCollectionMember(ctx context.Context, userID, collectionID string, input model.TargetCollectionMemberCreate) (*model.TargetCollectionMember, error) {
@@ -447,9 +445,6 @@ func (db *DB) AddTargetCollectionMember(ctx context.Context, userID, collectionI
 	))
 	if err != nil {
 		return nil, fmt.Errorf("insert target collection member: %w", err)
-	}
-	if err := rebuildTargetCollectionMemberReverseIndexTx(ctx, tx, member.ID); err != nil {
-		return nil, err
 	}
 	if err := rebuildTargetCollectionSummaryTx(ctx, tx, collectionID); err != nil {
 		return nil, err
@@ -531,9 +526,6 @@ func (db *DB) UpdateTargetCollectionMember(ctx context.Context, userID string, i
 	if err != nil {
 		return nil, fmt.Errorf("update target collection member: %w", err)
 	}
-	if err := rebuildTargetCollectionMemberReverseIndexTx(ctx, tx, member.ID); err != nil {
-		return nil, err
-	}
 	if err := rebuildTargetCollectionSummaryTx(ctx, tx, collectionID); err != nil {
 		return nil, err
 	}
@@ -563,43 +555,10 @@ func (db *DB) RemoveTargetCollectionMember(ctx context.Context, userID, collecti
 	if tag.RowsAffected() == 0 {
 		return ErrTargetNotFound
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM target_collection_member_reverse_index WHERE collection_member_id = $1`, memberID); err != nil {
-		return err
-	}
 	if err := rebuildTargetCollectionSummaryTx(ctx, tx, collectionID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func rebuildTargetCollectionMemberReverseIndexTx(ctx context.Context, tx pgx.Tx, collectionMemberID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM target_collection_member_reverse_index WHERE collection_member_id = $1`, collectionMemberID); err != nil {
-		return fmt.Errorf("delete collection member reverse index: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO target_collection_member_reverse_index (
-			member_kind, member_id, collection_id, collection_member_id, contributes_bounds
-		)
-		SELECT member_kind, member_id, collection_id, id,
-		       member_kind IN ('course', 'place', 'region', 'collection')
-		FROM target_collection_members
-		WHERE id = $1
-		  AND removed_at IS NULL
-		  AND member_id IS NOT NULL
-		  AND member_kind <> 'external_ref'
-	`, collectionMemberID); err != nil {
-		return fmt.Errorf("rebuild collection member reverse index: %w", err)
-	}
-	return nil
-}
-
-func rebuildCollectionsForMemberSourceTx(ctx context.Context, tx pgx.Tx, memberKind, memberID string) error {
-	return rebuildTargetCollectionSummariesTx(ctx, tx, `id IN (
-		SELECT collection_id
-		FROM target_collection_member_reverse_index
-		WHERE member_kind = $1
-		  AND member_id = $2
-	)`, memberKind, memberID)
 }
 
 // RebuildOwnedTargetCollectionSummariesTx rebuilds the summaries of all
@@ -628,11 +587,11 @@ func rebuildTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx, conditio
 	return nil
 }
 
-// rebuildTargetCollectionSummaryTx stores what depends on the collection, its
-// membership and the outline of its public places and regions. Members that
-// belong to a deleted account are left out, unless the collection itself does:
-// then only its owner and administrators see it, with all members. The counting
-// refresh calls this when an account is deleted or restored.
+// rebuildTargetCollectionSummaryTx stores what depends only on the collection
+// and its membership. What a member is or who sees it does not matter here.
+// Members that belong to a deleted account are left out, unless the collection
+// itself does: then only its owner and administrators see it, with all members.
+// The counting refresh calls this when an account is deleted or restored.
 func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collectionID string) error {
 	// Changes of the collection hold its row before they get here, and storing
 	// the summary needs it too. So the row comes before the summary's lock.
@@ -654,17 +613,6 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 			  AND (`+targetKeptSQL("target_collection_members.member_kind", "target_collection_members.member_id")+`
 			       OR NOT `+targetKeptSQL("'collection'", "$1::uuid")+`)
 		),
-		member_geoms AS (
-			SELECT p.geom
-			FROM active_members m
-			JOIN target_places p ON m.member_kind = 'place' AND p.id = m.member_id
-			WHERE `+publishedCollectionMemberSQL("m")+`
-			UNION ALL
-			SELECT r.geom
-			FROM active_members m
-			JOIN target_regions r ON m.member_kind = 'region' AND r.id = m.member_id
-			WHERE `+publishedCollectionMemberSQL("m")+`
-		),
 			member_counts AS (
 				SELECT COUNT(*)::int AS owner_member_count FROM active_members
 			),
@@ -683,26 +631,21 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 					FROM active_members
 					GROUP BY COALESCE(NULLIF(role, ''), 'member')
 				) grouped
-			),
-			bounds AS (
-				SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE ST_Envelope(ST_Collect(geom)) END AS geom
-				FROM member_geoms
 			)
 			INSERT INTO target_collection_summary_projection (
 				collection_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-				name, collection_kind, visibility, access_scope_id, bounds,
+				name, collection_kind, visibility, access_scope_id,
 				owner_member_count,
 				owner_counts_by_kind, owner_counts_by_role,
 				updated_at, archived_at
 			)
 			SELECT
 				c.id, c.owner_user_id, c.lifecycle_owner_kind, c.lifecycle_owner_ref,
-				c.name, c.collection_kind, c.visibility, c.access_scope_id, b.geom,
+				c.name, c.collection_kind, c.visibility, c.access_scope_id,
 				mc.owner_member_count,
 				ock.counts, ocr.counts,
 				c.updated_at, c.archived_at
 			FROM target_collections c
-			CROSS JOIN bounds b
 			CROSS JOIN member_counts mc
 			CROSS JOIN owner_counts_by_kind ock
 			CROSS JOIN owner_counts_by_role ocr
@@ -716,7 +659,6 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 			collection_kind = EXCLUDED.collection_kind,
 			visibility = EXCLUDED.visibility,
 			access_scope_id = EXCLUDED.access_scope_id,
-				bounds = EXCLUDED.bounds,
 				owner_member_count = EXCLUDED.owner_member_count,
 				owner_counts_by_kind = EXCLUDED.owner_counts_by_kind,
 				owner_counts_by_role = EXCLUDED.owner_counts_by_role,

@@ -1,11 +1,13 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -16,122 +18,23 @@ import (
 var ErrTargetNotFound = errors.New("target not found")
 
 func (db *DB) CreateTargetPlace(ctx context.Context, userID string, input model.TargetPlaceCreate) (*model.TargetPlace, error) {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return nil, fmt.Errorf("%w: owner user is required", ErrTargetValidation)
-	}
-	visibility := targetVisibilityOrDefault(input.Visibility)
-	if err := db.validateTargetAccessForUserOwner(ctx, visibility, input.AccessScopeID, userID); err != nil {
+	var place model.TargetPlace
+	if err := db.createTargetObject(ctx, targetPlaces, userID, input.TargetObjectCreate, input.PlaceKind, &place.TargetObject, &place.PlaceKind); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.PlaceKind) == "" || strings.TrimSpace(input.GeometryGeoJSON) == "" {
-		return nil, fmt.Errorf("%w: name, place kind, and geometry are required", ErrTargetValidation)
-	}
-	if err := validateTargetPlaceInput(input.PlaceKind, input.GeometryGeoJSON); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(input.ExternalRefVisibility) != "" {
-		if err := validateTargetEnum(input.ExternalRefVisibility, "external_ref_visibility", allowedTargetExternalRefVisibility); err != nil {
-			return nil, err
-		}
-	}
-
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin create target place: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	place, err := insertTargetPlaceTx(ctx, tx, userID, input, visibility)
-	if err != nil {
-		return nil, err
-	}
-	if err := rebuildTargetPlaceProjectionTx(ctx, tx, place.ID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit create target place: %w", err)
-	}
-	return place, nil
+	return &place, nil
 }
 
 func (db *DB) UpdateTargetPlace(ctx context.Context, userID, id string, input model.TargetPlaceUpdate) (*model.TargetPlace, error) {
-	userID = strings.TrimSpace(userID)
-	id = strings.TrimSpace(id)
-	if userID == "" || id == "" {
-		return nil, fmt.Errorf("%w: owner user and place id are required", ErrTargetValidation)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin update target place: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	var currentVisibility string
-	var currentScope *string
-	var ownerUserID *string
-	if err := tx.QueryRow(ctx, `
-		SELECT visibility, access_scope_id, owner_user_id
-		FROM target_places
-		WHERE id = $1 AND archived_at IS NULL
-		FOR UPDATE
-	`, id).Scan(&currentVisibility, &currentScope, &ownerUserID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrTargetNotFound
-		}
-		return nil, fmt.Errorf("load target place for update: %w", err)
-	}
-	if input.GeometryGeoJSON != nil {
-		if err := validateTargetPlaceInput(targetPlaceKindForValidation(input.PlaceKind), *input.GeometryGeoJSON); err != nil {
-			return nil, err
-		}
-	}
-	if input.PlaceKind != nil {
-		if err := validateTargetEnum(*input.PlaceKind, "place_kind", allowedTargetPlaceKinds); err != nil {
-			return nil, err
-		}
-	}
-	if input.ExternalRefVisibility != nil {
-		if err := validateTargetEnum(*input.ExternalRefVisibility, "external_ref_visibility", allowedTargetExternalRefVisibility); err != nil {
-			return nil, err
-		}
-	}
-	if err := db.requireTargetObjectUpdatePermissions(ctx, userID, "place", id, ownerUserID, targetPlaceUpdatePermissions(input)); err != nil {
+	var place model.TargetPlace
+	if err := db.updateTargetObject(ctx, targetPlaces, userID, id, input.TargetObjectUpdate, input.PlaceKind, &place.TargetObject, &place.PlaceKind); err != nil {
 		return nil, err
 	}
-	nextVisibility := currentVisibility
-	if input.Visibility != nil {
-		nextVisibility = targetVisibilityOrDefault(*input.Visibility)
-	}
-	nextScope := currentScope
-	if input.AccessScopeID != nil {
-		nextScope = input.AccessScopeID
-	}
-	if nextVisibility != "shared" {
-		nextScope = nil
-	}
-	if err := db.validateTargetAccessForExistingOwner(ctx, nextVisibility, nextScope, ownerUserID); err != nil {
-		return nil, err
-	}
-
-	place, err := updateTargetPlaceTx(ctx, tx, userID, id, input, nextVisibility, nextScope)
-	if err != nil {
-		return nil, err
-	}
-	if err := rebuildTargetPlaceProjectionTx(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "place", id); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit update target place: %w", err)
-	}
-	return place, nil
+	return &place, nil
 }
 
 func (db *DB) ArchiveTargetPlace(ctx context.Context, userID, id string) error {
-	return db.archiveTargetObject(ctx, "target_places", "place", userID, id, rebuildTargetPlaceProjectionTx)
+	return db.archiveTargetObject(ctx, targetPlaces, userID, id)
 }
 
 func (db *DB) GetTargetPlace(ctx context.Context, userID, id string, visibleScopes []string) (*model.TargetPlace, error) {
@@ -139,175 +42,37 @@ func (db *DB) GetTargetPlace(ctx context.Context, userID, id string, visibleScop
 }
 
 func (db *DB) GetTargetPlaceWithAccess(ctx context.Context, userID, id string, visibleScopes []string, isAdmin bool) (*model.TargetPlace, error) {
-	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes, IncludeGeometry: true, Limit: 1}
-	args, where := targetObjectVisibilityWhere("p", params)
-	args = append(args, id)
-	query := targetPlaceSelectSQLWithEffectivePermissions("$1::uuid") + `
-		JOIN target_object_search_projection p ON p.object_kind = 'place' AND p.object_id = t.id
-		WHERE p.object_kind = 'place'
-		  AND p.archived_at IS NULL
-		  AND t.id = $` + fmt.Sprint(len(args)) + `
-		  AND ` + where + `
-		LIMIT 1`
-	place, err := scanTargetPlaceWithEffectivePermissions(db.Pool.QueryRow(ctx, query, args...))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrTargetNotFound
+	var place model.TargetPlace
+	if err := db.getTargetObject(ctx, targetPlaces, userID, id, visibleScopes, isAdmin, &place.TargetObject, &place.PlaceKind); err != nil {
+		return nil, err
 	}
-	if place != nil {
-		redactTargetPlaceForViewer(place, params)
-	}
-	return place, err
+	return &place, nil
 }
 
 func (db *DB) ListTargetPlaces(ctx context.Context, params model.ListTargetObjectsParams) ([]model.TargetPlace, error) {
-	args, where := targetObjectVisibilityWhere("p", params)
-	query := targetPlaceSelectSQLWithEffectivePermissions("$1::uuid") + `
-		JOIN target_object_search_projection p ON p.object_kind = 'place' AND p.object_id = t.id
-		WHERE p.object_kind = 'place'
-		  AND p.archived_at IS NULL
-		  AND ` + where
-	query = appendTargetObjectFilters(query, &args, params, "p")
-	query += fmt.Sprintf(" ORDER BY p.updated_at DESC, p.object_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
-	args = append(args, targetLimit(params.Limit), targetOffset(params.Offset))
-
-	rows, err := db.Pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list target places: %w", err)
-	}
-	defer rows.Close()
-
-	places := []model.TargetPlace{}
-	for rows.Next() {
-		place, err := scanTargetPlaceWithEffectivePermissions(rows)
-		if err != nil {
-			return nil, err
-		}
-		redactTargetPlaceForViewer(place, params)
-		if !params.IncludeGeometry {
-			place.GeometryGeoJSON = ""
-		}
-		places = append(places, *place)
-	}
-	return places, rows.Err()
+	return listTargetObjects(ctx, db, targetPlaces, params, func(o model.TargetObject, kind string) model.TargetPlace {
+		return model.TargetPlace{TargetObject: o, PlaceKind: kind}
+	})
 }
 
 func (db *DB) CreateTargetRegion(ctx context.Context, userID string, input model.TargetRegionCreate) (*model.TargetRegion, error) {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return nil, fmt.Errorf("%w: owner user is required", ErrTargetValidation)
-	}
-	visibility := targetVisibilityOrDefault(input.Visibility)
-	if err := db.validateTargetAccessForUserOwner(ctx, visibility, input.AccessScopeID, userID); err != nil {
+	var region model.TargetRegion
+	if err := db.createTargetObject(ctx, targetRegions, userID, input.TargetObjectCreate, input.RegionKind, &region.TargetObject, &region.RegionKind); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.RegionKind) == "" || strings.TrimSpace(input.GeometryGeoJSON) == "" {
-		return nil, fmt.Errorf("%w: name, region kind, and geometry are required", ErrTargetValidation)
-	}
-	if err := validateTargetRegionInput(input.RegionKind, input.GeometryGeoJSON); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(input.ExternalRefVisibility) != "" {
-		if err := validateTargetEnum(input.ExternalRefVisibility, "external_ref_visibility", allowedTargetExternalRefVisibility); err != nil {
-			return nil, err
-		}
-	}
-
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin create target region: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	region, err := insertTargetRegionTx(ctx, tx, userID, input, visibility)
-	if err != nil {
-		return nil, err
-	}
-	if err := rebuildTargetRegionProjectionTx(ctx, tx, region.ID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit create target region: %w", err)
-	}
-	return region, nil
+	return &region, nil
 }
 
 func (db *DB) UpdateTargetRegion(ctx context.Context, userID, id string, input model.TargetRegionUpdate) (*model.TargetRegion, error) {
-	userID = strings.TrimSpace(userID)
-	id = strings.TrimSpace(id)
-	if userID == "" || id == "" {
-		return nil, fmt.Errorf("%w: owner user and region id are required", ErrTargetValidation)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin update target region: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	var currentVisibility string
-	var currentScope *string
-	var ownerUserID *string
-	if err := tx.QueryRow(ctx, `
-		SELECT visibility, access_scope_id, owner_user_id
-		FROM target_regions
-		WHERE id = $1 AND archived_at IS NULL
-		FOR UPDATE
-	`, id).Scan(&currentVisibility, &currentScope, &ownerUserID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrTargetNotFound
-		}
-		return nil, fmt.Errorf("load target region for update: %w", err)
-	}
-	if input.GeometryGeoJSON != nil {
-		if err := validateTargetRegionInput(targetRegionKindForValidation(input.RegionKind), *input.GeometryGeoJSON); err != nil {
-			return nil, err
-		}
-	}
-	if input.RegionKind != nil {
-		if err := validateTargetEnum(*input.RegionKind, "region_kind", allowedTargetRegionKinds); err != nil {
-			return nil, err
-		}
-	}
-	if input.ExternalRefVisibility != nil {
-		if err := validateTargetEnum(*input.ExternalRefVisibility, "external_ref_visibility", allowedTargetExternalRefVisibility); err != nil {
-			return nil, err
-		}
-	}
-	if err := db.requireTargetObjectUpdatePermissions(ctx, userID, "region", id, ownerUserID, targetRegionUpdatePermissions(input)); err != nil {
+	var region model.TargetRegion
+	if err := db.updateTargetObject(ctx, targetRegions, userID, id, input.TargetObjectUpdate, input.RegionKind, &region.TargetObject, &region.RegionKind); err != nil {
 		return nil, err
 	}
-	nextVisibility := currentVisibility
-	if input.Visibility != nil {
-		nextVisibility = targetVisibilityOrDefault(*input.Visibility)
-	}
-	nextScope := currentScope
-	if input.AccessScopeID != nil {
-		nextScope = input.AccessScopeID
-	}
-	if nextVisibility != "shared" {
-		nextScope = nil
-	}
-	if err := db.validateTargetAccessForExistingOwner(ctx, nextVisibility, nextScope, ownerUserID); err != nil {
-		return nil, err
-	}
-
-	region, err := updateTargetRegionTx(ctx, tx, userID, id, input, nextVisibility, nextScope)
-	if err != nil {
-		return nil, err
-	}
-	if err := rebuildTargetRegionProjectionTx(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "region", id); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit update target region: %w", err)
-	}
-	return region, nil
+	return &region, nil
 }
 
 func (db *DB) ArchiveTargetRegion(ctx context.Context, userID, id string) error {
-	return db.archiveTargetObject(ctx, "target_regions", "region", userID, id, rebuildTargetRegionProjectionTx)
+	return db.archiveTargetObject(ctx, targetRegions, userID, id)
 }
 
 func (db *DB) GetTargetRegion(ctx context.Context, userID, id string, visibleScopes []string) (*model.TargetRegion, error) {
@@ -315,56 +80,282 @@ func (db *DB) GetTargetRegion(ctx context.Context, userID, id string, visibleSco
 }
 
 func (db *DB) GetTargetRegionWithAccess(ctx context.Context, userID, id string, visibleScopes []string, isAdmin bool) (*model.TargetRegion, error) {
-	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes, IncludeGeometry: true, Limit: 1}
-	args, where := targetObjectVisibilityWhere("p", params)
-	args = append(args, id)
-	query := targetRegionSelectSQLWithEffectivePermissions("$1::uuid") + `
-		JOIN target_object_search_projection p ON p.object_kind = 'region' AND p.object_id = t.id
-		WHERE p.object_kind = 'region'
-		  AND p.archived_at IS NULL
-		  AND t.id = $` + fmt.Sprint(len(args)) + `
-		  AND ` + where + `
-		LIMIT 1`
-	region, err := scanTargetRegionWithEffectivePermissions(db.Pool.QueryRow(ctx, query, args...))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrTargetNotFound
+	var region model.TargetRegion
+	if err := db.getTargetObject(ctx, targetRegions, userID, id, visibleScopes, isAdmin, &region.TargetObject, &region.RegionKind); err != nil {
+		return nil, err
 	}
-	if region != nil {
-		redactTargetRegionForViewer(region, params)
-	}
-	return region, err
+	return &region, nil
 }
 
 func (db *DB) ListTargetRegions(ctx context.Context, params model.ListTargetObjectsParams) ([]model.TargetRegion, error) {
-	args, where := targetObjectVisibilityWhere("p", params)
-	query := targetRegionSelectSQLWithEffectivePermissions("$1::uuid") + `
-		JOIN target_object_search_projection p ON p.object_kind = 'region' AND p.object_id = t.id
-		WHERE p.object_kind = 'region'
-		  AND p.archived_at IS NULL
-		  AND ` + where
+	return listTargetObjects(ctx, db, targetRegions, params, func(o model.TargetObject, kind string) model.TargetRegion {
+		return model.TargetRegion{TargetObject: o, RegionKind: kind}
+	})
+}
+
+func (db *DB) createTargetObject(ctx context.Context, k targetObjectKind, userID string, input model.TargetObjectCreate, subkind string, out *model.TargetObject, outSubkind *string) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("%w: owner user is required", ErrTargetValidation)
+	}
+	visibility := targetVisibilityOrDefault(input.Visibility)
+	if err := db.validateTargetAccessForUserOwner(ctx, visibility, input.AccessScopeID, userID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(subkind) == "" || strings.TrimSpace(input.GeometryGeoJSON) == "" {
+		return fmt.Errorf("%w: name, %s, and geometry are required", ErrTargetValidation, k.subkind)
+	}
+	refVisibility := targetExternalRefVisibility(input.ExternalRefVisibility)
+	if err := validateTargetObjectFields(k, &subkind, &input.GeometryGeoJSON, &refVisibility); err != nil {
+		return err
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin create target %s: %w", k.kind, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := LockZonesForNewObjectsTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := scanTargetObject(tx.QueryRow(ctx, `
+		INSERT INTO `+k.table+` (
+			owner_user_id, name, description, `+k.subkind+`, geom, visibility,
+			access_scope_id, origin_key, external_ref_kind, external_ref_id,
+			external_ref, external_ref_visibility, metadata, created_by
+		)
+		VALUES (
+			$1, $2, $3, $4, `+k.storedShape("$5")+`,
+			$6, $7, $8, $9, $10, $11, $12, $13, $1
+		)
+		RETURNING `+k.columnsSQL(""),
+		userID, strings.TrimSpace(input.Name), input.Description, strings.TrimSpace(subkind),
+		input.GeometryGeoJSON, visibility, input.AccessScopeID, targetOriginKey(input.OriginKey),
+		input.ExternalRefKind, input.ExternalRefID, input.ExternalRef,
+		refVisibility, targetMetadata(input.Metadata),
+	), out, outSubkind); err != nil {
+		return fmt.Errorf("insert target %s: %w", k.kind, err)
+	}
+	if visibility != "private" {
+		if err := confirmTargetObjectZoneOverlapTx(ctx, tx, k, out.ID, input.PrivacyZoneConfirmed); err != nil {
+			return err
+		}
+	}
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, out.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit create target %s: %w", k.kind, err)
+	}
+	return nil
+}
+
+func (db *DB) updateTargetObject(ctx context.Context, k targetObjectKind, userID, id string, input model.TargetObjectUpdate, subkind *string, out *model.TargetObject, outSubkind *string) error {
+	userID = strings.TrimSpace(userID)
+	id = strings.TrimSpace(id)
+	if userID == "" || id == "" {
+		return fmt.Errorf("%w: owner user and %s id are required", ErrTargetValidation, k.kind)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin update target %s: %w", k.kind, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var next model.TargetObject
+	var nextSubkind string
+	if err := scanTargetObject(tx.QueryRow(ctx, `SELECT `+k.columnsSQL("")+` FROM `+k.table+` WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id), &next, &nextSubkind); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTargetNotFound
+		}
+		return fmt.Errorf("load target %s for update: %w", k.kind, err)
+	}
+	rights, err := targetUpdateRightsTx(ctx, tx, k.kind, id, next.OwnerUserID, userID)
+	if err != nil {
+		return err
+	}
+	defer answerTargetObjectUpdate(out, rights, userID)
+	if err := validateTargetObjectFields(k, subkind, input.GeometryGeoJSON, input.ExternalRefVisibility); err != nil {
+		return err
+	}
+	if err := dropUnchangedTargetFieldsTx(ctx, tx, k, &next, nextSubkind, &input, &subkind); err != nil {
+		return err
+	}
+	needed := targetObjectUpdatePermissions(input, subkind)
+	if len(needed) == 0 {
+		*out, *outSubkind = next, nextSubkind
+		return nil
+	}
+	if err := requireTargetUpdateRights(rights, needed); err != nil {
+		return err
+	}
+	before := next
+	applyTargetObjectUpdate(&next, &nextSubkind, input, subkind)
+	if err := db.validateTargetAccessForExistingOwner(ctx, next.Visibility, next.AccessScopeID, next.OwnerUserID); err != nil {
+		return err
+	}
+
+	shape := "geom"
+	args := []any{id, next.Name, next.Description, nextSubkind, next.Visibility, next.AccessScopeID,
+		next.ExternalRefKind, next.ExternalRefID, next.ExternalRef, next.ExternalRefVisibility, next.Metadata}
+	if input.GeometryGeoJSON != nil {
+		args = append(args, *input.GeometryGeoJSON)
+		shape = k.storedShape(fmt.Sprintf("$%d", len(args)))
+	}
+	if err := scanTargetObject(tx.QueryRow(ctx, `
+		UPDATE `+k.table+`
+		SET name = $2,
+		    description = $3,
+		    `+k.subkind+` = $4,
+		    geom = `+shape+`,
+		    visibility = $5,
+		    access_scope_id = $6,
+		    external_ref_kind = $7,
+		    external_ref_id = $8,
+		    external_ref = $9,
+		    external_ref_visibility = $10,
+		    metadata = $11,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING `+k.columnsSQL(""), args...), out, outSubkind); err != nil {
+		return fmt.Errorf("update target %s: %w", k.kind, err)
+	}
+	if showsTargetObjectMore(&before, &next, input.GeometryGeoJSON != nil) {
+		if err := confirmTargetObjectZoneOverlapTx(ctx, tx, k, id, input.PrivacyZoneConfirmed); err != nil {
+			return err
+		}
+	}
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit update target %s: %w", k.kind, err)
+	}
+	return nil
+}
+
+// answerTargetObjectUpdate makes the answer what a following read would return.
+func answerTargetObjectUpdate(out *model.TargetObject, rights []string, userID string) {
+	if out.OwnerUserID == nil || *out.OwnerUserID != userID {
+		out.EffectivePermissions = rights
+	}
+	redactTargetObjectForViewer(out, model.ListTargetObjectsParams{UserID: userID})
+}
+
+// applyTargetObjectUpdate puts the changed fields into next, except the shape:
+// the database derives the stored one from the request.
+func applyTargetObjectUpdate(next *model.TargetObject, nextSubkind *string, input model.TargetObjectUpdate, subkind *string) {
+	if input.Name != nil {
+		next.Name = strings.TrimSpace(*input.Name)
+	}
+	next.Description = cmp.Or(input.Description, next.Description)
+	if subkind != nil {
+		*nextSubkind = strings.TrimSpace(*subkind)
+	}
+	next.ExternalRefKind = cmp.Or(input.ExternalRefKind, next.ExternalRefKind)
+	next.ExternalRefID = cmp.Or(input.ExternalRefID, next.ExternalRefID)
+	next.ExternalRef = cmp.Or(input.ExternalRef, next.ExternalRef)
+	if input.ExternalRefVisibility != nil {
+		next.ExternalRefVisibility = targetExternalRefVisibility(*input.ExternalRefVisibility)
+	}
+	if input.Metadata != nil {
+		next.Metadata = targetMetadata(*input.Metadata)
+	}
+	if input.Visibility != nil {
+		next.Visibility = targetVisibilityOrDefault(*input.Visibility)
+	}
+	next.AccessScopeID = cmp.Or(input.AccessScopeID, next.AccessScopeID)
+	if next.Visibility != "shared" {
+		next.AccessScopeID = nil
+	}
+}
+
+// dropUnchangedTargetFieldsTx leaves only the fields in the request that change
+// the object: a client may send back what it was given, and that needs no
+// permission. References always count as a change. Not everyone who may edit an
+// object sees them, and the answer would tell whether a guess is right.
+func dropUnchangedTargetFieldsTx(ctx context.Context, tx pgx.Tx, k targetObjectKind, current *model.TargetObject, currentSubkind string, input *model.TargetObjectUpdate, subkind **string) error {
+	if input.Name != nil && strings.TrimSpace(*input.Name) == current.Name {
+		input.Name = nil
+	}
+	if input.Description != nil && current.Description != nil && *input.Description == *current.Description {
+		input.Description = nil
+	}
+	if *subkind != nil && strings.TrimSpace(**subkind) == currentSubkind {
+		*subkind = nil
+	}
+	if input.Metadata != nil && sameJSON(targetMetadata(*input.Metadata), targetMetadata(current.Metadata)) {
+		input.Metadata = nil
+	}
+	visibility := current.Visibility
+	if input.Visibility != nil {
+		visibility = targetVisibilityOrDefault(*input.Visibility)
+		if visibility == current.Visibility {
+			input.Visibility = nil
+		}
+	}
+	if input.AccessScopeID != nil && (visibility != "shared" || current.AccessScopeID != nil && *input.AccessScopeID == *current.AccessScopeID) {
+		input.AccessScopeID = nil
+	}
+	if input.GeometryGeoJSON != nil {
+		var same bool
+		if err := tx.QueryRow(ctx, `SELECT ST_AsGeoJSON(`+k.storedShape("$1")+`)::text = $2`, *input.GeometryGeoJSON, current.GeometryGeoJSON).Scan(&same); err != nil {
+			return fmt.Errorf("compare the geometry of target %s: %w", k.kind, err)
+		}
+		if same {
+			input.GeometryGeoJSON = nil
+		}
+	}
+	return nil
+}
+
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+func (db *DB) getTargetObject(ctx context.Context, k targetObjectKind, userID, id string, visibleScopes []string, isAdmin bool, out *model.TargetObject, outSubkind *string) error {
+	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes}
+	args, query := k.visibleSelectSQL(params)
+	args = append(args, id)
+	query += fmt.Sprintf(" AND t.id = $%d", len(args))
+	if err := scanTargetObject(db.Pool.QueryRow(ctx, query, args...), out, outSubkind, &out.EffectivePermissions); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTargetNotFound
+		}
+		return err
+	}
+	redactTargetObjectForViewer(out, params)
+	return nil
+}
+
+func listTargetObjects[T any](ctx context.Context, db *DB, k targetObjectKind, params model.ListTargetObjectsParams, build func(o model.TargetObject, subkind string) T) ([]T, error) {
+	args, query := k.visibleSelectSQL(params)
 	query = appendTargetObjectFilters(query, &args, params, "p")
 	query += fmt.Sprintf(" ORDER BY p.updated_at DESC, p.object_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	args = append(args, targetLimit(params.Limit), targetOffset(params.Offset))
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list target regions: %w", err)
+		return nil, fmt.Errorf("list %s: %w", k.table, err)
 	}
 	defer rows.Close()
 
-	regions := []model.TargetRegion{}
+	objects := []T{}
 	for rows.Next() {
-		region, err := scanTargetRegionWithEffectivePermissions(rows)
-		if err != nil {
+		var object model.TargetObject
+		var subkind string
+		if err := scanTargetObject(rows, &object, &subkind, &object.EffectivePermissions); err != nil {
 			return nil, err
 		}
-		redactTargetRegionForViewer(region, params)
+		redactTargetObjectForViewer(&object, params)
 		if !params.IncludeGeometry {
-			region.GeometryGeoJSON = ""
+			object.GeometryGeoJSON = ""
 		}
-		regions = append(regions, *region)
+		objects = append(objects, build(object, subkind))
 	}
-	return regions, rows.Err()
+	return objects, rows.Err()
 }
 
 func (db *DB) validateTargetAccessForUserOwner(ctx context.Context, visibility string, accessScopeID *string, userID string) error {
@@ -379,141 +370,13 @@ func (db *DB) validateTargetAccessForUserOwner(ctx context.Context, visibility s
 	return nil
 }
 
-func insertTargetPlaceTx(ctx context.Context, tx pgx.Tx, userID string, input model.TargetPlaceCreate, visibility string) (*model.TargetPlace, error) {
-	return scanTargetPlace(tx.QueryRow(ctx, `
-		INSERT INTO target_places (
-			owner_user_id, name, description, place_kind, geom, visibility,
-			access_scope_id, origin_key, external_ref_kind, external_ref_id,
-			external_ref, external_ref_visibility, metadata, created_by
-		)
-		VALUES (
-			$1, $2, $3, $4, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326),
-			$6, $7, $8, $9, $10, $11, $12, $13, $1
-		)
-		RETURNING `+targetPlaceColumnsSQL(""),
-		userID, strings.TrimSpace(input.Name), input.Description, strings.TrimSpace(input.PlaceKind),
-		input.GeometryGeoJSON, visibility, input.AccessScopeID, targetOriginKey(input.OriginKey),
-		input.ExternalRefKind, input.ExternalRefID, input.ExternalRef,
-		targetExternalRefVisibility(input.ExternalRefVisibility), targetMetadata(input.Metadata),
-	))
-}
-
-func updateTargetPlaceTx(ctx context.Context, tx pgx.Tx, userID, id string, input model.TargetPlaceUpdate, visibility string, accessScopeID *string) (*model.TargetPlace, error) {
-	current, err := scanTargetPlace(tx.QueryRow(ctx, `SELECT `+targetPlaceColumnsSQL("t")+` FROM target_places t WHERE id = $1 AND archived_at IS NULL`, id))
-	if err != nil {
-		return nil, err
-	}
-	name := current.Name
-	if input.Name != nil {
-		name = strings.TrimSpace(*input.Name)
-	}
-	placeKind := current.PlaceKind
-	if input.PlaceKind != nil {
-		placeKind = strings.TrimSpace(*input.PlaceKind)
-	}
-	externalRefVisibility := current.ExternalRefVisibility
-	if input.ExternalRefVisibility != nil {
-		externalRefVisibility = targetExternalRefVisibility(*input.ExternalRefVisibility)
-	}
-	metadata := current.Metadata
-	if input.Metadata != nil {
-		metadata = targetMetadata(*input.Metadata)
-	}
-	geometryExpr := "geom"
-	args := []any{name, input.Description, placeKind, visibility, accessScopeID, input.ExternalRefKind, input.ExternalRefID, input.ExternalRef, externalRefVisibility, metadata, id}
-	if input.GeometryGeoJSON != nil {
-		geometryExpr = fmt.Sprintf("ST_SetSRID(ST_GeomFromGeoJSON($%d), 4326)", len(args)+1)
-		args = append(args, *input.GeometryGeoJSON)
-	}
-	return scanTargetPlace(tx.QueryRow(ctx, `
-		UPDATE target_places
-		SET name = $1,
-		    description = COALESCE($2, description),
-		    place_kind = $3,
-		    geom = `+geometryExpr+`,
-		    visibility = $4,
-		    access_scope_id = $5,
-		    external_ref_kind = COALESCE($6, external_ref_kind),
-		    external_ref_id = COALESCE($7, external_ref_id),
-		    external_ref = COALESCE($8, external_ref),
-		    external_ref_visibility = $9,
-		    metadata = $10,
-		    updated_at = NOW()
-		WHERE id = $11 AND archived_at IS NULL
-		RETURNING `+targetPlaceColumnsSQL(""), args...))
-}
-
-func insertTargetRegionTx(ctx context.Context, tx pgx.Tx, userID string, input model.TargetRegionCreate, visibility string) (*model.TargetRegion, error) {
-	return scanTargetRegion(tx.QueryRow(ctx, `
-		INSERT INTO target_regions (
-			owner_user_id, name, description, region_kind, geom, visibility,
-			access_scope_id, origin_key, external_ref_kind, external_ref_id,
-			external_ref, external_ref_visibility, metadata, created_by
-		)
-		VALUES (
-			$1, $2, $3, $4, ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($5), 4326)),
-			$6, $7, $8, $9, $10, $11, $12, $13, $1
-		)
-		RETURNING `+targetRegionColumnsSQL(""),
-		userID, strings.TrimSpace(input.Name), input.Description, strings.TrimSpace(input.RegionKind),
-		input.GeometryGeoJSON, visibility, input.AccessScopeID, targetOriginKey(input.OriginKey),
-		input.ExternalRefKind, input.ExternalRefID, input.ExternalRef,
-		targetExternalRefVisibility(input.ExternalRefVisibility), targetMetadata(input.Metadata),
-	))
-}
-
-func updateTargetRegionTx(ctx context.Context, tx pgx.Tx, userID, id string, input model.TargetRegionUpdate, visibility string, accessScopeID *string) (*model.TargetRegion, error) {
-	current, err := scanTargetRegion(tx.QueryRow(ctx, `SELECT `+targetRegionColumnsSQL("t")+` FROM target_regions t WHERE id = $1 AND archived_at IS NULL`, id))
-	if err != nil {
-		return nil, err
-	}
-	name := current.Name
-	if input.Name != nil {
-		name = strings.TrimSpace(*input.Name)
-	}
-	regionKind := current.RegionKind
-	if input.RegionKind != nil {
-		regionKind = strings.TrimSpace(*input.RegionKind)
-	}
-	externalRefVisibility := current.ExternalRefVisibility
-	if input.ExternalRefVisibility != nil {
-		externalRefVisibility = targetExternalRefVisibility(*input.ExternalRefVisibility)
-	}
-	metadata := current.Metadata
-	if input.Metadata != nil {
-		metadata = targetMetadata(*input.Metadata)
-	}
-	geometryExpr := "geom"
-	args := []any{name, input.Description, regionKind, visibility, accessScopeID, input.ExternalRefKind, input.ExternalRefID, input.ExternalRef, externalRefVisibility, metadata, id}
-	if input.GeometryGeoJSON != nil {
-		geometryExpr = fmt.Sprintf("ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($%d), 4326))", len(args)+1)
-		args = append(args, *input.GeometryGeoJSON)
-	}
-	return scanTargetRegion(tx.QueryRow(ctx, `
-		UPDATE target_regions
-		SET name = $1,
-		    description = COALESCE($2, description),
-		    region_kind = $3,
-		    geom = `+geometryExpr+`,
-		    visibility = $4,
-		    access_scope_id = $5,
-		    external_ref_kind = COALESCE($6, external_ref_kind),
-		    external_ref_id = COALESCE($7, external_ref_id),
-		    external_ref = COALESCE($8, external_ref),
-		    external_ref_visibility = $9,
-		    metadata = $10,
-		    updated_at = NOW()
-		WHERE id = $11 AND archived_at IS NULL
-		RETURNING `+targetRegionColumnsSQL(""), args...))
-}
-
-func (db *DB) archiveTargetObject(ctx context.Context, table, projectionKind, userID, id string, rebuild func(context.Context, pgx.Tx, string) error) error {
+func (db *DB) archiveTargetObject(ctx context.Context, k targetObjectKind, userID, id string) error {
 	userID = strings.TrimSpace(userID)
 	id = strings.TrimSpace(id)
 	if userID == "" || id == "" {
 		return fmt.Errorf("%w: owner user and object id are required", ErrTargetValidation)
 	}
-	canEdit, err := db.CanEditTarget(ctx, userID, projectionKind, id, "hide_or_archive")
+	canEdit, err := db.CanEditTarget(ctx, userID, k.kind, id, "hide_or_archive")
 	if err != nil {
 		return err
 	}
@@ -526,73 +389,22 @@ func (db *DB) archiveTargetObject(ctx context.Context, table, projectionKind, us
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `
-		UPDATE `+table+`
+		UPDATE `+k.table+`
 		SET archived_at = COALESCE(archived_at, NOW()),
 		    updated_at = NOW()
 		WHERE id = $1 AND archived_at IS NULL
 	`, id)
 	if err != nil {
-		return fmt.Errorf("archive %s: %w", projectionKind, err)
+		return fmt.Errorf("archive %s: %w", k.kind, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrTargetNotFound
 	}
-	if err := rebuild(ctx, tx, id); err != nil {
-		return err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, projectionKind, id); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, k, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit archive target object: %w", err)
-	}
-	return nil
-}
-
-func rebuildTargetPlaceProjectionTx(ctx context.Context, tx pgx.Tx, placeID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE object_kind = 'place' AND object_id = $1`, placeID); err != nil {
-		return fmt.Errorf("delete target place projection: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO target_object_search_projection (
-			object_kind, object_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, object_subkind, visibility, access_scope_id, geom, bounds, centroid,
-			external_ref_kind, updated_at, archived_at
-		)
-		SELECT
-			'place', id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, place_kind, visibility, access_scope_id, geom, geom, geom,
-			CASE WHEN external_ref_visibility IN ('shared_safe', 'public_safe') THEN external_ref_kind ELSE NULL END,
-			updated_at, archived_at
-		FROM target_places
-		WHERE id = $1
-		  AND archived_at IS NULL
-	`, placeID); err != nil {
-		return fmt.Errorf("rebuild target place projection: %w", err)
-	}
-	return nil
-}
-
-func rebuildTargetRegionProjectionTx(ctx context.Context, tx pgx.Tx, regionID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE object_kind = 'region' AND object_id = $1`, regionID); err != nil {
-		return fmt.Errorf("delete target region projection: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO target_object_search_projection (
-			object_kind, object_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, object_subkind, visibility, access_scope_id, geom, bounds, centroid,
-			external_ref_kind, updated_at, archived_at
-		)
-		SELECT
-			'region', id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-			name, region_kind, visibility, access_scope_id, geom, ST_Envelope(geom), ST_PointOnSurface(geom),
-			CASE WHEN external_ref_visibility IN ('shared_safe', 'public_safe') THEN external_ref_kind ELSE NULL END,
-			updated_at, archived_at
-		FROM target_regions
-		WHERE id = $1
-		  AND archived_at IS NULL
-	`, regionID); err != nil {
-		return fmt.Errorf("rebuild target region projection: %w", err)
 	}
 	return nil
 }
@@ -649,6 +461,9 @@ func targetVisibilityModeSQL(alias, mode, visible string) string {
 }
 
 func appendTargetObjectFilters(query string, args *[]any, params model.ListTargetObjectsParams, alias string) string {
+	if params.OnlyOwn {
+		query += " AND " + alias + ".owner_user_id = $1::uuid" // the user of targetObjectVisibilityWhere
+	}
 	if len(params.Kinds) > 0 {
 		*args = append(*args, params.Kinds)
 		query += fmt.Sprintf(" AND %s.object_subkind = ANY($%d::text[])", alias, len(*args))
@@ -664,48 +479,44 @@ func appendTargetObjectFilters(query string, args *[]any, params model.ListTarge
 	return query
 }
 
-func targetPlaceSelectSQLWithEffectivePermissions(actorUserExpr string) string {
-	return `SELECT ` + targetPlaceColumnsSQL("t") + `, ` + governanceEffectivePermissionsSQL("place", "t.id", actorUserExpr) + ` FROM target_places t `
+// visibleSelectSQL reads the objects t the user may see, with the permissions of
+// the user and their search rows p.
+func (k targetObjectKind) visibleSelectSQL(params model.ListTargetObjectsParams) ([]any, string) {
+	args, where := targetObjectVisibilityWhere("p", params)
+	return args, `SELECT ` + k.columnsSQL("t.") + `, ` + governanceEffectivePermissionsSQL(k.kind, "t.id", "$1::uuid") + `
+		FROM ` + k.table + ` t
+		JOIN target_object_search_projection p ON p.object_kind = '` + k.kind + `' AND p.object_id = t.id
+		WHERE p.archived_at IS NULL
+		  AND ` + where
 }
 
-func targetRegionSelectSQLWithEffectivePermissions(actorUserExpr string) string {
-	return `SELECT ` + targetRegionColumnsSQL("t") + `, ` + governanceEffectivePermissionsSQL("region", "t.id", actorUserExpr) + ` FROM target_regions t `
+// columnsSQL lists the columns scanTargetObject reads. alias is empty or ends
+// with a dot.
+func (k targetObjectKind) columnsSQL(alias string) string {
+	return strings.ReplaceAll(`@id, @owner_user_id, @lifecycle_owner_kind, @lifecycle_owner_ref,
+		@name, @description, @`+k.subkind+`, ST_AsGeoJSON(@geom)::text,
+		@visibility, @access_scope_id, @origin_key, @external_ref_kind,
+		@external_ref_id, @external_ref, @external_ref_visibility, @metadata,
+		@created_by, @created_at, @updated_at, @archived_at`, "@", alias)
 }
 
-func targetPlaceColumnsSQL(alias string) string {
-	prefix := targetColumnPrefix(alias)
-	return prefix + `id, ` + prefix + `owner_user_id, ` + prefix + `lifecycle_owner_kind, ` + prefix + `lifecycle_owner_ref,
-		` + prefix + `name, ` + prefix + `description, ` + prefix + `place_kind, ST_AsGeoJSON(` + prefix + `geom)::text,
-		` + prefix + `visibility, ` + prefix + `access_scope_id, ` + prefix + `origin_key, ` + prefix + `external_ref_kind,
-		` + prefix + `external_ref_id, ` + prefix + `external_ref, ` + prefix + `external_ref_visibility, ` + prefix + `metadata,
-		` + prefix + `created_by, ` + prefix + `created_at, ` + prefix + `updated_at, ` + prefix + `archived_at`
+func scanTargetObject(row pgx.Row, o *model.TargetObject, subkind *string, more ...any) error {
+	return row.Scan(append([]any{
+		&o.ID, &o.OwnerUserID, &o.LifecycleOwnerKind, &o.LifecycleOwnerRef,
+		&o.Name, &o.Description, subkind, &o.GeometryGeoJSON,
+		&o.Visibility, &o.AccessScopeID, &o.OriginKey, &o.ExternalRefKind,
+		&o.ExternalRefID, &o.ExternalRef, &o.ExternalRefVisibility, &o.Metadata,
+		&o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &o.ArchivedAt,
+	}, more...)...)
 }
 
-func targetRegionColumnsSQL(alias string) string {
-	prefix := targetColumnPrefix(alias)
-	return prefix + `id, ` + prefix + `owner_user_id, ` + prefix + `lifecycle_owner_kind, ` + prefix + `lifecycle_owner_ref,
-		` + prefix + `name, ` + prefix + `description, ` + prefix + `region_kind, ST_AsGeoJSON(` + prefix + `geom)::text,
-		` + prefix + `visibility, ` + prefix + `access_scope_id, ` + prefix + `origin_key, ` + prefix + `external_ref_kind,
-		` + prefix + `external_ref_id, ` + prefix + `external_ref, ` + prefix + `external_ref_visibility, ` + prefix + `metadata,
-		` + prefix + `created_by, ` + prefix + `created_at, ` + prefix + `updated_at, ` + prefix + `archived_at`
-}
-
-func redactTargetPlaceForViewer(place *model.TargetPlace, params model.ListTargetObjectsParams) {
-	if targetObjectCanSeeExternalRef(place.OwnerUserID, place.Visibility, place.ExternalRefVisibility, params.UserID, params.IsAdmin, place.EffectivePermissions) {
+func redactTargetObjectForViewer(o *model.TargetObject, params model.ListTargetObjectsParams) {
+	if targetObjectCanSeeExternalRef(o.OwnerUserID, o.Visibility, o.ExternalRefVisibility, params.UserID, params.IsAdmin, o.EffectivePermissions) {
 		return
 	}
-	place.ExternalRefKind = nil
-	place.ExternalRefID = nil
-	place.ExternalRef = nil
-}
-
-func redactTargetRegionForViewer(region *model.TargetRegion, params model.ListTargetObjectsParams) {
-	if targetObjectCanSeeExternalRef(region.OwnerUserID, region.Visibility, region.ExternalRefVisibility, params.UserID, params.IsAdmin, region.EffectivePermissions) {
-		return
-	}
-	region.ExternalRefKind = nil
-	region.ExternalRefID = nil
-	region.ExternalRef = nil
+	o.ExternalRefKind = nil
+	o.ExternalRefID = nil
+	o.ExternalRef = nil
 }
 
 func targetObjectCanSeeExternalRef(ownerUserID *string, visibility, refVisibility, userID string, isAdmin bool, effectivePermissions []string) bool {
@@ -735,64 +546,6 @@ func targetColumnPrefix(alias string) string {
 	return strings.TrimSpace(alias) + "."
 }
 
-func scanTargetPlace(row pgx.Row) (*model.TargetPlace, error) {
-	var place model.TargetPlace
-	if err := row.Scan(
-		&place.ID, &place.OwnerUserID, &place.LifecycleOwnerKind, &place.LifecycleOwnerRef,
-		&place.Name, &place.Description, &place.PlaceKind, &place.GeometryGeoJSON,
-		&place.Visibility, &place.AccessScopeID, &place.OriginKey, &place.ExternalRefKind,
-		&place.ExternalRefID, &place.ExternalRef, &place.ExternalRefVisibility, &place.Metadata,
-		&place.CreatedBy, &place.CreatedAt, &place.UpdatedAt, &place.ArchivedAt,
-	); err != nil {
-		return nil, err
-	}
-	return &place, nil
-}
-
-func scanTargetPlaceWithEffectivePermissions(row pgx.Row) (*model.TargetPlace, error) {
-	var place model.TargetPlace
-	if err := row.Scan(
-		&place.ID, &place.OwnerUserID, &place.LifecycleOwnerKind, &place.LifecycleOwnerRef,
-		&place.Name, &place.Description, &place.PlaceKind, &place.GeometryGeoJSON,
-		&place.Visibility, &place.AccessScopeID, &place.OriginKey, &place.ExternalRefKind,
-		&place.ExternalRefID, &place.ExternalRef, &place.ExternalRefVisibility, &place.Metadata,
-		&place.CreatedBy, &place.CreatedAt, &place.UpdatedAt, &place.ArchivedAt,
-		&place.EffectivePermissions,
-	); err != nil {
-		return nil, err
-	}
-	return &place, nil
-}
-
-func scanTargetRegion(row pgx.Row) (*model.TargetRegion, error) {
-	var region model.TargetRegion
-	if err := row.Scan(
-		&region.ID, &region.OwnerUserID, &region.LifecycleOwnerKind, &region.LifecycleOwnerRef,
-		&region.Name, &region.Description, &region.RegionKind, &region.GeometryGeoJSON,
-		&region.Visibility, &region.AccessScopeID, &region.OriginKey, &region.ExternalRefKind,
-		&region.ExternalRefID, &region.ExternalRef, &region.ExternalRefVisibility, &region.Metadata,
-		&region.CreatedBy, &region.CreatedAt, &region.UpdatedAt, &region.ArchivedAt,
-	); err != nil {
-		return nil, err
-	}
-	return &region, nil
-}
-
-func scanTargetRegionWithEffectivePermissions(row pgx.Row) (*model.TargetRegion, error) {
-	var region model.TargetRegion
-	if err := row.Scan(
-		&region.ID, &region.OwnerUserID, &region.LifecycleOwnerKind, &region.LifecycleOwnerRef,
-		&region.Name, &region.Description, &region.RegionKind, &region.GeometryGeoJSON,
-		&region.Visibility, &region.AccessScopeID, &region.OriginKey, &region.ExternalRefKind,
-		&region.ExternalRefID, &region.ExternalRef, &region.ExternalRefVisibility, &region.Metadata,
-		&region.CreatedBy, &region.CreatedAt, &region.UpdatedAt, &region.ArchivedAt,
-		&region.EffectivePermissions,
-	); err != nil {
-		return nil, err
-	}
-	return &region, nil
-}
-
 func (db *DB) validateTargetAccessForExistingOwner(ctx context.Context, visibility string, accessScopeID *string, ownerUserID *string) error {
 	if ownerUserID == nil || strings.TrimSpace(*ownerUserID) == "" {
 		if err := validateTargetVisibilityAccessPair(visibility, accessScopeID); err != nil {
@@ -806,28 +559,46 @@ func (db *DB) validateTargetAccessForExistingOwner(ctx context.Context, visibili
 	return db.validateTargetAccessForUserOwner(ctx, visibility, accessScopeID, *ownerUserID)
 }
 
-func (db *DB) requireTargetObjectUpdatePermissions(ctx context.Context, userID, targetKind, targetID string, ownerUserID *string, permissions []string) error {
-	if ownerUserID != nil && strings.TrimSpace(userID) != "" && *ownerUserID == strings.TrimSpace(userID) {
-		return nil
+// targetUpdatePermissions are those that allow some change of an object.
+var targetUpdatePermissions = []string{"edit_metadata", "edit_geometry", "link_external_refs", "publish"}
+
+// targetUpdateRightsTx returns what the user may change about the object: the
+// owner everything, others what their roles allow. Those who may change nothing
+// get ErrTargetNotFound.
+func targetUpdateRightsTx(ctx context.Context, tx pgx.Tx, targetKind, targetID string, ownerUserID *string, userID string) ([]string, error) {
+	if ownerUserID != nil && *ownerUserID == userID {
+		return targetUpdatePermissions, nil
 	}
-	if len(permissions) == 0 {
-		permissions = []string{"edit_metadata"}
+	var rights []string
+	if err := tx.QueryRow(ctx, `
+		SELECT CASE WHEN `+targetKeptSQL(targetKindLiteral(targetKind), "$1::uuid")+`
+			THEN `+governanceEffectivePermissionsSQL(targetKind, "$1::uuid", "$2::uuid")+` ELSE '{}' END`,
+		targetID, userID).Scan(&rights); err != nil {
+		return nil, fmt.Errorf("load permissions for target %s: %w", targetKind, err)
 	}
-	for _, permission := range permissions {
-		ok, err := db.CanEditTarget(ctx, userID, targetKind, targetID, permission)
-		if err != nil {
-			return err
-		}
-		if !ok {
+	if !slices.ContainsFunc(rights, func(right string) bool { return slices.Contains(targetUpdatePermissions, right) }) {
+		return nil, ErrTargetNotFound
+	}
+	return rights, nil
+}
+
+// requireTargetUpdateRights compares the rights with the permissions that the
+// changed fields need.
+func requireTargetUpdateRights(rights, needed []string) error {
+	if len(needed) == 0 {
+		needed = []string{"edit_metadata"}
+	}
+	for _, permission := range needed {
+		if !slices.Contains(rights, permission) {
 			return ErrTargetNotFound
 		}
 	}
 	return nil
 }
 
-func targetPlaceUpdatePermissions(input model.TargetPlaceUpdate) []string {
+func targetObjectUpdatePermissions(input model.TargetObjectUpdate, subkind *string) []string {
 	var permissions []string
-	if input.Name != nil || input.Description != nil || input.PlaceKind != nil || input.Metadata != nil {
+	if input.Name != nil || input.Description != nil || subkind != nil || input.Metadata != nil {
 		permissions = append(permissions, "edit_metadata")
 	}
 	if input.GeometryGeoJSON != nil {
@@ -839,24 +610,7 @@ func targetPlaceUpdatePermissions(input model.TargetPlaceUpdate) []string {
 	if input.Visibility != nil || input.AccessScopeID != nil {
 		permissions = append(permissions, "publish")
 	}
-	return uniqueTargetPermissions(permissions)
-}
-
-func targetRegionUpdatePermissions(input model.TargetRegionUpdate) []string {
-	var permissions []string
-	if input.Name != nil || input.Description != nil || input.RegionKind != nil || input.Metadata != nil {
-		permissions = append(permissions, "edit_metadata")
-	}
-	if input.GeometryGeoJSON != nil {
-		permissions = append(permissions, "edit_geometry")
-	}
-	if input.ExternalRefKind != nil || input.ExternalRefID != nil || input.ExternalRef != nil || input.ExternalRefVisibility != nil {
-		permissions = append(permissions, "link_external_refs")
-	}
-	if input.Visibility != nil || input.AccessScopeID != nil {
-		permissions = append(permissions, "publish")
-	}
-	return uniqueTargetPermissions(permissions)
+	return permissions
 }
 
 func uniqueTargetPermissions(permissions []string) []string {
@@ -872,28 +626,23 @@ func uniqueTargetPermissions(permissions []string) []string {
 	return out
 }
 
-func validateTargetPlaceInput(placeKind, geometryGeoJSON string) error {
-	if strings.TrimSpace(placeKind) == "" {
-		return fmt.Errorf("%w: place kind is required", ErrTargetValidation)
-	}
-	if strings.TrimSpace(placeKind) != "existing" {
-		if err := validateTargetEnum(placeKind, "place_kind", allowedTargetPlaceKinds); err != nil {
+// validateTargetObjectFields checks the fields of a place or region that a
+// request sets.
+func validateTargetObjectFields(k targetObjectKind, subkind, geometryGeoJSON, externalRefVisibility *string) error {
+	if subkind != nil {
+		if err := validateTargetEnum(*subkind, k.subkind, k.subkinds); err != nil {
 			return err
 		}
 	}
-	return validateTargetGeoJSONKind(geometryGeoJSON, map[string]struct{}{"Point": {}})
-}
-
-func validateTargetRegionInput(regionKind, geometryGeoJSON string) error {
-	if strings.TrimSpace(regionKind) == "" {
-		return fmt.Errorf("%w: region kind is required", ErrTargetValidation)
-	}
-	if strings.TrimSpace(regionKind) != "existing" {
-		if err := validateTargetEnum(regionKind, "region_kind", allowedTargetRegionKinds); err != nil {
+	if geometryGeoJSON != nil {
+		if err := validateTargetGeoJSONKind(*geometryGeoJSON, k.shapes); err != nil {
 			return err
 		}
 	}
-	return validateTargetGeoJSONKind(geometryGeoJSON, map[string]struct{}{"Polygon": {}, "MultiPolygon": {}})
+	if externalRefVisibility != nil {
+		return validateTargetEnum(*externalRefVisibility, "external_ref_visibility", allowedTargetExternalRefVisibility)
+	}
+	return nil
 }
 
 func validateTargetGeoJSONKind(raw string, allowed map[string]struct{}) error {
@@ -948,6 +697,9 @@ func validTargetPolygonCoordinates(polygon [][][]float64) bool {
 				return false
 			}
 		}
+		if first, last := ring[0], ring[len(ring)-1]; first[0] != last[0] || first[1] != last[1] {
+			return false
+		}
 	}
 	return true
 }
@@ -962,20 +714,6 @@ func validTargetPointCoordinates(point []float64) bool {
 		}
 	}
 	return true
-}
-
-func targetPlaceKindForValidation(kind *string) string {
-	if kind == nil {
-		return "existing"
-	}
-	return *kind
-}
-
-func targetRegionKindForValidation(kind *string) string {
-	if kind == nil {
-		return "existing"
-	}
-	return *kind
 }
 
 func targetLimit(limit int) int {

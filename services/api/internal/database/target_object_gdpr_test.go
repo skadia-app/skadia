@@ -277,7 +277,7 @@ func insertTargetPlaceWithScopeFixture(t *testing.T, db *DB, ownerID, scopeID st
 		t.Fatalf("begin shared target place projection rebuild: %v", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := rebuildTargetPlaceProjectionTx(ctx, tx, placeID); err != nil {
+	if err := rebuildTargetObjectProjectionTx(ctx, tx, targetPlaces, placeID); err != nil {
 		t.Fatalf("rebuild shared target place projection: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

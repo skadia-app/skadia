@@ -27,7 +27,14 @@ vi.mock('@/components/PrivacyZoneEditor', () => ({
   default: ({ onSaved }: { onSaved: (zone: unknown) => void }) => (
     <button
       type="button"
-      onClick={() => onSaved({ id: 'zone-2', hidden_segments: [{ id: 'segment-2', name: 'Example trail' }] })}
+      onClick={() =>
+        onSaved({
+          id: 'zone-2',
+          hidden_segments: [],
+          hidden_places: [{ kind: 'place', id: 'place-1', name: 'Example parking' }],
+          hidden_regions: [{ kind: 'region', id: 'region-1', name: 'Example park' }],
+        })
+      }
     >
       Store zone
     </button>
@@ -183,11 +190,13 @@ describe('PrivacySettingsPage', () => {
         { id: 'segment-1', name: 'Example climb' },
         { id: 'segment-2', name: 'Example trail' },
       ],
+      hidden_places: [],
+      hidden_regions: [],
     })
     renderPrivacySettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Deaktivieren' }))
 
-    const dialog = await screen.findByRole('dialog', { name: /^2 / })
+    const dialog = await screen.findByRole('dialog', { name: 'Jetzt privat' })
     expect(within(dialog).getByRole('link', { name: 'Example climb' })).toHaveAttribute('href', '/segments/segment-1')
     expect(within(dialog).getByRole('link', { name: 'Example trail' })).toHaveAttribute('href', '/segments/segment-2')
     expect(dialog.querySelector('a[href="/segments?zone_hidden=true"]')).toBeInTheDocument()
@@ -199,25 +208,44 @@ describe('PrivacySettingsPage', () => {
         { id: 'segment-2', name: 'Example trail' },
         { id: 'segment-3', name: 'Example descent' },
       ],
+      hidden_places: [{ kind: 'place', id: 'place-1', name: 'Example parking' }],
+      hidden_regions: [],
     })
     fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren', hidden: true }))
     expect(await within(dialog).findByRole('link', { name: 'Example descent' })).toBeInTheDocument()
-    expect(within(dialog).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(dialog).getByRole('heading', { name: '3 Segmente' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: '1 Ort' })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(4)
 
     fireEvent.click(within(dialog).getByRole('button'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('names the segments that became private when a zone is stored in the editor', async () => {
+  it('names the places and areas that became private when a zone is stored in the editor', async () => {
     renderPrivacySettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Neue Zone' }))
     fireEvent.click(screen.getByRole('button', { name: 'Store zone' }))
-    expect(await screen.findByRole('dialog', { name: /^1 / })).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: 'Jetzt privat' })
+    expect(within(dialog).getByRole('link', { name: 'Example parking' })).toHaveAttribute(
+      'href',
+      '/objects/place/place-1',
+    )
+    expect(within(dialog).getByRole('link', { name: 'Example park' })).toHaveAttribute(
+      'href',
+      '/objects/region/region-1',
+    )
+    expect(dialog.querySelectorAll('a[href="/objects?own_private=true"]')).toHaveLength(2)
+    expect(within(dialog).queryByRole('heading', { name: /Segment/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Store zone' })).not.toBeInTheDocument()
   })
 
-  it('stays quiet when no segment is affected and says when switching fails', async () => {
-    mocks.updatePrivacyZone.mockResolvedValueOnce({ id: 'zone-1', hidden_segments: [] })
+  it('stays quiet when nothing is affected and says when switching fails', async () => {
+    mocks.updatePrivacyZone.mockResolvedValueOnce({
+      id: 'zone-1',
+      hidden_segments: [],
+      hidden_places: [],
+      hidden_regions: [],
+    })
     renderPrivacySettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Deaktivieren' }))
     await waitFor(() => expect(mocks.listPrivacyZones).toHaveBeenCalledTimes(2))

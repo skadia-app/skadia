@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type { SegmentRef } from './segments'
+import type { TargetObjectRef } from './targetObjects'
 
 export interface PrivacyZone {
   id: string
@@ -14,9 +15,18 @@ export interface PrivacyZone {
   polygon?: string // GeoJSON Polygon string, set when zone_type='polygon'
 }
 
-/** A zone after saving, with the segments that became private because of it. */
+/** A zone after saving, with what became private because of it. */
 export interface SavedPrivacyZone extends PrivacyZone {
   hidden_segments: SegmentRef[]
+  hidden_places: TargetObjectRef[]
+  hidden_regions: TargetObjectRef[]
+}
+
+/** What saved zones made private, by kind. */
+export interface HiddenByZone {
+  segments: SegmentRef[]
+  places: TargetObjectRef[]
+  regions: TargetObjectRef[]
 }
 
 export async function listPrivacyZones(): Promise<PrivacyZone[]> {

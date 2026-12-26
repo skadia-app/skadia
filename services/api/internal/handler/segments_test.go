@@ -337,8 +337,8 @@ func TestPublishSegmentFromPrivacyZoneSourceRequiresCurrentVersionConfirmation_D
 	}
 
 	published, _, err := db.PublishSegmentAndSeedRecalculationRun(context.Background(), seg.ID, userID, false, "publish-privacy-red", false, nil)
-	if !errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
-		t.Fatalf("publish without confirmation error = %v, want ErrSegmentPublishPrivacyConfirmationRequired", err)
+	if !errors.Is(err, database.ErrPrivacyZoneConfirmationRequired) {
+		t.Fatalf("publish without confirmation error = %v, want ErrPrivacyZoneConfirmationRequired", err)
 	}
 	if published {
 		t.Fatal("publish without confirmation returned published=true")
@@ -421,12 +421,12 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			setAccess("share", share, http.StatusConflict, "private")
 			setAccess("share confirmed", shareConfirmed, http.StatusOK, "shared")
 			assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
-			publish("shared to public", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			publish("shared to public", false, database.ErrPrivacyZoneConfirmationRequired)
 			publish("shared to public confirmed", true, nil)
 			setAccess("public to shared", share, http.StatusOK, "shared")
 			setAccess("withdraw", withdraw, http.StatusOK, "private")
 			setAccess("share again", share, http.StatusConflict, "private")
-			publish("publish again", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			publish("publish again", false, database.ErrPrivacyZoneConfirmationRequired)
 			if name == "line" {
 				setAccess("share with a new version",
 					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"version_change":{"kind":"new_version"}}`,
@@ -1068,7 +1068,7 @@ func TestSegmentHiddenByPrivacyZoneIsGoneForOthers(t *testing.T) {
 		}
 	}
 	check("before, other account", strangerID, false, true, false)
-	if _, hidden, err := h.DB.CreatePrivacyZone(t.Context(), ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil); err != nil || len(hidden) != 1 {
+	if _, hidden, err := h.DB.CreatePrivacyZone(t.Context(), ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil); err != nil || len(hidden.Segments) != 1 {
 		t.Fatalf("CreatePrivacyZone = %v, %v", hidden, err)
 	}
 	check("after, other account", strangerID, false, false, false)

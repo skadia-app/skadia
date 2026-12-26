@@ -30,7 +30,6 @@ func (h *Handler) ListTargetCollections(w http.ResponseWriter, r *http.Request) 
 		VisibilityMode:        visibilityMode,
 		VisibleAccessScopeIDs: scopes,
 		CollectionKinds:       splitCSV(r.URL.Query().Get("kinds")),
-		BBox:                  parseTargetBBox(r.URL.Query().Get("bbox")),
 		Search:                r.URL.Query().Get("search"),
 		Limit:                 parseIntDefault(r.URL.Query().Get("limit"), 100),
 		Offset:                parseIntDefault(r.URL.Query().Get("offset"), 0),

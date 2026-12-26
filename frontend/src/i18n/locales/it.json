@@ -1734,6 +1734,12 @@
         "title_other": "{{count}} segmenti sono ora privati",
         "body_one": "Si trova in una delle tue zone private. Puoi condividerlo di nuovo nella sua pagina.",
         "body_other": "Si trovano in una delle tue zone private. Puoi condividerli di nuovo nelle loro pagine."
+      },
+      "targetObjectsHidden": {
+        "title_one": "{{count}} luogo o area è ora privato",
+        "title_other": "{{count}} luoghi e aree sono ora privati",
+        "body_one": "Si trova in una delle tue zone private. Puoi condividerlo di nuovo nella sua pagina.",
+        "body_other": "Si trovano in una delle tue zone private. Puoi condividerli di nuovo nelle loro pagine."
       }
     }
   },
@@ -5390,6 +5396,7 @@
     "title": "Luoghi & aree",
     "description": "Punti e superfici per mappe, pool e governance futura.",
     "search": "Cerca",
+    "ownPrivate": "Solo i miei elementi privati",
     "place": "Luogo",
     "region": "Area",
     "places": "Luoghi",
@@ -5405,6 +5412,8 @@
     "placeSaveFailed": "Impossibile salvare il luogo",
     "regionSaved": "Area salvata",
     "regionSaveFailed": "Impossibile salvare l'area",
+    "placeInZone": "Il luogo si trova in una delle tue zone private. Chi può vederlo vede la sua posizione esatta, anche nella zona.",
+    "regionInZone": "L'area si trova del tutto o in parte in una delle tue zone private. Chi può vederla vede tutta la superficie, anche nella zona.",
     "placeArchived": "Luogo archiviato",
     "placeArchiveFailed": "Impossibile archiviare il luogo",
     "regionArchived": "Area archiviata",
@@ -5581,11 +5590,15 @@
     "deactivate": "Disattiva",
     "deleteTitle": "Eliminare davvero \"{{name}}\"?",
     "deleteMessage": "La zona privata verrà rimossa definitivamente.",
-    "hiddenSegments": {
-      "title_one": "{{count}} segmento è ora privato",
-      "title_other": "{{count}} segmenti sono ora privati",
-      "message_one": "Si trova nella zona. Gli altri non lo vedono più finché non lo condividi di nuovo.",
-      "message_other": "Si trovano nella zona. Gli altri non li vedono più finché non li condividi di nuovo. Puoi farlo nella pagina di ogni segmento.",
+    "hiddenByZone": {
+      "title": "Ora privato",
+      "message": "Gli altri non vedono più ciò che si trova nella zona o vi entra finché non lo condividi di nuovo. Puoi farlo nella pagina di ogni elemento.",
+      "segments_one": "{{count}} segmento",
+      "segments_other": "{{count}} segmenti",
+      "places_one": "{{count}} luogo",
+      "places_other": "{{count}} luoghi",
+      "regions_one": "{{count}} area",
+      "regions_other": "{{count}} aree",
       "showInList": "Mostra nell'elenco"
     },
     "overview": {

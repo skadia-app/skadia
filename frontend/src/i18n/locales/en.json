@@ -1734,6 +1734,12 @@
         "title_other": "{{count}} segments are private now",
         "body_one": "It lies in one of your private zones. You can share it again on its page.",
         "body_other": "They lie in one of your private zones. You can share them again on their pages."
+      },
+      "targetObjectsHidden": {
+        "title_one": "{{count}} place or area is private now",
+        "title_other": "{{count}} places and areas are private now",
+        "body_one": "It lies in one of your private zones. You can share it again on its page.",
+        "body_other": "They lie in one of your private zones. You can share them again on their pages."
       }
     }
   },
@@ -5390,6 +5396,7 @@
     "title": "Places & areas",
     "description": "Points and areas for maps, pools and later governance.",
     "search": "Search",
+    "ownPrivate": "Only my private ones",
     "place": "Place",
     "region": "Area",
     "places": "Places",
@@ -5405,6 +5412,8 @@
     "placeSaveFailed": "Place could not be saved",
     "regionSaved": "Area saved",
     "regionSaveFailed": "Area could not be saved",
+    "placeInZone": "The place lies in one of your private zones. Everyone who may see it sees its exact position, including in the zone.",
+    "regionInZone": "The area lies fully or partly in one of your private zones. Everyone who may see it sees all of it, including the part in the zone.",
     "placeArchived": "Place archived",
     "placeArchiveFailed": "Place could not be archived",
     "regionArchived": "Area archived",
@@ -5581,11 +5590,15 @@
     "deactivate": "Deactivate",
     "deleteTitle": "Really delete \"{{name}}\"?",
     "deleteMessage": "The private zone will be permanently removed.",
-    "hiddenSegments": {
-      "title_one": "{{count}} segment is private now",
-      "title_other": "{{count}} segments are private now",
-      "message_one": "It lies in the zone. Others can no longer see it until you share it again.",
-      "message_other": "They lie in the zone. Others can no longer see them until you share them again. You can do that on the page of each segment.",
+    "hiddenByZone": {
+      "title": "Private now",
+      "message": "Others can no longer see what lies in the zone or reaches into it until you share it again. You can do that on the page of each item.",
+      "segments_one": "{{count}} segment",
+      "segments_other": "{{count}} segments",
+      "places_one": "{{count}} place",
+      "places_other": "{{count}} places",
+      "regions_one": "{{count}} area",
+      "regions_other": "{{count}} areas",
       "showInList": "Show in the list"
     },
     "overview": {

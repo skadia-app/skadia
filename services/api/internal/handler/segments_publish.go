@@ -133,10 +133,7 @@ func writeImportedLiftError(w http.ResponseWriter, r *http.Request, err error, d
 // reports whether it did.
 func writeSegmentExposureError(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
-	case errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired):
-		httputil.WriteProblem(w, http.StatusConflict, "Privacy Confirmation Required",
-			"the segment lies in one of your active privacy zones; confirm to show it to others",
-			"segment_publish_privacy_confirmation_required", r.URL.Path)
+	case writeZoneConfirmationRequired(w, r, err):
 	case errors.Is(err, database.ErrSegmentNotAuthorized):
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "only the owner may show a segment to more people or change its course", r.URL.Path)
 	default:

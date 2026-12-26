@@ -1734,6 +1734,12 @@
         "title_other": "{{count}} segmentos son ahora privados",
         "body_one": "Está en una de tus zonas privadas. Puedes volver a compartirlo en su página.",
         "body_other": "Están en una de tus zonas privadas. Puedes volver a compartirlos en sus páginas."
+      },
+      "targetObjectsHidden": {
+        "title_one": "{{count}} lugar o área es ahora privado",
+        "title_other": "{{count}} lugares y áreas son ahora privados",
+        "body_one": "Está en una de tus zonas privadas. Puedes volver a compartirlo en su página.",
+        "body_other": "Están en una de tus zonas privadas. Puedes volver a compartirlos en sus páginas."
       }
     }
   },
@@ -5390,6 +5396,7 @@
     "title": "Lugares & áreas",
     "description": "Puntos y superficies para mapas, pools y futura gobernanza.",
     "search": "Buscar",
+    "ownPrivate": "Solo mis elementos privados",
     "place": "Lugar",
     "region": "Área",
     "places": "Lugares",
@@ -5405,6 +5412,8 @@
     "placeSaveFailed": "No se pudo guardar el lugar",
     "regionSaved": "Área guardada",
     "regionSaveFailed": "No se pudo guardar el área",
+    "placeInZone": "El lugar está en una de tus zonas privadas. Quien pueda verlo verá su posición exacta, también dentro de la zona.",
+    "regionInZone": "El área está total o parcialmente en una de tus zonas privadas. Quien pueda verla verá toda su superficie, también dentro de la zona.",
     "placeArchived": "Lugar archivado",
     "placeArchiveFailed": "No se pudo archivar el lugar",
     "regionArchived": "Área archivada",
@@ -5581,11 +5590,15 @@
     "deactivate": "Desactivar",
     "deleteTitle": "¿Eliminar realmente \"{{name}}\"?",
     "deleteMessage": "La zona privada se eliminará de forma permanente.",
-    "hiddenSegments": {
-      "title_one": "{{count}} segmento es ahora privado",
-      "title_other": "{{count}} segmentos son ahora privados",
-      "message_one": "Está en la zona. Los demás ya no lo ven hasta que vuelvas a compartirlo.",
-      "message_other": "Están en la zona. Los demás ya no los ven hasta que vuelvas a compartirlos. Puedes hacerlo en la página de cada segmento.",
+    "hiddenByZone": {
+      "title": "Ahora privado",
+      "message": "Los demás ya no ven lo que está en la zona o entra en ella hasta que vuelvas a compartirlo. Puedes hacerlo en la página de cada elemento.",
+      "segments_one": "{{count}} segmento",
+      "segments_other": "{{count}} segmentos",
+      "places_one": "{{count}} lugar",
+      "places_other": "{{count}} lugares",
+      "regions_one": "{{count}} área",
+      "regions_other": "{{count}} áreas",
       "showInList": "Mostrar en la lista"
     },
     "overview": {

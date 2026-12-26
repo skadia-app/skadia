@@ -56,7 +56,6 @@ func TestDataImportRegistersTargetObjectTables(t *testing.T) {
 		"governance_actor_target_projection",
 		"target_object_search_projection",
 		"target_collection_summary_projection",
-		"target_collection_member_reverse_index",
 	} {
 		if skipped[table] == "" {
 			t.Fatalf("%s missing skipped-table rationale", table)

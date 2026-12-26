@@ -15,51 +15,12 @@ import (
 // deleteUserTargetAccessTx returns the collections whose stored numbers change
 // with the account, for deleteUserTargetObjectsTx.
 func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, userPublicationWhere string, recordPurgeFailure func(phase, errMsg string)) (changedCollections []string, err error) {
-	for _, stmt := range []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: "target_places",
-			sql: `
-				WITH affected AS (
-					UPDATE target_places
-					SET visibility = 'private', access_scope_id = NULL
-					WHERE access_scope_id IN (
-						SELECT id FROM object_access_scopes
-						WHERE owner_user_id = $1 OR created_by = $1
-					)
-					RETURNING id
-				)
-				UPDATE target_object_search_projection p
-				SET visibility = 'private', access_scope_id = NULL
-				FROM affected
-				WHERE p.object_kind = 'place' AND p.object_id = affected.id
-			`,
-		},
-		{
-			name: "target_regions",
-			sql: `
-				WITH affected AS (
-					UPDATE target_regions
-					SET visibility = 'private', access_scope_id = NULL
-					WHERE access_scope_id IN (
-						SELECT id FROM object_access_scopes
-						WHERE owner_user_id = $1 OR created_by = $1
-					)
-					RETURNING id
-				)
-				UPDATE target_object_search_projection p
-				SET visibility = 'private', access_scope_id = NULL
-				FROM affected
-				WHERE p.object_kind = 'region' AND p.object_id = affected.id
-			`,
-		},
-	} {
-		if _, err := tx.Exec(ctx, stmt.sql, userID); err != nil {
-			recordPurgeFailure("phase2_target_access_scopes", err.Error())
-			return nil, fmt.Errorf("GDPR: clear %s access scopes: %w", stmt.name, err)
-		}
+	if _, _, err := makeTargetObjectsPrivateTx(ctx, tx, `access_scope_id IN (
+		SELECT id FROM object_access_scopes
+		WHERE owner_user_id = $1 OR created_by = $1
+	)`, userID); err != nil {
+		recordPurgeFailure("phase2_target_access_scopes", err.Error())
+		return nil, fmt.Errorf("GDPR: clear access scopes of places and regions: %w", err)
 	}
 	changedCollections, err = returnedIDsTx(ctx, tx, `
 		UPDATE target_collections
@@ -107,15 +68,6 @@ func deleteUserTargetAccessTx(ctx context.Context, tx pgx.Tx, userID string, use
 		return nil, fmt.Errorf("GDPR: delete target collection members: %w", err)
 	}
 	changedCollections = append(changedCollections, removedFrom...)
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM target_collection_member_reverse_index
-		WHERE collection_member_id NOT IN (
-			SELECT id FROM target_collection_members WHERE removed_at IS NULL
-		)
-	`); err != nil {
-		recordPurgeFailure("phase2_target_collection_reverse_index", err.Error())
-		return nil, fmt.Errorf("GDPR: delete target collection reverse index: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM governance_actor_target_projection
 		WHERE actor_user_id = $1
@@ -375,6 +327,10 @@ func deleteUserTargetObjectsTx(ctx context.Context, tx pgx.Tx, userID string, ch
 	if _, err := tx.Exec(ctx, `UPDATE target_revision_snapshots SET created_by = NULL WHERE created_by = $1`, userID); err != nil {
 		recordPurgeFailure("phase2_target_revision_snapshot_creator", err.Error())
 		return fmt.Errorf("GDPR: anonymize target revision snapshot creators: %w", err)
+	}
+	if err := lockOwnedTargetObjectsTx(ctx, tx, userID); err != nil {
+		recordPurgeFailure("phase2_target_objects_lock", err.Error())
+		return fmt.Errorf("GDPR: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM target_object_search_projection

@@ -15,12 +15,12 @@ import (
 
 // Sentinel errors for segment operations — use errors.Is() in handlers.
 var (
-	ErrSegmentNotFound                           = errors.New("segment not found")
-	ErrSegmentNotAuthorized                      = errors.New("segment not authorized")
-	ErrSegmentOSMLift                            = errors.New("lifts imported from map data are managed by the lift detection")
-	ErrSegmentValidation                         = errors.New("segment validation failed")
-	ErrSegmentSettingsOwnerOnly                  = errors.New("only the owner may change type, sports and direction of a segment or create a new version")
-	ErrSegmentPublishPrivacyConfirmationRequired = errors.New("segment publish privacy confirmation required")
+	ErrSegmentNotFound                 = errors.New("segment not found")
+	ErrSegmentNotAuthorized            = errors.New("segment not authorized")
+	ErrSegmentOSMLift                  = errors.New("lifts imported from map data are managed by the lift detection")
+	ErrSegmentValidation               = errors.New("segment validation failed")
+	ErrSegmentSettingsOwnerOnly        = errors.New("only the owner may change type, sports and direction of a segment or create a new version")
+	ErrPrivacyZoneConfirmationRequired = errors.New("privacy zone confirmation required")
 )
 
 // Segment proximity: an activity track and a segment track match when they

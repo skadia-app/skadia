@@ -5,14 +5,28 @@ import (
 	"time"
 )
 
-type TargetPlace struct {
+// TargetObjectRef names a place or region in answers about something else.
+type TargetObjectRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ZoneHidden names what became private because of a change of the privacy zones.
+type ZoneHidden struct {
+	Segments []SegmentRef
+	Places   []TargetObjectRef
+	Regions  []TargetObjectRef
+}
+
+// TargetObject holds what places and regions have in common.
+type TargetObject struct {
 	ID                    string                `json:"id"`
 	OwnerUserID           *string               `json:"owner_user_id,omitempty"`
 	LifecycleOwnerKind    string                `json:"lifecycle_owner_kind"`
 	LifecycleOwnerRef     *string               `json:"lifecycle_owner_ref,omitempty"`
 	Name                  string                `json:"name"`
 	Description           *string               `json:"description,omitempty"`
-	PlaceKind             string                `json:"place_kind"`
 	GeometryGeoJSON       string                `json:"geometry,omitempty"`
 	Visibility            string                `json:"visibility"`
 	AccessScopeID         *string               `json:"access_scope_id,omitempty"`
@@ -28,89 +42,69 @@ type TargetPlace struct {
 	CreatedAt             time.Time             `json:"created_at"`
 	UpdatedAt             time.Time             `json:"updated_at"`
 	ArchivedAt            *time.Time            `json:"archived_at,omitempty"`
+}
+
+type TargetObjectCreate struct {
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
+	// creating or changing a public or shared object can return. It holds for
+	// this request.
+	PrivacyZoneConfirmed  bool            `json:"privacy_zone_confirmed,omitempty"`
+	Name                  string          `json:"name"`
+	Description           *string         `json:"description,omitempty"`
+	GeometryGeoJSON       string          `json:"geometry"`
+	Visibility            string          `json:"visibility"`
+	AccessScopeID         *string         `json:"access_scope_id,omitempty"`
+	OriginKey             string          `json:"origin_key"`
+	ExternalRefKind       *string         `json:"external_ref_kind,omitempty"`
+	ExternalRefID         *string         `json:"external_ref_id,omitempty"`
+	ExternalRef           *string         `json:"external_ref,omitempty"`
+	ExternalRefVisibility string          `json:"external_ref_visibility"`
+	Metadata              json.RawMessage `json:"metadata,omitempty"`
+}
+
+type TargetObjectUpdate struct {
+	// PrivacyZoneConfirmed is TargetObjectCreate.PrivacyZoneConfirmed.
+	PrivacyZoneConfirmed  bool             `json:"privacy_zone_confirmed,omitempty"`
+	Name                  *string          `json:"name,omitempty"`
+	Description           *string          `json:"description,omitempty"`
+	GeometryGeoJSON       *string          `json:"geometry,omitempty"`
+	Visibility            *string          `json:"visibility,omitempty"`
+	AccessScopeID         *string          `json:"access_scope_id,omitempty"`
+	ExternalRefKind       *string          `json:"external_ref_kind,omitempty"`
+	ExternalRefID         *string          `json:"external_ref_id,omitempty"`
+	ExternalRef           *string          `json:"external_ref,omitempty"`
+	ExternalRefVisibility *string          `json:"external_ref_visibility,omitempty"`
+	Metadata              *json.RawMessage `json:"metadata,omitempty"`
+}
+
+type TargetPlace struct {
+	TargetObject
+	PlaceKind string `json:"place_kind"`
 }
 
 type TargetPlaceCreate struct {
-	Name                  string          `json:"name"`
-	Description           *string         `json:"description,omitempty"`
-	PlaceKind             string          `json:"place_kind"`
-	GeometryGeoJSON       string          `json:"geometry"`
-	Visibility            string          `json:"visibility"`
-	AccessScopeID         *string         `json:"access_scope_id,omitempty"`
-	OriginKey             string          `json:"origin_key"`
-	ExternalRefKind       *string         `json:"external_ref_kind,omitempty"`
-	ExternalRefID         *string         `json:"external_ref_id,omitempty"`
-	ExternalRef           *string         `json:"external_ref,omitempty"`
-	ExternalRefVisibility string          `json:"external_ref_visibility"`
-	Metadata              json.RawMessage `json:"metadata,omitempty"`
+	TargetObjectCreate
+	PlaceKind string `json:"place_kind"`
 }
 
 type TargetPlaceUpdate struct {
-	Name                  *string          `json:"name,omitempty"`
-	Description           *string          `json:"description,omitempty"`
-	PlaceKind             *string          `json:"place_kind,omitempty"`
-	GeometryGeoJSON       *string          `json:"geometry,omitempty"`
-	Visibility            *string          `json:"visibility,omitempty"`
-	AccessScopeID         *string          `json:"access_scope_id,omitempty"`
-	ExternalRefKind       *string          `json:"external_ref_kind,omitempty"`
-	ExternalRefID         *string          `json:"external_ref_id,omitempty"`
-	ExternalRef           *string          `json:"external_ref,omitempty"`
-	ExternalRefVisibility *string          `json:"external_ref_visibility,omitempty"`
-	Metadata              *json.RawMessage `json:"metadata,omitempty"`
+	TargetObjectUpdate
+	PlaceKind *string `json:"place_kind,omitempty"`
 }
 
 type TargetRegion struct {
-	ID                    string                `json:"id"`
-	OwnerUserID           *string               `json:"owner_user_id,omitempty"`
-	LifecycleOwnerKind    string                `json:"lifecycle_owner_kind"`
-	LifecycleOwnerRef     *string               `json:"lifecycle_owner_ref,omitempty"`
-	Name                  string                `json:"name"`
-	Description           *string               `json:"description,omitempty"`
-	RegionKind            string                `json:"region_kind"`
-	GeometryGeoJSON       string                `json:"geometry,omitempty"`
-	Visibility            string                `json:"visibility"`
-	AccessScopeID         *string               `json:"access_scope_id,omitempty"`
-	OriginKey             string                `json:"origin_key"`
-	ExternalRefKind       *string               `json:"external_ref_kind,omitempty"`
-	ExternalRefID         *string               `json:"external_ref_id,omitempty"`
-	ExternalRef           *string               `json:"external_ref,omitempty"`
-	ExternalRefVisibility string                `json:"external_ref_visibility"`
-	Metadata              json.RawMessage       `json:"metadata,omitempty"`
-	CreatedBy             *string               `json:"created_by,omitempty"`
-	OverlaySummary        *TargetOverlaySummary `json:"overlay_summary,omitempty"`
-	EffectivePermissions  []string              `json:"effective_permissions,omitempty"`
-	CreatedAt             time.Time             `json:"created_at"`
-	UpdatedAt             time.Time             `json:"updated_at"`
-	ArchivedAt            *time.Time            `json:"archived_at,omitempty"`
+	TargetObject
+	RegionKind string `json:"region_kind"`
 }
 
 type TargetRegionCreate struct {
-	Name                  string          `json:"name"`
-	Description           *string         `json:"description,omitempty"`
-	RegionKind            string          `json:"region_kind"`
-	GeometryGeoJSON       string          `json:"geometry"`
-	Visibility            string          `json:"visibility"`
-	AccessScopeID         *string         `json:"access_scope_id,omitempty"`
-	OriginKey             string          `json:"origin_key"`
-	ExternalRefKind       *string         `json:"external_ref_kind,omitempty"`
-	ExternalRefID         *string         `json:"external_ref_id,omitempty"`
-	ExternalRef           *string         `json:"external_ref,omitempty"`
-	ExternalRefVisibility string          `json:"external_ref_visibility"`
-	Metadata              json.RawMessage `json:"metadata,omitempty"`
+	TargetObjectCreate
+	RegionKind string `json:"region_kind"`
 }
 
 type TargetRegionUpdate struct {
-	Name                  *string          `json:"name,omitempty"`
-	Description           *string          `json:"description,omitempty"`
-	RegionKind            *string          `json:"region_kind,omitempty"`
-	GeometryGeoJSON       *string          `json:"geometry,omitempty"`
-	Visibility            *string          `json:"visibility,omitempty"`
-	AccessScopeID         *string          `json:"access_scope_id,omitempty"`
-	ExternalRefKind       *string          `json:"external_ref_kind,omitempty"`
-	ExternalRefID         *string          `json:"external_ref_id,omitempty"`
-	ExternalRef           *string          `json:"external_ref,omitempty"`
-	ExternalRefVisibility *string          `json:"external_ref_visibility,omitempty"`
-	Metadata              *json.RawMessage `json:"metadata,omitempty"`
+	TargetObjectUpdate
+	RegionKind *string `json:"region_kind,omitempty"`
 }
 
 type TargetCollection struct {
@@ -179,7 +173,6 @@ type TargetCollectionSummary struct {
 	CollectionKind       string                `json:"collection_kind"`
 	Visibility           string                `json:"visibility"`
 	AccessScopeID        *string               `json:"access_scope_id,omitempty"`
-	BoundsGeoJSON        *string               `json:"bounds,omitempty"`
 	OwnerMemberCount     int                   `json:"owner_member_count,omitempty"`
 	PublicMemberCount    int                   `json:"public_member_count,omitempty"`
 	OwnerCountsByKind    json.RawMessage       `json:"owner_counts_by_kind,omitempty"`
@@ -426,6 +419,7 @@ type GeoBBox struct {
 type ListTargetObjectsParams struct {
 	UserID                string
 	IsAdmin               bool
+	OnlyOwn               bool // of UserID, also for admins and accounts with a role
 	VisibilityMode        string
 	VisibleAccessScopeIDs []string
 	Kinds                 []string
@@ -442,7 +436,6 @@ type ListTargetCollectionsParams struct {
 	VisibilityMode        string
 	VisibleAccessScopeIDs []string
 	CollectionKinds       []string
-	BBox                  *GeoBBox
 	Search                string
 	Limit                 int
 	Offset                int

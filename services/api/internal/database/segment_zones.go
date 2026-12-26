@@ -17,12 +17,12 @@ import (
 )
 
 // Privacy zones and segments. A zone change locks the zones of the account and
-// then, if they grow, all of its segments. A step that shows an existing
-// segment to more people or changes its course locks the row of that segment
-// first and reads the zones after that. A step that creates a visible segment
-// has no row to lock yet and shares the lock of the zones instead, before it
-// writes anything (lockZonesForNewSegmentTx). So whichever comes second sees
-// the result of the first.
+// then, if they grow, all of its segments, places and regions, in this order. A
+// step that shows an existing segment to more people or changes its course locks
+// the row of that segment first and reads the zones after that. A step that
+// creates one has no row to lock yet and shares the lock of the zones instead,
+// before it writes anything (LockZonesForNewObjectsTx). So whichever comes
+// second sees the result of the first.
 
 func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive bool) error {
 	if _, err := tx.Exec(ctx, `SELECT skadia_lock_privacy_zones($1, $2)`, userID, exclusive); err != nil {
@@ -31,14 +31,13 @@ func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive
 	return nil
 }
 
-// lockZonesForNewSegmentTx keeps the zones of the owner as they are until a
-// new segment is stored and checked by confirmSegmentZoneOverlapTx. It comes
-// before the first write: creating a segment can also lock rows that all accounts
+// LockZonesForNewObjectsTx keeps the zones of the owner as they are until new
+// segments, places or regions are stored and checked against them. Private ones
+// need it too: a zone change that is still running would not see them, and they
+// would not see its zone when they are shown right afterwards. It comes before
+// the first write: creating a segment can also lock rows that all accounts
 // share, and nobody may hold those while waiting for a zone.
-func lockZonesForNewSegmentTx(ctx context.Context, tx pgx.Tx, ownerID, visibility string) error {
-	if visibility == "private" {
-		return nil
-	}
+func LockZonesForNewObjectsTx(ctx context.Context, tx pgx.Tx, ownerID string) error {
 	return lockPrivacyZonesTx(ctx, tx, ownerID, false)
 }
 
@@ -52,25 +51,25 @@ func LockZonesForEffortsTx(ctx context.Context, tx pgx.Tx, riderID string) error
 
 // ChangePrivacyZonesTx runs change, which writes zones of the user. It is the
 // only way to write them. A new, larger, moved or enabled zone takes
-// precedence over earlier decisions: every visible segment that lies in the
-// added area becomes private, and the owner is notified. The result names
-// these segments. All efforts of the user are queued for a check against the
+// precedence over earlier decisions: every visible segment, place and region
+// that lies in the added area becomes private, and the owner is notified. The
+// result names them. All efforts of the user are queued for a check against the
 // new zones, and nobody else sees them until then if the zones grew. If any of
 // this fails, the zones do not change either.
-func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
+func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) (hidden model.ZoneHidden, err error) {
 	if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
-		return nil, err
+		return hidden, err
 	}
 	before, err := activePrivacyZoneShapesTx(ctx, tx, userID)
 	if err != nil {
-		return nil, err
+		return hidden, err
 	}
 	if err := change(tx); err != nil {
-		return nil, err
+		return hidden, err
 	}
 	after, err := activePrivacyZoneShapesTx(ctx, tx, userID)
 	if err != nil {
-		return nil, err
+		return hidden, err
 	}
 	// Zones that stay as they are do not take part: overlaying them with
 	// themselves would leave slivers along their borders.
@@ -81,16 +80,22 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 		}
 	}
 	if len(changed) == 0 && len(before) == len(after) {
-		return nil, nil
+		return hidden, nil
 	}
 	added, err := addedZoneAreaTx(ctx, tx, changed, slices.Collect(maps.Values(before)))
 	if err != nil {
-		return nil, err
+		return hidden, err
 	}
 	if err := enqueueEffortZoneChecksTx(ctx, tx, userID, added != nil); err != nil || added == nil {
-		return nil, err
+		return hidden, err
 	}
-	return hideSegmentsInAreaTx(ctx, tx, userID, added, false, "")
+	if hidden.Segments, err = hideSegmentsInAreaTx(ctx, tx, userID, added, false, ""); err != nil {
+		return model.ZoneHidden{}, err
+	}
+	if hidden.Places, hidden.Regions, err = hideTargetObjectsInAreaTx(ctx, tx, userID, added); err != nil {
+		return model.ZoneHidden{}, err
+	}
+	return hidden, nil
 }
 
 // hideSegmentsInAreaTx makes the visible segments of the user that touch the
@@ -123,20 +128,33 @@ func hideSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area []
 	if err := hideSegmentsForZoneTx(ctx, tx, segmentIDs); err != nil {
 		return nil, err
 	}
-	if err := notifySegmentsHiddenTx(ctx, tx, userID, len(hidden)); err != nil {
+	if err := notifyHiddenByZoneTx(ctx, tx, userID, segmentsHiddenNotice, len(hidden)); err != nil {
 		return nil, err
 	}
 	return hidden, nil
 }
 
-// segmentsHiddenMessage is the notification of hideSegmentsInAreaTx.
-const segmentsHiddenMessage = "notifications.privacy.segmentsHidden"
+// zoneHiddenNotice is a notification about objects that became private because
+// of a zone. The number of objects follows body.
+type zoneHiddenNotice struct{ message, title, body string }
 
-// notifySegmentsHiddenTx tells the user that n more segments are private now.
-// Until they read it, one notification adds them all up: checks in the
-// background hide one segment at a time.
-func notifySegmentsHiddenTx(ctx context.Context, tx pgx.Tx, userID string, n int) error {
-	const body = "Segments in a private zone that are no longer shown to others: "
+var (
+	segmentsHiddenNotice = zoneHiddenNotice{
+		message: "notifications.privacy.segmentsHidden",
+		title:   "Segments are private now",
+		body:    "Segments in a private zone that are no longer shown to others: ",
+	}
+	targetObjectsHiddenNotice = zoneHiddenNotice{
+		message: "notifications.privacy.targetObjectsHidden",
+		title:   "Places and areas are private now",
+		body:    "Places and areas in a private zone that are no longer shown to others: ",
+	}
+)
+
+// notifyHiddenByZoneTx tells the user that n more objects are private now.
+// Until they read it, one notification of each kind adds them all up: checks in
+// the background hide one segment at a time.
+func notifyHiddenByZoneTx(ctx context.Context, tx pgx.Tx, userID string, notice zoneHiddenNotice, n int) error {
 	tag, err := tx.Exec(ctx, `
 		WITH unread AS (
 			SELECT id, (data->'params'->>'count')::int + $2 AS count
@@ -152,28 +170,28 @@ func notifySegmentsHiddenTx(ctx context.Context, tx pgx.Tx, userID string, n int
 		    body = $4 || unread.count,
 		    created_at = NOW()
 		FROM unread
-		WHERE n.id = unread.id`, userID, n, segmentsHiddenMessage, body)
+		WHERE n.id = unread.id`, userID, n, notice.message, notice.body)
 	if err != nil {
-		return fmt.Errorf("add to the notification about hidden segments: %w", err)
+		return fmt.Errorf("add to the notification about hidden objects: %w", err)
 	}
 	if tag.RowsAffected() > 0 {
 		return nil
 	}
-	return NotifyUserKeyed(ctx, tx, userID, "privacy", "Segments are private now",
-		fmt.Sprintf("%s%d", body, n), segmentsHiddenMessage, map[string]any{"count": n})
+	return NotifyUserKeyed(ctx, tx, userID, "privacy", notice.title,
+		fmt.Sprintf("%s%d", notice.body, n), notice.message, map[string]any{"count": n})
 }
 
 // changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own and
 // starts the check of the efforts.
-func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
-	var hidden []model.SegmentRef
+func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func(pgx.Tx) error) (model.ZoneHidden, error) {
+	var hidden model.ZoneHidden
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var err error
 		hidden, err = ChangePrivacyZonesTx(ctx, tx, userID, change)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return model.ZoneHidden{}, err
 	}
 	db.startEffortZoneJob(ctx, userID)
 	return hidden, nil
@@ -279,7 +297,7 @@ func authorizeSegmentExposureTx(ctx context.Context, tx pgx.Tx, segmentID, actor
 // people or changes the course of a visible one. It runs as the last step of
 // the transaction, when the new state is stored. If the segment lies in an
 // active privacy zone of its owner, this request has to confirm it; otherwise
-// the result is ErrSegmentPublishPrivacyConfirmationRequired. Earlier
+// the result is ErrPrivacyZoneConfirmationRequired. Earlier
 // confirmations do not count: zones may have changed since.
 func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, confirmed bool) error {
 	var overlap bool
@@ -296,7 +314,7 @@ func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, acto
 		return nil
 	}
 	if !confirmed {
-		return ErrSegmentPublishPrivacyConfirmationRequired
+		return ErrPrivacyZoneConfirmationRequired
 	}
 	// Stored for the version people see now, or the latest one if the segment
 	// only applies later. The table is visible to the API only.

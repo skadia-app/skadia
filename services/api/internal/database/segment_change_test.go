@@ -322,7 +322,7 @@ func TestSegmentChangeAndZoneAreAskedInTurn(t *testing.T) {
 		t.Fatalf("first request: %v, want the question about the change", err)
 	}
 	update.VersionChange = segmentCorrection
-	if err := send(); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+	if err := send(); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
 		t.Fatalf("second request: %v, want the question about the zone", err)
 	}
 	if after := f.state(t); after != before {

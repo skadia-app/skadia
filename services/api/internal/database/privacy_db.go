@@ -62,9 +62,9 @@ func (db *DB) ListPrivacyZones(ctx context.Context, userID string) ([]model.Priv
 }
 
 // CreatePrivacyZone creates a new private zone and returns it together with
-// the segments that became private (ChangePrivacyZonesTx).
+// what became private (ChangePrivacyZonesTx).
 // zoneType is 'circle' or 'polygon'. polygonGeoJSON is the GeoJSON string for polygon zones (nil for circles).
-func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, []model.SegmentRef, error) {
+func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, model.ZoneHidden, error) {
 	var zone *model.PrivacyZone
 	hidden, err := db.changePrivacyZones(ctx, userID, func(tx pgx.Tx) error {
 		var err error
@@ -72,7 +72,7 @@ func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, l
 		return err
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, model.ZoneHidden{}, err
 	}
 	return zone, hidden, nil
 }
@@ -129,8 +129,8 @@ func (db *DB) ImportPrivacyZones(ctx context.Context, userID string, zones []mod
 }
 
 // UpdatePrivacyZone updates an existing privacy zone and returns it together
-// with the segments that became private (ChangePrivacyZonesTx).
-func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, update *model.PrivacyZoneUpdate) (*model.PrivacyZone, []model.SegmentRef, error) {
+// with what became private (ChangePrivacyZonesTx).
+func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, update *model.PrivacyZoneUpdate) (*model.PrivacyZone, model.ZoneHidden, error) {
 	var sets []string
 	var args []any
 	argIdx := 3
@@ -173,7 +173,7 @@ func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, upda
 
 	if len(sets) == 0 {
 		zone, err := db.getPrivacyZone(ctx, zoneID, userID)
-		return zone, nil, err
+		return zone, model.ZoneHidden{}, err
 	}
 
 	query := fmt.Sprintf(`
@@ -190,10 +190,10 @@ func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, upda
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
+		return nil, model.ZoneHidden{}, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("update privacy zone: %w", err)
+		return nil, model.ZoneHidden{}, fmt.Errorf("update privacy zone: %w", err)
 	}
 	return &zone, hidden, nil
 }

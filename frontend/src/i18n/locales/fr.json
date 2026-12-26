@@ -1734,6 +1734,12 @@
         "title_other": "{{count}} segments sont maintenant privés",
         "body_one": "Il se trouve dans une de tes zones privées. Tu peux le partager à nouveau sur sa page.",
         "body_other": "Ils se trouvent dans une de tes zones privées. Tu peux les partager à nouveau sur leurs pages."
+      },
+      "targetObjectsHidden": {
+        "title_one": "{{count}} lieu ou zone est maintenant privé",
+        "title_other": "{{count}} lieux et zones sont maintenant privés",
+        "body_one": "Il se trouve dans une de tes zones privées. Tu peux le partager à nouveau sur sa page.",
+        "body_other": "Ils se trouvent dans une de tes zones privées. Tu peux les partager à nouveau sur leurs pages."
       }
     }
   },
@@ -5390,6 +5396,7 @@
     "title": "Lieux & zones",
     "description": "Points et surfaces pour cartes, pools et future gouvernance.",
     "search": "Rechercher",
+    "ownPrivate": "Seulement mes éléments privés",
     "place": "Lieu",
     "region": "Zone",
     "places": "Lieux",
@@ -5405,6 +5412,8 @@
     "placeSaveFailed": "Le lieu n'a pas pu être enregistré",
     "regionSaved": "Zone enregistrée",
     "regionSaveFailed": "La zone n'a pas pu être enregistrée",
+    "placeInZone": "Le lieu se trouve dans une de tes zones privées. Les personnes qui peuvent le voir voient sa position exacte, y compris dans la zone.",
+    "regionInZone": "La zone se trouve entièrement ou en partie dans une de tes zones privées. Les personnes qui peuvent la voir voient toute sa surface, y compris dans la zone privée.",
     "placeArchived": "Lieu archivé",
     "placeArchiveFailed": "Le lieu n'a pas pu être archivé",
     "regionArchived": "Zone archivée",
@@ -5581,11 +5590,15 @@
     "deactivate": "Désactiver",
     "deleteTitle": "Supprimer vraiment « {{name}} » ?",
     "deleteMessage": "La zone privée sera supprimée définitivement.",
-    "hiddenSegments": {
-      "title_one": "{{count}} segment est maintenant privé",
-      "title_other": "{{count}} segments sont maintenant privés",
-      "message_one": "Il se trouve dans la zone. Les autres ne le voient plus tant que tu ne le partages pas à nouveau.",
-      "message_other": "Ils se trouvent dans la zone. Les autres ne les voient plus tant que tu ne les partages pas à nouveau. Tu peux le faire sur la page de chaque segment.",
+    "hiddenByZone": {
+      "title": "Maintenant privé",
+      "message": "Les autres ne voient plus ce qui se trouve dans la zone privée ou y pénètre tant que tu ne le partages pas à nouveau. Tu peux le faire sur la page de chaque élément.",
+      "segments_one": "{{count}} segment",
+      "segments_other": "{{count}} segments",
+      "places_one": "{{count}} lieu",
+      "places_other": "{{count}} lieux",
+      "regions_one": "{{count}} zone",
+      "regions_other": "{{count}} zones",
       "showInList": "Afficher dans la liste"
     },
     "overview": {

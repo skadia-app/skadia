@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -207,4 +210,45 @@ func assertHandlerPlaceIDsAbsent(t *testing.T, places []model.TargetPlace, ids .
 			}
 		}
 	}
+}
+
+func TestTargetObjectHandlersAskInPrivacyZone(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Post("/target-places", h.CreateTargetPlace)
+	r.Patch("/target-places/{id}", h.UpdateTargetPlace)
+	r.Post("/target-regions", h.CreateTargetRegion)
+	r.Patch("/target-regions/{id}", h.UpdateTargetRegion)
+	ownerID := insertTestUser(t, pool)
+	insertActivePrivacyZone(t, pool, ownerID, "POINT(8 49)", 100)
+
+	ask := func(method, path, body string, wantStatus int) string {
+		t.Helper()
+		rec := performSegmentRequest(t, r, method, path, body, ownerID)
+		var refused struct {
+			Code, Detail string
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusConflict || refused.Code != "segment_publish_privacy_confirmation_required" || strings.Contains(refused.Detail, "segment") {
+			t.Fatalf("%s %s: status %d, %s; want the question about the zone", method, path, rec.Code, rec.Body.String())
+		}
+		rec = performSegmentRequest(t, r, method, path, strings.TrimSuffix(body, "}")+`,"privacy_zone_confirmed":true}`, ownerID)
+		if rec.Code != wantStatus {
+			t.Fatalf("%s %s confirmed: status %d, %s", method, path, rec.Code, rec.Body.String())
+		}
+		var saved map[string]struct{ ID string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+			t.Fatal(err)
+		}
+		return saved["place"].ID + saved["region"].ID
+	}
+	place := ask(http.MethodPost, "/target-places",
+		`{"name":"Place","place_kind":"custom","origin_key":"manual","visibility":"public","geometry":"{\"type\":\"Point\",\"coordinates\":[8,49]}"}`, http.StatusCreated)
+	region := ask(http.MethodPost, "/target-regions",
+		`{"name":"Region","region_kind":"custom","origin_key":"manual","visibility":"public","geometry":"{\"type\":\"Polygon\",\"coordinates\":[[[7.9,48.9],[8.1,48.9],[8.1,49.1],[7.9,48.9]]]}"}`, http.StatusCreated)
+	ask(http.MethodPatch, "/target-places/"+place, `{"geometry":"{\"type\":\"Point\",\"coordinates\":[8.0001,49]}"}`, http.StatusOK)
+	ask(http.MethodPatch, "/target-regions/"+region, `{"geometry":"{\"type\":\"Polygon\",\"coordinates\":[[[7.8,48.9],[8.1,48.9],[8.1,49.1],[7.8,48.9]]]}"}`, http.StatusOK)
 }

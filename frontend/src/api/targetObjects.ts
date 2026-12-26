@@ -16,7 +16,17 @@ export type PolygonGeometry = { type: 'Polygon'; coordinates: number[][][] }
 export type MultiPolygonGeometry = { type: 'MultiPolygon'; coordinates: number[][][][] }
 export type TargetGeometry = PointGeometry | PolygonGeometry | MultiPolygonGeometry
 
+/** Names a place or region in answers about something else. */
+export interface TargetObjectRef {
+  kind: 'place' | 'region'
+  id: string
+  name: string
+}
+
 export interface TargetObjectListParams {
+  /** Only objects of the user, also for administrators. */
+  owner?: 'me'
+  visibility_mode?: TargetVisibility
   kinds?: string[]
   bbox?: [number, number, number, number]
   search?: string
@@ -24,7 +34,7 @@ export interface TargetObjectListParams {
   offset?: number
 }
 
-export interface TargetCollectionListParams extends TargetObjectListParams {}
+export type TargetCollectionListParams = Omit<TargetObjectListParams, 'bbox' | 'owner'>
 
 export interface TargetPlace {
   id: string
@@ -67,7 +77,6 @@ export interface TargetCollectionSummary {
   collection_kind: TargetCollectionKind
   visibility: TargetVisibility
   access_scope_id?: string | null
-  bounds?: string | TargetGeometry | null
   owner_member_count?: number
   public_member_count?: number
   updated_at?: string
@@ -110,6 +119,8 @@ export type TargetPlaceCreateRequest = Omit<Partial<TargetPlace>, 'id' | 'geomet
   place_kind: TargetPlaceKind
   geometry: PointGeometry | string
   visibility: TargetVisibility
+  /** The answer to the question about a privacy zone; see useZoneConfirmation. */
+  privacy_zone_confirmed?: boolean
 }
 export type TargetPlaceUpdateRequest = Partial<TargetPlaceCreateRequest>
 export type TargetRegionCreateRequest = Omit<
@@ -120,6 +131,8 @@ export type TargetRegionCreateRequest = Omit<
   region_kind: TargetRegionKind
   geometry: PolygonGeometry | MultiPolygonGeometry | string
   visibility: TargetVisibility
+  /** The answer to the question about a privacy zone; see useZoneConfirmation. */
+  privacy_zone_confirmed?: boolean
 }
 export type TargetRegionUpdateRequest = Partial<TargetRegionCreateRequest>
 export type TargetCollectionCreateRequest = Omit<Partial<TargetCollection>, 'id' | 'collection_kind' | 'visibility'> & {
@@ -364,6 +377,8 @@ export function listGovernanceEffectiveTargets(
 
 function targetObjectListQuery(params: TargetObjectListParams): Record<string, string> {
   return cleanQuery({
+    owner: params.owner,
+    visibility_mode: params.visibility_mode,
     kinds: params.kinds?.join(','),
     bbox: params.bbox?.join(','),
     search: params.search,
