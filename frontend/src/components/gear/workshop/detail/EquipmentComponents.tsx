@@ -16,6 +16,8 @@ import type { EquipmentDetailProps } from './types'
 import { UnprovenParts } from './UnprovenParts'
 
 export interface EquipmentComponentsProps extends EquipmentDetailProps {
+  partsPending?: boolean
+  retryParts?: () => void
   equipmentNames: ReadonlyMap<string, string>
   onBesideChange?: (open: boolean) => void
 }
@@ -25,6 +27,8 @@ export function EquipmentComponents({
   gear,
   head,
   rows,
+  partsPending,
+  retryParts,
   selection,
   links,
   editors,
@@ -120,7 +124,8 @@ export function EquipmentComponents({
               equipmentNames={equipmentNames}
               onCare={editors.openCare}
               onSelectPart={select}
-              parts={rows}
+              parts={partsPending ? undefined : rows}
+              retryParts={retryParts}
               renderMeasurements={(row, past) => (
                 <PartMeasurements row={row} zone={head.zone} onEdit={past ? undefined : editors.openCare} />
               )}

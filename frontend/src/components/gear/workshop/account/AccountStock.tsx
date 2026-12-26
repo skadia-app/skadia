@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useWorkshop, type CostPosting, type WorkshopRow } from '@/api/workshop'
 import { useCurrencyOrder } from '../costs/currencyOrder'
 import { formatCostAmount } from '../costs/ledgerCommands'
-import { type WorkshopPartChange } from '../partPresentation'
+import type { WorkshopPartChange } from '../partPresentation'
 import { inlineLinkClass } from '../controls'
 import { partDate } from '../dates'
 import type { PartPlace } from '../partPlace'
@@ -16,22 +16,29 @@ import { LoadFailed, Loading } from '../readState'
 export interface AccountStockProps {
   zone: string
   rows: readonly WorkshopRow[]
+  inventoryPending?: boolean
   selection: ReturnType<typeof useWorkshopSelection>
   selectedPartId?: string | null
   onSelect: (id: string | null) => void
   place: PartPlace
   onPlaceChange: (place: PartPlace) => void
   onChange?: WorkshopPartChange
+  retryParts?: () => void
   maintenanceFor?: PartsProps['maintenanceFor']
   equipmentNames?: ReadonlyMap<string, string>
   renderImage?: (part: WorkshopRow) => ReactNode
 }
 
 /** All parts of the account with the choice where they are, and below them the purchases for the stock. */
-export function AccountStock({ zone, rows, selection, ...parts }: AccountStockProps) {
+export function AccountStock({ zone, rows, inventoryPending, selection, ...parts }: AccountStockProps) {
   return (
     <div className="space-y-4">
-      <Parts query={{ view: 'inventory', kind: 'part' }} selection={selection} {...parts} />
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={selection}
+        parts={inventoryPending ? undefined : rows}
+        {...parts}
+      />
       <StockPurchases zone={zone} rows={rows} selection={selection} onSelect={parts.onSelect} />
     </div>
   )

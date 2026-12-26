@@ -322,7 +322,13 @@ function WorkshopDetail({
         </div>
       </WorkshopHeader>
       <TabsContent value="components">
-        <EquipmentComponents {...detail} equipmentNames={equipmentNames} onBesideChange={setPartBeside} />
+        <EquipmentComponents
+          {...detail}
+          partsPending={parts.pending}
+          retryParts={parts.failed ? parts.retry : undefined}
+          equipmentNames={equipmentNames}
+          onBesideChange={setPartBeside}
+        />
       </TabsContent>
       <TabsContent value="wear">
         <EquipmentCare {...detail} />

@@ -9,6 +9,7 @@ import { useWorkshopSelection } from './selection'
 import { Parts } from './Parts'
 import { PartDetail } from './PartDetail'
 import { Timeline } from './Timeline'
+import { i18n } from '@/i18n/i18n'
 import { detailProps, workshopRow } from '@/test/workshopDetailFixtures'
 import { EquipmentComponents } from './detail/EquipmentComponents'
 
@@ -212,6 +213,65 @@ it('uses the former mounting results for both maintenance labels and filters wit
   fireEvent.change(filter, { target: { value: 'none' } })
   expect(screen.getByText('Spare chain')).toBeTruthy()
   expect(screen.queryByText('Chain due')).toBeNull()
+})
+
+function openWheel(row: WorkshopRow) {
+  const part = {
+    ...row,
+    identity: {
+      name: row.name,
+      typeKey: row.typeKey,
+      definition: {
+        target: row.target,
+        typeKey: row.typeKey,
+        template: { key: 'wheel', labels: { de: 'Laufrad' }, slots: [{ key: 'tire', componentType: 'bike.tire' }] },
+      },
+    },
+  }
+  hooks.workshop.mockReturnValue({ data: view({ part }) })
+  const props = detailProps({ rows: [part] })
+  props.links.partId = part.target.id
+  return props
+}
+
+it('reads a formerly mounted wheel and its stored tire independently of the equipment list', () => {
+  const stored = { state: 'stored', free: true, active: false, reminders: true } as const
+  const props = openWheel({ ...wheel, today: stored, at: stored })
+  const child = { ...tire, today: { ...stored, free: false, parentId: 'wheel' } }
+  const former = success(view({ mount: 'former', items: [wheel] }))
+  const stock = success(view({ view: 'inventory', mount: 'all', items: [wheel, child] }))
+  hooks.pages.mockImplementation((query: WorkshopQuery, enabled: boolean) =>
+    query.view === 'inventory' && enabled ? stock : former,
+  )
+  localStorage.setItem('skadia-workshop-parts:synthetic-owner:bike', JSON.stringify({ mount: 'former' }))
+  render(
+    <MemoryRouter>
+      <EquipmentComponents {...props} rows={[]} equipmentNames={new Map()} />
+    </MemoryRouter>,
+  )
+  const assembly = screen.getByRole('region', { name: i18n.t('workshop.parts.assembly.title') })
+  expect(within(assembly).getByRole('button', { name: 'Front tire' })).toBeTruthy()
+})
+
+it('waits for complete equipment pages and offers retry on failure before showing the contents', () => {
+  const props = openWheel(part('wheel', 'Touring wheel', 'bike'))
+  const retry = vi.fn()
+  hooks.pages.mockReturnValue(success(view({ items: props.rows.slice() })))
+  const page = (pending: boolean, retryParts?: () => void) => (
+    <MemoryRouter>
+      <EquipmentComponents {...props} equipmentNames={new Map()} partsPending={pending} retryParts={retryParts} />
+    </MemoryRouter>
+  )
+  const { rerender } = render(page(true))
+  const assembly = within(screen.getByRole('region', { name: i18n.t('workshop.parts.assembly.title') }))
+  expect(assembly.getByRole('status')).toBeTruthy()
+  rerender(page(false, retry))
+  fireEvent.click(assembly.getByRole('button', { name: i18n.t('common.retry') }))
+  expect(retry).toHaveBeenCalledOnce()
+  props.rows = [...props.rows, part('tire', 'Front tire', 'bike', 'wheel')]
+  rerender(page(false))
+  expect(assembly.getByRole('button', { name: 'Front tire' })).toBeTruthy()
+  expect(hooks.pages).not.toHaveBeenCalledWith(expect.objectContaining({ view: 'inventory' }), true)
 })
 
 it('keeps intervals reachable in the timeline list and requests evidence for the entire section on demand', () => {

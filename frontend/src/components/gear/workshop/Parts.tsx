@@ -44,10 +44,13 @@ import { ScrollFade } from './ScrollFade'
 export interface PartsProps {
   query: WorkshopFilters
   view?: WorkshopView
+  /** All inventory rows for the detail, independent of filters or the visible page. */
+  parts?: readonly WorkshopRow[]
   selection: ReturnType<typeof useWorkshopSelection>
   selectedPartId?: string | null
   onSelect: (id: string | null) => void
   onChange?: WorkshopPartChange
+  retryParts?: () => void
   maintenanceFor?: (loaded: readonly WorkshopRow[]) => ReadonlyMap<string, WorkshopPartMaintenance>
   equipmentNames?: ReadonlyMap<string, string>
   renderDetail?: (
@@ -136,6 +139,8 @@ export function Parts(props: PartsProps) {
 function ScopedParts({
   query,
   view,
+  parts,
+  retryParts,
   selection,
   selectedPartId: chosenPartId,
   onSelect,
@@ -257,6 +262,17 @@ function ScopedParts({
   const completeList =
     filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
+  // The first page may already contain the complete historical mounting list.
+  const snapshot = selection.historical && effectiveMount === 'asOf' && !serverFilters && !page.isError
+  const mountedSnapshot =
+    snapshot && page.isPending
+      ? 'pending'
+      : snapshot &&
+          fullyPaged &&
+          first &&
+          page.data?.pages.every(p => p.revision === first.revision && p.asOf === first.asOf)
+        ? { items: loaded, asOf: first.asOf, revision: first.revision }
+        : undefined
   // The address follows a click only once the whole page is ready for it. Until then the part clicked is shown already,
   // so no action can meet the part shown before.
   const [picked, setPicked] = useState<{ before: string | null; id: string | null }>()
@@ -342,8 +358,12 @@ function ScopedParts({
         <PartDetail
           key={selectedPartId}
           partId={selectedPartId}
-          query={request}
+          query={query}
           selection={selection}
+          parts={parts}
+          mountedSnapshot={mountedSnapshot}
+          retryParts={retryParts}
+          onSelectPart={openPart}
           onClose={closePart}
           beside={showSplit}
           onChange={onChange}

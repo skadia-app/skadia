@@ -235,6 +235,8 @@ export function WorkshopGear({ view, draft }: WorkshopGearProps) {
         <AccountStock
           zone={view.zone}
           rows={rows}
+          inventoryPending={editors.inventoryPending}
+          retryParts={editors.retryInventory}
           selection={selection}
           selectedPartId={links.partId}
           onSelect={id => links.edit({ component: id })}

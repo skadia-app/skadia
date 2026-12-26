@@ -667,6 +667,7 @@ export function useWorkshopEditors({
     start,
     inventory: inventoryRows,
     inventoryPending: inventory.pending,
+    retryInventory: inventory.failed ? inventory.retry : undefined,
     // Editors open from places that are dialogs themselves, e.g. the part
     // detail sheet on narrow screens, which lives at the end of the body.
     // Dialogs of equal depth stack in document order, so an editor gets a

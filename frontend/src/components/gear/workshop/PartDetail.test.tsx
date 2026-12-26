@@ -511,6 +511,39 @@ it('reads an earlier date as read-only, offers a past entry and keeps today’s 
   expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', tire, undefined, { at })
 })
 
+it('limits the lookup to the equipment holding an imported assembly at the activity instant', () => {
+  const at = '2026-04-15T13:14:15.123Z'
+  const hub = {
+    ...tire,
+    target: { kind: 'part', id: 'hub' },
+    name: 'Rear hub',
+    typeKey: 'bike.hub',
+    at: location('second-bike', mountedFirst, 'rear'),
+  }
+  const cassette = { ...tire, name: 'Cassette', at: { ...hub.at, parentId: 'hub' } }
+  hooks.workshop.mockReturnValue({ data: view({ part: hub, asOf: at }) })
+  hooks.pages.mockReturnValue(success(view({ items: [hub, cassette], asOf: at })))
+  show('?activity=ride', { partId: 'hub', parts: [] })
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({ view: 'equipment', gear: 'second-bike', mount: 'asOf', asOf: at }),
+    true,
+  )
+  expect(within(screen.getByRole('region', { name: 'Assembly' })).getByText('Cassette')).toBeTruthy()
+})
+
+it('skips the historical assembly lookup for a consumed fill', () => {
+  const sealant: WorkshopRow = {
+    ...tire,
+    typeKey: 'bike.tubeless_sealant',
+    fill: { refilledMl: 0 },
+    at: { state: 'consumed', active: false, free: false, reminders: false },
+  }
+  respond(sealant)
+  show('?asOf=2026-02-10', { query: { view: 'inventory' } })
+  expect(hooks.pages).not.toHaveBeenCalledWith(expect.objectContaining({ view: 'inventory' }), true)
+  expect(screen.queryByRole('region', { name: 'Assembly' })).toBeNull()
+})
+
 it('starts a past inventory entry at the resolved activity instant even with an older date in the URL', async () => {
   respond()
   const at = '2026-04-15T13:14:15.123Z'
