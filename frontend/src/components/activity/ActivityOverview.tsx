@@ -106,6 +106,7 @@ export default function ActivityOverview({
 
         {/* Open items on parts hidden under this activity are on the parts' pages. */}
         <ValueReviewPartsHint
+          labels={navigation.labels}
           activityId={activeActivityId ?? activity.id}
           recordingGroup={recordingGroup}
           onActiveActivityChange={onActiveActivityChange}

@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { RecordingGroup } from '@/api/types'
-import { fetchValueReviewOpenParts, type ValueReviewOpenPart, type ValueReviewPartKind } from '@/api/valueCheck'
-import { deviceLabel } from '@/lib/deviceUtils'
+import { fetchValueReviewOpenParts, type ValueReviewPartKind } from '@/api/valueCheck'
+import { canonicalUuid, sameId } from '@/lib/uuid'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { metricKey } from '@/lib/valueCheckLabels'
 import { valueReviewOpenPartsQueryKey } from '@/lib/valueCheckQueryKeys'
@@ -21,6 +21,7 @@ const LINK_CLASS =
 interface ValueReviewPartsHintProps {
   /** The activity shown (the active device tab). */
   activityId: string
+  labels: ReadonlyMap<string, string>
   recordingGroup?: RecordingGroup | null
   /** Switches the device tab; a part in the shown recording group opens there. */
   onActiveActivityChange?: (activityId: string) => void
@@ -34,6 +35,7 @@ interface ValueReviewPartsHintProps {
  */
 export function ValueReviewPartsHint({
   activityId,
+  labels,
   recordingGroup,
   onActiveActivityChange,
 }: ValueReviewPartsHintProps) {
@@ -47,28 +49,24 @@ export function ValueReviewPartsHint({
   })
   if (!parts || parts.length === 0) return null
 
-  const member = (part: ValueReviewOpenPart) => recordingGroup?.members.find(m => m.activity_id === part.activity_id)
-  const name = (part: ValueReviewOpenPart): string => {
-    const m = part.kind === 'group_secondary' ? member(part) : undefined
-    const device = m ? deviceLabel(m.recording_device_name ?? m.source_device, m.source, m.original_file_format) : null
-    return device ?? (part.display_title?.trim() || sportLabel(part.sport_type, part.sub_type))
-  }
-
   return (
     <div className="mt-3 text-sm text-neutral-600 dark:text-neutral-400" data-testid="value-review-parts">
       <p>{t('valueCheck.parts.title', { count: parts.length })}</p>
       <ul className="mt-1 space-y-1">
         {parts.map(part => {
-          const label = name(part)
-          // Another device's recording of the shown group opens in its tab.
-          const inTab = part.kind === 'group_secondary' && !!onActiveActivityChange && !!member(part)
+          const member =
+            part.kind === 'group_secondary' &&
+            recordingGroup?.members.find(m => sameId(m.activity_id, part.activity_id))
+          const label = member
+            ? (labels.get(canonicalUuid(member.activity_id)) ?? t('common.unknown'))
+            : part.display_title?.trim() || sportLabel(part.sport_type, part.sub_type)
           return (
             <li key={part.activity_id} className="flex flex-wrap items-baseline gap-x-1.5">
-              {inTab ? (
+              {member && onActiveActivityChange ? (
                 <button
                   type="button"
                   className={`${LINK_CLASS} cursor-pointer`}
-                  onClick={() => onActiveActivityChange?.(part.activity_id)}
+                  onClick={() => onActiveActivityChange(member.activity_id)}
                 >
                   {label}
                 </button>
