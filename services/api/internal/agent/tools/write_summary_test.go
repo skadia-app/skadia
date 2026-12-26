@@ -114,10 +114,10 @@ func TestTagDestructiveSummaryImpactParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("delete_tag SummaryForUser: %v", err)
 	}
-	if delSummary.Params["rules"] != 1 || delSummary.Params["assignments"] != 1 {
+	if delSummary.Params["rules"] != 1 || delSummary.Params["direct_assignments"] != 1 {
 		t.Fatalf("delete_tag params = %#v, want rules=1 assignments=1", delSummary.Params)
 	}
-	if !strings.Contains(delSummary.Text, "1 automation rules") {
+	if !strings.Contains(delSummary.Text, "Affected rules (1)") {
 		t.Fatalf("delete_tag fallback text = %q, want rule count", delSummary.Text)
 	}
 
@@ -128,7 +128,7 @@ func TestTagDestructiveSummaryImpactParams(t *testing.T) {
 	if mergeSummary.Params["rules"] != 1 || mergeSummary.Params["discarded_assignments"] != 1 {
 		t.Fatalf("merge_tags params = %#v, want rules=1 discarded_assignments=1", mergeSummary.Params)
 	}
-	if !strings.Contains(mergeSummary.Text, "updates 1 automation rules") || !strings.Contains(mergeSummary.Text, "discards 1 ineligible activity assignments") {
+	if !strings.Contains(mergeSummary.Text, "Affected rules (1)") || !strings.Contains(mergeSummary.Text, "Ineligible for their sport (1)") {
 		t.Fatalf("merge_tags fallback text = %q, want rule and discarded counts", mergeSummary.Text)
 	}
 }
@@ -281,14 +281,15 @@ type writeSummaryVariantSpec struct {
 
 var writeSummaryVariants = map[string]writeSummaryVariantSpec{
 	"delete_tag": {
-		baseExcludedParams: []string{"rules"},
 		variants: map[string][]string{
+			"summaryLegacy":    {"assignments", "removals", "routes", "tag", "zone"},
 			"summaryWithRules": {"assignments", "count", "removals", "routes", "tag", "zone"},
 		},
 	},
 	"merge_tags": {
-		baseExcludedParams: []string{"discarded_assignments", "rules"},
+		baseExcludedParams: []string{"already_present_assignments", "assignments", "discarded_assignments", "routes", "rules", "transferable_assignments", "zone_effect"},
 		variants: map[string][]string{
+			"summaryWithImpact":            {"already_present_assignments", "assignments", "discarded_assignments", "routes", "rules", "source", "target", "transferable_assignments", "zone_effect"},
 			"summaryWithRules":             {"rulesText", "source", "target"},
 			"summaryWithDiscarded":         {"discardedText", "source", "target"},
 			"summaryWithRulesAndDiscarded": {"discardedText", "rulesText", "source", "target"},

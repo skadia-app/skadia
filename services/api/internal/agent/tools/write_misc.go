@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -90,8 +91,9 @@ func MergeTagsTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeMergeTags,
-		SummaryParams:        []string{"discarded_assignments", "rules", "source", "target"},
+		SummaryForUser:       ruleSummary(prepareMergeTags),
+		PrepareWrite:         prepareMergeTags,
+		SummaryParams:        []string{"already_present_assignments", "assignments", "discarded_assignments", "routes", "rules", "source", "target", "transferable_assignments", "zone_effect"},
 		ExecuteWrite:         executeMergeTags,
 	}
 }
@@ -144,52 +146,105 @@ func SavePlannedRouteTool() *Tool {
 	}
 }
 
-func summarizeMergeTags(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
-	var args mergeTagsArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return WriteSummary{}, err
+func decodeMergeTagsArgs(raw json.RawMessage) (mergeTagsArgs, error) {
+	var in mergeTagsArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return in, agent.ToolInputError("Tag IDs must be UUIDs")
 	}
-	if args.SourceTagID == args.TargetTagID {
-		return WriteSummary{}, fmt.Errorf("source and target tag must differ")
+	var err error
+	in.SourceTagID, err = canonicalTagID("source_tag_id", in.SourceTagID)
+	if err != nil {
+		return in, err
 	}
-	source, err := deps.DB.GetTagByID(ctx, args.SourceTagID, userID)
-	if err != nil || source == nil {
-		return WriteSummary{}, fmt.Errorf("source tag not found")
+	in.TargetTagID, err = canonicalTagID("target_tag_id", in.TargetTagID)
+	if err != nil {
+		return in, err
 	}
-	target, err := deps.DB.GetTagByID(ctx, args.TargetTagID, userID)
-	if err != nil || target == nil {
-		return WriteSummary{}, fmt.Errorf("target tag not found")
+	if in.SourceTagID == in.TargetTagID {
+		return in, agent.ToolInputError("Source and target tags must differ")
+	}
+	return in, nil
+}
+
+// Only fixed reasons can be shown to the model. A conflict can include private rule details.
+func mergeTagRefusal(reason string) error {
+	switch reason {
+	case "source_is_system":
+		return agent.ToolInputError("A system tag cannot be the source")
+	case "rule_conflict":
+		return agent.ToolInputError("An automation rule prevents this merge")
+	default:
+		return errors.New("tag merge blocked")
+	}
+}
+
+func mergeZoneEffect(p *database.TagMergePreview) (string, string) {
+	switch {
+	case p.SourceHasZone && p.TargetHasZone:
+		return "discard", "Keep the target zone and delete the source zone."
+	case p.SourceHasZone:
+		return "transfer", "Transfer the source zone to the target."
+	case p.TargetHasZone:
+		return "keep", "Keep the target zone."
+	default:
+		return "none", "Neither tag has a zone."
+	}
+}
+
+func prepareMergeTags(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
+	args, err := decodeMergeTagsArgs(raw)
+	if err != nil {
+		return nil, err
 	}
 	preview, err := deps.DB.GetTagMergePreview(ctx, userID, args.TargetTagID, args.SourceTagID)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
+	if preview.BlockedReason != nil {
+		return nil, mergeTagRefusal(*preview.BlockedReason)
+	}
+	source, err := deps.DB.GetTagByID(ctx, args.SourceTagID, userID)
+	if err != nil || source == nil {
+		return nil, errors.New("source tag not found")
+	}
+	target, err := deps.DB.GetTagByID(ctx, args.TargetTagID, userID)
+	if err != nil || target == nil {
+		return nil, errors.New("target tag not found")
+	}
+	pinned, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	zone, zoneText := mergeZoneEffect(preview)
 	ruleCount := len(preview.AffectedRules)
-	text := fmt.Sprintf("Merge tag '%s' into '%s' (updates %d automation rules)", source.Name, target.Name, ruleCount)
-	if preview.DiscardedAssignments > 0 {
-		text = fmt.Sprintf("Merge tag '%s' into '%s' (updates %d automation rules, discards %d ineligible activity assignments)", source.Name, target.Name, ruleCount, preview.DiscardedAssignments)
-	}
-	return WriteSummary{
-		Text: text,
-		Params: map[string]any{
-			"source":                source.Name,
-			"target":                target.Name,
-			"rules":                 ruleCount,
-			"discarded_assignments": preview.DiscardedAssignments,
+	return &PreparedWrite{
+		Args: pinned,
+		Summary: fmt.Sprintf("Merge '%s' into '%s' and delete the source tag. Source activities (%d) · Newly tagged (%d) · Already tagged (%d) · Ineligible for their sport (%d) · Affected rules (%d) · Source route links (%d). %s",
+			source.Name, target.Name, preview.ActivityAssignments, preview.TransferableAssignments, preview.AlreadyPresentAssignments, preview.DiscardedAssignments, ruleCount, preview.RouteLinks, zoneText),
+		SummaryParams: map[string]any{
+			"source":                      source.Name,
+			"target":                      target.Name,
+			"rules":                       ruleCount,
+			"assignments":                 preview.ActivityAssignments,
+			"transferable_assignments":    preview.TransferableAssignments,
+			"already_present_assignments": preview.AlreadyPresentAssignments,
+			"discarded_assignments":       preview.DiscardedAssignments,
+			"routes":                      preview.RouteLinks,
+			"zone_effect":                 zone,
 		},
 	}, nil
 }
 
 func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
-	var args mergeTagsArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	args, err := decodeMergeTagsArgs(raw)
+	if err != nil {
 		return nil, err
-	}
-	if args.SourceTagID == args.TargetTagID {
-		return nil, fmt.Errorf("source and target tag must differ")
 	}
 	res, err := deps.DB.MergeTagTxWithResult(ctx, deps.Tx, args.TargetTagID, args.SourceTagID, userID)
 	if err != nil {
+		if conflict, ok := errors.AsType[*database.TagMergeConflictError](err); ok {
+			return nil, mergeTagRefusal(conflict.Reason)
+		}
 		return nil, err
 	}
 	if len(res.RecheckUsers) > 0 {

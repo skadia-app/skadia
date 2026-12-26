@@ -188,12 +188,12 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	for _, want := range []string{"1 activity assignments", "one zone", "1 route links", "1 removal history entries", "1 automation rules"} {
+	for _, want := range []string{"Direct activity links (1)", "one zone", "Route links (1)", "Removal records (1)", "Affected rules (1)"} {
 		if !strings.Contains(prepared.Summary, want) {
 			t.Fatalf("summary %q missing %q", prepared.Summary, want)
 		}
 	}
-	if prepared.SummaryParams["zone"] != "one" || prepared.SummaryParams["assignments"] != 1 || prepared.SummaryParams["routes"] != 1 || prepared.SummaryParams["removals"] != 1 || prepared.SummaryParams["rules"] != 1 {
+	if prepared.SummaryParams["zone"] != "one" || prepared.SummaryParams["direct_assignments"] != 1 || prepared.SummaryParams["routes"] != 1 || prepared.SummaryParams["removals"] != 1 || prepared.SummaryParams["rules"] != 1 {
 		t.Fatalf("summary params = %#v, want zone=one assignments=1 routes=1 removals=1 rules=1", prepared.SummaryParams)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-delete-tag")

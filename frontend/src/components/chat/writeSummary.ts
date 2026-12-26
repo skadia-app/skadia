@@ -32,38 +32,63 @@ export function renderWriteSummary(
   if (tool === 'record_gear_service_event' && resolved.description === '') {
     resolved.description = t('chatPage.confirm.summaryValues.description.empty')
   }
-  if (tool === 'delete_tag' && typeof resolved.rules === 'number' && resolved.rules > 0) {
-    const withRulesKey = 'chatPage.confirm.tools.delete_tag.summaryWithRules'
-    if (i18n.exists(withRulesKey)) {
-      return t(withRulesKey, { ...resolved, count: resolved.rules })
-    }
+  // Earlier cards have only the original impact fields. Keep their wording.
+  if (tool === 'delete_tag' && typeof resolved.direct_assignments !== 'number') {
+    return renderLegacyTagDeletion(t, i18n, resolved, fallback)
   }
-  if (tool === 'merge_tags') {
-    const hasRules = typeof resolved.rules === 'number' && Number.isFinite(resolved.rules)
-    const hasDiscarded =
-      typeof resolved.discarded_assignments === 'number' &&
-      Number.isFinite(resolved.discarded_assignments) &&
-      resolved.discarded_assignments > 0
-    if (hasRules) {
-      resolved.rulesText =
-        resolved.rules === 0
-          ? t('chatPage.confirm.summaryValues.mergeRules_zero')
-          : t('chatPage.confirm.summaryValues.mergeRules', { count: resolved.rules as number })
-    }
-    if (hasDiscarded) {
-      resolved.discardedText = t('chatPage.confirm.summaryValues.mergeDiscarded', {
-        count: resolved.discarded_assignments as number,
-      })
-    }
-    if (hasRules && hasDiscarded && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithRulesAndDiscarded')) {
-      return t('chatPage.confirm.tools.merge_tags.summaryWithRulesAndDiscarded', resolved)
-    }
-    if (hasRules && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithRules')) {
-      return t('chatPage.confirm.tools.merge_tags.summaryWithRules', resolved)
-    }
-    if (hasDiscarded && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithDiscarded')) {
-      return t('chatPage.confirm.tools.merge_tags.summaryWithDiscarded', resolved)
-    }
+  if (tool === 'merge_tags') return renderTagMerge(t, i18n, resolved, fallback)
+  return t(key, resolved)
+}
+
+function renderTagMerge(
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+  resolved: WriteSummaryParams,
+  fallback: string,
+): string {
+  if (typeof resolved.zone_effect !== 'string') return renderLegacyTagMerge(t, i18n, resolved)
+  const zoneKey = `chatPage.confirm.tools.merge_tags.zoneEffect.${resolved.zone_effect}`
+  const impactKey = 'chatPage.confirm.tools.merge_tags.summaryWithImpact'
+  if (!i18n.exists(zoneKey) || !i18n.exists(impactKey)) return fallback
+  return t(impactKey, { ...resolved, zone_effect: t(zoneKey) })
+}
+
+function renderLegacyTagDeletion(
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+  resolved: WriteSummaryParams,
+  fallback: string,
+): string {
+  const withRulesKey = 'chatPage.confirm.tools.delete_tag.summaryWithRules'
+  if (typeof resolved.rules === 'number' && resolved.rules > 0 && i18n.exists(withRulesKey)) {
+    return t(withRulesKey, { ...resolved, count: resolved.rules })
   }
+  const legacy = 'chatPage.confirm.tools.delete_tag.summaryLegacy'
+  return i18n.exists(legacy) ? t(legacy, resolved) : fallback
+}
+
+function renderLegacyTagMerge(
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+  resolved: WriteSummaryParams,
+): string {
+  const { rules, discarded_assignments: discarded } = resolved
+  const hasRules = typeof rules === 'number' && Number.isFinite(rules)
+  const hasDiscarded = typeof discarded === 'number' && Number.isFinite(discarded) && discarded > 0
+  if (hasRules) {
+    resolved.rulesText =
+      rules === 0
+        ? t('chatPage.confirm.summaryValues.mergeRules_zero')
+        : t('chatPage.confirm.summaryValues.mergeRules', { count: rules })
+  }
+  if (hasDiscarded) {
+    resolved.discardedText = t('chatPage.confirm.summaryValues.mergeDiscarded', { count: discarded })
+  }
+  const key = 'chatPage.confirm.tools.merge_tags.summary'
+  if (hasRules && hasDiscarded && i18n.exists(`${key}WithRulesAndDiscarded`)) {
+    return t(`${key}WithRulesAndDiscarded`, resolved)
+  }
+  if (hasRules && i18n.exists(`${key}WithRules`)) return t(`${key}WithRules`, resolved)
+  if (hasDiscarded && i18n.exists(`${key}WithDiscarded`)) return t(`${key}WithDiscarded`, resolved)
   return t(key, resolved)
 }

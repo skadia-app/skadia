@@ -10633,12 +10633,20 @@
           "summary": "Modifier le tag « {{tag}} » : {{fields}}"
         },
         "delete_tag": {
-          "summary": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait",
+          "summary": "Supprimer le tag « {{tag}} » ({{zone}}). Liens directs avec des activités ({{direct_assignments}}) · Liens avec des itinéraires ({{routes}}) · Retraits enregistrés ({{removals}}) · Règles qui utilisent ce tag ({{rules}}).",
+          "summaryLegacy": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait",
           "summaryWithRules": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation",
           "summaryWithRules_one": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règle d'automatisation",
           "summaryWithRules_other": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation"
         },
         "merge_tags": {
+          "summaryWithImpact": "Fusionner « {{source}} » avec « {{target}} » et supprimer « {{source}} ». Activités du tag source ({{assignments}}) · Recevront le tag cible ({{transferable_assignments}}) · Ont déjà le tag cible ({{already_present_assignments}}) · Exclues en raison du sport ({{discarded_assignments}}) · Règles à modifier ({{rules}}) · Liens du tag source avec des itinéraires ({{routes}}). {{zone_effect}}",
+          "zoneEffect": {
+            "none": "Aucun des deux tags n’a de zone.",
+            "transfer": "Le tag cible reprend la zone du tag source.",
+            "keep": "Le tag cible garde sa zone.",
+            "discard": "Le tag cible garde sa zone et celle du tag source est supprimée."
+          },
           "summary": "Fusionner le tag « {{source}} » dans « {{target}} »",
           "summaryWithRules": "Fusionner le tag « {{source}} » dans « {{target}} » ({{rulesText}})",
           "summaryWithDiscarded": "Fusionner le tag « {{source}} » dans « {{target}} » ({{discardedText}})",

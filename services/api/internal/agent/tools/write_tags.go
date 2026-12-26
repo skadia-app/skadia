@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -58,7 +59,7 @@ var updateTagInputSchema = json.RawMessage(`{
 var deleteTagInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "tag_id": {"type": "string", "minLength": 1}
+    "tag_id": {"type": "string", "format": "uuid"}
   },
   "required": ["tag_id"],
   "additionalProperties": false
@@ -117,8 +118,9 @@ func DeleteTagTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeDeleteTag,
-		SummaryParams:        []string{"assignments", "removals", "routes", "rules", "tag", "zone"},
+		SummaryForUser:       ruleSummary(prepareDeleteTag),
+		PrepareWrite:         prepareDeleteTag,
+		SummaryParams:        []string{"direct_assignments", "removals", "routes", "rules", "tag", "zone"},
 		ExecuteWrite:         executeDeleteTag,
 	}
 }
@@ -191,12 +193,34 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	return map[string]any{"affected_id": tag.ID, "tag_id": tag.ID, "status": "ok"}, nil
 }
 
-func executeDeleteTag(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+const protectedDeleteTag = agent.ToolInputError("System tags cannot be deleted")
+
+func canonicalTagID(field, id string) (string, error) {
+	if !model.IsCanonicalUUID(id) {
+		return "", agent.ToolInputError(field + " must be a UUID")
+	}
+	return strings.ToLower(id), nil
+}
+
+func decodeDeleteTagArgs(raw json.RawMessage) (deleteTagArgs, error) {
 	var in deleteTagArgs
-	if err := json.Unmarshal(args, &in); err != nil {
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return in, agent.ToolInputError("tag_id must be a UUID")
+	}
+	var err error
+	in.TagID, err = canonicalTagID("tag_id", in.TagID)
+	return in, err
+}
+
+func executeDeleteTag(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+	in, err := decodeDeleteTagArgs(args)
+	if err != nil {
 		return nil, err
 	}
 	if err := deps.DB.DeleteTagTx(ctx, deps.Tx, in.TagID, userID); err != nil {
+		if errors.Is(err, database.ErrSystemTagProtected) {
+			return nil, protectedDeleteTag
+		}
 		return nil, err
 	}
 	return map[string]any{"affected_id": in.TagID, "tag_id": in.TagID, "status": "ok"}, nil
@@ -233,24 +257,27 @@ func summarizeUpdateTag(ctx context.Context, deps *Deps, userID string, args jso
 	}, nil
 }
 
-func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	var in deleteTagArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return WriteSummary{}, err
+func prepareDeleteTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
+	in, err := decodeDeleteTagArgs(args)
+	if err != nil {
+		return nil, err
 	}
 	tag, err := deps.DB.GetTagByID(ctx, in.TagID, userID)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
 	if tag == nil {
-		return WriteSummary{}, fmt.Errorf("FORBIDDEN")
+		return nil, fmt.Errorf("FORBIDDEN")
+	}
+	if tag.IsSystem {
+		return nil, protectedDeleteTag
 	}
 	impact, err := deps.DB.GetTagDeleteImpact(ctx, userID, in.TagID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return WriteSummary{}, fmt.Errorf("FORBIDDEN")
+			return nil, fmt.Errorf("FORBIDDEN")
 		}
-		return WriteSummary{}, err
+		return nil, err
 	}
 	zone := "none"
 	zoneText := "no zone"
@@ -258,16 +285,21 @@ func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args jso
 		zone = "one"
 		zoneText = "one zone"
 	}
-	return WriteSummary{
-		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links, %d removal history entries and affects %d automation rules",
+	pinned, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedWrite{
+		Args: pinned,
+		Summary: fmt.Sprintf("Delete tag '%s'. Direct activity links (%d) · %s · Route links (%d) · Removal records (%d) · Affected rules (%d).",
 			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory, impact.AutomationRuleRefs),
-		Params: map[string]any{
-			"tag":         tag.Name,
-			"assignments": impact.ActivityAssignments,
-			"zone":        zone,
-			"routes":      impact.RouteLinks,
-			"removals":    impact.RemovalHistory,
-			"rules":       impact.AutomationRuleRefs,
+		SummaryParams: map[string]any{
+			"tag":                tag.Name,
+			"direct_assignments": impact.ActivityAssignments,
+			"zone":               zone,
+			"routes":             impact.RouteLinks,
+			"removals":           impact.RemovalHistory,
+			"rules":              impact.AutomationRuleRefs,
 		},
 	}, nil
 }

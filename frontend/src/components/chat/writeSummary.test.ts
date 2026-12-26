@@ -51,6 +51,47 @@ describe('renderWriteSummary', () => {
     expect(renderWriteSummary(t, ex, 'no_such_tool', { a: 'b' }, 'English text')).toBe('English text')
   })
 
+  it('shows current tag impact and all zone outcomes in every locale', () => {
+    for (const lng of ['de', 'en', 'fr', 'it', 'es'] as const) {
+      const tl = i18n.getFixedT(lng)
+      const exists = { exists: (key: string) => i18n.exists(key, { lng }) }
+      const deletion = renderWriteSummary(
+        tl,
+        exists,
+        'delete_tag',
+        { tag: 'A', direct_assignments: 13, zone: 'one', routes: 4, removals: 5, rules: 0 },
+        'fallback',
+      )
+      for (const part of ['A', '13', tl('chatPage.confirm.summaryValues.zone.one'), '4', '5', '0']) {
+        expect(deletion).toContain(part)
+      }
+      const summaries = new Set<string>()
+      for (const zone_effect of ['none', 'transfer', 'keep', 'discard']) {
+        const summary = renderWriteSummary(
+          tl,
+          exists,
+          'merge_tags',
+          {
+            source: 'Old tag',
+            target: 'New tag',
+            assignments: 19,
+            transferable_assignments: 6,
+            already_present_assignments: 5,
+            discarded_assignments: 8,
+            routes: 3,
+            rules: 2,
+            zone_effect,
+          },
+          'fallback',
+        )
+        for (const part of ['Old tag', 'New tag', '19', '6', '5', '8', '3', '2']) expect(summary).toContain(part)
+        expect(summary).not.toContain('{{')
+        summaries.add(summary)
+      }
+      expect(summaries.size).toBe(4)
+    }
+  })
+
   it('includes affected automation rules on delete_tag when nonzero and omits when zero or absent', () => {
     const baseParams = { tag: 'Pendeln', assignments: 3, zone: 'one', routes: 1, removals: 2 }
 

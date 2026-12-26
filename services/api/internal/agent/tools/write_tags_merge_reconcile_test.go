@@ -128,9 +128,18 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 		t.Fatalf("CreateTag src: %v", err)
 	}
 	runID := insertActivityToolActivity(t, pool, userID, "Ineligible Run")
-	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{runID}); err != nil {
-		t.Fatalf("AssignActivitiesToTag: %v", err)
+	ride := insertActivityToolActivity(t, pool, userID, "New")
+	existing := insertActivityToolActivity(t, pool, userID, "Existing")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE id IN ($1,$2)`, ride, existing); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := db.AssignActivitiesToTag(ctx, ebikeID, userID, []string{existing}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{runID, ride, existing}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
 		Name:            "Merge Impact Rule",
 		TriggerEvent:    "on_import",
@@ -160,11 +169,15 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if prepared.SummaryParams["rules"] != 1 || prepared.SummaryParams["discarded_assignments"] != 1 {
-		t.Fatalf("SummaryParams = %#v, want rules=1 discarded_assignments=1", prepared.SummaryParams)
+	for key, want := range map[string]any{"assignments": 3, "transferable_assignments": 1, "already_present_assignments": 1, "discarded_assignments": 1, "rules": 1, "routes": 0, "zone_effect": "none"} {
+		if prepared.SummaryParams[key] != want {
+			t.Errorf("%s = %v, want %v", key, prepared.SummaryParams[key], want)
+		}
 	}
-	if !strings.Contains(prepared.Summary, "updates 1 automation rules") || !strings.Contains(prepared.Summary, "discards 1 ineligible activity assignments") {
-		t.Fatalf("Summary = %q, want rule and discarded counts", prepared.Summary)
+	for _, part := range []string{"delete the source", "Newly tagged (1)", "Already tagged (1)", "Ineligible for their sport (1)", "Affected rules (1)"} {
+		if !strings.Contains(prepared.Summary, part) {
+			t.Errorf("missing %q in %q", part, prepared.Summary)
+		}
 	}
 }
 
