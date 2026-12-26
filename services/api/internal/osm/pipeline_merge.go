@@ -48,6 +48,9 @@ func (p *Pipeline) mergeStagingRegion(ctx context.Context, regionID, stagingSche
 		}
 		defer tx.Rollback(context.Background())
 
+		if err := lockStaging(ctx, tx, stagingSchema); err != nil {
+			return err
+		}
 		if err := clearRegionData(ctx, tx, regionID); err != nil {
 			return err
 		}

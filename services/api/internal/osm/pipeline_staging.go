@@ -187,6 +187,9 @@ func (p *Pipeline) ImportRegionFromStaging(ctx context.Context, stagingSchema, r
 	}
 	defer tx.Rollback(context.Background())
 
+	if err := lockStaging(ctx, tx, stagingSchema); err != nil {
+		return err
+	}
 	if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
 		return err
 	}
