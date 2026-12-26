@@ -157,7 +157,9 @@ func (j *ReconcileJob) checkOrphanedFiles(ctx context.Context, r *ReconcileResul
 		if err := rows.Scan(&p); err != nil {
 			return fmt.Errorf("scan storage_path: %w", err)
 		}
-		knownPaths[p] = struct{}{}
+		if rel, ok := libraryPath(j.basePath, p, "local"); ok {
+			knownPaths[rel] = struct{}{}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate registry paths: %w", err)
@@ -292,7 +294,11 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 			return fmt.Errorf("scan record: %w", err)
 		}
 		scanned++
-		fullPath := filepath.Join(j.basePath, d.path)
+		rel, ok := libraryPath(j.basePath, d.path, "local")
+		if !ok {
+			continue
+		}
+		fullPath := filepath.Join(j.basePath, rel)
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			toDelete = append(toDelete, d)
 		}
@@ -368,13 +374,17 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 		if err := rows.Scan(&id, &path, &dbSize); err != nil {
 			return fmt.Errorf("scan record: %w", err)
 		}
-		fullPath := filepath.Join(j.basePath, path)
+		rel, ok := libraryPath(j.basePath, path, "local")
+		if !ok {
+			continue
+		}
+		fullPath := filepath.Join(j.basePath, rel)
 		info, err := os.Stat(fullPath)
 		if err != nil {
 			continue // missing file handled by check 2
 		}
 		if info.Size() != dbSize {
-			fixes = append(fixes, mismatch{id: id, path: path, dbSize: dbSize, diskSize: info.Size()})
+			fixes = append(fixes, mismatch{id: id, path: rel, dbSize: dbSize, diskSize: info.Size()})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -499,7 +509,11 @@ func (j *ReconcileJob) checkArchivedVersionCleanup(ctx context.Context, r *Recon
 		}
 
 		for _, e := range toRemove {
-			fullPath := filepath.Join(j.basePath, e.path)
+			rel, ok := libraryPath(j.basePath, e.path, "local")
+			if !ok {
+				continue
+			}
+			fullPath := filepath.Join(j.basePath, rel)
 
 			// M12: Validate path is not a symlink escaping basePath before removal.
 			if err := validateWatcherPath(fullPath, j.basePath); err != nil {
@@ -662,21 +676,25 @@ func (j *ReconcileJob) removeStaleTemp(ctx context.Context, r *ReconcileResult, 
 // Multiple registry entries with the same storage_path. Log warning.
 func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResult) error {
 	rows, err := j.pool.Query(ctx, `
-		SELECT storage_path, COUNT(*) as cnt
-		FROM user_files
-		WHERE storage_backend = 'local'
-		GROUP BY storage_path
-		HAVING COUNT(*) > 1`)
+		SELECT storage_path FROM user_files WHERE storage_backend = 'local'`)
 	if err != nil {
 		return fmt.Errorf("query duplicate paths: %w", err)
 	}
 	defer rows.Close()
 
+	counts := make(map[string]int)
 	for rows.Next() {
-		var path string
-		var cnt int
-		if err := rows.Scan(&path, &cnt); err != nil {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
 			return fmt.Errorf("scan duplicate: %w", err)
+		}
+		if path, ok := libraryPath(j.basePath, raw, "local"); ok {
+			counts[path]++
+		}
+	}
+	for path, cnt := range counts {
+		if cnt < 2 {
+			continue
 		}
 		slog.Warn("shadowfs reconcile: duplicate storage_path",
 			"path", path, "count", cnt)
@@ -709,7 +727,11 @@ func (j *ReconcileJob) checkPurgingCleanup(ctx context.Context, r *ReconcileResu
 		if err := rows.Scan(&e.id, &e.path, &e.userID); err != nil {
 			return fmt.Errorf("scan purging record: %w", err)
 		}
-		fullPath := filepath.Join(j.basePath, e.path)
+		rel, ok := libraryPath(j.basePath, e.path, "local")
+		if !ok {
+			continue
+		}
+		fullPath := filepath.Join(j.basePath, rel)
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			toDelete = append(toDelete, e)
 		}
@@ -787,6 +809,10 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 			schema = j.renderer.DefaultSchema(item.fileType)
 		}
 
+		rel, ok := libraryPath(j.basePath, item.storagePath, "local")
+		if !ok {
+			continue
+		}
 		ext := filepath.Ext(item.fileName)
 		// Extract best-effort tags from the existing storage_path so that schema
 		// variables ({year}, {sport}, etc.) can be resolved. This may produce a
@@ -794,15 +820,15 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 		// doesn't match the schema. Case 1 handles "already at target"; Case 3
 		// handles "rename happened but DB not updated". Case 2 uses this as
 		// best-effort recovery for interrupted renames.
-		tags := extractTagsFromPath(item.storagePath, item.fileType)
+		tags := extractTagsFromPath(rel, item.fileType)
 		rendered := j.renderer.RenderPath(item.fileType, schema, tags, ext)
 		targetRel := filepath.Join(item.userDir, DirForType(item.fileType), rendered)
 
-		currentFull := filepath.Join(j.basePath, item.storagePath)
+		currentFull := filepath.Join(j.basePath, rel)
 		targetFull := filepath.Join(j.basePath, targetRel)
 
 		// Case 1: File is already at the target (or current == target) — just finalize.
-		if item.storagePath == targetRel {
+		if rel == targetRel {
 			if _, err := j.pool.Exec(ctx,
 				`UPDATE user_files SET is_renaming = false, updated_at = NOW() WHERE id = $1`,
 				item.id); err != nil {

@@ -56,3 +56,48 @@ func TestReconcileTempKeepsRegistrations(t *testing.T) {
 		t.Fatalf("removed %d files, want only one unregistered file", report.TempCleaned)
 	}
 }
+
+func TestReconcileLegacyLocalPaths(t *testing.T) {
+	pool := testdb.Open(t)
+	u, base := testUnifiedStore(t, pool)
+	id := createShadowFSTestUser(t, pool)
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	insert := func(raw string) {
+		storageSQL(t, pool, `INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,updated_at)
+		 VALUES($1,'local',$2,'activity','sample.fit','application/octet-stream',1,$3)`, id, raw, old)
+	}
+	for _, path := range []string{"_temp/import.fit", "track.fit", "other.fit"} {
+		full := filepath.Join(base, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("sample"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(full, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if path == "other.fit" {
+			insert(path)
+		} else {
+			insert(full)
+		}
+	}
+	insert("track.fit")
+	insert(filepath.Join(t.TempDir(), "outside.fit"))
+	job := NewReconcileJob(pool, u.local, nil, base, nil, NewSchemaRenderer(), nil, -1)
+	report, err := job.Run(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.DanglingRecords != 0 || report.TempCleaned != 0 || report.OrphanedFiles != 0 || report.SizeMismatches != 4 || report.DuplicatePaths != 1 {
+		t.Fatalf("unexpected reconciliation: %+v", report)
+	}
+	if _, err := os.Stat(filepath.Join(base, "_temp/import.fit")); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM user_files WHERE user_id=$1", id).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("registrations = %d, err = %v", count, err)
+	}
+}
