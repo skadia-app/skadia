@@ -24,8 +24,8 @@ func TestGeoEnrichmentStoresOSMType(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, subtype, ele, geom) VALUES
 		($1, 'N', 'Synthetic Node Peak', 'summit', 'natural', 'peak', 2100, ST_SetSRID(ST_MakePoint(31.0000, -31.0000), 4326)),
-		($1, 'W', 'Synthetic Way Peak',  'summit', 'natural', 'peak', 1900, ST_SetSRID(ST_MakeEnvelope(31.0010, -31.0001, 31.0012, -30.9999), 4326)),
-		($2, 'R', 'Synthetic Village',   'settlement', 'place', 'village', NULL, ST_SetSRID(ST_Multi(ST_MakeEnvelope(31.0020, -31.0002, 31.0025, -30.9998)), 4326))`,
+		($1, 'W', 'Synthetic Way Peak',  'summit', 'natural', 'peak', 1900, ST_GeomFromText('POLYGON((31 -31,31.004 -31,31.004 -30.999,31.001 -30.999,31.001 -30.996,31 -30.996,31 -31))',4326)),
+		($2, 'R', 'Synthetic Village',   'settlement', 'place', 'village', NULL, ST_GeomFromText('MULTIPOLYGON(((31 -31,31.004 -31,31.004 -30.999,31.001 -30.999,31.001 -30.996,31 -30.996,31 -31)))',4326))`,
 		sharedID, settlementID); err != nil {
 		t.Fatalf("insert osm_pois: %v", err)
 	}
@@ -61,6 +61,30 @@ func TestGeoEnrichmentStoresOSMType(t *testing.T) {
 	}
 	if err := enrichGeoTagsSettlements(ctx, db, activityID); err != nil {
 		t.Fatalf("enrichGeoTagsSettlements: %v", err)
+	}
+
+	// Only the edge is near the track. The marker must still be inside
+	// the concave area, even though its centroid is outside.
+	candidates, err := fetchPOICandidates(ctx, db, activityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundWay := false
+	for _, p := range candidates {
+		if p.OsmType == "W" && p.OsmID == sharedID {
+			foundWay = true
+			if p.Lng >= 31.001 {
+				t.Errorf("stop point outside area: %+v", p)
+			}
+		}
+	}
+	if !foundWay {
+		t.Error("missing way stop candidate")
+	}
+	var inside int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_geo_tags g JOIN osm_pois p USING (osm_type, osm_id)
+          WHERE g.activity_id=$1 AND ST_Intersects(p.geom, ST_Point(g.lng, g.lat, 4326))`, activityID).Scan(&inside); err != nil || inside != 3 {
+		t.Errorf("tags on their POI: %d, want 3, err %v", inside, err)
 	}
 
 	rows, err := pool.Query(ctx, `

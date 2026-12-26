@@ -46,7 +46,8 @@ func (h *Handler) SearchPOIs(w http.ResponseWriter, r *http.Request) {
 	var results []POIResult
 	var summitErr, amenityErr error
 
-	if typesStr == "" || strings.Contains(typesStr, "summit") || strings.Contains(typesStr, "volcano") || strings.Contains(typesStr, "saddle") {
+	summitSearch, amenitySearch, filters := poiSearchTypes(typesStr)
+	if summitSearch {
 		summits, err := h.DB.SearchSummits(r.Context(), q, limit)
 		if err != nil {
 			slog.Error("SearchPOIs: SearchSummits failed", "error", err, "query", q)
@@ -56,8 +57,8 @@ func (h *Handler) SearchPOIs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if typesStr == "" || containsAnyAmenityType(typesStr) {
-		amenities, err := h.DB.SearchAmenities(r.Context(), q, typesStr, limit)
+	if amenitySearch {
+		amenities, err := h.DB.SearchAmenities(r.Context(), q, filters, limit)
 		if err != nil {
 			slog.Error("SearchPOIs: SearchAmenities failed", "error", err, "query", q)
 			amenityErr = err
@@ -96,12 +97,25 @@ func poiRowsToResults(rows []database.POIRow) []POIResult {
 	return out
 }
 
-func containsAnyAmenityType(types string) bool {
-	amenityTypes := []string{"alpine_hut", "restaurant", "cafe", "shelter", "viewpoint", "drinking_water"}
-	for _, t := range amenityTypes {
-		if strings.Contains(types, t) {
-			return true
+// Summit selectors request the entire summit and pass group. Only the
+// amenity search matches individual types, subtypes and categories.
+func poiSearchTypes(types string) (summits, amenities bool, filters string) {
+	if types == "" {
+		return true, true, ""
+	}
+	allAmenities := false
+	for typ := range strings.SplitSeq(types, ",") {
+		switch typ {
+		case "summit", "summits", "volcano", "saddle":
+			summits = true
+		case "amenities":
+			amenities, allAmenities = true, true
+		default:
+			amenities = true
 		}
 	}
-	return false
+	if allAmenities {
+		types = ""
+	}
+	return summits, amenities, types
 }

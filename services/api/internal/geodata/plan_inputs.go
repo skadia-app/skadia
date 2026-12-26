@@ -141,7 +141,7 @@ func (in areaInputs) sourceBytes(a Area) int64 {
 // filteredCopy is the filtered copy of a source the import keeps.
 type filteredCopy struct {
 	exists bool
-	fresh  bool // newer than the source: the import reuses it
+	fresh  bool // newer than the source and produced with the current filter
 }
 
 type planSize struct {
@@ -275,9 +275,8 @@ func (e PlanEnv) filteredCopy(id string) filteredCopy {
 	if err != nil {
 		return filteredCopy{}
 	}
-	_, srcMod, srcOK, _ := statFile(path)
-	_, mod, ok, _ := statFile(osm.FilteredPath(path))
-	return filteredCopy{exists: ok, fresh: ok && srcOK && mod.After(srcMod)}
+	exists, fresh := osm.FilteredCopyStatus(path)
+	return filteredCopy{exists: exists, fresh: fresh}
 }
 
 // sourceSize returns the expected input size. A present row records the

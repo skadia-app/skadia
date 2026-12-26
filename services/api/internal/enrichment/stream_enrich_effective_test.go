@@ -380,3 +380,73 @@ func TestRunStreamEnrichment_LiftsReevaluateExistingOnly(t *testing.T) {
 		t.Fatalf("without rows: %d rows, %d cache, distance %.1f; want nothing written", rows, cache, d)
 	}
 }
+
+func (e *seEnv) stopTrack(wkt string) string {
+	e.t.Helper()
+	var id string
+	if err := e.db.Pool.QueryRow(e.ctx, `INSERT INTO activities(user_id, sport_type, started_at)
+		VALUES ($1,'hiking',$2) RETURNING id`, e.user, seStart).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	e.exec(`INSERT INTO activity_tracks(activity_id,track_full,point_count)
+		VALUES ($1,ST_GeomFromText($2,4326),2)`, id, wkt)
+	return id
+}
+
+// At 75 degrees north, 0.0024 degrees east is only about 69 metres.
+// The first pass is within the stop radius. The second is over 100 m away.
+func TestStreamStopAtHighLatitude(t *testing.T) {
+	e := newSEEnv(t)
+	id := e.stopTrack("LINESTRING(12 74.999,12 75.001)")
+	e.exec(`INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,geom)
+		VALUES (9813103,'W','Zznear','pass','natural','saddle',ST_MakeEnvelope(12.0024,74.9998,12.004,75.0002,4326)),
+		       (9813104,'W','Zzfar','pass','natural','saddle',ST_MakeEnvelope(12.0036,74.9998,12.005,75.0002,4326))`)
+	t.Cleanup(func() { e.exec("DELETE FROM osm_pois WHERE osm_id IN (9813103,9813104)") })
+	places, err := fetchPOICandidates(e.ctx, e.db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(places) != 1 || places[0].OsmID != 9813103 || !places[0].nearby(75, 12) {
+		t.Errorf("expected only the nearby pass, got %+v", places)
+	}
+}
+
+// A stop may be near the edge of a building but far from its marker.
+// The stop retains its measured location while the tag describes the POI.
+func TestStreamStopAtBuildingEdge(t *testing.T) {
+	e := newSEEnv(t)
+	id := e.stopTrack("LINESTRING(31 -31,31.004 -31)")
+	e.exec(`INSERT INTO osm_pois(osm_id,osm_type,name,category,type,subtype,geom)
+		VALUES (-9813101,'R','Zzfork','gastronomy','amenity','restaurant',
+		        ST_Multi(ST_MakeEnvelope(31,-31,31.004,-30.999,4326))),
+		       (9813102,'N','Zzother','gastronomy','amenity','cafe',ST_Point(31.0039,-31.0004,4326))`)
+	t.Cleanup(func() { e.exec("DELETE FROM osm_pois WHERE osm_id IN (-9813101,9813102)") })
+	for _, tc := range []struct {
+		name     string
+		lat, lng float64
+	}{
+		{"near marker", -30.9994, 31.002},
+		{"closer to the edge than to the cafe", -31.0001, 31.0039},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := make([]EnrichmentStreamPoint, 61)
+			for i := range stream {
+				stream[i] = EnrichmentStreamPoint{Time: seStart.Add(time.Duration(i) * 10 * time.Second), Lat: &tc.lat, Lng: &tc.lng}
+			}
+			if err := enrichStreamStops(t.Context(), e.db, e.user, id, stream); err != nil {
+				t.Fatal(err)
+			}
+			var pins, stops bool
+			err := e.db.Pool.QueryRow(t.Context(), `
+				SELECT ST_DWithin(s.location, ST_Point($2,$3,4326),1e-10),
+				       ST_DWithin(ST_Point(g.map_point_lon,g.map_point_lat,4326),ST_PointOnSurface(p.geom),1e-10)
+				       AND g.lat=g.map_point_lat AND g.lng=g.map_point_lon
+				FROM activity_stops s JOIN activity_geo_tags g USING(activity_id)
+				JOIN osm_pois p USING(osm_id,osm_type)
+				WHERE s.activity_id=$1 AND g.category='gastronomy' AND g.osm_id=-9813101`, id, tc.lng, tc.lat).Scan(&stops, &pins)
+			if err != nil || !pins || !stops {
+				t.Errorf("stop location %t, POI marker %t, err %v", stops, pins, err)
+			}
+		})
+	}
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -96,9 +97,10 @@ type Result struct {
 	// (rankLocalResults) and is not part of the response, like population
 	// (of a place, 0 when unknown) and osmID (of a place, or the lowest of
 	// the segments of a street), which also rank them.
-	match      matchKind
-	population int64
-	osmID      int64
+	match              matchKind
+	population         int64
+	osmID              int64
+	referenceDistanceM *float64 // distance to the original reference while ranking by locality
 }
 
 type SearchResult struct {
@@ -393,7 +395,8 @@ type queryInput struct {
 	text  string
 	limit int
 	// near is the reference point, nil for none.
-	near *Point
+	near      *Point
+	reference *Point // original reference when near is a resolved locality
 	// area restricts the results to a geometry (WKB, EPSG:4326), nil for
 	// none.
 	area []byte
@@ -462,6 +465,7 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 				found, area, ok := l.resolveLocality(ctx, parsed.locality, opts.Near)
 				if ok {
 					localityPlaces, in.area, localityResolved = found, area, true
+					in.reference = opts.Near
 					in.near = &Point{Lat: found[0].Lat, Lng: found[0].Lng}
 				} else {
 					out.LocalityUnresolved = true
@@ -518,8 +522,8 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 		// The response reports the distance from the reference point, as
 		// for every other search.
 		for i := range out.Results {
-			out.Results[i].DistanceM = nil
-			if opts.Near != nil {
+			out.Results[i].DistanceM = out.Results[i].referenceDistanceM
+			if opts.Near != nil && out.Results[i].Type == "street" {
 				d := haversineM(*opts.Near, Point{Lat: out.Results[i].Lat, Lng: out.Results[i].Lng})
 				out.Results[i].DistanceM = &d
 			}
@@ -585,7 +589,7 @@ func (l *localSearch) resolveLocality(ctx context.Context, name string, near *Po
 	}
 	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	found, err := l.s.Areas.LocalityCandidates(actx, name)
+	found, err := l.s.Areas.LocalityCandidates(actx, name, near)
 	if err != nil || found.Ambiguous || len(found.Places) == 0 {
 		return nil, nil, false
 	}
@@ -598,10 +602,7 @@ func (l *localSearch) resolveLocality(ctx context.Context, name string, near *Po
 			Name: c.Name, Type: "settlement", Subtype: c.Subtype, Lat: c.Lat, Lng: c.Lng,
 			Similarity: 1, Source: SourceLocal, match: match, population: c.Population, osmID: c.OsmID,
 		}
-		if near != nil {
-			d := haversineM(*near, Point{Lat: c.Lat, Lng: c.Lng})
-			r.DistanceM = &d
-		}
+		r.DistanceM, r.referenceDistanceM = c.DistanceM, c.DistanceM
 		places = append(places, r)
 	}
 	places = rankLocalResults(places, maxLocalityPlaces)
@@ -1020,7 +1021,7 @@ func (l *localSearch) queryPlaces(ctx context.Context, q builtQuery, similar boo
 	ran, err := l.query(ctx, q, similar, func(rows pgx.Rows) error {
 		r := Result{Source: SourceLocal}
 		if err := rows.Scan(&r.Name, &r.Type, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM,
-			&r.match, &r.population, &r.osmID); err != nil {
+			&r.match, &r.population, &r.osmID, &r.referenceDistanceM); err != nil {
 			return err
 		}
 		results = append(results, r)
@@ -1179,20 +1180,24 @@ func (a *queryArgs) add(v any) string {
 }
 
 // point returns the reference point as geometry, "" without one.
-func (a *queryArgs) point(in queryInput) string {
-	if in.near == nil {
+func (a *queryArgs) point(near *Point) string {
+	if near == nil {
 		return ""
 	}
-	return `ST_SetSRID(ST_MakePoint(` + a.add(in.near.Lng) + `::float8, ` + a.add(in.near.Lat) + `::float8), 4326)`
+	return `ST_SetSRID(ST_MakePoint(` + a.add(near.Lng) + `::float8, ` + a.add(near.Lat) + `::float8), 4326)`
 }
 
-// areaCond returns the condition that restricts rows to the locality area,
-// "" without one.
-func (a *queryArgs) areaCond(in queryInput) string {
+// areaCond restricts streets by any intersecting segment and places
+// by the same marker that the search returns.
+func (a *queryArgs) areaCond(in queryInput, places bool) string {
 	if in.area == nil {
 		return ""
 	}
-	return ` AND ST_Intersects(geom, ST_GeomFromWKB(` + a.add(in.area) + `::bytea, 4326))`
+	area := "ST_GeomFromWKB(" + a.add(in.area) + "::bytea, 4326)"
+	if places {
+		return " AND " + pois.InAreaSQL(area)
+	}
+	return " AND ST_Intersects(geom, " + area + ")"
 }
 
 // distanceSQL is the distance in metres from geom to the reference point
@@ -1211,7 +1216,7 @@ func distanceSQL(pt string) string {
 // segments (see streetSegmentsQuery).
 func buildStreetNameQuery(in queryInput) builtQuery {
 	a := newQueryArgs(in)
-	area := a.areaCond(in)
+	area := a.areaCond(in, false)
 	return streetSegmentsQuery(in, a, area, `
 				SELECT lname, name,
 				       `+exactOrPrefixKind+` AS match_kind,
@@ -1226,7 +1231,7 @@ func buildStreetNameQuery(in queryInput) builtQuery {
 // covers those), the most similar names first.
 func buildStreetSearchQuery(in queryInput) builtQuery {
 	a := newQueryArgs(in)
-	area := a.areaCond(in)
+	area := a.areaCond(in, false)
 	return streetSegmentsQuery(in, a, area, `
 				SELECT lower(name) COLLATE "C" AS lname, name,
 				       `+matchSimilar.sql()+` AS match_kind,
@@ -1252,7 +1257,7 @@ func buildStreetSearchQuery(in queryInput) builtQuery {
 func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQuery {
 	perName := streetSegmentsPerName(in.limit)
 	segments := a.add(perName)
-	pt := a.point(in)
+	pt := a.point(in.near)
 	from := `SELECT osm_id, highway, geom, length_m
 	         FROM osm_ways
 	         WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name` + area
@@ -1284,8 +1289,8 @@ func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQ
 // gap, so every segment lists all its neighbours.
 func buildStreetGapQuery(in queryInput, segments []streetSegment, gaps []streetGap) builtQuery {
 	a := &queryArgs{}
-	area := a.areaCond(in)
-	pt := a.point(in)
+	area := a.areaCond(in, false)
+	pt := a.point(in.near)
 
 	wanted := map[string]bool{}
 	for _, g := range gaps {
@@ -1381,16 +1386,17 @@ func streetSegmentsSQL(names, lateral, pt string) string {
 // (category, subtype, lat, lng, dist_m, pop, prom, major, big, osm_id). A
 // place imported with two overlapping regions is stored twice; it is read
 // once.
-func placeRowsSQL(pt, cond string) string {
-	return `SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id,
+func placeRowsSQL(pt, ref, cond string) string {
+	return `SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m,
 	               ` + prominenceSQL("pop") + ` AS prom,
 	               ` + majorPlaceSQL("pop") + ` AS major,
 	               ` + bigCitySQL("pop") + ` AS big
 	        FROM (SELECT DISTINCT ON (osm_type, osm_id) name, category, subtype, osm_id,
-	                     ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+	                     ` + pois.CoordinatesSQL + `,
 	                     ` + distanceSQL(pt) + ` AS dist_m,
+	                     ` + distanceSQL(ref) + ` AS ref_dist_m,
 	                     ` + populationSQL + ` AS pop
-	              FROM osm_pois
+	              FROM osm_pois p
 	              WHERE name IS NOT NULL AND ` + placeCategories + cond + `) rows`
 }
 
@@ -1406,13 +1412,13 @@ func placeRowsSQL(pt, cond string) string {
 // near hamlet is not cut behind distant villages of the same name.
 func buildPlaceNameQuery(in queryInput) builtQuery {
 	a := newQueryArgs(in)
-	area := a.areaCond(in)
-	pt := a.point(in)
+	area := a.areaCond(in, true)
+	pt, ref := a.point(in.near), a.point(in.reference)
 	names := func(cond string) string {
 		return `(SELECT lname, name,
 		                ` + exactOrPrefixKind + ` AS match_kind,
 		                similarity(name, $1) AS sim
-		         FROM (` + distinctPrefixNames("osm_pois", " AND "+placeCategories+cond+area) + `) d
+		         FROM (` + distinctPrefixNames("osm_pois p", " AND "+placeCategories+cond+area) + `) d
 		         ORDER BY match_kind, sim DESC, name
 		         LIMIT $2)`
 	}
@@ -1424,7 +1430,7 @@ func buildPlaceNameQuery(in queryInput) builtQuery {
 	              FROM (SELECT name, big, pop, prom, dist_m, osm_id,
 	                           similarity(name, $1) AS sim,
 	                           CASE WHEN lower(name) = lower($1) THEN ` + matchExact.sql() + ` ELSE ` + matchPrefix.sql() + ` END AS match_kind
-	                    FROM (` + placeRowsSQL(pt, ` AND `+namePrefixRange+` AND `+majorPlaceSQL(populationSQL)+area) + `) r
+	                    FROM (` + placeRowsSQL(pt, "", ` AND `+namePrefixRange+` AND `+majorPlaceSQL(populationSQL)+area) + `) r
 	                   ) scored
 	             ) ranked
 	        ORDER BY match_kind, ` + placeOrderSQL + `
@@ -1435,18 +1441,18 @@ func buildPlaceNameQuery(in queryInput) builtQuery {
 			    UNION
 			    ` + majorNames + `
 			)
-			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m
 			FROM (
 			    SELECT n.name, p.category, p.subtype, p.lat, p.lng, p.sim, p.dist_m, p.match_kind,
-			           p.pop, p.osm_id, p.big, p.score
+			           p.pop, p.osm_id, p.ref_dist_m, p.big, p.score
 			    FROM names n
 			    CROSS JOIN LATERAL (
 			        SELECT *, ` + scoreSQL + ` AS score
-			        FROM (SELECT category, subtype, lat, lng, dist_m, pop, osm_id, prom, big,
+			        FROM (SELECT category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, prom, big,
 			                     n.sim AS sim,
 			                     CASE WHEN n.match_kind = ` + matchPrefix.sql() + ` AND major
 			                          THEN ` + matchMajorPlace.sql() + ` ELSE n.match_kind END AS match_kind
-			              FROM (` + placeRowsSQL(pt, ` AND lower(name) COLLATE "C" = n.lname AND name = n.name`+area) + `) r
+			              FROM (` + placeRowsSQL(pt, ref, ` AND lower(name) COLLATE "C" = n.lname AND name = n.name`+area) + `) r
 			             ) ranked
 			        ORDER BY match_kind, ` + placeOrderSQL + `
 			        LIMIT $2
@@ -1464,18 +1470,18 @@ func buildPlaceNameQuery(in queryInput) builtQuery {
 // predicate of the place name trigram index.
 func buildPlaceSearchQuery(in queryInput) builtQuery {
 	a := newQueryArgs(in)
-	area := a.areaCond(in)
-	pt := a.point(in)
+	area := a.areaCond(in, true)
+	pt, ref := a.point(in.near), a.point(in.reference)
 	return builtQuery{sql: `
-			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m
 			FROM (
 			    SELECT *, ` + scoreSQL + ` AS score
-			    FROM (SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, prom, big,
+			    FROM (SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, prom, big,
 			                 similarity(name, $1) AS sim,
 			                 CASE WHEN strict_word_similarity($1, name) < 1 THEN ` + matchSimilar.sql() + `
 			                      WHEN major THEN ` + matchMajorPlace.sql() + `
 			                      ELSE ` + matchPrefix.sql() + ` END AS match_kind
-			          FROM (` + placeRowsSQL(pt, ` AND name % $1 AND NOT (`+namePrefixRange+`)`+area) + `) r
+			          FROM (` + placeRowsSQL(pt, ref, ` AND name % $1 AND NOT (`+namePrefixRange+`)`+area) + `) r
 			         ) ranked
 			) c
 			ORDER BY match_kind, ` + placeOrderSQL + `, name

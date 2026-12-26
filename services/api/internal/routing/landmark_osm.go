@@ -4,7 +4,9 @@ import (
 	"context"
 	"math"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -17,33 +19,30 @@ type OSMLandmark struct {
 	Ele   float64 // meters (from osm_pois.ele, NOT decimeters)
 }
 
+func collectLandmarks(rows pgx.Rows, err error) ([]OSMLandmark, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[OSMLandmark])
+}
+
+var landmarkBoundsSQL = pois.InAreaSQL("ST_MakeEnvelope($1, $2, $3, $4, 4326)")
+
 // QueryOSMPassLandmarks returns top-N highest passes/saddles within bbox.
 // category='pass' covers mountain_pass=yes and natural=saddle (subtype 'saddle').
 // Uses the ele column (float, set by skadia-osm.lua), NOT tags->>'ele'.
 func QueryOSMPassLandmarks(ctx context.Context, pool *pgxpool.Pool,
 	west, south, east, north float64, limit int) ([]OSMLandmark, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT osm_id, COALESCE(name, ''), ST_Y(geom), ST_X(geom), ele
-		FROM osm_pois
+		SELECT osm_id, COALESCE(name, ''), `+pois.CoordinatesSQL+`, ele
+		FROM osm_pois p
 		WHERE category = 'pass'
-		  AND ST_Within(geom, ST_MakeEnvelope($1, $2, $3, $4, 4326))
+		  AND `+landmarkBoundsSQL+`
 		  AND ele IS NOT NULL AND ele > 800
 		ORDER BY ele DESC
 		LIMIT $5
 	`, west, south, east, north, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // QueryOutdoorCrossings returns all outdoor crossings (passes, saddles, named cols)
@@ -58,10 +57,10 @@ func QueryOSMPassLandmarks(ctx context.Context, pool *pgxpool.Pool,
 func QueryOutdoorCrossings(ctx context.Context, pool *pgxpool.Pool,
 	west, south, east, north float64) ([]OSMLandmark, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT osm_id, COALESCE(name, ''), ST_Y(geom), ST_X(geom), ele
-		FROM osm_pois
+		SELECT osm_id, COALESCE(name, ''), `+pois.CoordinatesSQL+`, ele
+		FROM osm_pois p
 		WHERE ele IS NOT NULL AND ele > 500
-		  AND geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+		  AND `+landmarkBoundsSQL+`
 		  AND (
 		    category = 'pass'
 		    OR (category = 'summit' AND (
@@ -77,19 +76,7 @@ func QueryOutdoorCrossings(ctx context.Context, pool *pgxpool.Pool,
 	// (a) geom && BBox narrows to ~1-5K rows before ILIKE runs
 	// (b) this runs only during preprocessing (~1/month), not in hot path
 	// If query exceeds 1s on large BBoxes, consider pg_trgm GIN index on osm_pois.name
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // SelectCrossingSeedsSQL selects up to 4 crossing seeds (one per quadrant) using
@@ -107,24 +94,24 @@ func SelectCrossingSeedsSQL(ctx context.Context, pool *pgxpool.Pool,
 	west, south, east, north float64) ([]OSMLandmark, error) {
 	rows, err := pool.Query(ctx, `
 		WITH candidates AS (
-			SELECT DISTINCT ON (osm_id)
+			SELECT DISTINCT ON (osm_type, osm_id)
 			       osm_id, COALESCE(name, '') AS name,
-			       ST_Y(geom) AS lat, ST_X(geom) AS lon, ele, geom
-			FROM osm_pois
+			       `+pois.CoordinatesSQL+`, ele, geom
+			FROM osm_pois p
 			WHERE ele IS NOT NULL AND ele > 800
-			  AND geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+			  AND `+landmarkBoundsSQL+`
 			  AND category = 'pass'
 		),
 		medians AS (
 			SELECT
 				percentile_cont(0.5) WITHIN GROUP (ORDER BY lat) AS med_lat,
-				percentile_cont(0.5) WITHIN GROUP (ORDER BY lon) AS med_lon
+				percentile_cont(0.5) WITHIN GROUP (ORDER BY lng) AS med_lon
 			FROM candidates
 		),
 		scored AS (
-			SELECT c.osm_id, c.name, c.lat, c.lon, c.ele,
+			SELECT c.osm_id, c.name, c.lat, c.lng, c.ele,
 				CASE WHEN c.lat >= m.med_lat THEN 1 ELSE 0 END AS lat_bin,
-				CASE WHEN c.lon >= m.med_lon THEN 1 ELSE 0 END AS lon_bin,
+				CASE WHEN c.lng >= m.med_lon THEN 1 ELSE 0 END AS lon_bin,
 				(SELECT count(DISTINCT w.osm_id) FROM osm_ways w
 				 WHERE w.highway IN ('motorway','motorway_link','trunk','trunk_link','primary','secondary')
 				 AND ST_DWithin(w.geom, c.geom, 0.005)) AS major_roads
@@ -137,23 +124,11 @@ func SelectCrossingSeedsSQL(ctx context.Context, pool *pgxpool.Pool,
 			) AS rn
 			FROM scored
 		)
-		SELECT osm_id, name, lat, lon, ele
+		SELECT osm_id, name, lat, lng, ele
 		FROM ranked WHERE rn = 1
 		ORDER BY major_roads DESC, ele DESC
 	`, west, south, east, north)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []OSMLandmark
-	for rows.Next() {
-		var lm OSMLandmark
-		if err := rows.Scan(&lm.OSMID, &lm.Name, &lm.Lat, &lm.Lon, &lm.Ele); err != nil {
-			return nil, err
-		}
-		results = append(results, lm)
-	}
-	return results, rows.Err()
+	return collectLandmarks(rows, err)
 }
 
 // SnappedLandmark holds a graph-snapped landmark candidate with its snap distance.

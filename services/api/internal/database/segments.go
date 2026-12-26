@@ -23,20 +23,20 @@ var (
 	ErrPrivacyZoneConfirmationRequired = errors.New("privacy zone confirmation required")
 )
 
-// Segment proximity: an activity track and a segment track match when they
-// pass within segmentNearDistanceM of each other (geodesic distance).
+// Segment matching and stop detection both look for geometries within
+// trackNearDistanceM of a track (geodesic distance).
 //
 // The geodesic check alone cannot use a GiST index (the indexes are on the
 // geometry columns, not on geography casts), so the queries first narrow the
 // rows with bounding boxes: segmentNearBoxSQL grows a geometry's box by at
-// least segmentNearDistanceM in every direction, so a geometry within that
+// least trackNearDistanceM in every direction, so a geometry within that
 // distance always overlaps it. North-south the margin is 0.001 degrees (at
 // least 110 m); east-west it is 0.001/cos(latitude) degrees at the box's
 // highest absolute latitude plus the north-south margin, with the latitude
 // capped at 89.99 degrees. A grown box that reaches past longitude +-180 is
 // also tested shifted by 360 degrees, so tracks on opposite sides of the
 // antimeridian still overlap one of the two boxes.
-const segmentNearDistanceM = 100
+const trackNearDistanceM = 100
 
 // segmentNearBoxSQL returns the grown box of the geometry or box expression
 // expr. The expression is repeated; pass a column or a precomputed value.
@@ -61,15 +61,14 @@ func segmentNearBoxesSQL(a, box, wrappedBox string) string {
 	return fmt.Sprintf(`(%[1]s && %[2]s OR %[1]s && %[3]s)`, a, box, wrappedBox)
 }
 
-// segmentTracksNearSQL returns the exact proximity predicate between the
-// tracks a and b, preceded by the cheap box test of a against b's grown box.
-// b's box is computed per row, so b should be the smaller track. The result
-// contains no '%' and may be concatenated into fmt format strings.
-func segmentTracksNearSQL(a, b string) string {
+// Within100MetersSQL checks whether geometry a is within 100 m of track b.
+// The box test can use a's spatial index. Pass SQL column expressions,
+// preferably a precomputed track for b since its box is used repeatedly.
+func Within100MetersSQL(a, b string) string {
 	box := segmentNearBoxSQL(b)
 	return segmentNearBoxesSQL(a, box, segmentNearWrappedBoxSQL(box)) +
 		fmt.Sprintf(`
-		  AND ST_DWithin(%[1]s::geography, %[2]s::geography, %[3]d)`, b, a, segmentNearDistanceM)
+		  AND ST_DWithin(%[1]s::geography, %[2]s::geography, %[3]d)`, b, a, trackNearDistanceM)
 }
 
 // segmentVersionsNearSQL returns the box test of the geometry column col
@@ -112,7 +111,7 @@ type CheckpointCandidateSegment struct {
 }
 
 // GetSpatialCandidateSegments returns segments whose active version passes
-// within segmentNearDistanceM of the activity track, filtered by the course
+// within trackNearDistanceM of the activity track, filtered by the course
 // eligibility projection. The activity's grown box is computed once and
 // probes the segment track index; the exact geodesic check runs only on
 // segments whose box overlaps it. Track, type and direction are those of the
@@ -152,7 +151,7 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 		  AND NOT ` + ImportedLiftSQL("s") + `
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
-		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)
+		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(trackNearDistanceM) + `)
 		ORDER BY s.id`
 	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
 	if err != nil {

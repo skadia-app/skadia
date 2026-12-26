@@ -610,7 +610,7 @@ func TestBuildSearchPOIsOnRouteSQLIsRouteScopedAndUserOwnedByMetadata(t *testing
 	if strings.Contains(sql, "user_id") {
 		t.Fatalf("route geometry POI SQL should not add a user_id filter:\n%s", sql)
 	}
-	for _, want := range []string{"FROM osm_pois", "ST_GeomFromGeoJSON($1)", "category = $3"} {
+	for _, want := range []string{"FROM osm_pois", "ST_PointOnSurface(p.geom)", "ST_GeomFromGeoJSON($1)", "category = $3"} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("SQL missing %q:\n%s", want, sql)
 		}

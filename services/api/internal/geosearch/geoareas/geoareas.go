@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
 // Resolver describes search results and resolves localities. It reads
@@ -50,16 +51,17 @@ const maxLocalityRows = 2000
 // The conditions imply the predicate of idx_osm_pois_place_name_lower.
 var localitySettlements = `
 	SELECT name, COALESCE(subtype, ''),
-	       ST_Y(ST_Centroid(geom)), ST_X(ST_Centroid(geom)),
-	       ` + geosearch.PopulationSQL + `, osm_id
-	FROM osm_pois
+	       ` + pois.CoordinatesSQL + `,
+	       ` + geosearch.PopulationSQL + `, osm_id,
+	       ST_Distance(geom::geography, ST_Point($3::float8,$4::float8,4326)::geography)
+	FROM osm_pois p
 	WHERE name IS NOT NULL AND ` + geosearch.PlaceCategoriesSQL + ` AND category = 'settlement'
 	  AND lower(name) COLLATE "C" = lower($1) AND name = $2
 	ORDER BY osm_id
 	LIMIT ` + strconv.Itoa(maxLocalityRows)
 
 // LocalityCandidates implements geosearch.AreaResolver.
-func (r *Resolver) LocalityCandidates(ctx context.Context, name string) (geosearch.LocalityCandidates, error) {
+func (r *Resolver) LocalityCandidates(ctx context.Context, name string, near *geosearch.Point) (geosearch.LocalityCandidates, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return geosearch.LocalityCandidates{}, nil
@@ -96,13 +98,17 @@ func (r *Resolver) LocalityCandidates(ctx context.Context, name string) (geosear
 		}
 	}
 	out := geosearch.LocalityCandidates{Exact: exact}
+	var lng, lat *float64
+	if near != nil {
+		lng, lat = &near.Lng, &near.Lat
+	}
 	for _, n := range names {
-		rows, err := r.Q.Query(ctx, localitySettlements, n, n)
+		rows, err := r.Q.Query(ctx, localitySettlements, n, n, lng, lat)
 		if err != nil {
 			return geosearch.LocalityCandidates{}, fmt.Errorf("locality settlements: %w", err)
 		}
 		var c geosearch.LocalityCandidate
-		if _, err := pgx.ForEachRow(rows, []any{&c.Name, &c.Subtype, &c.Lat, &c.Lng, &c.Population, &c.OsmID}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&c.Name, &c.Subtype, &c.Lat, &c.Lng, &c.Population, &c.OsmID, &c.DistanceM}, func() error {
 			out.Places = append(out.Places, c)
 			return nil
 		}); err != nil {

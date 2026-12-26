@@ -175,8 +175,8 @@ func extractNeed(e extractFile) PlanVolume {
 // (the sources of a catalogue area, the own file of a rectangle) on the osm
 // volume, the tables' growth on a first import and their peak on any. The
 // import keeps the filtered copy: a new one is persistent, one that replaces
-// a stale copy exists beside it until the rename, and a copy newer than its
-// file (not fetched or extracted in this plan) is reused. A rectangle whose
+// a stale copy exists beside it until the rename. Only a newer copy with
+// the current filter is reused if the plan keeps the source. A rectangle whose
 // own file is missing or older than a source while osm_extract does not run
 // is cut again by the import, which then books the extract's space and time.
 func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {

@@ -179,7 +179,10 @@ func TestSteps_ImportOfARectangleReadsTheExtractAndAddsCountryShapes(t *testing.
 		insertPOI(t, h.tx, reg.ID, 8_300_001, 6.4, 49.5)
 		// A summit on a border way far outside the rectangle.
 		insertPOI(t, h.tx, reg.ID, 8_300_002, 7.5, 47.5)
-		return nil
+		_, err := h.tx.Exec(ctx, `INSERT INTO osm_pois (osm_id, osm_type, category, type, geom, source_region)
+            VALUES (8300003, 'W', 'parking', 'amenity', ST_MakeEnvelope(7.5,47.5,7.6,47.6,4326), $1),
+                   (8300004, 'R', 'gastronomy', 'amenity', ST_Multi(ST_MakeEnvelope(7.5,47.5,7.6,47.6,4326)), $1)`, reg.ID)
+		return err
 	}
 	var indexed []string
 	e.steps.s.cfg.RefreshCountryIndex = func(_ context.Context, region string) error {
