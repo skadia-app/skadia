@@ -396,6 +396,24 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 	if len(perfsRetired) != 1 || perfsRetired[0].IsReverse {
 		t.Fatalf("retired fallback performance = %+v, want 1 row with stored is_reverse=false", perfsRetired)
 	}
+	for _, tc := range []struct {
+		id                       string
+		count, referencePosition int
+	}{{segPast, 3, 2}, {segFuture, 2, 1}, {segRetired, 0, 0}} {
+		periods, err := db.GetSegmentVersions(ctx, tc.id)
+		if err != nil || periods.Versions == nil || len(periods.Versions) != tc.count {
+			t.Fatalf("versions: %+v, %v", periods, err)
+		}
+		for i, v := range periods.Versions {
+			if v.IsCurrent || v.Position != i+1 || (v.ID == periods.ReferenceVersionID) != (i+1 == tc.referencePosition) {
+				t.Errorf("wrong fallback for position %d: %+v", tc.referencePosition, periods)
+			}
+		}
+		if tc.count == 0 && periods.ReferenceVersionID != "" {
+			t.Errorf("retired reference: %s", periods.ReferenceVersionID)
+		}
+	}
+
 }
 
 // Verify reverse + double reverse + unchanged new version + geometry shapes

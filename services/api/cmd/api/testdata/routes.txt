@@ -305,6 +305,7 @@ optional      GET    /api/v1/segments/{id}/export
 required      GET    /api/v1/segments/{id}/favorite
 optional      GET    /api/v1/segments/{id}/leaderboard
 required      GET    /api/v1/segments/{id}/performances
+optional      GET    /api/v1/segments/{id}/versions
 required      GET    /api/v1/segments/{id}/versions/revisions
 required      GET    /api/v1/segments/{id}/versions/revisions/{revision_id}
 required      GET    /api/v1/settings/enrichment

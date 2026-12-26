@@ -214,6 +214,7 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 		a.sport_type,
 		a.sub_type,
 		se.leaderboard_sport_type,
+		COALESCE(current_gv.group_id = ref_gv.group_id, false) AS comparable,
 		` + activityTitleSQL + ` AS title,
 		` + effIsReverse + ` AS is_reverse,
 		aga.gear_id,
@@ -225,7 +226,8 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 	FROM segment_efforts se
 	JOIN segments s ON s.id = se.segment_id
 	JOIN segment_versions sv ON sv.id = se.segment_version_id
-	` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
+	` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id, reversed") + `
+	` + currentLeaderboardGroupJoin("sv.id", "current_gv") + currentLeaderboardGroupJoin("ref_sv.id", "ref_gv") + `
 	JOIN activities a ON se.activity_id = a.id` + effortCountingJoin + `
 	LEFT JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = a.user_id
 	LEFT JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
@@ -234,7 +236,7 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 	  AND se.superseded_at IS NULL
 	)
 	SELECT id, activity_id, elapsed_time_s, moving_time_s, started_at,
-	       sport_type, sub_type, leaderboard_sport_type, title, is_reverse,
+	       sport_type, sub_type, leaderboard_sport_type, comparable, title, is_reverse,
 	       gear_id, gear_name, gear_type, timezone
 	FROM ranked
 	WHERE counts AND matches
@@ -251,7 +253,7 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 		var perf model.SegmentPerformance
 		if err := rows.Scan(&perf.SegmentEffortID, &perf.ActivityID, &perf.ElapsedTimeS,
 			&perf.MovingTimeS, &perf.StartedAt, &perf.SportType, &perf.SubType,
-			&perf.LeaderboardSportType, &perf.Title, &perf.IsReverse,
+			&perf.LeaderboardSportType, &perf.Comparable, &perf.Title, &perf.IsReverse,
 			&perf.GearID, &perf.GearName, &perf.GearType, &perf.Timezone); err != nil {
 			return nil, fmt.Errorf("scan performance: %w", err)
 		}

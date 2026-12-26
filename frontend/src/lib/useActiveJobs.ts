@@ -7,7 +7,7 @@ import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
-import { getJobNotificationTitle, isRuleApplyJob, selectDisplayJobs } from '@/lib/jobLabels'
+import { getJobNotificationTitle, isRuleApplyJob, isSegmentRecalculationJob, selectDisplayJobs } from '@/lib/jobLabels'
 import {
   ACTIVITY_LIST_QUERY_KEYS,
   invalidateForFinishedValueJob,
@@ -73,6 +73,10 @@ function invalidateActivityRecomputeQueries(queryClient: QueryClient, activityId
   queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'none' })
 }
 
+function changesSegmentResults(job: ActiveJob): boolean {
+  return isSegmentRecalculationJob(job) || job.job_type === 'segment_effort_zones'
+}
+
 /** Whether the job is a run of the recompute that users start or schedule. */
 export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
   return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
@@ -129,19 +133,12 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
-  if ((job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation') && job.entity_id) {
-    queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['segments'] })
-    return
-  }
-
   if (job.job_type === 'privacy_tracks') {
     queryClient.invalidateQueries({ queryKey: ['terra-incognita'] })
     return
   }
 
-  if (job.job_type === 'segment_effort_zones') {
+  if (changesSegmentResults(job)) {
     invalidateSegmentResults(queryClient)
     return
   }
@@ -316,6 +313,7 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
     const initialized = previous !== undefined
     const prev = previous ?? []
     const current = jobs
+    let segmentResultsChanged = false
 
     for (const job of current) {
       const prevJob = prev.find(j => j.id === job.id)
@@ -338,10 +336,10 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       }
       // A user-cancelled job notifies nobody (the user asked for it) but may
       // have changed data up to the point it stopped.
-      // Backfills and rule runs can commit activities before a failure, or
+      // Bulk runs can commit activities before a failure, or
       // finish between snapshots without ever appearing as running.
       const bulkRunEnded =
-        (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job)) &&
+        (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job) || isSegmentRecalculationJob(job)) &&
         initialized &&
         (wasRunning || !prevJob) &&
         job.status !== 'running'
@@ -351,7 +349,9 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
         partlyFailed ||
         bulkRunEnded
       ) {
-        invalidateQueriesForCompletedJob(queryClient, job, current)
+        // Many segment runs can end in one snapshot; one refresh covers them.
+        if (changesSegmentResults(job)) segmentResultsChanged = true
+        else invalidateQueriesForCompletedJob(queryClient, job, current)
       } else if (isGeodataAreaJob(job) && initialized) {
         // A geodata run changes area states when it starts and also when it
         // fails (each failed area records its reason).
@@ -367,6 +367,7 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
         if (started || ended) invalidateRecomputeRunQueries(queryClient)
       }
     }
+    if (segmentResultsChanged) invalidateSegmentResults(queryClient)
 
     history.current = { session, jobs: current }
   }, [jobs, queryClient, session])

@@ -122,6 +122,22 @@ export function getJobTypeLabel(jobType: string): string {
   return i18n.t(`jobs.type.${labelKey}`)
 }
 
+export function isSegmentRecalculationJob(job: Pick<ActiveJob, 'job_type'>): boolean {
+  return job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation'
+}
+
+// A run over all affected rides still belongs to the account that started it.
+export function hasOwnSegmentRecalculation(jobs: readonly ActiveJob[], segmentId?: string, userId?: string): boolean {
+  if (!segmentId || !userId) return false
+  return jobs.some(
+    job =>
+      job.user_id === userId &&
+      job.entity_id === segmentId &&
+      job.status === 'running' &&
+      isSegmentRecalculationJob(job),
+  )
+}
+
 export function isRuleApplyJob(job: Pick<ActiveJob, 'job_type'>): boolean {
   return job.job_type === 'rule_apply' || job.job_type === 'apply_rules'
 }

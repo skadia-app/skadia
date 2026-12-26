@@ -3,15 +3,15 @@ import { useTranslation } from 'react-i18next'
 import { AlertCircle, Wrench } from 'lucide-react'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { fmtDuration, fmtDateCompact } from '@/lib/format'
-import type { SegmentPerformance } from '@/api/segments'
+import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 /** An activity can pass a segment several times, for example with every lap of a lap course. */
-const countActivities = (performances: SegmentPerformance[]) => new Set(performances.map(p => p.activity_id)).size
+const countActivities = (performances: ComparedPerformance[]) => new Set(performances.map(p => p.activity_id)).size
 
 interface SegmentActivityListProps {
-  performances: SegmentPerformance[]
+  performances: ComparedPerformance[]
   totalActivitiesInSelection: number
   hasAnyPerformances: boolean
   isLoading: boolean
@@ -81,7 +81,7 @@ export function SegmentActivityList({
               key={perf.id}
               type="button"
               onClick={() => navigate(`/activities/${perf.activity_id}`)}
-              className="text-left p-3 border border-neutral-200 dark:border-neutral-700 rounded-lg hover:border-neutral-300 dark:hover:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors cursor-pointer"
+              className="min-w-0 shrink-0 text-left p-3 border border-neutral-200 dark:border-neutral-700 rounded-lg hover:border-neutral-300 dark:hover:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors cursor-pointer"
             >
               <div className="font-medium text-sm truncate text-neutral-900 dark:text-neutral-100">
                 {perf.title || sportLabel(perf.sport_type, perf.sub_type, { language })}
@@ -92,10 +92,18 @@ export function SegmentActivityList({
                 <span>{fmtDuration(perf.elapsed_time_s)}</span>
                 <span>·</span>
                 <span>{sportLabel(perf.sport_type, perf.sub_type, { language })}</span>
+                {!perf.comparable && (
+                  <>
+                    <span>·</span>
+                    <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                      {t('segmentDetail.comparison.otherVersion')}
+                    </span>
+                  </>
+                )}
                 {perf.gear_name && (
                   <>
                     <span>·</span>
-                    <span className="inline-flex items-center gap-1 text-neutral-600 dark:text-neutral-400">
+                    <span className="inline-flex min-w-0 items-center gap-1 wrap-anywhere text-neutral-600 dark:text-neutral-400">
                       <Wrench className="w-3 h-3" />
                       {perf.gear_name}
                     </span>

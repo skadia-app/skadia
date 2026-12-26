@@ -569,6 +569,10 @@ func TestCheckpointLeaderboardSupportsEquivalenceGroupScope(t *testing.T) {
 		t.Fatalf("load checkpoint version: %v", err)
 	}
 	groupID := leaderboardGroupForVersion(t, db, versionID)
+	periods, err := db.GetSegmentVersions(ctx, course.ID)
+	if err != nil || len(periods.Versions) != 1 || periods.ReferenceVersionID != versionID || periods.Versions[0].LeaderboardGroupID != groupID {
+		t.Fatalf("checkpoint periods: %+v, %v", periods, err)
+	}
 	activityID, startedAt := insertLeaderboardTestActivity(t, db, userID, "cycling", "mountain", false, time.Date(2026, 5, 21, 8, 0, 0, 0, time.UTC))
 	insertPreparedCheckpointLeaderboardEffort(t, db, userID, course.ID, versionID, activityID, startedAt, 75)
 
@@ -790,4 +794,79 @@ func leaderboardGroupForVersion(t *testing.T, db *DB, versionID string) string {
 		t.Fatalf("load group for version: %v", err)
 	}
 	return groupID
+}
+
+func TestSegmentVersionsAndPerformancesUseLiveMembership(t *testing.T) {
+	db, user := segmentPRTestDB(t)
+	ctx := t.Context()
+	id, first, second := insertLeaderboardTwoVersionFixture(t, db, user)
+	old := leaderboardGroupForVersion(t, db, first)
+	activity, start := insertLeaderboardTestActivity(t, db, user, "cycling", "mountain", false, time.Date(2025, 6, 1, 8, 0, 0, 0, time.UTC))
+	insertPreparedLeaderboardEffort(t, db, user, id, first, activity, start, 80, false)
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := applyEquivalenceDecisionTx(ctx, tx, id, first, "", user, "new-membership", "new_group", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	live := leaderboardGroupForVersion(t, db, first)
+	var frozen string
+	if err := db.Pool.QueryRow(ctx, `SELECT leaderboard_equivalence_group_id FROM segment_efforts WHERE activity_id=$1`, activity).Scan(&frozen); err != nil {
+		t.Fatal(err)
+	}
+	if frozen != old || frozen == live {
+		t.Fatalf("membership: stored %s, original %s, live %s", frozen, old, live)
+	}
+	periods, err := db.GetSegmentVersions(ctx, id)
+	if err != nil || periods.ReferenceVersionID != second || len(periods.Versions) != 2 {
+		t.Fatalf("versions: %+v, %v", periods, err)
+	}
+	a, b := periods.Versions[0], periods.Versions[1]
+	if a.ID != first || a.LeaderboardGroupID != live || a.IsCurrent || !b.IsCurrent || b.LeaderboardGroupID == live || a.ValidUntilAt == nil || b.ValidFromAt == nil || !a.ValidUntilAt.Equal(*b.ValidFromAt) {
+		t.Fatalf("periods: %+v", periods)
+	}
+	check := func(want bool) {
+		t.Helper()
+		rows, err := db.GetSegmentPerformances(ctx, id, user, nil)
+		if err != nil || len(rows) != 1 || rows[0].Comparable != want {
+			t.Fatalf("performances: %+v, %v, want comparable %t", rows, err, want)
+		}
+	}
+	check(false)
+	tx, err = db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE segment_versions SET track=(SELECT track FROM segment_versions WHERE id=$1) WHERE id=$2`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, id, first, second, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyEquivalenceDecisionTx(ctx, tx, id, second, first, user, "joined", "continue_group", "", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	live = leaderboardGroupForVersion(t, db, second)
+	if _, err := db.Pool.Exec(ctx, `UPDATE segment_leaderboard_equivalence_group_versions SET retired_at=GREATEST(NOW(),joined_at + interval '1 microsecond') WHERE group_id=$1`, live); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET validity_basis='rollback_retired' WHERE id=$1`, first); err != nil {
+		t.Fatal(err)
+	}
+	periods, err = db.GetSegmentVersions(ctx, id)
+	if err != nil || len(periods.Versions) != 1 || periods.Versions[0].ID != second || periods.Versions[0].Position != 1 {
+		t.Fatalf("remaining period: %+v, %v", periods, err)
+	}
 }

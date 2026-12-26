@@ -1012,6 +1012,7 @@ func TestSegmentHiddenByPrivacyZoneIsGoneForOthers(t *testing.T) {
 	r.Get("/api/v1/segments", h.ListSegments)
 	r.Get("/api/v1/segments/{id}", h.GetSegment)
 	r.Get("/api/v1/segments/{id}/leaderboard", h.GetSegmentLeaderboard)
+	r.Get("/api/v1/segments/{id}/versions", h.GetSegmentVersions)
 	r.Get("/api/v1/segments/{id}/export", h.ExportSegment)
 	r.Post("/api/v1/segments/export", h.ExportSegments)
 	ownerID, strangerID, adminID := insertTestUser(t, pool), insertTestUser(t, pool), insertTestUser(t, pool)
@@ -1034,7 +1035,7 @@ func TestSegmentHiddenByPrivacyZoneIsGoneForOthers(t *testing.T) {
 	check := func(step, viewerID string, isAdmin, visible, marked bool) {
 		t.Helper()
 		one := "/api/v1/segments/" + segment.ID
-		for _, target := range []string{one, one + "/leaderboard", one + "/export?format=geojson"} {
+		for _, target := range []string{one, one + "/leaderboard", one + "/versions", one + "/export?format=geojson"} {
 			rec := request(viewerID, isAdmin, http.MethodGet, target, "")
 			want := http.StatusNotFound
 			if visible {

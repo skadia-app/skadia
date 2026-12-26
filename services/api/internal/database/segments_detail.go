@@ -60,6 +60,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 	                %s
 	                LEFT JOIN checkpoint_course_projection cp
 	                       ON cp.segment_id = s.id
+	                      AND cp.active_segment_version_id = sv.id
 	                      AND s.course_kind = 'checkpoint_sequence'
                 WHERE s.id = $1
                   AND `+readableSegmentSQL("s", "NULLIF($2::text, '')::uuid", "$3", "$3", resolvedScopesExpr),
@@ -76,12 +77,10 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 		return nil, fmt.Errorf("get segment: %w", err)
 	}
 	if opts.IncludeControls {
-		if s.CourseKind != string(model.CourseKindCheckpointSequence) {
+		// Without a version valid today there are no controls to show.
+		if s.CourseKind != string(model.CourseKindCheckpointSequence) || activeSegmentVersionID == nil {
 			s.Controls = []model.CheckpointControl{}
 		} else {
-			if activeSegmentVersionID == nil || *activeSegmentVersionID == "" {
-				return nil, fmt.Errorf("%w: checkpoint course has no active version", ErrSegmentValidation)
-			}
 			controls, err := db.GetCheckpointControls(ctx, *activeSegmentVersionID)
 			if err != nil {
 				return nil, err
@@ -148,4 +147,37 @@ func (db *DB) GetSegmentsForExportWithAccess(ctx context.Context, ids []string, 
 		result = append(result, *seg)
 	}
 	return result, nil
+}
+
+// GetSegmentVersions reads the reference and the periods in one snapshot.
+// The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
+func (db *DB) GetSegmentVersions(ctx context.Context, segmentID string) (model.SegmentVersions, error) {
+	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}}
+	rows, err := db.Pool.Query(ctx, `
+		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
+		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
+		       COALESCE(current_gv.group_id::text, '')
+		FROM segments s
+		`+referenceSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id")+`
+		JOIN segment_versions sv ON sv.segment_id = s.id
+		`+currentLeaderboardGroupJoin("sv.id", "current_gv")+`
+		WHERE s.id = $1
+		  AND sv.matching_contract_key = `+segmentCourseContractSQL("s.course_kind")+`
+		  AND sv.matching_contract_version = 1
+		  AND sv.validity_basis <> 'rollback_retired'
+		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID)
+	if err != nil {
+		return result, fmt.Errorf("get segment versions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v model.SegmentVersionPeriod
+		if err := rows.Scan(&result.ReferenceVersionID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
+			&v.IsCurrent, &v.LeaderboardGroupID); err != nil {
+			return result, fmt.Errorf("scan segment version: %w", err)
+		}
+		v.Position = len(result.Versions) + 1
+		result.Versions = append(result.Versions, v)
+	}
+	return result, rows.Err()
 }

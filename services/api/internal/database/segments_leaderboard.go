@@ -188,10 +188,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		JOIN users u ON u.id = se.user_id
 		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
 			JOIN activities act ON act.id = se.activity_id
-			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
-			       ON current_gv.segment_version_id = se.segment_version_id
-			      AND current_gv.leaderboard_surface = 'default'
-			      AND current_gv.retired_at IS NULL` + effortCountingJoin + `
+			` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + `
 		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
 		),
 		ranked AS (
@@ -328,10 +325,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			         AND `+effortCountsSQL("COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS counts
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
-			LEFT JOIN segment_leaderboard_equivalence_group_versions current_gv
-			       ON current_gv.segment_version_id = se.segment_version_id
-			      AND current_gv.leaderboard_surface = 'default'
-			      AND current_gv.retired_at IS NULL`+effortCountingJoin+`
+			`+currentLeaderboardGroupJoin("se.segment_version_id", "current_gv")+effortCountingJoin+`
 			WHERE se.segment_id = $1
 			  AND se.superseded_at IS NULL
 		), ranked AS (

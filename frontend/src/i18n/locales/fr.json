@@ -6395,6 +6395,13 @@
       "keepPrivate": "Laisser privé",
       "keepPrivateFailed": "Le segment n'a pas pu être modifié"
     },
+    "comparison": {
+      "otherVersion": "Autre version",
+      "change": "Nouvelle version à partir du {{date}}",
+      "empty": "Pas encore de temps comparables",
+      "emptyInRange": "Aucun temps comparable sur la période choisie",
+      "recalculating": "Recalcul des temps en cours"
+    },
     "performanceFilters": {
       "sport": "Sport",
       "direction": "Sens"

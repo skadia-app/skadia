@@ -113,6 +113,18 @@ export interface SegmentEffort {
   control_summary?: CheckpointControlSummary
 }
 
+export interface SegmentVersions {
+  reference_version_id?: string
+  versions: {
+    id: string
+    position: number
+    valid_from_at: string | null
+    valid_until_at: string | null
+    is_current: boolean
+    leaderboard_group_id: string
+  }[]
+}
+
 export interface SegmentPerformance {
   id: string
   activity_id: string
@@ -122,6 +134,8 @@ export interface SegmentPerformance {
   sport_type: string
   sub_type?: string | null
   leaderboard_sport_type: string
+  /** Whether the time was ridden on a course comparable with today's. An older server leaves it out. */
+  comparable?: boolean
   title: string
   is_reverse: boolean
   gear_id?: string | null
@@ -395,6 +409,10 @@ export async function fetchSegment(
   if (opts.includeOverlaySummary) qs.set('include_overlay_summary', 'true')
   const query = qs.toString()
   return apiClient<Segment>(`/segments/${id}${query ? `?${query}` : ''}`)
+}
+
+export async function fetchSegmentVersions(segmentId: string): Promise<SegmentVersions> {
+  return apiClient<SegmentVersions>(`/segments/${segmentId}/versions`)
 }
 
 export async function fetchSegmentPerformances(segmentId: string): Promise<SegmentPerformancesResponse> {

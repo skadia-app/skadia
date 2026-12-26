@@ -4,10 +4,18 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
-import { fetchSegment, recomputeSegment, deleteSegment, exportSegment, isImportedLift } from '@/api/segments'
+import {
+  fetchSegment,
+  recomputeSegment,
+  deleteSegment,
+  exportSegment,
+  isImportedLift,
+  type Segment,
+} from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useActiveJobs } from '@/lib/useActiveJobs'
+import { hasOwnSegmentRecalculation } from '@/lib/jobLabels'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -23,7 +31,7 @@ import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import DateRangePicker from '@/components/DateRangePicker'
-import { useSegmentPerformances } from '@/hooks/useSegmentPerformances'
+import { useSegmentPerformances, type UseSegmentPerformancesResult } from '@/hooks/useSegmentPerformances'
 
 const SPORT_GROUPS = ['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'] as const
 const SEGMENT_TYPES = ['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'] as const
@@ -53,12 +61,11 @@ export default function SegmentDetailPage() {
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
   const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
-  const [localPending, setLocalPending] = useState(false)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
 
   const queryClient = useQueryClient()
-  const { isJobActiveForEntity } = useActiveJobs()
+  const { jobs } = useActiveJobs()
   const { openModal } = useModal()
   const { addToast } = useToast()
   const { data: capabilities } = useCapabilities()
@@ -84,23 +91,11 @@ export default function SegmentDetailPage() {
 
   const recomputeMut = useMutation({
     mutationFn: () => recomputeSegment(id!),
-    onMutate: () => {
-      setLocalPending(true)
-      queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
-    },
-    onSuccess: () => {
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ['segment', id] })
-        queryClient.invalidateQueries({ queryKey: ['segment-performances', id] })
-      }, 3000)
-      setTimeout(() => setLocalPending(false), 10000)
-    },
-    onError: () => {
-      setLocalPending(false)
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['active-jobs'] }),
   })
 
-  const isRecomputing = recomputeMut.isPending || localPending || isJobActiveForEntity(id!)
+  const ownRun = hasOwnSegmentRecalculation(jobs, id, me?.user_id)
+  const isRecomputing = recomputeMut.isPending || ownRun
 
   const handleExport = async (format: 'gpx' | 'geojson') => {
     try {
@@ -183,18 +178,23 @@ export default function SegmentDetailPage() {
               {isRecomputing ? t('segmentDetail.actions.recomputing') : t('segmentDetail.actions.recompute')}
             </button>
           )}
-          <button
-            onClick={() => handleExport('gpx')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-          >
-            {t('segmentDetail.actions.exportAs', { format: 'GPX' })}
-          </button>
-          <button
-            onClick={() => handleExport('geojson')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-          >
-            {t('segmentDetail.actions.exportAs', { format: 'GeoJSON' })}
-          </button>
+          {/* Without a version valid today there is no line to export. */}
+          {segment.track_geojson && (
+            <>
+              <button
+                onClick={() => handleExport('gpx')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+              >
+                {t('segmentDetail.actions.exportAs', { format: 'GPX' })}
+              </button>
+              <button
+                onClick={() => handleExport('geojson')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+              >
+                {t('segmentDetail.actions.exportAs', { format: 'GeoJSON' })}
+              </button>
+            </>
+          )}
           <button
             onClick={() => navigate('/map', { state: { activateSegmentsOverlay: true } })}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
@@ -335,6 +335,52 @@ export default function SegmentDetailPage() {
         )}
       </div>
 
+      <SegmentResults segment={segment} perfState={perfState} ownRun={ownRun} dateFiltered={!!(dateFrom || dateTo)} />
+
+      <TargetOverlayTabs
+        subjectKind="course"
+        subjectId={segment.id}
+        canWrite={Boolean(me)}
+        canManageReports={Boolean(
+          me?.is_admin || me?.user_id === segment.created_by || segmentPermissions.has('manage_reports'),
+        )}
+      />
+
+      {/* Edit Modal */}
+      {showEdit && (
+        <SegmentEditModal
+          segment={segment}
+          focusVisibility={showEdit === 'visibility'}
+          onClose={() => {
+            setShowEdit(null)
+            queryClient.invalidateQueries({ queryKey: ['segment', id] })
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function SegmentResults({
+  segment,
+  perfState,
+  ownRun,
+  dateFiltered,
+}: {
+  segment: Segment
+  perfState: UseSegmentPerformancesResult
+  ownRun: boolean
+  dateFiltered: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {ownRun && (
+        <p role="status" className="text-sm text-neutral-600 dark:text-neutral-300">
+          {t('segmentDetail.comparison.recalculating')}
+        </p>
+      )}
+
       {/* Shared sport & direction selection for activity list and performance chart */}
       {!perfState.isLoading && (
         <SegmentPerformanceFilters
@@ -363,28 +409,13 @@ export default function SegmentDetailPage() {
       </div>
 
       {/* Performance Chart */}
-      {!perfState.isLoading && <SegmentPerformanceChart performances={perfState.visiblePerformances} />}
-
-      <TargetOverlayTabs
-        subjectKind="course"
-        subjectId={segment.id}
-        canWrite={Boolean(me)}
-        canManageReports={Boolean(
-          me?.is_admin || me?.user_id === segment.created_by || segmentPermissions.has('manage_reports'),
-        )}
-      />
-
-      {/* Edit Modal */}
-      {showEdit && (
-        <SegmentEditModal
-          segment={segment}
-          focusVisibility={showEdit === 'visibility'}
-          onClose={() => {
-            setShowEdit(null)
-            queryClient.invalidateQueries({ queryKey: ['segment', id] })
-          }}
+      {perfState.allPerformances.length > 0 && (
+        <SegmentPerformanceChart
+          performances={perfState.visiblePerformances}
+          versionChanges={perfState.versionChanges}
+          dateFiltered={dateFiltered}
         />
       )}
-    </div>
+    </>
   )
 }

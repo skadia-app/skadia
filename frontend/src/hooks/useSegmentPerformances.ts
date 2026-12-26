@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { fetchSegmentPerformances, type Segment, type SegmentPerformance } from '@/api/segments'
+import {
+  fetchSegmentPerformances,
+  fetchSegmentVersions,
+  type Segment,
+  type SegmentPerformance,
+  type SegmentVersions,
+} from '@/api/segments'
+import { addDays, knownZone } from '@/lib/accountDay'
+import { normTz } from '@/lib/format'
 import { segmentHasDirection } from '@/lib/segmentDirection'
+import { browserTimeZone, zonedLocalToInstant } from '@/lib/taskSchedule'
 
 export type PerformanceDirection = 'forward' | 'reverse'
 
@@ -25,9 +34,12 @@ export interface UseSegmentPerformancesOptions {
   dateTo?: string
 }
 
+export type ComparedPerformance = SegmentPerformance & { comparable: boolean }
+
 export interface UseSegmentPerformancesResult {
-  allPerformances: SegmentPerformance[]
-  visiblePerformances: SegmentPerformance[]
+  allPerformances: ComparedPerformance[]
+  visiblePerformances: ComparedPerformance[]
+  versionChanges: number[]
   totalActivitiesInSelection: number
   sportOptions: PerformanceSportOption[]
   selectedSport: string | null
@@ -41,18 +53,6 @@ export interface UseSegmentPerformancesResult {
   refetch: () => void
 }
 
-function parseDateBound(value: string, endOfDay: boolean): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
-  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  if (endOfDay) {
-    date.setHours(23, 59, 59, 999)
-  } else {
-    date.setHours(0, 0, 0, 0)
-  }
-  return date.getTime()
-}
-
 function performanceSportKey(perf: Pick<SegmentPerformance, 'leaderboard_sport_type' | 'sport_type'>): string {
   return perf.leaderboard_sport_type || perf.sport_type
 }
@@ -61,17 +61,26 @@ function performanceDirection(perf: Pick<SegmentPerformance, 'is_reverse'>): Per
   return perf.is_reverse ? 'reverse' : 'forward'
 }
 
+/** The dates are days of the activity, as the list shows them, not of the browser. */
 function filterByDateRange(
-  performances: SegmentPerformance[],
+  performances: ComparedPerformance[],
   dateFrom?: string,
   dateTo?: string,
-): SegmentPerformance[] {
-  const fromMs = dateFrom ? parseDateBound(dateFrom, false) : null
-  const toMs = dateTo ? parseDateBound(dateTo, true) : null
-  if (fromMs === null && toMs === null) return performances
+): ComparedPerformance[] {
+  if (!dateFrom && !dateTo) return performances
+  const boundsByZone = new Map<string, [from: number, until: number]>()
   return performances.filter(p => {
-    const ts = new Date(p.started_at).getTime()
-    return (fromMs === null || ts >= fromMs) && (toMs === null || ts <= toMs)
+    const zone = knownZone(normTz(p.timezone)) ?? browserTimeZone()
+    let bounds = boundsByZone.get(zone)
+    if (!bounds) {
+      bounds = [
+        dateFrom ? zonedLocalToInstant(dateFrom, '00:00', zone).getTime() : -Infinity,
+        dateTo ? zonedLocalToInstant(addDays(dateTo, 1), '00:00', zone).getTime() : Infinity,
+      ]
+      boundsByZone.set(zone, bounds)
+    }
+    const ts = Date.parse(p.started_at)
+    return ts >= bounds[0] && ts < bounds[1]
   })
 }
 
@@ -149,6 +158,43 @@ function pickDefaultDirection(
   return reverse && (!forward || reverse.totalCount > forward.totalCount) ? 'reverse' : 'forward'
 }
 
+/** Starts of the versions whose times do not compare with those of the version before. */
+function versionChangesOf(versions: SegmentVersions['versions']): number[] {
+  return versions.flatMap(({ valid_from_at: start, leaderboard_group_id: group }, i) => {
+    if (i === 0 || !start || (group && group === versions[i - 1].leaderboard_group_id)) return []
+    return [Date.parse(start)]
+  })
+}
+
+const NO_RIDES: ComparedPerformance[] = []
+const NO_CHANGES: number[] = []
+
+function useSegmentResults(segmentId: string) {
+  // One query for both, so that marks and lines change together and what is
+  // shown stays until both are there.
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ['segment-performances', segmentId],
+    queryFn: async () => {
+      const [times, periods] = await Promise.all([fetchSegmentPerformances(segmentId), fetchSegmentVersions(segmentId)])
+      return {
+        performances: (times.performances ?? []).map(p => ({ ...p, comparable: p.comparable !== false })),
+        versionChanges: versionChangesOf(periods.versions),
+      }
+    },
+    enabled: !!segmentId,
+  })
+  return {
+    allPerformances: data?.performances ?? NO_RIDES,
+    versionChanges: data?.versionChanges ?? NO_CHANGES,
+    isLoading,
+    isFetching,
+    isError,
+    refetch: () => {
+      void refetch()
+    },
+  }
+}
+
 export function useSegmentPerformances({
   segmentId,
   segment,
@@ -163,13 +209,7 @@ export function useSegmentPerformances({
     directionRideId: string | null
   }>({ segmentId, sport: null, direction: null, directionRideId: null })
 
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
-    queryKey: ['segment-performances', segmentId],
-    queryFn: () => fetchSegmentPerformances(segmentId),
-    enabled: !!segmentId,
-  })
-
-  const allPerformances = data?.performances ?? []
+  const { allPerformances, versionChanges, ...queryState } = useSegmentResults(segmentId)
   const hasDirection = segmentHasDirection(segment)
 
   const dateFilteredPerformances = useMemo(
@@ -255,6 +295,7 @@ export function useSegmentPerformances({
   return {
     allPerformances,
     visiblePerformances,
+    versionChanges,
     totalActivitiesInSelection,
     sportOptions,
     selectedSport,
@@ -262,11 +303,6 @@ export function useSegmentPerformances({
     directionOptions,
     selectedDirection,
     selectDirection,
-    isLoading,
-    isFetching,
-    isError,
-    refetch: () => {
-      void refetch()
-    },
+    ...queryState,
   }
 }

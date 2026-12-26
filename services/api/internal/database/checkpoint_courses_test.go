@@ -301,6 +301,19 @@ func TestCreateCheckpointCourse(t *testing.T) {
 	if eligibilityCount == 0 {
 		t.Fatal("checkpoint course eligibility projection missing")
 	}
+
+	options := GetSegmentOptions{IncludeGeoJSON: true, IncludeControls: true}
+	if seg, err := db.GetSegmentWithOptions(ctx, course.ID, userID, false, options); err != nil || seg == nil || len(seg.Controls) != 3 || seg.ControlSummary == nil {
+		t.Fatalf("course valid today: %+v, %v", seg, err)
+	}
+	for _, period := range []string{"valid_until_at = NOW() - interval '1 day'", "valid_until_at = NULL, valid_from_at = NOW() + interval '1 day'"} {
+		if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET `+period+` WHERE id = $1`, versionID); err != nil {
+			t.Fatal(err)
+		}
+		if seg, err := db.GetSegmentWithOptions(ctx, course.ID, userID, false, options); err != nil || seg == nil || seg.Controls == nil || len(seg.Controls) != 0 || seg.ControlSummary != nil || seg.TrackGeoJSON != nil {
+			t.Fatalf("course with %s: %+v, %v", period, seg, err)
+		}
+	}
 }
 
 func TestListCheckpointCoursesKeepsDefaultLineOnly(t *testing.T) {
