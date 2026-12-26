@@ -12,6 +12,10 @@ import {
 import type { StreamPoint } from '@/api/types'
 import type { ZoomRange } from '@/components/ActivityCharts'
 
+function makeFakeSource() {
+  return { setData: vi.fn(), tileSize: 512, workerOptions: { geojsonVtOptions: { extent: 8192, tolerance: 0 } } }
+}
+
 // Minimal fake Map — we only test the hook's state logic, not MapLibre integration
 function makeFakeMap() {
   const listeners = new Map<string, Array<() => void>>()
@@ -22,7 +26,7 @@ function makeFakeMap() {
     }),
     off: vi.fn(),
     once: vi.fn(),
-    getSource: vi.fn(() => ({ setData: vi.fn() })),
+    getSource: vi.fn(makeFakeSource),
     getLayer: vi.fn(() => ({ id: 'track-line' })),
     setPaintProperty: vi.fn(),
     setLayoutProperty: vi.fn(),
@@ -453,10 +457,11 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
 
   it('cancels stale idle retry so 1 Hz fallback never overwrites resolved 5 Hz track', () => {
     const idleHandlers = new Set<() => void>()
-    const setData = vi.fn()
+    const source = makeFakeSource()
+    const { setData } = source
     let sourceAvailable = false
     const map = makeFakeMap()
-    ;(map.getSource as ReturnType<typeof vi.fn>).mockImplementation(() => (sourceAvailable ? { setData } : undefined))
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockImplementation(() => (sourceAvailable ? source : undefined))
     ;(map.once as ReturnType<typeof vi.fn>).mockImplementation((evt: string, cb: () => void) => {
       if (evt === 'idle') idleHandlers.add(cb)
     })
@@ -501,13 +506,14 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
   })
 
   it('uses highRateCoordinates in sport mode without zoomRange and falls back to 1 Hz streams on metric switch or zoomRange', () => {
-    const setData = vi.fn()
+    const source = makeFakeSource()
+    const { setData } = source
     const map = makeFakeMap()
-    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue({ setData })
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue(source)
 
-    const highRateCoords: [number, number][] = Array.from({ length: 25 }, (_, i) => [
-      11.0 + i * 0.0004,
-      47.0 + i * 0.0004,
+    const highRateCoords: [number, number][] = Array.from({ length: 40 }, (_, i) => [
+      11.0 + i * 0.00025,
+      47.0 + i * 0.00025,
     ])
 
     const { result, rerender } = renderHook(
@@ -523,15 +529,17 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
       { wrapper, initialProps: { zoom: null as ZoomRange | null } },
     )
 
-    // 1. Default 'sport' mode + zoomRange == null -> renders 25-vertex high-rate geometry
+    // 1. Default 'sport' mode + zoomRange == null -> renders 40-vertex high-rate geometry
     const firstCall = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
     expect(firstCall.features).toHaveLength(1)
-    expect((firstCall.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(25)
+    expect((firstCall.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(40)
+    expect(source.workerOptions.geojsonVtOptions.tolerance).toBeGreaterThan(0)
 
     // 2. Brushing a zoomRange -> falls back to 1 Hz streams (per-segment features with segStartIdx)
     rerender({ zoom: { startIdx: 2, endIdx: 6, startKm: 0.2, endKm: 0.6, startPct: 20, endPct: 60 } })
     const zoomedCall = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
     expect(zoomedCall.features.length).toBeGreaterThan(1)
+    expect(source.workerOptions.geojsonVtOptions.tolerance).toBe(0)
     expect((zoomedCall.features[0].properties as { segStartIdx?: number }).segStartIdx).toBeDefined()
 
     // 3. Clearing zoomRange and switching to telemetry metric 'hr' -> stays on 1 Hz streams
@@ -543,7 +551,8 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
   })
 
   it('skips viewport culling when map bounds cross the antimeridian (west > east)', () => {
-    const setData = vi.fn()
+    const source = makeFakeSource()
+    const { setData } = source
     const map = makeFakeMap()
     ;(map.getBounds as ReturnType<typeof vi.fn>).mockReturnValue({
       getWest: () => 170,
@@ -551,7 +560,7 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
       getSouth: () => -50,
       getNorth: () => 50,
     })
-    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue({ setData })
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue(source)
 
     const highRateCoords: [number, number][] = Array.from({ length: 10 }, (_, i) => [
       179.99 + i * 0.0001,

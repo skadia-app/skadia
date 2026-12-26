@@ -257,6 +257,12 @@ describe('MapFullscreen summit markers', () => {
     expect(map.jumpTo).toHaveBeenCalledExactlyOnceWith({ center: { lng: 11, lat: 47 }, zoom: 10 })
     expect(map.fitBounds).toHaveBeenCalledTimes(1)
     expect(map.sources.has('track')).toBe(true)
+    // Short, separately colored lines must survive tiling even at overview zoom.
+    const trackSources = map.addSource.mock.calls.filter(([id]) => id === 'track')
+    expect(trackSources).toEqual([
+      ['track', expect.objectContaining({ tolerance: 0 })],
+      ['track', expect.objectContaining({ tolerance: 0 })],
+    ])
   })
 
   it('disconnects deferred initialization on unmount and restores body scrolling', () => {
