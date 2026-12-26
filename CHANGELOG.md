@@ -197,6 +197,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - With S3 storage, uploading the same photo or document twice no longer endangers the first one. Both used one stored file, so replacing the cover image of a tag with the same image, trying to add a photo to a route again or discarding one of two equal documents in the import queue deleted it. Every photo and document now has its own file, and each one counts towards the storage limit. Files that were already shared stay shared: deleting one still deletes the other.
+- Moving the stored files from local storage to S3 no longer stops when the same file is stored twice for one item, for example a document that waits twice in the import queue. Before, the move failed and the installation stayed in maintenance mode. If this happened to you, start the move again after the update.
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.

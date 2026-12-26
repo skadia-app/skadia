@@ -552,7 +552,7 @@ func migrateFile(
 
 // computeTargetPath computes the storage path on the target backend.
 //
-//   - Local→S3: hash-based key  {userID}/{dir}/{hash}{ext}
+//   - Local→S3: key per record  {userID}/{dir}[/{parentType}/{parentID}]/{id}/{hash}{ext}
 //   - S3→Local: schema-based    {userDir}/{dir}/{hash}{ext}  (fallback: ID-based)
 func computeTargetPath(
 	ctx context.Context,
@@ -567,17 +567,14 @@ func computeTargetPath(
 
 	switch targetName {
 	case "s3":
-		// Hash-based key for S3: {userID}/{dir}/{hash}{ext}
 		dir := DirForType(rec.FileType)
 		key := rec.FileHash
 		if key == "" {
 			key = rec.ID // fallback (should not happen after pre-pass)
 		}
-		if rec.FileType == "media" && rec.ParentType == "marker" {
-			// A restored image and its replacement can both remain referenced.
-			// Use a stable per-record path even when their contents match.
-			key = rec.ID + "/" + key
-		}
+		// Local storage can hold the same content several times for one item.
+		// The ID keeps them apart, and a repeated run finds the same key.
+		key = rec.ID + "/" + key
 		if rec.ParentType != "" && rec.ParentID != nil && *rec.ParentID != "" {
 			parentType, parentID, segErr := safeMigrateS3ParentSegments(rec.ParentType, *rec.ParentID)
 			if segErr != nil {
