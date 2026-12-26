@@ -109,6 +109,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/gdpr.go:deleteUserDependentsTx":                                      contentUpkeep,
 	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1":                    contentUpkeep,
 	"internal/database/gdpr_routes.go:deleteUserRoutePublicationsTx":                        contentUpkeep,
+	"internal/database/gdpr_routes.go:deleteUserRouteDependentsTx":                          contentUpkeep,
 	"internal/database/gdpr_targets.go:deleteUserTargetAccessTx":                            contentUpkeep,
 	"internal/database/gdpr_targets.go:deleteUserTargetOverlaysTx":                          contentUpkeep,
 	"internal/database/gdpr_targets.go:deleteUserTargetObjectsTx":                           contentUpkeep,

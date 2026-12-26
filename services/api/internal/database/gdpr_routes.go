@@ -130,9 +130,16 @@ func deleteUserRoutePublicationsTx(ctx context.Context, tx pgx.Tx, userID string
 }
 
 func deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
-	// segment_versions: created_by REFERENCES users(id) — NO ACTION.
-	if _, err := tx.Exec(ctx, `DELETE FROM segment_versions WHERE created_by = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete segment_versions failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	// Versions and their efforts stay with the segment owner. Versions
+	// of the account's own segments cascade with the deletion below.
+	if _, err := tx.Exec(ctx, `
+		UPDATE segment_versions sv
+		SET created_by = s.created_by
+		FROM segments s
+		WHERE sv.segment_id = s.id AND sv.created_by = $1 AND s.created_by <> $1
+	`, userID); err != nil {
+		recordPurgeFailure("phase2_segment_versions", err.Error())
+		return fmt.Errorf("GDPR: transfer segment versions to owners: %w", err)
 	}
 
 	// segments: created_by REFERENCES users(id) — NO ACTION. Hard fail if

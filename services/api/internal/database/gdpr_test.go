@@ -4,10 +4,69 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+func TestDeleteUserDataPreservesReversedVersionsOfOtherOwners(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withEffort bool
+	}{
+		{"without efforts", false},
+		{"with another rider", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, owner := segmentPRTestDB(t)
+			admin := insertTestUser(t, db)
+			rider := insertTestUser(t, db)
+			segment, first := insertVersioningTestSegment(t, db, owner, "Reversed course")
+			version := reverseVersionForTest(t, db, segment, owner, admin)
+			// Earlier reversals recorded the acting admin as version creator.
+			var start time.Time
+			if err := db.Pool.QueryRow(ctx, `
+				UPDATE segment_versions SET created_by = $1 WHERE id = $2
+				RETURNING valid_from_at`, admin, version).Scan(&start); err != nil {
+				t.Fatal(err)
+			}
+			var effort string
+			if tc.withEffort {
+				activity := insertVersioningTestActivity(t, db, rider, start)
+				effort = insertSegmentRecalculationEffort(t, db, segment, version, activity, rider, start, "reversed", 90)
+			}
+			if _, err := db.Pool.Exec(ctx, `UPDATE users SET deleted_at = NOW() - INTERVAL '31 days' WHERE id = $1`, admin); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, admin)
+			})
+			if err := db.DeleteUserData(ctx, admin, nil); err != nil {
+				t.Fatal(err)
+			}
+			var intact bool
+			if err := db.Pool.QueryRow(ctx, `
+				SELECT prev.valid_until_at = curr.valid_from_at AND curr.reversed
+				       AND curr.created_by = $3 AND curr.valid_until_at IS NULL
+				       AND NOT EXISTS (SELECT 1 FROM users WHERE id = $4)
+				FROM segment_versions prev
+				JOIN segment_versions curr ON curr.segment_id = prev.segment_id
+				WHERE prev.id = $1 AND curr.id = $2`, first, version, owner, admin).Scan(&intact); err != nil || !intact {
+				t.Fatalf("timeline after purge intact=%t, err=%v", intact, err)
+			}
+			if tc.withEffort {
+				var id string
+				if err := db.Pool.QueryRow(ctx, `
+					SELECT id FROM segment_efforts
+					WHERE segment_version_id = $1 AND user_id = $2 AND superseded_at IS NULL`, version, rider).Scan(&id); err != nil || id != effort {
+					t.Fatalf("effort after purge=%q, want %q, err=%v", id, effort, err)
+				}
+			}
+		})
+	}
+}
 
 func TestDeleteUserDataRemovesRoutePublicationEventsForPurgedSubjects(t *testing.T) {
 	ctx := context.Background()

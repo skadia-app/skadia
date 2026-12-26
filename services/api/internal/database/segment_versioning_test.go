@@ -112,25 +112,7 @@ func TestFollowUpSegmentVersionsConsistentAcrossSettingsReverseAndRoute(t *testi
 		actorID := insertTestUser(t, db)
 		segmentID, firstVersionID := insertVersioningTestSegment(t, db, ownerID, "Reverse")
 
-		tx, err := db.Pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(ctx) //nolint:errcheck
-		if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, ownerID, false); err != nil {
-			t.Fatal(err)
-		}
-		at, err := currentDBTimeTx(ctx, tx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		newVersionID, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorID, at)
-		if err != nil {
-			t.Fatalf("reverseActiveSegmentVersionAtTx: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
-		}
+		newVersionID := reverseVersionForTest(t, db, segmentID, ownerID, actorID)
 
 		var v1Until, v2From, v2Until *time.Time
 		var v2ValidFrom time.Time
@@ -548,6 +530,31 @@ func TestInsertSegmentEffortRequiresActiveEquivalenceMembership(t *testing.T) {
 	if groupID == "" {
 		t.Fatal("leaderboard_equivalence_group_id was not filled")
 	}
+}
+
+func reverseVersionForTest(t *testing.T, db *DB, segmentID, ownerID, actorID string) string {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, ownerID, false); err != nil {
+		t.Fatal(err)
+	}
+	at, err := currentDBTimeTx(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newVersionID, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorID, at)
+	if err != nil {
+		t.Fatalf("reverseActiveSegmentVersionAtTx: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return newVersionID
 }
 
 func insertVersioningTestSegment(t *testing.T, db *DB, userID, name string) (string, string) {
