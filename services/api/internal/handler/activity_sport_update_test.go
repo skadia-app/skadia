@@ -51,7 +51,7 @@ func TestUpdateActivityClearsHeatmapExclusionWhenVirtualCleared(t *testing.T) {
 		t.Fatalf("seed virtual activity: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/activities/"+activityID, bytes.NewReader([]byte(`{"is_virtual":false,"exclude_from_heatmap":false}`)))
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/activities/"+activityID, bytes.NewReader([]byte(`{"is_virtual":false,"counting":{"heatmap":true}}`)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", activityID)
@@ -67,8 +67,8 @@ func TestUpdateActivityClearsHeatmapExclusionWhenVirtualCleared(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetActivity: %v", err)
 	}
-	if activity.IsVirtual || activity.ExcludeFromHeatmap {
-		t.Fatalf("virtual=%v heatmap=%v, want false/false", activity.IsVirtual, activity.ExcludeFromHeatmap)
+	if activity.IsVirtual || activity.Counting.Excluded("heatmap") {
+		t.Fatalf("virtual=%v heatmap=%v, want false/false", activity.IsVirtual, activity.Counting.Excluded("heatmap"))
 	}
 }
 

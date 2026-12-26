@@ -3,6 +3,7 @@ package activitysync
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,23 +23,23 @@ import (
 
 func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 	base := &model.Activity{
-		ID:                 "a1",
-		UserID:             "u1",
-		Title:              new("Morning Run"),
-		SportType:          "running",
-		SubType:            new("trail"),
-		Tags:               []string{"Ridge"},
-		Visibility:         "private",
-		DistanceM:          new(10000.0),
-		ElevationGainM:     new(250.0),
-		WorkoutFeel:        new(4),
-		WorkoutRpe:         new(6),
-		LocationLat:        new(47.1),
-		LocationLng:        new(11.2),
-		GearID:             new("g1"),
-		Description:        new("notes"),
-		Source:             new("fit"),
-		ExcludeFromHeatmap: false,
+		ID:             "a1",
+		UserID:         "u1",
+		Title:          new("Morning Run"),
+		SportType:      "running",
+		SubType:        new("trail"),
+		Tags:           []string{"Ridge"},
+		Visibility:     "private",
+		DistanceM:      new(10000.0),
+		ElevationGainM: new(250.0),
+		WorkoutFeel:    new(4),
+		WorkoutRpe:     new(6),
+		LocationLat:    new(47.1),
+		LocationLng:    new(11.2),
+		GearID:         new("g1"),
+		Description:    new("notes"),
+		Source:         new("fit"),
+		Counting:       model.LegacyCounting(false, false),
 	}
 	clone := *base
 	clone.Tags = append([]string(nil), base.Tags...)
@@ -62,26 +63,16 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		t.Fatalf("DistanceM change should not trigger file path refresh")
 	}
 
-	// ExcludeFromStats triggers the sidecar only.
-	statsChanged := clone
-	statsChanged.ExcludeFromStats = true
-	if !SidecarInputChanged(base, &statsChanged) {
-		t.Fatalf("expected ExcludeFromStats to trigger the sidecar")
-	}
-	if BestEffortInputChanged(base, &statsChanged) || HeatmapInputChanged(base, &statsChanged) || FilePathInputChanged(base, &statsChanged) {
-		t.Fatalf("ExcludeFromStats must not trigger best efforts, heatmap or file path")
-	}
-
-	// All independent area changes belong in the companion, even when
-	// neither of the old switches changes.
-	counting := clone
-	counting.Counting = model.LegacyCounting(false, false)
 	for _, area := range model.CountingAreas {
 		changed := clone
-		changed.Counting = model.LegacyCounting(false, false)
+		changed.Counting = maps.Clone(base.Counting)
 		changed.Counting[area] = false
-		if !SidecarInputChanged(&counting, &changed) {
+		if !SidecarInputChanged(base, &changed) {
 			t.Errorf("changing %s must refresh the companion", area)
+		}
+		if HeatmapInputChanged(base, &changed) != (area == "heatmap") ||
+			BestEffortInputChanged(base, &changed) || FilePathInputChanged(base, &changed) {
+			t.Errorf("unexpected refresh after changing %s", area)
 		}
 	}
 
@@ -214,8 +205,8 @@ func TestReconcileAfterChange_HeatmapVirtualAndSportSideEffects(t *testing.T) {
 	if err != nil || afterVirt == nil {
 		t.Fatalf("get afterVirt: %v", err)
 	}
-	if !afterVirt.IsVirtual || !afterVirt.ExcludeFromHeatmap {
-		t.Fatalf("virtual invariant violated: is_virtual=%v exclude_from_heatmap=%v", afterVirt.IsVirtual, afterVirt.ExcludeFromHeatmap)
+	if !afterVirt.IsVirtual || !afterVirt.Counting.Excluded("heatmap") {
+		t.Fatalf("virtual invariant violated: is_virtual=%v exclude_from_heatmap=%v", afterVirt.IsVirtual, afterVirt.Counting.Excluded("heatmap"))
 	}
 	if _, err := rec.ReconcileAfterChange(ctx, before, afterVirt, ReconcileOptions{SyncBestEfforts: true}); err != nil {
 		t.Fatalf("reconcile virtual: %v", err)
@@ -555,7 +546,8 @@ func TestReconcileAfterChange_AuthoritativeReloadAndErrorPropagation(t *testing.
 	cancel()
 	cyclingAfter := *authoritative
 	cyclingAfter.SportType = "cycling"
-	cyclingAfter.ExcludeFromHeatmap = true
+	cyclingAfter.Counting = maps.Clone(authoritative.Counting)
+	cyclingAfter.Counting["heatmap"] = false
 	if _, err := rec.ReconcileAfterChange(canceledCtx, &before, &cyclingAfter, ReconcileOptions{
 		SyncBestEfforts: true,
 		SkipSidecar:     true,

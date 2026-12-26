@@ -21,6 +21,14 @@ func TestCountingActivityPatch(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
 		t.Fatalf("group: %d %v", w.Code, err)
 	}
+	checkResponse := func(res *httptest.ResponseRecorder) {
+		t.Helper()
+		for _, field := range []string{`"exclude_from_stats"`, `"exclude_from_heatmap"`} {
+			if strings.Contains(res.Body.String(), field) {
+				t.Fatalf("response contains retired switch %s: %s", field, res.Body)
+			}
+		}
+	}
 	request := func(id, body string, status int) model.Activity {
 		t.Helper()
 		method, handle := http.MethodPatch, h.UpdateActivity
@@ -38,9 +46,12 @@ func TestCountingActivityPatch(t *testing.T) {
 		}
 		var a model.Activity
 		if status == http.StatusOK {
-			if err := json.Unmarshal(res.Body.Bytes(), &a); err != nil || len(a.Counting) != 7 {
+			checkResponse(res)
+			if err := json.Unmarshal(res.Body.Bytes(), &a); err != nil || len(a.Counting) != len(model.CountingAreas) {
 				t.Fatalf("read choices: %v, %s", err, res.Body)
 			}
+		} else if strings.Contains(body, "exclude_from_") && !strings.Contains(res.Body.String(), "counting") {
+			t.Fatalf("missing guidance for retired switches: %s", res.Body)
 		}
 		return a
 	}
@@ -51,7 +62,7 @@ func TestCountingActivityPatch(t *testing.T) {
 		!slices.Equal(leg.CountingInherited["records"], []string{parent.ID}) {
 		t.Fatalf("own and inherited: %v %v", leg.Counting, leg.CountingInherited)
 	}
-	request(parent.ID, `{"counting":{"records":true}}`, http.StatusOK)
+	updated := request(parent.ID, `{"counting":{"records":true}}`, http.StatusOK)
 	got := request(ids[0], "", http.StatusOK)
 	if !maps.Equal(got.Counting, leg.Counting) || len(got.CountingInherited) != 1 ||
 		!slices.Equal(got.CountingInherited["gear"], []string{parent.ID}) {
@@ -60,13 +71,25 @@ func TestCountingActivityPatch(t *testing.T) {
 	for _, body := range []string{
 		`{"counting":{"gear":true,"typo":false}}`, `{"counting":{"gear":null}}`,
 		`{"counting":{"gear":"yes"}}`, `{"counting":null}`,
-		`{"counting":{"totals":true},"exclude_from_stats":true}`,
+		`{"exclude_from_stats":true}`, `{"exclude_from_heatmap":false}`,
+		`{"counting":{"gear":true},"exclude_from_stats":null}`,
+		`{"exclude_from_heatmap":true,"counting":{"totals":false}}`,
 		`{"is_virtual":true,"counting":{"heatmap":true}}`,
 	} {
 		request(parent.ID, body, http.StatusBadRequest)
 	}
 	got = request(parent.ID, "", http.StatusOK)
-	if got.Counting["gear"] || !got.Counting["totals"] || got.IsVirtual {
+	if !maps.Equal(got.Counting, updated.Counting) || got.IsVirtual {
 		t.Fatalf("invalid update changed settings: %+v", got.Counting)
+	}
+
+	ctx := withUserAndAdmin(t.Context(), user, false)
+	res := httptest.NewRecorder()
+	h.ListActivities(res, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/activities", nil))
+	checkResponse(res)
+	var list model.ActivityList
+	if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil || res.Code != http.StatusOK ||
+		len(list.Activities) != 1 || list.Activities[0].ID != parent.ID || !maps.Equal(list.Activities[0].Counting, got.Counting) {
+		t.Fatalf("list choices: %d %v, %s", res.Code, err, res.Body)
 	}
 }

@@ -44,9 +44,9 @@ func TestResolveSportConflictAppliesModifierOnlyResolution(t *testing.T) {
 	if reloaded.SportConflictPending {
 		t.Fatal("sport conflict still pending")
 	}
-	if !reloaded.SportTypeIsManual || !reloaded.IsElectric || reloaded.IsVirtual || reloaded.ExcludeFromHeatmap {
+	if !reloaded.SportTypeIsManual || !reloaded.IsElectric || reloaded.IsVirtual || reloaded.Counting.Excluded("heatmap") {
 		t.Fatalf("manual/electric/virtual/heatmap = %v/%v/%v/%v, want true/true/false/false",
-			reloaded.SportTypeIsManual, reloaded.IsElectric, reloaded.IsVirtual, reloaded.ExcludeFromHeatmap)
+			reloaded.SportTypeIsManual, reloaded.IsElectric, reloaded.IsVirtual, reloaded.Counting.Excluded("heatmap"))
 	}
 }
 
@@ -134,11 +134,11 @@ func TestResolveSportConflictKeepsManualHeatmapExclusion(t *testing.T) {
 	}
 
 	// Manually excluded, non-virtual activity: the exclusion survives.
-	if got := resolveNonVirtual(insert(false)); got.IsVirtual || !got.ExcludeFromHeatmap {
-		t.Fatalf("non-virtual: virtual/excluded = %v/%v, want false/true", got.IsVirtual, got.ExcludeFromHeatmap)
+	if got := resolveNonVirtual(insert(false)); got.IsVirtual || !got.Counting.Excluded("heatmap") {
+		t.Fatalf("non-virtual: virtual/excluded = %v/%v, want false/true", got.IsVirtual, got.Counting.Excluded("heatmap"))
 	}
 	// Virtual activity resolved as non-virtual: the virtual exclusion is lifted.
-	if got := resolveNonVirtual(insert(true)); got.IsVirtual || got.ExcludeFromHeatmap {
-		t.Fatalf("virtual: virtual/excluded = %v/%v, want false/false", got.IsVirtual, got.ExcludeFromHeatmap)
+	if got := resolveNonVirtual(insert(true)); got.IsVirtual || got.Counting.Excluded("heatmap") {
+		t.Fatalf("virtual: virtual/excluded = %v/%v, want false/false", got.IsVirtual, got.Counting.Excluded("heatmap"))
 	}
 }

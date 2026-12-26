@@ -765,8 +765,8 @@ func TestMultisportGroupTakesExclusionsOfAllLegs(t *testing.T) {
 			if want := excluded == 2; stats != want || heatmap != want {
 				t.Errorf("excluded from statistics = %t, from heatmap = %t; want %t", stats, heatmap, want)
 			}
-			if parent.ExcludeFromStats != stats || parent.ExcludeFromHeatmap != heatmap {
-				t.Errorf("response: excluded from statistics = %t, from heatmap = %t", parent.ExcludeFromStats, parent.ExcludeFromHeatmap)
+			if parent.Counting.Excluded("totals") != stats || parent.Counting.Excluded("heatmap") != heatmap {
+				t.Errorf("response: excluded from statistics = %t, from heatmap = %t", parent.Counting.Excluded("totals"), parent.Counting.Excluded("heatmap"))
 			}
 		})
 	}

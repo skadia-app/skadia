@@ -161,8 +161,8 @@ func GenerateMetaFull(activityID string, data *model.ActivityData, activity *mod
 		m.IsManualEntry = activity.IsManualEntry
 		m.Source = derefStr(activity.Source)
 		m.UserID = activity.UserID
-		m.ExcludeFromHeatmap = activity.ExcludeFromHeatmap
-		m.ExcludeFromStats = activity.ExcludeFromStats
+		m.ExcludeFromHeatmap = activity.Counting.Excluded("heatmap")
+		m.ExcludeFromStats = activity.Counting.Excluded("totals")
 		m.Counting = maps.Clone(activity.Counting)
 		m.IsIndoor = activity.IsIndoor
 		m.IsCommute = activity.IsCommute

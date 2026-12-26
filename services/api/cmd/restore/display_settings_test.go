@@ -41,8 +41,8 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			// Through the generated file, as an export and a restore do.
 			raw, err := sidecar.GenerateMetaFull("synthetic", nil, &model.Activity{
 				SportType: "hiking", StartedAt: start, Visibility: "public", HideMap: true,
-				DataVisibility: map[string]any{"heart_rate": false}, ExcludeFromHeatmap: excluded,
-				Counting: model.Counting{"totals": true, "load": false, "records": true, "segments": false, "places": true, "heatmap": !excluded, "gear": false},
+				DataVisibility: map[string]any{"heart_rate": false},
+				Counting:       model.Counting{"totals": true, "load": false, "records": true, "segments": false, "places": true, "heatmap": !excluded, "gear": false},
 			}).Marshal()
 			if err != nil {
 				t.Fatal(err)
