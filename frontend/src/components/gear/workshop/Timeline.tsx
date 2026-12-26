@@ -14,7 +14,8 @@ import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 import { PartEvidence } from './PartEvidence'
 import { legacyPointLabel } from './review/legacyPoints'
 import { fieldClass, inputClass, secondaryClass, inlineLinkClass, partSegment, partSegmentItem } from './controls'
-import { partDate } from './dates'
+import { addDays } from '@/lib/accountDay'
+import { partDate, workshopDay } from './dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useCompactScreen } from './compactScreen'
 import { DAY, mountedSpan, startUnknown } from './mountedSpan'
@@ -26,7 +27,7 @@ import {
   type TimelineLane,
   type TimelineSection,
 } from './timelineLanes'
-import { compareChangeInstants } from './changeTimeValue'
+import { compareChangeInstants, resolveLocalInstant } from './changeTimeValue'
 import { formatWorkshopReading, sumReadings } from './format'
 import { nameOf } from './rows'
 import { LoadMore, ReadState } from './readState'
@@ -192,8 +193,12 @@ export function Timeline({
     mountedSpan(interval, { t, zone, locale, takenOverAt: sectionTakeover(interval, takenOverAt) })
   const evidence = selectedInterval?.mounting ?? selectedInterval
   const window = rows.length ? timelineWindow(rows, first) : undefined
-  // Up to two days the axis counts hours instead of repeating a day.
-  const hours = !!window && window.duration <= 2 * DAY
+  // A selected pair of calendar days can last 47 or 49 hours. Unbounded windows measure elapsed time.
+  const hours =
+    !!window &&
+    (first.range.start && first.range.end
+      ? workshopDay(zone, new Date(window.end)) <= addDays(workshopDay(zone, new Date(window.start)), 2)
+      : window.duration <= 2 * DAY)
   const shortTick = dateFormat(
     {
       timeZone: zone,
@@ -300,9 +305,12 @@ export function Timeline({
                   .map(fraction => {
                     // A selected range ends at the start of the following day; its last tick names the last day.
                     const instant = window.start + window.duration * fraction
-                    const at = new Date(
-                      fraction === 1 && first.range.end && !hours ? instant - DAY : instant,
-                    ).toISOString()
+                    let at = new Date(instant).toISOString()
+                    if (fraction === 1 && first.range.end && !hours) {
+                      const last = new Date(instant - 1)
+                      const boundary = resolveLocalInstant(workshopDay(zone, last), '', zone)
+                      at = boundary.ok ? boundary.at : last.toISOString()
+                    }
                     const short = shortTick.format(new Date(at))
                     return { fraction, at, label: hours ? short : partDate(at, zone, locale), short }
                   })

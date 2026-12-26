@@ -784,3 +784,25 @@ it('uses the mounting bounds for evidence after selecting the later position in 
     }),
   )
 })
+
+it.each([
+  ['Europe/Berlin', '2026-03-20T23:00:00Z', '2026-03-29T22:00:00Z', '2026-03-28T23:00:00.000Z', 'Mar 29, 2026'],
+  ['Europe/Berlin', '2026-10-16T22:00:00Z', '2026-10-25T23:00:00Z', '2026-10-24T22:00:00.000Z', 'Oct 25, 2026'],
+  ['UTC', day('2026-03-21'), day('2026-03-30'), '2026-03-29T00:00:00.000Z', 'Mar 29, 2026'],
+])('places the last date tick at the start of the final day in %s ending %s to %s', (zone, start, end, at, label) => {
+  respond(view({ zone, range: { start, end }, intervals: [interval({ partId: 'tire-a', start, end })] }))
+  show()
+  const last = Array.from(document.querySelectorAll('time')).at(-1)
+  expect(last?.lastElementChild?.textContent).toBe(label)
+  expect(last?.dateTime).toBe(at)
+})
+
+it('counts hours over two selected calendar days even when they take 49 hours', () => {
+  const start = '2026-10-23T22:00:00Z'
+  const end = '2026-10-25T23:00:00Z'
+  respond(
+    view({ zone: 'Europe/Berlin', range: { start, end }, intervals: [interval({ partId: 'tire-a', start, end })] }),
+  )
+  show()
+  expect(Array.from(document.querySelectorAll('time')).at(-1)?.lastElementChild?.textContent).toMatch(/^10\/26, /)
+})

@@ -647,6 +647,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Entry and exit times of dives, the times of lifts, the time of the heart rate variability on the page of an activity and the heart rate chart of the activity editor use the time zone of the activity. Before, they used the one of the browser.
 - The day of a document and of a service entry of equipment is no longer shown a day early in time zones west of UTC. A service entry with a time shows its day in the time zone of your account.
 - The timeline and the history of the workshop show the position of a part only from the time it was recorded, and leave out a total if the usage of a section is unknown.
+- The timeline of the workshop starts its last day at midnight in the time zone of your account and keeps the hourly scale for two days when the clocks go back.
 - Removing a push device with a malformed ID answers “not found” like an unknown ID. Before, it was a server error.
 
 ### Security
