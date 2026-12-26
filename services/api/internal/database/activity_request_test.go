@@ -102,17 +102,34 @@ func TestActivityRequestRules(t *testing.T) {
 		t.Run(table, func(t *testing.T) {
 			var covered bool
 			if err := pool.QueryRow(ctx, `
-                SELECT c.relrowsecurity AND count(*)=1 AND bool_and(p.polcmd='*' AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL)
+                SELECT c.relrowsecurity AND count(*)=2 AND bool_and(p.polcmd='*' AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL)
+                   AND count(*) FILTER (WHERE p.polpermissive)=1
+                   AND count(DISTINCT (pg_get_expr(p.polqual,p.polrelid),pg_get_expr(p.polwithcheck,p.polrelid)))=1
                 FROM pg_class c JOIN pg_policy p ON p.polrelid=c.oid
                 WHERE c.relnamespace='public'::regnamespace AND c.relname=$1 AND $2::regrole=ANY(p.polroles)
                 GROUP BY c.oid`, table, role).Scan(&covered); err != nil || !covered {
-				t.Fatalf("expected one read/write request policy with RLS: %v, %v", covered, err)
+				t.Fatalf("expected a permissive and a restrictive read/write request policy with the same conditions and RLS: %v, %v", covered, err)
 			}
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			checkRequestTable(t, tx, table)
+		})
+		// The account rules also hold next to other rules.
+		t.Run(table+"/next to another rule", func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			for _, target := range slices.Compact([]string{"activities", table}) {
+				if _, err := tx.Exec(ctx, "CREATE POLICY synthetic_other_rule ON "+
+					pgx.Identifier{"public", target}.Sanitize()+" FOR ALL USING (true) WITH CHECK (true)"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			checkRequestTable(t, tx, table)
 		})
 	}

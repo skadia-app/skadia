@@ -102,6 +102,7 @@ func TestMigration_EnrichmentStatusErrors_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context())
+	requestAccountScopeRollback(t, tx)
 	enrichmentErrorsExec(t, tx, down)
 	enrichmentErrorsExec(t, tx, "SET LOCAL search_path TO public, pg_catalog")
 	before := enrichmentErrorsState(t, tx)
@@ -191,6 +192,7 @@ func TestMigration_EnrichmentStatusErrors_UnrelatedAllDataRoles(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer tx.Rollback(t.Context())
+					requestAccountScopeRollback(t, tx)
 					enrichmentErrorsExec(t, tx, down)
 					before := enrichmentErrorsState(t, tx)
 					accountA, activityA := seedEnrichmentError(t, tx, "all-data-fixture-a")
@@ -244,6 +246,7 @@ func TestMigration_EnrichmentStatusErrors_RequestAllDataRoles(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer tx.Rollback(t.Context())
+				requestAccountScopeRollback(t, tx)
 				sql, problem := down, "non-owner row access changed"
 				if direction == "upgrade" {
 					enrichmentErrorsExec(t, tx, down)
@@ -304,6 +307,7 @@ func TestMigration_EnrichmentStatusErrors_Preflight(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			requestAccountScopeRollback(t, tx)
 			sql := down
 			if !tc.downgrade {
 				enrichmentErrorsExec(t, tx, down)
@@ -338,6 +342,7 @@ func TestMigration_EnrichmentStatusErrors_NonSuperuserOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context())
+	requestAccountScopeRollback(t, tx)
 	enrichmentErrorsExec(t, tx, down)
 	var name string
 	if err := tx.QueryRow(t.Context(), "SELECT 'skadia_test_ap9_owner_' || replace(gen_random_uuid()::text,'-','')").Scan(&name); err != nil {

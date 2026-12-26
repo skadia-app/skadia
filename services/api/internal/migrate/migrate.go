@@ -334,7 +334,7 @@ func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, stat
 		topic == "activity_zone_profile.up.sql" || topic == "best_effort_request_rules.up.sql" ||
 		topic == "activity_lift_reads.up.sql" || topic == "workout_request_reads.up.sql" ||
 		topic == "notification_request_reads.up.sql" ||
-		topic == "stored_analytics_request_reads.up.sql" {
+		topic == "stored_analytics_request_reads.up.sql" || topic == "request_account_scope.up.sql" {
 		var applied bool
 		if err := retryAfterDeadlock(ctx, deadlockRetryDelay, func() (err error) {
 			if applied, err = applyMigrationAtomically(ctx, db, m.version, statement); err != nil {
@@ -342,7 +342,7 @@ func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, stat
 			}
 			return nil
 		}); err != nil {
-			return err
+			return lockWaitAdvice(err)
 		}
 		if applied {
 			slog.Info("migration applied", "version", m.version, "file", m.name)
@@ -401,11 +401,28 @@ const (
 	deadlockAttempts = 5
 	// deadlockRetryDelay grows with every attempt.
 	deadlockRetryDelay = 200 * time.Millisecond
+
+	// SQLSTATE of a transaction the server aborted to resolve a deadlock.
+	deadlockDetected = "40P01"
+	// SQLSTATE of a lock wait that ran into lock_timeout.
+	lockNotAvailable = "55P03"
 )
 
+// lockWaitAdvice says what to do when a migration that records its version in
+// its own transaction gave up waiting for a lock on every attempt.
+func lockWaitAdvice(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != lockNotAvailable {
+		return err
+	}
+	return fmt.Errorf("%w: another session, for example a running backup, a long query or an automatic vacuum, "+
+		"holds a table this migration needs; nothing was changed, start again when that session has finished", err)
+}
+
 // retryAfterDeadlock runs apply again when the server aborted it to resolve a
-// deadlock. apply must be one transaction that leaves nothing behind when it
-// fails, and only one process may apply migrations at a time (see Run).
+// deadlock, or when a migration that limits its lock waits with lock_timeout
+// did not get a lock in time. apply must be one transaction that leaves
+// nothing behind when it fails, and only one process may apply migrations at
+// a time (see Run).
 //
 // Table maintenance (VACUUM and ANALYZE, also the automatic runs) updates the
 // catalog row of a table while it still holds its lock on that table. There it
@@ -415,16 +432,30 @@ const (
 // aborts one of them. A migration can lose that way without any fault of its
 // own. The maintenance run can then go on, so a later attempt usually
 // succeeds.
+//
+// A migration that needs many tables exclusively sets a lock_timeout below
+// the server's deadlock_timeout. While it waits behind a long query, every
+// other access to the table queues behind the migration; giving up lets
+// those accesses through, and the migration steps back before a deadlock is
+// reported, so that it is usually not another transaction that fails. The
+// next attempt starts with a fresh wait. An automatic vacuum of the table
+// does not give way within that time: then every attempt fails, and the
+// upgrade can be started again.
 func retryAfterDeadlock(ctx context.Context, delay time.Duration, apply func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := apply()
 		if err == nil || attempt == deadlockAttempts {
 			return err
 		}
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "40P01" {
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		switch {
+		case ok && pgErr.Code == deadlockDetected:
+			slog.Warn("migration lost a deadlock, running it again", "attempt", attempt, "error", err)
+		case ok && pgErr.Code == lockNotAvailable:
+			slog.Warn("migration did not get a lock in time, running it again", "attempt", attempt, "error", err)
+		default:
 			return err
 		}
-		slog.Warn("migration lost a deadlock, running it again", "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%w (not run again: %w)", err, ctx.Err())

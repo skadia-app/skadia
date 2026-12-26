@@ -106,8 +106,10 @@ func TestGearTablePolicyRoles(t *testing.T) {
 			want := []string{"SELECT:" + dbrole.ForDatabase(dbrole.Readonly, database)}
 			if table == "activity_gear_assignments" {
 				sqlAgent := "SELECT:" + dbrole.ForDatabase(dbrole.SQLAgent, database)
-				// The SQL agent has one policy for the owner and one for the data area.
-				want = append(want, sqlAgent, sqlAgent, "ALL:"+dbrole.ForDatabase(dbrole.Request, database))
+				// The SQL agent has one policy for the owner and one for the data
+				// area, the request role a permissive and a restrictive one.
+				request := "ALL:" + dbrole.ForDatabase(dbrole.Request, database)
+				want = append(want, sqlAgent, sqlAgent, request, request)
 			}
 			var got []string
 			err := pool.QueryRow(t.Context(), `
