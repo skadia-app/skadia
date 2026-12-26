@@ -5,7 +5,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
-import { fmtDateTimeSeconds } from '@/lib/format'
+import { fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
 
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ToolConfirmRequest) {
@@ -37,7 +37,34 @@ function formatConfirmSummary(
     }
     return t('chatPage.confirm.preview.externalRead.summaries.default')
   }
+  if (request.tool === 'record_health_metric' && isRecord(preview) && isRecord(preview.arguments)) {
+    const value = healthValue(preview.arguments)
+    const params = request.summaryParams
+    const text = renderWriteSummary(t, i18n, request.tool, params && value ? { ...params, value } : params, summary)
+    return formatHealthSummary(text, preview.arguments, t)
+  }
   return renderWriteSummary(t, i18n, request.tool, request.summaryParams, summary)
+}
+
+// The card shows the value that is saved, not a rounded one.
+const allDecimals = { maximumFractionDigits: 20 }
+
+function healthValue(input: Record<string, unknown>): string | undefined {
+  if (typeof input.kg === 'number') return `${fmtNumber(input.kg, { maximumFractionDigits: 3 })} kg`
+  if (typeof input.total_minutes === 'number') return `${fmtNumber(input.total_minutes)} min`
+  if (typeof input.value_ms === 'number') return `${fmtNumber(input.value_ms, allDecimals)} ms`
+  return undefined
+}
+
+function formatHealthSummary(text: string, input: Record<string, unknown>, t: TFunction): string {
+  const details = [text]
+  const key = 'chatPage.confirm.tools.record_health_metric'
+  if (typeof input.deep_minutes === 'number') details.push(t(`${key}.deep`, { minutes: fmtNumber(input.deep_minutes) }))
+  if (typeof input.rem_minutes === 'number') details.push(t(`${key}.rem`, { minutes: fmtNumber(input.rem_minutes) }))
+  if (typeof input.body_fat_pct === 'number')
+    details.push(t(`${key}.fat`, { percent: fmtNumber(input.body_fat_pct, allDecimals) }))
+  if (input.override === true) details.push(t(`${key}.override`))
+  return details.join(' · ')
 }
 
 function formatLocalizedTimestamp(raw: string, locale: string): string {
@@ -132,11 +159,10 @@ function formatPreview(
     if (mode) lines.push(`${t('chatPage.confirm.preview.action')}: ${formatMode(mode, t)}`)
     const gearName = textValue(preview.gear_name)
     if (gearName) lines.push(`${t('chatPage.confirm.preview.gear')}: ${gearName}`)
-    if (kind === 'update_gear_metadata') {
-      const changedFields = uniqueStrings(preview.fields, preview.attribute_keys)
-      if (changedFields.length > 0) {
-        lines.push(`${t('chatPage.confirm.preview.fields')}: ${changedFields.join(', ')}`)
-      }
+    // Only a gear change lists its fields and attribute keys here.
+    const changedFields = uniqueStrings(preview.fields, preview.attribute_keys)
+    if (changedFields.length > 0) {
+      lines.push(`${t('chatPage.confirm.preview.fields')}: ${changedFields.join(', ')}`)
     }
     const routeName = textValue(preview.name)
     if (routeName) lines.push(`${t('chatPage.confirm.preview.name')}: ${routeName}`)

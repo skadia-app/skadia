@@ -249,8 +249,9 @@ func prepareRecordHealthMetric(_ context.Context, deps *Deps, userID string, raw
 	if err != nil {
 		return nil, err
 	}
+	summary := a.summary()
 	return &PreparedWrite{
-		Args: args, RequireManualConfirm: a.Override,
+		Args: args, RequireManualConfirm: a.Override, Summary: summary.Text, SummaryParams: summary.Params,
 		checkPending: func(ctx context.Context) error {
 			err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error { return a.apply(ctx, tx, userID, nil) })
 			return healthMetricError(a.MetricKind, err)
@@ -315,34 +316,39 @@ func (a recordHealthMetricArgs) publicResult() map[string]any {
 }
 
 func summarizeRecordHealthMetric(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
-	var args recordHealthMetricArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	a, err := checkedHealthMetric(raw)
+	if err != nil {
 		return WriteSummary{}, err
 	}
-	date := args.DateISO
-	value := ""
-	switch args.MetricKind {
+	return a.summary(), nil
+}
+
+func (a recordHealthMetricArgs) summary() WriteSummary {
+	metric, date := a.MetricKind, a.DateISO
+	var name, value, details string
+	switch metric {
 	case "hrv_rmssd":
-		date = args.RecordedAtISO
-		if args.ValueMS != nil {
-			value = fmt.Sprintf("%.1f ms", *args.ValueMS)
-		}
+		name, date, value = "HRV (RMSSD)", a.RecordedAtISO, fmt.Sprintf("%g ms", *a.ValueMS)
 	case "sleep_hours":
-		if args.TotalMinutes != nil {
-			value = fmt.Sprintf("%d min", *args.TotalMinutes)
+		name, value = "sleep duration", fmt.Sprintf("%d min", *a.TotalMinutes)
+		if a.DeepMinutes != nil {
+			details += fmt.Sprintf(", deep sleep %d min", *a.DeepMinutes)
+		}
+		if a.RemMinutes != nil {
+			details += fmt.Sprintf(", REM sleep %d min", *a.RemMinutes)
 		}
 	case "weight_kg":
-		if args.KG != "" {
-			value = args.KG.String() + " kg"
+		name, value = "weight", a.KG.String()+" kg"
+		if a.BodyFatPct != nil {
+			details += fmt.Sprintf(", body fat %g%%", *a.BodyFatPct)
 		}
 	}
-	if args.Override {
-		return WriteSummary{Text: fmt.Sprintf("Override %s with %s for %s", args.MetricKind, value, date), Params: map[string]any{"metric": args.MetricKind + "_override", "value": value, "date": date}}, nil
+	text := fmt.Sprintf("Record %s of %s%s for %s.", name, value, details, date)
+	if a.Override {
+		metric += "_override"
+		text += " Your entry takes priority and may replace an existing value."
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Record %s = %s for %s", args.MetricKind, value, date),
-		Params: map[string]any{"metric": args.MetricKind, "value": value, "date": date},
-	}, nil
+	return WriteSummary{Text: text, Params: map[string]any{"metric": metric, "value": value, "date": date}}
 }
 
 func optionalMinutesToSeconds(minutes *int) *int {

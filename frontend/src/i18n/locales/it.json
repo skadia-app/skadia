@@ -10799,7 +10799,11 @@
           "summary_other": "Imposta il Gear {{gear}} come principale per {{count}} attività"
         },
         "record_health_metric": {
-          "summary": "Registra {{metric}} = {{value}} per il {{date}}"
+          "summary": "Registra {{metric}} = {{value}} per il {{date}}",
+          "deep": "Sonno profondo {{minutes}} min",
+          "rem": "Sonno REM {{minutes}} min",
+          "fat": "Massa grassa {{percent}}%",
+          "override": "Il dato che inserisci ha la priorità e può sostituire un valore esistente."
         },
         "create_routing_profile_variant": {
           "summary": "Crea la variante di profilo di routing '{{profile}}' da '{{base}}'"
@@ -10824,11 +10828,11 @@
           "retired": "ritirato"
         },
         "metric": {
-          "hrv_rmssd_override": "HRV (RMSSD) (sostituire il valore esistente)",
+          "hrv_rmssd_override": "HRV (RMSSD)",
           "hrv_rmssd": "HRV (RMSSD)",
-          "sleep_hours_override": "durata del sonno (ore) (sostituire il valore esistente)",
-          "sleep_hours": "durata del sonno (ore)",
-          "weight_kg_override": "peso (kg) (sostituire il valore esistente)",
+          "sleep_hours_override": "durata del sonno",
+          "sleep_hours": "durata del sonno",
+          "weight_kg_override": "peso (kg)",
           "weight_kg": "peso (kg)"
         },
         "description": {

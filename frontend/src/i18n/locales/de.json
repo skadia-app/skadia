@@ -10799,7 +10799,11 @@
           "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen"
         },
         "record_health_metric": {
-          "summary": "{{metric}} = {{value}} für {{date}} erfassen"
+          "summary": "{{metric}} = {{value}} für {{date}} erfassen",
+          "deep": "Tiefschlaf {{minutes}} min",
+          "rem": "REM-Schlaf {{minutes}} min",
+          "fat": "Körperfett {{percent}} %",
+          "override": "Deine Eingabe hat Vorrang und kann einen vorhandenen Wert ersetzen."
         },
         "create_routing_profile_variant": {
           "summary": "Routing-Profilvariante '{{profile}}' auf Basis von '{{base}}' anlegen"
@@ -10824,11 +10828,11 @@
           "retired": "ausgemustert"
         },
         "metric": {
-          "hrv_rmssd_override": "HRV (RMSSD) (vorhandenen Wert überschreiben)",
+          "hrv_rmssd_override": "HRV (RMSSD)",
           "hrv_rmssd": "HRV (RMSSD)",
-          "sleep_hours_override": "Schlafdauer (Stunden) (vorhandenen Wert überschreiben)",
-          "sleep_hours": "Schlafdauer (Stunden)",
-          "weight_kg_override": "Gewicht (kg) (vorhandenen Wert überschreiben)",
+          "sleep_hours_override": "Schlafdauer",
+          "sleep_hours": "Schlafdauer",
+          "weight_kg_override": "Gewicht (kg)",
           "weight_kg": "Gewicht (kg)"
         },
         "description": {

@@ -760,6 +760,27 @@ func TestRecordHealthMetricPersonalOverride(t *testing.T) {
 	}
 }
 
+func TestRecordHealthMetricConfirmedValues(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want []string
+	}{
+		{`{"metric_kind":"weight_kg","kg":70.5005,"body_fat_pct":0,"date_iso":"2026-03-04","override":true}`, []string{"70.501 kg", "body fat 0%", "2026-03-04", "takes priority", "replace"}},
+		{`{"metric_kind":"sleep_hours","total_minutes":420,"deep_minutes":0,"rem_minutes":47,"date_iso":"2026-03-04"}`, []string{"sleep duration", "420 min", "deep sleep 0 min", "REM sleep 47 min", "2026-03-04"}},
+		{`{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T00:15:00.123456+02:00"}`, []string{"HRV", "59.42 ms", "2026-03-04T00:15:00.123456+02:00"}},
+	} {
+		summary, err := summarizeRecordHealthMetric(t.Context(), nil, "", json.RawMessage(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(summary.Text, want) {
+				t.Errorf("missing %s: %s", want, summary.Text)
+			}
+		}
+	}
+}
+
 func TestRecordHealthMetricSleepReplay(t *testing.T) {
 	ctx := t.Context()
 	db, uid := executionEnvelopeTestDB(t)
@@ -795,5 +816,49 @@ func TestRecordHealthMetricSleepReplay(t *testing.T) {
 	req.ToolCallID = uuid.NewString()
 	if _, err := e.PrepareAction(ctx, req); err == nil || !strings.HasPrefix(err.Error(), "sleep_hours requires") {
 		t.Fatalf("new call: %v", err)
+	}
+}
+
+func TestRecordHealthMetricReplay(t *testing.T) {
+	ctx := t.Context()
+	env := newWriteTrustRuntimeEnv(t, nil)
+	env.store.SetMaxAutoConfirmSetting("auto_all")
+	env.setLevel(t, agent.TrustAutoAll)
+	e := healthWriteEnvelope(t, env.db.Pool, env.userID)
+	env.runtime = NewAgentToolRuntime(NewGateway(e.Registry, e.Deps))
+	if _, err := env.db.Pool.Exec(ctx, `INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type)
+	    VALUES ($1,'2026-03-04 05:00Z',42.98765,'garmin_fit')`, env.userID); err != nil {
+		t.Fatal(err)
+	}
+	req := env.request("hrv", false)
+	req.ToolName = "record_health_metric"
+	req.Args = json.RawMessage(`{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00.123456Z"}`)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	sink := &toolsCaptureSink{}
+	for _, prior := range []bool{false, true} {
+		if prior {
+			at := time.Date(2026, 3, 4, 7, 15, 0, 123456000, time.UTC)
+			if err := env.db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: env.userID, MeasuredAtUTC: at, RmssdMS: new(42.98765), SourceType: "garmin_fit"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := env.runtime.Execute(ctx, req, sink)
+		if err != nil || got.Outcome != agent.OutcomeSucceeded || (got.Source == agent.SourcePriorAction) != prior || !strings.Contains(got.Summary, `"is_day_value":false`) || strings.Contains(got.Summary, "42.98765") {
+			t.Fatalf("prior=%v: %v %v", prior, got, err)
+		}
+	}
+	if len(sink.events) != 1 || sink.events[0].Type != agent.EventToolAutoConfirmed || !strings.Contains(sink.events[0].Summary, "59.42 ms") {
+		t.Fatalf("confirmation: %+v", sink.events)
+	}
+	var audit string
+	if err := env.db.Pool.QueryRow(ctx, `SELECT jsonb_build_array(args,result_detail)::text FROM agent_audit_log WHERE user_id=$1 AND tool_call_id=$2`, env.userID, req.ToolCallID).Scan(&audit); err != nil {
+		t.Fatal(err)
+	}
+	events, err := json.Marshal(sink.events)
+	if err != nil || strings.Contains(audit+string(events)+logs.String(), "42.98765") {
+		t.Fatalf("night value in audit, event or log: %v", err)
 	}
 }
