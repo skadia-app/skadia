@@ -528,6 +528,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Automation rules and running imports that referred to a merged duplicate now refer to the kept item. A merge is rejected and names the rules to edit first when a rule would change its meaning, for example because it names both items or excludes the duplicate. Equipment usage rules with confirmed notification or webhook delivery have to be confirmed again after the merge; the merge lists them.
 - Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
 - When you look at your parts on an earlier day and add an entry to one of them, the form starts with that day instead of today.
+- The maintenance filters of the parts list also find parts that were mounted earlier but no longer are.
 - Opening a PDF receipt or document in the gear documents no longer reloads the preview over and over. If a preview cannot be loaded, it now says so and the document can still be deleted.
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.

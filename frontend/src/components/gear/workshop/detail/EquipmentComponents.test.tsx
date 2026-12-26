@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import type { PartsProps } from '../Parts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { detailHead, detailProps, workshopRow } from '@/test/workshopDetailFixtures'
@@ -7,9 +7,10 @@ import { EquipmentComponents } from './EquipmentComponents'
 
 const { parts, partDetail } = vi.hoisted(() => ({ parts: vi.fn(), partDetail: vi.fn() }))
 vi.mock('../Parts', () => ({
-  Parts: (props: { renderDetail: (id: string, close: () => void) => ReactNode }) => {
-    parts(props)
-    return <div>{props.renderDetail('chain', () => {})}</div>
+  Parts: (props: PartsProps) => {
+    const maintenance = props.maintenanceFor?.(props.view?.items ?? [])
+    parts({ ...props, maintenance })
+    return <div>{props.renderDetail?.('chain', vi.fn(), false, vi.fn(), maintenance?.get('chain'))}</div>
   },
 }))
 vi.mock('./UnprovenParts', () => ({ UnprovenParts: () => null }))

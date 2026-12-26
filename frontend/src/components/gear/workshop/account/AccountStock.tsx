@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { useWorkshop, type CostPosting, type WorkshopRow } from '@/api/workshop'
 import { useCurrencyOrder } from '../costs/currencyOrder'
 import { formatCostAmount } from '../costs/ledgerCommands'
-import { type WorkshopPartChange, type WorkshopPartMaintenance } from '../partPresentation'
+import { type WorkshopPartChange } from '../partPresentation'
 import { inlineLinkClass } from '../controls'
 import { partDate } from '../dates'
 import type { PartPlace } from '../partPlace'
-import { Parts } from '../Parts'
+import { Parts, type PartsProps } from '../Parts'
 import type { useWorkshopSelection } from '../selection'
 import { stockPurchaseSummary } from './stockPurchases'
 import { nameOf } from '../rows'
@@ -22,7 +22,7 @@ export interface AccountStockProps {
   place: PartPlace
   onPlaceChange: (place: PartPlace) => void
   onChange?: WorkshopPartChange
-  maintenance?: ReadonlyMap<string, WorkshopPartMaintenance>
+  maintenanceFor?: PartsProps['maintenanceFor']
   equipmentNames?: ReadonlyMap<string, string>
   renderImage?: (part: WorkshopRow) => ReactNode
 }

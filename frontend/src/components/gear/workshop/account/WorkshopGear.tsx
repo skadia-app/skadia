@@ -76,7 +76,6 @@ export function WorkshopGear({ view, draft }: WorkshopGearProps) {
   })
   const rows = editors.inventory
   const equipmentNames = gearNames(rows)
-  const maintenance = care.parts(rows, view.rotations ?? [], notice => links.openNotice(notice))
   // Phones wrap the tabs into rows of full-height targets instead of a strip that scrolls out of sight.
   const trigger = 'shrink-0 data-[state=active]:text-accent-DEFAULT max-sm:min-h-10 max-sm:flex-auto'
   // An account without equipment, parts or entries gets a welcome instead of tools for empty lists.
@@ -242,7 +241,7 @@ export function WorkshopGear({ view, draft }: WorkshopGearProps) {
           place={partPlace(links.search.get('place'))}
           onPlaceChange={place => links.edit({ place: place === 'all' ? null : place }, true)}
           onChange={editors.open}
-          maintenance={maintenance}
+          maintenanceFor={care.forList(rows, view.rotations ?? [], notice => links.openNotice(notice))}
           equipmentNames={equipmentNames}
           renderImage={row => workshopImage(row)}
         />

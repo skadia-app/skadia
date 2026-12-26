@@ -37,9 +37,6 @@ export function EquipmentComponents({
   const [partsOf, setPartsOf] = useState<string>()
   const care = useCareSummary(head.zone)
   const query = { view: 'equipment' as const, gear: gear.id }
-  const maintenance = care.parts(rows, head.rotations ?? [], notice =>
-    links.openNotice({ ...notice, gearId: notice.gearId ?? gear.id }),
-  )
   // Shoes or a rope are used as a whole: an empty list of parts says nothing about them.
   const layout = head.gear && equipmentStart(schema, head.gear.typeKey)
   const whole =
@@ -82,7 +79,9 @@ export function EquipmentComponents({
           selectedPartId={links.partId}
           onSelect={id => links.edit({ component: id })}
           onChange={editors.open}
-          maintenance={maintenance}
+          maintenanceFor={care.forList(rows, head.rotations ?? [], notice =>
+            links.openNotice({ ...notice, gearId: notice.gearId ?? gear.id }),
+          )}
           equipmentNames={equipmentNames}
           unplaced={links.search.get('unplaced') === '1'}
           onUnplacedChange={value => links.edit({ unplaced: value ? '1' : null }, true)}
@@ -109,7 +108,7 @@ export function EquipmentComponents({
             )
           }
           renderImage={row => workshopImage(row)}
-          renderDetail={(partId, close, beside, select) => (
+          renderDetail={(partId, close, beside, select, maintenance) => (
             <PartDetail
               partId={partId}
               query={query}
@@ -117,7 +116,7 @@ export function EquipmentComponents({
               onClose={close}
               beside={beside}
               onChange={editors.open}
-              maintenance={maintenance.get(partId)}
+              maintenance={maintenance}
               equipmentNames={equipmentNames}
               onCare={editors.openCare}
               onSelectPart={select}
