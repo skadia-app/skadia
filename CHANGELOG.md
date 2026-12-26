@@ -80,7 +80,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Statistics load faster for accounts with many merged recordings and soon after a large import.
 - Permanently removing a deleted account takes far less time if it has many activities, and deleting a single activity is faster too.
 - The heatmap and the tracks on the map load much faster in places you visit often. Lines are smooth instead of jagged, stay sharp when you zoom in further, and far fewer small recordings disappear when you zoom out.
-- The setting for hiding teleportation gaps now applies to every map with a heatmap, including the full-screen map, lift review and the segment editor.
+- The setting for hiding teleportation gaps now applies to every map with a heatmap, including the full-screen map, lift review and the segment editor. The settings also name the 2 km limit for the map.
 - Changes to the opacity and color of the heatmap and tracks appear immediately, without loading the map data again.
 - The minimum gap length for hiding teleportation gaps counts real metres on the map, as it already does for activities. In Central Europe, the default of 2 km hid gaps from about 1.3 km on before, and 300 m hid gaps from about 200 m on. Such gaps are connected with a straight line again. Set a lower value if you want to keep hiding them. Gaps of more than 2 km are not connected, even if the filter is off, because recordings are split there when they are saved. For very old heatmap data, administrators can run `scripts/cleanup_heatmap_teleport.sql`.
 - `POST /api/v1/admin/backfill-heatmap` returns the number of activities in `processed`. Before, it was the number of points. It now also removes activities that do not belong on the heatmap.

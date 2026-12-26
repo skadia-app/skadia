@@ -25,10 +25,12 @@ vi.mock('@/hooks/useCapabilities', () => ({
 vi.mock('@/lib/useEnrichmentSettings', () => ({
   useEnrichmentSettings: () => ({ settings: undefined, mutation: { mutate: vi.fn(), isPending: false } }),
 }))
-vi.mock('@/lib/useUnitFormatters', () => ({
-  useUnitFormatters: () => ({ formatDistanceCompact: (m: number) => `${m} m` }),
+const prefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' }))
+vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => 'user-1',
+  useUser: () => prefs,
 }))
-vi.mock('@/providers/UserProvider', () => ({ ANONYMOUS_USER_ID: 'anon', useCurrentUserId: () => 'user-1' }))
 
 import { HeatmapSettingsSection } from './HeatmapSettingsSection'
 
@@ -203,8 +205,17 @@ describe('heatmap and track settings', () => {
     screen.queryByRole<HTMLInputElement>('checkbox', { name: i18n.t('settingsPage.map.mapTracks') })
 
   beforeEach(() => {
+    prefs.units = 'metric'
     vi.mocked(fetchMapLayers).mockReset().mockResolvedValue({ layers: [], system_visibility: {} })
     vi.mocked(fetchUserMapLayers).mockReset().mockResolvedValue([])
+  })
+
+  it('explains the fixed map limit in the selected units even with the filter off', async () => {
+    const { rerender } = renderSection()
+    await waitFor(() => expect(mapTracks()).toHaveAccessibleDescription(/2 km/))
+    prefs.units = 'imperial'
+    rerender()
+    expect(mapTracks()).toHaveAccessibleDescription(/1,2 mi/)
   })
 
   it('offers no values to save until the stored ones are known', async () => {

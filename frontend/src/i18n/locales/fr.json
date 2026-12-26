@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Masquer les coupures de téléportation",
       "teleportDescription": "Filtre les lignes droites qui apparaissent quand l'enregistrement GPS a été arrêté puis redémarré ailleurs.",
       "mapTracks": "Carte (Heatmap & tracks)",
+      "mapGapLimit": "Sur la carte, les coupures de plus de {{distance}} ne sont jamais reliées, même si le filtre est désactivé.",
       "activityDetailView": "Vue détaillée d'activité",
       "minGapLength": "Longueur minimale de coupure"
     },

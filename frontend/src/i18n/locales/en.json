@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Hide teleportation gaps",
       "teleportDescription": "Filters out straight lines that appear when GPS recording was stopped and restarted somewhere else.",
       "mapTracks": "Map (Heatmap & tracks)",
+      "mapGapLimit": "The map never connects gaps longer than {{distance}}, even when the filter is off.",
       "activityDetailView": "Activity detail view",
       "minGapLength": "Minimum gap length"
     },

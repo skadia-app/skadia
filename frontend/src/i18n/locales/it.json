@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Nascondi interruzioni di teletrasporto",
       "teleportDescription": "Filtra le linee dritte che compaiono quando la registrazione GPS viene fermata e riavviata altrove.",
       "mapTracks": "Mappa (Heatmap & tracks)",
+      "mapGapLimit": "Sulla mappa, le interruzioni superiori a {{distance}} non vengono mai collegate, anche se il filtro è disattivato.",
       "activityDetailView": "Vista dettaglio attività",
       "minGapLength": "Lunghezza minima interruzione"
     },

@@ -5975,6 +5975,7 @@
       "hideTeleportGaps": "Teleportationslücken ausblenden",
       "teleportDescription": "Filtert gerade Linien heraus, die entstehen wenn die GPS-Aufzeichnung gestoppt und an einem anderen Ort wieder gestartet wurde.",
       "mapTracks": "Karte (Heatmap & Tracks)",
+      "mapGapLimit": "Auf der Karte werden Lücken über {{distance}} nie verbunden, auch wenn der Filter aus ist.",
       "activityDetailView": "Aktivitätsdetailansicht",
       "minGapLength": "Mindestlückenlänge"
     },
