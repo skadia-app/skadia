@@ -76,6 +76,7 @@ func TestBuildResolveRoutePlaceSQLUsesImportedMapDataAndNamedCoordinateOrder(t *
 	for _, want := range []string{
 		"FROM osm_ways",
 		"FROM osm_pois",
+		"ST_PointOnSurface(p.geom)",
 		"ST_SetSRID(ST_Point($2,$3),4326)",
 		"ST_MakeEnvelope($4,$5,$6,$7,4326)",
 		"ORDER BY distance_m NULLS LAST",
@@ -104,7 +105,7 @@ func TestBuildResolveRouteFeatureSQLFiltersSemanticFeatureKinds(t *testing.T) {
 	if !strings.Contains(sql, "category = 'still_water'") {
 		t.Fatalf("feature SQL missing lake filter:\n%s", sql)
 	}
-	if !strings.Contains(sql, "ele AS ele_m") || !strings.Contains(sql, "geometry_kind") {
+	if !strings.Contains(sql, "ST_PointOnSurface(p.geom)") || !strings.Contains(sql, "ele AS ele_m") || !strings.Contains(sql, "geometry_kind") {
 		t.Fatalf("feature SQL missing elevation or geometry metadata:\n%s", sql)
 	}
 	if len(params) != 2 {

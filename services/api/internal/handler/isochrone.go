@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"sort"
-	"strings"
 
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/encoding/wkb"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
@@ -277,27 +277,15 @@ func (h *Handler) queryPOIsInHull(r *http.Request, hull orb.Ring, poiTypes []str
 		return nil, fmt.Errorf("WKB marshal: %w", err)
 	}
 
-	// Build category filter with parameterized placeholders.
-	// poiTypes are category names from osm_pois.category.
-	placeholders := make([]string, len(poiTypes))
-	args := make([]any, 0, len(poiTypes)+1)
-	args = append(args, wkbBytes) // $1
-	for i, pt := range poiTypes {
-		args = append(args, pt)
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
-	}
-
-	query := fmt.Sprintf(`
-		SELECT osm_id, COALESCE(name, ''), category,
-		       ST_Y(geom), ST_X(geom)
-		FROM osm_pois
-		WHERE ST_Intersects(geom, ST_GeomFromWKB($1, 4326))
-		  AND category IN (%s)
+	query := `
+		SELECT osm_id, COALESCE(name, ''), category, ` + pois.CoordinatesSQL + `
+		FROM osm_pois p
+		WHERE ` + pois.VisibleParkingSQL + `
+		  AND category = ANY($2)
+		  AND ` + pois.InAreaSQL("ST_GeomFromWKB($1, 4326)") + `
 		ORDER BY name
-		LIMIT 200
-	`, strings.Join(placeholders, ", "))
-
-	rows, err := h.DB.Pool.Query(r.Context(), query, args...)
+		LIMIT 200`
+	rows, err := h.DB.Pool.Query(r.Context(), query, wkbBytes, poiTypes)
 	if err != nil {
 		return nil, fmt.Errorf("POI query: %w", err)
 	}
