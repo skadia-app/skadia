@@ -573,6 +573,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Numbers, dates and file sizes follow the language of the app, including the axes and tooltips of charts. Before, many values had a decimal point in every language or followed the language of the browser. Large values on the axes of the training statistics have one decimal: 1,500 and 1,800 hours were both shown as 2k.
 - Entry and exit times of dives, the times of lifts, the time of the heart rate variability on the page of an activity and the heart rate chart of the activity editor use the time zone of the activity. Before, they used the one of the browser.
 - The day of a document and of a service entry of equipment is no longer shown a day early in time zones west of UTC. A service entry with a time shows its day in the time zone of your account.
+- Removing a push device with a malformed ID answers “not found” like an unknown ID. Before, it was a server error.
 
 ### Security
 
@@ -597,6 +598,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Skadia no longer stores the access tokens it receives when you sign in with Strava or Google, and the update removes the ones stored before. Signing in this way no longer needs `OAUTH_ENCRYPTION_KEY`: a provider that has a client ID and a client secret is offered after the update even if it was off because that key was missing. Keep the key anyway: it can still be needed to read stored passwords and keys. `GET /api/v1/admin/settings` no longer returns `oauth_encryption_configured`.
 - The update removes stored API keys of AI model roles that no longer exist. No page showed them.
 - Database access for a signed-in account follows two row rules per table: one that allows its rows and one that limits access to them. If the update finds a row rule for this access that Skadia did not install, it stops without changes and says what to do.
+- Registering, listing and removing push devices now use account-bound database permissions. Each registration belongs to exactly one account.
 
 ---
 

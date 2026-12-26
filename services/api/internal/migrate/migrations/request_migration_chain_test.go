@@ -20,6 +20,7 @@ var requestMigrationChain = []string{
 	"activity_recordings_view", "activity_lift_reads", "workout_request_reads", "notification_request_reads",
 	"counted_activities_view", "summits_of_counting_activities", "deleted_account_segments", "contribution_outings",
 	"stored_analytics_request_reads", "request_account_scope", "request_account_profile", "route_request_reads",
+	"push_device_request_rules",
 }
 
 // requestMigrationsFrom returns the chain from topic on, oldest first, and

@@ -601,7 +601,7 @@ func accountRestartDatabaseState(t *testing.T, db *database.DB) string {
 	var snapshot string
 	if err := db.Pool.QueryRow(t.Context(), `SELECT jsonb_build_object(
 		'roles',(SELECT jsonb_agg(jsonb_build_array(rolname,rolsuper,rolinherit,rolcreaterole,rolcanlogin,rolbypassrls) ORDER BY rolname)
-			FROM pg_roles WHERE rolname IN (public.skadia_db_role('skadia_request'),public.skadia_db_role('skadia_readonly'),public.skadia_db_role('skadia_stream'))),
+			FROM pg_roles WHERE rolname IN (public.skadia_db_role('skadia_request'),public.skadia_db_role('skadia_readonly'),public.skadia_db_role('skadia_stream'),public.skadia_db_role('skadia_push'))),
 		'relations',(SELECT jsonb_agg(jsonb_build_array(relname,relowner,relacl,reloptions,relrowsecurity,relforcerowsecurity,
 			CASE WHEN relkind='v' THEN pg_get_viewdef(oid,true) END) ORDER BY relname) FROM pg_class WHERE oid IN
 			('public.users'::regclass,'public.best_efforts'::regclass,'public.best_effort_exclusions'::regclass,'public.skadia_activity_zone_profile'::regclass)),

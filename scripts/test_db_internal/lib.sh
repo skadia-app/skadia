@@ -158,27 +158,19 @@ SELECT format('COMMENT ON DATABASE %I IS %L', :'db',
 SQL
 }
 
-# DROP DATABASE leaves its roles in the cluster. Capture the exact
-# scoped role OIDs before dropping, requiring a local object dependency and
-# the migration marker. No role is removed when DROP DATABASE fails.
+# DROP DATABASE leaves its roles in the cluster. Migrations mark every role
+# they create for a database: capture the OIDs of the marked roles before
+# dropping. Going by the mark also removes a role the database no longer
+# refers to, and stays complete when a migration adds another role. DROP ROLE
+# fails by itself while another database still uses the role. No role is
+# removed when DROP DATABASE fails.
 drop_test_database() {
   local db="$1"
   psql_admin --set=db="$db" --set=VERBOSITY="${2:-default}" <<'SQL'
-WITH target AS (
-  SELECT oid, CASE WHEN datname::text COLLATE "C" ~ '^[a-z0-9][a-z0-9_]{0,45}$'
-      THEN '_' || datname
-      ELSE '__' || left(encode(sha256(convert_to(datname::text, 'UTF8')), 'hex'), 40)
-    END AS suffix
-  FROM pg_database WHERE datname = :'db'
-)
 SELECT coalesce(array_agg(r.oid), '{}'::oid[]) AS scoped_roles
-FROM target d JOIN pg_roles r
-  ON r.rolname IN ('skadia_readonly' || d.suffix, 'skadia_sql_agent' || d.suffix, 'skadia_tiles' || d.suffix,
-                   'skadia_request' || d.suffix, 'skadia_stream' || d.suffix)
+FROM pg_roles r
 WHERE shobj_description(r.oid, 'pg_authid') = 'Skadia database role for ' || :'db'
-  AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
-  AND EXISTS (SELECT FROM pg_shdepend s WHERE s.dbid = d.oid
-              AND s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid) \gset
+  AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls) \gset
 DROP DATABASE IF EXISTS :"db";
 SELECT format('DROP ROLE %I', rolname) FROM pg_roles
 WHERE oid = ANY(:'scoped_roles'::oid[])

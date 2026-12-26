@@ -83,6 +83,11 @@ func (h *Handler) DeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID := chi.URLParam(r, "id")
+	// An ID the database cannot read names no registration.
+	if !httputil.IsDatabaseUUID(deviceID) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "device not found", r.URL.Path)
+		return
+	}
 
 	if err := h.DB.DeleteDevice(r.Context(), deviceID, userID); httputil.HandleDBErr(w, r, err, "device not found") {
 		return
