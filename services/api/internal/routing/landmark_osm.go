@@ -94,7 +94,7 @@ func SelectCrossingSeedsSQL(ctx context.Context, pool *pgxpool.Pool,
 	west, south, east, north float64) ([]OSMLandmark, error) {
 	rows, err := pool.Query(ctx, `
 		WITH candidates AS (
-			SELECT DISTINCT ON (osm_id)
+			SELECT DISTINCT ON (osm_type, osm_id)
 			       osm_id, COALESCE(name, '') AS name,
 			       `+pois.CoordinatesSQL+`, ele, geom
 			FROM osm_pois p
