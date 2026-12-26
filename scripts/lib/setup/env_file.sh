@@ -213,11 +213,12 @@ generate_secret() {
 }
 
 # encryption_key_outside_env — prints an encryption key variable that this shell
-# sets and .env does not set to the same value. Compose prefers the shell.
+# sets and .env does not set to the same value. Compose prefers the shell,
+# even if it explicitly sets a variable to an empty string.
 encryption_key_outside_env() {
     local key
     for key in {,SETTINGS_,OAUTH_,LLM_,KOMOOT_}ENCRYPTION_KEY{,_FILE}; do
-        if [ -n "${!key:-}" ] && [ "${!key}" != "$(env_get "$key")" ]; then
+        if [ -n "${!key+x}" ] && [ "${!key}" != "$(env_get "$key")" ]; then
             printf '%s\n' "$key"
             return 0
         fi

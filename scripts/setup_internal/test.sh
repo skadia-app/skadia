@@ -3377,6 +3377,11 @@ test_unclear_encryption_key_is_left_to_the_administrator() {
     assert_not_contains "from-shell" "$TMPDIR/out"
     check_encryption_keys 'ENCRYPTION_KEY=own' 'ENCRYPTION_KEY=own'
     assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
+    # An empty override can change which of the older keys was in use.
+    export SETTINGS_ENCRYPTION_KEY=""
+    lines=$'SETTINGS_ENCRYPTION_KEY=unused\nOAUTH_ENCRYPTION_KEY=active'
+    check_encryption_keys "$lines" "$lines"
+    assert_contains "SETTINGS_ENCRYPTION_KEY is set in this shell" "$TMPDIR/out"
     export SETTINGS_ENCRYPTION_KEY=same
     check_encryption_keys 'SETTINGS_ENCRYPTION_KEY=same' $'SETTINGS_ENCRYPTION_KEY=same\nENCRYPTION_KEY=same'
 }
