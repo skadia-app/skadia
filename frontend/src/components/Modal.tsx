@@ -3,8 +3,12 @@ import { createPortal } from 'react-dom'
 import { ModalShell } from '@/components/ui/ModalShell'
 import type { ModalConfig, PromptModalConfig } from '@/lib/modal'
 import { useModal } from '@/lib/modal'
-import { useAccentColor } from '@/lib/accentColor'
 import { useTranslation } from 'react-i18next'
+
+const buttonBase =
+  'cursor-pointer px-4 py-2 rounded-md font-medium text-sm transition-colors whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50'
+const primaryButton = `${buttonBase} bg-accent-DEFAULT hover:bg-accent-600 text-white`
+const destructiveButton = `${buttonBase} bg-red-600 hover:bg-red-700 text-white`
 
 interface ModalItemProps {
   modal: ModalConfig
@@ -13,7 +17,6 @@ interface ModalItemProps {
 function ModalItem({ modal }: ModalItemProps) {
   const { closeModal } = useModal()
   const [isLoading, setIsLoading] = useState(false)
-  const { accent } = useAccentColor()
 
   const handleButtonClick = async (button: ModalConfig['buttons'][0]) => {
     try {
@@ -60,12 +63,7 @@ function ModalItem({ modal }: ModalItemProps) {
             key={`${modal.id}-btn-${idx}`}
             onClick={() => handleButtonClick(button)}
             disabled={isLoading}
-            className={`cursor-pointer px-4 py-2 rounded-md font-medium text-sm transition-colors whitespace-nowrap disabled:cursor-not-allowed ${
-              button.variant === 'destructive'
-                ? 'bg-red-500 hover:bg-red-600 text-white disabled:opacity-50 disabled:cursor-not-allowed'
-                : 'text-white disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90'
-            }`}
-            style={button.variant !== 'destructive' ? { backgroundColor: accent.shade500 } : {}}
+            className={button.variant === 'destructive' ? destructiveButton : primaryButton}
           >
             {button.label}
           </button>
@@ -85,7 +83,6 @@ function PromptModalItem({ config }: PromptModalItemProps) {
   const [isLoading, setIsLoading] = useState(false)
   const titleId = useId()
   const { closePromptModal } = useModal()
-  const { accent } = useAccentColor()
 
   const cancel = () => {
     closePromptModal()
@@ -139,16 +136,11 @@ function PromptModalItem({ config }: PromptModalItemProps) {
         <button
           onClick={cancel}
           disabled={isLoading}
-          className="cursor-pointer px-4 py-2 rounded-md font-medium text-sm transition-colors whitespace-nowrap disabled:cursor-not-allowed bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-50 disabled:opacity-50"
+          className={`${buttonBase} bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-50`}
         >
           {t('common.cancel')}
         </button>
-        <button
-          onClick={handleConfirm}
-          disabled={isLoading}
-          className="cursor-pointer px-4 py-2 rounded-md font-medium text-sm transition-colors whitespace-nowrap disabled:cursor-not-allowed text-white disabled:opacity-50 hover:opacity-90"
-          style={{ backgroundColor: accent.shade500 }}
-        >
+        <button onClick={handleConfirm} disabled={isLoading} className={primaryButton}>
           OK
         </button>
       </div>

@@ -293,9 +293,9 @@ export default function App() {
                 </Suspense>
               </ErrorBoundary>
             </GlobalSportSettingsProvider>
+            <ModalContainer />
           </AccentColorProvider>
           <ToastContainer />
-          <ModalContainer />
         </ModalProvider>
       </ToastProvider>
     </ThemeProvider>
