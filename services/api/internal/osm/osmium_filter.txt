@@ -1,41 +1,36 @@
-# Wege (Ways)
-w/highway
-w/waterway
-w/railway
-w/piste:type
-w/aerialway
+# Way tables
+w/highway=path,footway,cycleway,track,bridleway,steps,pedestrian,living_street,residential,unclassified,service,tertiary,tertiary_link,secondary,secondary_link,primary,primary_link,trunk,trunk_link,motorway,motorway_link,via_ferrata
 w/route=ferry
-w/natural=wood,glacier,wetland,coastline,water
-w/landuse
-w/leisure=park,nature_reserve,golf_course,pitch,track,swimming_pool,shooting_range
+w/aerialway=gondola,cable_car,chair_lift,mixed_lift,drag_lift,t-bar,j-bar,platter,rope_tow,magic_carpet,goods,zip_line
+w/waterway=river,stream,canal,drain,pond
+w/railway=rail,light_rail,narrow_gauge,subway
+w/piste:type
+# Areas
+n/landuse=cemetery
+wr/landuse=forest,wood,reservoir,cemetery,farmland,industrial,retail,commercial,quarry,residential,military,landfill
+wr/natural=wood,water,glacier,wetland
 w/aeroway=aerodrome
-w/boundary=protected_area,national_park,administrative
-# POI-Nodes
-n/amenity
-n/tourism
-n/shop
-n/sport
-n/information
-n/place
-n/natural=peak,saddle,glacier,cave_entrance,volcano,spring,hot_spring
-n/highway=bus_stop
-n/railway=station,halt,tram_stop
-n/aerialway=station
-n/leisure=swimming_pool,firepit,picnic_table,fitness_station,sports_centre,pitch,golf_course,shooting_range
-n/aeroway=aerodrome
-n/power=generator
-n/man_made=tower,observation_tower,cross,survey_point
-n/historic
-n/barrier=gate,lift_gate,cattle_grid,bollard,cycle_barrier
-n/building=chapel
-n/waterway=waterfall
-n/mountain_pass=yes
-w/mountain_pass=yes
 # Relations
-r/type=route,multipolygon,boundary
 r/route=bicycle,hiking,foot,mtb,ski,running,ferry,via_ferrata,horse
-r/boundary=protected_area,national_park,administrative
-r/natural=wood,wetland,glacier,water
-r/landuse
-r/leisure=park,nature_reserve
+r/boundary=administrative,national_park,protected_area
 r/piste:type
+# Places (node, outline or relation)
+nwr/natural=peak,volcano,saddle,spring,hot_spring,cave_entrance,beach,rock
+nwr/mountain_pass=yes
+nwr/place=city,town,village,hamlet,suburb,neighbourhood,isolated_dwelling
+nwr/amenity=restaurant,cafe,pub,biergarten,fast_food,ice_cream,bar,food_court,shelter,drinking_water,toilets,bicycle_repair_station,bicycle_parking,compressed_air,charging_station,bus_station,ferry_terminal,parking,bbq,place_of_worship
+nwr/tourism=hotel,hostel,motel,guest_house,alpine_hut,wilderness_hut,viewpoint,camp_site,caravan_site,picnic_site
+nwr/information=guidepost,board,map,office
+nwr/highway=bus_stop
+nwr/railway=station,halt,tram_stop
+nwr/aerialway=station
+nr/aeroway=aerodrome
+nwr/man_made=tower,observation_tower,cross,survey_point,cairn,windmill
+nwr/shop=supermarket,convenience,bakery,butcher,outdoor,sports,bicycle
+nwr/sport=climbing
+nwr/leisure=fitness_station,sports_centre,swimming_pool,pitch,golf_course,shooting_range,firepit,picnic_table,swimming_area
+nwr/waterway=waterfall
+nwr/historic
+nwr/building=chapel
+nwr/barrier=gate,lift_gate,cattle_grid,bollard,cycle_barrier
+nwr/generator:source=wind
