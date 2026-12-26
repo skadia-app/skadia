@@ -5305,7 +5305,6 @@
       "overload": "Sovraccarico (−30…−10)",
       "severeOverload": "Sovraccarico severo (<−30)"
     },
-    "to": "a",
     "rangeLabels": {
       "1m": "1M",
       "3m": "3M",

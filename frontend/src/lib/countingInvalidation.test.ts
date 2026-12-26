@@ -40,8 +40,8 @@ describe('invalidateAfterCountingEdit', () => {
     [{ visibility: 'private' as const }, true],
   ])('after %o', (change, refreshes) => {
     const qc = new QueryClient()
-    qc.setQueryData(['pmc'], {})
+    qc.setQueryData(['calendar-pmc'], {})
     invalidateAfterCountingEdit(qc, counted, { ...counted, ...change })
-    expect(qc.getQueryState(['pmc'])?.isInvalidated).toBe(refreshes)
+    expect(qc.getQueryState(['calendar-pmc'])?.isInvalidated).toBe(refreshes)
   })
 })

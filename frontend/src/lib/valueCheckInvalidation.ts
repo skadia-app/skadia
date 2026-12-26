@@ -176,7 +176,6 @@ export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
   'lifetime-stats',
   'eddington',
   'distributions',
-  'pmc',
   'calendar-pmc',
   'yearly-overview',
   'sport-type-stats',

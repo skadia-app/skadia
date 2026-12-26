@@ -18,7 +18,6 @@ describe('invalidateAfterFusion', () => {
       ['fusion-queue'],
       ['recording-groups'],
       ['analytics', 'pmc-extended', 'x'],
-      ['pmc', 'x', 'y'],
       ['calendar-pmc', 'x', 'y'],
       ['lifetime-stats', 'x'],
       ['power-curve', 'x'],

@@ -5305,7 +5305,6 @@
       "overload": "Überbelastung (−30…−10)",
       "severeOverload": "Überlastung (<−30)"
     },
-    "to": "bis",
     "rangeLabels": {
       "1m": "1M",
       "3m": "3M",

@@ -649,7 +649,7 @@ describe('useActiveJobs job transitions', () => {
       const { invalidateSpy, push } = await setupHook([job])
       invalidateSpy.mockClear()
       await push([{ ...job, status }])
-      for (const key of ['pmc', 'gear', 'segment', 'summit-tile-version', 'activities']) {
+      for (const key of ['analytics', 'gear', 'segment', 'summit-tile-version', 'activities']) {
         expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
       }
       expect(notification).not.toHaveBeenCalled()
@@ -666,7 +666,7 @@ describe('useActiveJobs job transitions', () => {
     const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
     invalidateSpy.mockClear()
     await push([{ ...job, status }])
-    for (const key of ['pmc', 'calendar-pmc', 'activity', 'activities']) {
+    for (const key of ['analytics', 'calendar-pmc', 'activity', 'activities']) {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
     }
   })
@@ -676,7 +676,7 @@ describe('useActiveJobs job transitions', () => {
     try {
       const queryClient = new QueryClient()
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
-      const refreshes = () => invalidateSpy.mock.calls.filter(([f]) => f?.queryKey?.[0] === 'pmc').length
+      const refreshes = () => invalidateSpy.mock.calls.filter(([f]) => f?.queryKey?.[0] === 'analytics').length
       const job = makeJob({ job_type: 'counting_refresh', status: 'completed' })
       invalidateQueriesForCompletedJob(queryClient, job)
       expect(refreshes()).toBe(1)
