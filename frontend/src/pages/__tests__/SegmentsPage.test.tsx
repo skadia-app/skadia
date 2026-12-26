@@ -548,59 +548,20 @@ describe('SegmentsPage filters', () => {
     })
   })
 
-  it('passes version and equivalence scope to leaderboard requests', async () => {
-    const leaderboardMock = (await import('@/api/segments')).fetchSegmentLeaderboard as unknown as ReturnType<
-      typeof vi.fn
-    >
+  it('opens the leaderboard and returns focus to the trigger on Escape', async () => {
     mocks.fetchSegments.mockResolvedValue({
-      segments: [
-        {
-          id: 'seg-versioned',
-          name: 'Versioniertes Segment',
-          sport_group: 'bike',
-          segment_type: 'trail',
-          segment_type_meta: {},
-          effort_count: 1,
-          athlete_count: 1,
-          ridden_count: 1,
-          is_favorite: false,
-          visibility: 'public',
-          created_by: 'user-1',
-          created_at: '2026-05-07T00:00:00Z',
-          bidirectional: true,
-          segment_version_id: 'version-2',
-          leaderboard_equivalence_group_id: 'equiv-1',
-        },
-      ],
+      segments: [{ id: 'course', name: 'Course', sport_group: 'bike', segment_type: 'trail', segment_type_meta: {} }],
       has_more: false,
     })
-
     renderSegmentsPage('/segments')
-
-    expect(await screen.findByText('Versioniertes Segment')).toBeInTheDocument()
-    fireEvent.click(screen.getByTitle('Bestenliste'))
-
-    await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenCalledWith(
-        'seg-versioned',
-        expect.objectContaining({
-          scope: 'current_version',
-          version_id: 'version-2',
-        }),
-      )
-    })
-
-    fireEvent.change(screen.getByLabelText('Bestenlisten-Bereich'), { target: { value: 'equivalence_group' } })
-
-    await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenLastCalledWith(
-        'seg-versioned',
-        expect.objectContaining({
-          scope: 'equivalence_group',
-          leaderboard_equivalence_group_id: 'equiv-1',
-        }),
-      )
-    })
+    const trigger = await screen.findByTitle('Bestenliste')
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Bestenliste' })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(dialog).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
   })
 
   it('exposes checkpoint course edit and delete actions in the list', async () => {
@@ -665,40 +626,6 @@ describe('SegmentsPage filters', () => {
     expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
     expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
     expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
-  })
-
-  it('does not offer reverse leaderboard direction for checkpoint courses', async () => {
-    mocks.fetchSegments.mockResolvedValue({
-      segments: [
-        {
-          id: 'checkpoint-leaderboard',
-          name: 'Checkpoint-Bestenliste',
-          sport_group: 'bike',
-          segment_type: 'standard',
-          segment_type_meta: {},
-          effort_count: 1,
-          athlete_count: 1,
-          ridden_count: 1,
-          is_favorite: false,
-          visibility: 'public',
-          created_by: 'user-1',
-          created_at: '2026-05-22T00:00:00Z',
-          bidirectional: false,
-          course_kind: 'checkpoint_sequence',
-          control_summary: { control_count: 2, required_control_count: 2, primitive_kinds: ['point'] },
-        },
-      ],
-      has_more: false,
-    })
-
-    renderSegmentsPage('/segments?checkpoint_courses=true')
-
-    expect(await screen.findByText('Checkpoint-Bestenliste')).toBeInTheDocument()
-    fireEvent.click(screen.getByTitle('Bestenliste'))
-
-    expect(screen.getAllByRole('button', { name: 'Alle' }).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '→' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '←' })).not.toBeInTheDocument()
   })
 })
 

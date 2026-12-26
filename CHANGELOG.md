@@ -202,6 +202,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.
 - Segment times, leaderboards and personal records refresh after a recalculation, even when it finishes between updates or only some activities are processed successfully.
 - The date range on the segment page uses the days shown in the list. Before, rides recorded in another time zone could be missing on the first or last day.
 - The page of a checkpoint course without a version valid today opens again. Before, it said that the segment was not found.
