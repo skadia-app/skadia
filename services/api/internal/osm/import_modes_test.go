@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 // Two parts of a rectangle exercise the real extract, filter and both
@@ -82,9 +83,10 @@ w11 v1 t2026-01-01T00:00:00Z Tamenity=parking Nn3,n4,n5,n3
 		t.Fatal(err)
 	}
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(tables) != 15 {
-		t.Fatalf("found %d tables: %v", len(tables), err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	osmtest.CheckImportTables(t, tables, "osm_way_regions", "osm_route_regions")
 	for _, table := range tables {
 		query := fmt.Sprintf(`SELECT EXISTS(
 			(TABLE staging_rectangle_slim.%[1]s EXCEPT ALL TABLE staging_rectangle_ram.%[1]s)

@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // sanitizeStagingSchema validates a staging schema name contains only safe characters.
@@ -145,7 +147,7 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 	}
 
 	// Step 3: Remove region ownership from junction tables.
-	for _, jt := range []string{"osm_way_regions", "osm_route_regions"} {
+	for _, jt := range osmtables.Names(osmtables.Junction) {
 		if _, err := q.Exec(ctx,
 			fmt.Sprintf("DELETE FROM %s WHERE region_id = $1", jt), regionID); err != nil {
 			return fmt.Errorf("clear %s: %w", jt, err)
@@ -161,11 +163,7 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 	}
 
 	// Step 5: All tables with source_region.
-	for _, table := range []string{
-		"osm_pois", "osm_forests", "osm_boundaries", "osm_landuse",
-		"osm_railways", "osm_waterways", "osm_waters", "osm_glaciers",
-		"osm_wetlands", "osm_pistes", "osm_piste_areas", "osm_lifts",
-	} {
+	for _, table := range osmtables.Names(osmtables.SourceRegion) {
 		if _, err := q.Exec(ctx,
 			fmt.Sprintf("DELETE FROM %s WHERE source_region = $1", table), regionID); err != nil {
 			return fmt.Errorf("clear %s: %w", table, err)
@@ -359,12 +357,7 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	}
 
 	// === All other tables: dynamic columns + source_region ===
-	otherTables := []string{
-		"osm_pois", "osm_forests", "osm_boundaries", "osm_landuse",
-		"osm_railways", "osm_waterways", "osm_waters", "osm_glaciers",
-		"osm_wetlands", "osm_pistes", "osm_piste_areas", "osm_lifts",
-	}
-	for _, table := range otherTables {
+	for _, table := range osmtables.Names(osmtables.SourceRegion) {
 		cols, err := getStagingColumns(table)
 		if err != nil {
 			return fmt.Errorf("get %s columns: %w", table, err)

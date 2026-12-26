@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // validWKTRe validates that a WKT string is a safe POLYGON (defense in depth against SQL injection).
@@ -295,7 +296,7 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 // A table that still cannot be read in full afterwards gets the copy-based
 // table repair (repairCorruptedTable).
 func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
-	tables := []string{"osm_ways", "osm_routes", "osm_route_way_members"}
+	tables := append(osmtables.Names(osmtables.ViaJunction), osmtables.Names(osmtables.ViaRoute)...)
 
 	// Step 1: REINDEX — most XX001 errors are corrupted indexes, not table data.
 	for _, table := range tables {
@@ -307,7 +308,10 @@ func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 
 	// Step 2: table repair for the non-osm_ways tables (osm_ways is too
 	// large to copy), only when a full read still fails after the REINDEX.
-	for _, table := range []string{"osm_routes", "osm_route_way_members"} {
+	for _, table := range tables {
+		if table == "osm_ways" {
+			continue
+		}
 		var rows int64
 		probeErr := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rows)
 		if probeErr == nil {
