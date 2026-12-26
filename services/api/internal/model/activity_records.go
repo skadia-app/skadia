@@ -2,7 +2,8 @@ package model
 
 import "time"
 
-// LapRecord holds extracted lap data from FIT lap messages.
+// LapRecord holds an imported lap. Its plain fields keep their Go names in
+// ActivityData JSON, including the strings that the API omits when empty.
 type LapRecord struct {
 	ID                string // client-side UUID, generated before INSERT
 	MessageIndex      int
@@ -42,102 +43,7 @@ type LapRecord struct {
 	AvgAltitudeM      float64
 	MaxAltitudeM      float64
 	MinAltitudeM      float64
-	// FIT SDK — Cycles/Strokes
-	TotalCycles           *int32   `json:"-"`
-	TotalFatCalories      *int32   `json:"-"`
-	AvgStrokeDistanceM    *float64 `json:"-"`
-	FirstLengthIndex      *int32   `json:"-"`
-	AvgFractionalCadence  *float64 `json:"-"`
-	MaxFractionalCadence  *float64 `json:"-"`
-	TotalFractionalCycles *float64 `json:"-"`
-	StrokeCount           []int32  `json:"-"`
-	ZoneCount             []int32  `json:"-"`
-	// FIT SDK — Running Dynamics
-	AvgVerticalOscillationMm *float64 `json:"-"`
-	AvgStanceTimeMs          *float64 `json:"-"`
-	AvgStanceTimePct         *float64 `json:"-"`
-	AvgStanceTimeBalancePct  *float64 `json:"-"`
-	AvgStepLengthMm          *float64 `json:"-"`
-	AvgVerticalRatioPct      *float64 `json:"-"`
-	// FIT SDK — Grade
-	AvgGradePct    *float64 `json:"-"`
-	AvgPosGradePct *float64 `json:"-"`
-	AvgNegGradePct *float64 `json:"-"`
-	MaxPosGradePct *float64 `json:"-"`
-	MaxNegGradePct *float64 `json:"-"`
-	// FIT SDK — Vertical Speed
-	AvgPosVerticalSpeedMs *float64 `json:"-"`
-	AvgNegVerticalSpeedMs *float64 `json:"-"`
-	MaxPosVerticalSpeedMs *float64 `json:"-"`
-	MaxNegVerticalSpeedMs *float64 `json:"-"`
-	AvgVamMs              *float64 `json:"-"`
-	// FIT SDK — Temperature Extended
-	MaxTemperatureC     *int16   `json:"-"`
-	MinTemperatureC     *int16   `json:"-"`
-	AvgCoreTemperatureC *float64 `json:"-"`
-	MinCoreTemperatureC *float64 `json:"-"`
-	MaxCoreTemperatureC *float64 `json:"-"`
-	// FIT SDK — Pedal Analytics (15)
-	AvgLeftTorqueEffectivenessPct  *float64 `json:"-"`
-	AvgRightTorqueEffectivenessPct *float64 `json:"-"`
-	AvgLeftPedalSmoothnessPct      *float64 `json:"-"`
-	AvgRightPedalSmoothnessPct     *float64 `json:"-"`
-	AvgCombinedPedalSmoothnessPct  *float64 `json:"-"`
-	AvgLeftPcoMm                   *int16   `json:"-"`
-	AvgRightPcoMm                  *int16   `json:"-"`
-	AvgLeftPowerPhaseStartDeg      *float64 `json:"-"`
-	AvgLeftPowerPhaseEndDeg        *float64 `json:"-"`
-	AvgLeftPowerPhasePeakStartDeg  *float64 `json:"-"`
-	AvgLeftPowerPhasePeakEndDeg    *float64 `json:"-"`
-	AvgRightPowerPhaseStartDeg     *float64 `json:"-"`
-	AvgRightPowerPhaseEndDeg       *float64 `json:"-"`
-	AvgRightPowerPhasePeakStartDeg *float64 `json:"-"`
-	AvgRightPowerPhasePeakEndDeg   *float64 `json:"-"`
-	// FIT SDK — Power/Cadence by Position
-	AvgPowerPositionW  []int32 `json:"-"`
-	MaxPowerPositionW  []int32 `json:"-"`
-	AvgCadencePosition []int16 `json:"-"`
-	MaxCadencePosition []int16 `json:"-"`
-	// FIT SDK — Standing/Sitting
-	TimeStandingS *float64 `json:"-"`
-	StandCount    *int32   `json:"-"`
-	// FIT SDK — L/R Balance
-	LeftRightBalance *float64 `json:"-"`
-	// FIT SDK — E-Bike
-	AvgLevMotorPowerW        *int32   `json:"-"`
-	MaxLevMotorPowerW        *int32   `json:"-"`
-	LevBatteryConsumptionPct *float64 `json:"-"`
-	// FIT SDK — Grit/Flow
-	TotalGrit *float64 `json:"-"`
-	TotalFlow *float64 `json:"-"`
-	AvgGrit   *float64 `json:"-"`
-	AvgFlow   *float64 `json:"-"`
-	// FIT SDK — Jumps
-	JumpCount *int32 `json:"-"`
-	// FIT SDK — Scores
-	PlayerScore   *int32 `json:"-"`
-	OpponentScore *int32 `json:"-"`
-	// FIT SDK — Hemoglobin (arrays for multi-sensor)
-	AvgTotalHemoglobinConc    []float64 `json:"-"`
-	MinTotalHemoglobinConc    []float64 `json:"-"`
-	MaxTotalHemoglobinConc    []float64 `json:"-"`
-	AvgSaturatedHemoglobinPct []float64 `json:"-"`
-	MinSaturatedHemoglobinPct []float64 `json:"-"`
-	MaxSaturatedHemoglobinPct []float64 `json:"-"`
-	// FIT SDK — Diving
-	AvgDepthM *float64 `json:"-"`
-	MaxDepthM *float64 `json:"-"`
-	// FIT SDK — Respiration
-	AvgRespirationRate *float64 `json:"-"`
-	MaxRespirationRate *float64 `json:"-"`
-	// FIT SDK — Altitude Extended
-	TotalFractionalAscentM  *float64 `json:"-"`
-	TotalFractionalDescentM *float64 `json:"-"`
-	// FIT SDK — Misc
-	RepetitionNum *int32 `json:"-"`
-	WktStepIndex  *int16 `json:"-"`
-	EventGroup    *int16 `json:"-"`
-	GpsAccuracyM  *int16 `json:"-"`
+	LapMetrics        `json:"-"`
 }
 
 // LapResponse is the API response for a single lap.
@@ -179,6 +85,12 @@ type LapResponse struct {
 	AvgAltitudeM      *float64   `json:"avg_altitude_m,omitempty"`
 	MaxAltitudeM      *float64   `json:"max_altitude_m,omitempty"`
 	MinAltitudeM      *float64   `json:"min_altitude_m,omitempty"`
+	LapMetrics
+}
+
+// LapMetrics holds measurements with the same representation on import and
+// readback. Their JSON tags apply only to LapResponse.
+type LapMetrics struct {
 	// FIT SDK — Cycles/Strokes
 	TotalCycles           *int32   `json:"total_cycles,omitempty"`
 	TotalFatCalories      *int32   `json:"total_fat_calories,omitempty"`

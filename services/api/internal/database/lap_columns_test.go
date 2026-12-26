@@ -16,14 +16,15 @@ import (
 func fillLapFields(t *testing.T, row any) {
 	t.Helper()
 	v := reflect.ValueOf(row).Elem()
-	for i := range v.NumField() {
-		name := v.Type().Field(i).Name
+	n := 0
+	for field, dest := range columnFields(v) {
+		n++
+		name := field.Name
 		if name == "ID" {
 			continue
 		}
-		n := i + 1
 		var value any
-		switch v.Field(i).Interface().(type) {
+		switch dest.Interface().(type) {
 		case time.Time:
 			value = time.Date(2001, 2, 3, 4, 5, n, 0, time.UTC)
 		case *time.Time:
@@ -53,9 +54,9 @@ func fillLapFields(t *testing.T, row any) {
 		case []float64:
 			value = []float64{float64(n) + 0.5, float64(n) + 0.25}
 		default:
-			t.Fatalf("field %s has the unsupported type %s", name, v.Field(i).Type())
+			t.Fatalf("field %s has the unsupported type %s", name, dest.Type())
 		}
-		v.Field(i).Set(reflect.ValueOf(value))
+		dest.Set(reflect.ValueOf(value))
 	}
 }
 
@@ -94,7 +95,7 @@ func TestInsertedLapsReadBackEveryField(t *testing.T) {
 	}
 
 	got, want := reflect.ValueOf(laps[0]), reflect.ValueOf(full)
-	for field, w := range want.Fields() {
+	for field, w := range columnFields(want) {
 		if field.Name == "HasTimer" {
 			continue // decides how the timer is stored, see zeroTimer
 		}
@@ -107,7 +108,7 @@ func TestInsertedLapsReadBackEveryField(t *testing.T) {
 			t.Errorf("%s = %v, want %v", field.Name, g, w)
 		}
 	}
-	for field := range got.Fields() {
+	for field := range columnFields(got) {
 		if !want.FieldByName(field.Name).IsValid() {
 			t.Errorf("field %s is never recorded", field.Name)
 		}

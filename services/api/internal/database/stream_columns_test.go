@@ -1,6 +1,7 @@
 package database
 
 import (
+	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +11,18 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// columnFields visits promoted fields in place of their embedded struct, so each
+// measurement is checked individually even when several rows share it.
+func columnFields(row reflect.Value) iter.Seq2[reflect.StructField, reflect.Value] {
+	return func(yield func(reflect.StructField, reflect.Value) bool) {
+		for _, field := range reflect.VisibleFields(row.Type()) {
+			if !field.Anonymous && !yield(field, row.FieldByIndex(field.Index)) {
+				return
+			}
+		}
+	}
+}
 
 // checkColumnDests checks that dests holds, for every column, the address of
 // the field of the struct row points to that has the name of the column
@@ -22,9 +35,9 @@ func checkColumnDests(t *testing.T, row any, columns []string, dests []any, unst
 	}
 	v := reflect.ValueOf(row).Elem()
 	fields := make(map[string]reflect.Value, v.NumField())
-	for i := range v.NumField() {
-		if name := v.Type().Field(i).Name; !slices.Contains(unstored, name) {
-			fields[strings.ToLower(name)] = v.Field(i)
+	for field, value := range columnFields(v) {
+		if !slices.Contains(unstored, field.Name) {
+			fields[strings.ToLower(field.Name)] = value
 		}
 	}
 	for i, column := range columns {

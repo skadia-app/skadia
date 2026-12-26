@@ -18,9 +18,9 @@ import (
 func recordFields(record any, match func(v reflect.Value) bool) []string {
 	v := reflect.ValueOf(record)
 	var names []string
-	for i := range v.NumField() {
-		if match(v.Field(i)) {
-			names = append(names, v.Type().Field(i).Name)
+	for _, field := range reflect.VisibleFields(v.Type()) {
+		if !field.Anonymous && match(v.FieldByIndex(field.Index)) {
+			names = append(names, field.Name)
 		}
 	}
 	return names
@@ -31,16 +31,20 @@ func recordFields(record any, match func(v reflect.Value) bool) []string {
 func checkRecord(t *testing.T, got, want any) {
 	t.Helper()
 	g, w := reflect.ValueOf(got), reflect.ValueOf(want)
-	for i := range g.NumField() {
-		name := g.Type().Field(i).Name
-		if name == "ID" {
-			if g.Field(i).String() == "" {
+	for _, field := range reflect.VisibleFields(g.Type()) {
+		if field.Anonymous {
+			continue
+		}
+		value := g.FieldByIndex(field.Index)
+		if field.Name == "ID" {
+			if value.String() == "" {
 				t.Error("ID is empty")
 			}
 			continue
 		}
-		if !reflect.DeepEqual(g.Field(i).Interface(), w.Field(i).Interface()) {
-			t.Errorf("%s = %v, want %v", name, reflect.Indirect(g.Field(i)), reflect.Indirect(w.Field(i)))
+		expected := w.FieldByIndex(field.Index)
+		if !reflect.DeepEqual(value.Interface(), expected.Interface()) {
+			t.Errorf("%s = %v, want %v", field.Name, reflect.Indirect(value), reflect.Indirect(expected))
 		}
 	}
 }
