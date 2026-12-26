@@ -26,6 +26,9 @@ func RenderTS(t Taxonomy, source []byte, modifiers ModifierRegistry) ([]byte, er
 		buf.WriteString("  {\n")
 		fmt.Fprintf(&buf, "    sportType: %s,\n", tsString(s.SportType))
 		fmt.Fprintf(&buf, "    categoryKey: %s,\n", tsString(s.CategoryKey))
+		if s.Color != nil {
+			fmt.Fprintf(&buf, "    color: %s,\n", tsString(*s.Color))
+		}
 		fmt.Fprintf(&buf, "    segmentGroup: %s,\n", tsString(s.SegmentGroup))
 		fmt.Fprintf(&buf, "    label: %s,\n", tsString(s.Labels["de"]))
 		fmt.Fprintf(&buf, "    labels: %s,\n", tsLocaleMap(s.Labels))

@@ -1,4 +1,4 @@
-import { useSportChartColor } from '@/lib/globalSportSettings'
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -54,7 +54,7 @@ function getMetricField(metric: VolumeMetric): 'distance_m' | 'moving_time_s' | 
 }
 
 export default function TrainingVolumeChart() {
-  const sportColor = useSportChartColor()
+  const sportColor = useSportColor()
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const { toQueryString } = useAnalyticsFilters()

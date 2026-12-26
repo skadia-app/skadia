@@ -160,6 +160,53 @@ sports:
 	}
 }
 
+func TestSportColorIsOptionalAndOnlyAppliesToBaseSport(t *testing.T) {
+	modifiers, err := LoadModifiers(strings.NewReader(validModifierRegistryFixture()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, color := range []string{"", "#12aBcF"} {
+		src := validTraitFixture()
+		if color != "" {
+			src = strings.Replace(src, "category_key: run", "category_key: run\n    color: '"+color+"'", 1)
+		}
+		taxonomy, err := LoadTaxonomy(strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := RenderTS(taxonomy, []byte(src), modifiers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sports, ok := strings.Cut(string(rendered), "export const GENERATED_SPORT_DEFS")
+		if !ok {
+			t.Fatal("missing generated sport definitions")
+		}
+		if color == "" {
+			if strings.Contains(sports, "color:") {
+				t.Fatalf("unexpected color in sports without an override:\n%s", sports)
+			}
+			continue
+		}
+		if strings.Count(sports, "color:") != 1 || !strings.Contains(sports, "    color: '"+color+"'") {
+			t.Fatalf("expected one base sport color %q:\n%s", color, sports)
+		}
+	}
+}
+
+func TestLoadTaxonomyRejectsInvalidSportColor(t *testing.T) {
+	for _, color := range []string{"", "#abc", "#12345678", "123456", "#12zz56"} {
+		src := strings.Replace(validTraitFixture(), "category_key: run", "category_key: run\n    color: '"+color+"'", 1)
+		if _, err := LoadTaxonomy(strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), "invalid color") {
+			t.Errorf("color %q: expected invalid color error, got %v", color, err)
+		}
+	}
+	src := strings.Replace(validTraitFixture(), "sub_type: trail", "sub_type: trail\n        color: '#123456'", 1)
+	if _, err := LoadTaxonomy(strings.NewReader(src)); err == nil {
+		t.Fatal("LoadTaxonomy accepted a subtype color")
+	}
+}
+
 func TestLoadTaxonomyAcceptsModifierDefaults(t *testing.T) {
 	taxonomy, err := LoadTaxonomy(strings.NewReader(modifierDefaultsFixture()))
 	if err != nil {

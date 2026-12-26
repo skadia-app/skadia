@@ -21,20 +21,6 @@ import { RoutingApplicableModifierKeys } from '@/lib/generatedRoutingApplicableM
 import type { SportModifierKey } from '@/lib/generatedSportModifiers'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
-// ── Sport type labels for filter dropdown ─────────────────────────────────────
-
-const SPORT_TYPE_COLORS: Record<string, string> = {
-  hiking: 'text-green-500',
-  running: 'text-blue-500',
-  cycling: 'text-accent-DEFAULT',
-  'cycling:mountain': 'text-orange-500',
-  'cycling:gravel_cycling': 'text-amber-500',
-  skiing: 'text-cyan-500',
-  cross_country_skiing: 'text-sky-400',
-  swimming: 'text-blue-400',
-  generic: 'text-neutral-500',
-}
-
 // ── Sort options ──────────────────────────────────────────────────────────────
 
 type SortOption = 'created_at' | 'name' | 'distance' | 'elevation'
@@ -68,12 +54,8 @@ function SportIcon({
 }) {
   const sportColor = useSportColor()
   const tuple = normalizeSportTuple(sportType, subType)
-  const color =
-    SPORT_TYPE_COLORS[tuple.subType ? `${tuple.sportType}:${tuple.subType}` : tuple.sportType] ??
-    SPORT_TYPE_COLORS[tuple.sportType] ??
-    'text-neutral-500'
   const svgProps = {
-    className: `${color} ${className ?? ''}`,
+    className,
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: sportColor(tuple.sportType, 'currentColor'),

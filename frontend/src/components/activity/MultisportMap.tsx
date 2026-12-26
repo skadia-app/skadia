@@ -1,4 +1,4 @@
-import { useSportChartColor } from '@/lib/globalSportSettings'
+import { useSportColor } from '@/lib/globalSportSettings'
 import { useRef, useEffect, useImperativeHandle, forwardRef, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
@@ -55,7 +55,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   { activityId, className, hoveredActivityId, summits = EMPTY_SUMMITS },
   ref,
 ) {
-  const trackColor = useSportChartColor()
+  const trackColor = useSportColor()
   const trackColorRef = useRef(trackColor)
   trackColorRef.current = trackColor
   const { t } = useTranslation()

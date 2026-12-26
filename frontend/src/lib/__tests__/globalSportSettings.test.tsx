@@ -5,12 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
 import { resetAuthSession } from '../authSession'
 import { ToastProvider, useToast } from '../toast'
-import {
-  AccountSportColorsProvider,
-  GlobalSportSettingsProvider,
-  useGlobalSportSettings,
-  useSportChartColor,
-} from '../globalSportSettings'
+import { AccountSportColorsProvider, GlobalSportSettingsProvider, useGlobalSportSettings } from '../globalSportSettings'
 import { sportColor } from '../sportTaxonomy'
 
 vi.mock('@/api/client', () => ({ apiClient: vi.fn() }))
@@ -37,7 +32,7 @@ function openAccount(userId = 'one') {
       </ToastProvider>
     </QueryClientProvider>
   )
-  return renderHook(() => ({ ...useGlobalSportSettings(), chartColor: useSportChartColor(), ...useToast() }), {
+  return renderHook(() => ({ ...useGlobalSportSettings(), ...useToast() }), {
     wrapper,
   })
 }
@@ -51,16 +46,14 @@ afterEach(() => {
 })
 
 describe('account sport colors', () => {
-  it('uses the account for ordinary and chart colors, including aliases, and ignores unowned browser colors', async () => {
+  it('uses the account for sport colors, including aliases, and ignores unowned browser colors', async () => {
     localStorage.setItem('skadia-sport-colors-global', JSON.stringify({ running: '#123456' }))
     api.mockResolvedValueOnce({ cycling: '#ABCDEF' })
     const { result } = openAccount()
     await waitFor(() => expect(result.current.getSportColor('cycling')).toBe('#ABCDEF'))
     expect(result.current.getSportColor('mountain_biking', '#112233')).toBe('#ABCDEF')
-    expect(result.current.chartColor('cycling')).toBe('#ABCDEF')
-    expect(result.current.chartColor('running')).toBe('#22c55e')
     expect(result.current.getSportColor('running')).toBe(sportColor('running'))
-    expect(result.current.getSportColor('running', '#112233')).toBe('#112233')
+    expect(result.current.getSportColor('running', '#112233')).toBe(sportColor('running'))
     expect(api).toHaveBeenCalledTimes(1)
   })
 

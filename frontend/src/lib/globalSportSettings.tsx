@@ -5,7 +5,7 @@ import { apiClient } from '@/api/client'
 import { SPORT_COLORS_KEY } from './queryKeys'
 import { authSession } from './authSession'
 import { useToast } from './toast'
-import { colorsForSports, resolveSportColor, sportChartColor, type SportColors } from './sportColors'
+import { colorsForSports, resolveSportColor, type SportColors } from './sportColors'
 
 const HIDE_UNUSED_KEY = 'skadia-hide-unused-sports'
 const ENDPOINT = '/settings/sport-colors'
@@ -79,11 +79,6 @@ export function AccountSportColorsProvider({ userId, children }: { userId?: stri
 export function useSportColor() {
   const colors = useContext(ColorContext)?.colors ?? EMPTY
   return useCallback((sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
-}
-
-export function useSportChartColor() {
-  const getSportColor = useSportColor()
-  return useCallback((sport: string) => getSportColor(sport, sportChartColor(sport)), [getSportColor])
 }
 
 function loadHideUnused(): boolean {

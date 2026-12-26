@@ -32,14 +32,14 @@ describe('single-sport group colors', () => {
     for (const key of ['water', 'run', 'multi', 'unrecognized']) expect(categoryColor(key)).toBe('#abcdef')
   })
 
-  it('keeps per-view defaults for mixed, unknown, and unconfigured segment groups', () => {
+  it('uses taxonomy colors for single sports and preserves mixed and unknown groups', () => {
     expect(segmentGroupColor('bike', getSportColor, 'currentColor')).toBe(colors.cycling)
     expect(segmentGroupColor('swim', getSportColor, '#06B6D4')).toBe(colors.swimming)
     for (const key of ['foot', 'ski', 'paddle', 'generic', 'unrecognized']) {
       expect(segmentGroupColor(key, getSportColor, 'currentColor')).toBe('currentColor')
     }
     const unset = (sport: string, fallback?: string) => resolveSportColor({}, sport, fallback)
-    expect(segmentGroupColor('bike', unset, 'currentColor')).toBe('currentColor')
+    expect(segmentGroupColor('bike', unset, 'currentColor')).toBe('#F97316')
     expect(segmentGroupColor('bike', unset, '#F97316')).toBe('#F97316')
   })
 })

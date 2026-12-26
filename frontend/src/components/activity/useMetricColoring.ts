@@ -1,4 +1,4 @@
-import { useSportChartColor } from '@/lib/globalSportSettings'
+import { useSportColor } from '@/lib/globalSportSettings'
 // frontend/src/components/activity/useMetricColoring.ts
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
@@ -252,7 +252,7 @@ export function resolveEffectiveTrackBounds(
 }
 
 export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColoringResult {
-  const getChartColor = useSportChartColor()
+  const getSportColor = useSportColor()
   const { streams, activity, hasGps, zoomRange, map, highRateCoordinates, styleVersion } = args
 
   const [metric, setMetric] = useState<Metric>('sport')
@@ -375,7 +375,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   }, [activity.sport_type, activity.sub_type])
 
   // Scale computed on FULL streams (not visible subset) — see spec §Scale-auf-Full-Streams
-  const sportColor = metric === 'sport' ? getChartColor(activity.sport_type) : undefined
+  const sportColor = metric === 'sport' ? getSportColor(activity.sport_type) : undefined
   const scale = useMemo<ScaleDefinition | null>(() => {
     if (!hasGps) return null
     return resolveScale(metric, motionProfile, streams, sportZones, effectiveMode, { sportColor })

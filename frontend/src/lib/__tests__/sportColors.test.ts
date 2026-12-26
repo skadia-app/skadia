@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { SPORT_COLORS, sportChartColor } from '../sportColors'
+import { resolveSportColor } from '../sportColors'
+import { SPORT_DEFS, categoryForSport, sportColor } from '../sportTaxonomy'
 
-describe('sportColors', () => {
-  it('does not keep legacy top-level sport aliases as runtime color keys', () => {
-    expect(Object.keys(SPORT_COLORS)).not.toEqual(
-      expect.arrayContaining(['trail_running', 'mountain_biking', 'open_water_swimming']),
-    )
+describe('sport colors', () => {
+  it('uses the same taxonomy defaults in every view, even with a view-specific fallback', () => {
+    for (const sport of SPORT_DEFS) {
+      const expected = sport.color ?? categoryForSport(sport.sportType).color
+      expect(sportColor(sport.sportType)).toBe(expected)
+      expect(resolveSportColor({}, sport.sportType, '#123456')).toBe(expected)
+    }
+    expect(new Set(['running', 'walking', 'hiking'].map(sport => sportColor(sport))).size).toBe(3)
+    expect(resolveSportColor({}, 'not_in_taxonomy', 'currentColor')).toBe('currentColor')
   })
 
-  it('still normalizes legacy aliases before color lookup', () => {
-    expect(sportChartColor('mountain_biking')).toBe(sportChartColor('cycling', 'mountain'))
-    expect(sportChartColor('open_water_swimming')).toBe(sportChartColor('swimming', 'open_water'))
+  it('uses the base sport for legacy aliases with or without a personal color', () => {
+    expect(resolveSportColor({}, 'mountain_biking')).toBe(sportColor('cycling'))
+    expect(resolveSportColor({}, 'open_water_swimming')).toBe(sportColor('swimming'))
+    expect(resolveSportColor({ running: '#123456' }, 'trail_running')).toBe('#123456')
   })
 })
