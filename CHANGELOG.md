@@ -70,6 +70,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Training and lifetime statistics (year progression, rolling year progression, training volume, zone distribution, personal records, lifetime stats, Eddington numbers, sport, country and distance distributions, yearly overview and streaks) now read from a single account-bound database snapshot per response. Existing visibility rules, filters, response shapes and API-key scopes are unchanged; gear-name distributions stay on their existing path. When the database fails, these routes answer `500` with a fixed message. Before, most of them returned the text of the database error.
 - The changes the assistant may suggest are grouped by the data they belong to. A change that needs data the assistant may not read is locked, and your selection is kept. The settings can also be saved if a function that is already turned on is not available at the moment.
 - Statistics load faster for accounts with many merged recordings and soon after a large import.
 - Permanently removing a deleted account takes far less time if it has many activities, and deleting a single activity is faster too.
