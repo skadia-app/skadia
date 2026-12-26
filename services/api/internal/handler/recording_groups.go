@@ -320,17 +320,10 @@ func (h *Handler) CreateRecordingGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ids := make([]string, 0, len(body.ActivityIDs))
-	for _, raw := range body.ActivityIDs {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids must be UUIDs", r.URL.Path)
-			return
-		}
-		ids = append(ids, id.String())
+	ids, ok := recordingActivityIDs(w, r, body.ActivityIDs)
+	if !ok {
+		return
 	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
 	if len(ids) < 2 || len(ids) > maxCreatedGroupMembers {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
 			fmt.Sprintf("activity_ids must name 2 to %d different activities", maxCreatedGroupMembers), r.URL.Path)
@@ -343,6 +336,60 @@ func (h *Handler) CreateRecordingGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, group)
+}
+
+func recordingActivityIDs(w http.ResponseWriter, r *http.Request, rawIDs []string) ([]string, bool) {
+	ids := make([]string, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids must be UUIDs", r.URL.Path)
+			return nil, false
+		}
+		ids = append(ids, id.String())
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), true
+}
+
+type mergeRecordingGroupsRequest struct {
+	GroupID     string   `json:"group_id"`
+	ActivityIDs []string `json:"activity_ids"`
+}
+
+// MergeRecordingGroups keeps the group in the URL and checks the combined
+// membership shown at confirmation. Both groups are checked under lock.
+// POST /api/v1/recording-groups/{id}/merge
+// Body: {"group_id": "uuid", "activity_ids": ["uuid", "uuid"]}
+// Returns the saved group (200), 400 for invalid input or 404 for a missing
+// or unowned group. Conflicts (409): fusion_busy for contention or restore,
+// groups_changed for stale membership, primary_hidden for a hidden fusion
+// source and multisport_leg for a leg of a multisport activity.
+func (h *Handler) MergeRecordingGroups(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httputil.DecodeJSON[mergeRecordingGroupsRequest](w, r)
+	if !ok {
+		return
+	}
+	target, targetErr := uuid.Parse(chi.URLParam(r, "id"))
+	source, sourceErr := uuid.Parse(body.GroupID)
+	if targetErr != nil || sourceErr != nil || target == source || len(body.ActivityIDs) == 0 {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "two distinct group IDs and activity_ids are required", r.URL.Path)
+		return
+	}
+	ids, ok := recordingActivityIDs(w, r, body.ActivityIDs)
+	if !ok {
+		return
+	}
+	group, err := h.DB.MergeRecordingGroups(r.Context(), userID, target.String(), source.String(), ids)
+	if err != nil {
+		writeRecordingGroupError(w, r, "merge recording groups", err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, group)
 }
 
 type addGroupMemberRequest struct {
@@ -416,6 +463,10 @@ func writeRecordingGroupError(w http.ResponseWriter, r *http.Request, action str
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
 	case errors.Is(err, database.ErrActivityNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	case errors.Is(err, database.ErrRecordingGroupsChanged):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrRecordingGroupsChanged.Error(), "groups_changed", r.URL.Path)
+	case errors.Is(err, database.ErrRecordingPrimaryHidden):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrRecordingPrimaryHidden.Error(), "primary_hidden", r.URL.Path)
 	case errors.Is(err, database.ErrNotGroupMember):
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity is not a member of this recording group", r.URL.Path)
 	case errors.Is(err, database.ErrFusionSource):

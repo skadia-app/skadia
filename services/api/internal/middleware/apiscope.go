@@ -315,6 +315,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/tags/{id}/merge", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/recording-groups", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/recording-groups/{id}/members", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/recording-groups/{id}/merge", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/recording-groups/{id}/dissolve", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/recording-groups/{id}/primary", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/recording-groups/{id}/sport-type", userScope(ScopeActivitiesWrite))

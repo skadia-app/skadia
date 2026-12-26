@@ -343,3 +343,77 @@ func testGroupMatchingSettingsChange(t *testing.T, db *DB, change func(*model.Im
 		t.Fatalf("the old settings must not group this pair: %+v", r)
 	}
 }
+
+func twoRecordingGroups(t *testing.T, db *DB) (user, target, source string, ids []string) {
+	t.Helper()
+	ctx := t.Context()
+	user = insertGroupRefreshTestUser(t, db)
+	record := func() string { return insertPrimaryRuleActivity(t, db, user, longPoor) }
+	ids = []string{record(), record(), record(), record()}
+	create := func(pair []string) string {
+		g, err := db.CreateRecordingGroup(ctx, user, pair, pair[0], "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.ID
+	}
+	target, source = create(ids[:2]), create(ids[2:])
+	return user, target, source, ids
+}
+
+// A reverse merge normally fails at the fusion lock. Use the waiting form
+// of the same row lock query here to observe which group it reaches first.
+func TestRecordingGroupMergeLockOrder(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	ctx := t.Context()
+	user, a, b, _ := twoRecordingGroups(t, db)
+	low, high := min(a, b), max(a, b)
+	first, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback(context.Background()) //nolint:errcheck
+	if _, err := first.Exec(ctx, `SELECT FROM recording_groups WHERE id=$1 FOR UPDATE`, low); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			return lockOwnedRecordingGroupsTx(ctx, tx, user, []string{high, low}, "FOR UPDATE")
+		})
+	}()
+	waitForBlockedBackend(t, db, first.Conn().PgConn().PID())
+	_, lockErr := first.Exec(ctx, `SELECT FROM recording_groups WHERE id=$1 FOR UPDATE NOWAIT`, high)
+	if err := first.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil || lockErr != nil {
+		t.Fatalf("higher group locked first: %v, group lock: %v", lockErr, err)
+	}
+}
+
+// A comparison that read the source before the merge must re-read the group
+// under the fusion lock and check the new peers before adding a recording.
+func TestGroupMatchingRecordings_MergeDuringWait(t *testing.T) {
+	db := primaryChoiceTestDB(t)
+	ctx := t.Context()
+	user, target, source, ids := twoRecordingGroups(t, db)
+	addition := insertPrimaryRuleActivity(t, db, user, longPoor)
+	seedRecordingMatches(t, db, user, append(slices.Clone(ids), addition)...)
+	tx := holdFusionLock(t, db, user)
+	done := startGroupMatching(ctx, db, user, [][]string{{ids[2], addition}})
+	assertGroupMatchingWaits(t, done)
+	if _, err := mergeRecordingGroupsTx(ctx, tx, user, target, source, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.changed != 1 {
+		t.Fatalf("expected one group to gain a member: %+v", r)
+	}
+	groups, err := db.GetRecordingGroupsForUser(ctx, user, 10, 0)
+	if err != nil || len(groups) != 1 || groups[0].ID != target || len(groups[0].Members) != 5 {
+		t.Fatalf("after comparison: %+v, %v", groups, err)
+	}
+}

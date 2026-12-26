@@ -216,8 +216,12 @@ func createRecordingGroupTx(ctx context.Context, tx pgx.Tx, userID string, membe
 
 // GetRecordingGroup returns a single recording group by ID, or nil if not found.
 func (db *DB) GetRecordingGroup(ctx context.Context, groupID string) (*RecordingGroup, error) {
+	return getRecordingGroup(ctx, db.Pool, groupID)
+}
+
+func getRecordingGroup(ctx context.Context, q rowQuerier, groupID string) (*RecordingGroup, error) {
 	var g RecordingGroup
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
 		 FROM recording_groups WHERE id = $1`,
 		groupID,
@@ -732,17 +736,27 @@ func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID,
 	if forFusion {
 		groupLock, memberLock = "FOR NO KEY UPDATE", "FOR UPDATE OF a NOWAIT"
 	}
-	var lockedID string
-	if err := tx.QueryRow(ctx,
-		`SELECT id::text FROM recording_groups WHERE id = $1 AND user_id = $2 `+groupLock,
-		groupID, userID,
-	).Scan(&lockedID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("lock recording group: %w", err)
+	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, []string{groupID}, groupLock); err != nil {
+		return err
 	}
+	return lockRecordingGroupActivitiesTx(ctx, tx, userID, []string{groupID}, joining, memberLock)
+}
 
+// Lock groups before reading their members. FOR UPDATE also excludes a
+// concurrent membership insert through its foreign key.
+func lockOwnedRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groups []string, lock string) error {
+	tag, err := tx.Exec(ctx, `SELECT id FROM recording_groups
+		WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY id `+lock, groups, userID)
+	if err != nil {
+		return fmt.Errorf("lock recording groups: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(groups)) {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func lockRecordingGroupActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, groups, joining []string, memberLock string) error {
 	// The primary choice at commit may update every member, including new
 	// ones. Lock them together in the same order as tag edits. A recording
 	// already in the group still counts once towards the ownership check.
@@ -752,11 +766,11 @@ func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID,
 			SELECT a.id = ANY($3::uuid[]) AS candidate
 			  FROM activities a
 			 WHERE a.user_id = $2 AND a.id = ANY(ARRAY(
-				SELECT activity_id FROM recording_group_members WHERE group_id = $1
+				SELECT activity_id FROM recording_group_members WHERE group_id = ANY($1::uuid[])
 				UNION ALL SELECT unnest($3::uuid[])
 			 ))
 			 ORDER BY a.id `+memberLock+`
-		) locked`, groupID, userID, joining).Scan(&owned); err != nil {
+		) locked`, groups, userID, joining).Scan(&owned); err != nil {
 		return fmt.Errorf("lock recording group members: %w", err)
 	}
 	if owned != len(joining) {
