@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +6,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { ScatterChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { apiClient } from '@/api/client'
+import type { SegmentPerformance } from '@/api/segments'
 
 echarts.use([ScatterChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 import { fmtDuration, fmtDate, fmtDateCompact } from '@/lib/format'
@@ -18,36 +17,18 @@ import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 interface SegmentPerformanceChartProps {
-  segmentId: string
-  dateFrom?: string
-  dateTo?: string
+  performances: SegmentPerformance[]
 }
 
-export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: SegmentPerformanceChartProps) {
+export function SegmentPerformanceChart({ performances }: SegmentPerformanceChartProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
 
-  const { data } = useQuery({
-    queryKey: ['segment-performances', segmentId],
-    queryFn: () => apiClient<{ performances: any[] }>(`/segments/${segmentId}/performances`),
-  })
-
-  const performances: any[] = data?.performances ?? []
-
   const sorted = useMemo(() => {
-    const fromMs = dateFrom ? new Date(dateFrom).setHours(0, 0, 0, 0) : null
-    const toMs = dateTo ? new Date(dateTo).setHours(23, 59, 59, 999) : null
-    return [...performances]
-      .filter(p => {
-        const t = new Date(p.started_at).getTime()
-        if (fromMs !== null && t < fromMs) return false
-        if (toMs !== null && t > toMs) return false
-        return true
-      })
-      .sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime())
-  }, [performances, dateFrom, dateTo])
+    return [...performances].sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime())
+  }, [performances])
 
   const trend = useMemo(() => {
     if (sorted.length < 3) return null
@@ -59,14 +40,14 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
     return avgRecent < avgOlder ? 'improving' : 'declining'
   }, [sorted])
 
-  const bestTime = sorted.length > 0 ? Math.min(...sorted.map((p: any) => p.elapsed_time_s)) : 0
+  const bestTime = sorted.length > 0 ? Math.min(...sorted.map(p => p.elapsed_time_s)) : 0
   const avgTime = sorted.length > 0 ? sorted.reduce((s, p) => s + p.elapsed_time_s, 0) / sorted.length : 0
 
   const containerRef = useECharts(
     () => {
       if (sorted.length === 0) return {}
 
-      const timeData = sorted.map((p: any) => {
+      const timeData = sorted.map(p => {
         const isBest = p.elapsed_time_s === bestTime
         return {
           value: [new Date(p.started_at).getTime(), p.elapsed_time_s],
@@ -91,7 +72,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
           formatter: (params: any) => {
             if (params.seriesIndex !== 0) return ''
             const [ts, time] = params.data.value ?? params.data
-            const perf = sorted.find((p: any) => new Date(p.started_at).getTime() === ts)
+            const perf = sorted.find(p => new Date(p.started_at).getTime() === ts)
             const dateStr = fmtDateCompact(ts, perf?.timezone, locale)
             const title = perf ? perf.title || sportLabel(perf.sport_type, perf.sub_type, { language }) : ''
             return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? `<br/>${escapeHtml(title)}` : ''}`
@@ -144,7 +125,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
       const handler = (params: any) => {
         if (params.seriesIndex === 0) {
           const [ts] = params.data.value ?? params.data
-          const perf = sorted.find((p: any) => new Date(p.started_at).getTime() === ts)
+          const perf = sorted.find(p => new Date(p.started_at).getTime() === ts)
           if (perf) navigate(`/activities/${perf.activity_id}`)
         }
       }
@@ -153,15 +134,15 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
     },
   )
 
-  if (performances.length === 0) return null
+  if (sorted.length === 0) return null
 
   return (
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-4">
-      <div className="flex justify-between items-center mb-4">
+      <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
         <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t('segmentsList.performance.title')}
         </h3>
-        <div className="flex items-center gap-4 text-sm text-neutral-500 dark:text-neutral-400">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-500 dark:text-neutral-400">
           {trend === 'improving' && (
             <span className="text-green-600 dark:text-green-400">
               &#8599; {t('segmentsList.performance.improving')}

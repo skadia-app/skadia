@@ -213,12 +213,13 @@ func TestReverseSegmentUsesActiveVersionBeforeFutureVersion_DB(t *testing.T) {
 	var versionNumber int
 	var validUntil time.Time
 	var track string
+	var reversed bool
 	err := pool.QueryRow(ctx, `
-		SELECT version_number, valid_until_at, ST_AsText(track)
+		SELECT version_number, valid_until_at, ST_AsText(track), reversed
 		FROM segment_versions
 		WHERE segment_id = $1
 		ORDER BY version_number DESC
-		LIMIT 1`, segmentID).Scan(&versionNumber, &validUntil, &track)
+		LIMIT 1`, segmentID).Scan(&versionNumber, &validUntil, &track, &reversed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +231,9 @@ func TestReverseSegmentUsesActiveVersionBeforeFutureVersion_DB(t *testing.T) {
 	}
 	if track != "LINESTRING(2 2,1 1,0 0)" {
 		t.Fatalf("new track = %q, want reversed currently active v1 track", track)
+	}
+	if !reversed {
+		t.Fatal("new version is not marked as reversed against v1")
 	}
 }
 

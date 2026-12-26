@@ -116,7 +116,7 @@ describe('ActivitySegments', () => {
     expect(screen.getByRole('button', { name: 'Mock segment save' })).toHaveAttribute('data-mode', mode)
   })
 
-  it('labels checkpoint course hits distinctly', async () => {
+  it('labels checkpoint course hits distinctly and shows no direction for checkpoint or lap courses', async () => {
     vi.mocked(fetchActivitySegments).mockResolvedValue([
       {
         id: 'effort-1',
@@ -130,8 +130,51 @@ describe('ActivitySegments', () => {
         is_personal_best: true,
         is_segment_record: true,
         segment_name: 'Freie Linie',
+        segment_type: 'standard',
         course_kind: 'checkpoint_sequence',
         control_summary: { control_count: 3, required_control_count: 3, primitive_kinds: ['point'] },
+      },
+      {
+        id: 'effort-2',
+        segment_id: 'segment-2',
+        activity_id: 'activity-1',
+        started_at: '2026-05-20T12:05:00Z',
+        elapsed_time_s: 200,
+        is_reverse: false,
+        sport_type: 'cycling',
+        is_personal_best: false,
+        is_segment_record: false,
+        segment_name: 'Stadtpark-Runde',
+        segment_type: 'lap',
+        course_kind: 'line',
+      },
+      {
+        id: 'effort-3',
+        segment_id: 'segment-3',
+        activity_id: 'activity-1',
+        started_at: '2026-05-20T12:10:00Z',
+        elapsed_time_s: 180,
+        is_reverse: false,
+        sport_type: 'cycling',
+        is_personal_best: false,
+        is_segment_record: false,
+        segment_name: 'Bergstraße',
+        segment_type: 'standard',
+        course_kind: 'line',
+      },
+      {
+        id: 'effort-4',
+        segment_id: 'segment-4',
+        activity_id: 'activity-1',
+        started_at: '2026-05-20T12:15:00Z',
+        elapsed_time_s: 150,
+        is_reverse: true,
+        sport_type: 'cycling',
+        is_personal_best: false,
+        is_segment_record: false,
+        segment_name: 'Talweg',
+        segment_type: 'trail',
+        course_kind: 'line',
       },
     ])
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -144,6 +187,11 @@ describe('ActivitySegments', () => {
 
     expect(await screen.findByText('Freie Linie')).toBeInTheDocument()
     expect(screen.getByText('Checkpoint-Kurs absolviert')).toBeInTheDocument()
-    expect(screen.getByText('Absolviert')).toBeInTheDocument()
+    expect(screen.queryByText('Absolviert')).not.toBeInTheDocument()
+    expect(screen.getByText('Streckenrichtung')).toBeInTheDocument()
+    expect(screen.getByText('Gegenrichtung')).toBeInTheDocument()
+    expect(screen.queryByText(/Normal/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Umgekehrt/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('–')).toHaveLength(2)
   })
 })

@@ -8,6 +8,7 @@ import SegmentDetailPage from './SegmentDetailPage'
 
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
+  fetchSegmentPerformances: vi.fn(),
   publishSegment: vi.fn(),
   updateSegment: vi.fn(),
   getMe: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@/api/segments', async () => {
   return {
     ...actual,
     fetchSegment: mocks.fetchSegment,
+    fetchSegmentPerformances: mocks.fetchSegmentPerformances,
     publishSegment: mocks.publishSegment,
     updateSegment: mocks.updateSegment,
     recomputeSegment: vi.fn(),
@@ -64,10 +66,14 @@ vi.mock('@/components/SegmentDetail/SegmentMinimap', () => ({
   SegmentMinimap: () => <div data-testid="segment-minimap" />,
 }))
 vi.mock('@/components/SegmentDetail/SegmentActivityList', () => ({
-  SegmentActivityList: () => <div data-testid="segment-activity-list" />,
+  SegmentActivityList: ({ performances }: { performances: { id: string }[] }) => (
+    <div data-testid="segment-activity-list">{performances.map(p => p.id).join(' ')}</div>
+  ),
 }))
 vi.mock('@/components/SegmentDetail/SegmentPerformanceChart', () => ({
-  SegmentPerformanceChart: () => <div data-testid="segment-performance-chart" />,
+  SegmentPerformanceChart: ({ performances }: { performances: { id: string }[] }) => (
+    <div data-testid="segment-performance-chart">{performances.map(p => p.id).join(' ')}</div>
+  ),
 }))
 vi.mock('@/components/SegmentDetail/FavoriteButton', () => ({
   FavoriteButton: () => <button type="button">Favorit</button>,
@@ -126,6 +132,7 @@ function renderPage() {
 describe('SegmentDetailPage publish privacy gate', () => {
   beforeEach(() => {
     mocks.fetchSegment.mockReset()
+    mocks.fetchSegmentPerformances.mockReset()
     mocks.publishSegment.mockReset()
     mocks.getMe.mockReset()
     mocks.openModal.mockReset()
@@ -134,6 +141,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mockUserPrefs.units = 'metric'
     mockFeatures.segment_recompute = { configured: false, available: false }
     mocks.fetchSegment.mockResolvedValue(segmentFixture())
+    mocks.fetchSegmentPerformances.mockResolvedValue({ performances: [], count: 0 })
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
@@ -353,5 +361,20 @@ describe('SegmentDetailPage publish privacy gate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
     await waitFor(() => expect(screen.queryByText(/weil es eine deiner privaten Zonen/)).not.toBeInTheDocument())
     expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private' })
+  })
+
+  it('applies one selection to the ride list and the trend', async () => {
+    const ride = { started_at: '2026-05-10T10:00:00Z', sport_type: 'cycling', leaderboard_sport_type: 'cycling' }
+    mocks.fetchSegmentPerformances.mockResolvedValue({
+      performances: [
+        { ...ride, id: 'there', activity_id: 'a', is_reverse: false },
+        { ...ride, id: 'back', activity_id: 'b', is_reverse: true },
+      ],
+      count: 2,
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Gegenrichtung (1)' }))
+    expect(screen.getByTestId('segment-activity-list')).toHaveTextContent(/^back$/)
+    expect(screen.getByTestId('segment-performance-chart')).toHaveTextContent(/^back$/)
   })
 })

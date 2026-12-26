@@ -1,0 +1,301 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
+import type { Segment, SegmentPerformance } from '@/api/segments'
+import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
+import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
+import { useSegmentPerformances } from './useSegmentPerformances'
+
+const fetchPerformancesMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/segments', async () => {
+  const actual = await vi.importActual<typeof import('@/api/segments')>('@/api/segments')
+  return {
+    ...actual,
+    fetchSegmentPerformances: fetchPerformancesMock,
+  }
+})
+
+function perf(overrides: Partial<SegmentPerformance> & { id: string }): SegmentPerformance {
+  return {
+    activity_id: `act-${overrides.id}`,
+    elapsed_time_s: 300,
+    moving_time_s: 300,
+    started_at: '2026-05-10T10:00:00Z',
+    sport_type: 'cycling',
+    sub_type: 'road',
+    leaderboard_sport_type: overrides.leaderboard_sport_type ?? overrides.sport_type ?? 'cycling',
+    title: `Fahrt ${overrides.id}`,
+    is_reverse: false,
+    ...overrides,
+  }
+}
+
+function Harness({
+  segmentId = 'seg-1',
+  segment,
+  dateFrom,
+  dateTo,
+}: {
+  segmentId?: string
+  segment?: Partial<Segment>
+  dateFrom?: string
+  dateTo?: string
+}) {
+  const state = useSegmentPerformances({
+    segmentId,
+    segment: segment as Segment | undefined,
+    dateFrom,
+    dateTo,
+  })
+  return (
+    <div>
+      {!state.isLoading && (
+        <SegmentPerformanceFilters
+          segment={segment as Segment | undefined}
+          sportOptions={state.sportOptions}
+          selectedSport={state.selectedSport}
+          onSelectSport={state.selectSport}
+          directionOptions={state.directionOptions}
+          selectedDirection={state.selectedDirection}
+          onSelectDirection={state.selectDirection}
+        />
+      )}
+      <SegmentActivityList
+        performances={state.visiblePerformances}
+        totalActivitiesInSelection={state.totalActivitiesInSelection}
+        hasAnyPerformances={state.allPerformances.length > 0}
+        isLoading={state.isLoading}
+        isFetching={state.isFetching}
+        isError={state.isError}
+        onRetry={state.refetch}
+      />
+    </div>
+  )
+}
+
+function renderHarness(props: Parameters<typeof Harness>[0] = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <Harness {...props} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { ...utils, queryClient }
+}
+
+describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
+  beforeEach(async () => {
+    fetchPerformancesMock.mockReset()
+    await i18n.changeLanguage('de')
+  })
+
+  it('offers both directions even on a one-way segment with old reverse rides, and none on a lap course', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [
+        perf({ id: '1', is_reverse: false, started_at: '2026-05-01T10:00:00Z' }),
+        perf({ id: '2', is_reverse: true, started_at: '2026-04-01T10:00:00Z' }),
+      ],
+      count: 2,
+    })
+
+    const { unmount } = renderHarness({
+      segment: { segment_type: 'standard', bidirectional: false, climb_type: 'bergauf' },
+    })
+
+    const forwardRadio = await screen.findByRole('radio', { name: 'Bergauf (1)' })
+    const reverseRadio = screen.getByRole('radio', { name: 'Bergab (1)' })
+    // On tie, forward (today's direction) is selected by default
+    expect(forwardRadio).toHaveAttribute('aria-checked', 'true')
+    expect(reverseRadio).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('Fahrt 1')).toBeInTheDocument()
+    expect(screen.queryByText('Fahrt 2')).not.toBeInTheDocument()
+
+    // Keyboard navigation switches direction
+    fireEvent.keyDown(forwardRadio.parentElement!, { key: 'ArrowRight' })
+    expect(screen.getByRole('radio', { name: 'Bergab (1)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Fahrt 2')).toBeInTheDocument()
+    expect(screen.queryByText('Fahrt 1')).not.toBeInTheDocument()
+    unmount()
+
+    // Lap course shows no direction selection even when rides have mixed is_reverse
+    renderHarness({
+      segment: { segment_type: 'lap', bidirectional: true },
+    })
+    expect(await screen.findByText('Fahrt 1')).toBeInTheDocument()
+    expect(screen.getByText('Fahrt 2')).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+  })
+
+  it('breaks sport ties by most recent ride and keeps the selected sport when date filter hides it', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [
+        // 2 cycling rides (older), 2 running rides (most recent -> wins tie!)
+        perf({ id: 'c1', sport_type: 'cycling', started_at: '2025-05-01T10:00:00Z', title: 'Rad 1' }),
+        perf({ id: 'c2', sport_type: 'cycling', started_at: '2025-05-02T10:00:00Z', title: 'Rad 2' }),
+        perf({ id: 'r1', sport_type: 'running', started_at: '2026-05-01T10:00:00Z', title: 'Lauf 1' }),
+        perf({ id: 'r2', sport_type: 'running', started_at: '2026-06-01T10:00:00Z', title: 'Lauf 2' }),
+      ],
+      count: 4,
+    })
+
+    const { rerender, queryClient } = renderHarness({
+      segment: { segment_type: 'standard', climb_type: 'standard' },
+    })
+
+    // Running wins tie because 2026-06-01 is newest
+    expect(await screen.findByRole('radio', { name: 'Laufen (2)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Radfahren (2)' })).toHaveAttribute('aria-checked', 'false')
+
+    // User chooses Cycling, then applies a 2026 date filter that hides all Cycling rides
+    fireEvent.click(screen.getByRole('radio', { name: 'Radfahren (2)' }))
+    expect(screen.getByText('Rad 1')).toBeInTheDocument()
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <Harness
+            segment={{ segment_type: 'standard', climb_type: 'standard' }}
+            dateFrom="2026-01-01"
+            dateTo="2026-12-31"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // Cycling stays selected with count (0); Running shows (2); empty-in-range message (not "no own rides")
+    expect(screen.getByRole('radio', { name: 'Radfahren (0)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Laufen (2)' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('Keine Fahrten im gewählten Zeitraum.')).toBeInTheDocument()
+    expect(screen.queryByText('Noch keine eigenen Fahrten')).not.toBeInTheDocument()
+  })
+
+  it('falls back to default selection when recalculation removes the chosen sport', async () => {
+    fetchPerformancesMock
+      .mockResolvedValueOnce({
+        performances: [
+          perf({ id: 'c1', sport_type: 'cycling', title: 'Rad 1' }),
+          perf({ id: 'r1', sport_type: 'running', title: 'Lauf 1' }),
+          perf({ id: 'r2', sport_type: 'running', title: 'Lauf 2', is_reverse: true }),
+        ],
+        count: 3,
+      })
+      .mockResolvedValueOnce({
+        performances: [
+          perf({ id: 'r1', sport_type: 'running', title: 'Lauf 1' }),
+          perf({ id: 'r2', sport_type: 'running', title: 'Lauf 2', is_reverse: true }),
+        ],
+        count: 2,
+      })
+
+    const { queryClient } = renderHarness({ segment: { segment_type: 'standard' } })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Radfahren (1)' }))
+    expect(screen.getByText('Rad 1')).toBeInTheDocument()
+
+    await queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+
+    await waitFor(() => expect(screen.getByText('Lauf 1')).toBeInTheDocument())
+    // Only the directions of the remaining sport are left, and they can still be chosen.
+    expect(screen.queryByRole('radiogroup', { name: 'Sportart' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Gegenrichtung (1)' }))
+    expect(screen.getByText('Lauf 2')).toBeInTheDocument()
+    expect(screen.queryByText('Lauf 1')).not.toBeInTheDocument()
+  })
+
+  it('starts with the more frequent direction', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [perf({ id: '1' }), perf({ id: '2', is_reverse: true }), perf({ id: '3', is_reverse: true })],
+      count: 3,
+    })
+    renderHarness({ segment: { segment_type: 'standard' } })
+    expect(await screen.findByRole('radio', { name: 'Gegenrichtung (2)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText('Fahrt 1')).not.toBeInTheDocument()
+  })
+
+  it('keeps the chosen rides when the segment is reversed', async () => {
+    const rides = [perf({ id: 'up1' }), perf({ id: 'up2' }), perf({ id: 'down', is_reverse: true })]
+    fetchPerformancesMock
+      .mockResolvedValueOnce({ performances: rides, count: 3 })
+      .mockResolvedValueOnce({ performances: rides.map(r => ({ ...r, is_reverse: !r.is_reverse })), count: 3 })
+    const { queryClient } = renderHarness({ segment: { segment_type: 'standard' } })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Gegenrichtung (1)' }))
+    expect(screen.getByText('Fahrt down')).toBeInTheDocument()
+
+    await queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+
+    expect(await screen.findByRole('radio', { name: 'Streckenrichtung (1)' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Fahrt down')).toBeInTheDocument()
+    expect(screen.queryByText('Fahrt up1')).not.toBeInTheDocument()
+  })
+
+  it('keeps the choice and the rides when loading them again fails', async () => {
+    fetchPerformancesMock
+      .mockResolvedValueOnce({ performances: [perf({ id: '1' }), perf({ id: '2', is_reverse: true })], count: 2 })
+      .mockRejectedValueOnce(new Error('network error'))
+    const { queryClient } = renderHarness({ segment: { segment_type: 'standard' } })
+    await screen.findByText('Fahrt 1')
+
+    await queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Fahrt 1')).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'Richtung' })).toBeInTheDocument()
+  })
+
+  it('groups by leaderboard_sport_type while displaying the activity own sport on each row', async () => {
+    fetchPerformancesMock.mockResolvedValue({
+      performances: [
+        perf({
+          id: '1',
+          sport_type: 'cycling',
+          sub_type: 'mountain',
+          leaderboard_sport_type: 'cycling',
+          title: 'MTB Tour',
+        }),
+        perf({
+          id: '2',
+          sport_type: 'running',
+          sub_type: 'trail',
+          leaderboard_sport_type: 'running',
+          title: 'Berglauf',
+        }),
+      ],
+      count: 2,
+    })
+
+    renderHarness({ segment: { segment_type: 'standard' } })
+    expect(await screen.findByRole('radio', { name: 'Radfahren (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Laufen (1)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Radfahren (1)' }))
+    expect(screen.getByText('MTB Tour')).toBeInTheDocument()
+    expect(screen.getByText('MTB')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Laufen (1)' }))
+    expect(screen.getByText('Berglauf')).toBeInTheDocument()
+    expect(screen.getByText('Trail')).toBeInTheDocument()
+  })
+
+  it('distinguishes empty own rides from a load failure with retry', async () => {
+    fetchPerformancesMock.mockResolvedValueOnce({ performances: [], count: 0 })
+    const { unmount } = renderHarness({ segment: { segment_type: 'standard' } })
+    expect(await screen.findByText('Noch keine eigenen Fahrten')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+    unmount()
+
+    fetchPerformancesMock
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce({ performances: [perf({ id: '1', title: 'Wieder da' })], count: 1 })
+    renderHarness({ segment: { segment_type: 'standard' } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Eigene Fahrten konnten nicht geladen werden.')
+    expect(screen.queryByText('Noch keine eigenen Fahrten')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('Wieder da')).toBeInTheDocument()
+  })
+})

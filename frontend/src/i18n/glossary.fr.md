@@ -41,3 +41,4 @@
 - Zones privées : private zone = zone privée (jamais « zone de confidentialité »), hidden by a private zone = masqué par une zone privée (le segment a été rendu privé parce qu’il touchait une zone), keep private = laisser privé, share again = partager à nouveau.
 - Circuit (éditeur de segments) : lap course = circuit (segment du type « Tour »), lap = tour, finish = arrivée, create lap = créer un tour, laps detected = tours détectés.
 - Groupes d’enregistrements (paires à décider) : keep separate = laisser séparés, kept separate = laissés séparés, undo (une décision) = annuler.
+- Sens sur les segments : course direction = sens du parcours (tel que le segment est tracé aujourd’hui), opposite direction = sens inverse ; avec un profil d’altitude et sur les remontées montée / descente.

@@ -107,9 +107,32 @@ export interface SegmentEffort {
   personal_rank?: number
   is_segment_record: boolean
   segment_name?: string
+  segment_type?: string
   segment_type_meta?: Record<string, unknown>
   course_kind?: CourseKind
   control_summary?: CheckpointControlSummary
+}
+
+export interface SegmentPerformance {
+  id: string
+  activity_id: string
+  elapsed_time_s: number
+  moving_time_s: number
+  started_at: string
+  sport_type: string
+  sub_type?: string | null
+  leaderboard_sport_type: string
+  title: string
+  is_reverse: boolean
+  gear_id?: string | null
+  gear_name?: string | null
+  gear_type?: string | null
+  timezone?: string | null
+}
+
+export interface SegmentPerformancesResponse {
+  performances: SegmentPerformance[]
+  count: number
 }
 
 export interface LeaderboardEntry {
@@ -372,6 +395,10 @@ export async function fetchSegment(
   if (opts.includeOverlaySummary) qs.set('include_overlay_summary', 'true')
   const query = qs.toString()
   return apiClient<Segment>(`/segments/${id}${query ? `?${query}` : ''}`)
+}
+
+export async function fetchSegmentPerformances(segmentId: string): Promise<SegmentPerformancesResponse> {
+  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances`)
 }
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {

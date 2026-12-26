@@ -205,14 +205,17 @@ type SegmentVersionRevision struct {
 }
 
 type SegmentEffort struct {
-	ID                             string     `json:"id"`
-	SegmentID                      string     `json:"segment_id"`
-	SegmentVersionID               string     `json:"segment_version_id"`
-	VersionNumber                  int        `json:"version_number,omitempty"`
-	ActivityID                     string     `json:"activity_id"`
-	UserID                         string     `json:"user_id"`
-	StartedAt                      time.Time  `json:"started_at"`
-	ElapsedTimeS                   int        `json:"elapsed_time_s"`
+	ID               string    `json:"id"`
+	SegmentID        string    `json:"segment_id"`
+	SegmentVersionID string    `json:"segment_version_id"`
+	VersionNumber    int       `json:"version_number,omitempty"`
+	ActivityID       string    `json:"activity_id"`
+	UserID           string    `json:"user_id"`
+	StartedAt        time.Time `json:"started_at"`
+	ElapsedTimeS     int       `json:"elapsed_time_s"`
+	// IsReverse is relative to the segment's reference version on read endpoints
+	// (leaderboard, activity efforts, PRs, global top), and relative to
+	// SegmentVersionID on effort history reads.
 	IsReverse                      bool       `json:"is_reverse"`
 	SportType                      string     `json:"sport_type"`
 	SubType                        string     `json:"sub_type"`
@@ -264,6 +267,7 @@ type SegmentEffort struct {
 	SegmentName     *string                   `json:"segment_name,omitempty"`
 	DisplayName     *string                   `json:"display_name,omitempty"`
 	GearName        *string                   `json:"gear_name,omitempty"`
+	SegmentType     string                    `json:"segment_type,omitempty"`
 	SegmentTypeMeta *json.RawMessage          `json:"segment_type_meta,omitempty"`
 	CourseKind      string                    `json:"course_kind,omitempty"`
 	ControlSummary  *CheckpointControlSummary `json:"control_summary,omitempty"`
@@ -374,20 +378,22 @@ type SegmentLeaderboardQuery struct {
 }
 
 // SegmentPerformance represents a single effort on a segment with associated activity metadata.
+// IsReverse is relative to the segment's reference version.
 type SegmentPerformance struct {
-	SegmentEffortID string    `json:"id"`
-	ActivityID      string    `json:"activity_id"`
-	ElapsedTimeS    int       `json:"elapsed_time_s"`
-	MovingTimeS     int       `json:"moving_time_s"`
-	StartedAt       time.Time `json:"started_at"`
-	SportType       string    `json:"sport_type"`
-	SubType         *string   `json:"sub_type,omitempty"`
-	Title           string    `json:"title"`
-	IsReverse       bool      `json:"is_reverse"`
-	GearID          *string   `json:"gear_id,omitempty"`
-	GearName        *string   `json:"gear_name,omitempty"`
-	GearType        *string   `json:"gear_type,omitempty"`
-	Timezone        *string   `json:"timezone,omitempty"`
+	SegmentEffortID      string    `json:"id"`
+	ActivityID           string    `json:"activity_id"`
+	ElapsedTimeS         int       `json:"elapsed_time_s"`
+	MovingTimeS          int       `json:"moving_time_s"`
+	StartedAt            time.Time `json:"started_at"`
+	SportType            string    `json:"sport_type"`
+	SubType              *string   `json:"sub_type,omitempty"`
+	LeaderboardSportType string    `json:"leaderboard_sport_type"`
+	Title                string    `json:"title"`
+	IsReverse            bool      `json:"is_reverse"`
+	GearID               *string   `json:"gear_id,omitempty"`
+	GearName             *string   `json:"gear_name,omitempty"`
+	GearType             *string   `json:"gear_type,omitempty"`
+	Timezone             *string   `json:"timezone,omitempty"`
 }
 
 // DetectedLap represents an automatically detected lap/round within an activity.

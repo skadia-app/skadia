@@ -13,6 +13,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// GetSegmentLeaderboard returns ranked efforts for a segment.
+// The is_reverse query parameter and response field are relative to the
+// segment's reference version (current version, else last past, else first
+// future; stored direction when all versions are retired).
 func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := middleware.GetUserID(r.Context())
@@ -95,6 +99,8 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusOK, efforts)
 }
 
+// GetActivitySegmentEfforts returns current segment efforts of an activity.
+// Each effort's is_reverse is relative to its segment's reference version.
 func (h *Handler) GetActivitySegmentEfforts(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -139,6 +145,8 @@ func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request
 }
 
 // GetSegmentPerformances retrieves all efforts on a segment from the user's activities.
+// The is_reverse query parameter and response field are relative to the
+// segment's reference version. Each row includes leaderboard_sport_type.
 func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -182,6 +190,7 @@ func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request)
 }
 
 // GetSegmentPRs returns all segment efforts where the authenticated user achieved personal rank 1–3.
+// Each effort's is_reverse is relative to its segment's reference version.
 func (h *Handler) GetSegmentPRs(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -203,6 +212,7 @@ func (h *Handler) GetSegmentPRs(w http.ResponseWriter, r *http.Request) {
 
 // GetGlobalTopSegmentEfforts returns all segment efforts where the authenticated user
 // is ranked in the global top 10 (rank_overall <= 10).
+// Each effort's is_reverse is relative to its segment's reference version.
 func (h *Handler) GetGlobalTopSegmentEfforts(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

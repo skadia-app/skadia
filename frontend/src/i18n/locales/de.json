@@ -6369,7 +6369,6 @@
     "fallbackName": "Segment",
     "activityList": {
       "loading": "Lädt...",
-      "empty": "Keine Aktivitäten mit diesen Filtern.",
       "count_one": "{{count}} Aktivität",
       "count_other": "{{count}} Aktivitäten",
       "filteredCount_one": "{{filtered}} von {{total}} Aktivität",
@@ -6377,9 +6376,12 @@
       "directions": {
         "liftUp": "Bergfahrt",
         "liftDown": "Talfahrt",
-        "standard": "Standard",
-        "reverse": "Reverse"
-      }
+        "standard": "Streckenrichtung",
+        "reverse": "Gegenrichtung"
+      },
+      "noOwnRides": "Noch keine eigenen Fahrten",
+      "emptyInRange": "Keine Fahrten im gewählten Zeitraum.",
+      "loadError": "Eigene Fahrten konnten nicht geladen werden."
     },
     "minimap": {
       "noMapData": "Keine Kartendaten verfügbar"
@@ -6389,6 +6391,10 @@
       "share": "Wieder freigeben",
       "keepPrivate": "Privat lassen",
       "keepPrivateFailed": "Segment konnte nicht geändert werden"
+    },
+    "performanceFilters": {
+      "sport": "Sportart",
+      "direction": "Richtung"
     }
   },
   "segmentEdit": {
@@ -12954,11 +12960,6 @@
     "empty": "Keine Segment-Treffer",
     "unnamed": "Unbenannt",
     "checkpointCourseCompleted": "Checkpoint-Kurs absolviert",
-    "reverseDirection": "Umgekehrte Richtung",
-    "referenceDirection": "Referenzrichtung",
-    "completed": "Absolviert",
-    "reverseShort": "← Umgekehrt",
-    "normalShort": "→ Normal",
     "table": {
       "segment": "Segment",
       "time": "Zeit",

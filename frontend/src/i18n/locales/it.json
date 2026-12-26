@@ -6369,7 +6369,6 @@
     "fallbackName": "Segmento",
     "activityList": {
       "loading": "Caricamento...",
-      "empty": "Nessuna attività con questi filtri.",
       "count_one": "{{count}} attività",
       "count_other": "{{count}} attività",
       "filteredCount_one": "{{filtered}} di {{total}} attività",
@@ -6377,9 +6376,12 @@
       "directions": {
         "liftUp": "Salita",
         "liftDown": "Discesa",
-        "standard": "Standard",
-        "reverse": "Inverso"
-      }
+        "standard": "Direzione del percorso",
+        "reverse": "Direzione opposta"
+      },
+      "noOwnRides": "Ancora nessuna tua uscita",
+      "emptyInRange": "Nessuna uscita nel periodo selezionato.",
+      "loadError": "Impossibile caricare le tue uscite."
     },
     "minimap": {
       "noMapData": "Nessun dato mappa disponibile"
@@ -6389,6 +6391,10 @@
       "share": "Condividi di nuovo",
       "keepPrivate": "Lascia privato",
       "keepPrivateFailed": "Impossibile modificare il segmento"
+    },
+    "performanceFilters": {
+      "sport": "Sport",
+      "direction": "Direzione"
     }
   },
   "segmentEdit": {
@@ -12954,11 +12960,6 @@
     "empty": "Nessuna corrispondenza segmento",
     "unnamed": "Senza nome",
     "checkpointCourseCompleted": "Percorso a checkpoint completato",
-    "reverseDirection": "Direzione inversa",
-    "referenceDirection": "Direzione di riferimento",
-    "completed": "Completato",
-    "reverseShort": "← Inverso",
-    "normalShort": "→ Normale",
     "table": {
       "segment": "Segmento",
       "time": "Tempo",

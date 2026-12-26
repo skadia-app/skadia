@@ -1,0 +1,272 @@
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { fetchSegmentPerformances, type Segment, type SegmentPerformance } from '@/api/segments'
+import { segmentHasDirection } from '@/lib/segmentDirection'
+
+export type PerformanceDirection = 'forward' | 'reverse'
+
+export interface PerformanceSportOption {
+  sport: string
+  totalCount: number
+  filteredCount: number
+  latestStartedAtMs: number
+}
+
+export interface PerformanceDirectionOption {
+  direction: PerformanceDirection
+  totalCount: number
+  filteredCount: number
+}
+
+export interface UseSegmentPerformancesOptions {
+  segmentId: string
+  segment?: Pick<Segment, 'segment_type' | 'course_kind'>
+  dateFrom?: string
+  dateTo?: string
+}
+
+export interface UseSegmentPerformancesResult {
+  allPerformances: SegmentPerformance[]
+  visiblePerformances: SegmentPerformance[]
+  totalActivitiesInSelection: number
+  sportOptions: PerformanceSportOption[]
+  selectedSport: string | null
+  selectSport: (sport: string) => void
+  directionOptions: PerformanceDirectionOption[]
+  selectedDirection: PerformanceDirection | null
+  selectDirection: (direction: PerformanceDirection) => void
+  isLoading: boolean
+  isFetching: boolean
+  isError: boolean
+  refetch: () => void
+}
+
+function parseDateBound(value: string, endOfDay: boolean): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
+  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  if (endOfDay) {
+    date.setHours(23, 59, 59, 999)
+  } else {
+    date.setHours(0, 0, 0, 0)
+  }
+  return date.getTime()
+}
+
+function performanceSportKey(perf: Pick<SegmentPerformance, 'leaderboard_sport_type' | 'sport_type'>): string {
+  return perf.leaderboard_sport_type || perf.sport_type
+}
+
+function performanceDirection(perf: Pick<SegmentPerformance, 'is_reverse'>): PerformanceDirection {
+  return perf.is_reverse ? 'reverse' : 'forward'
+}
+
+function filterByDateRange(
+  performances: SegmentPerformance[],
+  dateFrom?: string,
+  dateTo?: string,
+): SegmentPerformance[] {
+  const fromMs = dateFrom ? parseDateBound(dateFrom, false) : null
+  const toMs = dateTo ? parseDateBound(dateTo, true) : null
+  if (fromMs === null && toMs === null) return performances
+  return performances.filter(p => {
+    const ts = new Date(p.started_at).getTime()
+    return (fromMs === null || ts >= fromMs) && (toMs === null || ts <= toMs)
+  })
+}
+
+// Sport options and default are computed from ALL own times (no date filter);
+// the date filter updates only the counts and visible content.
+function buildSportOptions(
+  allPerformances: SegmentPerformance[],
+  dateFilteredPerformances: SegmentPerformance[],
+): PerformanceSportOption[] {
+  const bySport = new Map<string, PerformanceSportOption>()
+  for (const perf of allPerformances) {
+    const sport = performanceSportKey(perf)
+    const parsedMs = new Date(perf.started_at).getTime()
+    const startedMs = Number.isNaN(parsedMs) ? 0 : parsedMs
+    const existing = bySport.get(sport)
+    if (existing) {
+      existing.totalCount += 1
+      existing.latestStartedAtMs = Math.max(existing.latestStartedAtMs, startedMs)
+    } else {
+      bySport.set(sport, { sport, totalCount: 1, filteredCount: 0, latestStartedAtMs: startedMs })
+    }
+  }
+  for (const perf of dateFilteredPerformances) {
+    const entry = bySport.get(performanceSportKey(perf))
+    if (entry) entry.filteredCount += 1
+  }
+  return [...bySport.values()].sort(
+    (a, b) =>
+      b.totalCount - a.totalCount || b.latestStartedAtMs - a.latestStartedAtMs || a.sport.localeCompare(b.sport),
+  )
+}
+
+function countDirectionsForSport(
+  performances: SegmentPerformance[],
+  sport: string,
+): { forward: number; reverse: number } {
+  let forward = 0
+  let reverse = 0
+  for (const perf of performances) {
+    if (performanceSportKey(perf) !== sport) continue
+    if (perf.is_reverse) reverse += 1
+    else forward += 1
+  }
+  return { forward, reverse }
+}
+
+function buildDirectionOptions(
+  allPerformances: SegmentPerformance[],
+  dateFilteredPerformances: SegmentPerformance[],
+  selectedSport: string | null,
+  hasDirection: boolean,
+): PerformanceDirectionOption[] {
+  if (!hasDirection || selectedSport === null) return []
+  const allCounts = countDirectionsForSport(allPerformances, selectedSport)
+  const filteredCounts = countDirectionsForSport(dateFilteredPerformances, selectedSport)
+  const options: PerformanceDirectionOption[] = []
+  if (allCounts.forward > 0) {
+    options.push({ direction: 'forward', totalCount: allCounts.forward, filteredCount: filteredCounts.forward })
+  }
+  if (allCounts.reverse > 0) {
+    options.push({ direction: 'reverse', totalCount: allCounts.reverse, filteredCount: filteredCounts.reverse })
+  }
+  return options
+}
+
+function pickDefaultDirection(
+  options: PerformanceDirectionOption[],
+  hasDirection: boolean,
+): PerformanceDirection | null {
+  if (!hasDirection || options.length === 0) return null
+  if (options.length === 1) return options[0].direction
+  const forward = options.find(o => o.direction === 'forward')
+  const reverse = options.find(o => o.direction === 'reverse')
+  // On a tie, prefer today's course direction ('forward').
+  return reverse && (!forward || reverse.totalCount > forward.totalCount) ? 'reverse' : 'forward'
+}
+
+export function useSegmentPerformances({
+  segmentId,
+  segment,
+  dateFrom,
+  dateTo,
+}: UseSegmentPerformancesOptions): UseSegmentPerformancesResult {
+  const [selection, setSelection] = useState<{
+    segmentId: string
+    sport: string | null
+    direction: PerformanceDirection | null
+    /** A ride of the chosen direction. After the segment is reversed, the choice stays on the same rides. */
+    directionRideId: string | null
+  }>({ segmentId, sport: null, direction: null, directionRideId: null })
+
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ['segment-performances', segmentId],
+    queryFn: () => fetchSegmentPerformances(segmentId),
+    enabled: !!segmentId,
+  })
+
+  const allPerformances = data?.performances ?? []
+  const hasDirection = segmentHasDirection(segment)
+
+  const dateFilteredPerformances = useMemo(
+    () => filterByDateRange(allPerformances, dateFrom, dateTo),
+    [allPerformances, dateFrom, dateTo],
+  )
+
+  const sportOptions = useMemo(
+    () => buildSportOptions(allPerformances, dateFilteredPerformances),
+    [allPerformances, dateFilteredPerformances],
+  )
+
+  const chosenSport = selection.segmentId === segmentId ? selection.sport : null
+  const directionRide =
+    selection.segmentId === segmentId ? allPerformances.find(p => p.id === selection.directionRideId) : undefined
+  const storedDirection = selection.segmentId === segmentId ? selection.direction : null
+  const chosenDirection = directionRide ? performanceDirection(directionRide) : storedDirection
+
+  const defaultSport = sportOptions[0]?.sport ?? null
+  const chosenSportAvailable = chosenSport !== null && sportOptions.some(o => o.sport === chosenSport)
+  const selectedSport = chosenSportAvailable ? chosenSport : defaultSport
+
+  const directionOptions = useMemo(
+    () => buildDirectionOptions(allPerformances, dateFilteredPerformances, selectedSport, hasDirection),
+    [allPerformances, dateFilteredPerformances, selectedSport, hasDirection],
+  )
+
+  const defaultDirection = useMemo(
+    () => pickDefaultDirection(directionOptions, hasDirection),
+    [directionOptions, hasDirection],
+  )
+
+  // If a previously chosen sport disappeared (e.g. after recalculation), reset
+  // direction to the default for the fallback sport as well.
+  const sportFellBack = chosenSport !== null && !chosenSportAvailable
+  const selectedDirection: PerformanceDirection | null = !hasDirection
+    ? null
+    : !sportFellBack && chosenDirection !== null && directionOptions.some(o => o.direction === chosenDirection)
+      ? chosenDirection
+      : defaultDirection
+
+  const matchesSelection = (perf: SegmentPerformance) => {
+    if (selectedSport !== null && performanceSportKey(perf) !== selectedSport) return false
+    if (hasDirection && selectedDirection !== null && performanceDirection(perf) !== selectedDirection) return false
+    return true
+  }
+
+  const totalActivitiesInSelection = useMemo(() => {
+    const ids = new Set<string>()
+    for (const perf of allPerformances) {
+      if (matchesSelection(perf)) ids.add(perf.activity_id)
+    }
+    return ids.size
+  }, [allPerformances, selectedSport, selectedDirection, hasDirection])
+
+  const visiblePerformances = useMemo(() => {
+    if (selectedSport === null) return []
+    return dateFilteredPerformances.filter(matchesSelection)
+  }, [dateFilteredPerformances, selectedSport, selectedDirection, hasDirection])
+
+  const selectSport = (sport: string) => {
+    setSelection(prev => ({
+      segmentId,
+      sport,
+      direction: prev.segmentId === segmentId ? prev.direction : null,
+      directionRideId: prev.segmentId === segmentId ? prev.directionRideId : null,
+    }))
+  }
+
+  const selectDirection = (direction: PerformanceDirection) => {
+    const ride = allPerformances.find(
+      p => performanceSportKey(p) === selectedSport && performanceDirection(p) === direction,
+    )
+    setSelection({
+      segmentId,
+      // A chosen sport that is gone would keep overriding the direction.
+      sport: chosenSportAvailable ? chosenSport : null,
+      direction,
+      directionRideId: ride?.id ?? null,
+    })
+  }
+
+  return {
+    allPerformances,
+    visiblePerformances,
+    totalActivitiesInSelection,
+    sportOptions,
+    selectedSport,
+    selectSport,
+    directionOptions,
+    selectedDirection,
+    selectDirection,
+    isLoading,
+    isFetching,
+    isError,
+    refetch: () => {
+      void refetch()
+    },
+  }
+}

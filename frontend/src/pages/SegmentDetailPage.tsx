@@ -16,13 +16,14 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
+import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import DateRangePicker from '@/components/DateRangePicker'
-import { EMPTY_FILTERS, type ActivityFilterState } from '@/components/ActivityFilters'
+import { useSegmentPerformances } from '@/hooks/useSegmentPerformances'
 
 const SPORT_GROUPS = ['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'] as const
 const SEGMENT_TYPES = ['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'] as const
@@ -124,15 +125,18 @@ export default function SegmentDetailPage() {
     enabled: !!id,
   })
 
+  const perfState = useSegmentPerformances({
+    segmentId: id ?? '',
+    segment,
+    dateFrom,
+    dateTo,
+  })
+
   if (isLoading)
     return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentDetail.loading')}</div>
   if (!segment) return <div className="p-6 text-neutral-400">{t('segmentDetail.notFound')}</div>
   const segmentPermissions = new Set(segment.effective_permissions ?? [])
   const canManageSegment = me?.user_id === segment.created_by || me?.is_admin
-
-  // Build a minimal activity filter from the date range for SegmentActivityList
-  const dateFilter: ActivityFilterState | undefined =
-    dateFrom || dateTo ? { ...EMPTY_FILTERS, dateFrom: dateFrom ?? '', dateTo: dateTo ?? '' } : undefined
 
   return (
     <div className="flex flex-col gap-6">
@@ -331,14 +335,35 @@ export default function SegmentDetailPage() {
         )}
       </div>
 
+      {/* Shared sport & direction selection for activity list and performance chart */}
+      {!perfState.isLoading && (
+        <SegmentPerformanceFilters
+          segment={segment}
+          sportOptions={perfState.sportOptions}
+          selectedSport={perfState.selectedSport}
+          onSelectSport={perfState.selectSport}
+          directionOptions={perfState.directionOptions}
+          selectedDirection={perfState.selectedDirection}
+          onSelectDirection={perfState.selectDirection}
+        />
+      )}
+
       {/* Minimap + Activity List */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SegmentMinimap segment={segment} />
-        <SegmentActivityList segmentId={id!} segment={segment} filters={dateFilter} />
+        <SegmentActivityList
+          performances={perfState.visiblePerformances}
+          totalActivitiesInSelection={perfState.totalActivitiesInSelection}
+          hasAnyPerformances={perfState.allPerformances.length > 0}
+          isLoading={perfState.isLoading}
+          isFetching={perfState.isFetching}
+          isError={perfState.isError}
+          onRetry={perfState.refetch}
+        />
       </div>
 
       {/* Performance Chart */}
-      <SegmentPerformanceChart segmentId={id!} dateFrom={dateFrom} dateTo={dateTo} />
+      {!perfState.isLoading && <SegmentPerformanceChart performances={perfState.visiblePerformances} />}
 
       <TargetOverlayTabs
         subjectKind="course"
