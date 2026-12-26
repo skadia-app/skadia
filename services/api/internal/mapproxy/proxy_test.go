@@ -117,7 +117,7 @@ func TestFetch(t *testing.T) {
 		if failure != nil {
 			t.Fatal(failure)
 		}
-		if !bytes.Equal(loaded.Image, tile) || loaded.ContentType != "image/png" || loaded.CacheControl != "private, max-age=600" {
+		if !bytes.Equal(loaded.Image, tile) || loaded.ContentType != "image/png" || loaded.CacheControl.String() != "private, max-age=600" {
 			t.Errorf("got %+v", loaded)
 		}
 	}

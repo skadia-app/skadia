@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -336,7 +337,7 @@ func (h *Handler) streamRoutePhotoVariant(w http.ResponseWriter, r *http.Request
 		fileName = "route-photo"
 	}
 	storedfile.SetServeHeaders(w.Header(), contentType, fileName)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	if sizeBytes > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(sizeBytes, 10))
 	}

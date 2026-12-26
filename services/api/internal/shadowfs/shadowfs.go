@@ -132,6 +132,7 @@ type FileRecord struct {
 // ResolvedFile contains access metadata for serving a file.
 type ResolvedFile struct {
 	Type        string    // "local" or "s3"
+	FileID      string    // ID of the stored file
 	Path        string    // Filesystem path (local only)
 	URL         string    // Pre-signed URL (S3 only)
 	ExpiresAt   time.Time // URL expiry (S3 only)

@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -121,7 +122,7 @@ func (h *Handler) GetSummitTileVersion(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit tile version", r.URL.Path)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"version": version})
 }
 

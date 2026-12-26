@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -26,7 +27,7 @@ import (
 //
 // Regression-guarded by TestTrackSummaryCacheControl_RegressionGuard —
 // any change here without explicit reasoning will fail that test.
-const trackSummaryCacheControl = "private, no-cache, must-revalidate"
+var trackSummaryCacheControl = httpcache.PrivateMustRevalidate
 
 type activityTrackSummaryResponse struct {
 	ForestPct       *float64                         `json:"forest_pct"`
@@ -134,7 +135,7 @@ func (h *Handler) ActivityTrackSummary(w http.ResponseWriter, r *http.Request) {
 	etag := fmt.Sprintf(`"%x"`, sum[:])
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", trackSummaryCacheControl)
+	httpcache.Set(w.Header(), trackSummaryCacheControl)
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
@@ -164,7 +165,7 @@ func activityTrackSummaryReadPlan(caps capabilities.Capabilities) (readEnrichmen
 
 func writeTrackSummaryReadError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
 	if errors.Is(err, database.ErrActivityNotFound) {
-		w.Header().Set("Cache-Control", "no-store")
+		httpcache.Set(w.Header(), httpcache.NoStore)
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}

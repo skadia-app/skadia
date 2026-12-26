@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -133,7 +134,7 @@ func (h *Handler) DismissWorkshopRestoreNotice(w http.ResponseWriter, r *http.Re
 // workshopResponse writes the result or the refusal of a workshop route.
 // details add to a conflict what the caller knows about its cause.
 func workshopResponse(w http.ResponseWriter, r *http.Request, result any, err error, details ...func() map[string]any) {
-	w.Header().Set("Cache-Control", "private, no-store")
+	httpcache.Set(w.Header(), httpcache.PrivateNoStore)
 	if err == nil {
 		httputil.WriteJSON(w, http.StatusOK, result)
 		return

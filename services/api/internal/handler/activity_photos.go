@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -896,11 +898,25 @@ func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID s
 // file headers are set once the file is open or the upstream answered, so
 // error responses do not carry them; http.ServeContent keeps the
 // Content-Type set here.
+//
+// The file belongs to an account, so the browser never reuses it unasked.
+// Where the answer carries a validator the browser may keep it and ask before
+// each reuse; every caller has checked access by then. The validator is an
+// ETag that names one version of the file (storedFileVersion); no
+// Last-Modified is sent, because its comparison confirms a file with an
+// equal or earlier time whatever its content. Without a validator the answer
+// is not stored. A caller that set a policy keeps it.
 func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs.ResolvedFile) {
-	setFileHeaders := func() {
+	// version is the ETag of the answer, empty where none can be formed.
+	setFileHeaders := func(version string) {
 		storedfile.SetServeHeaders(w.Header(), resolved.ContentType, resolved.FileName)
-		if w.Header().Get("Cache-Control") == "" {
-			w.Header().Set("Cache-Control", "private, max-age=86400")
+		policy := httpcache.NoStore
+		if version != "" {
+			w.Header().Set("ETag", version)
+			policy = httpcache.PrivateRevalidate
+		}
+		if !httpcache.IsSet(w.Header()) {
+			httpcache.Set(w.Header(), policy)
 		}
 	}
 
@@ -912,13 +928,10 @@ func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs
 			return
 		}
 		defer f.Close()
-		setFileHeaders()
-		fi, _ := f.Stat()
-		modTime := time.Time{}
-		if fi != nil {
-			modTime = fi.ModTime()
-		}
-		http.ServeContent(w, r, resolved.FileName, modTime, f)
+		setFileHeaders(localFileVersion(resolved.FileID, f))
+		// The zero time: http.ServeContent then neither sends nor compares
+		// Last-Modified and answers conditional requests by the ETag alone.
+		http.ServeContent(w, r, resolved.FileName, time.Time{}, f)
 	default:
 		// "s3" and any future types: proxy through the API server because
 		// the S3 endpoint (e.g. garage:3900) is only reachable inside the
@@ -936,12 +949,47 @@ func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs
 			http.Error(w, "upstream error", http.StatusBadGateway)
 			return
 		}
-		setFileHeaders()
+		// The object is fetched for every request; a confirmed copy only
+		// saves the transfer to the browser.
+		version := storedObjectVersion(resolved.FileID, resp.Header)
+		setFileHeaders(version)
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && etagMatches(r.Header.Values("If-None-Match"), version) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		if resolved.SizeBytes > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(resolved.SizeBytes, 10))
 		}
 		io.Copy(w, resp.Body) //nolint:errcheck
 	}
+}
+
+// localFileVersion returns the ETag of the open file as it is now: its
+// length and the time of its last change, to the nanosecond.
+func localFileVersion(fileID string, f *os.File) string {
+	fi, err := f.Stat()
+	if err != nil || fileID == "" {
+		return ""
+	}
+	return storedFileVersion(fileID, strconv.FormatInt(fi.Size(), 10), strconv.FormatInt(fi.ModTime().UnixNano(), 10))
+}
+
+// storedObjectVersion returns the ETag of an object the object store sent,
+// formed from the ETag by which that store names the version it holds.
+func storedObjectVersion(fileID string, upstream http.Header) string {
+	stored := strings.Trim(strings.TrimPrefix(upstream.Get("ETag"), "W/"), `"`)
+	if stored == "" || fileID == "" {
+		return ""
+	}
+	return storedFileVersion(fileID, stored)
+}
+
+// storedFileVersion returns the ETag of one version of a stored file: the
+// file's ID together with what tells its versions apart. The parts are
+// hashed, so the value says nothing about the file.
+func storedFileVersion(fileID string, state ...string) string {
+	sum := sha256.Sum256([]byte(fileID + "\x00" + strings.Join(state, "\x00")))
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 // generateThumb creates a 200px thumbnail from image/video data.

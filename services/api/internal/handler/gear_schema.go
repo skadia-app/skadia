@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -59,7 +60,7 @@ func (h *Handler) GetGearSchema(w http.ResponseWriter, r *http.Request) {
 	etag := fmt.Sprintf(`"%x"`, sum[:])
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-cache, must-revalidate")
+	httpcache.Set(w.Header(), httpcache.PrivateMustRevalidate)
 	w.Header().Set("ETag", etag)
 
 	if r.Header.Get("If-None-Match") == etag {

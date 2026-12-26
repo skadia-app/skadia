@@ -1,5 +1,4 @@
 import { apiClient, apiDownload, ApiError, apiUpload, API_BASE } from './client'
-import { getToken } from '@/lib/auth'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type {
   Gear,
@@ -289,14 +288,7 @@ export function getGearDocumentUrl(docId: string): string {
 
 /** Fetch a gear document's content using the auth token */
 export async function downloadGearDocument(docId: string): Promise<Blob> {
-  const token = getToken()
-  const url = `${API_BASE}/gear/documents/${docId}/download`
-  const res = await fetch(url, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    credentials: 'include',
-  })
-  if (!res.ok) throw new Error(`Download failed: ${res.status}`)
-  return res.blob()
+  return (await downloadGearDocumentFile(docId)).blob
 }
 
 /** Fetch a gear document with the file name the server sends for it. */

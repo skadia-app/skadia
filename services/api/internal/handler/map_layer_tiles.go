@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -50,6 +51,7 @@ func (h *Handler) GetUserMapLayerTile(w http.ResponseWriter, r *http.Request) {
 	layer, err := h.DB.GetUserMapLayer(r.Context(), uid, id)
 	// A browser that several people use must not show one the tiles of another.
 	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "X-API-Key")
 	h.serveMapLayerTile(w, r, uid, storedTileLayer{model.OwnMapLayer, id, &layer.MapLayerFields}, err)
 }
 
@@ -96,7 +98,7 @@ func (h *Handler) serveMapLayerTile(w http.ResponseWriter, r *http.Request, user
 		}
 		return
 	}
-	w.Header().Set("Cache-Control", loaded.CacheControl)
+	httpcache.Set(w.Header(), loaded.CacheControl)
 	if loaded.Image == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -125,7 +127,7 @@ func writeTileNotFound(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeTileProblem(w http.ResponseWriter, r *http.Request, status int, code, detail string) {
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	httputil.WriteProblem(w, status, http.StatusText(status), detail, code, r.URL.Path)
 }
 
@@ -139,7 +141,7 @@ func writeTileError(w http.ResponseWriter, r *http.Request, layer storedTileLaye
 	if failure.Code != mapproxy.CodeNotFound && !failure.Repeated {
 		slog.Warn("map tile proxy: no tile", "scope", layer.scope.String(), "layer_id", layer.id, "server", failure.Server, "error", failure)
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 	switch failure.Code {
 	case mapproxy.CodeNotFound:
 		writeTileNotFound(w, r)

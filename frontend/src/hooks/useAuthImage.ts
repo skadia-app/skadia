@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react'
-import { getToken } from '@/lib/auth'
-import { API_BASE } from '@/api/client'
+import { apiDownload } from '@/api/client'
 
 /**
- * Fetches an authenticated image URL and returns a blob URL for <img> rendering.
+ * Loads an image of the API with the session and returns a blob URL for <img> rendering.
  * Needed because <img src="..."> cannot send Authorization headers.
+ * The path is relative to the API base, like the paths of apiClient.
  */
-export function useAuthImage(url: string | undefined | null): string | null {
+export function useAuthImage(path: string | undefined | null): string | null {
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!url) {
+    if (!path) {
       setBlobUrl(null)
       return
     }
@@ -18,22 +18,8 @@ export function useAuthImage(url: string | undefined | null): string | null {
     let revoked = false
     const controller = new AbortController()
 
-    const fullUrl = url.startsWith('http')
-      ? url
-      : url.startsWith('/api/v1/')
-        ? url.replace('/api/v1/', `${API_BASE}/`)
-        : `${API_BASE}${url}`
-
-    const token = getToken()
-    const headers: Record<string, string> = {}
-    if (token) headers['Authorization'] = `Bearer ${token}`
-
-    fetch(fullUrl, { headers, credentials: 'include', signal: controller.signal })
-      .then(res => {
-        if (!res.ok) throw new Error(`${res.status}`)
-        return res.blob()
-      })
-      .then(blob => {
+    apiDownload(path, { signal: controller.signal })
+      .then(({ blob }) => {
         if (!revoked) setBlobUrl(URL.createObjectURL(blob))
       })
       .catch(() => {
@@ -48,7 +34,7 @@ export function useAuthImage(url: string | undefined | null): string | null {
         return null
       })
     }
-  }, [url])
+  }, [path])
 
   return blobUrl
 }

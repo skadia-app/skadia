@@ -404,7 +404,7 @@ func TestUserMapLayerProxy(t *testing.T) {
 
 	path := fmt.Sprintf("user/%d/tiles/3/4/2", layer.ID)
 	rr = requestTile(withUserAndAdmin(t.Context(), owner, false), h, path)
-	if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), tile.Bytes()) || rr.Header().Get("Vary") != "Authorization" {
+	if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), tile.Bytes()) || strings.Join(rr.Header().Values("Vary"), ",") != "Authorization,X-API-Key" {
 		t.Errorf("own tile: got %d, headers %v: %s", rr.Code, rr.Header(), rr.Body.String())
 	}
 	for name, ctx := range map[string]context.Context{

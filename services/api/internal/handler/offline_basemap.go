@@ -7,18 +7,20 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
 
-const (
-	// basemapRetryAfter is the Retry-After of a 503 from the basemap routes,
-	// in seconds (the manifest check interval).
-	basemapRetryAfter = "10"
+// basemapRetryAfter is the Retry-After of a 503 from the basemap routes,
+// in seconds (the manifest check interval).
+const basemapRetryAfter = "10"
+
+var (
 	// basemapImmutableCache is the Cache-Control of a tile answered for the
 	// current revision: its URL changes with every new revision.
-	basemapImmutableCache = "private, max-age=31536000, immutable"
-	basemapRevalidate     = "private, no-cache"
+	basemapImmutableCache = httpcache.PrivateImmutable
+	basemapRevalidate     = httpcache.PrivateRevalidate
 )
 
 // serveBasemap answers the basemap TileJSON and tiles from the API's own
@@ -46,7 +48,7 @@ func (h *Handler) serveBasemapTileJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	hdr := w.Header()
 	hdr.Set("Content-Type", "application/json; charset=utf-8")
-	hdr.Set("Cache-Control", basemapRevalidate)
+	httpcache.Set(hdr, basemapRevalidate)
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Add("Vary", "Host")
 	if middleware.IsFromTrustedProxy(r.Context()) {
@@ -77,9 +79,9 @@ func (h *Handler) serveBasemapTile(w http.ResponseWriter, r *http.Request, p par
 
 	hdr := w.Header()
 	if r.URL.Query().Get(offlinemap.RevParam) == tile.Rev {
-		hdr.Set("Cache-Control", basemapImmutableCache)
+		httpcache.Set(hdr, basemapImmutableCache)
 	} else {
-		hdr.Set("Cache-Control", basemapRevalidate)
+		httpcache.Set(hdr, basemapRevalidate)
 	}
 	hdr.Set("ETag", tile.ETag)
 	hdr.Add("Vary", "Accept-Encoding")
@@ -111,7 +113,7 @@ func writeBasemapError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return
 	}
-	w.Header().Set("Cache-Control", basemapRevalidate)
+	httpcache.Set(w.Header(), basemapRevalidate)
 	switch {
 	case errors.Is(err, offlinemap.ErrOutOfRange), errors.Is(err, offlinemap.ErrNoBasemap):
 		http.Error(w, "Not Found", http.StatusNotFound)

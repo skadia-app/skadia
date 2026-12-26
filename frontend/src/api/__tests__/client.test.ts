@@ -315,6 +315,20 @@ describe('apiDownload', () => {
     await expect(result.blob.text()).resolves.toBe('zip-bytes')
   })
 
+  it('asks the server before it reuses a stored copy and passes the abort signal on', async () => {
+    const controller = new AbortController()
+    let observed: RequestInit | undefined
+    makeFetchSpy(({ init }) => {
+      observed = init
+      return new Response('bytes', { status: 200 })
+    })
+
+    await apiDownload('/gear/documents/doc-1/download', { signal: controller.signal })
+
+    expect(observed?.cache).toBe('no-cache')
+    expect(observed?.signal).toBe(controller.signal)
+  })
+
   it('rejects external absolute URLs before sending the bearer token', async () => {
     setToken('download-token')
     const fetchSpy = makeFetchSpy(() => new Response('leaked', { status: 200 }))

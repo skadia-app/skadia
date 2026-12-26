@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 )
 
 func mountFrontendStatic(r chi.Router, dir string) bool {
@@ -86,11 +88,11 @@ func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 		if rel, ok := frontendStaticRelPath(r.URL.Path); ok {
 			switch rel {
 			case "third-party-notices.json", "third-party-notices.txt", "skadia-license.txt":
-				w.Header().Set("Cache-Control", "no-cache")
+				httpcache.Set(w.Header(), httpcache.NoCache)
 			}
 			if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/basemap-assets/") {
 				if info, err := root.Stat(rel); err == nil && !info.IsDir() {
-					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					httpcache.Set(w.Header(), httpcache.PublicImmutable)
 				}
 			}
 			if serveFromRoot(w, r, rel) {

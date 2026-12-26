@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
@@ -107,7 +108,7 @@ func (h *Handler) DownloadGearDocument(w http.ResponseWriter, r *http.Request) {
 		}
 		defer rc.Close()
 		storedfile.SetServeHeaders(w.Header(), doc.ContentType, doc.OriginalFilename)
-		w.Header().Set("Cache-Control", "private, max-age=86400")
+		httpcache.Set(w.Header(), httpcache.NoStore)
 		io.Copy(w, rc) //nolint:errcheck
 		return
 	}

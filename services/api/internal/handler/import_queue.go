@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -504,17 +505,7 @@ func (h *Handler) GetImportQueueItemThumb(w http.ResponseWriter, r *http.Request
 	// ShadowFS path: serve thumbnail from ShadowFS when file_store_id_thumb is set.
 	if h.ShadowFS != nil {
 		if thumbFileID, hasThumb := item.Metadata["file_store_id_thumb"].(string); hasThumb && thumbFileID != "" {
-			rc, getErr := h.ShadowFS.Get(r.Context(), userID, thumbFileID)
-			if getErr != nil {
-				slog.Error("get queue item thumb: ShadowFS.Get failed", "id", id, "file_id", thumbFileID, "reason", importdiag.LogReason(getErr))
-				httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(getErr), "", "")
-				return
-			}
-			defer rc.Close()
-			storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-			w.Header().Set("Cache-Control", "private, max-age=3600")
-			w.WriteHeader(http.StatusOK)
-			_, _ = io.Copy(w, rc)
+			h.serveImportQueueThumb(w, r, userID, id, thumbFileID)
 			return
 		}
 		// ShadowFS active but no thumb — check if there is at least the main file to serve as thumb.
@@ -570,21 +561,26 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 	}
 
 	if thumbFileID, hasThumb := item.Metadata["file_store_id_thumb"].(string); hasThumb && thumbFileID != "" {
-		rc, getErr := h.ShadowFS.Get(r.Context(), userID, thumbFileID)
-		if getErr != nil {
-			slog.Error("get queue item preview: ShadowFS.Get thumb failed", "id", id, "file_id", thumbFileID, "reason", importdiag.LogReason(getErr))
-			httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(getErr), "", "")
-			return
-		}
-		defer rc.Close()
-		storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, rc)
+		h.serveImportQueueThumb(w, r, userID, id, thumbFileID)
 		return
 	}
 
 	httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "file not found", "", "")
+}
+
+// serveImportQueueThumb streams the stored thumbnail of a queued file.
+func (h *Handler) serveImportQueueThumb(w http.ResponseWriter, r *http.Request, userID, id, thumbFileID string) {
+	rc, getErr := h.ShadowFS.Get(r.Context(), userID, thumbFileID)
+	if getErr != nil {
+		slog.Error("queue item thumbnail: ShadowFS.Get failed", "id", id, "file_id", thumbFileID, "reason", importdiag.LogReason(getErr))
+		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(getErr), "", "")
+		return
+	}
+	defer rc.Close()
+	storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
+	httpcache.Set(w.Header(), httpcache.NoStore)
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, rc)
 }
 
 // serveImportQueueOriginalHeaders sets the response headers for a queued
@@ -596,5 +592,5 @@ func serveImportQueueOriginalHeaders(w http.ResponseWriter, item *database.Impor
 		ct = "image/jpeg"
 	}
 	storedfile.SetServeHeaders(w.Header(), ct, item.OriginalFilename)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	httpcache.Set(w.Header(), httpcache.NoStore)
 }
