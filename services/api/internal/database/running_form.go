@@ -29,9 +29,7 @@ type RunningFormPoint struct {
 // GetRunningFormBaseline returns 90-day median running form metrics for a user.
 func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*RunningFormBaseline, error) {
 	var b RunningFormBaseline
-	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
-		IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly,
-	}, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		row := tx.QueryRow(ctx, `
 		SELECT
 			PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY running_form_duty_factor) AS duty_factor_median,
@@ -63,9 +61,7 @@ func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*Runni
 // from and to are optional; nil means unbounded on that side.
 func (db *DB) GetRunningFormTrend(ctx context.Context, userID string, from, to *time.Time) ([]RunningFormPoint, error) {
 	points := make([]RunningFormPoint, 0)
-	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
-		IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly,
-	}, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		rows, err := tx.Query(ctx, `
 		SELECT id, started_at::date, running_form_duty_factor, running_form_vertical_ratio,
 			running_form_gct_asymmetry_pct, running_form_tier

@@ -66,13 +66,12 @@ func (db *DB) ListActivitiesForBackfill(ctx context.Context, userID string) ([]B
 func (db *DB) GetOwnedEnrichmentStatus(ctx context.Context, userID, activityID string) (string, []model.EnrichmentModuleStatus, error) {
 	var status string
 	var modules []model.EnrichmentModuleStatus
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	readModules := withActivityDetailReadError(func(tx pgx.Tx) error {
 		var err error
 		modules, err = getEnrichmentModuleStatus(ctx, tx, activityID)
 		return err
 	})
-	err := db.withRequestTxOptions(ctx, userID, opts, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		err := tx.QueryRow(ctx, `
 			SELECT enrichment_status
 			FROM public.activities

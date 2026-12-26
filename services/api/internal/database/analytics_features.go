@@ -24,7 +24,7 @@ func (db *DB) GetOwnedActivityHRVExtended(ctx context.Context, userID, activityI
 	result := &ActivityHRVExtended{
 		Features: map[string]any{},
 	}
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		return readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx,
 				`SELECT feature_key, value_num, value_json
@@ -73,7 +73,7 @@ func (db *DB) GetOwnedActivityFeatures(ctx context.Context, userID, activityID s
 		blob  json.RawMessage
 		found bool
 	)
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		return readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
 			var raw []byte
 			err := tx.QueryRow(ctx,

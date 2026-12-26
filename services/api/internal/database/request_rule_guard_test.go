@@ -137,6 +137,7 @@ func TestEveryRequestTableHasBothRulesDetects(t *testing.T) {
 // rights of their owner, each with what limits their rows. The rule check does
 // not look into such views.
 var requestOwnerRightViews = map[string]string{
+	"public.skadia_account_profile":             "one row, of the account its guard function returns",
 	"public.skadia_activity_detail_stream":      "joins the one activity the request role has opened",
 	"public.skadia_activity_measurement_stream": "joins the measurement sources the request role sees",
 	"public.skadia_activity_measurement_fields": "reads the measurement stream view",

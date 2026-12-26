@@ -19,8 +19,7 @@ type ActivityLiftSettings struct {
 
 func (db *DB) GetOwnedActivityLiftSettings(ctx context.Context, userID, activityID string) (ActivityLiftSettings, error) {
 	var result ActivityLiftSettings
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, opts, activityID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestTxOptions(ctx, userID, requestReadSnapshot, activityID, func(tx pgx.Tx, accountID string) error {
 		err := tx.QueryRow(ctx, `
             SELECT COALESCE(s.enable_lift_detection, true),
                    COALESCE(s.enable_lift_detection_osm, true),

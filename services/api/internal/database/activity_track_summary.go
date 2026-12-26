@@ -51,8 +51,7 @@ type TrackSummaryReads struct {
 // Capability-driven read flags affect only optional reads, never authorization.
 func (db *DB) GetOwnedTrackSummary(ctx context.Context, userID, activityID string, readEnrichments, readGeoTags bool) (TrackSummaryReads, error) {
 	var result TrackSummaryReads
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, opts, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		return readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
 			var err error
 			if readEnrichments {

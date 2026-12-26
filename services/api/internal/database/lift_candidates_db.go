@@ -49,8 +49,7 @@ type LiftCandidateFilter struct {
 
 func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, filter LiftCandidateFilter) ([]LiftCandidate, error) {
 	var result []LiftCandidate
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := db.withRequestTxOptions(ctx, userID, opts, activityID, readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
+	err := db.withRequestTxOptions(ctx, userID, requestReadSnapshot, activityID, readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
 		var err error
 		result, err = getLiftCandidates(ctx, tx, activityID, filter)
 		return err

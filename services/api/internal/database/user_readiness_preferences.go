@@ -29,7 +29,7 @@ var validReadinessSources = map[string]struct{}{
 // Returns (nil, nil) if no row exists (no preference == automatic).
 func (db *DB) GetUserReadinessPreference(ctx context.Context, userID string) (*UserReadinessPreference, error) {
 	var pref *UserReadinessPreference
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		var err error
 		pref, err = getUserReadinessPreferenceTx(ctx, tx, accountID)
 		return err
