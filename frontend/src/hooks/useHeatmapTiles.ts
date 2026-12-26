@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useEffectEvent, type RefObject } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import type { Map as MaplibreMap } from 'maplibre-gl'
 import { getHeatmapSettings } from '@/api/settings'
@@ -9,6 +9,7 @@ import {
   buildHeatmapTileUrl,
   loadHeatmapColor,
   removeHeatmapLayers,
+  updateHeatmapPaint,
 } from '@/lib/mapHeatmap'
 
 /** The one query for these settings: the settings page and the activity view share its cache entry. */
@@ -49,6 +50,7 @@ export function useHeatmapOverlay({
   color,
 }: HeatmapOverlayOptions) {
   const { tileUrl } = useHeatmapTiles(userId, enabled)
+  const currentColor = useEffectEvent(() => color ?? loadHeatmapColor())
 
   useEffect(() => {
     const map = mapRef.current
@@ -56,6 +58,11 @@ export function useHeatmapOverlay({
     removeHeatmapLayers(map)
     if (!tileUrl) return
     const lowest = typeof before === 'string' ? before : before.find(id => map.getLayer(id))
-    addHeatmapLayers(map, tileUrl, color ?? loadHeatmapColor(), lowest)
-  }, [mapRef, ready, styleVersion, tileUrl, before, color])
+    addHeatmapLayers(map, tileUrl, currentColor(), lowest)
+  }, [mapRef, ready, styleVersion, tileUrl, before])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (map && ready && color) updateHeatmapPaint(map, color)
+  }, [mapRef, ready, color])
 }

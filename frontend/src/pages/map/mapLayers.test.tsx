@@ -81,7 +81,7 @@ function mapFixture() {
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
     getSource: (id: string) => sources.get(id),
     addSource: vi.fn((id: string, source: { tiles?: string[] }) => sources.set(id, source)),
-    removeSource: (id: string) => sources.delete(id),
+    removeSource: vi.fn((id: string) => sources.delete(id)),
     setPaintProperty: vi.fn(),
     setFilter: vi.fn(),
     setFeatureState: vi.fn(),
@@ -110,9 +110,9 @@ function mapFixture() {
 }
 
 describe('fullscreen heatmap', () => {
-  function openFullscreen() {
+  function openFullscreen(cached = false) {
     const { client, map, mapRef, wrapper, layers } = mapFixture()
-    client.removeQueries({ queryKey: ['heatmap-settings'] })
+    if (!cached) client.removeQueries({ queryKey: ['heatmap-settings'] })
     client.setQueryData(['me'], { user_id: 'first' })
     layers.add('track-line')
     const unitOptions = { locale: 'en', units: 'metric' as const }
@@ -129,10 +129,23 @@ describe('fullscreen heatmap', () => {
       { wrapper },
     )
     act(() => result.current.setShowHeatmap(true))
-    return { client, userId: 'first', sourceCalls: map.addSource.mock.calls }
+    return { client, userId: 'first', sourceCalls: map.addSource.mock.calls, map, result }
   }
 
   testHeatmapLoads(openFullscreen)
+
+  it('recolors the heatmap in place beneath the track', () => {
+    const { map, result } = openFullscreen(true)
+    expect(map.getLayer('heatmap-base')).toBe(true)
+    expect(map.addLayer).toHaveBeenCalledWith(expect.objectContaining({ id: 'heatmap-base' }), 'track-line')
+    map.addSource.mockClear()
+    map.removeSource.mockClear()
+    act(() => result.current.handleHeatmapColorChange('#123456'))
+    expect(map.setPaintProperty).toHaveBeenCalledWith('heatmap-base', 'line-color', '#123456')
+    expect(map.addSource).not.toHaveBeenCalled()
+    expect(map.removeSource).not.toHaveBeenCalled()
+    localStorage.removeItem('skadia-sport-colors')
+  })
 })
 
 describe('map page layers', () => {
@@ -217,6 +230,71 @@ describe('map page layers', () => {
     expect(map.addSource).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['heatmap', 'tracks'] as const)('updates %s paint like a fresh style without loading tiles', viewMode => {
+    const { map, mapRef, wrapper } = mapFixture()
+    const applyOrderRef = { current: vi.fn() }
+    const initialProps = {
+      styleVersion: 1,
+      viewMode,
+      opacity: 30,
+      color: '#113355',
+      bySport: false,
+      sport: '#223344',
+    }
+    const { rerender } = renderHook(
+      ({ styleVersion, viewMode, opacity, color, bySport, sport }) => {
+        const { filters } = useMapFilters()
+        useActivityLayers({
+          mapRef,
+          applyOrderRef,
+          styleVersion,
+          currentUserId: 'first',
+          viewMode,
+          highlightedTrackIds: ['sample'],
+          globalSportColors: { running: sport },
+          filters: {
+            ...filters,
+            opacity,
+            heatmapColor: color,
+            colorConfig: { mode: bySport ? 'per-type' : 'uniform', uniformColor: color, colors: {} },
+          },
+        })
+      },
+      { wrapper, initialProps },
+    )
+
+    const created = () => Object.fromEntries(map.addLayer.mock.calls.map(([layer]) => [layer.id, { ...layer.paint }]))
+    const live = created()
+    const changed = { ...initialProps, opacity: 100, color: '#3579ac' }
+    rerender({ ...initialProps, opacity: 60 })
+    rerender(changed)
+    if (viewMode === 'tracks') {
+      for (const id of ['heatmap-lines', 'heatmap-track-highlight-line']) {
+        expect(map.setPaintProperty).toHaveBeenCalledWith(id, 'line-color', changed.color)
+      }
+    }
+    const final = { ...changed, bySport: true, sport: '#775533' }
+    rerender({ ...changed, bySport: true })
+    rerender(final)
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+    expect(map.removeSource).not.toHaveBeenCalled()
+    expect(applyOrderRef.current).toHaveBeenCalledTimes(1)
+    for (const [id, key, value] of map.setPaintProperty.mock.calls) live[id][key] = value
+
+    if (viewMode === 'tracks') {
+      expect(live['heatmap-lines']['line-color']).toContain(final.sport)
+      expect(live['heatmap-track-highlight-line']['line-color']).toContain(final.sport)
+    }
+    map.addLayer.mockClear()
+    rerender({ ...final, styleVersion: 2 })
+    expect(live).toEqual(created())
+    expect(applyOrderRef.current).toHaveBeenCalledTimes(2)
+    rerender({ ...final, styleVersion: 2, viewMode: viewMode === 'tracks' ? 'heatmap' : 'tracks', opacity: 30 })
+    map.addLayer.mockClear()
+    rerender({ ...final, styleVersion: 2 })
+    expect(created()).toEqual(live)
+  })
+
   it('keeps the address when the same values are selected in another order', () => {
     const { wrapper } = mapFixture()
     const { result } = renderHook(() => useMapFilters().filters, { wrapper })
@@ -295,8 +373,9 @@ describe('map page layers', () => {
         ]
       }
 
+      const opacityCalls = () => map.setPaintProperty.mock.calls.filter(([, key]) => key === 'line-opacity')
       const initial = checkCreatedLayers(normal)
-      expect(map.setPaintProperty.mock.calls).toEqual(initial)
+      expect(opacityCalls()).toEqual(initial)
       map.setPaintProperty.mockClear()
       rerender({ styleVersion: 1, highlightedTrackIds: ['track'] })
       const dimming = map.setPaintProperty.mock.calls.slice()
@@ -305,10 +384,10 @@ describe('map page layers', () => {
       map.addLayer.mockClear()
       rerender({ styleVersion: 2, highlightedTrackIds: ['track'] })
       expect(dimming).toEqual(checkCreatedLayers(dimmed))
-      expect(map.setPaintProperty.mock.calls).toEqual(dimming)
+      expect(opacityCalls()).toEqual(dimming)
       map.setPaintProperty.mockClear()
       rerender({ styleVersion: 2, highlightedTrackIds: [] })
-      expect(map.setPaintProperty.mock.calls).toEqual(initial)
+      expect(opacityCalls()).toEqual(initial)
     },
   )
 
@@ -407,9 +486,9 @@ describe('map page layers', () => {
     const applyOrderRef = { current: vi.fn() }
     const uniform = { mode: 'uniform' as const, uniformColor: '#123456', colors: {} }
     const globalSportColors = {}
-    const initialProps = { highlightedTrackIds: [] as string[], colorConfig: uniform }
+    const initialProps = { highlightedTrackIds: [] as string[], colorConfig: uniform, dateFrom: '' }
     const { rerender } = renderHook(
-      ({ highlightedTrackIds, colorConfig }: typeof initialProps) => {
+      ({ highlightedTrackIds, colorConfig, dateFrom }: typeof initialProps) => {
         const { filters } = useMapFilters()
         useActivityLayers({
           mapRef,
@@ -418,7 +497,7 @@ describe('map page layers', () => {
           currentUserId: 'first',
           viewMode: 'tracks',
           highlightedTrackIds,
-          filters: { ...filters, colorConfig },
+          filters: { ...filters, colorConfig, dateFrom },
           globalSportColors,
         })
       },
@@ -442,7 +521,15 @@ describe('map page layers', () => {
     expect(map.setFeatureState.mock.calls).toEqual([[{ ...target, id: 'three' }, { highlighted: true }]])
 
     map.setFeatureState.mockClear()
-    rerender({ highlightedTrackIds: ['two', 'three'], colorConfig: { ...uniform, uniformColor: '#654321' } })
+    const recolored = {
+      ...initialProps,
+      highlightedTrackIds: ['two', 'three'],
+      colorConfig: { ...uniform, uniformColor: '#654321' },
+    }
+    rerender(recolored)
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+    expect(map.setFeatureState).not.toHaveBeenCalled()
+    rerender({ ...recolored, dateFrom: '2025-03-01' })
     expect(map.addSource).toHaveBeenCalledTimes(2)
     expect(map.setFeatureState.mock.calls).toEqual([
       [{ ...target, id: 'two' }, { highlighted: true }],

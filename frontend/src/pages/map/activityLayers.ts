@@ -45,7 +45,7 @@ export function applyTrackHighlight(map: maplibregl.Map, trackIds: readonly stri
   appliedTrackHighlights.set(source, next)
 }
 
-function activityOpacityScale(opacityPercent: number) {
+export function activityOpacityScale(opacityPercent: number) {
   return Math.pow(opacityPercentToFloat(opacityPercent), 2)
 }
 
