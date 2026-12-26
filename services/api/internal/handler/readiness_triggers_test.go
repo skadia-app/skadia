@@ -48,8 +48,7 @@ func TestIngestHealthData_HRV_TriggersAnalyticsInvalidate(t *testing.T) {
 
 	fake := &event.FakeInvalidator{}
 	h := &Handler{
-		DB:                   &database.DB{Pool: pool},
-		AnalyticsInvalidator: fake,
+		DB: &database.DB{Pool: pool, PublishHealthAnalytics: fake.PublishAnalyticsInvalidate},
 	}
 
 	rmssd := 42.5
@@ -82,8 +81,7 @@ func TestIngestHealthData_RestingHR_TriggersAnalyticsInvalidate(t *testing.T) {
 
 	fake := &event.FakeInvalidator{}
 	h := &Handler{
-		DB:                   &database.DB{Pool: pool},
-		AnalyticsInvalidator: fake,
+		DB: &database.DB{Pool: pool, PublishHealthAnalytics: fake.PublishAnalyticsInvalidate},
 	}
 
 	hr := 52
@@ -112,8 +110,7 @@ func TestIngestHealthData_Weight_DoesNotTriggerInvalidate(t *testing.T) {
 
 	fake := &event.FakeInvalidator{}
 	h := &Handler{
-		DB:                   &database.DB{Pool: pool},
-		AnalyticsInvalidator: fake,
+		DB: &database.DB{Pool: pool, PublishHealthAnalytics: fake.PublishAnalyticsInvalidate},
 	}
 
 	body := ingestHealthBody(t, "weight", "2026-04-30", map[string]any{
@@ -143,8 +140,7 @@ func TestIngestHealthData_BloodPressure_WithPulse_TriggersAnalyticsInvalidate(t 
 
 	fake := &event.FakeInvalidator{}
 	h := &Handler{
-		DB:                   &database.DB{Pool: pool},
-		AnalyticsInvalidator: fake,
+		DB: &database.DB{Pool: pool, PublishHealthAnalytics: fake.PublishAnalyticsInvalidate},
 	}
 
 	pulse := 55
@@ -180,8 +176,7 @@ func TestIngestHealthData_BloodPressure_WithoutPulse_NoInvalidate(t *testing.T) 
 
 	fake := &event.FakeInvalidator{}
 	h := &Handler{
-		DB:                   &database.DB{Pool: pool},
-		AnalyticsInvalidator: fake,
+		DB: &database.DB{Pool: pool, PublishHealthAnalytics: fake.PublishAnalyticsInvalidate},
 	}
 
 	body := ingestHealthBody(t, "blood_pressure", "2026-05-01", map[string]any{

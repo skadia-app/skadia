@@ -151,6 +151,7 @@ func wirePublishers(h *handler.Handler, pub *event.Publisher) {
 	h.ImportService.AnalyticsInvalidator = pub
 	h.ImportService.PhotoEmbedPublisher = pub
 	h.AnalyticsInvalidator = pub
+	h.DB.PublishHealthAnalytics = pub.PublishAnalyticsInvalidate
 	h.ActivityUploadedPublisher = pub
 	h.DocumentUploadedPublisher = pub
 	h.PhotoEmbedPublisher = pub

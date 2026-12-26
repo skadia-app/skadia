@@ -285,6 +285,12 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 			result["note"] = "Saved as a single reading. Another reading, usually the mean of the night, remains the HRV value of that day."
 		}
 	}
+	kind := map[string]string{"sleep_hours": "sleep", "hrv_rmssd": "hrv", "weight_kg": "weight"}[a.MetricKind]
+	if run := deps.DB.HealthAnalyticsInvalidation(userID, kind, false); run != nil {
+		if err := appendAfterCommit(deps, run); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 

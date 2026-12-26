@@ -259,10 +259,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Pulse measurements also feed the readiness score.
-	if hasPulse || req.Type == "hrv" || req.Type == "sleep" || req.Type == "resting_hr" {
-		h.invalidateHealthAnalytics(userID, req.Type)
-	}
+	h.invalidateHealthAnalytics(r.Context(), userID, req.Type, hasPulse)
 
 	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: stored.NotStored})
 }
@@ -294,12 +291,9 @@ func submittedValues(data any) []string {
 
 // invalidateHealthAnalytics has the scores that use a new health value
 // computed again. The value itself is already stored.
-func (h *Handler) invalidateHealthAnalytics(userID, kind string) {
-	if h.AnalyticsInvalidator == nil {
-		return
-	}
-	if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-		slog.Warn("health value: analytics invalidate failed", "type", kind, "user_id", userID, "error", err)
+func (h *Handler) invalidateHealthAnalytics(ctx context.Context, userID, kind string, hasPulse bool) {
+	if run := h.DB.HealthAnalyticsInvalidation(userID, kind, hasPulse); run != nil {
+		run(ctx)
 	}
 }
 
@@ -520,7 +514,7 @@ func (h *Handler) createHealthRestingHeartRateInner(w http.ResponseWriter, r *ht
 		writeHealthEntryError(w, r, "resting heart rate", err)
 		return
 	}
-	h.invalidateHealthAnalytics(userID, "resting_hr")
+	h.invalidateHealthAnalytics(r.Context(), userID, "resting_hr", false)
 	httputil.WriteJSON(w, http.StatusCreated, summary)
 }
 

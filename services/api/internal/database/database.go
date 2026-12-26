@@ -16,6 +16,8 @@ import (
 )
 
 type DB struct {
+	// PublishHealthAnalytics is installed at startup for committed health entries.
+	PublishHealthAnalytics func(userID string) error
 	// GearWebhook is installed at startup and invoked only after commit.
 	GearWebhook   func(userID, ruleID, name, gearID, url string) bool
 	Pool          *pgxpool.Pool

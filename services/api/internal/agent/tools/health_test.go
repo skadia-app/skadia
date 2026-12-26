@@ -862,3 +862,127 @@ func TestRecordHealthMetricReplay(t *testing.T) {
 		t.Fatalf("night value in audit, event or log: %v", err)
 	}
 }
+
+type healthLogSink chan string
+
+func (sink healthLogSink) Write(data []byte) (int, error) {
+	select {
+	case sink <- string(data):
+	default:
+	}
+	return len(data), nil
+}
+
+func TestRecordHealthMetricAfterCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, query string
+		fail             bool
+	}{
+		{"sleep", `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":0,"rem_minutes":47}`, `SELECT deep_seconds=0 AND rem_seconds=2820 AND light_seconds=22380 FROM health_sleep WHERE user_id=$1`, false},
+		{"hrv", `{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00Z"}`, `SELECT rmssd_ms=59.42 FROM health_snapshots WHERE user_id=$1`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, uid := executionEnvelopeTestDB(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e := healthWriteEnvelope(t, db.Pool, uid)
+			if tc.name == "sleep" {
+				if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,source_type)
+     VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',3601,'mobile')`, uid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := healthRequest(uid, tc.raw)
+			logs := make(healthLogSink, 10)
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			calls := make(chan bool, 4)
+			e.Deps.DB.PublishHealthAnalytics = func(user string) error {
+				var visible bool
+				err := db.Pool.QueryRow(t.Context(), tc.query, user).Scan(&visible)
+				calls <- user == uid && err == nil && visible
+				if tc.fail {
+					return fmt.Errorf("analytics invalidate: publish: %w", errors.New("publisher closed"))
+				}
+				return nil
+			}
+			a, err := e.PrepareAction(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(calls) != 0 {
+				t.Fatal("published before confirmation")
+			}
+			confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+			result, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+			cancel()
+			if err != nil || result.(map[string]any)["status"] != "ok" {
+				t.Fatalf("save: %v %v", result, err)
+			}
+			select {
+			case visible := <-calls:
+				if !visible {
+					t.Fatal("published before commit or for another account")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no publication")
+			}
+			if tc.fail {
+				select {
+				case line := <-logs:
+					if !strings.Contains(line, "analytics invalidate failed") || !strings.Contains(line, "publisher closed") {
+						t.Fatalf("publisher failure log: %s", line)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("publication error not logged")
+				}
+			}
+			replay, err := e.ExecuteConfirmedAction(t.Context(), a.ActionID, uid)
+			if err != nil || replay.(map[string]any)["status"] != "ok" {
+				t.Fatalf("replay: %v %v", replay, err)
+			}
+			select {
+			case <-calls:
+				t.Fatal("duplicate publication")
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestRecordHealthMetricNoPublication(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	calls := make(chan string, 4)
+	e.Deps.DB.PublishHealthAnalytics = func(user string) error { calls <- user; return nil }
+	for _, reason := range []string{"declined", "cancelled"} {
+		req := healthRequest(uid, `{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00Z"}`)
+		a, err := e.PrepareAction(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.RecordDeclinedAction(ctx, a.ActionID, uid, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM health_snapshots WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("declined: %d %v", count, err)
+	}
+	req := healthRequest(uid, `{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04"}`)
+	a, err := e.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	if _, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-calls:
+		t.Fatal("published for weight or an unconfirmed change")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

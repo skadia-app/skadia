@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"time"
@@ -12,6 +13,21 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// HealthAnalyticsInvalidation returns the work to run once after commit.
+// The shared upserts are also used by imports with their own publication.
+func (db *DB) HealthAnalyticsInvalidation(userID, kind string, hasPulse bool) func(context.Context) {
+	publish := db.PublishHealthAnalytics
+	affectsReadiness := hasPulse || kind == "hrv" || kind == "sleep" || kind == "resting_hr"
+	if publish == nil || !affectsReadiness {
+		return nil
+	}
+	return func(context.Context) {
+		if err := publish(userID); err != nil {
+			slog.Warn("health value: analytics invalidate failed", "type", kind, "user_id", userID, "error", err)
+		}
+	}
+}
 
 // --- health_daily_summary ---
 
