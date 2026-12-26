@@ -55,10 +55,12 @@ func healthMetadata(source string, o *model.HealthOrigin) map[string]any {
 // Construct statements once from fixed column lists. The database merges
 // values and their provenance together while holding the conflict lock.
 type healthStatement struct {
-	table    string
-	upsert   string
-	partial  string
-	assigned string // all columns but the key
+	table        string
+	upsert       string
+	check        string
+	checkPartial string
+	partial      string
+	assigned     string // all columns but the key
 }
 
 func newHealthStatement(table, columns string) healthStatement {
@@ -71,7 +73,10 @@ func newHealthStatement(table, columns string) healthStatement {
 	}
 	// The detour gives submitted values the types, and thereby the precision
 	// and notation, of the columns they are compared with.
-	patch := fmt.Sprintf("to_jsonb(jsonb_populate_record(NULL::%s, $3::jsonb))", table)
+	typedPatch := func(param string) string {
+		return fmt.Sprintf("to_jsonb(jsonb_populate_record(NULL::%s, %s::jsonb))", table, param)
+	}
+	patch := typedPatch("$3")
 	// The second column names the submitted fields whose stored value differs.
 	returning := func(candidate string) string {
 		return fmt.Sprintf(` RETURNING (to_jsonb(current_row) - 'metric_meta') || jsonb_build_object('extra_data',current_row.extra_data::text),
@@ -81,18 +86,37 @@ func newHealthStatement(table, columns string) healthStatement {
         AND v IS DISTINCT FROM once.stored->k)`, candidate)
 	}
 	list := strings.Join(fields, ", ")
+	// Both paths type the input and merge it into an empty row. On a
+	// conflict the typed result of that merge is the candidate, just as
+	// EXCLUDED is in the INSERT.
+	input := fmt.Sprintf(`WITH input AS (SELECT %[2]s FROM %[1]s WHERE false UNION ALL SELECT %[3]s)
+`, table, list, sqlParameters(1, len(fields)))
+	candidate := fmt.Sprintf(`jsonb_populate_record(NULL::%s,
+    (SELECT merge_health_metrics('{}', to_jsonb(input)) FROM input))`, table)
 	return healthStatement{
 		table:    table,
 		assigned: assignments,
-		// The empty branch of the UNION gives the parameters the types of the
-		// columns. A new row passes the same rule with an empty stored record.
-		upsert: fmt.Sprintf(`WITH input AS (SELECT %[2]s FROM %[1]s WHERE false UNION ALL SELECT %[3]s)
- INSERT INTO %[1]s AS current_row (%[2]s)
- SELECT %[2]s FROM jsonb_populate_record(NULL::%[1]s,
-    (SELECT merge_health_metrics('{}', to_jsonb(input)) FROM input))
- ON CONFLICT (user_id,%[4]s) DO UPDATE SET %[5]s`, table, list, sqlParameters(1, len(fields)), fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
+		check: input + fmt.Sprintf(`SELECT CASE WHEN stored.user_id IS NULL THEN proposed.user_id IS NOT NULL
+            ELSE merge_health_metrics(to_jsonb(stored), to_jsonb(proposed)) IS NOT NULL END
+          FROM %s proposed LEFT JOIN %s stored USING (user_id, %s)`, candidate, table, fields[1]),
+		checkPartial: "SELECT merge_health_metrics($1::jsonb, " + typedPatch("$2") + ") IS NOT NULL",
+		upsert: input + fmt.Sprintf(` INSERT INTO %s AS current_row (%s)
+ SELECT %s FROM %s
+ ON CONFLICT (user_id,%s) DO UPDATE SET %s`, table, list, list, candidate, fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
 		partial: fmt.Sprintf("UPDATE %s AS current_row SET %s WHERE user_id=$1 AND %s=$2", table, merge(patch), fields[1]) + returning(patch),
 	}
+}
+
+func healthMergeError(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "P4001" {
+		return ErrHealthConflict
+	}
+	return err
+}
+
+func checkHealthMerge(ctx context.Context, tx pgx.Tx, query string, args ...any) error {
+	// Only a conflict matters. Never return the merged values to the caller.
+	return healthMergeError(tx.QueryRow(ctx, query, args...).Scan(nil))
 }
 
 // writeHealth runs a merge statement. An entry by a person receives the stored
@@ -101,11 +125,8 @@ func writeHealth(ctx context.Context, q healthWriter, query, source string, orig
 	var raw []byte
 	var notStored []string
 	err := q.QueryRow(ctx, query, args...).Scan(&raw, &notStored)
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "P4001" {
-		return ErrHealthConflict
-	}
 	if err != nil {
-		return err
+		return healthMergeError(err)
 	}
 	if origin != nil {
 		origin.NotStored = notStored

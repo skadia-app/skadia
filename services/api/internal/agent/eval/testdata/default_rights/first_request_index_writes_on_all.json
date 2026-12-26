@@ -105,7 +105,7 @@
     "- get_analytics: Retrieve cached analytics results such as anomaly detection, clustering, readiness…",
     "- get_health_status: Retrieve health and recovery data: HRV trend, sleep metrics, readiness, body weight, and…",
     "- get_training_load: Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
-    "- record_health_metric [write]: Record a manual health metric after user confirmation.",
+    "- record_health_metric [write]: Record one health measurement.",
     "",
     "### automation_tags: Tag and automation-rule management with previewed writes.",
     "- dry_run_rule: Preview which owned activities an automation rule would match without mutating user data.",

@@ -399,6 +399,8 @@ func validArgs(tool *Tool) json.RawMessage {
 		return json.RawMessage(`{"analysis":"readiness"}`)
 	case "run_sql":
 		return json.RawMessage(`{"sql":"SELECT 1"}`)
+	case "record_health_metric":
+		return json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":70}`)
 	}
 	return json.RawMessage(`{}`)
 }

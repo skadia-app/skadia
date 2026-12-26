@@ -233,6 +233,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Choosing a sport for a recording group or a merged activity now updates moving time when the movement threshold changes. Records, training load, heatmap and library files catch up after an interruption. Your choice of moving time source stays in effect.
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
+- The chat assistant checks weight, sleep and HRV before asking you to save them. It checks that the night exists, rounds weight to the nearest gram and asks you personally before giving an entry priority. The result leaves out measurements you did not supply.
 - When you start recalculating a segment from the list, the button follows your own job and results refresh even if the run finishes in a few seconds. If it cannot start, you now see an error.
 - Segment leaderboards across all versions now award each place once per sport and direction, including when a course has been reversed.
 - The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.

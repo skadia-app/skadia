@@ -2810,7 +2810,7 @@
   },
   "record_health_metric": {
     "name": "record_health_metric",
-    "description": "Record a manual health metric after user confirmation.",
+    "description": "Record one health measurement. For sleep_hours use date_iso of an existing night and total_minutes, optionally deep_minutes and rem_minutes (whole minutes). For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2827,10 +2827,12 @@
           ]
         },
         "recorded_at_iso": {
-          "type": "string"
+          "type": "string",
+          "description": "HRV only. RFC 3339 timestamp with time zone."
         },
         "date_iso": {
-          "type": "string"
+          "type": "string",
+          "description": "YYYY-MM-DD for weight or an existing night of sleep."
         },
         "value_ms": {
           "type": "number",
@@ -2838,14 +2840,17 @@
         },
         "total_minutes": {
           "type": "integer",
+          "maximum": 35791394,
           "exclusiveMinimum": 0
         },
         "deep_minutes": {
           "type": "integer",
+          "maximum": 35791394,
           "minimum": 0
         },
         "rem_minutes": {
           "type": "integer",
+          "maximum": 35791394,
           "minimum": 0
         },
         "kg": {

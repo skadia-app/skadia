@@ -22,6 +22,12 @@ func NewAuditWriter(db *database.DB) *AuditWriter {
 }
 
 func (w *AuditWriter) ClaimPending(ctx context.Context, row database.AgentAuditRow) (bool, *database.AgentAuditRow, error) {
+	return w.ClaimPendingChecked(ctx, row, nil)
+}
+
+// ClaimPendingChecked runs the optional check under the slot lock, before
+// publishing any new pending row. A failed check rolls back the claim.
+func (w *AuditWriter) ClaimPendingChecked(ctx context.Context, row database.AgentAuditRow, check func(context.Context) error) (bool, *database.AgentAuditRow, error) {
 	tx, err := w.beginAuditTx(ctx, row.UserID, row.SessionID, row.ToolCallID)
 	if err != nil {
 		return false, nil, err
@@ -31,6 +37,11 @@ func (w *AuditWriter) ClaimPending(ctx context.Context, row database.AgentAuditR
 	claimed, auditRow, err := w.DB.ClaimAuditSlot(ctx, tx, row)
 	if err != nil {
 		return false, nil, err
+	}
+	if check != nil && auditRow.ResultStatus == "pending" {
+		if err := check(ctx); err != nil {
+			return false, nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, nil, err

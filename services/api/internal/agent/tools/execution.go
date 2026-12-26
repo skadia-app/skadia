@@ -300,10 +300,17 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			switch toolName {
 			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods",
-				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata":
+				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric":
 				return schemaInputError(compiled, invalid)
 			}
 		}
+	}
+	if toolName == "record_health_metric" {
+		if err != nil {
+			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
+		}
+		_, err = parseHealthMetric(args)
+		return err
 	}
 	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
 		return agent.ErrSQLArguments

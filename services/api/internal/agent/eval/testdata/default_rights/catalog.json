@@ -309,7 +309,7 @@
     },
     "record_health_metric": {
       "area": "health_training",
-      "summary": "Record a manual health metric after user confirmation.",
+      "summary": "Record one health measurement.",
       "write": true
     },
     "rename_activity": {

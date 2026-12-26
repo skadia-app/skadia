@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -55,6 +56,62 @@ func (db *DB) UpsertHealthSleepTx(ctx context.Context, tx pgx.Tx, s *model.Healt
 		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, &s.Origin))
 }
 
+var ErrInvalidSleepStages = errors.New("sleep stages do not fit the total duration")
+
+// LightSleepSeconds computes the remainder without adding untrusted stages.
+func LightSleepSeconds(total, deep, rem int) (int, error) {
+	if total <= 0 || total > math.MaxInt32 || deep < 0 || rem < 0 || deep > total || rem > total-deep {
+		return 0, ErrInvalidSleepStages
+	}
+	return total - deep - rem, nil
+}
+
+// CheckHealthSleepDuration checks the patch against the same snapshot used
+// to calculate the remaining stage, even if an import runs in between.
+func CheckHealthSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int) error {
+	stored, err := completeSleepDuration(ctx, tx, s, total, false)
+	if err != nil {
+		return err
+	}
+	patch, err := healthPatch(s)
+	if err != nil {
+		return err
+	}
+	return checkHealthMerge(ctx, tx, sleepStatement.checkPartial, stored, patch)
+}
+
+func (db *DB) UpsertHealthSleepDurationTx(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int) error {
+	if _, err := completeSleepDuration(ctx, tx, s, total, true); err != nil {
+		return err
+	}
+	return db.UpsertHealthSleepTx(ctx, tx, s)
+}
+
+func completeSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int, lock bool) ([]byte, error) {
+	query := `SELECT COALESCE($3::int,deep_seconds,0), COALESCE($4::int,rem_seconds,0), `
+	const from = " FROM health_sleep n WHERE user_id=$1 AND calendar_date=$2"
+	if lock {
+		query += "NULL::jsonb" + from + " FOR UPDATE"
+	} else {
+		query += "to_jsonb(n)" + from
+	}
+	var deep, rem int
+	var stored []byte
+	err := tx.QueryRow(ctx, query, s.UserID, s.CalendarDate, s.DeepSeconds, s.RemSeconds).Scan(&deep, &rem, &stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrIncompleteSleep
+	}
+	if err != nil {
+		return nil, err
+	}
+	light, err := LightSleepSeconds(total, deep, rem)
+	if err != nil {
+		return nil, err
+	}
+	s.LightSeconds = &light
+	return stored, nil
+}
+
 // --- health_snapshots ---
 
 var hrvSnapshotStatement = newHealthStatement("health_snapshots", `user_id, measured_at_utc, rmssd_ms, sdrr_ms,
@@ -70,9 +127,17 @@ func (db *DB) UpsertHealthHRVSnapshotTx(ctx context.Context, tx pgx.Tx, s *model
 }
 
 func writeHRVSnapshot(ctx context.Context, tx healthWriter, s *model.HealthHRVSnapshot) error {
-	return writeHealth(ctx, tx, hrvSnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.RmssdMS, s.SdrrMS,
+	return writeHealth(ctx, tx, hrvSnapshotStatement.upsert, s.SourceType, &s.Origin, s, hrvSnapshotArgs(s)...)
+}
+
+func CheckHealthHRVSnapshot(ctx context.Context, tx pgx.Tx, s *model.HealthHRVSnapshot) error {
+	return checkHealthMerge(ctx, tx, hrvSnapshotStatement.check, hrvSnapshotArgs(s)...)
+}
+
+func hrvSnapshotArgs(s *model.HealthHRVSnapshot) []any {
+	return []any{s.UserID, s.MeasuredAtUTC, s.RmssdMS, s.SdrrMS,
 		s.AvgHeartRateBPM, s.SpO2Pct, s.RespirationBRPM, s.StressLevel, s.Title,
-		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
+		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin)}
 }
 
 // --- health_weight_entries ---
@@ -91,11 +156,19 @@ func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model
 	if err := reconcileMeasurement(ctx, tx, weightEntryStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin, "weight_g=$5", s.WeightG); err != nil {
 		return err
 	}
-	return writeHealth(ctx, tx, weightEntryStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.WeightG, s.BMI, s.BodyFatPct, s.MuscleMassG, s.BoneMassG,
+	return writeHealth(ctx, tx, weightEntryStatement.upsert, s.SourceType, &s.Origin, s, weightEntryArgs(s)...)
+}
+
+func CheckHealthWeightEntry(ctx context.Context, tx pgx.Tx, s *model.HealthWeightEntry) error {
+	return checkHealthMerge(ctx, tx, weightEntryStatement.check, weightEntryArgs(s)...)
+}
+
+func weightEntryArgs(s *model.HealthWeightEntry) []any {
+	return []any{s.UserID, s.MeasuredAtUTC, s.WeightG, s.BMI, s.BodyFatPct, s.MuscleMassG, s.BoneMassG,
 		s.SourceType, s.ExtraData,
 		s.PercentHydration, s.VisceralFatMassG, s.BasalMet, s.ActiveMet,
 		s.PhysiqueRating, s.MetabolicAge, s.VisceralFatRating,
-		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, &s.Origin))
+		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, &s.Origin)}
 }
 
 // --- health_readiness_scores ---

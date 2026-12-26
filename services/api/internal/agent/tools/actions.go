@@ -98,7 +98,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	auditRow := auditRowFromAction(actionReq, tool.Name)
-	claimed, existing, err := e.audit().ClaimPending(ctx, auditRow)
+	claimed, existing, err := e.audit().ClaimPendingChecked(ctx, auditRow, preparedPayload.checkPending)
 	if err != nil {
 		return nil, err
 	}
@@ -514,6 +514,7 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.RequireManualConfirm = prepared.RequireManualConfirm
+			out.checkPending = prepared.checkPending
 		}
 	}
 	if len(out.Args) == 0 {
