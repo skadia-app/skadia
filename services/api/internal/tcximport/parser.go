@@ -182,6 +182,55 @@ func recordingBounds(laps []tcxLap) timeBounds {
 	return timeBounds{first, last}
 }
 
+func validPointDistance(distance *float64) bool {
+	return distance == nil || elevfilter.ValidImportDistance(*distance)
+}
+
+// Check raw readings before duplicate timestamps can overwrite them.
+func (track tcxTrack) appendStreams(streams []model.StreamPoint) ([]model.StreamPoint, error) {
+	for _, pt := range track.Points {
+		distance := activityutil.FinitePtr(pt.Distance)
+		if !validPointDistance(distance) {
+			return nil, fmt.Errorf("invalid TCX trackpoint distance")
+		}
+		t, err := time.Parse(time.RFC3339Nano, pt.Time)
+		if err != nil {
+			continue
+		}
+
+		sp := model.StreamPoint{Time: t, DistanceM: distance}
+
+		if pt.Position != nil && activityutil.IsValidGPSCoord(pt.Position.Lat, pt.Position.Lon) {
+			lat := pt.Position.Lat
+			lng := pt.Position.Lon
+			sp.Lat = &lat
+			sp.Lng = &lng
+		}
+
+		sp.AltitudeM = activityutil.FinitePtr(pt.Altitude)
+
+		if pt.HR != nil {
+			hr := int16(pt.HR.Value)
+			sp.HeartRate = &hr
+		}
+
+		if pt.Cadence != nil {
+			v := int16(*pt.Cadence)
+			sp.Cadence = &v
+		}
+
+		if w := pt.Extension.TPX.Watts; w != nil && *w >= 0 && *w <= math.MaxInt16 {
+			v := int16(*w)
+			sp.PowerW = &v
+		}
+
+		sp.SpeedMS = activityutil.FinitePtr(pt.Extension.TPX.Speed)
+
+		streams = append(streams, sp)
+	}
+	return streams, nil
+}
+
 func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	var tcx tcxDatabase
 	if err := xml.NewDecoder(r).Decode(&tcx); err != nil {
@@ -263,6 +312,9 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		lap.MaximumSpeed = activityutil.FinitePtr(lap.MaximumSpeed)
 		totalTime += lapSeconds
 		totalDistance += lap.DistanceMeters
+		if !elevfilter.ValidImportDistance(lap.DistanceMeters) || !elevfilter.ValidImportDistance(totalDistance) {
+			return nil, fmt.Errorf("invalid TCX lap distance")
+		}
 
 		// Count trackpoints for limit check.
 		for _, track := range lap.Track {
@@ -337,42 +389,9 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		}
 		offset := len(streams)
 		for _, track := range lap.Track {
-			for _, pt := range track.Points {
-				t, err := time.Parse(time.RFC3339Nano, pt.Time)
-				if err != nil {
-					continue
-				}
-
-				sp := model.StreamPoint{Time: t}
-
-				if pt.Position != nil && activityutil.IsValidGPSCoord(pt.Position.Lat, pt.Position.Lon) {
-					lat := pt.Position.Lat
-					lng := pt.Position.Lon
-					sp.Lat = &lat
-					sp.Lng = &lng
-				}
-
-				sp.AltitudeM = activityutil.FinitePtr(pt.Altitude)
-				sp.DistanceM = activityutil.FinitePtr(pt.Distance)
-
-				if pt.HR != nil {
-					hr := int16(pt.HR.Value)
-					sp.HeartRate = &hr
-				}
-
-				if pt.Cadence != nil {
-					v := int16(*pt.Cadence)
-					sp.Cadence = &v
-				}
-
-				if w := pt.Extension.TPX.Watts; w != nil && *w >= 0 && *w <= math.MaxInt16 {
-					v := int16(*w)
-					sp.PowerW = &v
-				}
-
-				sp.SpeedMS = activityutil.FinitePtr(pt.Extension.TPX.Speed)
-
-				streams = append(streams, sp)
+			streams, err = track.appendStreams(streams)
+			if err != nil {
+				return nil, err
 			}
 		}
 
@@ -429,6 +448,10 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	streams = activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(streams))
 	for i := range streams {
 		sp := &streams[i]
+		// Resets and GPS gaps can push otherwise valid readings over the limit.
+		if !validPointDistance(sp.DistanceM) {
+			return nil, fmt.Errorf("invalid TCX cumulative distance")
+		}
 		if sp.Lat != nil && sp.Lng != nil {
 			trackPoints = append(trackPoints, model.TrackPoint{Lat: *sp.Lat, Lng: *sp.Lng})
 		}

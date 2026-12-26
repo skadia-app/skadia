@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestValidImportDistance(t *testing.T) {
+	const limit = 1_000_000_000
+	if !ValidImportDistance(0) || !ValidImportDistance(limit) {
+		t.Fatal("expected inclusive import bounds")
+	}
+	for _, d := range []float64{-1, math.Nextafter(limit, math.Inf(1)), math.Inf(1), math.Inf(-1), math.NaN()} {
+		if ValidImportDistance(d) {
+			t.Errorf("accepted invalid distance %g", d)
+		}
+	}
+}
+
 func TestResampleCountBounds(t *testing.T) {
 	// Test the logical grid without allocating it.
 	const limit = maxGridIndex * resampleIntervalM

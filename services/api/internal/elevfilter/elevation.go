@@ -19,6 +19,13 @@ const (
 	maxGridIndex = 1 << 30
 )
 
+// ValidImportDistance accepts up to a million km per recording (about 25 trips
+// around Earth), leaving room for multi-year journeys. This sanity check is
+// independent of the smoothing buffer. The range excludes NaN and infinities.
+func ValidImportDistance(meters float64) bool {
+	return meters >= 0 && meters <= 1_000_000_000
+}
+
 func resampleCount(distances []float64) int {
 	if len(distances) < 3 {
 		return 0
