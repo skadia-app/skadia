@@ -149,6 +149,13 @@ jobs:
             exit 1
           fi
 
+      - name: Check the OSM import callbacks
+        working-directory: services/api/internal/osm
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends lua5.4
+          lua5.4 testdata/import_cases.lua
+
       - name: Restore Go caches
         # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
         # caches, and only on pushes to main. Pull requests and the full
