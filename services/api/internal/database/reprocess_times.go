@@ -22,9 +22,28 @@ type RecordingTiming struct {
 
 // CheckTx guards against a source replacement between parsing and writing.
 func (t *RecordingTiming) CheckTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	return t.checkSourceTx(ctx, tx, userID, false)
+}
+
+// CheckRestoredSourceTx also allows a still-open first part to supply a
+// completed sibling. Its original must belong to this exact import attempt.
+func (t *RecordingTiming) CheckRestoredSourceTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	return t.checkSourceTx(ctx, tx, userID, true)
+}
+
+func (t *RecordingTiming) checkSourceTx(ctx context.Context, tx pgx.Tx, userID string, restore bool) error {
 	current, err := lockOriginalTx(ctx, tx, userID, t.SourceID)
 	if err != nil {
 		return err
+	}
+	if restore && current != nil && current.ImportPending && current.ReprocessOriginal == t.Identity && current.FileID != "" {
+		var match bool
+		if err := tx.QueryRow(ctx, `SELECT import_pending_hash IS NOT DISTINCT FROM file_hash AND file_hash IS NOT NULL FROM activities WHERE user_id=$1 AND id=$2`, userID, t.SourceID).Scan(&match); err != nil {
+			return err
+		}
+		if match {
+			return nil
+		}
 	}
 	if current == nil || current.ReprocessOriginal != t.Identity || current.ImportPending {
 		return errors.New("recording changed before timing update")

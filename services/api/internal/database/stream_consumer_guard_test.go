@@ -119,7 +119,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/stream_dedup.go:CountActivityStreamDuplicates:sql":                             {consumerNA, "counts rows"},
 	"internal/database/stream_rewrite.go:ReplaceStreamsTx:sql":                                        {consumerRaw, "stream rewrite primitive; stored rows"},
 	"internal/database/stream_rewrite.go:RewriteStreams:GetStreamPointsTx":                            {consumerRaw, "stream rewrite primitive; stored rows"},
-	"internal/database/stream_rewrite.go:hasStreamPoints:sql":                                         {consumerNA, "counts rows"},
+	"internal/database/stream_rewrite.go:HasStreamPointsTx:sql":                                       {consumerNA, "counts rows"},
 	"internal/database/tracks_geofence.go:geofenceStreamSQL:sql":                                      {consumerRaw, "geofence presence and dwell use original GPS observations, speed and sensor distance"},
 	"internal/database/track_window.go:rebuildTx:sql":                                                 {consumerNA, "track geometry of the shown part"},
 	"internal/database/track_window.go:recordingPositionsTx:sql":                                      {consumerNA, "time, lat, lng only; aligns a track with the recording"},
