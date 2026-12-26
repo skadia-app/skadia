@@ -89,7 +89,7 @@ func (h *Handler) accountToday(w http.ResponseWriter, r *http.Request, userID st
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
 		return time.Time{}, false
 	}
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), true
+	return database.CalendarDay(now), true
 }
 
 func ParseFilters(r *http.Request) AnalyticsFilter {
