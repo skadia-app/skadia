@@ -10,11 +10,10 @@
 # Shards of the test workflow, two in each job:
 #   handler-1 handler-2 database-1 database-2 rest-1 rest-2
 # Shards of the race detector workflow:
-#   handler database rest-1 rest-2
+#   handler-1 handler-2 database rest-1 rest-2
 #
-# handler and database are the two longest packages. The race detector
-# runs each as one shard. The test workflow runs each in two parts, split
-# by one regular expression on the test name: part 1 runs the tests that
+# Both workflows split handler. Only the test workflow splits database.
+# Each split uses one expression on the test name: part 1 runs the tests that
 # match it (-run), part 2 those that do not (-skip). A test matches or it
 # does not, so every test runs in exactly one part, also one added later,
 # and it changes its part only when it is renamed.
@@ -24,13 +23,13 @@
 # each to the half with less time so far. A new or removed package without an
 # entry moves only packages that take no time worth mentioning. The
 # migrations package is left out: it has its own job.
-# Every package of services/api except that one lands in exactly one shard
+# Every test in services/api outside that package lands in exactly one shard
 # of each workflow.
 
 set -euo pipefail
 
 # Tests of the package matching the expression run in part 1. The
-# handler expression halves the run time of the package, whose slowest
+# handler expression balances the test workflow, whose slowest handler
 # tests start with F and S; the database expression halves the number of
 # tests.
 # Change them when the run times of the two parts drift apart.
@@ -63,7 +62,7 @@ internal/automation 7
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler[-1|-2]|database[-1|-2]|rest-1|rest-2>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2>" >&2
     exit 2
 }
 
@@ -77,7 +76,7 @@ shard="$1"
 
 select=()
 case "$shard" in
-    handler | database | rest-1 | rest-2) packages="$shard" ;;
+    database | rest-1 | rest-2) packages="$shard" ;;
     handler-1)
         packages=handler
         select=(-run "$handler_split")

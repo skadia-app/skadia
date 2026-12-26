@@ -1,8 +1,8 @@
 name: Go race detector
 
-# Runs the Go tests with the race detector, in four shards (the test
-# workflow runs the two largest packages in two parts each, this one runs
-# them whole). Too slow for every pull request; it runs nightly, on
+# Runs the Go tests with the race detector, in five shards. Like the test
+# workflow it splits the handler package in two; it runs the database
+# package whole. Too slow for every pull request; it runs nightly, on
 # demand, on pull requests that change this workflow, the shard script or
 # the test database action, and on pushes to main that change the backend
 # or its test tooling. The migrations package is not part of it: its tests
@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [handler, database, rest-1, rest-2]
+        shard: [handler-1, handler-2, database, rest-1, rest-2]
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -152,9 +152,15 @@ jobs:
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
           list="$(scripts/go-test-shard.sh "$SHARD")"
           mapfile -t pkgs <<<"$list"
+          # The part of a split package: -run or -skip with its expression.
+          flags="$(scripts/go-test-shard.sh --test-flags "$SHARD")"
+          select=()
+          if [ -n "$flags" ]; then
+            mapfile -t select <<<"$flags"
+          fi
           cd services/api
-          echo "Shard $SHARD: ${#pkgs[@]} packages"
-          go test -race -timeout 50m -p 1 -count=1 "${pkgs[@]}"
+          echo "Shard $SHARD: ${#pkgs[@]} packages ${select[*]}"
+          go test -race -timeout 50m -p 1 -count=1 "${select[@]}" "${pkgs[@]}"
           EOF
 
       - name: Show the test database log
