@@ -271,6 +271,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - It also keeps them, and fails, when more than half of the files of a type cannot be found in S3, for example in the empty bucket of a new storage. Before, it removed the entries although the files still existed in the old place. For local files the check already kept the entries in this case, but only the log said so; now it fails too.
 - The daily storage check keeps the entry of a file that is moved or stored again while the check runs. Before, it could remove the entry of such a file in S3.
 - The gear overview and the page of a piece of equipment name its type in words. A part recorded as equipment shows the name of the part and an unknown type shows “Unknown type”; before, a technical key such as `bike.chain` appeared. The link “Check type” leads to the page where you correct it.
+- The timelines of the workshop name the positions of crank arms, shift levers and bottom brackets. Before, they appeared as an unknown position.
 - The workshop form of a part shows the type of equipment it is limited to and lets you change it. The message that such a part does not fit names this setting.
 - Lists of types name the type above also when both have the same name, as with gravel bikes.
 - When the status changes of an item prevent merging it, the preview names each of them and says what to do. Before, it asked for the same status even if both items had it.
