@@ -105,25 +105,25 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 		GROUP BY year, month
 		ORDER BY year, month`
 
-	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID)...)
-	if err != nil {
-		return nil, fmt.Errorf("get year progression: %w", err)
-	}
-	defer rows.Close()
-
 	var result []YearProgressionRow
-	for rows.Next() {
-		var r YearProgressionRow
-		if err := rows.Scan(&r.Year, &r.Month, &r.Value); err != nil {
-			return nil, fmt.Errorf("scan year progression: %w", err)
+	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID)...)
+		if err != nil {
+			return err
 		}
-		result = append(result, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get year progression: %w", err)
-	}
-	if result == nil {
+		defer rows.Close()
+
 		result = []YearProgressionRow{}
+		for rows.Next() {
+			var r YearProgressionRow
+			if err := rows.Scan(&r.Year, &r.Month, &r.Value); err != nil {
+				return fmt.Errorf("scan year progression: %w", err)
+			}
+			result = append(result, r)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, fmt.Errorf("get year progression: %w", err)
 	}
 	return result, nil
 }
@@ -150,21 +150,25 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type NULLS FIRST`
 
-	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID)...)
-	if err != nil {
-		return nil, fmt.Errorf("get training volume: %w", err)
-	}
-	result := []TrainingVolumeRow{}
-	var period time.Time
-	var sportType *string
-	var value float64
-	if _, err := pgx.ForEachRow(rows, []any{&period, &sportType, &value}, func() error {
-		if sportType == nil {
-			result = append(result, TrainingVolumeRow{Period: period, Total: value, BySport: map[string]float64{}})
-			return nil
+	var result []TrainingVolumeRow
+	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID)...)
+		if err != nil {
+			return err
 		}
-		result[len(result)-1].BySport[*sportType] = value
-		return nil
+		result = []TrainingVolumeRow{}
+		var period time.Time
+		var sportType *string
+		var value float64
+		_, err = pgx.ForEachRow(rows, []any{&period, &sportType, &value}, func() error {
+			if sportType == nil {
+				result = append(result, TrainingVolumeRow{Period: period, Total: value, BySport: map[string]float64{}})
+				return nil
+			}
+			result[len(result)-1].BySport[*sportType] = value
+			return nil
+		})
+		return err
 	}); err != nil {
 		return nil, fmt.Errorf("get training volume: %w", err)
 	}
@@ -196,25 +200,25 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 		ORDER BY period, tz.zone_index`,
 		CountedOutingsSQL(CountingTotals, filter), gran, filter.nextArg())
 
-	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID, safeZoneType)...)
-	if err != nil {
-		return nil, fmt.Errorf("get zone distribution: %w", err)
-	}
-	defer rows.Close()
-
 	var result []ZoneDistributionRow
-	for rows.Next() {
-		var r ZoneDistributionRow
-		if err := rows.Scan(&r.Period, &r.ZoneIndex, &r.TotalSeconds); err != nil {
-			return nil, fmt.Errorf("scan zone distribution: %w", err)
+	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID, safeZoneType)...)
+		if err != nil {
+			return err
 		}
-		result = append(result, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get zone distribution: %w", err)
-	}
-	if result == nil {
+		defer rows.Close()
+
 		result = []ZoneDistributionRow{}
+		for rows.Next() {
+			var r ZoneDistributionRow
+			if err := rows.Scan(&r.Period, &r.ZoneIndex, &r.TotalSeconds); err != nil {
+				return fmt.Errorf("scan zone distribution: %w", err)
+			}
+			result = append(result, r)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, fmt.Errorf("get zone distribution: %w", err)
 	}
 	return result, nil
 }
@@ -226,37 +230,47 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 func (db *DB) GetPersonalRecords(ctx context.Context, userID string) ([]PersonalRecord, error) {
 	now := time.Now()
 	recent, before := now.AddDate(0, 0, -90), now.AddDate(0, 0, -180)
-	rows, err := db.Pool.Query(ctx, `
-		SELECT DISTINCT ON (m.position) m.type, m.value, m.unit, a.id::text, a.started_at,
-		       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $2 AND a.started_at < $3) OVER metric, 0),
-		       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $4 AND a.started_at < $2) OVER metric, 0)
-		FROM activities a
-		CROSS JOIN LATERAL (VALUES
-		    (1, 'max_distance', 'm', a.distance_m::float8),
-		    (2, 'max_elevation', 'm', a.elevation_gain_m::float8),
-		    (3, 'fastest_pace', 'm/s', CASE WHEN a.distance_m >= 10000 THEN a.avg_speed_ms::float8 END),
-		    (4, 'max_avg_power', 'W', a.avg_power_w::float8)
-		) AS m(position, type, unit, value)
-		WHERE a.user_id = $1
-		  AND `+countedUnitsOfUserSQL(CountingRecords, "$1")+`
-		  AND m.value > 0
-		WINDOW metric AS (PARTITION BY m.position)
-		ORDER BY m.position, m.value DESC, a.started_at, a.id`,
-		userID, recent, now, before)
-	if err != nil {
-		return nil, fmt.Errorf("get personal records: %w", err)
-	}
-	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r PersonalRecord, err error) {
-		var date time.Time
-		var current, previous float64
-		if err := row.Scan(&r.Type, &r.Value, &r.Unit, &r.ActivityID, &date, &current, &previous); err != nil {
-			return r, err
+	var records []PersonalRecord
+	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT ON (m.position) m.type, m.value, m.unit, a.id::text, a.started_at,
+			       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $2 AND a.started_at < $3) OVER metric, 0),
+			       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $4 AND a.started_at < $2) OVER metric, 0)
+			FROM activities a
+			CROSS JOIN LATERAL (VALUES
+			    (1, 'max_distance', 'm', a.distance_m::float8),
+			    (2, 'max_elevation', 'm', a.elevation_gain_m::float8),
+			    (3, 'fastest_pace', 'm/s', CASE WHEN a.distance_m >= 10000 THEN a.avg_speed_ms::float8 END),
+			    (4, 'max_avg_power', 'W', a.avg_power_w::float8)
+			) AS m(position, type, unit, value)
+			WHERE a.user_id = $1
+			  AND `+countedUnitsOfUserSQL(CountingRecords, "$1")+`
+			  AND m.value > 0
+			WINDOW metric AS (PARTITION BY m.position)
+			ORDER BY m.position, m.value DESC, a.started_at, a.id`,
+			accountID, recent, now, before)
+		if err != nil {
+			return err
 		}
-		r.Date = date.Format(time.DateOnly)
-		r.Trend = trendStr(current, previous)
-		return r, nil
-	})
-	if err != nil {
+		collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r PersonalRecord, err error) {
+			var date time.Time
+			var current, previous float64
+			if err := row.Scan(&r.Type, &r.Value, &r.Unit, &r.ActivityID, &date, &current, &previous); err != nil {
+				return r, err
+			}
+			r.Date = date.Format(time.DateOnly)
+			r.Trend = trendStr(current, previous)
+			return r, nil
+		})
+		if err != nil {
+			return err
+		}
+		if collected == nil {
+			collected = []PersonalRecord{}
+		}
+		records = collected
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("get personal records: %w", err)
 	}
 	return records, nil
@@ -330,25 +344,25 @@ func (db *DB) GetYearProgressionRolling(
 		col, CountedOutingsSQL(metricCountingArea(col), filter), fromIdx, fromIdx+1, periodDays, step,
 	)
 
-	rows, err := db.Pool.Query(ctx, query, filter.QueryArgs(userID, fromDate, toDate)...)
-	if err != nil {
-		return nil, fmt.Errorf("get year progression rolling: %w", err)
-	}
-	defer rows.Close()
-
 	var result []YearProgressionRollingRow
-	for rows.Next() {
-		var row YearProgressionRollingRow
-		if err := rows.Scan(&row.Year, &row.Date, &row.Value); err != nil {
-			return nil, fmt.Errorf("scan year progression rolling: %w", err)
+	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID, fromDate, toDate)...)
+		if err != nil {
+			return err
 		}
-		result = append(result, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get year progression rolling rows: %w", err)
-	}
-	if result == nil {
+		defer rows.Close()
+
 		result = []YearProgressionRollingRow{}
+		for rows.Next() {
+			var row YearProgressionRollingRow
+			if err := rows.Scan(&row.Year, &row.Date, &row.Value); err != nil {
+				return fmt.Errorf("scan year progression rolling: %w", err)
+			}
+			result = append(result, row)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, fmt.Errorf("get year progression rolling: %w", err)
 	}
 	return result, nil
 }

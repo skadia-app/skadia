@@ -347,7 +347,7 @@ func (h *Handler) GetYearProgression(w http.ResponseWriter, r *http.Request) {
 	filter := ParseFilters(r)
 	rows, err := h.DB.GetYearProgression(ctx, userID, metric, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load year progression", err, "user_id", userID)
 		return
 	}
 
@@ -442,7 +442,7 @@ func (h *Handler) GetTrainingVolume(w http.ResponseWriter, r *http.Request) {
 	filter := ParseFilters(r)
 	rows, err := h.DB.GetTrainingVolume(ctx, userID, granularity, metric, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load training volume", err, "user_id", userID)
 		return
 	}
 
@@ -496,7 +496,7 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	filter := ParseFilters(r)
 	rows, err := h.DB.GetZoneDistribution(ctx, userID, zoneType, granularity, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load zone distribution", err, "user_id", userID)
 		return
 	}
 
@@ -541,8 +541,7 @@ func (h *Handler) GetPersonalRecords(w http.ResponseWriter, r *http.Request) {
 
 	records, err := h.DB.GetPersonalRecords(ctx, userID)
 	if err != nil {
-		slog.Error("load personal records", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to load personal records", r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load personal records", err, "user_id", userID)
 		return
 	}
 
@@ -633,7 +632,7 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 
 	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, filter.Outings(), fromDate, toDate)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load rolling year progression", err, "user_id", userID)
 		return
 	}
 
