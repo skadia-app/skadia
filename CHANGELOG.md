@@ -203,6 +203,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Segment times, leaderboards and personal records refresh after a recalculation, even when it finishes between updates or only some activities are processed successfully.
 - The date range on the segment page uses the days shown in the list. Before, rides recorded in another time zone could be missing on the first or last day.
+- The page of a checkpoint course without a version valid today opens again. Before, it said that the segment was not found.
 - Lift segments no longer show an unknown elevation profile on the segment page.
 - The performance trend of a segment no longer has bright grid lines in the dark theme. Over less than half a year its axis shows days instead of repeating the same month.
 - When importing activities, the wizard now respects your choice to skip, fill in or replace existing activities. The date filter includes both selected days in your account time zone.

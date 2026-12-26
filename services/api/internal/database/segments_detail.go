@@ -60,6 +60,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 	                %s
 	                LEFT JOIN checkpoint_course_projection cp
 	                       ON cp.segment_id = s.id
+	                      AND cp.active_segment_version_id = sv.id
 	                      AND s.course_kind = 'checkpoint_sequence'
                 WHERE s.id = $1
                   AND `+readableSegmentSQL("s", "NULLIF($2::text, '')::uuid", "$3", "$3", resolvedScopesExpr),
@@ -76,12 +77,10 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 		return nil, fmt.Errorf("get segment: %w", err)
 	}
 	if opts.IncludeControls {
-		if s.CourseKind != string(model.CourseKindCheckpointSequence) {
+		// Without a version valid today there are no controls to show.
+		if s.CourseKind != string(model.CourseKindCheckpointSequence) || activeSegmentVersionID == nil {
 			s.Controls = []model.CheckpointControl{}
 		} else {
-			if activeSegmentVersionID == nil || *activeSegmentVersionID == "" {
-				return nil, fmt.Errorf("%w: checkpoint course has no active version", ErrSegmentValidation)
-			}
 			controls, err := db.GetCheckpointControls(ctx, *activeSegmentVersionID)
 			if err != nil {
 				return nil, err

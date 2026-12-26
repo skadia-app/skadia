@@ -178,18 +178,23 @@ export default function SegmentDetailPage() {
               {isRecomputing ? t('segmentDetail.actions.recomputing') : t('segmentDetail.actions.recompute')}
             </button>
           )}
-          <button
-            onClick={() => handleExport('gpx')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-          >
-            {t('segmentDetail.actions.exportAs', { format: 'GPX' })}
-          </button>
-          <button
-            onClick={() => handleExport('geojson')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-          >
-            {t('segmentDetail.actions.exportAs', { format: 'GeoJSON' })}
-          </button>
+          {/* Without a version valid today there is no line to export. */}
+          {segment.track_geojson && (
+            <>
+              <button
+                onClick={() => handleExport('gpx')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+              >
+                {t('segmentDetail.actions.exportAs', { format: 'GPX' })}
+              </button>
+              <button
+                onClick={() => handleExport('geojson')}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+              >
+                {t('segmentDetail.actions.exportAs', { format: 'GeoJSON' })}
+              </button>
+            </>
+          )}
           <button
             onClick={() => navigate('/map', { state: { activateSegmentsOverlay: true } })}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"

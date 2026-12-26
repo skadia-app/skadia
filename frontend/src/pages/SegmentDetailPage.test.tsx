@@ -402,6 +402,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
     },
   )
 
+  it('offers an export only while there is a line', async () => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ track_geojson: undefined }))
+    renderPage()
+    expect(await screen.findByRole('button', { name: /Karte|map/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /GPX|GeoJSON/ })).toBeNull()
+  })
+
   it('tells the trend whether a date range is selected', async () => {
     mocks.fetchSegmentPerformances.mockResolvedValue({
       performances: [
