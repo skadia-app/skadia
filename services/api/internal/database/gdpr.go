@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // HealthHypertables lists health tables backed by TimescaleDB hypertables.
@@ -32,6 +33,65 @@ func AllHealthTables() []string {
 	return append(append([]string{}, HealthHypertables...), HealthRegularTables...)
 }
 
+// PurgeStorageError carries only counts and safe descriptions of the
+// operation and location. Provider errors can contain keys or credentials.
+type PurgeStorageError struct {
+	Location, Kind string
+	Count          int
+}
+
+func (e PurgeStorageError) Error() string {
+	return fmt.Sprintf("%s: %d %s", e.Location, e.Count, e.Kind)
+}
+
+// PurgeFailures keeps the summary bounded by the number of causes, even
+// when the same storage problem affects many accounts.
+type PurgeFailures []PurgeStorageError
+
+func (f *PurgeFailures) Add(e PurgeStorageError) {
+	for i, prev := range *f {
+		if prev.Location == e.Location && prev.Kind == e.Kind {
+			(*f)[i].Count += e.Count
+			return
+		}
+	}
+	*f = append(*f, e)
+}
+
+func (f PurgeFailures) Error() string {
+	parts := make([]string, len(f))
+	for i, e := range f {
+		parts[i] = e.Error()
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (f *PurgeFailures) Collect(err error) bool {
+	if group, ok := errors.AsType[PurgeFailures](err); ok {
+		for _, e := range group {
+			f.Add(e)
+		}
+		return true
+	}
+	if e, ok := errors.AsType[PurgeStorageError](err); ok {
+		f.Add(e)
+		return true
+	}
+	return false
+}
+
+func purgeStorageFailure(err error) error {
+	var failures PurgeFailures
+	if failures.Collect(err) {
+		if len(failures) == 1 {
+			return failures[0]
+		}
+		return failures
+	}
+
+	return PurgeStorageError{"library", "cleanup failure", 1}
+}
+
 // PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
 // already-claimed purges, including explicit attempts started before expiry.
 // Intended to be called by a daily cleanup job. A canceled ctx ends the run with
@@ -43,23 +103,17 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 		`SELECT id FROM users WHERE deleted_at IS NOT NULL
 		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - INTERVAL '30 days')`)
 	if err != nil {
-		return fmt.Errorf("query expired deleted users: %w", err)
+		slog.Error("query expired deleted users", "reason", importdiag.LogReason(err))
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
 	}
-	defer rows.Close()
-
-	var userIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			slog.Error("GDPR purge: scan user id failed", "error", err)
-			continue
-		}
-		userIDs = append(userIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate expired deleted users: %w", err)
+	userIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		slog.Error("read expired deleted users", "reason", importdiag.LogReason(err))
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection read failure", 1})
 	}
 
+	var failures PurgeFailures
+	var failedAccounts int
 	for _, uid := range userIDs {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("purge of deleted users stopped: %w", err)
@@ -68,16 +122,23 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// The run was canceled, which says nothing about this account.
 				// It stays claimed, and the next run finishes it.
-				slog.Info("GDPR purge stopped, the next run resumes it", "user_id", uid, "error", err)
+				slog.Info("GDPR purge stopped, the next run resumes it", "user_id", uid, "reason", importdiag.LogReason(ctxErr))
 				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
 			}
 			if errors.Is(err, ErrPurgeSkipped) {
 				slog.Info("GDPR purge skipped (user no longer eligible, or another purge of the user is running)", "user_id", uid)
 			} else {
-				slog.Error("GDPR purge failed for user", "user_id", uid, "error", err)
+				failedAccounts++
+				if !failures.Collect(err) {
+					failures.Add(PurgeStorageError{"database", "account purge failure", 1})
+					slog.Error("GDPR purge failed", "user_id", uid, "reason", importdiag.LogReason(err))
+				}
 			}
 			// Continue with other users — don't let one failure block the rest.
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%d account purges failed: %s. See the log for details", failedAccounts, failures.Error())
 	}
 	return nil
 }
@@ -114,9 +175,8 @@ var ErrPurgeSkipped = errors.New("GDPR: purge skipped: user not marked for delet
 //	  intact and a retry can pick up where this attempt left off (Phase 1
 //	  deletes are idempotent — DELETE WHERE on already-empty table is a no-op).
 //
-//	Phase 1.5 (best-effort, outside TX):
-//	  External storage cleanup via storageCleanup callback. Failures are
-//	  logged as WARN but do NOT block the purge (best-effort by spec).
+//	Phase 1.5 (outside TX):
+//	  External storage cleanup must finish before the account can be removed.
 //
 //	Phase 2 (TX):
 //	  Transactional delete of everything else. The final DELETE FROM users
@@ -184,6 +244,10 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		recordCtx, cancel := purgeRecordContext(ctx)
 		defer cancel()
 		rollbackPhase2Tx(recordCtx)
+		if phase != "storage" && phase != "file_registry" {
+			errMsg = PurgeStorageError{Location: "database", Kind: phase + " failure", Count: 1}.Error()
+		}
+		slog.Error("GDPR purge incomplete", "user_id", userID, "reason", errMsg)
 		db.recordUserPurgeFailure(recordCtx, userID, purgeJobID, phase, errMsg)
 	}
 
@@ -208,14 +272,17 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: %s", msg)
 	}
 
-	// ---- Phase 1.5: External storage (best-effort, outside TX) ----
-	// ShadowFS.DeleteAllForUser queries user_files rows, which CASCADE-delete
-	// with the user row. Run cleanup while those rows still exist.
+	// Run external cleanup while the file registry still exists. Keep the
+	// durable claim and the remaining registrations together for a retry.
 	if storageCleanup != nil {
 		if err := storageCleanup(ctx, userID); err != nil {
-			slog.Warn("GDPR: file store cleanup failed", "user_id", userID, "error", err)
-		} else {
-			slog.Info("GDPR: file store cleanup complete", "user_id", userID)
+			failure := purgeStorageFailure(err)
+
+			recordPurgeFailure("storage", failure.Error())
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return failure
 		}
 	}
 
@@ -260,74 +327,8 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return ErrPurgeSkipped
 	}
 
-	// Tables without CASCADE on users that still need explicit deletion.
-	// (best_efforts, best_effort_exclusions, activity_edits removed — they
-	// have transitive CASCADE chains via users/activities.)
-
-	// user_daily_features: no FK constraint at all (TEXT user_id).
-	if _, err := tx.Exec(ctx, `DELETE FROM user_daily_features WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete user_daily_features failed", "error", err)
-	}
-
-	// Neither counting queue has a foreign key.
-	if _, err := tx.Exec(ctx, `
-		WITH removed AS (DELETE FROM counting_companion_changes WHERE user_id = $1)
-		DELETE FROM counting_changes WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete counting changes failed", "error", err)
-	}
-
-	// llm_user_config: no FK constraint at all.
-	if _, err := tx.Exec(ctx, `DELETE FROM llm_user_config WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete llm_user_config failed", "error", err)
-	}
-
-	// segment_efforts: user_id REFERENCES users(id) — NO ACTION (no CASCADE).
-	// Covers efforts by this user on OTHER users' segments (own-segment efforts
-	// already deleted in Phase 1, but the user_id FK still blocks user deletion).
-	if _, err := tx.Exec(ctx, `DELETE FROM segment_efforts WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete segment_efforts by user_id failed", "error", err)
-	}
-
-	userPublicationWhere := `
-		actor_user_id = $1
-		OR route_id IN (SELECT id FROM planned_routes WHERE user_id = $1)
-		OR route_snapshot_id IN (
-			SELECT id FROM planned_route_snapshots
-			WHERE user_id = $1 OR route_id IN (SELECT id FROM planned_routes WHERE user_id = $1)
-		)
-		OR course_segment_id IN (SELECT id FROM segments WHERE created_by = $1)
-	`
-	userAccessScopeWhere := `owner_user_id = $1 OR created_by = $1`
-
-	changedCollections, err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure)
-	if err != nil {
+	if err := deleteUserDependentsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
 		return err
-	}
-
-	if err := deleteUserTargetOverlaysTx(ctx, tx, userID, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	if err := deleteUserTargetObjectsTx(ctx, tx, userID, changedCollections, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	if err := deleteUserRoutePublicationsTx(ctx, tx, userID, userPublicationWhere, userAccessScopeWhere, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	if err := db.deleteUserRouteDependentsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	// heatmap_trail_matches: user_id REFERENCES users(id) — NO ACTION.
-	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_trail_matches WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete heatmap_trail_matches failed", "error", err)
-	}
-
-	// terra_incognita_cache: user_id TEXT, no FK constraint.
-	if _, err := tx.Exec(ctx, `DELETE FROM terra_incognita_cache WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete terra_incognita_cache failed", "error", err)
 	}
 
 	// background_jobs: user_id has no FK, so nothing cascades. Delete every
@@ -400,6 +401,97 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 
 	slog.Info("GDPR purge complete", "user_id", userID,
 		"activities", len(actIDs), "segments", len(segIDs), "duration_ms", durationMs)
+	return nil
+}
+
+// deleteUserDependentsTx runs with the account row locked. Check the registry
+// before deleting any rows that do not cascade from the account.
+func deleteUserDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
+	// The user lock excludes new foreign key references. Read the registry
+	// in a separate statement so inserts committed while waiting are visible.
+	var remaining int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM user_files WHERE user_id = $1`, userID).Scan(&remaining); err != nil {
+		slog.Error("check remaining files", "user_id", userID, "reason", importdiag.LogReason(err))
+		failure := PurgeStorageError{"file registry", "read failure", 1}
+		recordPurgeFailure("file_registry", failure.Error())
+		return failure
+	}
+	if remaining != 0 {
+		failure := PurgeStorageError{"file registry", "files remaining", remaining}
+		recordPurgeFailure("file_registry", failure.Error())
+		return failure
+	}
+
+	// Tables without CASCADE on users that still need explicit deletion.
+	// (best_efforts, best_effort_exclusions, activity_edits removed — they
+	// have transitive CASCADE chains via users/activities.)
+
+	// user_daily_features: no FK constraint at all (TEXT user_id).
+	if _, err := tx.Exec(ctx, `DELETE FROM user_daily_features WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete user_daily_features failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
+	// Neither counting queue has a foreign key.
+	if _, err := tx.Exec(ctx, `
+		WITH removed AS (DELETE FROM counting_companion_changes WHERE user_id = $1)
+		DELETE FROM counting_changes WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete counting changes failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
+	// llm_user_config: no FK constraint at all.
+	if _, err := tx.Exec(ctx, `DELETE FROM llm_user_config WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete llm_user_config failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
+	// segment_efforts: user_id REFERENCES users(id) — NO ACTION (no CASCADE).
+	// Covers efforts by this user on OTHER users' segments (own-segment efforts
+	// already deleted in Phase 1, but the user_id FK still blocks user deletion).
+	if _, err := tx.Exec(ctx, `DELETE FROM segment_efforts WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete segment_efforts by user_id failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
+	userPublicationWhere := `
+		actor_user_id = $1
+		OR route_id IN (SELECT id FROM planned_routes WHERE user_id = $1)
+		OR route_snapshot_id IN (
+			SELECT id FROM planned_route_snapshots
+			WHERE user_id = $1 OR route_id IN (SELECT id FROM planned_routes WHERE user_id = $1)
+		)
+		OR course_segment_id IN (SELECT id FROM segments WHERE created_by = $1)
+	`
+	userAccessScopeWhere := `owner_user_id = $1 OR created_by = $1`
+
+	changedCollections, err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure)
+	if err != nil {
+		return err
+	}
+
+	if err := deleteUserTargetOverlaysTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+		return err
+	}
+
+	if err := deleteUserTargetObjectsTx(ctx, tx, userID, changedCollections, recordPurgeFailure); err != nil {
+		return err
+	}
+
+	if err := deleteUserRoutePublicationsTx(ctx, tx, userID, userPublicationWhere, userAccessScopeWhere, recordPurgeFailure); err != nil {
+		return err
+	}
+
+	if err := deleteUserRouteDependentsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+		return err
+	}
+
+	// heatmap_trail_matches: user_id REFERENCES users(id) — NO ACTION.
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_trail_matches WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete heatmap_trail_matches failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
+	// terra_incognita_cache: user_id TEXT, no FK constraint.
+	if _, err := tx.Exec(ctx, `DELETE FROM terra_incognita_cache WHERE user_id = $1`, userID); err != nil {
+		slog.Warn("GDPR: delete terra_incognita_cache failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	}
+
 	return nil
 }
 

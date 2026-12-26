@@ -2,6 +2,7 @@ package database
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"regexp"
@@ -360,7 +361,11 @@ func TestPurgeLeavesNothingOfTheAccount(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `UPDATE users SET deleted_at = now() - interval '31 days' WHERE id = $1`, user); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.DeleteUserData(t.Context(), user, nil); err != nil {
+		// The generated file registrations have no physical objects.
+		if err := db.DeleteUserData(t.Context(), user, func(ctx context.Context, id string) error {
+			_, err := pool.Exec(ctx, `DELETE FROM user_files WHERE user_id=$1`, id)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

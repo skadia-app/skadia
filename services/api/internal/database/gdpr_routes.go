@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // Route cleanup shares the purge transaction and preserves publication data
@@ -128,10 +129,10 @@ func deleteUserRoutePublicationsTx(ctx context.Context, tx pgx.Tx, userID string
 	return nil
 }
 
-func (db *DB) deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
+func deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
 	// segment_versions: created_by REFERENCES users(id) — NO ACTION.
 	if _, err := tx.Exec(ctx, `DELETE FROM segment_versions WHERE created_by = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete segment_versions failed", "error", err)
+		slog.Warn("GDPR: delete segment_versions failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}
 
 	// segments: created_by REFERENCES users(id) — NO ACTION. Hard fail if
@@ -142,60 +143,15 @@ func (db *DB) deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID
 		return fmt.Errorf("GDPR: delete segments: %w", err)
 	}
 
-	// Delete route_photos user_files entries BEFORE deleting planned_routes
-	// (which cascades to route_photos). Runs inside the TX for atomicity.
-	db.deleteRoutePhotoFiles(ctx, tx, userID)
-
 	// route_photos: user_id REFERENCES users(id) — NO ACTION.
 	if _, err := tx.Exec(ctx, `DELETE FROM route_photos WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete route_photos failed", "error", err)
+		slog.Warn("GDPR: delete route_photos failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}
 
 	// planned_routes: user_id REFERENCES users(id) — NO ACTION.
 	if _, err := tx.Exec(ctx, `DELETE FROM planned_routes WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete planned_routes failed", "error", err)
+		slog.Warn("GDPR: delete planned_routes failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}
 
 	return nil
-}
-
-// deleteRoutePhotoFiles collects file IDs from route_photos for the user and
-// deletes the corresponding user_files entries. This MUST be called
-// BEFORE planned_routes are deleted (which would CASCADE-delete route_photos).
-// M46: Runs inside the GDPR transaction for atomicity.
-// L38: Queries route_photos first, then deletes user_files (correct ordering).
-func (db *DB) deleteRoutePhotoFiles(ctx context.Context, tx pgx.Tx, userID string) {
-	rows, err := tx.Query(ctx,
-		`SELECT COALESCE(rp.file_id::text, '')
-		 FROM route_photos rp
-		 JOIN planned_routes pr ON rp.route_id = pr.id
-		 WHERE pr.user_id = $1 AND rp.file_id IS NOT NULL`, userID)
-	if err != nil {
-		slog.Warn("GDPR: query route_photos file IDs failed", "user_id", userID, "error", err)
-		return
-	}
-	defer rows.Close()
-
-	var fileIDs []string
-	for rows.Next() {
-		var fileID string
-		if err := rows.Scan(&fileID); err != nil {
-			continue
-		}
-		if fileID != "" {
-			fileIDs = append(fileIDs, fileID)
-		}
-	}
-	if len(fileIDs) > 0 {
-		slog.Info("GDPR: route_photos file IDs collected for deletion",
-			"user_id", userID, "count", len(fileIDs))
-		for _, fid := range fileIDs {
-			if _, err := tx.Exec(ctx,
-				`DELETE FROM user_files WHERE user_id = $1 AND id = $2`,
-				userID, fid); err != nil {
-				slog.Warn("GDPR: delete route_photo user_file failed",
-					"user_id", userID, "file_id", fid, "error", err)
-			}
-		}
-	}
 }
