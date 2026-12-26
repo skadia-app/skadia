@@ -32,8 +32,8 @@ func TestRecordingGroupMembersReturnTitleMetadata(t *testing.T) {
 
 	var primaryID, secondaryID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO activities (user_id, sport_type, title, title_auto, title_is_manual, started_at)
-		VALUES ($1, 'hiking', 'Source', 'Generated', false, now())
+		INSERT INTO activities (user_id, sport_type, title, title_auto, title_is_manual, started_at, timezone)
+		VALUES ($1, 'hiking', 'Source', 'Generated', false, now(), 'Etc/UTC')
 		RETURNING id`, userID).Scan(&primaryID); err != nil {
 		t.Fatalf("insert primary activity: %v", err)
 	}
@@ -67,6 +67,9 @@ func TestRecordingGroupMembersReturnTitleMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatalf("primary member %s not returned", primaryID)
 	}
+	if got.Timezone == nil || *got.Timezone != "Etc/UTC" {
+		t.Errorf("missing member time zone in group details")
+	}
 	if got.TitleAuto == nil || *got.TitleAuto != "Generated" {
 		t.Fatalf("TitleAuto = %#v, want Generated", got.TitleAuto)
 	}
@@ -97,6 +100,9 @@ func TestRecordingGroupMembersReturnTitleMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatalf("primary member %s not returned from group list", primaryID)
 	}
+	if got.Timezone == nil || *got.Timezone != "Etc/UTC" {
+		t.Errorf("missing member time zone in group list")
+	}
 	if got.TitleAuto == nil || *got.TitleAuto != "Generated" {
 		t.Fatalf("group list TitleAuto = %#v, want Generated", got.TitleAuto)
 	}
@@ -108,5 +114,44 @@ func TestRecordingGroupMembersReturnTitleMetadata(t *testing.T) {
 	}
 	if got.TitleIsManual {
 		t.Fatal("group list TitleIsManual = true, want false")
+	}
+}
+
+func TestRecordingGroupMemberTimezonesAreAccountScoped(t *testing.T) {
+	ctx := t.Context()
+	db := primaryChoiceTestDB(t)
+	owner, other := seedFusionTestUser(t, db.Pool), seedFusionTestUser(t, db.Pool)
+	local := seedFusionTestActivity(t, db.Pool, owner, primaryRuleBase, nil, false)
+	foreign := seedFusionTestActivity(t, db.Pool, other, primaryRuleBase, nil, false)
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET timezone='Etc/UTC' WHERE id IN ($1,$2)`, local, foreign); err != nil {
+		t.Fatal(err)
+	}
+	g, err := db.CreateRecordingGroup(ctx, owner, []string{local, foreign}, local, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(members []RecordingGroupMemberDetail) {
+		t.Helper()
+		var zones []string
+		for _, m := range members {
+			if m.Timezone != nil {
+				zones = append(zones, m.ActivityID)
+			}
+		}
+		if len(zones) != 1 || zones[0] != local {
+			t.Errorf("want only the account recording to have a time zone, got %d values", len(zones))
+		}
+	}
+	members, err := db.GetRecordingGroupMembers(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(members)
+	for _, limit := range []int{20, 0} {
+		groups, err := db.GetRecordingGroupsForUser(ctx, owner, limit, 0)
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("groups: %d, err: %v", len(groups), err)
+		}
+		check(groups[0].Members)
 	}
 }
