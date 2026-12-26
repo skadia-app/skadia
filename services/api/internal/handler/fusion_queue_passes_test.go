@@ -875,3 +875,48 @@ func TestFusionComparison_Errors(t *testing.T) {
 		}
 	})
 }
+
+// A negative result leaves the old candidate for the pruning step. A key
+// share lock prevents its deletion but would still let grouping read it.
+func TestFusionQueue_LockedStaleCandidateCannotGroup(t *testing.T) {
+	h, db, userID := fusionIncrementalSetup(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	groupedFusionDays(t, db, userID, 2)
+	pass := loadFusionTestPass(t, db, userID)
+	if len(pass.Pairs) != 2 {
+		t.Fatalf("want two independent pairs, got %v", pass.Pairs)
+	}
+	stale, valid := pass.Pairs[0], pass.Pairs[1]
+	insertPrimaryChoiceCandidate(t, db.Pool, userID, stale.ActivityIDA, stale.ActivityIDB, 100, 3, 3)
+	if err := db.StoreFusionResults(ctx, userID, pass, []database.FusionPairResult{{Pair: stale}}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := tx.QueryRow(ctx, `SELECT overlap_percent FROM fusion_candidates WHERE user_id = $1 FOR KEY SHARE`, userID).Scan(new(float64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runFusionPass(ctx, "00000000-0000-4000-8000-000000000000", userID); err != nil {
+		t.Fatal(err)
+	}
+	if !fusionTestCacheStale(t, db, userID) {
+		t.Fatal("expected pruning to be deferred")
+	}
+	if g, err := db.GetRecordingGroupForActivity(ctx, valid.ActivityIDA); err != nil || g == nil {
+		t.Fatalf("unrelated match should group before notifications: %v, %v", g, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runFusionJob(t, h, userID)
+	if _, ok := storedFusionCandidates(t, db, userID)[fusionPairKey(stale.ActivityIDA, stale.ActivityIDB)]; ok {
+		t.Fatal("the next pass did not remove the stale candidate")
+	}
+	if g, err := db.GetRecordingGroupForActivity(ctx, stale.ActivityIDA); err != nil || g != nil {
+		t.Fatalf("stale candidate grouped the recordings: %v, %v", g, err)
+	}
+}

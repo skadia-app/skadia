@@ -653,7 +653,7 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 		return err
 	}
 
-	// Clique integration: automatically group duplicate cliques into RecordingGroups.
+	// Group settled matches even when another pair needs a later pass.
 	if outcome.Applied && len(pass.Pairs) > 0 {
 		if err := h.runCliqueIntegration(ctx, userID, pass.Threshold, pass.TimeWindowMin, outcome.Unsettled); err != nil {
 			if ctx.Err() != nil {
