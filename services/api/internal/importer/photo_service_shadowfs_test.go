@@ -1644,6 +1644,41 @@ func TestPhotoReplacedByUploadIsNotQueuedAgain(t *testing.T) {
 	}
 }
 
+// Two different photos can have the same preview. Each entry has a file of its own.
+func TestQueuedPhotosWithEqualPreviewsKeepTheirOwn(t *testing.T) {
+	for _, target := range []string{"local", "s3"} {
+		t.Run(target, func(t *testing.T) {
+			svc, pool, userID, _ := newPhotoServiceStorageFixtureForTarget(t, target)
+			body := jpegPhotoTestBytes(t, 300, 300, color.RGBA{R: 90, G: 20, B: 60, A: 255}, 90)
+			previews := map[string]bool{}
+			contents := map[string]bool{}
+			for _, photo := range [][]byte{body, append(bytes.Clone(body), 0)} {
+				queued, err := svc.ProcessOrphanPhoto(t.Context(), userID, photo, PhotoMetadata{OriginalFilename: "photo.jpg", ContentType: "image/jpeg"})
+				if err != nil || queued.Status != "queued" {
+					t.Fatalf("result = %+v, error %v", queued, err)
+				}
+				item, err := svc.DB.GetImportQueueItem(t.Context(), queued.QueueEntryID, userID)
+				if err != nil || item == nil {
+					t.Fatalf("load queue item: %v", err)
+				}
+				id, _ := item.Metadata["file_store_id_thumb"].(string)
+				if id == "" || previews[id] {
+					t.Fatalf("preview file = %q, want one of its own", id)
+				}
+				previews[id] = true
+				var hash string
+				if err := pool.QueryRow(t.Context(), `SELECT file_hash FROM user_files WHERE id = $1`, id).Scan(&hash); err != nil {
+					t.Fatal(err)
+				}
+				contents[hash] = true
+			}
+			if len(contents) != 1 {
+				t.Fatal("the photos of this test must have equal previews")
+			}
+		})
+	}
+}
+
 func TestParallelImportsQueuePhotoOnce(t *testing.T) {
 	svc, _, userID, _ := newPhotoServiceStorageFixture(t)
 	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 90, G: 20, B: 60, A: 255}, 90)

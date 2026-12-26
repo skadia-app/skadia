@@ -445,6 +445,8 @@ func (h *Handler) UploadTagCoverImage(w http.ResponseWriter, r *http.Request) {
 				SizeBytes:   int64(len(thumbData)),
 				ParentType:  func() *string { s := "tag"; return &s }(),
 				ParentID:    &tagID,
+				// Another cover can have the same thumbnail.
+				DistinctUpload: true,
 			}, bytes.NewReader(thumbData))
 		}
 	}

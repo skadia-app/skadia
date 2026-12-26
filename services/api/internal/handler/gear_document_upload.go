@@ -57,8 +57,8 @@ type docUploadConfig struct {
 const maxDocumentAmount = 99_999_999.99
 
 // discardUploadedFile removes the file of a document that was not saved.
-// Storage may share one file between documents of the same content, so a file
-// that another record uses stays.
+// Older documents of the same content can share one file, so a file that
+// another record uses stays.
 func (h *Handler) discardUploadedFile(ctx context.Context, userID, fileID string) {
 	if fileID != "" && h.ShadowFS != nil {
 		h.cleanupUnreferencedFiles(ctx, userID, []string{fileID})
