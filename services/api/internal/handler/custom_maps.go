@@ -245,15 +245,14 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 
 	parentType := "marker"
 	rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-		UserID:         userID,
-		FileType:       "media",
-		ContentType:    detectedCT,
-		FileName:       header.Filename,
-		SizeBytes:      int64(len(data)),
-		ParentType:     &parentType,
-		ParentID:       &markerID,
-		Tags:           map[string]string{"role": "marker_image"},
-		DistinctUpload: true,
+		UserID:      userID,
+		FileType:    "media",
+		ContentType: detectedCT,
+		FileName:    header.Filename,
+		SizeBytes:   int64(len(data)),
+		ParentType:  &parentType,
+		ParentID:    &markerID,
+		Tags:        map[string]string{"role": "marker_image"},
 	}, bytes.NewReader(data))
 	if putErr != nil {
 		slog.Error("shadowfs upload marker image failed", "error", putErr)

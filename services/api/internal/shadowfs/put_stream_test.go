@@ -237,28 +237,27 @@ func TestUnifiedShadowFSPutDelegatesToPutStream(t *testing.T) {
 	}
 }
 
-func TestUnifiedShadowFSPutDistinctUploadsHaveIndependentRecords(t *testing.T) {
-	t.Run("buffered", func(t *testing.T) { testDistinctUploads(t, false) })
-	t.Run("prehashed", func(t *testing.T) { testDistinctUploads(t, true) })
+func TestUnifiedShadowFSPutKeepsIdenticalUploadsApart(t *testing.T) {
+	for _, entry := range []FileEntry{
+		{FileType: "media", FileName: "photo.jpg"},
+		{FileType: "document", FileName: "receipt.pdf"},
+		{FileType: "thumb", FileName: "thumb.jpg", DistinctUpload: true},
+	} {
+		t.Run(entry.FileType+" buffered", func(t *testing.T) { testDistinctUploads(t, entry, false) })
+		t.Run(entry.FileType+" prehashed", func(t *testing.T) { testDistinctUploads(t, entry, true) })
+	}
 }
 
-func testDistinctUploads(t *testing.T, prehash bool) {
+func testDistinctUploads(t *testing.T, entry FileEntry, prehash bool) {
 	t.Helper()
 	ctx := t.Context()
 	pool := testdb.Open(t)
 	backend := &recordingStreamingBackend{}
 	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 1, 0, "library", "", "")
 	userID := createPutStreamTestUser(t)
-	content := []byte("marker image content")
+	content := []byte("uploaded content")
 	parentType := "marker"
-	entry := FileEntry{
-		UserID:         userID,
-		FileType:       "media",
-		FileName:       "marker.jpg",
-		ParentType:     &parentType,
-		ParentID:       &userID,
-		DistinctUpload: true,
-	}
+	entry.UserID, entry.ParentType, entry.ParentID = userID, &parentType, &userID
 	if prehash {
 		entry.FileHash = sha256Hex(content)
 	}
@@ -286,7 +285,7 @@ func testDistinctUploads(t *testing.T, prehash bool) {
 	defer stored.Close()
 	remaining, err := io.ReadAll(stored)
 	if err != nil || !bytes.Equal(remaining, content) {
-		t.Fatalf("remaining image content = %q, err = %v", remaining, err)
+		t.Fatalf("remaining content = %q, err = %v", remaining, err)
 	}
 }
 
