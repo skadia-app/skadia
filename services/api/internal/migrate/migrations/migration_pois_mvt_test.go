@@ -13,7 +13,7 @@ import (
 // TestMigration_PoisMvt_LeavesOutBarriers reads a tile as the tile server
 // role: places keep their layer name and properties, barriers are missing.
 func TestMigration_PoisMvt_LeavesOutBarriers(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tileServerRole := scopedTileRole(t, ctx, pool)
 
@@ -71,7 +71,7 @@ func TestMigration_PoisMvt_LeavesOutBarriers(t *testing.T) {
 // A place next to a tile edge belongs to both tiles so that its symbol is not
 // cut off. A place further away does not.
 func TestMigration_PoisMvt_KeepsPlacesNearTheEdge(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

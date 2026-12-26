@@ -18,7 +18,7 @@ import (
 
 func requestAccountScopeTx(t *testing.T) (tx pgx.Tx, role string) {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)

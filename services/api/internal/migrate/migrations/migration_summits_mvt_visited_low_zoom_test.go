@@ -30,7 +30,7 @@ func readSummitsMvtVisitedLowZoomSQL(t *testing.T, direction string) string {
 // user's visited summits and passes from zoom 7 to 9, all named summits and
 // passes from zoom 10.
 func TestMigration_SummitsMvtVisitedLowZoom_TwoUsers(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	upSQL := readSummitsMvtVisitedLowZoomSQL(t, "up")
 	downSQL := readSummitsMvtVisitedLowZoomSQL(t, "down")

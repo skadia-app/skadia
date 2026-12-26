@@ -183,18 +183,18 @@ func TestAgentAuditAnonymizedOnUserDeletion(t *testing.T) {
 		t.Fatalf("DeleteUserData: %v", err)
 	}
 
-	conn, err := db.Pool.Acquire(ctx)
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("acquire conn: %v", err)
+		t.Fatalf("begin: %v", err)
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SET row_security = off`); err != nil {
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL row_security = off`); err != nil {
 		t.Fatalf("disable row_security for verification: %v", err)
 	}
 	var args string
 	var detail *string
 	var userNull bool
-	if err := conn.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT args::text, result_detail::text, user_id IS NULL
 		FROM agent_audit_log
 		WHERE session_id = $1

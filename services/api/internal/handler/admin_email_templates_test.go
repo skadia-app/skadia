@@ -33,7 +33,6 @@ func emailTemplateTestRequest(method, path, key, body string, adminID string) (*
 func TestAdminEmailTemplateOverridePreviewReset(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	adminID := uuid.NewString()
 	_, err := pool.Exec(ctx,
@@ -124,7 +123,6 @@ func TestAdminEmailTemplateOverridePreviewReset(t *testing.T) {
 func TestAdminEmailTemplateRejectsOversizedDraft(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	adminID := uuid.NewString()
 	if _, err := pool.Exec(ctx,
@@ -151,7 +149,6 @@ func TestAdminEmailTemplateRejectsOversizedDraft(t *testing.T) {
 func TestAdminTemplateTestEmailUsesSharedCooldown(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	adminID := uuid.NewString()
 	if _, err := pool.Exec(ctx,
@@ -234,7 +231,6 @@ func localizedEmailTemplateSettings() *settings.SettingsStore {
 func TestAdminEmailTemplatesPerLocale(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	adminID := insertEmailTemplateAdmin(t, pool, "en")
 	const key = "change_email"
@@ -362,7 +358,6 @@ func TestAdminEmailTemplatesPerLocale(t *testing.T) {
 
 func TestAdminTemplateTestEmailLocale(t *testing.T) {
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	st := localizedEmailTemplateSettings()
 	mailer := auth.NewMailerWithDB(db, st, nil)
@@ -408,7 +403,6 @@ func TestAdminTemplateTestEmailLocale(t *testing.T) {
 
 func TestAdminSMTPTestEmailUsesAdminLocale(t *testing.T) {
 	pool := testdb.Open(t)
-	defer pool.Close()
 	db := &database.DB{Pool: pool}
 	st := localizedEmailTemplateSettings()
 	mailer := auth.NewMailerWithDB(db, st, nil)

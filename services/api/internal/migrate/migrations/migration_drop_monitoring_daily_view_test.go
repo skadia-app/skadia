@@ -12,7 +12,7 @@ import (
 // Installations that ran an older version have the view with its refresh
 // policy, others never created it.
 func TestMigration_DropMonitoringDailyView_WithAndWithoutView(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	files, err := filepath.Glob("*_drop_monitoring_daily_view.up.sql")
 	if err != nil || len(files) != 1 {

@@ -8,7 +8,7 @@ import (
 )
 
 func TestMigration_HealthDailySummaryRhr7dAvg_ColumnExists(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	var dataType string

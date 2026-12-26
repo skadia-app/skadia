@@ -11,7 +11,7 @@ import (
 )
 
 func TestReconcileRunReturnsErrorsOfChecks(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	done := 0
 	job := NewReconcileJob(pool, nil, nil, t.TempDir(), nil, NewSchemaRenderer(), nil, 1)
 	if _, err := job.Run(t.Context(), func(current int) { done = current }); err != nil {

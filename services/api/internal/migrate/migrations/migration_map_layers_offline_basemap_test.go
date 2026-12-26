@@ -28,7 +28,7 @@ func readOfflineBasemapMigrationSQL(t *testing.T, direction string) string {
 }
 
 func TestMigration_MapLayersOfflineBasemap_UpDownAndGuards(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	// 1. After migrations have run, seeded 'local' is gone and 'offline' has the new attribution.

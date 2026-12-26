@@ -102,7 +102,7 @@ func TestMigration_MultisportLegGroupGuard_RoundTrip(t *testing.T) {
 // member is exchanged rather than added, because the trigger that settles a
 // group after an INSERT locks its members itself and would hide a missing lock.
 func TestMigration_MultisportLegGroupGuard_ConcurrentWriters(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	const makeLeg, join = "UPDATE activities SET parent_id = $1 WHERE id = $2", "UPDATE recording_group_members SET activity_id = $1 WHERE activity_id = $2"
 	for _, legFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("leg first=%t", legFirst), func(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 // TestMigration_MapLayersShippedFlag_RoundTrip checks that only the maps Skadia
 // ships keep is_system, and that the migration can be undone and applied again.
 func TestMigration_MapLayersShippedFlag_RoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

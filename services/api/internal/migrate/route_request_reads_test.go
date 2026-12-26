@@ -41,7 +41,7 @@ func TestRouteRequestReadsRunnerRefusalAndRetry(t *testing.T) {
 		t.Fatal("finalize route migration numbering before running database tests")
 	}
 
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	pool, err := pgxpool.New(ctx, testdb.EmptyDSN(t))
 	if err != nil {
 		t.Fatal(err)

@@ -34,7 +34,7 @@ func findHeatmapMvtRequireUserMigrationFiles(t *testing.T) (upSQL, downSQL strin
 // an empty tile when user_id is missing, blank or malformed; and that the down
 // migration restores the previous "no filter" behavior.
 func TestMigration_HeatmapMvtRequireUser_EmptyWithoutUser(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	upSQL, downSQL := findHeatmapMvtRequireUserMigrationFiles(t)
 

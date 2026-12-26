@@ -79,7 +79,7 @@ type pushDeviceRulesTx struct {
 
 func newPushDeviceRulesTx(t *testing.T) pushDeviceRulesTx {
 	t.Helper()
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestMigration_PushDeviceRequestRules_RoundTrip(t *testing.T) {
 
 func TestMigration_PushDeviceRequestRules_RefusesOtherStartingStates(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "push_device_request_rules")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var request, owner string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text,
 		public.skadia_db_role('skadia_push')::text`).Scan(&request, &owner); err != nil {
@@ -491,7 +491,7 @@ const pushDeviceRulesReceiptWithoutGrants = `
 
 func TestMigration_PushDeviceRequestRules_RollbackRefusesChanges(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "push_device_request_rules")
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var requestName, ownerName string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text,
 		public.skadia_db_role('skadia_push')::text`).Scan(&requestName, &ownerName); err != nil {
@@ -575,7 +575,7 @@ func TestMigration_PushDeviceRequestRules_RefusalKeepsVersionClean(t *testing.T)
 	if version == 0 {
 		t.Fatal("migration file not found")
 	}
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

@@ -52,14 +52,22 @@ func waitEnrichmentBackfill(t *testing.T, h *Handler, userID, jobID string) *dat
 func TestBackfillEnrichment(t *testing.T) {
 	for _, outcome := range []string{"completed", "partial failure", "cancelled", "shutdown"} {
 		t.Run(outcome, func(t *testing.T) {
-			pool := testdb.Open(t)
+			// The jobs must carry the worker ID of the engine: its first
+			// heartbeat cancels every job that does not belong to it.
+			workerID := newTestWorkerID()
+			workerDB, err := database.NewForWorker(t.Context(), testdb.RequireSafeDSN(t), workerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(workerDB.Pool.Close)
+			pool := workerDB.Pool
 			h := newTestHandler(t, pool)
 			userID := insertTestUser(t, pool)
 			other := insertTestUser(t, pool)
 			t.Cleanup(func() {
 				_, _ = pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE user_id IN ($1,$2)", userID, other)
 			})
-			engine := startTestEngine(t, pool, tasks.NewCatalog(), tasks.Hooks{})
+			engine := startTestEngineAs(t, pool, workerID, tasks.NewCatalog(), tasks.Hooks{})
 			id := insertMinimalActivity(t, h.DB, userID)
 			// Block processing until after both HTTP requests have returned.
 			release, err := h.DB.AcquireActivityPostProcessLock(t.Context(), id)
@@ -90,10 +98,6 @@ func TestBackfillEnrichment(t *testing.T) {
 			case "partial failure":
 				release()
 			case "cancelled":
-				// The test pool does not stamp inserts with a worker ID.
-				if _, err := pool.Exec(t.Context(), "UPDATE background_jobs SET worker_id=$1 WHERE id=$2", engine.WorkerID(), jobID); err != nil {
-					t.Fatal(err)
-				}
 				if err := engine.CancelUserRun(t.Context(), userID, jobID); err != nil {
 					t.Fatal(err)
 				}
@@ -101,6 +105,9 @@ func TestBackfillEnrichment(t *testing.T) {
 				engine.BeginShutdown(t.Context())
 			}
 			job := waitEnrichmentBackfill(t, h, userID, jobID)
+			if job.Error != nil {
+				t.Logf("job error: %s", *job.Error)
+			}
 			switch outcome {
 			case "completed":
 				if job.Status != "completed" || job.Error != nil || job.ProgressCurrent != 1 || job.ProgressTotal != 1 {

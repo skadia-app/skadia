@@ -12,7 +12,7 @@ import (
 // their subject; the same steps there serve as the negative control.
 func TestMigration_GearDocumentsAccountOwned(t *testing.T) {
 	ctx := t.Context()
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

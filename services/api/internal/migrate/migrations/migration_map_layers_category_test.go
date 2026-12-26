@@ -11,7 +11,7 @@ import (
 // shipped with Skadia get a category, all others the last one, and that only
 // known ones can be stored.
 func TestMigration_MapLayersCategory_ShippedMapsAndRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

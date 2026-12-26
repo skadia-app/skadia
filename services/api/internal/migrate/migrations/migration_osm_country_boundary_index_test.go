@@ -82,7 +82,7 @@ func osmCountryBoundaryIndexPresent(t *testing.T, ctx context.Context, tx pgx.Tx
 }
 
 func TestMigration_OsmCountryBoundaryIndex_UpDownRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	lockCountryIndexTests(t, pool)
 	upSQL := osmCountryBoundaryIndexSQL(t, "up")
@@ -174,7 +174,7 @@ func TestMigration_OsmCountryBoundaryIndex_UpDownRoundTrip(t *testing.T) {
 // The migration only creates its own tables; it neither reads nor locks
 // osm_boundaries, which installations without imported OSM data lack.
 func TestMigration_OsmCountryBoundaryIndex_ToleratesMissingBoundaryTable(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	lockCountryIndexTests(t, pool)
 	upSQL := osmCountryBoundaryIndexSQL(t, "up")

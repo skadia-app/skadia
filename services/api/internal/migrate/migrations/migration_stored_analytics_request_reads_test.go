@@ -85,7 +85,7 @@ func TestMigration_StoredAnalyticsRequestReads_DownIsOneStatement(t *testing.T) 
 func TestMigration_StoredAnalyticsRequestReads_StockRoundTripAndExactACL(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestMigration_StoredAnalyticsRequestReads_StockRoundTripAndExactACL(t *test
 
 func TestMigration_StoredAnalyticsRequestReads_ThirdPartyAndRefusalRules(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 
 	t.Run("third-party SELECT grants and unrelated policies do not block install or rollback", func(t *testing.T) {
 		ctx := t.Context()
@@ -425,7 +425,7 @@ func TestMigration_StoredAnalyticsRequestReads_ThirdPartyAndRefusalRules(t *test
 
 func TestMigration_StoredAnalyticsRequestReads_ProducerInheritance(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 
 	t.Run("refuses inheriting non-owner producer with read policy", func(t *testing.T) {
 		ctx := t.Context()
@@ -527,7 +527,7 @@ func TestMigration_StoredAnalyticsRequestReads_ProducerInheritance(t *testing.T)
 
 func TestMigration_StoredAnalyticsRequestReads_RollbackRefusesTampering(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 
 	for _, tc := range []struct {
 		name  string
@@ -624,7 +624,7 @@ func TestMigration_StoredAnalyticsRequestReads_RollbackRefusesTampering(t *testi
 
 func TestMigration_StoredAnalyticsRequestReads_MixedCaseAndDottedDBUser(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "stored_analytics_request_reads")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 
 	for _, tc := range []struct {
 		name   string

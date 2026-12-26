@@ -37,7 +37,7 @@ func newAccountProfileFixture(t *testing.T) *accountProfileFixture {
 	f := &accountProfileFixture{t: t, spare: pgx.Identifier{"synthetic_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()}
 	f.up, f.down = migrationSQLFilesByTopic(t, "request_account_profile")
 	ctx := t.Context()
-	tx, err := testdb.Open(t).Begin(ctx)
+	tx, err := testdb.OpenOwn(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

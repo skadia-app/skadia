@@ -96,7 +96,7 @@ func requireEnrichmentErrorsSearchPath(t *testing.T, tx pgx.Tx, want string) {
 
 func TestMigration_EnrichmentStatusErrors_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func enrichmentErrorsTestRole(t *testing.T, tx pgx.Tx, attributes string) string
 
 func TestMigration_EnrichmentStatusErrors_UnrelatedAllDataRoles(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, group := range []string{"pg_read_all_data", "pg_write_all_data"} {
 		for _, tc := range []struct {
 			name, attributes string
@@ -237,7 +237,7 @@ func TestMigration_EnrichmentStatusErrors_UnrelatedAllDataRoles(t *testing.T) {
 
 func TestMigration_EnrichmentStatusErrors_RequestAllDataRoles(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, group := range []string{"pg_read_all_data", "pg_write_all_data"} {
 		for _, direction := range []string{"upgrade", "rollback"} {
 			t.Run(group+"/"+direction, func(t *testing.T) {
@@ -286,7 +286,7 @@ func TestMigration_EnrichmentStatusErrors_RequestAllDataRoles(t *testing.T) {
 
 func TestMigration_EnrichmentStatusErrors_Preflight(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, tc := range []struct {
 		name, ddl, problem string
 		downgrade          bool
@@ -336,7 +336,7 @@ func TestMigration_EnrichmentStatusErrors_Preflight(t *testing.T) {
 
 func TestMigration_EnrichmentStatusErrors_NonSuperuserOwner(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +367,7 @@ func TestMigration_EnrichmentStatusErrors_NonSuperuserOwner(t *testing.T) {
 // that the preflight refusal leaves the prior migration version clean.
 func TestMigration_EnrichmentStatusErrors_RefusalKeepsVersionClean(t *testing.T) {
 	ctx := t.Context()
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

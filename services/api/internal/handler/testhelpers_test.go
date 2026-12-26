@@ -23,15 +23,7 @@ import (
 
 func fusionTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := testdb.RequireSafeDSN(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("pgxpool.New: %v", err)
-	}
-	t.Cleanup(func() { pool.Close() })
-	return pool
+	return testdb.Open(t)
 }
 
 // queryHook is a pgx tracer for tests: it calls onStart before and onEnd
