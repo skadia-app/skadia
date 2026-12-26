@@ -649,20 +649,24 @@ function WeekGridView({
                   <div className="text-[10px] text-neutral-400 dark:text-neutral-500">
                     {t('calendar.calendarWeek', { week: summary.weekNum })}
                   </div>
-                  {summary.actCount > 0 && (
+                  {(summary.actCount > 0 || summary.totalTSS > 0) && (
                     <div className="mt-1.5 space-y-0.5 text-[10px] text-neutral-500 dark:text-neutral-400">
                       <div className="flex justify-between">
                         <span>TSS</span>
                         <span className="font-medium tabular-nums">{summary.totalTSS}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span>{t('calendar.summary.distance')}</span>
-                        <span className="font-medium tabular-nums">{formatDistance(summary.totalDistance)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>{t('calendar.summary.time')}</span>
-                        <span className="font-medium tabular-nums">{formatWeeklyTime(summary.totalTime)}</span>
-                      </div>
+                      {summary.actCount > 0 && (
+                        <>
+                          <div className="flex justify-between">
+                            <span>{t('calendar.summary.distance')}</span>
+                            <span className="font-medium tabular-nums">{formatDistance(summary.totalDistance)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{t('calendar.summary.time')}</span>
+                            <span className="font-medium tabular-nums">{formatWeeklyTime(summary.totalTime)}</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                   {(summary.ctl != null || summary.atl != null || summary.tsb != null) && (

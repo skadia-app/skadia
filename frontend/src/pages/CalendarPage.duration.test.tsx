@@ -67,3 +67,30 @@ it('takes the load of the week from the training load curve', async () => {
   )
   expect(await screen.findByText('137')).toBeTruthy()
 })
+
+it('shows weekly load when no activity contributes distance or time', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryDefaults(['calendar-activities'], {
+    staleTime: Infinity,
+    initialData: {
+      activities: [
+        {
+          id: 'load-only',
+          started_at: format(new Date(), 'yyyy-MM-dd') + 'T09:00:00Z',
+          sport_type: 'running',
+          moving_time_s: 4800,
+          counting: { totals: false, load: true },
+        },
+      ],
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CalendarPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('137')).toBeTruthy()
+  expect(screen.queryByText('1:20')).toBeNull()
+})
