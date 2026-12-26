@@ -69,6 +69,7 @@ import { RadarSummary } from '@/components/activity/RadarSummary'
 import { RadarDensityChart } from '@/components/activity/RadarDensityChart'
 import { SensorList } from '@/components/activity/SensorList'
 import ActivityOverview from '@/components/activity/ActivityOverview'
+import { CountingNote } from '@/components/activity/CountingNote'
 import { DerivedValuesNote } from '@/components/activity/DerivedValuesNote'
 import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import TrackMap, {
@@ -706,6 +707,8 @@ export default function ActivityDetailPage() {
         nearMisses={bestEffortsData?.near_misses ?? []}
         weatherDisplayFields={weatherDisplayFields}
       />
+
+      <CountingNote activity={activity} />
 
       {bestEffortsError && <ActivityPartLoadError part="bestEfforts" />}
 

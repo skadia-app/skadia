@@ -42,3 +42,4 @@
 - Rundkurs (Segment-Editor): lap course = Rundkurs (Segment vom Typ „Rundkurs“), lap = Runde (einmal um den Kurs), finish = Ziel, create lap = Runde anlegen, preview of the laps = erkannte Runden.
 - Aufnahmegruppen (offene Paare): keep separate = getrennt lassen, kept separate = Getrennt gelassen, undo (eine Entscheidung) = Rückgängig (Knopf), zurücknehmen (Fließtext).
 - Richtung an Segmenten: course direction = Streckenrichtung (wie das Segment heute verläuft), opposite direction = Gegenrichtung (nie „Reverse“ oder „Umgekehrt“); mit Höhenprofil Bergauf / Bergab, an Liften Bergfahrt / Talfahrt.
+- Auswertungen — totals = Summen und Diagramme, load = Trainingsbelastung, records = Bestleistungen und Maximalpuls, segments = Segment-Ranglisten, places = Gipfel und Orte, heatmap = Heatmap, gear = Ausrüstungs-Kilometer.

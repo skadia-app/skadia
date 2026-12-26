@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { confirmChatToolCall } from '@/api/chat'
+import { i18n } from '@/i18n/i18n'
 import ChatToolAutoConfirmed from './ChatToolAutoConfirmed'
 
 vi.mock('@/api/chat', async importOriginal => ({
@@ -423,6 +424,32 @@ describe('automation rule confirmation', () => {
     target_names: { 'tag-id': 'Weekend', 'schedule-id': 'Weekly summary' },
     sensitive_actions: [],
   }
+  it('shows the counting scope and direction before confirming a sensitive rule change', () => {
+    const before = [{ action: 'set_field', params: { field: 'exclude_from_heatmap', value: true } }]
+    const after = [{ action: 'set_counting', params: { areas: ['gear'], counts: true } }]
+    const { container } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'update_automation_rule',
+          autoConfirmReason: 'sensitive_action',
+          preview: {
+            ...preview,
+            rule: { ...rule, actions: after },
+            sensitive_actions: [{ action: 'set_counting' }],
+            changes: [{ field: 'actions', before, after }],
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('note')).toHaveTextContent(i18n.t('automationRules.summary.actions.set_counting'))
+    expect(container).toHaveTextContent(
+      `${i18n.t('counting.rule.excluded')} · ${i18n.t('counting.areas.heatmap.label')}`,
+    )
+    expect(container).toHaveTextContent(`${i18n.t('counting.rule.counts')} · ${i18n.t('counting.areas.gear.label')}`)
+  })
+
   it('shows a nested rule and masked changes without offering a session grant', () => {
     const url = 'https://owner:never-show@receiver.example/path?key=private-value#private-anchor'
     const webhook = { action: 'webhook', params: { url } }

@@ -172,8 +172,7 @@ const ACTION_TYPES = [
   { value: 'set_description', labelKey: 'automationRules.summary.actions.set_description' },
   { value: 'set_name', labelKey: 'ruleEditor.actionTypes.setName' },
   { value: 'set_intensity', labelKey: 'ruleEditor.actionTypes.setIntensity' },
-  { value: 'set_exclude_from_stats', labelKey: 'ruleEditor.actionTypes.setExcludeFromStats' },
-  { value: 'set_exclude_from_heatmap', labelKey: 'ruleEditor.actionTypes.setExcludeFromHeatmap' },
+  { value: 'set_counting', labelKey: 'automationRules.summary.actions.set_counting' },
   { value: 'set_hide_map', labelKey: 'ruleEditor.actionTypes.setHideMap' },
   { value: 'run_task', labelKey: 'ruleEditor.actionTypes.runTask' },
 ]
@@ -209,7 +208,5 @@ export function actionAllowed(action: string, trigger: string) {
 // Frontend-only action types that map to the generic set_field backend action.
 // This lets us show dedicated dropdowns in the UI while storing canonical JSON.
 export const SET_FIELD_ACTION_TO_FIELD: Record<string, string> = {
-  set_exclude_from_stats: 'exclude_from_stats',
-  set_exclude_from_heatmap: 'exclude_from_heatmap',
   set_hide_map: 'hide_map',
 }

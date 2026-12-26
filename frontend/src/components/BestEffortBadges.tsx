@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { addExclusion } from '@/api/bestEfforts'
+import { invalidateAfterRecordExclusion } from '@/lib/countingInvalidation'
 import { useToast } from '@/lib/toast'
 import { categoryLabel, formatBestEffortDifference, formatBestEffortValue } from '@/lib/bestEffortLabels'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -87,10 +88,9 @@ function PercentileBadge({ percentile, category }: PercentileBadgeProps) {
 interface EffortBadgeProps {
   effort: BestEffortRanked
   activityId: string
-  onExcluded: () => void
 }
 
-function EffortBadge({ effort, activityId, onExcluded }: EffortBadgeProps) {
+function EffortBadge({ effort, activityId }: EffortBadgeProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const unitFormatters = useUnitFormatters()
@@ -117,13 +117,12 @@ function EffortBadge({ effort, activityId, onExcluded }: EffortBadgeProps) {
     mutationFn: () => addExclusion(activityId, effort.category),
     onSuccess: () => {
       setOpen(false)
-      queryClient.invalidateQueries({ queryKey: ['activity-best-efforts', activityId] })
+      invalidateAfterRecordExclusion(queryClient, activityId, effort.category)
       addToast({
         type: 'success',
         title: t('activityOperations.bestEfforts.toasts.excluded'),
         message: t('activityOperations.bestEfforts.toasts.excludedMessage', { category: effortCategoryLabel }),
       })
-      onExcluded()
     },
     onError: () => {
       addToast({
@@ -211,24 +210,14 @@ interface BestEffortBadgesProps {
 }
 
 export function BestEffortBadges({ bestEfforts, nearMisses, activityId }: BestEffortBadgesProps) {
-  // Track locally excluded efforts so UI updates immediately
-  const [excluded, setExcluded] = useState<Set<string>>(new Set())
-
-  const visibleEfforts = bestEfforts.filter(e => !excluded.has(e.id))
-
-  if (visibleEfforts.length === 0 && nearMisses.length === 0) return null
+  if (bestEfforts.length === 0 && nearMisses.length === 0) return null
 
   return (
     <div className="space-y-2">
-      {visibleEfforts.length > 0 && (
+      {bestEfforts.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          {visibleEfforts.map(effort => (
-            <EffortBadge
-              key={effort.id}
-              effort={effort}
-              activityId={activityId}
-              onExcluded={() => setExcluded(prev => new Set([...prev, effort.id]))}
-            />
+          {bestEfforts.map(effort => (
+            <EffortBadge key={effort.id} effort={effort} activityId={activityId} />
           ))}
         </div>
       )}

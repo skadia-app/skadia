@@ -214,6 +214,56 @@ describe('Editing saved rules', () => {
     )
   })
 
+  it('edits legacy exclusions as scoped counting actions without widening other branches', () => {
+    const onSave = renderEditor({
+      branches: [
+        {
+          type: 'if',
+          condition_groups: mainGroup({ field: 'distance_m', op: 'gt', value: 1000 }),
+          actions: [{ action: 'set_field', params: { field: 'exclude_from_stats', value: true } }],
+        },
+        {
+          type: 'else',
+          condition_groups: [],
+          actions: [
+            { action: 'set_field', params: { field: 'exclude_from_heatmap', value: false } },
+            { action: 'set_counting', params: { areas: ['gear', 'load'], counts: false } },
+          ],
+        },
+      ],
+    })
+    const controls = screen.getAllByRole('combobox', { name: i18n.t('automationRules.summary.actions.set_counting') })
+    expect(controls.map(control => (control as HTMLSelectElement).value)).toEqual(['false', 'true', 'false'])
+    const gear = screen.getAllByRole('checkbox', { name: i18n.t('counting.areas.gear.label') })
+    expect(gear[0]).not.toBeChecked()
+    expect(gear[2]).toBeChecked()
+    fireEvent.click(gear[1])
+    fireEvent.change(controls[2], { target: { value: 'true' } })
+    save()
+    const saved = onSave.mock.calls[0][0]
+    expect(saved.actions).toEqual([
+      { action: 'set_counting', params: { areas: ['totals', 'load', 'records', 'segments', 'places'], counts: false } },
+    ])
+    expect(saved.branches[0].actions).toEqual(saved.actions)
+    expect(saved.branches[1].actions).toEqual([
+      { action: 'set_counting', params: { areas: ['heatmap', 'gear'], counts: true } },
+      { action: 'set_counting', params: { areas: ['gear', 'load'], counts: true } },
+    ])
+  })
+
+  it.each([
+    { areas: [], counts: true },
+    { areas: ['load', 'load'], counts: true },
+    { areas: ['gear', 'unknown'], counts: false },
+    { areas: ['heatmap'], counts: 'false' },
+  ])('does not save partial or ambiguous counting changes %j', params => {
+    const parsed = parseBranches({
+      condition_groups: mainGroup({ field: 'distance_m', op: 'gt', value: 1000 }),
+      actions: [{ action: 'set_counting', params }],
+    })
+    expect(() => serializeBranches(parsed!, 'on_import', [], i18n.t, 'en')).toThrow(i18n.t('counting.rule.required'))
+  })
+
   it('round-trips the saved branch actions and omits the obsolete webhook allowlist', () => {
     const branches = [
       ...withElseIf({ field: 'sport_tuple', op: 'not_in', value: [{ sport_type: 'running' }] }),

@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, type RefObject } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import type { Map as MaplibreMap } from 'maplibre-gl'
 import { getHeatmapSettings } from '@/api/settings'
+import { useHeatmapRevision } from '@/lib/heatmapRevision'
 import type { MapFilterState } from '@/lib/mapFilterState'
 import {
   HEATMAP_MAX_GAP_M,
@@ -25,7 +26,8 @@ export function useHeatmapTiles(userId: string, enabled: boolean, filters?: MapF
   const { data, isFetched } = useQuery({ ...heatmapSettingsQuery, enabled: active })
   // isFetched stays true during later attempts, including after the first error.
   const teleportThresholdM = data?.teleport_filter_map ? (data.teleport_threshold_m ?? HEATMAP_MAX_GAP_M) : 0
-  const tileUrl = active && isFetched ? buildHeatmapTileUrl(userId, teleportThresholdM, filters) : null
+  const revision = useHeatmapRevision(active ? userId : '')
+  const tileUrl = active && isFetched ? buildHeatmapTileUrl(userId, teleportThresholdM, filters, revision) : null
   return { tileUrl, teleportThresholdM, waiting: active && !isFetched }
 }
 

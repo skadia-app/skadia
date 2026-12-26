@@ -6,7 +6,8 @@ import { canonicalUuid, sameId } from '@/lib/uuid'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
-import { RULE_ACTIONS, RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
+import { RULE_ACTIONS } from '@/lib/ruleCatalog.generated'
+import { editableFieldColumns, upgradeCountingAction, validCountingParams } from './counting'
 import {
   modifierActionName,
   modifierActionParam,
@@ -76,6 +77,12 @@ function readableAction(action: RuleAction): boolean {
 }
 
 export function effectiveBranches(seed?: Partial<AutomationRule> | null): RuleBranch[] | null {
+  const branches = readBranches(seed)
+  if (!branches) return null
+  return branches.map(branch => ({ ...branch, actions: (branch.actions ?? []).map(upgradeCountingAction) }))
+}
+
+function readBranches(seed?: Partial<AutomationRule> | null): RuleBranch[] | null {
   if (
     !validList(
       seed?.branches,
@@ -320,8 +327,6 @@ export function modifierValue(params: RuleAction['params'], key: string): boolea
   return value
 }
 const SET_FIELD_FIELD_TO_ACTION: Record<string, string> = {
-  exclude_from_stats: 'set_exclude_from_stats',
-  exclude_from_heatmap: 'set_exclude_from_heatmap',
   hide_map: 'set_hide_map',
 }
 
@@ -482,8 +487,10 @@ function validateRuleActionForSubmit(action: RuleAction, t: TFunction): string |
       return nonEmptyParam(action.params, 'url') ? null : t('ruleEditor.webhookUrl')
     case 'notify':
       return nonEmptyParam(action.params, 'template') ? null : t('ruleEditor.notification')
+    case 'set_counting':
+      return validCountingParams(action.params) ? null : t('counting.rule.required')
     case 'set_field':
-      return RULE_SET_FIELD_COLUMNS.includes(action.params.field) && typeof action.params.value === 'boolean'
+      return editableFieldColumns.includes(action.params.field) && typeof action.params.value === 'boolean'
         ? null
         : t('ruleEditor.validation.chooseYesNo')
 
@@ -515,8 +522,6 @@ function validateRuleActionForSubmit(action: RuleAction, t: TFunction): string |
       return nonEmptyParam(action.params, 'template') ? null : t('ruleEditor.validation.enterTitleTemplate')
     case 'set_intensity':
       return nonEmptyParam(action.params, 'intensity') ? null : t('ruleEditor.validation.chooseIntensity')
-    case 'set_exclude_from_stats':
-    case 'set_exclude_from_heatmap':
     case 'set_hide_map':
       return action.params?.value === true || action.params?.value === false
         ? null

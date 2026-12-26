@@ -29,8 +29,22 @@ type previewEffect struct {
 	Target     string `json:"target"`
 	Executable bool   `json:"executable"`
 	Reason     string `json:"reason,omitempty"`
+	Counts     *bool  `json:"counts,omitempty"`
+	area       string
 	// Compare normalized operands internally. Never serialize action arguments.
 	value any
+}
+
+func newPreviewEffect(kind, action, target, reason string, value any) previewEffect {
+	e := previewEffect{Type: kind, Action: action, Target: target, Executable: reason == "", Reason: reason, value: value}
+	// Both legacy and current actions resolve to per-area exclusion flags.
+	if area, ok := strings.CutPrefix(target, "exclude_from_"); ok && model.CountingColumn(area) != "" {
+		e.area = area
+		if excluded, ok := value.(bool); ok {
+			e.Counts = new(!excluded)
+		}
+	}
+	return e
 }
 
 func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[string]any {
@@ -42,8 +56,11 @@ func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[str
 		}
 	}
 	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
-	if area, ok := strings.CutPrefix(e.Target, "exclude_from_"); ok && model.CountingColumn(area) != "" {
-		hit["area"] = area
+	if e.area != "" {
+		hit["area"] = e.area
+		if e.Counts != nil {
+			hit["counts"] = *e.Counts
+		}
 		if e.Type == "retraction" {
 			hit["retracted_field"] = e.Target
 		}
@@ -154,7 +171,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		s.Reasons = append(s.Reasons, d.Reason)
 	}
 	add := func(kind, name, target, reason string, value any) {
-		s.Effects = append(s.Effects, previewEffect{kind, name, target, reason == "", reason, value})
+		s.Effects = append(s.Effects, newPreviewEffect(kind, name, target, reason, value))
 		if reason != "" {
 			return
 		}

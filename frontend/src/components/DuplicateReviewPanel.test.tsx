@@ -51,13 +51,21 @@ const renderPanel = (...groups: RecordingGroup[]) => renderWithClient(<Duplicate
 
 function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient()
-  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>{ui}</MemoryRouter>
     </QueryClientProvider>,
   )
-  return invalidate
+  return queryClient
+}
+
+function cacheRecordingDetails(queryClient: QueryClient) {
+  for (const id of ['a', 'b', 'unrelated']) queryClient.setQueryData(['activity', id], { id })
+}
+
+function expectMemberDetailsInvalidated(queryClient: QueryClient) {
+  for (const id of ['a', 'b']) expect(queryClient.getQueryState(['activity', id])?.isInvalidated).toBe(true)
+  expect(queryClient.getQueryState(['activity', 'unrelated'])?.isInvalidated).toBe(false)
 }
 
 beforeEach(() => {
@@ -103,7 +111,10 @@ describe('cards of the recording groups', () => {
 describe('dissolving a group in the overview', () => {
   it('asks first, then removes the card without a success message', async () => {
     vi.mocked(dissolveRecordingGroup).mockResolvedValue(undefined)
-    const invalidate = renderPanel(group('g1', member('a'), member('b')))
+    const client = renderPanel(group('g1', member('a'), member('b')))
+    cacheRecordingDetails(client)
+    client.setQueryData(['recording-groups'], [])
+    client.setQueryData(['recording-groups-badge'], 1)
     fireEvent.click(button('recordingGroup.dissolveGroup'))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText(text('recordingGroup.dissolveQuestion'))).toBeInTheDocument()
@@ -115,9 +126,9 @@ describe('dissolving a group in the overview', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(dissolveRecordingGroup).toHaveBeenCalledExactlyOnceWith('g1')
     expect(addToast).not.toHaveBeenCalled()
-    for (const queryKey of [['recording-groups'], ['recording-groups-badge'], ['activity', 'a'], ['activity', 'b']]) {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey })
-    }
+    expect(client.getQueryState(['recording-groups'])?.isInvalidated).toBe(true)
+    expect(client.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
+    expectMemberDetailsInvalidated(client)
   })
 
   it('says what happens to the result of a fusion', () => {
@@ -184,15 +195,17 @@ describe('dissolving a group in the overview', () => {
       const { data } = useQuery<RecordingGroup[]>({ queryKey: ['recording-groups'], queryFn: load })
       return data && <DuplicateReviewPanel groups={data} />
     }
-    const invalidate = renderWithClient(<Overview />)
+    const client = renderWithClient(<Overview />)
+    cacheRecordingDetails(client)
+    client.setQueryData(['recording-group', 'g1'], {})
     await screen.findByText('Recording a')
     fireEvent.click(button('recordingGroup.dissolveGroup'))
     fireEvent.click(button('recordingGroup.confirmDissolveYes'))
     await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
-    for (const queryKey of [['recording-groups'], ['recording-group'], ['activity', 'a']]) {
-      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey }))
-    }
     await waitFor(() => expect(screen.queryByText('Recording a')).not.toBeInTheDocument())
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(client.getQueryState(['recording-group', 'g1'])?.isInvalidated).toBe(true)
+    expectMemberDetailsInvalidated(client)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
