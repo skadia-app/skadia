@@ -42,3 +42,4 @@
 - Circuito (editor dei segmenti): lap course = circuito (segmento di tipo «Giro»), lap = giro, finish = arrivo, create lap = crea giro, laps detected = giri rilevati.
 - Gruppi di registrazioni (coppie da decidere): keep separate = tieni separate, kept separate = tenute separate, undo (una decisione) = annulla.
 - Direzione sui segmenti: course direction = direzione del percorso (come il segmento è tracciato oggi), opposite direction = direzione opposta; con profilo altimetrico e sugli impianti salita / discesa.
+- Analisi — totals = Totali e grafici, load = Carico di allenamento, records = Record personali e frequenza cardiaca massima, segments = Classifiche dei segmenti, places = Vette e luoghi, heatmap = Heatmap, gear = Distanza dell’attrezzatura.

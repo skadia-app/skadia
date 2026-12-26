@@ -84,7 +84,7 @@ func TestReplacementSportDetailsRollbackWithFileIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SubType == nil || *got.SubType != "mountain" || !got.IsVirtual || !got.ExcludeFromHeatmap || got.ImportPendingHash == nil || *got.ImportPendingHash != incoming.FileHash {
+	if got.SubType == nil || *got.SubType != "mountain" || !got.IsVirtual || !got.Counting.Excluded("heatmap") || got.ImportPendingHash == nil || *got.ImportPendingHash != incoming.FileHash {
 		t.Fatal("successful replacement did not commit sport and pending identity together")
 	}
 }

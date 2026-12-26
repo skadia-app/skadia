@@ -30,37 +30,35 @@ type Activity struct {
 	IsCommute         bool                `json:"is_commute"`
 	Counting          Counting            `json:"counting,omitempty"`
 	CountingInherited map[string][]string `json:"counting_inherited,omitempty"`
-	// Transitional aliases for clients that still use the two original switches.
-	ExcludeFromHeatmap bool       `json:"exclude_from_heatmap"`
-	ExcludeFromStats   bool       `json:"exclude_from_stats"`
-	IsManualEntry      bool       `json:"is_manual_entry"`
-	SportTypeIsManual  bool       `json:"sport_type_is_manual,omitempty"`
-	ParsedSportType    *string    `json:"-"` // the sport as imported, before rules and edits
-	ParsedSubType      *string    `json:"-"`
-	StartedAt          time.Time  `json:"started_at"`
-	EndedAt            *time.Time `json:"ended_at,omitempty"`
-	ElapsedTimeS       *int       `json:"elapsed_time_s,omitempty"`
-	TimerTimeS         *int       `json:"timer_time_s,omitempty"`
-	MovingTimeS        *int       `json:"moving_time_s,omitempty"`
-	DistanceM          *float64   `json:"distance_m,omitempty"`
-	ElevationGainM     *float64   `json:"elevation_gain_m,omitempty"`
-	ElevationLossM     *float64   `json:"elevation_loss_m,omitempty"`
-	MaxElevationM      *float64   `json:"max_elevation_m,omitempty"`
-	MinElevationM      *float64   `json:"min_elevation_m,omitempty"`
-	AvgSpeedMS         *float64   `json:"avg_speed_ms,omitempty"`
-	MaxSpeedMS         *float64   `json:"max_speed_ms,omitempty"`
-	AvgHeartRate       *float64   `json:"avg_heart_rate,omitempty"`
-	MaxHeartRate       *int       `json:"max_heart_rate,omitempty"`
-	AvgPowerW          *float64   `json:"avg_power_w,omitempty"`
-	MaxPowerW          *int       `json:"max_power_w,omitempty"`
-	NormalizedPowerW   *float64   `json:"normalized_power_w,omitempty"`
-	AvgCadence         *float64   `json:"avg_cadence,omitempty"`
-	MaxCadence         *int       `json:"max_cadence,omitempty"`
-	AvgTemperatureC    *float64   `json:"avg_temperature_c,omitempty"`
-	MinTemperatureC    *float64   `json:"min_temperature_c,omitempty"`
-	MaxTemperatureC    *float64   `json:"max_temperature_c,omitempty"`
-	TSS                *float64   `json:"tss,omitempty"`
-	TRIMP              *float64   `json:"trimp,omitempty"`
+
+	IsManualEntry     bool       `json:"is_manual_entry"`
+	SportTypeIsManual bool       `json:"sport_type_is_manual,omitempty"`
+	ParsedSportType   *string    `json:"-"` // the sport as imported, before rules and edits
+	ParsedSubType     *string    `json:"-"`
+	StartedAt         time.Time  `json:"started_at"`
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	ElapsedTimeS      *int       `json:"elapsed_time_s,omitempty"`
+	TimerTimeS        *int       `json:"timer_time_s,omitempty"`
+	MovingTimeS       *int       `json:"moving_time_s,omitempty"`
+	DistanceM         *float64   `json:"distance_m,omitempty"`
+	ElevationGainM    *float64   `json:"elevation_gain_m,omitempty"`
+	ElevationLossM    *float64   `json:"elevation_loss_m,omitempty"`
+	MaxElevationM     *float64   `json:"max_elevation_m,omitempty"`
+	MinElevationM     *float64   `json:"min_elevation_m,omitempty"`
+	AvgSpeedMS        *float64   `json:"avg_speed_ms,omitempty"`
+	MaxSpeedMS        *float64   `json:"max_speed_ms,omitempty"`
+	AvgHeartRate      *float64   `json:"avg_heart_rate,omitempty"`
+	MaxHeartRate      *int       `json:"max_heart_rate,omitempty"`
+	AvgPowerW         *float64   `json:"avg_power_w,omitempty"`
+	MaxPowerW         *int       `json:"max_power_w,omitempty"`
+	NormalizedPowerW  *float64   `json:"normalized_power_w,omitempty"`
+	AvgCadence        *float64   `json:"avg_cadence,omitempty"`
+	MaxCadence        *int       `json:"max_cadence,omitempty"`
+	AvgTemperatureC   *float64   `json:"avg_temperature_c,omitempty"`
+	MinTemperatureC   *float64   `json:"min_temperature_c,omitempty"`
+	MaxTemperatureC   *float64   `json:"max_temperature_c,omitempty"`
+	TSS               *float64   `json:"tss,omitempty"`
+	TRIMP             *float64   `json:"trimp,omitempty"`
 	// Set in lists, for an activity with legs.
 	CountedTotals *CountedTotals `json:"counted_totals,omitempty"`
 	// Self-computed metrics (canonical values for PMC pipeline)
@@ -444,8 +442,6 @@ type ActivityUpdate struct {
 	WorkoutRpe             *int     `json:"workout_rpe,omitempty"`
 	ClearWorkoutRpe        *bool    `json:"clear_workout_rpe,omitempty"`
 	Counting               Counting `json:"counting,omitempty"`
-	ExcludeFromHeatmap     *bool    `json:"exclude_from_heatmap,omitempty"`
-	ExcludeFromStats       *bool    `json:"exclude_from_stats,omitempty"`
 }
 
 // CountedTotals has the values of the legs of a multisport activity that count in

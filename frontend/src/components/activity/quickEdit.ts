@@ -1,4 +1,6 @@
-import type { Activity, DataVisibility } from '@/api/types'
+import type { Activity, ActivityCounting, DataVisibility } from '@/api/types'
+import { countingEditor } from '@/lib/activityCounting'
+import { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
 import { editableActivityTitleSeed } from '@/lib/activityTitle'
 import {
   modifierFromTSField,
@@ -22,9 +24,7 @@ export interface ActivityQuickEditDraft {
   sportType: string
   subType: string
   modifiers: Partial<Record<SportModifierTSField, boolean>>
-  // The user's own choice. A virtual activity is excluded in any case.
-  excludeFromHeatmap: boolean
-  excludeFromStats: boolean
+  counting: Partial<ActivityCounting>
   visibility: Activity['visibility']
   hideMap: boolean
   dataVisibility: DataVisibility
@@ -149,8 +149,7 @@ export function activityQuickEditDraftFromActivity(
     sportType: activity.sport_type,
     subType: activity.sub_type ?? '',
     modifiers,
-    excludeFromHeatmap: !activity.is_virtual && activity.exclude_from_heatmap,
-    excludeFromStats: activity.exclude_from_stats,
+    counting: {},
     visibility: activity.visibility,
     hideMap: activity.hide_map ?? false,
     dataVisibility: dataVisibilityFromActivity(activity.data_visibility),
@@ -161,6 +160,67 @@ export function activityQuickEditDraftFromActivity(
   }
 }
 
+/** Carry only local edits across a refreshed detail. Tags are independent assignments. */
+export function rebaseQuickEditDraft(
+  base: ActivityQuickEditDraft,
+  draft: ActivityQuickEditDraft,
+  current: ActivityQuickEditDraft,
+): ActivityQuickEditDraft {
+  if (base === current) return draft
+  const next = { ...current, counting: draft.counting }
+  for (const key of ['title', 'description', 'visibility', 'hideMap', 'workoutRpe', 'workoutFeel'] as const) {
+    if (draft[key] !== base[key]) Object.assign(next, { [key]: draft[key] })
+  }
+  if (draft.sportType !== base.sportType || draft.subType !== base.subType) {
+    next.sportType = draft.sportType
+    next.subType = draft.subType
+  }
+  next.dataVisibility = { ...current.dataVisibility }
+  for (const key of ['heart_rate', 'power'] as const) {
+    if (draft.dataVisibility[key] !== base.dataVisibility[key]) next.dataVisibility[key] = draft.dataVisibility[key]
+  }
+  next.modifiers = { ...current.modifiers }
+  for (const modifier of QuickEditApplicableModifierKeys) {
+    const field = modifierTSField(modifier)
+    if (draft.modifiers[field] !== base.modifiers[field]) next.modifiers[field] = draft.modifiers[field]
+  }
+
+  return { ...next, ...rebaseQuickEditTags(base, draft, current) }
+}
+
+function rebaseQuickEditTags(
+  base: ActivityQuickEditDraft,
+  draft: ActivityQuickEditDraft,
+  current: ActivityQuickEditDraft,
+) {
+  // Keep modifier tags in the displayed draft. Only assignment requests filter them out.
+  const { add, remove } = diffTagNames(base.tags, draft.tags)
+  const tags = uniqueTags([...current.tags.filter(name => !remove.includes(name)), ...add])
+  const tagIds = { ...current.tagIds }
+  for (const name of remove) delete tagIds[name]
+  for (const name of add) {
+    const id = draft.tagIds?.[name]
+    if (id) tagIds[name] = id
+  }
+  return { tags, tagIds }
+}
+
+/** A failed request can still leave changes in the database. Only count requested values seen on read-back. */
+export function quickEditPatchObserved(patch: ActivityQuickEditPatch, current: Activity): boolean {
+  return Object.entries(patch).some(([key, value]) => {
+    if (key === 'counting') {
+      return COUNTING_AREAS.some(
+        area => patch.counting?.[area] != null && patch.counting[area] === current.counting?.[area],
+      )
+    }
+    if (key === 'data_visibility' && patch.data_visibility) {
+      return sameDataVisibility(patch.data_visibility, dataVisibilityFromActivity(current.data_visibility))
+    }
+    if (key.startsWith('clear_')) return current[key.slice('clear_'.length) as keyof Activity] == null
+    return current[key as keyof Activity] === value
+  })
+}
+
 export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQuickEditDraft): ActivityQuickEditPatch {
   const patch: ActivityQuickEditPatch = {}
   const title = draft.title.trim()
@@ -168,7 +228,7 @@ export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQ
   const subType = draft.subType.trim()
   const originalTitle = editableActivityTitleSeed(activity)
   const draftVirtual = quickEditModifierSelected(draft, 'is_virtual')
-  const effectiveExcludeFromHeatmap = draftVirtual ? true : draft.excludeFromHeatmap
+  const { patch: counting } = countingEditor(activity, draft.counting, draftVirtual)
 
   if (title) {
     if (originalTitle !== title) patch.title = title
@@ -176,7 +236,7 @@ export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQ
     patch.clear_title = true
   }
   if (description) {
-    if ((activity.description ?? '') !== description) patch.description = description
+    if ((activity.description ?? '').trim() !== description) patch.description = description
   } else if (activity.description) {
     patch.clear_description = true
   }
@@ -189,10 +249,7 @@ export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQ
       ;(patch as Record<string, unknown>)[jsonKey] = selected
     }
   }
-  // Without the field, the server would lift the exclusion together with virtual.
-  if (activity.is_virtual !== draftVirtual || activity.exclude_from_heatmap !== effectiveExcludeFromHeatmap)
-    patch.exclude_from_heatmap = effectiveExcludeFromHeatmap
-  if (activity.exclude_from_stats !== draft.excludeFromStats) patch.exclude_from_stats = draft.excludeFromStats
+  if (Object.keys(counting).length) patch.counting = counting
   if (activity.visibility !== draft.visibility) patch.visibility = draft.visibility
   if ((activity.hide_map ?? false) !== draft.hideMap) patch.hide_map = draft.hideMap
   if (!sameDataVisibility(dataVisibilityFromActivity(activity.data_visibility), draft.dataVisibility)) {
@@ -222,6 +279,10 @@ export function diffQuickEditTags(
 ): { add: string[]; remove: string[] } {
   const current = uniqueTags(currentTags).filter(tag => !isCoupledModifierTag(tag, allTags))
   const next = uniqueTags(draftTags).filter(tag => !isCoupledModifierTag(tag, allTags, draftTagIds?.[tag]))
+  return diffTagNames(current, next)
+}
+
+function diffTagNames(current: string[], next: string[]) {
   const currentSet = new Set(current)
   const nextSet = new Set(next)
 

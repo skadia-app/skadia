@@ -226,8 +226,6 @@ function makeActivity(): Activity {
     is_commute: false,
     is_indoor: false,
     is_virtual: false,
-    exclude_from_heatmap: false,
-    exclude_from_stats: false,
     tags: [],
     visibility: 'private',
     enrichment_status: 'pending',

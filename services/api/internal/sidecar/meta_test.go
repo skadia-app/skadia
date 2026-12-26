@@ -114,7 +114,7 @@ func setGeneratedModifierFields(t *testing.T, value any, selected bool) {
 }
 
 func TestMetaCountingRoundTrip(t *testing.T) {
-	activity := &model.Activity{ExcludeFromStats: true, Counting: model.Counting{
+	activity := &model.Activity{Counting: model.Counting{
 		"totals": false, "load": true, "records": false, "segments": true,
 		"places": false, "heatmap": true, "gear": false,
 	}}
@@ -125,6 +125,9 @@ func TestMetaCountingRoundTrip(t *testing.T) {
 	meta, err := ReadMeta(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !meta.ExcludeFromStats || meta.ExcludeFromHeatmap {
+		t.Errorf("legacy flags do not reflect totals and heatmap: %+v", meta)
 	}
 	if got := meta.CountingSettings(); !reflect.DeepEqual(got, activity.Counting) {
 		t.Errorf("restored choices = %v, want %v", got, activity.Counting)

@@ -1,8 +1,9 @@
+import { allCounted } from '@/test/activityCounting'
 import { describe, expect, it } from 'vitest'
 import { sumActivities } from './activityTotals'
 
 const ride = {
-  exclude_from_stats: false,
+  counting: { ...allCounted, records: false },
   distance_m: 1000,
   moving_time_s: 100,
   elapsed_time_s: 150,
@@ -11,7 +12,9 @@ const ride = {
 
 describe('sumActivities', () => {
   it('leaves out activities excluded from statistics', () => {
-    expect(sumActivities([ride, { ...ride, exclude_from_stats: true }, ride])).toEqual({
+    const own = { ...ride, counting: { ...allCounted, totals: false } }
+    const inherited = { ...ride, counting_inherited: { totals: ['parent'] } }
+    expect(sumActivities([ride, own, inherited, ride])).toEqual({
       count: 2,
       distanceM: 2000,
       durationS: 200,

@@ -1,3 +1,5 @@
+import type { COUNTING_AREAS } from '@/lib/ruleCatalog.generated'
+
 /** @deprecated Use sportTaxonomy.ts for sport type lookups. Kept for backwards compatibility. */
 export type SportType =
   | 'cycling'
@@ -97,6 +99,9 @@ interface CountedTotals {
   elevation_gain_m?: number
 }
 
+export type CountingArea = (typeof COUNTING_AREAS)[number]
+export type ActivityCounting = Record<CountingArea, boolean>
+
 export interface Activity {
   id: string
   user_id: string
@@ -112,8 +117,10 @@ export interface Activity {
   is_electric: boolean
   is_virtual: boolean
   is_commute: boolean
-  exclude_from_heatmap: boolean
-  exclude_from_stats: boolean
+  /** Own choices, omitted from partial activity responses. */
+  counting?: ActivityCounting
+  /** IDs of the parent and/or primary recording excluding each area. */
+  counting_inherited?: Partial<Record<CountingArea, string[]>>
   /** In lists, for an activity with legs. */
   counted_totals?: CountedTotals
   started_at: string
@@ -219,6 +226,7 @@ export interface Activity {
   fusion_source_count?: number
   // Recording group this activity belongs to.
   recording_group_id?: string | null
+  is_group_secondary?: boolean
   // Platform IDs for deep-linking back to the source platform.
   garmin_activity_id?: number | null
   strava_activity_id?: number | null

@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { AutomationRule } from './types'
+import type { AutomationRule, CountingArea } from './types'
 
 export const COMMUTE_MIN_DWELL_S = 1800
 export const COMMUTE_RADIUS_M = 200
@@ -52,14 +52,20 @@ export interface DryRunRuleMatch {
   suppressed: boolean
   reason?: ComparisonEffectReason
   retracted_field?: string
+  area?: CountingArea
+  counts?: boolean
 }
 
-export interface DryRunAllMatch {
+export interface DryRunSingleMatch {
   started_at?: string
   sport_type?: string
   distance_m?: number
   activity_id: string
   activity_title: string
+  rules?: DryRunRuleMatch[]
+}
+
+export interface DryRunAllMatch extends DryRunSingleMatch {
   rules: DryRunRuleMatch[]
 }
 
@@ -90,6 +96,7 @@ export interface ComparisonState {
     type: 'action' | 'retraction'
     action: string
     target: string
+    counts?: boolean
     executable: boolean
     reason?: ComparisonEffectReason
   }[]
@@ -120,11 +127,6 @@ export interface DryRunAllResult {
   scan_capped?: boolean
   suppressed_tag_removals_total?: number
   suppressed_tag_removal_activities_total?: number
-}
-
-export interface DryRunSingleMatch {
-  activity_id: string
-  activity_title: string
 }
 
 export interface DryRunSingleResult {

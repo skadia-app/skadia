@@ -90,8 +90,14 @@ function applyHeatmapFilters(params: URLSearchParams, filters: MapFilterState) {
   if (filters.countryCodes.length) params.set('country_codes', joinSorted(filters.countryCodes))
 }
 
-export function buildHeatmapTileUrl(userID: string, teleportThresholdM = 0, filters?: MapFilterState): string {
-  const params = new URLSearchParams({ user_id: userID, _v: HEATMAP_TILE_VERSION })
+export function buildHeatmapTileUrl(
+  userID: string,
+  teleportThresholdM = 0,
+  filters?: MapFilterState,
+  revision = 0,
+): string {
+  const version = revision ? `${HEATMAP_TILE_VERSION}.${revision}` : HEATMAP_TILE_VERSION
+  const params = new URLSearchParams({ user_id: userID, _v: version })
   if (teleportThresholdM > 0 && teleportThresholdM < HEATMAP_MAX_GAP_M) {
     params.set('teleport_threshold_m', String(teleportThresholdM))
   }

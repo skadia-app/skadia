@@ -3,6 +3,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import type {
   ActivitiesResponse,
   Activity,
+  ActivityCounting,
   ActivityGearAssignment,
   StreamPoint,
   Sensor,
@@ -135,8 +136,7 @@ export async function updateActivity(
     clear_description?: boolean
     clear_workout_feel?: boolean
     clear_workout_rpe?: boolean
-    exclude_from_heatmap?: boolean
-    exclude_from_stats?: boolean
+    counting?: Partial<ActivityCounting>
   },
 ): Promise<Activity> {
   return apiClient<Activity>(`/activities/${id}`, { method: 'PATCH', body: data })

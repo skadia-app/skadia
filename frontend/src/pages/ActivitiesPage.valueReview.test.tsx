@@ -54,8 +54,6 @@ function activity(id: string, title: string): Activity {
     is_virtual: false,
     is_commute: false,
     is_indoor: false,
-    exclude_from_heatmap: false,
-    exclude_from_stats: false,
     started_at: '2026-01-02T08:00:00Z',
     elapsed_time_s: 3600,
     distance_m: 20000,

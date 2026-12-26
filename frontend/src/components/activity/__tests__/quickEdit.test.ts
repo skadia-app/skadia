@@ -1,9 +1,12 @@
+import { allCounted } from '@/test/activityCounting'
 import { describe, expect, it } from 'vitest'
 import {
   activityQuickEditDraftFromActivity,
   buildActivityQuickEditPatch,
   diffQuickEditTags,
   quickEditModifierSelected,
+  quickEditPatchObserved,
+  rebaseQuickEditDraft,
   quickEditSyncedModifierForTag,
   quickEditTagRemovalLabel,
   quickEditTagRemovalLocked,
@@ -23,8 +26,7 @@ const baseActivity = {
   is_indoor: false,
   is_electric: false,
   is_virtual: true,
-  exclude_from_heatmap: true,
-  exclude_from_stats: true,
+  counting: { ...allCounted, heatmap: false, totals: false },
   visibility: 'private',
   workout_rpe: null,
   workout_feel: null,
@@ -42,8 +44,7 @@ function draft(overrides: Partial<ActivityQuickEditDraft> = {}): ActivityQuickEd
       isElectric: true,
       isVirtual: false,
     },
-    excludeFromHeatmap: false,
-    excludeFromStats: false,
+    counting: { totals: true },
     visibility: 'public',
     hideMap: false,
     dataVisibility: {
@@ -76,8 +77,7 @@ describe('activity quick edit helpers', () => {
       is_indoor: true,
       is_electric: true,
       is_virtual: false,
-      exclude_from_heatmap: false,
-      exclude_from_stats: false,
+      counting: { totals: true },
       visibility: 'public',
       workout_rpe: 7,
       workout_feel: 4,
@@ -142,29 +142,70 @@ describe('activity quick edit helpers', () => {
     expect(patch.data_visibility).toEqual({ heart_rate: true, power: false })
   })
 
-  it('keeps virtual activities excluded from the heatmap', () => {
-    const virtual = { ...baseActivity, is_virtual: true, exclude_from_heatmap: true }
-    const initial = activityQuickEditDraftFromActivity(virtual)
-    expect(buildActivityQuickEditPatch(virtual, initial)).toEqual({})
-
+  it('leaves automatic heatmap changes to the server and allows an explicit outdoor exclusion', () => {
+    const initial = activityQuickEditDraftFromActivity(baseActivity)
+    expect(buildActivityQuickEditPatch(baseActivity, initial)).toEqual({})
     const outdoor = quickEditTagDraftAfterModifier(initial, 'isVirtual', false)
-    expect(buildActivityQuickEditPatch(virtual, outdoor)).toEqual({ is_virtual: false, exclude_from_heatmap: false })
-    expect(buildActivityQuickEditPatch(virtual, { ...outdoor, excludeFromHeatmap: true })).toEqual({
+    expect(buildActivityQuickEditPatch(baseActivity, outdoor)).toEqual({ is_virtual: false })
+    expect(buildActivityQuickEditPatch(baseActivity, { ...outdoor, counting: { heatmap: false } })).toEqual({
       is_virtual: false,
-      exclude_from_heatmap: true,
+      counting: { heatmap: false },
     })
 
-    const real = { ...baseActivity, is_virtual: false, exclude_from_heatmap: false }
+    const real = { ...baseActivity, is_virtual: false, counting: allCounted }
     const marked = quickEditTagDraftAfterModifier(activityQuickEditDraftFromActivity(real), 'isVirtual', true)
-    expect(buildActivityQuickEditPatch(real, marked)).toEqual({ is_virtual: true, exclude_from_heatmap: true })
+    expect(buildActivityQuickEditPatch(real, marked)).toEqual({ is_virtual: true })
   })
 
-  it('restores the chosen heatmap exclusion when virtual is switched on and off', () => {
-    const excluded = { ...baseActivity, is_virtual: false, exclude_from_heatmap: true }
-    const on = quickEditTagDraftAfterModifier(activityQuickEditDraftFromActivity(excluded), 'isVirtual', true)
+  it('restores a heatmap change when virtual is switched on and off', () => {
+    const excluded = { ...baseActivity, is_virtual: false }
+    const pending = { ...activityQuickEditDraftFromActivity(excluded), counting: { heatmap: true } }
+    const on = quickEditTagDraftAfterModifier(pending, 'isVirtual', true)
+    expect(buildActivityQuickEditPatch(excluded, on)).toEqual({ is_virtual: true })
     const off = quickEditTagDraftAfterModifier(on, 'isVirtual', false)
-    expect(off.excludeFromHeatmap).toBe(true)
-    expect(buildActivityQuickEditPatch(excluded, off)).toEqual({})
+    expect(buildActivityQuickEditPatch(excluded, off)).toEqual({ counting: { heatmap: true } })
+  })
+
+  it('does not resubmit locked, untouched or unchanged switches after a detail refresh', () => {
+    const draft = activityQuickEditDraftFromActivity({ ...baseActivity, counting: undefined })
+    const current = {
+      ...baseActivity,
+      counting: { ...allCounted, gear: false },
+      counting_inherited: { load: ['parent'] },
+    }
+    draft.counting = { load: false, records: false, places: true }
+    expect(buildActivityQuickEditPatch(current, draft)).toEqual({ counting: { records: false } })
+  })
+
+  it('merges detailed visibility and modifiers individually while keeping a sport selection together', () => {
+    const original = activityQuickEditDraftFromActivity(baseActivity)
+    const edited = {
+      ...original,
+      sportType: 'cycling',
+      dataVisibility: { ...original.dataVisibility, power: false },
+      modifiers: { ...original.modifiers, isIndoor: true },
+    }
+    const refreshed = {
+      ...baseActivity,
+      sub_type: 'trail',
+      is_virtual: false,
+      data_visibility: { heart_rate: false, power: true },
+    }
+    const pending = rebaseQuickEditDraft(original, edited, activityQuickEditDraftFromActivity(refreshed))
+    expect(buildActivityQuickEditPatch(refreshed, pending)).toEqual({
+      sport_type: 'cycling',
+      sub_type: null,
+      is_indoor: true,
+      data_visibility: { heart_rate: false, power: false },
+    })
+  })
+
+  it('only confirms requested values on read-back, independent of inherited exclusions', () => {
+    const current = { ...baseActivity, counting_inherited: { gear: ['parent'] } }
+    expect(quickEditPatchObserved({ counting: { gear: false } }, current)).toBe(false)
+    expect(quickEditPatchObserved({ counting: { totals: false } }, current)).toBe(true)
+    expect(quickEditPatchObserved({ clear_title: true }, current)).toBe(false)
+    expect(quickEditPatchObserved({ clear_title: true }, { ...current, title: null })).toBe(true)
   })
 
   it('diffs only normal tag assignments so coupled modifier tags stay trigger-owned', () => {
