@@ -10559,6 +10559,17 @@
       "sendFailed": "Could not send confirmation",
       "preview": {
         "type": "Type",
+        "tagLocation": {
+          "links": "Directly linked recordings: {{assignments}}",
+          "remove": "Remove location",
+          "weather": "Depending on your account settings, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording.",
+          "color": "Color",
+          "textColor": "Text color",
+          "description": "Description",
+          "conditions": "Conditions",
+          "groups": "Condition groups",
+          "coordinates": "Coordinates: {{latitude}}, {{longitude}}"
+        },
         "affectedActivities": "Affected activities",
         "action": "Action",
         "profile": "Profile",

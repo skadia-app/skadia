@@ -10559,6 +10559,17 @@
       "sendFailed": "Bestätigung konnte nicht gesendet werden",
       "preview": {
         "type": "Typ",
+        "tagLocation": {
+          "links": "Direkt verknüpfte Aufnahmen: {{assignments}}",
+          "remove": "Ort entfernen",
+          "weather": "Je nach deinen Kontoeinstellungen kann ein externer Wetterdienst die auf vier Nachkommastellen gerundeten Koordinaten und das UTC-Datum der Aufnahme erhalten.",
+          "color": "Farbe",
+          "textColor": "Textfarbe",
+          "description": "Beschreibung",
+          "conditions": "Bedingungen",
+          "groups": "Bedingungsgruppen",
+          "coordinates": "Koordinaten: {{latitude}}, {{longitude}}"
+        },
         "affectedActivities": "Betroffene Aktivitäten",
         "action": "Aktion",
         "profile": "Profil",

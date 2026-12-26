@@ -179,7 +179,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
       <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
       {rulePreview && <RuleConfirmationPreview preview={rulePreview} />}
       {previewText && (
-        <pre className="mt-2 max-h-48 overflow-auto rounded-md border border-amber-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-amber-900/70 dark:bg-neutral-950/60 dark:text-neutral-200">
+        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-amber-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-amber-900/70 dark:bg-neutral-950/60 dark:text-neutral-200">
           {previewText}
         </pre>
       )}

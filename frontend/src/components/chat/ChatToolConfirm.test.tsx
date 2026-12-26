@@ -100,6 +100,45 @@ describe('ChatToolConfirm', () => {
     expect(container).not.toHaveTextContent('SN-HIDDEN-123')
   })
 
+  it.each([
+    { lat: 12.345678, lng: 23.456789, links: 2, location: '12.345678, 23.456789', weather: true },
+    { lat: 12.345678, lng: 23.456789, links: 0, location: '12.345678, 23.456789', weather: false },
+    { lat: null, lng: null, links: 2, location: 'Ort entfernen', weather: false },
+  ])('shows proposed tag location $location with $links direct links', ({ lat, lng, links, location, weather }) => {
+    const { container } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'update_tag',
+          summaryParams: { tag: 'Studio', fields: 'name, description, location' },
+          autoConfirmReason: 'sensitive_action',
+          preview: {
+            tool: 'update_tag',
+            arguments: {
+              prepared_assignments: links,
+              fields: {
+                lat,
+                lng,
+                name: 'Training',
+                description: 'Halle',
+                color: '#334455',
+                conditions: [{ value: 42 }],
+              },
+            },
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+    expect(container).toHaveTextContent(`Direkt verknüpfte Aufnahmen: ${links}`)
+    expect(container).toHaveTextContent(location)
+    expect(container).toHaveTextContent(/Training.*Halle.*#334455.*42/)
+    expect(container).toHaveTextContent('Bestätige die Änderung von Hand.')
+    expect(container).not.toHaveTextContent(/prepared_assignments|Diese Regel|\[object Object\]/)
+    if (weather) expect(container).toHaveTextContent(/Wetterdienst.*vier Nachkommastellen.*UTC/)
+    else expect(container).not.toHaveTextContent(/Wetterdienst/)
+  })
+
   it('renders compact activity sample fields from backend previews', () => {
     render(
       <ChatToolConfirm

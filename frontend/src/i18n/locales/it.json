@@ -10559,6 +10559,17 @@
       "sendFailed": "Impossibile inviare la conferma",
       "preview": {
         "type": "Tipo",
+        "tagLocation": {
+          "links": "Registrazioni collegate direttamente: {{assignments}}",
+          "remove": "Rimuovi luogo",
+          "weather": "In base alle impostazioni del tuo account, un servizio meteo esterno può ricevere le coordinate arrotondate a quattro decimali e la data UTC della registrazione.",
+          "color": "Colore",
+          "textColor": "Colore del testo",
+          "description": "Descrizione",
+          "conditions": "Condizioni",
+          "groups": "Gruppi di condizioni",
+          "coordinates": "Coordinate: {{latitude}}, {{longitude}}"
+        },
         "affectedActivities": "Attività interessate",
         "action": "Azione",
         "profile": "Profilo",
