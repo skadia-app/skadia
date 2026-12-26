@@ -161,3 +161,29 @@ func TestProjectionFitsEventPrefixWithoutRestoringLongDescriptions(t *testing.T)
 		}
 	}
 }
+
+func TestActivityRepeatedProjection(t *testing.T) {
+	const tool = "query_records"
+	var records []any
+	for i := range 20 {
+		records = append(records, map[string]any{"title": "Run", "record_unit": "km", "record_value": 150 - i})
+	}
+	criteria := map[string]any{"sport_type": "running", "days": 30}
+	page := func(n int) string {
+		return marshalReplay(map[string]any{"criteria": criteria, "records": records[:n], "count": n})
+	}
+	p := newProjection(tool, page(len(records)), ResultStatus{Outcome: OutcomeSucceeded})
+	for _, step := range []struct{ budget, rows int }{{1000, 15}, {500, 6}, {400, 4}, {250, 1}, {200, 0}, {1000, 0}} {
+		p = p.fitBudget(tool, step.budget)
+		if !p.DetailsLimited || utf8.RuneCountInString(marshalReplay(p)) > step.budget {
+			t.Fatal(marshalReplay(p))
+		}
+		if step.rows == 0 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Error(marshalReplay(p))
+			}
+		} else if marshalReplay(p.Data) != page(step.rows) {
+			t.Errorf("%d: %s", step.budget, marshalReplay(p))
+		}
+	}
+}

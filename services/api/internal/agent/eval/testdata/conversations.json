@@ -46,17 +46,17 @@
     "search_documents": {"items": [
       {"document_id": "33333333-3333-4333-8333-000000000001", "gear_id": "11111111-1111-4111-8111-000000000001", "title": "Invoice 2026-11-02", "snippet": "Chain X11-Pro, 116 links ... Rear tire Road 28 mm"}
     ]},
-    "query_activities": {"activities": [
-      {"activity_id": "44444444-4444-4444-8444-000000000001", "title": "Morning Ride", "start_time": "2026-12-06T08:10:00Z", "sport_type": "cycling", "distance_km": 42.3},
-      {"activity_id": "44444444-4444-4444-8444-000000000002", "title": "Lunch Run", "start_time": "2026-12-05T12:05:00Z", "sport_type": "running", "distance_km": 8.1},
-      {"activity_id": "44444444-4444-4444-8444-000000000003", "title": "Evening Ride", "start_time": "2026-12-03T17:40:00Z", "sport_type": "cycling", "distance_km": 25.7}
+    "query_activities": {"criteria": {"days": 30, "default_days_applied": true}, "activities": [
+      {"id": "44444444-4444-4444-8444-000000000001", "date": "06.12.2026", "title": "Morning Ride", "sport": "cycling", "km": 42.3},
+      {"id": "44444444-4444-4444-8444-000000000002", "date": "05.12.2026", "title": "Lunch Run", "sport": "running", "km": 8.1},
+      {"id": "44444444-4444-4444-8444-000000000003", "date": "03.12.2026", "title": "Evening Ride", "sport": "cycling", "km": 25.7}
     ]},
-    "preview_activity_selection": {"count": 64, "criteria": {"sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "sample": [
-      {"activity_id": "44444444-4444-4444-8444-000000000011", "title": "Spring Ride", "start_time": "2025-04-12T09:00:00Z", "distance_km": 61.0},
-      {"activity_id": "44444444-4444-4444-8444-000000000012", "title": "Club Ride", "start_time": "2025-06-21T07:30:00Z", "distance_km": 88.4}
+    "preview_activity_selection": {"count": 64, "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "sample_activities": [
+      {"id": "44444444-4444-4444-8444-000000000011", "date": "12.04.2025", "title": "Spring Ride", "sport": "cycling", "km": 61.0},
+      {"id": "44444444-4444-4444-8444-000000000012", "date": "21.06.2025", "title": "Club Ride", "sport": "cycling", "km": 88.4}
     ]},
-    "aggregate_stats": {"metric": "total_distance", "sport_type": "cycling", "date_from": "2026-01-01", "date_to": "2026-12-08", "value_km": 4210.7, "count": 151},
-    "query_records": {"items": []},
+    "aggregate_stats": {"metric": "total_distance", "unit": "km", "group_by": "none", "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2026-01-01"}, "data": [{"value": 4210.7, "activity_count": 151}]},
+    "query_records": {"record_type": "longest_distance", "unit": "km", "criteria": {"days": 365, "default_days_applied": true}, "records": [], "count": 0},
     "resolve_entity": {"status": "ok", "matches": [
       {"type": "gear", "id": "11111111-1111-4111-8111-000000000001", "name": "Aero One"},
       {"type": "gear", "id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two"}
@@ -223,10 +223,10 @@
       "title": "tag many activities",
       "write_tools": "all",
       "tool_results": {
-        "query_activities": {"activities": [
-          {"activity_id": "44444444-4444-4444-8444-000000000011", "title": "Spring Ride", "start_time": "2025-04-12T09:00:00Z", "sport_type": "cycling", "distance_km": 61.0},
-          {"activity_id": "44444444-4444-4444-8444-000000000012", "title": "Club Ride", "start_time": "2025-06-21T07:30:00Z", "sport_type": "cycling", "distance_km": 88.4},
-          {"activity_id": "44444444-4444-4444-8444-000000000013", "title": "Autumn Ride", "start_time": "2025-10-04T10:15:00Z", "sport_type": "cycling", "distance_km": 47.2}
+        "query_activities": {"criteria": {"sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "activities": [
+          {"id": "44444444-4444-4444-8444-000000000011", "date": "12.04.2025", "title": "Spring Ride", "sport": "cycling", "km": 61.0},
+          {"id": "44444444-4444-4444-8444-000000000012", "date": "21.06.2025", "title": "Club Ride", "sport": "cycling", "km": 88.4},
+          {"id": "44444444-4444-4444-8444-000000000013", "date": "04.10.2025", "title": "Autumn Ride", "sport": "cycling", "km": 47.2}
         ]},
         "resolve_entity": {"status": "ok", "matches": [
           {"type": "tag", "id": "55555555-5555-4555-8555-000000000001", "name": "Saison-2025"}

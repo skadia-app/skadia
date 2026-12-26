@@ -245,18 +245,11 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 	if err != nil {
 		return geoVisits{}, err
 	}
-	since, err := geoSinceDate(args, now)
-	if err != nil {
-		return geoVisits{}, err
+	var limits []string
+	for _, bound := range criteria.dates.withDefaultStart(now, clampIntPtr(args.Days, 365, 1, 36500)) {
+		limits = append(limits, "w.started_at "+bound.operator+" "+arg(bound.at))
 	}
-	period := "w.started_at >= " + arg(since)
-	if criteria.DateTo != "" {
-		until, err := parseDateOnly(criteria.DateTo)
-		if err != nil {
-			return geoVisits{}, fmt.Errorf("invalid date_to %q: %w", criteria.DateTo, err)
-		}
-		period += " AND w.started_at < " + arg(until.AddDate(0, 0, 1))
-	}
+	period := strings.Join(limits, " AND ")
 
 	recordings := database.PlaceRecordingsSQL("$1")
 	named := len(args.ActivityIDs) > 0
@@ -490,13 +483,6 @@ func mappedGeoFeatureType(featureType string) string {
 		return mapped
 	}
 	return featureType
-}
-
-func geoSinceDate(args queryGeoFeaturesArgs, now time.Time) (time.Time, error) {
-	if args.DateFrom != "" {
-		return parseDateOnly(args.DateFrom)
-	}
-	return sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500)), nil
 }
 
 func (a queryGeoFeaturesArgs) groupBy() string {

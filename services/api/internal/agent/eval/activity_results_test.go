@@ -71,6 +71,11 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 		{"query_activities", `{"sport_query":"Gravel","sub_type":"road"}`, "sport_query conflicts with sub_type"},
 		{"aggregate_time_series", `{"sport_query":"private"}`, "unknown sport_query"},
 		{"aggregate_stats", `{"min_distance_km":3,"max_distance_km":2}`, "min_distance_km exceeds max_distance_km"},
+		{"query_activities", `{"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"aggregate_stats", `{"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"aggregate_time_series", `{"sport_query":"virtual_ride","is_virtual":false}`, "sport_query conflicts with is_virtual"},
+		{"query_records", `{"sport_query":"treadmill_running","is_indoor":false}`, "sport_query conflicts with is_indoor"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
 		{"query_records", `{"gear_id":"private"}`, "gear_id must be a UUID"},
 	} {
 		t.Run(tc.hint, func(t *testing.T) {

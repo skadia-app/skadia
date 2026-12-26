@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,5 +164,63 @@ func repoSkillsDir(t *testing.T) string {
 			t.Fatalf("could not find config/agent/skills from %s", wd)
 		}
 		wd = parent
+	}
+}
+
+func TestActivityExamplesAndPrompt(t *testing.T) {
+	skills, err := LoadSkills("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity := skills["activities"]
+	if len(activity.FewShotExamples) != 4 {
+		t.Fatal(activity.FewShotExamples)
+	}
+	examples := activity.FormatFewShots(4)
+	for i, want := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"aggregate_stats", map[string]any{"metric": "total_distance", "sport_type": "running", "date_from": "2026-04-06", "date_to": "2026-04-12"}},
+		{"query_activities", map[string]any{"sport_type": "running", "days": 30.0, "sort_by": "duration", "limit": 2.0}},
+		{"aggregate_stats", map[string]any{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}},
+		{"aggregate_time_series", map[string]any{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650.0}},
+	} {
+		ex := activity.FewShotExamples[i]
+		var args map[string]any
+		if err := json.Unmarshal([]byte(ex["args"].(string)), &args); err != nil {
+			t.Fatal(err)
+		}
+		if ex["tool"] != want.tool || !maps.Equal(args, want.args) || !strings.Contains(examples, formatToolCall(want.tool, ex["args"])) {
+			t.Errorf("example %d: %v", i, ex)
+		}
+	}
+	for _, want := range []string{"date_from", "date_to", "longest", "last 30 days", "3650", "partial"} {
+		if !strings.Contains(examples, want) {
+			t.Errorf("missing %q in activity examples", want)
+		}
+	}
+	for _, bad := range []string{"Longest:", "fastest 10k", "last 12 months", "1,847 km"} {
+		if strings.Contains(examples, bad) {
+			t.Errorf("unsupported example: %s", bad)
+		}
+	}
+	profile := testProfile(6)
+	profile.FewShotCount = 2
+	profile.ToolExposure = ExposureFull
+	prompt := BaseSystemPrompt(*profile)
+	for _, want := range []string{"query_activities", "aggregate_stats", "30 days", "aggregate_time_series", "query_records", "365 days", "compare_periods", "including pauses", "total_duration_s"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("missing %q in system prompt", want)
+		}
+	}
+	state, err := selectExposure(testCatalog(2), map[string]*Skill{"activities": activity}, profile, 64000, prompt, TurnContext{}, FirstStepTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ex := range activity.FewShotExamples[:2] {
+		if !strings.Contains(state.systemPrompt(), ex["answer"].(string)) || !strings.Contains(state.systemPrompt(), formatToolCall(ex["tool"], ex["args"])) {
+			t.Errorf("example missing from prompt: %v", ex)
+		}
 	}
 }

@@ -199,6 +199,11 @@ func TestGeoFeaturesTellPlacesApart(t *testing.T) {
 }
 
 func TestGeoVisitsSelection(t *testing.T) {
+	day := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	window, err := buildGeoVisitsSQL("user", queryGeoFeaturesArgs{DateFrom: " 2025-01-01 ", DateTo: " 2025-01-01 "}, fixedAgentToolNow())
+	if err != nil || !slices.Contains(window.params, any(day)) || !slices.Contains(window.params, any(day.AddDate(0, 0, 1))) {
+		t.Errorf("window %v, error %v", window.params, err)
+	}
 	subType := "trail"
 	query, err := buildGeoVisitsSQL("user", queryGeoFeaturesArgs{FeatureType: "lake", SubType: &subType, Limit: new(500)}, fixedAgentToolNow())
 	if err != nil {

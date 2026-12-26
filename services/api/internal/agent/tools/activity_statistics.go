@@ -51,13 +51,17 @@ func (m activityMetric) overTime(filter database.OutingFilter) (from, start, val
 // a whole. The distance limits a result, so for records that of each ranked leg,
 // and otherwise that of the selected legs together. It also returns the criteria
 // for the response.
-func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria, now time.Time) (database.OutingFilter, map[string]any, error) {
-	var filter database.OutingFilter
+func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria, now time.Time, defaultDays int) (database.OutingFilter, map[string]any, error) {
 	criteria, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
-		return filter, nil, err
+		return database.OutingFilter{}, nil, err
 	}
-	period, defaultDaysApplied := resolveActivityPeriod(&criteria, now)
+	period, defaultDaysApplied := resolveActivityPeriod(&criteria, now, defaultDays)
+	return outingFilterForPeriod(area, criteria, period), activitySelectionCriteriaResponse(criteria, defaultDaysApplied), nil
+}
+
+func outingFilterForPeriod(area database.CountingArea, criteria activitySelectionCriteria, period []periodBound) database.OutingFilter {
+	var filter database.OutingFilter
 	for _, bound := range period {
 		filter.Whole("a.started_at " + bound.operator + " " + filter.Arg(bound.at))
 	}
@@ -89,31 +93,13 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 	if criteria.TagName != "" {
 		filter.Any(taggedActivitySQL(filter.Arg(criteria.TagName)))
 	}
-	return filter, activitySelectionCriteriaResponse(criteria, defaultDaysApplied), nil
+	return filter
 }
 
-func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Time) (string, []any, error) {
-	filter, _, err := activityOutingFilter(database.CountingTotals, activitySelectionCriteria{
-		SportQuery:    args.SportQuery,
-		SportType:     args.SportType,
-		SubType:       args.SubType,
-		Days:          args.Days,
-		DateFrom:      args.DateFrom,
-		DateTo:        args.DateTo,
-		AllHistory:    args.AllHistory,
-		MinDistanceKM: args.MinDistanceKM,
-		MaxDistanceKM: args.MaxDistanceKM,
-		TitleSearch:   args.TitleSearch,
-		GearID:        args.GearID,
-		TagName:       args.TagName,
-		IsElectric:    args.IsElectric,
-		IsIndoor:      args.IsIndoor,
-		IsVirtual:     args.IsVirtual,
-		IsCommute:     args.IsCommute,
-		CountryCodes:  args.CountryCodes,
-	}, now)
+func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Time) (string, []any, map[string]any, error) {
+	filter, criteria, err := activityOutingFilter(database.CountingTotals, args.criteria(args.AllHistory), now, defaultActivitySelectionDays)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	metric := activityMetrics[args.metric()]
 	from, start, value, count := metric.overTime(filter)
@@ -128,28 +114,11 @@ func buildAggregateStatsSQL(userID string, args aggregateStatsArgs, now time.Tim
 	default:
 		sql += fmt.Sprintf("SELECT %s AS value, %s AS activity_count FROM %s", value, count, from)
 	}
-	return sql, filter.QueryArgs(userID), nil
+	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
 func buildAggregateTimeSeriesSQL(userID string, args aggregateTimeSeriesArgs, now time.Time) (string, []any, map[string]any, error) {
-	days := args.Days
-	if days == nil && args.DateFrom == "" && args.DateTo == "" {
-		defaultDays := 365
-		days = &defaultDays
-	}
-	filter, criteria, err := activityOutingFilter(database.CountingTotals, activitySelectionCriteria{
-		SportQuery:   args.SportQuery,
-		SportType:    args.SportType,
-		SubType:      args.SubType,
-		Days:         days,
-		DateFrom:     args.DateFrom,
-		DateTo:       args.DateTo,
-		IsElectric:   args.IsElectric,
-		IsIndoor:     args.IsIndoor,
-		IsVirtual:    args.IsVirtual,
-		IsCommute:    args.IsCommute,
-		CountryCodes: args.CountryCodes,
-	}, now)
+	filter, criteria, err := activityOutingFilter(database.CountingTotals, args.criteria(), now, defaultActivityTrendDays)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -160,30 +129,7 @@ func buildAggregateTimeSeriesSQL(userID string, args aggregateTimeSeriesArgs, no
 }
 
 func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
-	days := args.Days
-	if days == nil && args.DateFrom == "" && args.DateTo == "" && !args.AllHistory {
-		defaultDays := 365
-		days = &defaultDays
-	}
-	filter, criteria, err := activityOutingFilter(database.CountingRecords, activitySelectionCriteria{
-		SportQuery:    args.SportQuery,
-		SportType:     args.SportType,
-		SubType:       args.SubType,
-		Days:          days,
-		DateFrom:      args.DateFrom,
-		DateTo:        args.DateTo,
-		AllHistory:    args.AllHistory,
-		MinDistanceKM: args.MinDistanceKM,
-		MaxDistanceKM: args.MaxDistanceKM,
-		TitleSearch:   args.TitleSearch,
-		GearID:        args.GearID,
-		TagName:       args.TagName,
-		IsElectric:    args.IsElectric,
-		IsIndoor:      args.IsIndoor,
-		IsVirtual:     args.IsVirtual,
-		IsCommute:     args.IsCommute,
-		CountryCodes:  args.CountryCodes,
-	}, now)
+	filter, criteria, err := activityOutingFilter(database.CountingRecords, args.criteria(args.AllHistory), now, defaultActivityTrendDays)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -200,27 +146,13 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
-func buildComparePeriodSQL(userID string, period activityDates, args comparePeriodsArgs) (string, []any, error) {
-	filter, _, err := activityOutingFilter(database.CountingTotals, activitySelectionCriteria{
-		SportQuery:   args.SportQuery,
-		SportType:    args.SportType,
-		SubType:      args.SubType,
-		IsElectric:   args.IsElectric,
-		IsIndoor:     args.IsIndoor,
-		IsVirtual:    args.IsVirtual,
-		IsCommute:    args.IsCommute,
-		CountryCodes: args.CountryCodes,
-		AllHistory:   true, // the period follows
-	}, time.Time{})
-	if err != nil {
-		return "", nil, err
-	}
-	filter.Whole("a.started_at::date BETWEEN " + filter.Arg(*period.start) + " AND " + filter.Arg(*period.end))
+func buildComparePeriodSQL(userID string, period activityDates, criteria activitySelectionCriteria) (string, []any) {
+	filter := outingFilterForPeriod(database.CountingTotals, criteria, period.bounds(nil))
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +
 		"(SELECT ROUND(COALESCE(AVG(u.avg_heart_rate), 0)::numeric, 1)::float8 FROM units u WHERE " + filter.UnitWithSportSQL() + ") AS avg_heart_rate, " +
 		"ROUND(COALESCE(SUM(o.elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
 		"FROM outings o"
-	return sql, filter.QueryArgs(userID), nil
+	return sql, filter.QueryArgs(userID)
 }
