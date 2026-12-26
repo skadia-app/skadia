@@ -80,6 +80,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `api migrate-storage` checks the S3 buckets and any files registered at the destination before entering maintenance mode or copying files. It also checks on `-dry-run`. An empty destination is allowed. The override cannot bypass the bucket check. Both `-workers` and `-batch-size` must be at least 1.
 - While `SKADIA_ALLOW_STORAGE_MISMATCH=true`, scheduled and manual storage checks report missing files and keep their records, even after more files have been uploaded.
 - The changes the assistant may suggest are grouped by the data they belong to. A change that needs data the assistant may not read is locked, and your selection is kept. The settings can also be saved if a function that is already turned on is not available at the moment.
+- Lift detection runs faster on long, steady stretches, especially when no lift is present.
 - Statistics load faster for accounts with many merged recordings and soon after a large import.
 - Permanently removing a deleted account takes far less time if it has many activities, and deleting a single activity is faster too.
 - The heatmap and the tracks on the map load much faster in places you visit often. Lines are smooth instead of jagged, stay sharp when you zoom in further, and far fewer small recordings disappear when you zoom out.

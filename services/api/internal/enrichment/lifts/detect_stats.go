@@ -8,10 +8,10 @@ import (
 
 // stats are the aggregate facts about a [start, end] window in the stream.
 type stats struct {
+	windowPath
 	altPosDelta float64 // sum of positive per-pair altitude deltas
 	altNegDelta float64 // sum of (positive-valued) negative per-pair altitude deltas
 	altRateMs   float64 // (alt[end] - alt[start]) / duration  (signed)
-	cumDist     float64 // path length (haversine sum)
 	straight    float64 // start-to-end haversine
 	sinuosity   float64 // cumDist / max(straight, 1)
 	durationS   float64
@@ -61,25 +61,9 @@ func computeStats(rows []StreamPoint, start, end int, cfg DetectorConfig) stats 
 	}
 
 	// Distance + sinuosity (haversine sum over geo-valid pairs; straight = first→last)
-	var firstLat, firstLng, lastLat, lastLng *float64
-	var prev *StreamPoint
-	for k := start; k <= end; k++ {
-		p := rows[k]
-		if p.Lat == nil || p.Lng == nil {
-			continue
-		}
-		if firstLat == nil {
-			la, ln := *p.Lat, *p.Lng
-			firstLat, firstLng = &la, &ln
-		}
-		la, ln := *p.Lat, *p.Lng
-		lastLat, lastLng = &la, &ln
-		if prev != nil {
-			s.cumDist += Haversine(*prev.Lat, *prev.Lng, *p.Lat, *p.Lng)
-		}
-		pp := p
-		prev = &pp
-	}
+	s.extend(rows, start, end)
+	firstLat, firstLng := s.firstLat, s.firstLng
+	lastLat, lastLng := s.lastLat, s.lastLng
 	if firstLat != nil && lastLat != nil {
 		s.straight = Haversine(*firstLat, *firstLng, *lastLat, *lastLng)
 	}
@@ -351,40 +335,49 @@ func altitudeRate(rows []StreamPoint, start, end int) float64 {
 	return math.Abs(*lastAlt-*firstAlt) / dur
 }
 
-// windowSinuosity returns cumulative-distance / straight-line-distance for
-// rows[start:end+1]. Mirrors the sinuosity branch of computeStats but skips
-// altitude / speed work — used by extendCandidate's bidir loop to break on
-// non-lift terrain without paying the full computeStats cost on every probe.
-func windowSinuosity(rows []StreamPoint, start, end int) float64 {
-	if start >= end || start < 0 || end >= len(rows) {
-		return 1.0
-	}
-	var firstLat, firstLng, lastLat, lastLng float64
-	var haveFirst, haveLast bool
-	var cumDist float64
-	var prev *StreamPoint
+// windowPath accumulates consecutive valid positions in sample order.
+// Each window starts its own sum: subtracting prefix sums changes rounding.
+type windowPath struct {
+	firstLat, firstLng, lastLat, lastLng *float64
+	cumDist                              float64
+}
+
+func (path *windowPath) extend(rows []StreamPoint, start, end int) {
+	haveFirst := path.firstLat != nil
 	for k := start; k <= end; k++ {
-		p := rows[k]
+		p := &rows[k]
 		if p.Lat == nil || p.Lng == nil {
 			continue
 		}
 		if !haveFirst {
-			firstLat, firstLng = *p.Lat, *p.Lng
+			path.firstLat, path.firstLng = p.Lat, p.Lng
 			haveFirst = true
 		}
-		lastLat, lastLng = *p.Lat, *p.Lng
-		haveLast = true
+		prev := path.lastLat
 		if prev != nil {
-			cumDist += Haversine(*prev.Lat, *prev.Lng, *p.Lat, *p.Lng)
+			path.cumDist += Haversine(*prev, *path.lastLng, *p.Lat, *p.Lng)
 		}
-		pp := p
-		prev = &pp
+		path.lastLat, path.lastLng = p.Lat, p.Lng
 	}
+}
+
+func windowSinuosity(rows []StreamPoint, start, end int) float64 {
+	var path windowPath
+	return path.probe(rows, start, end, start)
+}
+
+// probe checks the full [start, end] window, adding only samples from next.
+func (path *windowPath) probe(rows []StreamPoint, start, end, next int) float64 {
+	if start >= end || start < 0 || end >= len(rows) {
+		return 1.0
+	}
+	path.extend(rows, next, end)
+	haveFirst, haveLast := path.firstLat != nil, path.lastLat != nil
 	if !haveFirst || !haveLast {
 		return 1.0
 	}
-	straight := Haversine(firstLat, firstLng, lastLat, lastLng)
-	return cumDist / math.Max(straight, 1)
+	straight := Haversine(*path.firstLat, *path.firstLng, *path.lastLat, *path.lastLng)
+	return path.cumDist / math.Max(straight, 1)
 }
 
 func mean(xs []float64) float64 {
