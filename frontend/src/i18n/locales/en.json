@@ -5305,7 +5305,6 @@
       "overload": "Overload (−30…−10)",
       "severeOverload": "Severe overload (<−30)"
     },
-    "to": "to",
     "rangeLabels": {
       "1m": "1M",
       "3m": "3M",

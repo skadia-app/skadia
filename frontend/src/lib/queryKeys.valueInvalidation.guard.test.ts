@@ -127,7 +127,6 @@ const ACCOUNT_WIDE = [
   'maintenance-alerts',
   'workshop',
   'personal-records',
-  'pmc',
   'pr-history',
   'rule-preview',
   'segment-leaderboard',
