@@ -404,3 +404,30 @@ func TestDaysOfUse(t *testing.T) {
 		t.Error("accepted a balance of days")
 	}
 }
+
+func TestCounterMissingReadingsWithoutCredit(t *testing.T) {
+	task := maintenanceTask()
+	opening := Opening{Target: task.Target, At: maintenanceTime(3), Value: 50000, Source: "manual"}
+	x := maintenanceIndex(t, Assignment{StartedAt: maintenanceTime(1)}, Assignment{StartedAt: maintenanceTime(2), DistanceM: new(20000.)}, Assignment{StartedAt: maintenanceTime(4)})
+	for _, tc := range []struct {
+		name  string
+		share map[Metric]float64
+		want  int
+	}{
+		{"absent", nil, 2},
+		{"conflict", map[Metric]float64{DistanceM: 10000}, 2},
+		{"credited", map[Metric]float64{DistanceM: 30000}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Projection{Openings: map[Target]map[Metric]Opening{task.Target: {DistanceM: opening}},
+				shares: map[shareKey]map[Metric]float64{{task.Target, task.Start}: tc.share}}
+			tasks, err := evaluateTasks(t, x, p, maintenanceTime(5), []MaintenanceTask{task})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tasks[0].Conditions[1].MissingReadings; got != tc.want {
+				t.Fatalf("missing readings = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

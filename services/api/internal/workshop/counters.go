@@ -372,8 +372,13 @@ func (c *Counter) resolve(mode CounterMode, end time.Time, gap bool, covered ope
 
 // qualify is the one rule for how far a counter can be trusted.
 func (c *Counter) qualify(gap bool) {
-	c.Complete = !gap && !c.Provisional && !c.Estimated && !c.Conflict && c.After.Missing == 0
-	c.MetricCertainty = MetricCertainty{Certainty: CertaintyExact, HistoryGap: gap, MissingReadings: c.After.Missing}
+	missing := c.After.Missing
+	if c.Source == FromActivities {
+		// Only a credited opening or share covers earlier omissions.
+		missing += c.Before.Missing
+	}
+	c.Complete = !gap && !c.Provisional && !c.Estimated && !c.Conflict && missing == 0
+	c.MetricCertainty = MetricCertainty{Certainty: CertaintyExact, HistoryGap: gap, MissingReadings: missing}
 	switch {
 	case c.Complete:
 	case c.Estimated || c.Provisional:
