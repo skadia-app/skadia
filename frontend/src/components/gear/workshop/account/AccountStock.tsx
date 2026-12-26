@@ -23,6 +23,7 @@ export interface AccountStockProps {
   place: PartPlace
   onPlaceChange: (place: PartPlace) => void
   onChange?: WorkshopPartChange
+  onCare?: PartsProps['onCare']
   retryParts?: () => void
   maintenanceFor?: PartsProps['maintenanceFor']
   equipmentNames?: ReadonlyMap<string, string>

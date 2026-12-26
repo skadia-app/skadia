@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -150,4 +150,46 @@ it('retries a failed inventory read before claiming that an assembly is empty', 
   expect(assembly.queryByText('No parts attached yet.')).toBeNull()
   fireEvent.click(await assembly.findByRole('button', { name: i18n.t('common.retry') }))
   expect(await assembly.findByText('No parts attached yet.')).toBeTruthy()
+})
+
+it('records a reading for the selected part and series through preview and commit', async () => {
+  const part = fakeRow('part', 'tire', 'Touring tire', 'bike.tire')
+  part.today = { ...part.today, reminders: true }
+  const tread = {
+    id: 'depth',
+    operationId: 'depth-op',
+    target: part.target,
+    key: 'tread',
+    name: 'Tread depth',
+    unit: 'mm',
+    direction: 'decreasing' as const,
+    limit: 2,
+  }
+  part.care = {
+    tasks: null,
+    definitions: null,
+    forecasts: null,
+    series: [{ ...tread, id: 'other', operationId: 'width-op', key: 'width', name: 'Width' }, tread],
+    measurements: [
+      {
+        ...tread,
+        latest: { id: 'previous', seriesId: tread.id, at: '2025-02-01T10:00:00Z', order: 1, value: 1.8 },
+        warning: true,
+      },
+    ],
+  }
+  const server = await inventory([part])
+  fireEvent.click(await screen.findByRole('button', { name: 'Record a reading for Tread depth' }))
+  expect(await screen.findByLabelText('Measurement series')).toHaveValue(tread.id)
+  fireEvent.change(screen.getByLabelText('Reading in mm'), { target: { value: '1.6' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply change' }))
+  await waitFor(() => expect(server.operations()).toHaveLength(1))
+  const change = {
+    kind: 'service',
+    target: part.target,
+    data: { service: { point: { seriesId: tread.id, value: 1.6 } } },
+  }
+  expect(server.commits()).toMatchObject([{ body: { changes: [change] } }])
+  expect(server.operations()[0]).toMatchObject(change)
 })

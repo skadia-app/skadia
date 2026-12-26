@@ -243,6 +243,7 @@ export function WorkshopGear({ view, draft }: WorkshopGearProps) {
           place={partPlace(links.search.get('place'))}
           onPlaceChange={place => links.edit({ place: place === 'all' ? null : place }, true)}
           onChange={editors.open}
+          onCare={editors.openCare}
           maintenanceFor={care.forList(rows, view.rotations ?? [], notice => links.openNotice(notice))}
           equipmentNames={equipmentNames}
           renderImage={row => workshopImage(row)}

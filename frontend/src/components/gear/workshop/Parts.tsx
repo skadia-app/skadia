@@ -19,7 +19,7 @@ import { gearSchemaLabel, componentTypeMap } from '@/lib/gearSchemaHelpers'
 import { cn } from '@/lib/utils'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { gearTemplate } from './editor/catalog'
-import { PartDetail } from './PartDetail'
+import { PartDetail, type PartDetailProps } from './PartDetail'
 import { PartGroups, PartTable, type PartSort } from './PartRows'
 import { freePlaces, type PartPlace, partPlace, placeChips, placeLabels } from './partPlace'
 import {
@@ -50,6 +50,7 @@ export interface PartsProps {
   selectedPartId?: string | null
   onSelect: (id: string | null) => void
   onChange?: WorkshopPartChange
+  onCare?: PartDetailProps['onCare']
   retryParts?: () => void
   maintenanceFor?: (loaded: readonly WorkshopRow[]) => ReadonlyMap<string, WorkshopPartMaintenance>
   equipmentNames?: ReadonlyMap<string, string>
@@ -145,6 +146,7 @@ function ScopedParts({
   selectedPartId: chosenPartId,
   onSelect,
   onChange,
+  onCare,
   maintenanceFor,
   equipmentNames,
   renderDetail,
@@ -367,6 +369,7 @@ function ScopedParts({
           onClose={closePart}
           beside={showSplit}
           onChange={onChange}
+          onCare={onCare}
           maintenance={maintenance?.get(selectedPartId)}
           equipmentNames={equipmentNames}
           positionLabel={value => partPositionLabel(value, template, language, schema)}
