@@ -13,6 +13,7 @@ import (
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -361,7 +362,7 @@ func workshopInstantIn(zone, value string) (time.Time, error) {
 		if err != nil {
 			return time.Time{}, err
 		}
-		if at, _, err = workshop.CivilRange(value, value, loc); err != nil {
+		if at, _, err = timezone.CivilRange(value, value, loc); err != nil {
 			return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "date %q", value)
 		}
 	}

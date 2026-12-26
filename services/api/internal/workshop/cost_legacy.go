@@ -3,6 +3,8 @@ package workshop
 import (
 	"fmt"
 	"math/big"
+
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // Preserve unknown payers and currencies rather than borrowing either from
@@ -50,7 +52,7 @@ func (b *costReplay) importCosts(rows []LegacyCost, zone string, events []Legacy
 			return fmt.Errorf("unknown cost source")
 		}
 		if v.Date != "" {
-			at, end, err := CivilRange(v.Date, v.Date, loc)
+			at, end, err := timezone.CivilRange(v.Date, v.Date, loc)
 			if err == nil && at.Before(end) {
 				p.At = at.UTC()
 			}

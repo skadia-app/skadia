@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -435,7 +436,7 @@ func workshopDates(from, through string, zone *time.Location) (workshop.Window, 
 	if from == "" && through == "" {
 		return workshop.Window{}, nil
 	}
-	start, end, err := workshop.CivilRange(from, through, zone)
+	start, end, err := timezone.CivilRange(from, through, zone)
 	if err != nil || end.Before(start) || start.IsZero() || start.UTC().Year() < 1 || end.UTC().Year() > 9999 {
 		return workshop.Window{}, invalidWorkshop(WorkshopInvalidQuery, err)
 	}

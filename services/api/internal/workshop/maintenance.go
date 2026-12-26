@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 type DueState string
@@ -108,7 +109,7 @@ func (a MaintenanceTask) validate(zone *time.Location) (time.Time, error) {
 		if !a.OneOff || len(a.Conditions) > 0 || a.LeadDays < 0 || a.WarningPercent != nil {
 			return time.Time{}, fmt.Errorf("invalid fixed deadline")
 		}
-		deadline, end, err := CivilRange(a.Date, a.Date, zone)
+		deadline, end, err := timezone.CivilRange(a.Date, a.Date, zone)
 		if err != nil || !deadline.Before(end) {
 			return time.Time{}, fmt.Errorf("invalid fixed date %q", a.Date)
 		}
@@ -191,7 +192,7 @@ func (x UsageIndex) taskStatus(a MaintenanceTask, asOf, deadline time.Time, zone
 			y, m, d := calendarStart.In(zone).Date()
 			day := time.Date(y, m, d+int(c.Limit), 0, 0, 0, 0, time.UTC)
 			if day.Year() <= 9999 {
-				status.DueAt = dayBoundary(day, zone)
+				status.DueAt = timezone.DayBoundary(day, zone)
 				if s.DueAt.IsZero() || status.DueAt.Before(s.DueAt) {
 					s.DueAt = status.DueAt
 				}
