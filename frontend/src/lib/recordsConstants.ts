@@ -5,6 +5,7 @@ import {
 } from './generatedRecordProjections'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
+import { singleSportColor, type SportColor } from './sportGroupColors'
 import { modifierDefaultsForTuple } from './sportTaxonomy'
 
 export const SPORT_GROUP_LABELS: Record<string, string> = Object.fromEntries(
@@ -123,6 +124,11 @@ type RecordRuleModifiers = {
   readonly isIndoor?: boolean
   readonly isVirtual?: boolean
   readonly isElectric?: boolean
+}
+
+export function recordGroupColor(groups: string[], getSportColor: SportColor, fallback: string): string {
+  const members = GENERATED_RECORD_MATCH_RULES.filter(rule => groups.includes(rule.recordGroup))
+  return singleSportColor(members, getSportColor, fallback)
 }
 
 export function matchesSportGroup(sportGroup: string, effort: RecordEffort): boolean {

@@ -1,6 +1,6 @@
 import ColorPicker from '@/components/ColorPicker'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
-import type { SportColors } from '@/lib/sportColors'
+import { colorsForSports, type SportColors } from '@/lib/sportColors'
 
 export function useSportColorEditor(preview: SportColors | null, onPreview: (colors: SportColors | null) => void) {
   const settings = useGlobalSportSettings()
@@ -19,7 +19,7 @@ export function useSportColorEditor(preview: SportColors | null, onPreview: (col
       <ColorPicker
         key={sports.join(',')}
         value={value}
-        onChange={hex => onPreview(Object.fromEntries(sports.map(sport => [sport, hex])))}
+        onChange={hex => onPreview(colorsForSports(sports, hex))}
         onCancel={() => onPreview(null)}
         onConfirm={hex => {
           onPreview(null)

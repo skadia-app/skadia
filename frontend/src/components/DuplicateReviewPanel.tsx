@@ -60,7 +60,8 @@ function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoic
 }
 
 function SportBadge({ member }: { member: RecordingGroupMember }) {
-  const color = useSportColor()(member.sport_type)
+  const getSportColor = useSportColor()
+  const color = getSportColor(member.sport_type)
   const { i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const suffix = sportModifierSuffix(

@@ -14,14 +14,19 @@ export function buildMapLineColor(
   if (config.mode === 'uniform') return config.uniformColor
 
   // All subtypes inherit their base sport, including ones new to this client.
-  const [first, ...others] = SPORT_DEFS
-  const entries = others.flatMap(({ sportType }) => [sportType, resolveSportColor(globalColors, sportType)])
-  return [
-    'match',
-    ['get', 'sport_type'],
-    first.sportType,
-    resolveSportColor(globalColors, first.sportType),
-    ...entries,
+  return matchSportColors(
+    'sport_type',
+    SPORT_DEFS.map(({ sportType }) => [sportType, resolveSportColor(globalColors, sportType)]),
     config.uniformColor,
-  ]
+  )
+}
+
+export function matchSportColors(
+  property: 'sport_type' | 'sport_group',
+  entries: [string, string][],
+  fallback: string,
+): string | ExpressionSpecification {
+  const [first, ...rest] = entries
+  if (!first) return fallback
+  return ['match', ['get', property], first[0], first[1], ...rest.flat(), fallback]
 }

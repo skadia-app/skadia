@@ -1,4 +1,4 @@
-import { useSportColor } from '@/lib/globalSportSettings'
+import { useSportChartColor } from '@/lib/globalSportSettings'
 // frontend/src/components/activity/useMetricColoring.ts
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
@@ -24,7 +24,6 @@ import { fetchTrainingZones } from '@/api/trainingZones'
 import { heatmapSettingsQuery } from '@/hooks/useHeatmapTiles'
 import { HEATMAP_MAX_GAP_M } from '@/lib/mapHeatmap'
 import { metricCoverage, motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
-import { sportChartColor } from '@/lib/sportColors'
 import { setActivityTrackData } from './activityTrackLayer'
 
 const MAX_MAP_SEGMENTS = 2000
@@ -253,7 +252,7 @@ export function resolveEffectiveTrackBounds(
 }
 
 export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColoringResult {
-  const sportColor = useSportColor()
+  const getChartColor = useSportChartColor()
   const { streams, activity, hasGps, zoomRange, map, highRateCoordinates, styleVersion } = args
 
   const [metric, setMetric] = useState<Metric>('sport')
@@ -376,12 +375,11 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   }, [activity.sport_type, activity.sub_type])
 
   // Scale computed on FULL streams (not visible subset) — see spec §Scale-auf-Full-Streams
+  const sportColor = metric === 'sport' ? getChartColor(activity.sport_type) : undefined
   const scale = useMemo<ScaleDefinition | null>(() => {
     if (!hasGps) return null
-    return resolveScale(metric, motionProfile, streams, sportZones, effectiveMode, {
-      sportColor: sportColor(activity.sport_type, sportChartColor(activity.sport_type)),
-    })
-  }, [metric, motionProfile, streams, sportZones, effectiveMode, activity.sport_type, hasGps, sportColor])
+    return resolveScale(metric, motionProfile, streams, sportZones, effectiveMode, { sportColor })
+  }, [metric, motionProfile, streams, sportZones, effectiveMode, hasGps, sportColor])
 
   // Viewport bounds tracking
   const [viewportBoundsKey, setViewportBoundsKey] = useState<string | null>(null)

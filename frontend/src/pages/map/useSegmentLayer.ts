@@ -4,9 +4,19 @@ import * as maplibregl from '@/lib/maplibre'
 import { fetchSegments, type Segment } from '@/api/segments'
 import { segmentNamePopupHtml } from '@/components/map/SegmentsOverlay'
 import { useSportColor } from '@/lib/globalSportSettings'
+import { matchSportColors } from '@/lib/mapSportColors'
 import { segmentGroupColor } from '@/lib/sportGroupColors'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
 import type { MapRef } from './mapRef'
+
+const SEGMENT_COLORS = {
+  bike: '#F97316',
+  foot: '#22C55E',
+  swim: '#06B6D4',
+  ski: '#3B82F6',
+  paddle: '#3B82F6',
+  generic: '#6B7280',
+}
 
 // The toolbar shows segment starts and direction arrows. The separate
 // SegmentsOverlay component handles the filter panel's course geometry.
@@ -19,7 +29,7 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
     queryFn: () => fetchSegments({ ...(segmentBbox ? { bbox: segmentBbox } : {}), include_geojson: true, limit: -1 }),
     enabled: showSegments,
   })
-  const segmentData = segmentRaw?.segments ?? []
+  const segmentData = segmentRaw?.segments
   // Segment Layer
   useEffect(() => {
     const map = mapRef.current
@@ -31,7 +41,7 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
     if (map.getLayer('segments-lines')) map.removeLayer('segments-lines')
     if (map.getSource('segments-geojson')) map.removeSource('segments-geojson')
 
-    if (!showSegments || segmentData.length === 0) return
+    if (!showSegments || !segmentData?.length) return
 
     // Build GeoJSON point features from segments that have coordinate data
     const features: GeoJSON.Feature[] = segmentData
@@ -59,15 +69,6 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
 
     if (features.length === 0) return
 
-    const SEGMENT_COLORS: Record<string, string> = {
-      bike: segmentGroupColor('bike', getSportColor, '#F97316'),
-      foot: '#22C55E',
-      swim: segmentGroupColor('swim', getSportColor, '#06B6D4'),
-      ski: '#3B82F6',
-      paddle: '#3B82F6',
-      generic: '#6B7280',
-    }
-
     map.addSource('segments-geojson', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features },
@@ -79,21 +80,6 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
       source: 'segments-geojson',
       paint: {
         'circle-radius': 7,
-        'circle-color': [
-          'match',
-          ['get', 'sport_group'],
-          'bike',
-          SEGMENT_COLORS.bike,
-          'foot',
-          SEGMENT_COLORS.foot,
-          'swim',
-          SEGMENT_COLORS.swim,
-          'ski',
-          SEGMENT_COLORS.ski,
-          'paddle',
-          SEGMENT_COLORS.paddle,
-          SEGMENT_COLORS.generic,
-        ] as maplibregl.ExpressionSpecification,
         'circle-stroke-width': 2,
         'circle-stroke-color': '#ffffff',
         'circle-opacity': 0.9,
@@ -193,6 +179,21 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
       map.off('mouseleave', 'segments-lines', onLeave)
       onLeave()
     }
+  }, [showSegments, segmentData, styleVersion])
+
+  // Repaint after a layer rebuild or palette change without reparsing the tracks.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!showSegments || !styleVersion || !map?.getLayer('segments-lines')) return
+    const color = matchSportColors(
+      'sport_group',
+      Object.entries(SEGMENT_COLORS).map(([group, fallback]) => [
+        group,
+        segmentGroupColor(group, getSportColor, fallback),
+      ]),
+      SEGMENT_COLORS.generic,
+    )
+    map.setPaintProperty('segments-lines', 'circle-color', color)
   }, [showSegments, segmentData, styleVersion, getSportColor])
 
   // Update segment bbox on map move

@@ -32,6 +32,10 @@ export function sportChartColor(sport: string, subType?: string | null): string 
 
 export type SportColors = Record<string, string>
 
+export function colorsForSports<T extends string | null>(sports: string[], color: T): Record<string, T> {
+  return Object.fromEntries(sports.map(sport => [sport, color]))
+}
+
 /** Only account overrides are shared. Each view retains its original palette as a fallback. */
 export function resolveSportColor(colors: SportColors, sport: string, fallback?: string): string {
   const { sportType } = normalizeSportTuple(sport)

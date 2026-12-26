@@ -25,11 +25,10 @@ import {
   getMainCategoryLabel,
   getSubFilters,
   matchesSportGroup,
+  recordGroupColor,
   type MainCategory,
 } from '@/lib/recordsConstants'
 import { useSportColor } from '@/lib/globalSportSettings'
-import { singleSportColor } from '@/lib/sportGroupColors'
-import { GENERATED_RECORD_MATCH_RULES } from '@/lib/generatedRecordProjections'
 import { yearOf } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -299,11 +298,7 @@ export default function PersonalRecordsTab() {
   const getSportColor = useSportColor()
   const categoryColor = useCallback(
     (category: MainCategory, groups = MAIN_CATEGORIES[category], fallback = MAIN_CATEGORY_COLORS[category]) =>
-      singleSportColor(
-        GENERATED_RECORD_MATCH_RULES.filter(rule => groups.includes(rule.recordGroup)),
-        getSportColor,
-        fallback,
-      ),
+      recordGroupColor(groups, getSportColor, fallback),
     [getSportColor],
   )
 

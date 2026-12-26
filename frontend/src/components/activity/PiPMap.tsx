@@ -68,12 +68,13 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
 
     const polyline = coords.map(c => `${toX(c.lng)},${toY(c.lat)}`).join(' ')
 
-    return { toX, toY, polyline, color: sportColor(sportType), width, height }
-  }, [coords, sportType, sportColor])
+    return { toX, toY, polyline, width, height }
+  }, [coords])
 
   if (dismissed || !visible || !projection) return null
 
-  const { toX, toY, polyline, color, width, height } = projection
+  const { toX, toY, polyline, width, height } = projection
+  const color = sportColor(sportType)
 
   const hoverPt =
     hoverIndex != null && streams[hoverIndex]?.lat != null

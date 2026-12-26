@@ -151,7 +151,11 @@ export default function PMCChartExtended() {
   // PMC series combine multiple sports, even when named after one of them.
   const cyclingColor = singleSportColor(sportsInCategory('bike'), getSportColor, SPORT_GROUP_COLORS.cycling)
   const getSportGroupColor = useCallback(
-    (key: string) => (key === 'cycling' ? cyclingColor : (SPORT_GROUP_COLORS[key] ?? '#6b7280')),
+    (key: string) => {
+      const fallback = SPORT_GROUP_COLORS[key] ?? '#6b7280'
+      const color = key === 'cycling' ? cyclingColor : fallback
+      return { color, custom: color !== fallback }
+    },
     [cyclingColor],
   )
   const locale = i18n.language || FALLBACK_LANGUAGE
@@ -351,7 +355,7 @@ export default function PMCChartExtended() {
           if (!sportDays) continue
           const dateMap = buildDateMap(sportDays)
           const ctlValues = allDates.map(d => dateMap.get(d)?.ctl ?? null)
-          activeSportGroupSeries.push(buildSportGroupSeries(key, ctlValues, t, getSportGroupColor(key)))
+          activeSportGroupSeries.push(buildSportGroupSeries(key, ctlValues, t, getSportGroupColor(key).color))
         }
       }
 
@@ -721,13 +725,8 @@ export default function PMCChartExtended() {
           {availableSportGroups.map(({ key, count }) => {
             const isSparse = count < SPARSE_THRESHOLD
             const isActive = selectedSportGroups.has(key)
-            const color = getSportGroupColor(key)
-            const chip = sportChipStyle(
-              isSparse,
-              isActive,
-              color,
-              key === 'cycling' && color !== SPORT_GROUP_COLORS.cycling,
-            )
+            const { color, custom } = getSportGroupColor(key)
+            const chip = sportChipStyle(isSparse, isActive, color, custom)
             const label = getSportGroupLabel(key, t)
             return (
               <button

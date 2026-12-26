@@ -1,6 +1,6 @@
 import { SPORT_DEFS, type SportDef } from './sportTaxonomy'
 
-type SportColor = (sport: string, fallback?: string) => string
+export type SportColor = (sport: string, fallback?: string) => string
 
 // Several matching rules or subtypes can describe the same sport. Consider
 // the whole group, even when only one member appears in the current data.

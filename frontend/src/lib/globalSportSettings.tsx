@@ -5,7 +5,7 @@ import { apiClient } from '@/api/client'
 import { SPORT_COLORS_KEY } from './queryKeys'
 import { authSession } from './authSession'
 import { useToast } from './toast'
-import { resolveSportColor, type SportColors } from './sportColors'
+import { colorsForSports, resolveSportColor, sportChartColor, type SportColors } from './sportColors'
 
 const HIDE_UNUSED_KEY = 'skadia-hide-unused-sports'
 const ENDPOINT = '/settings/sport-colors'
@@ -72,12 +72,18 @@ export function AccountSportColorsProvider({ userId, children }: { userId?: stri
     select: mutation => mutation.state.variables as ColorPatch,
   })
   const colors = useMemo(() => pending.reduce(applyPatch, data), [pending, data])
-  return <ColorContext.Provider value={{ colors, save: mutate }}>{children}</ColorContext.Provider>
+  const value = useMemo(() => ({ colors, save: mutate }), [colors, mutate])
+  return <ColorContext.Provider value={value}>{children}</ColorContext.Provider>
 }
 
 export function useSportColor() {
   const colors = useContext(ColorContext)?.colors ?? EMPTY
   return useCallback((sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
+}
+
+export function useSportChartColor() {
+  const getSportColor = useSportColor()
+  return useCallback((sport: string) => getSportColor(sport, sportChartColor(sport)), [getSportColor])
 }
 
 function loadHideUnused(): boolean {
@@ -112,7 +118,7 @@ export function useGlobalSportSettings() {
     getSportColor,
     customColors: account?.colors ?? EMPTY,
     setSportColors(sports: string[], color: string | null) {
-      account?.save({ colors: Object.fromEntries(sports.map(sport => [sport, color])) })
+      account?.save({ colors: colorsForSports(sports, color) })
     },
     resetAllColors: () => account?.save({ colors: {}, reset: true }),
   }

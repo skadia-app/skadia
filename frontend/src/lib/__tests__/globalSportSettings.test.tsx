@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
 import { resetAuthSession } from '../authSession'
 import { ToastProvider, useToast } from '../toast'
-import { AccountSportColorsProvider, GlobalSportSettingsProvider, useGlobalSportSettings } from '../globalSportSettings'
+import {
+  AccountSportColorsProvider,
+  GlobalSportSettingsProvider,
+  useGlobalSportSettings,
+  useSportChartColor,
+} from '../globalSportSettings'
 import { sportColor } from '../sportTaxonomy'
 
 vi.mock('@/api/client', () => ({ apiClient: vi.fn() }))
@@ -32,7 +37,9 @@ function openAccount(userId = 'one') {
       </ToastProvider>
     </QueryClientProvider>
   )
-  return renderHook(() => ({ ...useGlobalSportSettings(), ...useToast() }), { wrapper })
+  return renderHook(() => ({ ...useGlobalSportSettings(), chartColor: useSportChartColor(), ...useToast() }), {
+    wrapper,
+  })
 }
 
 afterEach(() => {
@@ -50,6 +57,8 @@ describe('account sport colors', () => {
     const { result } = openAccount()
     await waitFor(() => expect(result.current.getSportColor('cycling')).toBe('#ABCDEF'))
     expect(result.current.getSportColor('mountain_biking', '#112233')).toBe('#ABCDEF')
+    expect(result.current.chartColor('cycling')).toBe('#ABCDEF')
+    expect(result.current.chartColor('running')).toBe('#22c55e')
     expect(result.current.getSportColor('running')).toBe(sportColor('running'))
     expect(result.current.getSportColor('running', '#112233')).toBe('#112233')
     expect(api).toHaveBeenCalledTimes(1)

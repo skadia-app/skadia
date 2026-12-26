@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GENERATED_RECORD_MATCH_RULES } from '../generatedRecordProjections'
-import { MAIN_CATEGORIES, POWER_CURVE_GROUPS } from '../recordsConstants'
+import { MAIN_CATEGORIES, POWER_CURVE_GROUPS, recordGroupColor } from '../recordsConstants'
 import { resolveSportColor } from '../sportColors'
 import { segmentGroupColor, singleSportColor } from '../sportGroupColors'
 import { sportsInCategory } from '../sportTaxonomy'
@@ -17,12 +16,7 @@ const getSportColor = (sport: string, fallback?: string) => resolveSportColor(co
 
 describe('single-sport group colors', () => {
   it('resolves multiple matching rules for one sport but keeps the mixed hiking category independent', () => {
-    const recordColor = (groups: string[]) =>
-      singleSportColor(
-        GENERATED_RECORD_MATCH_RULES.filter(rule => groups.includes(rule.recordGroup)),
-        getSportColor,
-        '#abcdef',
-      )
+    const recordColor = (groups: string[]) => recordGroupColor(groups, getSportColor, '#abcdef')
     expect(recordColor(MAIN_CATEGORIES.laufen)).toBe(colors.running)
     expect(recordColor(MAIN_CATEGORIES.radfahren)).toBe(colors.cycling)
     expect(recordColor(MAIN_CATEGORIES.schwimmen)).toBe(colors.swimming)

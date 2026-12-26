@@ -1,4 +1,4 @@
-import { useSportColor } from '@/lib/globalSportSettings'
+import { useSportChartColor } from '@/lib/globalSportSettings'
 import { useRef, useEffect, useImperativeHandle, forwardRef, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
@@ -8,7 +8,6 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { apiFetch } from '@/lib/auth'
-import { sportChartColor } from '@/lib/sportColors'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextField } from '@/lib/summitLabels'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -56,8 +55,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
   { activityId, className, hoveredActivityId, summits = EMPTY_SUMMITS },
   ref,
 ) {
-  const sportColor = useSportColor()
-  const trackColor = (sport: string) => sportColor(sport, sportChartColor(sport))
+  const trackColor = useSportChartColor()
   const trackColorRef = useRef(trackColor)
   trackColorRef.current = trackColor
   const { t } = useTranslation()
@@ -258,7 +256,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
         if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color)
       }
     })
-  }, [sportColor, styleVersion])
+  }, [trackColor, styleVersion])
 
   useEffect(() => {
     applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)

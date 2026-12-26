@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react'
+import { useRef, useState, useCallback, useMemo } from 'react'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
@@ -91,6 +91,10 @@ function LoadedMapPage() {
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [previewColors, setPreviewColors] = useState<Record<string, string> | null>(null)
+  const trackColors = useMemo(
+    () => (previewColors ? { ...globalSportColors, ...previewColors } : globalSportColors),
+    [globalSportColors, previewColors],
+  )
   const [showCustomMaps, setShowCustomMaps] = useState(false)
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
@@ -113,7 +117,7 @@ function LoadedMapPage() {
     filters,
     viewMode,
     highlightedTrackIds,
-    globalSportColors: previewColors ? { ...globalSportColors, ...previewColors } : globalSportColors,
+    globalSportColors: trackColors,
   })
   const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
