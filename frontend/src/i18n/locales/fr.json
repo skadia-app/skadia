@@ -4302,6 +4302,7 @@
       "fileAccess": "Accès au fichier impossible",
       "fileTooLarge": "Fichier trop volumineux",
       "invalidArchive": "Archive non valide",
+      "invalidDateRange": "La date de début ne peut pas être postérieure à la date de fin.",
       "invalidPath": "Chemin d’import non valide",
       "privacyZonesUnreadable": "Le fichier des zones de confidentialité est illisible ou ambigu. Aucune activité n’a été importée. Vérifie les adresses, les rayons et les coordonnées ou crée un nouvel export, puis réessaie.",
       "invalidFormat": "Format de fichier non valide",
@@ -4496,6 +4497,8 @@
     "noImportableData": "Aucune donnée importable trouvée.",
     "continueToConfig": "Continuer vers la configuration →",
     "whatToImport": "Que faut-il importer ?",
+    "dateFrom": "Date de début",
+    "dateTo": "Date de fin",
     "dateRangeOptional": "Plage de dates (facultatif)",
     "conflict": {
       "title": "Pour les activités déjà présentes :",

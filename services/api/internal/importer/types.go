@@ -1,16 +1,19 @@
 package importer
 
-import "slices"
+import (
+	"slices"
+	"time"
 
-import "time"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
 
 // ConflictStrategy steuert was bei Duplikat-Erkennung passiert.
 type ConflictStrategy string
 
 const (
-	StrategyEnrichMissing ConflictStrategy = "enrich_missing" // Default
-	StrategyReplaceAll    ConflictStrategy = "replace_all"
-	StrategySkip          ConflictStrategy = "skip"
+	StrategyEnrichMissing ConflictStrategy = model.ImportEnrichMissing // Default
+	StrategyReplaceAll    ConflictStrategy = model.ImportReplaceAll
+	StrategySkip          ConflictStrategy = model.ImportSkip
 )
 
 // DuplicateMatch ist ein sicheres Duplikat (Tier-1, hohe Konfidenz).
@@ -38,13 +41,13 @@ type FusionCandidate struct {
 type ImportOptions struct {
 	Categories       []string // nil = alle Kategorien
 	DateFrom         *time.Time
-	DateTo           *time.Time
+	DateUntil        *time.Time // exclusive
 	ConflictStrategy ConflictStrategy
 }
 
 // InDateRange reports whether an activity that started at t is selected.
 func (o ImportOptions) InDateRange(t time.Time) bool {
-	return (o.DateFrom == nil || !t.Before(*o.DateFrom)) && (o.DateTo == nil || !t.After(*o.DateTo))
+	return (o.DateFrom == nil || !t.Before(*o.DateFrom)) && (o.DateUntil == nil || t.Before(*o.DateUntil))
 }
 
 // HasCategory prüft ob eine Kategorie in den Options enthalten ist.

@@ -4302,6 +4302,7 @@
       "fileAccess": "Could not access the file",
       "fileTooLarge": "File too large",
       "invalidArchive": "Invalid archive",
+      "invalidDateRange": "The start date must be on or before the end date.",
       "invalidPath": "Invalid import path",
       "privacyZonesUnreadable": "The privacy zones file is unreadable or ambiguous. Activities were not imported. Check the addresses, radii and coordinates or get a new export, then try again.",
       "invalidFormat": "Invalid file format",
@@ -4496,6 +4497,8 @@
     "noImportableData": "No importable data found.",
     "continueToConfig": "Continue to configuration →",
     "whatToImport": "What to import?",
+    "dateFrom": "Start date",
+    "dateTo": "End date",
     "dateRangeOptional": "Date range (optional)",
     "conflict": {
       "title": "For activities that already exist:",

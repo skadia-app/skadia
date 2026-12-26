@@ -4302,6 +4302,7 @@
       "fileAccess": "Zugriff auf die Datei fehlgeschlagen",
       "fileTooLarge": "Datei zu groß",
       "invalidArchive": "Ungültiges Archiv",
+      "invalidDateRange": "Das Anfangsdatum darf nicht nach dem Enddatum liegen.",
       "invalidPath": "Ungültiger Importpfad",
       "privacyZonesUnreadable": "Die Datei mit den Privacy-Zonen ist unlesbar oder mehrdeutig. Es wurden keine Aktivitäten importiert. Prüfe Adressen, Radien und Koordinaten oder erstelle einen neuen Export und versuche es erneut.",
       "invalidFormat": "Ungültiges Dateiformat",
@@ -4496,6 +4497,8 @@
     "noImportableData": "Keine importierbaren Daten gefunden.",
     "continueToConfig": "Weiter zur Konfiguration →",
     "whatToImport": "Was importieren?",
+    "dateFrom": "Anfangsdatum",
+    "dateTo": "Enddatum",
     "dateRangeOptional": "Datumsbereich (optional)",
     "conflict": {
       "title": "Bei bereits vorhandenen Aktivitäten:",

@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 type CostPeriod struct {
@@ -38,7 +40,7 @@ type PeriodComparison struct {
 func (l Ledger) ComparePeriods(target Target, first, second CostPeriod, zone *time.Location, usage UsageIndex, openings map[Metric]Opening, gaps map[Metric]bool) ([2]PeriodComparison, error) {
 	var results [2]PeriodComparison
 	for i, p := range [2]CostPeriod{first, second} {
-		start, end, err := CivilRange(p.From, p.Through, zone)
+		start, end, err := timezone.CivilRange(p.From, p.Through, zone)
 		if err != nil {
 			return [2]PeriodComparison{}, err
 		}

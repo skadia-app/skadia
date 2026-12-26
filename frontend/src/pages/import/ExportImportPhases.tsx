@@ -128,7 +128,8 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
 
   const selectedCategories = options.categories ?? categories
 
-  const showDateRange = options.categories === undefined || options.categories.includes('activities')
+  const showDateRange = selectedCategories.includes('activities')
+  const invalidRange = showDateRange && !!options.date_from && !!options.date_to && options.date_from > options.date_to
 
   return (
     <div className="space-y-6">
@@ -167,6 +168,8 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
           <div className="flex items-center gap-2">
             <input
               type="date"
+              aria-label={t('importsPage.dateFrom')}
+              aria-invalid={invalidRange}
               value={options.date_from ?? ''}
               onChange={e => onChange({ ...options, date_from: e.target.value || undefined })}
               className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
@@ -174,11 +177,18 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
             <span className="text-neutral-400">–</span>
             <input
               type="date"
+              aria-label={t('importsPage.dateTo')}
+              aria-invalid={invalidRange}
               value={options.date_to ?? ''}
               onChange={e => onChange({ ...options, date_to: e.target.value || undefined })}
               className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
             />
           </div>
+          {invalidRange && (
+            <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400">
+              {t('importsPage.diagnostics.invalidDateRange')}
+            </p>
+          )}
         </div>
       )}
 
@@ -209,7 +219,7 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
 
       <button
         onClick={onStart}
-        disabled={selectedCategories.length === 0}
+        disabled={selectedCategories.length === 0 || invalidRange}
         className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
       >
         {t('importsPage.startImport')}

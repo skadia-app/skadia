@@ -3,6 +3,8 @@ package workshop
 import (
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 func TestCivilRange(t *testing.T) {
@@ -25,7 +27,7 @@ func TestCivilRange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			start, end, err := CivilRange(tt.first, tt.last, loc)
+			start, end, err := timezone.CivilRange(tt.first, tt.last, loc)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -35,7 +37,7 @@ func TestCivilRange(t *testing.T) {
 		})
 	}
 	for _, pair := range [][2]string{{"2026-02-29", "2026-03-01"}, {"2026-03-01", "2026-02-28"}, {"2026-01-01", ""}, {"", "2026-01-01"}} {
-		if _, _, err := CivilRange(pair[0], pair[1], time.UTC); err == nil {
+		if _, _, err := timezone.CivilRange(pair[0], pair[1], time.UTC); err == nil {
 			t.Errorf("accepted %v", pair)
 		}
 	}

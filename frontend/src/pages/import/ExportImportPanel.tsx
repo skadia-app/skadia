@@ -185,7 +185,12 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
             .map(([cat]) => cat)
         : categoriesToImport
 
-      const id = await source.start(sourcePath.trim(), modulesToRun, importOptions)
+      const options = { ...importOptions }
+      if (!modulesToRun.includes('activities')) {
+        delete options.date_from
+        delete options.date_to
+      }
+      const id = await source.start(sourcePath.trim(), modulesToRun, options)
       if (typeof id !== 'string' || id.trim().length === 0) throw new Error(t('importsPage.log.importFailed'))
 
       hasAcknowledgedJobRef.current = true

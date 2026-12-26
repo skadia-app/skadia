@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,7 +83,7 @@ func TestStartAccountImport_RequestedPart(t *testing.T) {
 	t.Cleanup(h.ImportService.Close)
 	days := make([]time.Time, 4)
 	for i := range days {
-		days[i] = time.Date(2026, 6, 1+i, 8, 0, 0, 0, time.UTC)
+		days[i] = time.Date(2026, 6, 1+i, 22, 30, 0, 0, time.UTC)
 	}
 
 	for provider, tc := range map[string]struct {
@@ -95,6 +96,9 @@ func TestStartAccountImport_RequestedPart(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			ctx := context.Background()
 			userID := insertTestUser(t, pool)
+			if _, err := pool.Exec(ctx, `UPDATE users SET timezone = 'Europe/Berlin' WHERE id = $1`, userID); err != nil {
+				t.Fatal(err)
+			}
 			dir := filepath.Join(root, provider)
 			tc.write(t, dir, days)
 			run := func(request map[string]any) {
@@ -141,20 +145,46 @@ func TestStartAccountImport_RequestedPart(t *testing.T) {
 				}
 			}
 
-			run(map[string]any{"modules": []string{"activities"}, "options": map[string]any{"DateFrom": days[1], "DateTo": days[1]}})
+			// Starts are at 00:30 on the next day in the account zone.
+			run(map[string]any{"modules": []string{"activities"}, "options": map[string]any{
+				"date_from": "2026-06-03", "date_to": "2026-06-03", "conflict_strategy": "enrich_missing",
+			}})
 			check("one day", days[1:2], nil, false)
 
 			if _, err := pool.Exec(ctx, `UPDATE activities SET distance_m = 0 WHERE user_id = $1`, userID); err != nil {
 				t.Fatal(err)
 			}
 			run(map[string]any{"modules": []string{"activities"}, "options": map[string]any{
-				"DateFrom": days[1], "DateTo": days[2], "ConflictStrategy": importer.StrategySkip,
+				"date_from": "2026-06-03", "date_to": "2026-06-04", "conflict_strategy": "skip",
 			}})
 			check("two days, stored ones skipped", days[1:3], days[1:2], false)
+
+			run(map[string]any{"modules": []string{"profile"}, "options": map[string]any{
+				"date_from": "2026-06-04", "date_to": "2026-06-03",
+			}})
+			check("profile ignores hidden dates", days[1:3], days[1:2], true)
 
 			run(map[string]any{})
 			check("everything", days, nil, true)
 
+			// A nonempty measurement distinguishes replacement from filling a gap.
+			if _, err := pool.Exec(ctx, `UPDATE activities SET elapsed_time_s = 1234 WHERE user_id = $1`, userID); err != nil {
+				t.Fatal(err)
+			}
+			run(map[string]any{"modules": []string{"activities"}, "options": map[string]any{
+				"date_from": "2026-06-03", "date_to": "2026-06-03", "conflict_strategy": "replace_all",
+			}})
+			check("replace one day", days, nil, true)
+			var elapsed []int
+			if err := pool.QueryRow(ctx, `SELECT array_agg(elapsed_time_s ORDER BY started_at)
+				FROM activities WHERE user_id = $1`, userID).Scan(&elapsed); err != nil {
+				t.Fatal(err)
+			}
+			// The GPX has 19 intervals of 30 seconds. The CSV reports an hour.
+			duration := map[string]int{"garmin": 19 * 30, "strava": 3600}[provider]
+			if want := []int{1234, duration, 1234, 1234}; !slices.Equal(elapsed, want) {
+				t.Errorf("elapsed seconds after replacement = %v, want %v", elapsed, want)
+			}
 			if _, err := os.Stat(dir); err != nil {
 				t.Errorf("directory of the server: %v", err)
 			}
@@ -197,5 +227,61 @@ func TestStartAccountImport_AnalyticsInvalidation(t *testing.T) {
 				t.Errorf("told %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestImportOptionBoundaries(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET timezone = 'Europe/Berlin' WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 3, 28, 23, 0, 0, 0, time.UTC)
+	end := start.Add(23 * time.Hour)
+	for _, tc := range []struct {
+		options       string
+		before, after bool
+		strategy      importer.ConflictStrategy
+	}{
+		{`{"date_from":"2026-03-29","date_to":"2026-03-29"}`, false, false, importer.StrategyEnrichMissing},
+		{`{"date_from":"2026-03-29","conflict_strategy":"skip"}`, false, true, importer.StrategySkip},
+		{`{"date_to":"2026-03-29","conflict_strategy":"replace_all"}`, true, false, importer.StrategyReplaceAll},
+		{`{"DateFrom":"2026-03-28T23:00:00Z","DateTo":"2026-03-29T21:59:59.999999999Z","ConflictStrategy":"skip"}`, false, false, importer.StrategySkip},
+		{`{}`, true, true, importer.StrategyEnrichMissing},
+	} {
+		var req KomootStartRequest
+		if err := json.Unmarshal([]byte(`{"options":`+tc.options+`}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		opts, ok := h.resolveImportOptions(rec, httptest.NewRequest(http.MethodPost, "/api/v1/import/komoot/start", nil), userID, req.Options)
+		if !ok || opts.ConflictStrategy != tc.strategy || opts.InDateRange(start.Add(-time.Nanosecond)) != tc.before ||
+			!opts.InDateRange(start) || !opts.InDateRange(end.Add(-time.Nanosecond)) || opts.InDateRange(end) != tc.after {
+			t.Errorf("%s: got %+v, response %s", tc.options, opts, rec.Body.String())
+		}
+	}
+}
+
+func TestImportRejectsInvalidOptions(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+	root := t.TempDir()
+	h.Config = &HandlerConfig{DeploymentProfile: "full", StorageMode: "local", StorageBackend: "local", ImportAllowedDirs: []string{root}}
+	for provider, start := range map[string]http.HandlerFunc{"garmin": h.StartGarminImport, "strava": h.StartStravaImport, "komoot": h.KomootStartImport} {
+		for _, options := range []map[string]string{
+			{"date_from": "2026-02-29"},
+			{"date_to": "2026-03-01T00:00:00Z"},
+			{"date_from": "2026-04-02", "date_to": "2026-04-01"},
+			{"date_to": "2026-04-01", "DateFrom": "2026-03-01T00:00:00Z"},
+			{"conflict_strategy": "other"},
+			{"conflict_strategy": "skip", "ConflictStrategy": "replace_all"},
+		} {
+			rec := postJSONAsUser(start, "/api/v1/import/"+provider+"/start", userID, map[string]any{"source_path": root, "options": options})
+			if rec.Code != http.StatusBadRequest || (!strings.Contains(rec.Body.String(), "date") && !strings.Contains(rec.Body.String(), "strategy")) {
+				t.Errorf("%s: %v: got %d %s", provider, options, rec.Code, rec.Body.String())
+			}
+		}
 	}
 }

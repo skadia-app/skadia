@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // ActiveSpan records a proven active gear interval [Start, End). A zero End
@@ -93,7 +95,7 @@ func (x UsageIndex) Forecast(asOf time.Time, zone *time.Location, tasks []TaskSt
 	y, m, d := asOf.In(zone).Date()
 	w := forecastWindow{zone: zone, asOf: asOf, today: time.Date(y, m, d, 0, 0, 0, 0, time.UTC)}
 	for i := range w.boundary {
-		w.boundary[i] = dayBoundary(w.today.AddDate(0, 0, i-forecastDays), zone)
+		w.boundary[i] = timezone.DayBoundary(w.today.AddDate(0, 0, i-forecastDays), zone)
 	}
 	intervals, err := eligibleSpans(active, mounts)
 	if err != nil {
@@ -366,8 +368,8 @@ func (w *forecastWindow) projectUsage(c ConditionStatus, b forecastBasis) Condit
 	}
 	from, through := max(1, projected-half), min(last, projected+half)
 	p.DueWindow = &DueWindow{
-		From:    dayBoundary(w.today.AddDate(0, 0, int(from)), w.zone),
-		Through: dayBoundary(w.today.AddDate(0, 0, int(through)), w.zone),
+		From:    timezone.DayBoundary(w.today.AddDate(0, 0, int(from)), w.zone),
+		Through: timezone.DayBoundary(w.today.AddDate(0, 0, int(through)), w.zone),
 	}
 	p.DueAt = p.DueWindow.From
 	return p

@@ -221,7 +221,7 @@ func TestImportNamesEveryRowOfTheRecording(t *testing.T) {
 	i := newTrimImport(t)
 	undated := strings.Replace(i.row(103, "Undated", "ride.gpx", 0, time.Minute), "\""+planStart.Format("02.01.2006, 15:04:05")+"\"", "no date", 1)
 	rows := undated + i.row(102, "Filtered", "copy.gpx", 10*time.Minute, 20*time.Minute) + i.row(101, "First", "ride.gpx", 0, 10*time.Minute)
-	result := i.runWith(rows, importer.ImportOptions{DateTo: new(planStart.Add(time.Minute))}, trackGPX("synthetic", planStart, 121))
+	result := i.runWith(rows, importer.ImportOptions{DateUntil: new(planStart.Add(time.Minute))}, trackGPX("synthetic", planStart, 121))
 	if result.Imported != 1 || len(result.Review) != 1 || result.Review[0].Count != 2 || !slices.Equal(result.Review[0].Names, []string{"Filtered", "Undated"}) {
 		t.Errorf("import = %+v", result)
 	}
