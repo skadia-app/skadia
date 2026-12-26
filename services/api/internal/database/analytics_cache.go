@@ -26,15 +26,6 @@ type ReadinessSnapshot struct {
 	Preference *UserReadinessPreference
 }
 
-// withStoredAnalyticsReadSnapshot runs fn in one account-bound
-// REPEATABLE READ / READ ONLY request transaction.
-func (db *DB) withStoredAnalyticsReadSnapshot(ctx context.Context, userID string, fn func(pgx.Tx, string) error) error {
-	return db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
-		IsoLevel:   pgx.RepeatableRead,
-		AccessMode: pgx.ReadOnly,
-	}, "", fn)
-}
-
 // GetAnalyticsCache reads one cache entry in an account-bound read-only
 // snapshot. Returns pgx.ErrNoRows when no row exists for the account and key.
 func (db *DB) GetAnalyticsCache(ctx context.Context, userID string, cacheKey string) (json.RawMessage, error) {
@@ -42,7 +33,7 @@ func (db *DB) GetAnalyticsCache(ctx context.Context, userID string, cacheKey str
 		data  json.RawMessage
 		found bool
 	)
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		err := tx.QueryRow(ctx,
 			`SELECT data FROM public.analytics_cache WHERE user_id = $1 AND cache_key = $2`,
 			accountID, cacheKey,
@@ -113,7 +104,7 @@ func getAnalyticsCacheWithMetaTx(ctx context.Context, tx pgx.Tx, accountID, cach
 // readiness preference in one REPEATABLE READ / READ ONLY request transaction.
 func (db *DB) GetReadinessSnapshot(ctx context.Context, userID string) (*ReadinessSnapshot, error) {
 	var snapshot ReadinessSnapshot
-	err := db.withStoredAnalyticsReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		cacheRow, err := getAnalyticsCacheWithMetaTx(ctx, tx, accountID, "readiness")
 		if err != nil {
 			return err
