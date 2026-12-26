@@ -132,18 +132,14 @@ func (h *Handler) GetLifetimeStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := ParseFilters(r)
-	stats, err := h.DB.GetLifetimeStats(ctx, userID, filter.Outings())
+	snap, err := h.DB.GetLifetimeStatsWithStreak(ctx, userID, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load lifetime stats", err, "user_id", userID)
 		return
 	}
 
-	// Streak data (no filters — always lifetime).
-	activeDays, today, ok := h.streakDays(w, r, userID)
-	if !ok {
-		return
-	}
-	currentStreak, maxStreak, _ := calculateDayStreaks(activeDays, today)
+	stats := snap.Stats
+	currentStreak, maxStreak, _ := calculateDayStreaks(snap.ActiveDays, snap.Today)
 
 	resp := lifetimeResponse{
 		TotalActivities:     stats.TotalActivities,
@@ -201,7 +197,7 @@ func (h *Handler) GetEddington(w http.ResponseWriter, r *http.Request) {
 	filter := ParseFilters(r)
 	values, err := h.DB.GetEddingtonData(ctx, userID, metric, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load eddington data", err, "user_id", userID)
 		return
 	}
 
@@ -267,7 +263,7 @@ func (h *Handler) GetDistributions(w http.ResponseWriter, r *http.Request) {
 	filter := ParseFilters(r)
 	rows, err := h.DB.GetDistribution(ctx, userID, distType, metric, filter.Outings())
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load distributions", err, "user_id", userID, "type", distType)
 		return
 	}
 
@@ -291,7 +287,7 @@ func (h *Handler) GetYearlyOverview(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := h.DB.GetYearlyOverview(ctx, userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load yearly overview", err, "user_id", userID)
 		return
 	}
 
@@ -312,30 +308,20 @@ type streakResponse struct {
 	StreakHistory     []streakPeriod `json:"streak_history"`
 }
 
-// streakDays returns the active days of the user and the current day of the
-// account, by which the current streak ends. It writes the error itself.
-func (h *Handler) streakDays(w http.ResponseWriter, r *http.Request, userID string) (days []time.Time, today time.Time, ok bool) {
-	days, err := h.DB.GetActiveDays(r.Context(), userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
-		return nil, time.Time{}, false
-	}
-	today, ok = h.accountToday(w, r, userID)
-	return days, today, ok
-}
-
 func (h *Handler) GetStreaks(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 
-	days, today, ok := h.streakDays(w, r, userID)
-	if !ok {
+	snap, err := h.DB.GetStreakSnapshot(ctx, userID)
+	if err != nil {
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load streaks", err, "user_id", userID)
 		return
 	}
-	currentStreak, maxStreak, history := calculateDayStreaks(days, today)
-	currentWeekStreak, maxWeekStreak := calculateWeekStreaks(days, today)
+	currentStreak, maxStreak, history := calculateDayStreaks(snap.ActiveDays, snap.Today)
+	currentWeekStreak, maxWeekStreak := calculateWeekStreaks(snap.ActiveDays, snap.Today)
 
 	httputil.WriteJSON(w, http.StatusOK, streakResponse{
 		CurrentStreak:     currentStreak,

@@ -14,10 +14,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
-// writeStoredAnalyticsReadError centralizes the HTTP error decision for
-// storage and permission failures across stored analytics, readiness and
-// activity feature reads.
-func writeStoredAnalyticsReadError(w http.ResponseWriter, r *http.Request, title, detail string, err error, logAttrs ...any) {
+// writeAnalyticsReadError centralizes the HTTP error decision for storage and
+// permission failures of analytics reads: stored analytics, readiness,
+// activity features and statistics. The answer never carries the error text.
+func writeAnalyticsReadError(w http.ResponseWriter, r *http.Request, title, detail string, err error, logAttrs ...any) {
 	attrs := append([]any{"error", err}, logAttrs...)
 	slog.Error(detail, attrs...)
 	httputil.WriteError(w, http.StatusInternalServerError, title, detail, r.URL.Path)
@@ -53,7 +53,7 @@ func (h *Handler) GetChangepoints(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		writeStoredAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", cacheKey)
+		writeAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", cacheKey)
 		return
 	}
 
@@ -97,7 +97,7 @@ func (h *Handler) GetHRVExtended(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeStoredAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
+		writeAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
 		return
 	}
 
@@ -133,7 +133,7 @@ func (h *Handler) GetActivityFeatures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeStoredAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
+		writeAnalyticsReadError(w, r, "Query Failed", "feature query failed", err, "user_id", userID, "activity_id", activityID)
 		return
 	}
 	if !found {

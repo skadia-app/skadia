@@ -76,7 +76,7 @@ func (h *Handler) GetInsightsWarnings(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		writeStoredAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", "anomalies")
+		writeAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", "anomalies")
 		return
 	}
 
@@ -187,7 +187,7 @@ func (h *Handler) GetInsightsProjection(w http.ResponseWriter, r *http.Request) 
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		writeStoredAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", "projection")
+		writeAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", "projection")
 		return
 	}
 
@@ -308,7 +308,7 @@ func (h *Handler) serveInsightsCache(w http.ResponseWriter, r *http.Request, cac
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		writeStoredAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", cacheKey)
+		writeAnalyticsReadError(w, r, "Internal Error", "cache read failed", err, "user_id", userID, "cache_key", cacheKey)
 		return
 	}
 
