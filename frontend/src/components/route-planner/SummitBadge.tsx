@@ -33,7 +33,7 @@ export function SummitBadge({ summits, onHover, isPinned, onTogglePin }: Props) 
     <div className="relative inline-block" {...popoverProps}>
       <button
         type="button"
-        className={`inline-flex items-center gap-1 text-sm rounded px-1.5 py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors ${isPinned ? 'ring-2 ring-accent' : ''}`}
+        className={`inline-flex items-center gap-1 text-sm rounded px-1.5 py-0.5 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors ${isPinned ? 'ring-2 ring-accent-DEFAULT' : ''}`}
         aria-haspopup="listbox"
         aria-pressed={isPinned}
         aria-label={t('routePlanner.summits.detailsAria', { summary })}

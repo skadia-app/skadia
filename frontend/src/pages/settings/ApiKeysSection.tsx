@@ -439,7 +439,7 @@ export default function ApiKeysSection() {
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleScope(scope)}
-                            className="mt-0.5 accent-accent-500"
+                            className="mt-0.5 accent-accent-DEFAULT"
                           />
                           <span>
                             <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">
@@ -625,7 +625,7 @@ export default function ApiKeysSection() {
                 type="checkbox"
                 checked={revealAcknowledged}
                 onChange={e => setRevealAcknowledged(e.target.checked)}
-                className="mt-0.5 accent-accent-500"
+                className="mt-0.5 accent-accent-DEFAULT"
               />
               <span>{t('account.apiKeys.reveal.acknowledgeLabel')}</span>
             </label>

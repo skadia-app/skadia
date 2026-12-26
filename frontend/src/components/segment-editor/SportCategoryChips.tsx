@@ -302,7 +302,7 @@ export function SportCategoryChips({
                     <button
                       type="button"
                       onClick={() => onToggleCategory(cat.key)}
-                      className="text-[10px] text-neutral-400 hover:text-accent-DEFAULT dark:hover:text-accent-300 transition-colors"
+                      className="text-[10px] text-neutral-400 hover:text-accent-DEFAULT transition-colors"
                     >
                       {isCategoryFullyActive(cat.key, activeTypes, whitelist)
                         ? t('segmentEditor.sportChips.allOff')

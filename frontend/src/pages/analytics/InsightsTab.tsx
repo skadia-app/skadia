@@ -81,8 +81,8 @@ export default function InsightsTab() {
       <div className="flex justify-end">
         <button
           onClick={() => navigate(`/chat?context=readiness&date=${today}`)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium
-                     hover:bg-accent/90 cursor-pointer transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-DEFAULT text-white text-sm font-medium
+                     hover:bg-accent-600 cursor-pointer transition-colors"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path

@@ -62,7 +62,7 @@ export type PillProps = PillButtonProps | PillSpanProps
 /**
  * Canonical pill component for all selector groups in SegmentSidebar.
  *
- * Active state: accent border + tinted bg + accent text (orange).
+ * Active state: accent border + tinted background + neutral text.
  * Inactive state: neutral border + neutral text + subtle hover.
  * All three selector families (SegType, Sport categories, Difficulty) use
  * the same visual grammar — Difficulty communicates meaning via the dot in
@@ -96,7 +96,7 @@ export function Pill(props: PillProps) {
     size === 'sm' ? 'gap-1 rounded-full px-2 py-0.5 text-xs' : 'gap-1.5 rounded-lg px-3 py-1.5 text-sm',
     // Active state — orange accent (same for ALL pill types)
     active
-      ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 text-accent-700 dark:text-accent-300'
+      ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 text-neutral-900 dark:text-neutral-100'
       : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800/60',
     className,
   )

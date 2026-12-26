@@ -32,3 +32,22 @@ export function safeCssColor(value: unknown, fallback: string): string {
 export function customMarkerColor(markerColor: unknown, mapColor: unknown): string {
   return safeCssColor(markerColor, safeCssColor(mapColor, DEFAULT_CUSTOM_MAP_COLOR))
 }
+
+export function luminance(hex: string): number {
+  const width = hex.length === 4 ? 1 : 2
+  const channel = (index: number) => {
+    const start = 1 + width * index
+    const s = parseInt(hex.slice(start, start + width), 16) / (width === 1 ? 15 : 255)
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  }
+  const r = channel(0)
+  const g = channel(1)
+  const b = channel(2)
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return 1
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// Black and white have equal contrast at the geometric mean of their adjusted luminances.
+export function contrastingText(background: string): '#000000' | '#ffffff' {
+  return luminance(background) + 0.05 >= Math.sqrt(0.05 * 1.05) ? '#000000' : '#ffffff'
+}

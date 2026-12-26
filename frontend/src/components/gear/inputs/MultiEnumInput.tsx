@@ -85,7 +85,7 @@ export default function MultiEnumInput({
           {selectedOptions.map(opt => (
             <span
               key={opt.key}
-              className="inline-flex items-center gap-1 rounded-full bg-accent-100 dark:bg-accent-900/40 text-accent-800 dark:text-accent-200 px-2 py-0.5 text-xs font-medium"
+              className="inline-flex items-center gap-1 rounded-full bg-accent-100 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100 px-2 py-0.5 text-xs font-medium"
             >
               {opt.label}
               <button
@@ -93,7 +93,7 @@ export default function MultiEnumInput({
                 aria-label={strings.removeChip(opt.label)}
                 disabled={disabled}
                 onClick={() => removeOption(opt.key)}
-                className="ml-0.5 rounded-full hover:bg-accent-200 dark:hover:bg-accent-800 focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50 cursor-pointer"
+                className="ml-0.5 rounded-full hover:bg-accent-DEFAULT/20 focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50 cursor-pointer"
               >
                 ×
               </button>
@@ -156,7 +156,7 @@ export default function MultiEnumInput({
                     aria-selected={false}
                     onMouseDown={e => e.preventDefault()}
                     onClick={() => addOption(customValue)}
-                    className="block w-full px-3 py-2 text-left text-sm text-accent-700 dark:text-accent-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                    className="block w-full px-3 py-2 text-left text-sm text-neutral-900 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                   >
                     {strings.customValueLabel(customValue)}
                   </button>

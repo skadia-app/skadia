@@ -1084,7 +1084,7 @@ function SearchableOptionSelect({
                   aria-selected={false}
                   onMouseDown={e => e.preventDefault()}
                   onClick={chooseCustom}
-                  className="block w-full px-3 py-2 text-left text-sm text-accent-700 dark:text-accent-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                  className="block w-full px-3 py-2 text-left text-sm text-neutral-900 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
                   {t('gearPages.form.useCustomType', { value: customValue })}
                 </button>

@@ -145,7 +145,7 @@ export function RegistrationSection({ settings, smtpConfigured, onSaved }: Regis
               key={mode.value}
               className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
                 registrationMode === mode.value
-                  ? 'border-accent-400 bg-accent-50 dark:bg-accent-900/20 dark:border-accent-600'
+                  ? 'border-accent-400 bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 dark:border-accent-600'
                   : 'border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600'
               } ${isLocked(settings, 'registration', 'mode') ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
@@ -156,11 +156,11 @@ export function RegistrationSection({ settings, smtpConfigured, onSaved }: Regis
                 checked={registrationMode === mode.value}
                 onChange={() => setRegistrationMode(mode.value)}
                 disabled={isLocked(settings, 'registration', 'mode')}
-                className="mt-0.5 accent-accent-500"
+                className="mt-0.5 accent-accent-DEFAULT"
               />
               <div>
                 <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{mode.label}</span>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">{mode.description}</p>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300">{mode.description}</p>
               </div>
             </label>
           ))}

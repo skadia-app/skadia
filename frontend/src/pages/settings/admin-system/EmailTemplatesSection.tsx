@@ -17,6 +17,12 @@ import {
 } from '@/api/adminSettings'
 import { LabeledInput, RESET_LINK_CLASS, SAVE_BTN_CLASS, SECONDARY_BTN_CLASS } from './controls'
 
+function selectionClasses(active: boolean) {
+  return active
+    ? 'border-accent-400 bg-accent-DEFAULT/10 text-neutral-900 dark:text-neutral-100 dark:bg-accent-DEFAULT/15 dark:border-accent-600'
+    : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+}
+
 function translateKnownTemplate(t: ReturnType<typeof useTranslation>['t'], key: string): string {
   const translationKey = `settings.adminSystem.emailTemplates.labels.${key}`
   const translated = t(translationKey)
@@ -190,14 +196,12 @@ export function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionP
                 key={template.key}
                 type="button"
                 onClick={() => requestSwitch({ kind: 'template', key: template.key })}
-                className={`w-full text-left px-3 py-2 rounded border text-sm transition-colors ${
-                  selected.key === template.key
-                    ? 'border-accent-400 bg-accent-50 text-accent-700 dark:bg-accent-900/20 dark:border-accent-600 dark:text-accent-300'
-                    : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-                }`}
+                className={`w-full text-left px-3 py-2 rounded border text-sm transition-colors ${selectionClasses(
+                  selected.key === template.key,
+                )}`}
               >
                 <span className="block font-medium">{translateKnownTemplate(t, template.key)}</span>
-                <span className="text-xs text-neutral-500">
+                <span className="text-xs text-neutral-600 dark:text-neutral-300">
                   {(template.override_locales ?? []).length > 0
                     ? t('settings.adminSystem.emailTemplates.customizedLanguages', {
                         languages: (template.override_locales ?? []).map(languageLabel).join(', '),
@@ -228,16 +232,14 @@ export function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionP
                       title={status}
                       disabled={locked}
                       onClick={() => requestSwitch({ kind: 'locale', locale: option.code })}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                        active
-                          ? 'border-accent-400 bg-accent-50 text-accent-700 dark:bg-accent-900/20 dark:border-accent-600 dark:text-accent-300'
-                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${selectionClasses(
+                        active,
+                      )}`}
                     >
                       <span lang={option.code}>{option.nativeLabel}</span>
                       <span
                         aria-hidden="true"
-                        className={`h-2 w-2 rounded-full ${customized ? 'bg-accent-500' : 'bg-transparent'}`}
+                        className={`h-2 w-2 rounded-full ${customized ? 'bg-accent-DEFAULT' : 'bg-transparent'}`}
                       />
                       <span className="sr-only">{status}</span>
                     </button>

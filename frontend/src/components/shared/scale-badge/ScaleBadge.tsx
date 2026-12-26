@@ -58,7 +58,7 @@ export function ScaleBadge({ kind, breakdown, maxLevel, isPinned, onTogglePin, o
     <div className="relative inline-block">
       <button
         type="button"
-        className={`scale-badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 ${isPinned ? 'ring-2 ring-accent' : ''}`}
+        className={`scale-badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 ${isPinned ? 'ring-2 ring-accent-DEFAULT' : ''}`}
         aria-pressed={isPinned}
         aria-label={ariaLabel}
         onMouseEnter={openNow}
