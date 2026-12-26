@@ -1,48 +1,83 @@
-// Global sport settings: colors and hiding unused sports.
-// localStorage keys:
-// - 'skadia-sport-colors-global': { [sportType: string]: string } — hex colors by sport.
-// - 'skadia-hide-unused-sports': boolean — default: true.
+import { createContext, useContext, useState, useCallback, useMemo, useEffect, type ReactNode } from 'react'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { apiClient } from '@/api/client'
+import { SPORT_COLORS_KEY } from './queryKeys'
+import { authSession } from './authSession'
+import { useToast } from './toast'
+import { resolveSportColor, type SportColors } from './sportColors'
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
-import { sportColor } from './sportTaxonomy'
-
-// ── Types ─────────────────────────────────────────────────────────────────────
-
-interface GlobalSportSettings {
-  /** Returns the effective color for a sport type (custom > default). */
-  getSportColor: (sportType: string) => string
-  /** Sets the color for a sport type. */
-  setSportColor: (sportType: string, color: string) => void
-  /** Resets a sport type to its default color. */
-  resetSportColor: (sportType: string) => void
-  /** All custom colors currently set. */
-  customColors: Record<string, string>
-  /** Resets all custom colors. */
-  resetAllColors: () => void
-  /** Whether unused sports are hidden. */
-  hideUnused: boolean
-  setHideUnused: (value: boolean) => void
-}
-
-// ── Storage keys ─────────────────────────────────────────────────────────────
-
-const COLORS_KEY = 'skadia-sport-colors-global'
 const HIDE_UNUSED_KEY = 'skadia-hide-unused-sports'
+const ENDPOINT = '/settings/sport-colors'
+const EMPTY: SportColors = {}
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function loadColors(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(COLORS_KEY)
-    if (raw) return JSON.parse(raw)
-  } catch {
-    // ignore
-  }
-  return {}
+interface ColorPatch {
+  colors: Record<string, string | null>
+  reset?: boolean
 }
 
-function saveColors(colors: Record<string, string>) {
-  localStorage.setItem(COLORS_KEY, JSON.stringify(colors))
+function applyPatch(previous: SportColors, patch: ColorPatch): SportColors {
+  const next = patch.reset ? {} : { ...previous }
+  for (const [sport, color] of Object.entries(patch.colors)) {
+    if (color === null) delete next[sport]
+    else next[sport] = color
+  }
+  return next
+}
+
+const ColorContext = createContext<{ colors: SportColors; save: (patch: ColorPatch) => void } | null>(null)
+
+/** Mounted inside the keyed account boundary. Old browser palettes have no known owner. */
+export function AccountSportColorsProvider({ userId, children }: { userId?: string; children: ReactNode }) {
+  const client = useQueryClient()
+  const { addToast } = useToast()
+  const { t } = useTranslation()
+  const session = authSession
+  const key = [...SPORT_COLORS_KEY, userId, session.revision]
+  const { data = EMPTY, isError } = useQuery({
+    queryKey: key,
+    enabled: !!userId,
+    queryFn: ({ signal }) => apiClient<SportColors>(ENDPOINT, { signal, cache: 'no-store' }),
+    staleTime: 0,
+  })
+
+  useEffect(() => {
+    if (isError) addToast({ type: 'error', title: t('settingsPage.sports.loadFailed'), duration: 0 })
+  }, [isError, addToast, t])
+
+  // Serialize writes and layer pending choices over the last server response.
+  // A failed change drops out without undoing later edits or resending stale colors.
+  const { mutate } = useMutation({
+    mutationKey: key,
+    // Attempt the request even when offline so it fails visibly instead of
+    // leaving a choice queued in memory until the tab closes.
+    networkMode: 'always',
+    scope: { id: key.join(':') },
+    mutationFn: (patch: ColorPatch) => {
+      if (!userId || session !== authSession) throw new Error('No active account')
+      return apiClient<SportColors>(ENDPOINT, { method: 'PATCH', body: patch, retryAfterRefresh: true })
+    },
+    onSuccess: async colors => {
+      await client.cancelQueries({ queryKey: key })
+      if (session === authSession) client.setQueryData(key, colors)
+    },
+    onError: () => {
+      if (session !== authSession) return
+      addToast({ type: 'error', title: t('settingsPage.sports.saveFailed'), duration: 0 })
+      void client.invalidateQueries({ queryKey: key })
+    },
+  })
+  const pending = useMutationState({
+    filters: { mutationKey: key, status: 'pending' },
+    select: mutation => mutation.state.variables as ColorPatch,
+  })
+  const colors = useMemo(() => pending.reduce(applyPatch, data), [pending, data])
+  return <ColorContext.Provider value={{ colors, save: mutate }}>{children}</ColorContext.Provider>
+}
+
+export function useSportColor() {
+  const colors = useContext(ColorContext)?.colors ?? EMPTY
+  return useCallback((sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
 }
 
 function loadHideUnused(): boolean {
@@ -50,66 +85,35 @@ function loadHideUnused(): boolean {
     const raw = localStorage.getItem(HIDE_UNUSED_KEY)
     if (raw !== null) return raw === 'true'
   } catch {
-    // ignore
+    // Storage is optional.
   }
-  return true // default: true
+  return true
 }
 
-// ── Context ───────────────────────────────────────────────────────────────────
-
-const GlobalSportSettingsContext = createContext<GlobalSportSettings | null>(null)
+const VisibilityContext = createContext<{ hideUnused: boolean; setHideUnused: (value: boolean) => void } | null>(null)
 
 export function GlobalSportSettingsProvider({ children }: { children: ReactNode }) {
-  const [customColors, setCustomColors] = useState<Record<string, string>>(loadColors)
-  const [hideUnused, setHideUnusedState] = useState<boolean>(loadHideUnused)
-
-  const getSportColor = useCallback(
-    (sportType: string): string => {
-      return customColors[sportType] ?? sportColor(sportType)
-    },
-    [customColors],
-  )
-
-  const setSportColor = useCallback((sportType: string, color: string) => {
-    setCustomColors(prev => {
-      const next = { ...prev, [sportType]: color }
-      saveColors(next)
-      return next
-    })
-  }, [])
-
-  const resetSportColor = useCallback((sportType: string) => {
-    setCustomColors(prev => {
-      const next = { ...prev }
-      delete next[sportType]
-      saveColors(next)
-      return next
-    })
-  }, [])
-
-  const resetAllColors = useCallback(() => {
-    setCustomColors({})
-    saveColors({})
-  }, [])
-
+  const [hideUnused, setHideUnusedState] = useState(loadHideUnused)
   const setHideUnused = useCallback((value: boolean) => {
     setHideUnusedState(value)
     localStorage.setItem(HIDE_UNUSED_KEY, String(value))
   }, [])
-
-  return (
-    <GlobalSportSettingsContext.Provider
-      value={{ getSportColor, setSportColor, resetSportColor, customColors, resetAllColors, hideUnused, setHideUnused }}
-    >
-      {children}
-    </GlobalSportSettingsContext.Provider>
-  )
+  return <VisibilityContext.Provider value={{ hideUnused, setHideUnused }}>{children}</VisibilityContext.Provider>
 }
 
-// ── Hook ──────────────────────────────────────────────────────────────────────
+export function useGlobalSportSettings() {
+  const visibility = useContext(VisibilityContext)
+  const account = useContext(ColorContext)
+  const getSportColor = useSportColor()
+  if (!visibility) throw new Error('useGlobalSportSettings must be used within GlobalSportSettingsProvider')
 
-export function useGlobalSportSettings(): GlobalSportSettings {
-  const ctx = useContext(GlobalSportSettingsContext)
-  if (!ctx) throw new Error('useGlobalSportSettings must be used within GlobalSportSettingsProvider')
-  return ctx
+  return {
+    ...visibility,
+    getSportColor,
+    customColors: account?.colors ?? EMPTY,
+    setSportColors(sports: string[], color: string | null) {
+      account?.save({ colors: Object.fromEntries(sports.map(sport => [sport, color])) })
+    },
+    resetAllColors: () => account?.save({ colors: {}, reset: true }),
+  }
 }

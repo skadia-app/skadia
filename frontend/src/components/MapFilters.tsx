@@ -8,8 +8,8 @@ import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { SportOption } from '@/lib/sportOptions'
-import { filterToExistingSports, getAllSportKeys, getOptionKey, DEFAULT_SPORT_COLORS } from '@/lib/sportOptions'
-import { useGlobalSportSettings } from '@/lib/globalSportSettings'
+import { filterToExistingSports, getAllSportKeys, getOptionKey } from '@/lib/sportOptions'
+import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
 import { fetchSportTypeStats } from '@/api/stats'
 import ColorPicker from '@/components/ColorPicker'
@@ -26,19 +26,7 @@ import { DEFAULT_SEGMENT_COLORS } from '@/components/map/SegmentsOverlay'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 function uniqueSportTypes(options: SportOption[]): string[] {
-  const types = new Set<string>()
-  for (const opt of options) {
-    if (opt.children) {
-      for (const child of opt.children) types.add(child.value)
-    } else {
-      types.add(opt.value)
-    }
-  }
-  return [...types]
-}
-
-function optionLeaves(opt: SportOption): SportOption[] {
-  return opt.children ?? [opt]
+  return [...new Set(options.flatMap(option => (option.children ?? [option]).map(leaf => leaf.value)))]
 }
 
 function parseCountryCodes(value: string): string[] {
@@ -54,6 +42,9 @@ function parseCountryCodes(value: string): string[] {
 
 interface Props {
   filters: MapFilterState
+  panelVisible?: boolean
+  previewColors: Record<string, string> | null
+  onColorPreview: (colors: Record<string, string> | null) => void
   onChange: (filters: MapFilterState) => void
   forceDark?: boolean
   viewMode?: ViewMode
@@ -68,6 +59,9 @@ interface Props {
 
 function MapFilters({
   filters,
+  panelVisible = true,
+  previewColors,
+  onColorPreview,
   onChange,
   forceDark,
   viewMode = 'tracks',
@@ -90,54 +84,22 @@ function MapFilters({
   const [countryInput, setCountryInput] = useState(countryCodesValue)
   const previousCountryCodesValue = useRef(countryCodesValue)
   const datePickerRef = useRef<HTMLDivElement>(null)
-  const { getSportColor, setSportColor, resetSportColor, hideUnused } = useGlobalSportSettings()
+  const { colorPicker, setSportColors, hideUnused } = useSportColorEditor(previewColors, onColorPreview)
   const { data: statsData } = useQuery({
-    queryKey: ['sport-type-stats', ''],
+    // Share the unbounded statistics with the sport selector.
+    queryKey: ['sport-type-stats', '|'],
     queryFn: () => fetchSportTypeStats(),
     enabled: hideUnused,
   })
-  const existingSportKeys = useMemo(
-    () => new Set((statsData ?? []).map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type))),
-    [statsData],
-  )
   const visibleOptions = useMemo(() => {
-    if (hideUnused && existingSportKeys.size > 0) {
-      return filterToExistingSports(mapFilterOptions, existingSportKeys)
+    let options = mapFilterOptions
+    if (hideUnused && statsData) {
+      const existing = new Set(statsData.map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type)))
+      options = filterToExistingSports(options, existing)
     }
-    return mapFilterOptions
-  }, [existingSportKeys, hideUnused, mapFilterOptions])
+    return filters.sportTypes === null ? options : filterToExistingSports(options, filters.sportTypes)
+  }, [statsData, hideUnused, mapFilterOptions, filters.sportTypes])
   const allSelected = filters.sportTypes === null || allSportKeys.every(k => filters.sportTypes!.has(k))
-
-  function setOptionColor(opt: SportOption, hex: string) {
-    const sportTypes = uniqueSportTypes(optionLeaves(opt))
-    for (const sportType of sportTypes) setSportColor(sportType, hex)
-    onChange({
-      ...filters,
-      colorConfig: {
-        ...filters.colorConfig,
-        colors: {
-          ...filters.colorConfig.colors,
-          ...Object.fromEntries(sportTypes.map(sportType => [sportType, hex])),
-        },
-      },
-    })
-  }
-
-  function resetVisibleColors() {
-    const deleteKeys = new Set<string>()
-    for (const opt of visibleOptions) {
-      if (opt.groupKey) deleteKeys.add(opt.groupKey)
-      deleteKeys.add(opt.value)
-      for (const leaf of optionLeaves(opt)) {
-        deleteKeys.add(leaf.value)
-        deleteKeys.add(getOptionKey(leaf))
-        resetSportColor(leaf.value)
-      }
-    }
-    const colors = { ...filters.colorConfig.colors }
-    for (const key of deleteKeys) delete colors[key]
-    onChange({ ...filters, colorConfig: { ...filters.colorConfig, colors } })
-  }
 
   // Close date picker on click outside
   useClickOutside(datePickerRef, () => setDatePickerOpen(false), datePickerOpen)
@@ -471,42 +433,18 @@ function MapFilters({
                           </div>
                         )}
 
-                        {filters.colorConfig.mode === 'per-type' && (
+                        {panelVisible && filters.colorConfig.mode === 'per-type' && visibleOptions.length > 0 && (
                           <div className="space-y-1">
                             {visibleOptions.map(opt => {
-                              const key = getOptionKey(opt)
-                              const isActive = opt.children
-                                ? filters.sportTypes === null ||
-                                  opt.children.some(c => filters.sportTypes!.has(getOptionKey(c)))
-                                : filters.sportTypes === null || filters.sportTypes.has(key)
-
-                              if (!isActive) return null
-
-                              const hasChildren = !!opt.children && opt.children.length > 0
                               const isExpanded = expandedColorGroups.has(opt.value)
-                              const activeLeaves =
-                                filters.sportTypes === null
-                                  ? optionLeaves(opt)
-                                  : optionLeaves(opt).filter(leaf => filters.sportTypes!.has(getOptionKey(leaf)))
-                              const groupSportTypes = uniqueSportTypes(
-                                activeLeaves.length ? activeLeaves : optionLeaves(opt),
-                              )
-                              const firstGroupColor =
-                                groupSportTypes.length > 0 ? getSportColor(groupSportTypes[0]) : '#888'
-                              const groupColor = groupSportTypes.every(
-                                sportType => getSportColor(sportType) === firstGroupColor,
-                              )
-                                ? firstGroupColor
-                                : (filters.colorConfig.colors[opt.groupKey ?? opt.value] ?? '#888')
-
                               return (
                                 <div key={opt.value}>
                                   <div className="flex items-center gap-1.5">
-                                    <ColorPicker value={groupColor} onChange={hex => setOptionColor(opt, hex)} />
+                                    {colorPicker(uniqueSportTypes([opt]), '#888888')}
                                     <span className="flex-1 text-xs text-neutral-700 dark:text-neutral-300 truncate">
                                       {opt.label}
                                     </span>
-                                    {hasChildren && (
+                                    {opt.children && (
                                       <button
                                         onClick={() =>
                                           setExpandedColorGroups(prev => {
@@ -537,29 +475,13 @@ function MapFilters({
                                       </button>
                                     )}
                                   </div>
-                                  {hasChildren && isExpanded && (
+                                  {opt.children && isExpanded && (
                                     <div className="ml-4 mt-1 space-y-1">
-                                      {(filters.sportTypes === null
-                                        ? opt.children!
-                                        : opt.children!.filter(c => filters.sportTypes!.has(getOptionKey(c)))
-                                      ).map(child => {
+                                      {opt.children.map(child => {
                                         const childKey = getOptionKey(child)
                                         return (
                                           <div key={childKey} className="flex items-center gap-1.5">
-                                            <ColorPicker
-                                              value={getSportColor(child.value)}
-                                              onChange={hex => {
-                                                setSportColor(child.value, hex)
-                                                const next = {
-                                                  ...filters,
-                                                  colorConfig: {
-                                                    ...filters.colorConfig,
-                                                    colors: { ...filters.colorConfig.colors, [child.value]: hex },
-                                                  },
-                                                }
-                                                onChange(next)
-                                              }}
-                                            />
+                                            {colorPicker([child.value])}
                                             <span className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                                               {child.label}
                                             </span>
@@ -573,7 +495,7 @@ function MapFilters({
                             })}
                             <div className="flex gap-2 mt-1">
                               <button
-                                onClick={resetVisibleColors}
+                                onClick={() => setSportColors(uniqueSportTypes(visibleOptions), null)}
                                 className="flex-1 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
                               >
                                 {t('map.filters.reset')}
@@ -796,7 +718,7 @@ function MapFilters({
                     dateFrom: '',
                     dateTo: '',
                     opacity: 70,
-                    colorConfig: { mode: 'uniform', uniformColor: '#F97316', colors: { ...DEFAULT_SPORT_COLORS } },
+                    colorConfig: { mode: 'uniform', uniformColor: '#F97316' },
                     showLocationTags: true,
                     heatmapColor: '#F97316',
                     tagFilters: [],

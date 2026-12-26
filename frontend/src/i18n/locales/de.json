@@ -6197,6 +6197,8 @@
       "hideUnused": "Nicht vorhandene Sportarten in Filtern ausblenden",
       "hideUnusedDescription": "Nur Sportarten anzeigen, für die bereits Aktivitäten hochgeladen wurden.",
       "loadingStats": "Lade Sportarten-Statistiken…",
+      "loadFailed": "Sportfarben konnten nicht geladen werden.",
+      "saveFailed": "Sportfarben konnten nicht gespeichert werden.",
       "applyColorToCategory": "— alle auf diese Farbe setzen",
       "previewSuffix": "(Vorschau)",
       "reset": "Zurücksetzen",

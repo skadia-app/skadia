@@ -1,7 +1,7 @@
 // Shared sport-option types and constants used by MapPage filters and activity filters.
 // Filter option trees come from the generated activity-filter projection.
 
-import { SPORT_DEFS, sportColor } from '@/lib/sportTaxonomy'
+import { SPORT_DEFS } from '@/lib/sportTaxonomy'
 import { GENERATED_ACTIVITY_FILTER_PRESETS } from '@/lib/generatedSportFilterProjections'
 import { GENERATED_GEAR_DEFAULT_MANUAL_OPTIONS } from '@/lib/generatedGearDefaultProjections'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
@@ -17,11 +17,6 @@ export interface SportOption {
   /** stable key for the group used in expand/collapse state */
   groupKey?: string
 }
-
-/** Default-Farben pro Sportart fuer den Tracks-Overlay */
-export const DEFAULT_SPORT_COLORS: Record<string, string> = Object.fromEntries(
-  SPORT_DEFS.map(s => [s.sportType, sportColor(s.sportType)]),
-)
 
 /**
  * Returns the composite filter key for a leaf option.

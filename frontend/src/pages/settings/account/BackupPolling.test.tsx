@@ -165,7 +165,25 @@ describe.each(['export', 'import'] as const)('backup %s polling lifecycle', kind
     expect(statusRequests).toBe(0)
   })
 
+  if (kind === 'import') {
+    it('refreshes colors when an import fails after restoring the profile', async () => {
+      const palette = ['sport-colors', 'one', 0]
+      queryClient.setQueryData(palette, {})
+      queryClient.setQueryData(['sport-type-stats'], [])
+      await begin()
+      await poll()
+      await act(async () => {
+        status.resolve(json({ ...completed, status: 'failed' }))
+      })
+      expect(queryClient.getQueryState(palette)?.isInvalidated).toBe(true)
+      expect(queryClient.getQueryState(['sport-type-stats'])?.isInvalidated).toBe(true)
+    })
+  }
+
   it('keeps the normal completed-job result', async () => {
+    const palette = ['sport-colors', 'one', 0]
+    queryClient.setQueryData(palette, {})
+    queryClient.setQueryData(['sport-type-stats'], [])
     await begin()
     await poll()
     toast.mockClear()
@@ -173,6 +191,8 @@ describe.each(['export', 'import'] as const)('backup %s polling lifecycle', kind
       status.resolve(json(completed))
     })
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }))
+    expect(queryClient.getQueryState(palette)?.isInvalidated).toBe(kind === 'import')
+    expect(queryClient.getQueryState(['sport-type-stats'])?.isInvalidated).toBe(kind === 'import')
     if (kind === 'export') expect(download).toHaveBeenCalledOnce()
     else expect(screen.getByRole('button', { name: i18n.t('account.dataImport.newImport') })).toBeTruthy()
   })

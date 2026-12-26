@@ -286,6 +286,7 @@ const UNAFFECTED: Record<string, string[]> = {
   'account, settings, admin and capability reads': [
     'user',
     'user-profile',
+    'sport-colors',
     'me',
     'authConfig',
     'auth-image',

@@ -256,7 +256,7 @@ describe('map page layers', () => {
             ...filters,
             opacity,
             heatmapColor: color,
-            colorConfig: { mode: bySport ? 'per-type' : 'uniform', uniformColor: color, colors: {} },
+            colorConfig: { mode: bySport ? 'per-type' : 'uniform', uniformColor: color },
           },
         })
       },
@@ -484,7 +484,7 @@ describe('map page layers', () => {
   it('switches the highlight by feature state only and keeps it on a rebuilt source', () => {
     const { map, mapRef, layers, wrapper } = mapFixture()
     const applyOrderRef = { current: vi.fn() }
-    const uniform = { mode: 'uniform' as const, uniformColor: '#123456', colors: {} }
+    const uniform = { mode: 'uniform' as const, uniformColor: '#123456' }
     const globalSportColors = {}
     const initialProps = { highlightedTrackIds: [] as string[], colorConfig: uniform, dateFrom: '' }
     const { rerender } = renderHook(

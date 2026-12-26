@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n/I18nProvider'
@@ -90,7 +91,9 @@ describe('multipart cancellation ownership', () => {
   async function begin() {
     const view = render(
       <I18nProvider>
-        <DataImportSection resolveMultipartParts={() => [part]} />
+        <QueryClientProvider client={new QueryClient()}>
+          <DataImportSection resolveMultipartParts={() => [part]} />
+        </QueryClientProvider>
       </I18nProvider>,
     )
     await selectAndStart()

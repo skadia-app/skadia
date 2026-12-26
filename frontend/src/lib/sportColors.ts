@@ -1,4 +1,5 @@
-import { categoryForSport, normalizeSportTuple } from '@/lib/sportTaxonomy'
+import { safeCssColor } from './cssColor'
+import { categoryForSport, normalizeSportTuple, sportColor } from '@/lib/sportTaxonomy'
 
 /** Sport-specific colors for charts/maps. Category-based sportColor() is NOT suitable here
  *  because it maps hiking+running to the same color (both "run" category). */
@@ -27,4 +28,12 @@ export function sportChartColor(sport: string, subType?: string | null): string 
     return SPORT_COLORS[`${tuple.sportType}:${tuple.subType}`]
   }
   return SPORT_COLORS[tuple.sportType] ?? categoryForSport(tuple.sportType).color ?? '#9ca3af'
+}
+
+export type SportColors = Record<string, string>
+
+/** Only account overrides are shared. Each view retains its original palette as a fallback. */
+export function resolveSportColor(colors: SportColors, sport: string, fallback?: string): string {
+  const { sportType } = normalizeSportTuple(sport)
+  return safeCssColor(colors[sportType], fallback ?? sportColor(sport))
 }

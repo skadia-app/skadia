@@ -6197,6 +6197,8 @@
       "hideUnused": "Hide unused sport types in filters",
       "hideUnusedDescription": "Only show sport types for which activities have already been uploaded.",
       "loadingStats": "Loading sport type statistics…",
+      "loadFailed": "Could not load sport colors.",
+      "saveFailed": "Could not save sport colors.",
       "applyColorToCategory": "— apply this color to all",
       "previewSuffix": "(Preview)",
       "reset": "Reset",

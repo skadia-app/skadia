@@ -4,7 +4,6 @@ import {
   type SegmentsOverlayFilters,
 } from '@/components/map/SegmentsOverlay'
 import { useState, useCallback } from 'react'
-import { DEFAULT_SPORT_COLORS } from '@/lib/sportOptions'
 import type { MapFilterState } from '@/lib/mapFilterState'
 import { loadHeatmapColor } from '@/lib/mapHeatmap'
 import type { MapSportColorConfig as SportColorConfig } from '@/lib/mapSportColors'
@@ -17,7 +16,6 @@ const defaultFilters: MapFilterState = {
   colorConfig: {
     mode: 'uniform',
     uniformColor: '#F97316',
-    colors: { ...DEFAULT_SPORT_COLORS },
   },
   showLocationTags: true,
   heatmapColor: '#F97316',
@@ -31,7 +29,13 @@ const defaultFilters: MapFilterState = {
 function loadColorConfig(): SportColorConfig {
   try {
     const saved = localStorage.getItem('skadia-sport-colors')
-    if (saved) return { ...defaultFilters.colorConfig, ...JSON.parse(saved) }
+    if (saved) {
+      const { mode, uniformColor } = JSON.parse(saved)
+      return {
+        mode: mode === 'per-type' ? mode : 'uniform',
+        uniformColor: typeof uniformColor === 'string' ? uniformColor : defaultFilters.colorConfig.uniformColor,
+      }
+    }
   } catch {
     /* ignore */
   }

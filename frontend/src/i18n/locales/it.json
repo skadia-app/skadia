@@ -6197,6 +6197,8 @@
       "hideUnused": "Nascondi nei filtri i tipi di sport inutilizzati",
       "hideUnusedDescription": "Mostra solo tipi di sport per cui sono già state caricate attività.",
       "loadingStats": "Caricamento statistiche tipi di sport…",
+      "loadFailed": "Impossibile caricare i colori degli sport.",
+      "saveFailed": "Impossibile salvare i colori degli sport.",
       "applyColorToCategory": "— applica questo colore a tutti",
       "previewSuffix": "(Anteprima)",
       "reset": "Ripristina",

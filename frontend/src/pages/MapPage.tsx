@@ -90,6 +90,7 @@ function LoadedMapPage() {
   } = useMapLayout()
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
+  const [previewColors, setPreviewColors] = useState<Record<string, string> | null>(null)
   const [showCustomMaps, setShowCustomMaps] = useState(false)
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
@@ -112,7 +113,7 @@ function LoadedMapPage() {
     filters,
     viewMode,
     highlightedTrackIds,
-    globalSportColors,
+    globalSportColors: previewColors ? { ...globalSportColors, ...previewColors } : globalSportColors,
   })
   const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
@@ -343,10 +344,16 @@ function LoadedMapPage() {
             </span>
           </button>
           {/* Panel content — always rendered so transform animation works in both directions */}
-          <div className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto">
+          <div
+            inert={!filterPanelVisible}
+            className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
+          >
             <MapFilters
               filters={filters}
               onChange={handleFilterChange}
+              panelVisible={filterPanelVisible}
+              previewColors={previewColors}
+              onColorPreview={setPreviewColors}
               forceDark={selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')}
               viewMode={viewMode}
               docked

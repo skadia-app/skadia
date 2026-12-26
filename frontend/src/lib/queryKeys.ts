@@ -6,6 +6,15 @@ export const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 /** Query key of the keys that the stored passwords and API keys need. */
 export const ADMIN_ENCRYPTION_KEY = ['admin-encryption'] as const
 
+export const SPORT_COLORS_KEY = ['sport-colors'] as const
+export const SPORT_TYPE_STATS_KEY = ['sport-type-stats'] as const
+
+/** An account import can change both the palette and the sports available to edit. */
+export function invalidateImportedSportSettings(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: SPORT_COLORS_KEY })
+  void client.invalidateQueries({ queryKey: SPORT_TYPE_STATS_KEY })
+}
+
 /** Equipment reads outside the workshop that show usage, costs, state or assignments. */
 export const GEAR_READ_KEYS = [
   'gear',

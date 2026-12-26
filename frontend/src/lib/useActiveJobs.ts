@@ -16,7 +16,7 @@ import {
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
-import { invalidateGearReads } from '@/lib/queryKeys'
+import { invalidateGearReads, invalidateImportedSportSettings } from '@/lib/queryKeys'
 
 export type { ActiveJob }
 
@@ -243,6 +243,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'data_import') {
+    invalidateImportedSportSettings(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     queryClient.invalidateQueries({ queryKey: ['tags'] })
     invalidateGearReads(queryClient)
@@ -336,10 +337,13 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       }
       // A user-cancelled job notifies nobody (the user asked for it) but may
       // have changed data up to the point it stopped.
-      // Bulk runs can commit activities before a failure, or
+      // Bulk runs can commit data before a failure, or
       // finish between snapshots without ever appearing as running.
       const bulkRunEnded =
-        (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job) || isSegmentRecalculationJob(job)) &&
+        (job.job_type === 'enrichment_backfill' ||
+          job.job_type === 'data_import' ||
+          isRuleApplyJob(job) ||
+          isSegmentRecalculationJob(job)) &&
         initialized &&
         (wasRunning || !prevJob) &&
         job.status !== 'running'
