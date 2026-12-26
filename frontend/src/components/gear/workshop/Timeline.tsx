@@ -18,7 +18,14 @@ import { partDate } from './dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useCompactScreen } from './compactScreen'
 import { DAY, mountedSpan, startUnknown } from './mountedSpan'
-import { timelineLanes, type TimelineLane } from './timelineLanes'
+import {
+  sectionTakeover,
+  timelinePosition,
+  timelineLanes,
+  timelineSections,
+  type TimelineLane,
+  type TimelineSection,
+} from './timelineLanes'
 import { compareChangeInstants } from './changeTimeValue'
 import { formatWorkshopReading, sumReadings } from './format'
 import { nameOf } from './rows'
@@ -39,7 +46,7 @@ export interface TimelineProps {
   /** Set when the page shows the chosen section itself: the chart then only selects and opens no detail of its own. */
   selection?: { selected?: WorkshopInterval; onSelect: (interval: WorkshopInterval) => void }
   /** Replaces the plain list with the page's own, for the sections the group filter leaves. */
-  renderList?: (intervals: readonly WorkshopInterval[]) => ReactNode
+  renderList?: (intervals: readonly TimelineSection[]) => ReactNode
 }
 
 export interface TimelineGroup {
@@ -160,19 +167,18 @@ export function Timeline({
     if (!names.has(item.target.id)) names.set(item.target.id, nameOf(item))
   }
   const partName = (id: string) => names.get(id) ?? t('workshop.parts.unnamedPart')
-  const selectedInterval = selection ? undefined : rows.find(row => intervalKey(row) === selected)
   const conflicts = useWorkshopPages({ ...timelineQuery, section: 'legacyConflicts' }, !!first?.counts.legacyConflicts)
   const returnedConflicts = conflicts.data?.pages.flatMap(page => page.legacyConflicts) ?? view?.legacyConflicts ?? []
   // Points that wait for a part's place leave its period unclear. The view carries no period for them, so they
   // are listed instead of drawn.
   const mountingConflicts = returnedConflicts.filter(conflict => conflict.action === 'mount')
-  const positionName = (row: WorkshopInterval) =>
-    (row.position && (positionLabel?.(row.position) || row.position)) || ''
+  const positionName = (row: WorkshopInterval) => timelinePosition(row, t, positionLabel)
   const equipmentName = (gearId: string) => equipmentNames?.get(gearId) ?? ''
   const location = (row: WorkshopInterval) =>
     [equipmentNames?.get(row.gearId), positionName(row)].filter(Boolean).join(' · ')
-  function select(row: WorkshopInterval) {
-    if (selection) return selection.onSelect(row)
+  const isSelected = (row: TimelineSection) => intervalKey(selection ? (row.mounting ?? row) : row) === selected
+  function select(row: TimelineSection) {
+    if (selection) return selection.onSelect(row.mounting ?? row)
     setOwnSelected(intervalKey(row))
     setWhole(false)
   }
@@ -180,7 +186,11 @@ export function Timeline({
   const zone = first.zone
   const locale = units.options.locale
   const { takenOverAt } = first
-  const label = (interval: WorkshopInterval) => mountedSpan(interval, { t, zone, locale, takenOverAt })
+  const sectionsForRows = rows.flatMap(row => timelineSections(row, first.asOf, takenOverAt))
+  const selectedInterval = selection ? undefined : sectionsForRows.find(isSelected)
+  const label = (interval: TimelineSection) =>
+    mountedSpan(interval, { t, zone, locale, takenOverAt: sectionTakeover(interval, takenOverAt) })
+  const evidence = selectedInterval?.mounting ?? selectedInterval
   const window = rows.length ? timelineWindow(rows, first) : undefined
   // Up to two days the axis counts hours instead of repeating a day.
   const hours = !!window && window.duration <= 2 * DAY
@@ -198,7 +208,9 @@ export function Timeline({
   if (groupOf) for (const row of rows) groups.set(groupOf(row).key, groupOf(row).label)
   const filtering = groups.size > 1 && groups.has(group)
   // Equipment, then position, then the start of the section, so a position's parts follow each other.
-  const shown = [...(filtering && groupOf ? rows.filter(row => groupOf(row).key === group) : rows)].sort(
+  const shown = (
+    filtering && groupOf ? sectionsForRows.filter(row => groupOf(row.mounting ?? row).key === group) : sectionsForRows
+  ).sort(
     (a, b) =>
       equipmentName(a.gearId).localeCompare(equipmentName(b.gearId), locale) ||
       a.gearId.localeCompare(b.gearId) ||
@@ -353,7 +365,7 @@ export function Timeline({
                           {lane.parts.map((id, index) => {
                             const entries = lane.entries.filter(entry => entry.partId === id)
                             const numbers = readingMetrics
-                              .filter(metric => entries.some(entry => entry.totals[metric]))
+                              .filter(metric => entries.every(entry => entry.totals[metric]))
                               .map(metric => `${t(usageMetricLabels[metric])} ${sectionTotal(entries, metric, units)}`)
                             return (
                               <li key={id}>
@@ -400,7 +412,8 @@ export function Timeline({
                         )}
                         {lane.entries.map(interval => {
                           const id = interval.partId
-                          const openStart = interval.continuesBefore || startUnknown(interval, takenOverAt)
+                          const openStart =
+                            interval.continuesBefore || startUnknown(interval, sectionTakeover(interval, takenOverAt))
                           const openEnd = interval.continuesAfter || !interval.end
                           const start = offset(Date.parse(interval.visible.start ?? interval.start))
                           const width = Math.max(0.25, offset(intervalEnd(interval, window.now)) - start)
@@ -412,7 +425,7 @@ export function Timeline({
                           ]
                             .filter(Boolean)
                             .join(' · ')
-                          const chosen = intervalKey(interval) === selected
+                          const chosen = isSelected(interval)
                           const current = !interval.end
                           const border =
                             current && !interval.atAsOf && !chosen ? 'border-accent-DEFAULT' : 'border-current'
@@ -491,7 +504,7 @@ export function Timeline({
               <button
                 type="button"
                 className={inlineLinkClass}
-                aria-pressed={intervalKey(interval) === selected}
+                aria-pressed={isSelected(interval)}
                 aria-current={interval.atAsOf ? 'date' : undefined}
                 onClick={() => select(interval)}
               >
@@ -544,23 +557,23 @@ export function Timeline({
       )}
       {/* A page that shows the sections itself also loads more of them. */}
       {!selection && <LoadMore query={intervals} />}
-      {selectedInterval && (
+      {selectedInterval && evidence && (
         <div className="space-y-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h4 className="font-semibold">{partName(selectedInterval.partId)}</h4>
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                {label(selectedInterval)} · {location(selectedInterval)}
+                {label(evidence)} · {selectedInterval.mounting ? equipmentName(evidence.gearId) : location(evidence)}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {onSnapshot && (
-                <button type="button" className={secondaryClass} onClick={() => onSnapshot(selectedInterval.start)}>
+                <button type="button" className={secondaryClass} onClick={() => onSnapshot(evidence.start)}>
                   {t('workshop.parts.timeline.snapshotAtStart')}
                 </button>
               )}
               {/* A section that lies within the range is shown whole already. */}
-              {(selectedInterval.continuesBefore || selectedInterval.continuesAfter) && (
+              {(evidence.continuesBefore || evidence.continuesAfter) && (
                 <button
                   type="button"
                   className={secondaryClass}
@@ -577,8 +590,8 @@ export function Timeline({
               view: 'part',
               part: selectedInterval.partId,
               gear: selectedInterval.gearId,
-              position: selectedInterval.position,
-              interval: selectedInterval.start,
+              position: evidence.position,
+              interval: evidence.start,
               from: whole ? undefined : query.from,
               through: whole ? undefined : query.through,
             }}

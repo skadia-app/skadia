@@ -646,6 +646,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Numbers, dates and file sizes follow the language of the app, including the axes and tooltips of charts. Before, many values had a decimal point in every language or followed the language of the browser. Large values on the axes of the training statistics have one decimal: 1,500 and 1,800 hours were both shown as 2k.
 - Entry and exit times of dives, the times of lifts, the time of the heart rate variability on the page of an activity and the heart rate chart of the activity editor use the time zone of the activity. Before, they used the one of the browser.
 - The day of a document and of a service entry of equipment is no longer shown a day early in time zones west of UTC. A service entry with a time shows its day in the time zone of your account.
+- The timeline and the history of the workshop show the position of a part only from the time it was recorded, and leave out a total if the usage of a section is unknown.
 - Removing a push device with a malformed ID answers “not found” like an unknown ID. Before, it was a server error.
 
 ### Security
