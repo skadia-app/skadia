@@ -174,13 +174,31 @@ func TestFusionQueue_RecordingGroupsDefersDuringDebounceWindow(t *testing.T) {
 	h := &Handler{DB: db, FusionQueueDebounce: 5 * time.Minute}
 	t.Cleanup(func() { h.StopPendingTimers() })
 
-	// GET /recording-groups while fusion_invalidated_at is fresh must defer, not start a job.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/recording-groups", nil)
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
-	h.GetRecordingGroups(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /recording-groups status = %d", rr.Code)
+	// Both group lists defer when fusion_invalidated_at is fresh.
+	for path, read := range map[string]http.HandlerFunc{
+		"/api/v1/recording-groups":          h.GetRecordingGroups,
+		"/api/v1/recording-groups/overview": h.GetRecordingGroupOverview,
+	} {
+		h.cancelPendingFusionQueueTimer(userID)
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		read(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, rr.Code)
+		}
+		h.fusionQueueMu.Lock()
+		armed := h.fusionQueueTimers[userID] != nil
+		h.fusionQueueMu.Unlock()
+		if !armed {
+			t.Errorf("GET %s did not schedule the deferred comparison", path)
+		}
+		if path == "/api/v1/recording-groups/overview" {
+			var page database.RecordingGroupPage
+			if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil || page.Total != 0 || page.Groups == nil || len(page.Groups) != 0 {
+				t.Fatalf("unexpected empty overview: %s, %v", rr.Body, err)
+			}
+		}
 	}
 	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 0 {
 		t.Fatalf("background_jobs during debounce window = %d, want 0", jobs)
@@ -202,11 +220,14 @@ func TestGetFusionQueue_TriggerParameter(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, query string
+		cases       bool
 		wantStart   bool
 	}{
-		{"without the parameter", "?limit=100", true},
-		{"debounced", "?limit=100&trigger=debounced", false},
-		{"unknown value", "?limit=100&trigger=later", true},
+		{"without the parameter", "?limit=100", false, true},
+		{"debounced", "?limit=100&trigger=debounced", false, false},
+		{"unknown value", "?limit=100&trigger=later", false, true},
+		{"case count", "?limit=0", true, true},
+		{"debounced case count", "?limit=0&trigger=debounced", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			userID := insertTestUser(t, pool)
@@ -218,19 +239,30 @@ func TestGetFusionQueue_TriggerParameter(t *testing.T) {
 			h := &Handler{DB: db, FusionQueueDebounce: 5 * time.Minute}
 			t.Cleanup(h.StopPendingTimers)
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/fusion-queue"+tc.query, nil)
+			path, read := "/api/v1/fusion-queue", h.GetFusionQueue
+			if tc.cases {
+				path, read = path+"/cases", h.GetFusionCases
+			}
+			req := httptest.NewRequest(http.MethodGet, path+tc.query, nil)
 			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
 			rr := httptest.NewRecorder()
-			h.GetFusionQueue(rr, req)
+			read(rr, req)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 			}
-			var resp fusionQueueResponse
+			var resp struct {
+				Computing *bool                 `json:"computing"`
+				Cases     []database.FusionCase `json:"cases"`
+				Total     *int                  `json:"total"`
+			}
 			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			if resp.Computing != tc.wantStart {
-				t.Errorf("computing = %v, want %v", resp.Computing, tc.wantStart)
+			if resp.Computing == nil || *resp.Computing != tc.wantStart {
+				t.Errorf("want computing = %v, got %s", tc.wantStart, rr.Body)
+			}
+			if tc.cases && (resp.Total == nil || *resp.Total != 0 || resp.Cases == nil || len(resp.Cases) != 0) {
+				t.Errorf("unexpected count response: %s", rr.Body)
 			}
 			wantJobs := 0
 			if tc.wantStart {
@@ -505,5 +537,49 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 	}
 	if shutdown.IsClosed() {
 		t.Fatal("default shutdown manager unexpectedly closed")
+	}
+}
+
+func TestFusionQueueRecordingPages(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	ctx := context.WithValue(t.Context(), middleware.UserIDKey, userID)
+	h := &Handler{DB: db, FusionQueueDebounce: time.Hour}
+	t.Cleanup(h.StopPendingTimers)
+	a, b := insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)
+	group, err := db.CreateRecordingGroup(ctx, userID, []string{a, b}, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `WITH peers AS (
+		INSERT INTO activities(user_id, sport_type, started_at, has_gps)
+		SELECT $1::uuid, 'cycling', now(), true FROM generate_series(1,21) RETURNING id
+	) INSERT INTO fusion_candidates(user_id, activity_id_a, activity_id_b, overlap_percent)
+	SELECT $1::uuid::text, id, $2, 98 FROM peers`, userID, b); err != nil {
+		t.Fatal(err)
+	}
+	read := func(fn http.HandlerFunc, path string, dst any) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		fn(rr, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/"+path, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d", path, rr.Code)
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for value, want := range map[string]int{"0": 0, "1": 1, "101": 20, "-1": 20, "invalid": 20, "": 20} {
+		var page database.FusionCasePage
+		read(h.GetFusionCases, "fusion-queue/cases?trigger=debounced&limit="+value, &page)
+		if page.Total != 21 || page.Cases == nil || len(page.Cases) != want {
+			t.Fatalf("limit %q: got %d cases of %d", value, len(page.Cases), page.Total)
+		}
+	}
+	var groups database.RecordingGroupPage
+	read(h.GetRecordingGroupOverview, "recording-groups/overview?limit=0&offset=-1", &groups)
+	if groups.Total != 1 || len(groups.Groups) != 1 || groups.Groups[0].ID != group.ID || len(groups.Groups[0].Recordings) != 2 {
+		t.Fatalf("unexpected group page: %+v", groups)
 	}
 }

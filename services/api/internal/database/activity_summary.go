@@ -35,12 +35,22 @@ func activitySummaryDest(s *model.ActivitySummary) []any {
 	}
 }
 
-// trackPreviewSQL returns the GeoJSON line of a track for drawing it as a
-// picture of about the given size in pixels. It leaves out points that move the
-// line by less than one of them.
-func trackPreviewSQL(track string, pixels int) string {
-	return `ST_AsGeoJSON(ST_Simplify(` + track + `,
-			GREATEST(ST_XMax(` + track + `) - ST_XMin(` + track + `), ST_YMax(` + track + `) - ST_YMin(` + track + `)) / ` + strconv.Itoa(pixels) + `, true), 5)`
+// trackPixelSQL gives the length of one pixel at the requested size.
+func trackPixelSQL(track string, pixels int) string {
+	return `GREATEST(ST_XMax(` + track + `) - ST_XMin(` + track + `), ST_YMax(` + track + `) - ST_YMin(` + track + `)) / ` + strconv.Itoa(pixels)
+}
+
+// trackPreviewSQL leaves out points moving the line by less than a pixel.
+func trackPreviewSQL(track string, pixels, decimals int) string {
+	return `ST_AsGeoJSON(ST_Simplify(` + track + `, ` + trackPixelSQL(track, pixels) + `, true), ` + strconv.Itoa(decimals) + `)`
+}
+
+func activityPreviewSQL(track string, pixels, decimals int) string {
+	return activitySummarySQL("a") + ", " + trackPreviewSQL(track, pixels, decimals)
+}
+
+func activityPreviewDest(p *model.ActivityPreview) []any {
+	return append(activitySummaryDest(&p.ActivitySummary), &p.TrackGeoJSON)
 }
 
 // ActivityPreviews returns the user's activities among activityIDs, keyed by
@@ -62,7 +72,7 @@ func (db *DB) ActivityPreviews(ctx context.Context, userID string, activityIDs [
 		ids = append(ids, id)
 	}
 	rows, err := db.Pool.Query(ctx, `
-		SELECT `+activitySummarySQL("a")+`, `+trackPreviewSQL("t.track_simplified", 150)+`
+		SELECT `+activityPreviewSQL("t.track_simplified", 150, 5)+`
 		FROM activities a
 		LEFT JOIN activity_tracks t ON t.activity_id = a.id AND a.has_gps
 		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
@@ -72,7 +82,7 @@ func (db *DB) ActivityPreviews(ctx context.Context, userID string, activityIDs [
 	defer rows.Close()
 	for rows.Next() {
 		preview := &model.ActivityPreview{}
-		if err := rows.Scan(append(activitySummaryDest(&preview.ActivitySummary), &preview.TrackGeoJSON)...); err != nil {
+		if err := rows.Scan(activityPreviewDest(preview)...); err != nil {
 			return nil, fmt.Errorf("scan activity preview: %w", err)
 		}
 		for _, id := range given[preview.ID] {

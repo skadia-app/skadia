@@ -82,6 +82,7 @@ type RecordingGroupMemberDetail struct {
 	TitleAuto           *string   `json:"title_auto,omitempty"`
 	TitleIsManual       bool      `json:"title_is_manual,omitempty"`
 	StartedAt           time.Time `json:"started_at"`
+	Timezone            *string   `json:"timezone,omitempty"`
 	SportType           string    `json:"sport_type"`
 	SubType             *string   `json:"sub_type,omitempty"`
 	IsElectric          bool      `json:"is_electric"`
@@ -220,7 +221,7 @@ func (db *DB) GetRecordingGroup(ctx context.Context, groupID string) (*Recording
 		`SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
 		 FROM recording_groups WHERE id = $1`,
 		groupID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
+	).Scan(recordingGroupDest(&g)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -240,7 +241,7 @@ func (db *DB) GetRecordingGroupForActivity(ctx context.Context, activityID strin
 		 JOIN recording_group_members rgm ON rgm.group_id = rg.id
 		 WHERE rgm.activity_id = $1`,
 		activityID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
+	).Scan(recordingGroupDest(&g)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,7 +275,7 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 	for rows.Next() {
 		var actID string
 		var g RecordingGroup
-		if err := rows.Scan(&actID, &g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice); err != nil {
+		if err := rows.Scan(append([]any{&actID}, recordingGroupDest(&g)...)...); err != nil {
 			return nil, fmt.Errorf("scan recording group for activity: %w", err)
 		}
 		result[actID] = &g
@@ -285,9 +286,27 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 	return result, nil
 }
 
+func recordingGroupDest(g *RecordingGroup) []any {
+	return []any{
+		&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType,
+		&g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice,
+	}
+}
+
+func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
+	return []any{
+		&m.ActivityID, &m.IsFused, &m.FusionSourceCount, &m.IsPrimary,
+		&m.Title, &m.DisplayTitle, &m.TitleAuto, &m.TitleIsManual, &m.StartedAt, &m.Timezone, &m.SportType, &m.SubType,
+		&m.IsElectric, &m.IsIndoor, &m.IsVirtual,
+		&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS, &m.TimerTimeS,
+		&m.FieldRichness, &m.HasGPS, &m.ElevationGainM, &m.ElevationLossM,
+	}
+}
+
 func recordingMemberActivityColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	return `a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
+	return `a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
+		CASE WHEN a.user_id = rg.user_id THEN a.timezone END, a.sport_type, a.sub_type,
 		a.is_electric, a.is_indoor, a.is_virtual,
 		a.source_device, a.source, ` + deviceNameSelect + `,
 		a.original_file_format, a.distance_m, a.elapsed_time_s, a.timer_time_s,
@@ -314,16 +333,16 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 				LIMIT $2 OFFSET $3
 			)
 			SELECT
-				lg.id, lg.user_id, lg.primary_activity_id, lg.sport_type, lg.sub_type, lg.is_electric, lg.is_indoor, lg.is_virtual, lg.created_at, lg.confirmed, lg.primary_choice,
+				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
 				rgm.activity_id, rgm.is_fused,
 				(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-				(lg.primary_activity_id = rgm.activity_id) AS is_primary,
+				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
 						`+recordingMemberActivityColumns()+`
-			FROM limited_groups lg
-			JOIN recording_group_members rgm ON rgm.group_id = lg.id
+			FROM limited_groups rg
+			JOIN recording_group_members rgm ON rgm.group_id = rg.id
 			JOIN activities a ON a.id = rgm.activity_id
 			`+deviceNameJoin+`
-			ORDER BY lg.created_at DESC, rgm.activity_id`,
+			ORDER BY rg.created_at DESC, rgm.activity_id`,
 			userID, limit, offset)
 	} else {
 		rows, err = db.Pool.Query(ctx, `
@@ -354,14 +373,8 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 			g      RecordingGroup
 			member RecordingGroupMemberDetail
 		)
-		if err := rows.Scan(
-			&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice,
-			&member.ActivityID, &member.IsFused, &member.FusionSourceCount, &member.IsPrimary,
-			&member.Title, &member.DisplayTitle, &member.TitleAuto, &member.TitleIsManual, &member.StartedAt, &member.SportType, &member.SubType,
-			&member.IsElectric, &member.IsIndoor, &member.IsVirtual,
-			&member.SourceDevice, &member.Source, &member.RecordingDeviceName, &member.OriginalFileFormat, &member.DistanceM, &member.ElapsedTimeS, &member.TimerTimeS,
-			&member.FieldRichness, &member.HasGPS, &member.ElevationGainM, &member.ElevationLossM,
-		); err != nil {
+		dest := append(recordingGroupDest(&g), recordingMemberDest(&member)...)
+		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan recording group row: %w", err)
 		}
 
@@ -852,13 +865,7 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 	result := make([]RecordingGroupMemberDetail, 0)
 	for rows.Next() {
 		var m RecordingGroupMemberDetail
-		if err := rows.Scan(
-			&m.ActivityID, &m.IsFused, &m.FusionSourceCount, &m.IsPrimary,
-			&m.Title, &m.DisplayTitle, &m.TitleAuto, &m.TitleIsManual, &m.StartedAt, &m.SportType, &m.SubType,
-			&m.IsElectric, &m.IsIndoor, &m.IsVirtual,
-			&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS, &m.TimerTimeS,
-			&m.FieldRichness, &m.HasGPS, &m.ElevationGainM, &m.ElevationLossM,
-		); err != nil {
+		if err := rows.Scan(recordingMemberDest(&m)...); err != nil {
 			return nil, fmt.Errorf("scan recording group member: %w", err)
 		}
 		result = append(result, m)

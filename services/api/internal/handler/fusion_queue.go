@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,27 +137,8 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 20
-	if ls := r.URL.Query().Get("limit"); ls != "" {
-		if n, err := strconv.Atoi(ls); err == nil && n > 0 && n <= 100 {
-			limit = n
-		}
-	}
-
-	// Check staleness and trigger a background recompute, at once when the user
-	// explicitly opens the Fusion Queue page.
-	forceImmediate := r.URL.Query().Get("trigger") != "debounced"
-	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
-	if err != nil {
-		slog.Error("fusion queue: cache check failed", "error", err)
-	}
-	computing := false
-	if err == nil && state.Stale {
-		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, forceImmediate)
-	} else if err == nil {
-		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
-		computing = running
-	}
+	limit := recordingQueryInt(r, "limit", 20, 1, 100)
+	computing := h.fusionQueueComputing(r, userID)
 
 	// Return cached results (may be empty on first load)
 	rows, err := h.DB.GetCachedFusionCandidates(r.Context(), userID, limit)
@@ -177,6 +157,45 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 		Items:     entries,
 		Computing: computing,
 	})
+}
+
+// GetFusionCases returns one decision per pair of sides. A zero limit
+// still triggers comparison and returns the total and computing state.
+func (h *Handler) GetFusionCases(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	limit := recordingQueryInt(r, "limit", 20, 0, 100)
+	computing := h.fusionQueueComputing(r, userID)
+	page, err := h.DB.GetFusionCases(r.Context(), userID, limit)
+	if err != nil {
+		slog.Error("get fusion cases", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get fusion cases", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, struct {
+		database.FusionCasePage
+		Computing bool `json:"computing"`
+	}{page, computing})
+}
+
+func (h *Handler) fusionQueueComputing(r *http.Request, userID string) bool {
+	// Check staleness and trigger a background recompute, at once when the user
+	// explicitly opens the Fusion Queue page.
+	forceImmediate := r.URL.Query().Get("trigger") != "debounced"
+	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
+	if err != nil {
+		slog.Error("fusion queue: cache check failed", "error", err)
+	}
+	computing := false
+	if err == nil && state.Stale {
+		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, forceImmediate)
+	} else if err == nil {
+		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
+		computing = running
+	}
+	return computing
 }
 
 const (
@@ -272,10 +291,11 @@ func (h *Handler) cancelPendingFusionQueueTimer(userID string) {
 // the user's fusion cache is stale and the trailing debounce window has elapsed.
 func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID string) {
 	state, err := h.DB.GetFusionCacheState(ctx, userID)
-	if err != nil || !state.Stale {
-		return
+	if err != nil {
+		slog.Warn("fusion queue: cache staleness check failed", "error", err)
+	} else if state.Stale {
+		h.triggerFusionQueueCompute(ctx, userID, state, false)
 	}
-	h.triggerFusionQueueCompute(ctx, userID, state, false)
 }
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an
