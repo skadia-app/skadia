@@ -11,6 +11,7 @@ import (
 func mountRecordingGroupRoutes(r chi.Router, h *handler.Handler) {
 	// Fusion Queue (Tier-2 GPS-Similarity)
 	r.Get("/fusion-queue", h.GetFusionQueue)
+	r.Get("/fusion-queue/cases", h.GetFusionCases)
 	r.Post("/fusion-queue/rescan", h.RescanFusionQueue)
 	r.Post("/fusion-candidates/dismiss", h.DismissFusionCandidate)
 	r.Post("/fusion-candidates/restore", h.RestoreFusionCandidate)

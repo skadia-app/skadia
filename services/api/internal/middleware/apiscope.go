@@ -247,6 +247,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/recording-groups/{id}",
 		"/api/v1/recording-groups/{id}/members",
 		"/api/v1/fusion-queue",
+		"/api/v1/fusion-queue/cases",
 		"/api/v1/summits/collection",
 		"/api/v1/summits/tile-version",
 		"/api/v1/summits/by-name/activities",

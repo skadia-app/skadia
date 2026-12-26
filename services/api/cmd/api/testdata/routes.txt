@@ -204,6 +204,7 @@ none          GET    /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}
 required      GET    /api/v1/enrichment/geocoding-gap
 required      GET    /api/v1/files/{fileID}
 required      GET    /api/v1/fusion-queue
+required      GET    /api/v1/fusion-queue/cases
 required      GET    /api/v1/gear
 required      GET    /api/v1/gear/component-presets
 required      GET    /api/v1/gear/components/{id}/documents

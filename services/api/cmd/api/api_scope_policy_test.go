@@ -259,6 +259,19 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 	}
 }
 
+func TestAPIScopePolicy_RecordingReads(t *testing.T) {
+	policy := middleware.DefaultAPIScopePolicy()
+	for _, path := range []string{
+		"/api/v1/fusion-queue", "/api/v1/fusion-queue/cases",
+		"/api/v1/recording-groups", "/api/v1/recording-groups/overview",
+	} {
+		rule := policy[middleware.RouteKey{Method: http.MethodGet, Pattern: path}]
+		if rule.IsAdminRoute || len(rule.AllOf) != 0 || !slices.Equal(rule.AnyOf, []string{middleware.ScopeActivitiesRead}) {
+			t.Errorf("rule of %s = %+v, want exactly activities:read", path, rule)
+		}
+	}
+}
+
 // Both answers to a fusion candidate change activity data.
 func TestAPIScopePolicy_FusionCandidateAnswers(t *testing.T) {
 	policy, validRoutes := middleware.DefaultAPIScopePolicy(), middleware.CollectValidChiRoutes(buildLiveTestRouter(t, nil))
