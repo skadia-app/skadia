@@ -217,13 +217,25 @@ func executeDeleteTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	if err != nil {
 		return nil, err
 	}
-	if err := deps.DB.DeleteTagTx(ctx, deps.Tx, in.TagID, userID); err != nil {
+	users, err := deps.DB.DeleteTagTx(ctx, deps.Tx, in.TagID, userID)
+	if err != nil {
 		if errors.Is(err, database.ErrSystemTagProtected) {
 			return nil, protectedDeleteTag
 		}
 		return nil, err
 	}
+	if err := startTagRechecksAfterCommit(deps, users); err != nil {
+		return nil, err
+	}
 	return map[string]any{"affected_id": in.TagID, "tag_id": in.TagID, "status": "ok"}, nil
+}
+
+func startTagRechecksAfterCommit(deps *WriteExecutionDeps, users []string) error {
+	if len(users) == 0 {
+		return nil
+	}
+	db := deps.DB
+	return appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, users...) })
 }
 
 func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {

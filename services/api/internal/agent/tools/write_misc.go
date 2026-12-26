@@ -247,14 +247,8 @@ func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		}
 		return nil, err
 	}
-	if len(res.RecheckUsers) > 0 {
-		db := deps.DB
-		recheckUsers := append([]string(nil), res.RecheckUsers...)
-		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-			db.StartQueuedRecompute(jobCtx, recheckUsers...)
-		}); err != nil {
-			return nil, err
-		}
+	if err := startTagRechecksAfterCommit(deps, res.RecheckUsers); err != nil {
+		return nil, err
 	}
 	if len(res.AffectedIDs) > 0 {
 		db := deps.DB
