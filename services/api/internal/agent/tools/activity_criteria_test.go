@@ -243,12 +243,12 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 			a := insertActivityToolActivity(t, f.pool, f.userID, "First")
 			b := insertActivityToolActivity(t, f.pool, f.userID, "Later")
 			c := insertActivityToolActivity(t, f.pool, f.userID, "Unnamed")
-			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-06'::timestamptz ELSE '2020-01-05'::timestamptz END WHERE user_id=$1`, f.userID, b)
+			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-06'::timestamptz ELSE '2020-01-05'::timestamptz END, sport_type=CASE WHEN id=$3 THEN 'cycling' ELSE 'running' END WHERE user_id=$1`, f.userID, b, c)
 			deps := actionDeps(f.db, f.userID)
 			deps.Readonly = f.deps.Readonly
 			deps.Access = grantedAccess("bulk_tag_activities")
 			envelope := NewExecutionEnvelope(f.reg, deps)
-			selection := fmt.Sprintf(`{"activity_ids":["%s","%s"],"all_history":true,"date_to":"2020-01-05"}`, a, b)
+			selection := `{"sport_type":"running","all_history":true,"date_to":"2020-01-05"}`
 			req := ConfirmableActionRequest{UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "tag", ToolName: "bulk_tag_activities", Args: json.RawMessage(`{"tag_name":"Sample","mode":"add","selection":` + selection + "}")}
 			ctx := t.Context()
 			got, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: deps.Readonly}, f.userID, json.RawMessage(selection))
@@ -260,7 +260,7 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 			if preview["count"] != 1 || len(samples) != 1 || samples[0]["id"] != a {
 				t.Fatal(preview)
 			}
-			want := map[string]any{"activity_ids": []string{a, b}, "date_to": "2020-01-05"}
+			want := map[string]any{"sport_type": "running", "date_to": "2020-01-05"}
 			checkCriteria(t, preview, want)
 			tool, _ := f.reg.Get(req.ToolName)
 			if legacy {

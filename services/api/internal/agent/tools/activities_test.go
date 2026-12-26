@@ -293,7 +293,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if rows, err := queryRowsForUser(ctx, deps, userID, routesSQL, params...); err != nil || len(rows) != 1 {
 		t.Fatalf("routes = %v, err = %v; want one activity", rows, err)
 	}
-	found, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{}, now, 10)
+	found, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{Days: new(30)}, now, 10)
 	if err != nil || found.Count != 1 {
 		t.Fatalf("activity search = %+v, err = %v; want one activity", found, err)
 	}

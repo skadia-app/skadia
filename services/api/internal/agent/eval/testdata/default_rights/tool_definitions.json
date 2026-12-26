@@ -303,8 +303,7 @@
             "format": "uuid",
             "type": "string"
           },
-          "type": "array",
-          "uniqueItems": true
+          "type": "array"
         },
         "gear_id": {
           "format": "uuid",

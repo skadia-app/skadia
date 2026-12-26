@@ -40,10 +40,18 @@ func withReadonlyUserTx(ctx context.Context, deps *Deps, userID string, fn func(
 }
 
 func withReadonlyPoolUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, fn func(pgx.Tx) error) error {
+	return withReadonlyPoolUserTxOptions(ctx, pool, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, fn)
+}
+
+func withReadonlyPoolUserRepeatableReadTx(ctx context.Context, pool *pgxpool.Pool, userID string, fn func(pgx.Tx) error) error {
+	return withReadonlyPoolUserTxOptions(ctx, pool, userID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
+func withReadonlyPoolUserTxOptions(ctx context.Context, pool *pgxpool.Pool, userID string, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
 	if pool == nil {
 		return agent.ReaderUnavailableError{}
 	}
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}

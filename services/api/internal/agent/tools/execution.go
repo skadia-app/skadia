@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -298,8 +299,9 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 		err = compiled.Validate(instance)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			switch toolName {
-			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods":
-				return activitySchemaError(compiled, invalid)
+			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods",
+				"bulk_tag_activities", "batch_set_activity_gear":
+				return schemaInputError(compiled, invalid)
 			}
 		}
 	}
@@ -311,31 +313,77 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 
 // Report one correction at a time. Only schema-defined names and constraints
 // may reach the model, never a supplied property name or rejected value.
-func activitySchemaError(schema *jsonschema.Schema, invalid *jsonschema.ValidationError) agent.ToolInputError {
+func schemaInputError(schema *jsonschema.Schema, invalid *jsonschema.ValidationError) agent.ToolInputError {
 	for len(invalid.Causes) > 0 {
 		invalid = invalid.Causes[0]
 	}
-	if required, ok := invalid.ErrorKind.(*kind.Required); ok && len(required.Missing) > 0 {
+	if len(invalid.InstanceLocation) == 0 {
+		return translateRootSchemaInputError(invalid.ErrorKind)
+	}
+	path, inArray, ok := resolveSchemaInputPath(schema, invalid.InstanceLocation)
+	if !ok {
+		return "arguments contain an unknown field"
+	}
+	return translateFieldSchemaInputError(path, inArray, invalid.ErrorKind)
+}
+
+func resolveSchemaInputPath(schema *jsonschema.Schema, location []string) ([]string, bool, bool) {
+	cur := schema
+	var path []string
+	var inArray bool
+	for _, seg := range location {
+		if cur == nil {
+			break
+		}
+		if prop := cur.Properties[seg]; prop != nil {
+			path = append(path, seg)
+			cur = prop
+			continue
+		}
+		if cur.Items2020 != nil {
+			inArray = true
+			cur = cur.Items2020
+			continue
+		}
+		if item, ok := cur.Items.(*jsonschema.Schema); ok && item != nil {
+			inArray = true
+			cur = item
+			continue
+		}
+		return nil, false, false
+	}
+	return path, inArray, len(path) > 0
+}
+
+func translateRootSchemaInputError(errorKind jsonschema.ErrorKind) agent.ToolInputError {
+	if required, ok := errorKind.(*kind.Required); ok && len(required.Missing) > 0 {
 		return agent.ToolInputError(required.Missing[0] + " is required")
 	}
-	if _, ok := invalid.ErrorKind.(*kind.AdditionalProperties); ok {
+	if _, ok := errorKind.(*kind.AdditionalProperties); ok {
 		return "arguments contain an unknown field"
 	}
-	if len(invalid.InstanceLocation) == 0 {
-		return "arguments must be an object"
+	return "arguments must be an object"
+}
+
+func translateFieldSchemaInputError(path []string, inArray bool, errorKind jsonschema.ErrorKind) agent.ToolInputError {
+	field := strings.Join(path, ".")
+	if _, ok := errorKind.(*kind.AdditionalProperties); ok {
+		return agent.ToolInputError(field + " contains an unknown field")
 	}
-	field := invalid.InstanceLocation[0]
-	if schema.Properties[field] == nil {
-		return "arguments contain an unknown field"
+	if required, ok := errorKind.(*kind.Required); ok && len(required.Missing) > 0 {
+		return agent.ToolInputError(field + "." + required.Missing[0] + " is required")
 	}
-	if field == "country_codes" {
-		if len(invalid.InstanceLocation) == 1 {
+	if path[len(path)-1] == "country_codes" {
+		if !inArray {
 			return "country_codes must be an array of two-letter codes"
 		}
 		return "country_codes must contain two-letter codes"
 	}
-	switch rule := invalid.ErrorKind.(type) {
+	switch rule := errorKind.(type) {
 	case *kind.Type:
+		if inArray {
+			return agent.ToolInputError(field + " entries must be " + rule.Want[0])
+		}
 		return agent.ToolInputError(field + " must be " + rule.Want[0])
 	case *kind.Enum:
 		return agent.ToolInputError(field + " must be a listed value")
@@ -346,6 +394,12 @@ func activitySchemaError(schema *jsonschema.Schema, invalid *jsonschema.Validati
 		return agent.ToolInputError(field + " must be positive")
 	case *kind.Maximum:
 		return agent.ToolInputError(field + " must be at most " + rule.Want.RatString())
+	case *kind.MinLength:
+		return agent.ToolInputError(field + " must not be empty")
+	case *kind.MinProperties:
+		return agent.ToolInputError(field + " must not be empty")
+	case *kind.MaxItems:
+		return agent.ToolInputError(fmt.Sprintf("%s must contain at most %d entries", field, rule.Want))
 	}
 	return agent.ToolInputError(field + " has an invalid value")
 }

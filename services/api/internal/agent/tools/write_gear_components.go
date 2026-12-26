@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
@@ -130,7 +131,6 @@ var batchSetActivityGearInputSchema = json.RawMessage(`{
     "activity_ids": {
       "type": "array",
       "items": {"type": "string", "format": "uuid"},
-      "uniqueItems": true,
       "maxItems": 5000
     },
     "selection": {
@@ -511,31 +511,28 @@ func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, 
 	if err := json.Unmarshal(args, &in); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(in.GearID) == "" || in.RoleKey != "primary" {
+	_, canonicalGearID, ok := parseStrictUUID(in.GearID)
+	if !ok || in.RoleKey != "primary" {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
+	in.GearID = canonicalGearID
 	if len(in.ActivityIDs) == 0 {
 		return nil, fmt.Errorf("UNSAFE_SELECTION: batch_set_activity_gear requires prepared concrete activity_ids")
 	}
 	if len(in.Selection) > 0 && string(in.Selection) != "null" && string(in.Selection) != "{}" {
 		return nil, fmt.Errorf("UNSAFE_SELECTION: ExecuteWrite rejects unresolved activity selections")
 	}
-	seen := make(map[string]struct{}, len(in.ActivityIDs))
-	for i, activityID := range in.ActivityIDs {
-		activityID = strings.TrimSpace(activityID)
-		if activityID == "" {
-			return nil, fmt.Errorf("INVALID_ARGUMENT")
-		}
-		if _, ok := seen[activityID]; ok {
-			return nil, fmt.Errorf("INVALID_ARGUMENT: duplicate activity_id")
-		}
-		seen[activityID] = struct{}{}
-		in.ActivityIDs[i] = activityID
+	activityIDs, err := normalizeStrictActivityIDs(in.ActivityIDs, 0)
+	if err != nil {
+		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	if err := assignPrimaryGear(ctx, deps, userID, in.GearID, in.ActivityIDs); err != nil {
+	if len(activityIDs) != len(in.ActivityIDs) {
+		return nil, fmt.Errorf("INVALID_ARGUMENT: duplicate activity_id")
+	}
+	if err := assignPrimaryGear(ctx, deps, userID, in.GearID, activityIDs); err != nil {
 		return nil, err
 	}
-	return map[string]any{"affected_count": len(seen), "gear_id": in.GearID, "role_key": in.RoleKey, "status": "ok"}, nil
+	return map[string]any{"affected_count": len(activityIDs), "gear_id": in.GearID, "role_key": in.RoleKey, "status": "ok"}, nil
 }
 
 func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
@@ -544,8 +541,37 @@ func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string,
 		return nil, err
 	}
 	in.GearID = strings.TrimSpace(in.GearID)
-	if in.GearID == "" || in.RoleKey != "primary" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+	if in.GearID == "" {
+		return nil, agent.ToolInputError("gear_id is required")
+	}
+	_, canonicalGearID, ok := parseStrictUUID(in.GearID)
+	if !ok {
+		return nil, agent.ToolInputError("gear_id must be a UUID")
+	}
+	in.GearID = canonicalGearID
+	if in.RoleKey != "primary" {
+		return nil, agent.ToolInputError("role_key must be primary")
+	}
+	trimmedSelection := bytes.TrimSpace(in.Selection)
+	hasSelection := len(trimmedSelection) > 0 && !bytes.Equal(trimmedSelection, []byte("null"))
+	hasDirectIDs := in.ActivityIDs != nil
+	if hasDirectIDs && hasSelection {
+		return nil, agent.ToolInputError("use either activity_ids or selection, not both")
+	}
+	if !hasDirectIDs && !hasSelection {
+		return nil, agent.ToolInputError("selection or activity_ids is required")
+	}
+	var criteria activitySelectionCriteria
+	if hasSelection {
+		if err := json.Unmarshal(trimmedSelection, &criteria); err != nil {
+			return nil, agent.ToolInputError("selection must be an object")
+		}
+	} else {
+		criteria.ActivityIDs = in.ActivityIDs
+	}
+	normalized, err := normalizeExplicitActivitySelection(criteria, maxBulkTagActivityIDs)
+	if err != nil {
+		return nil, err
 	}
 	owned, err := deps.DB.GearOwnedBy(ctx, in.GearID, userID)
 	if err != nil {
@@ -554,27 +580,13 @@ func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string,
 	if !owned {
 		return nil, fmt.Errorf("FORBIDDEN")
 	}
-	var criteria activitySelectionCriteria
-	if len(in.Selection) > 0 && string(in.Selection) != "null" && string(in.Selection) != "{}" {
-		if err := json.Unmarshal(in.Selection, &criteria); err != nil {
-			return nil, fmt.Errorf("decode selection: %w", err)
-		}
-	} else {
-		criteria.ActivityIDs = in.ActivityIDs
-	}
 	pool, err := readonlyPool(deps)
 	if err != nil {
 		return nil, err
 	}
-	selection, err := resolveActivitySelectionIDs(ctx, pool, userID, criteria, time.Now().UTC(), maxBulkTagActivityIDs)
+	selection, err := resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, time.Now().UTC(), maxBulkTagActivityIDs)
 	if err != nil {
 		return nil, err
-	}
-	if selection.Truncated {
-		return nil, fmt.Errorf("selection matches %d activities; refine below %d before assigning gear", selection.Count, maxBulkTagActivityIDs)
-	}
-	if len(criteria.ActivityIDs) > 0 && selection.Count != len(criteria.ActivityIDs) {
-		return nil, fmt.Errorf("one or more activity_ids are not owned by the user")
 	}
 	prepared := batchSetActivityGearArgs{
 		GearID:      in.GearID,
