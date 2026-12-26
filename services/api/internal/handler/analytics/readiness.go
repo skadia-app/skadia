@@ -86,7 +86,7 @@ func (h *Handler) GetReadiness(w http.ResponseWriter, r *http.Request) {
 
 	snapshot, err := h.DB.GetReadinessSnapshot(r.Context(), userID)
 	if err != nil {
-		writeStoredAnalyticsReadError(w, r, "Internal Error", "readiness read failed", err, "user_id", userID)
+		writeAnalyticsReadError(w, r, "Internal Error", "readiness read failed", err, "user_id", userID)
 		return
 	}
 	row := snapshot.Cache
