@@ -263,10 +263,14 @@ func (b *S3Backend) Delete(ctx context.Context, path string, opts *BackendOpts) 
 }
 
 func (b *S3Backend) Exists(ctx context.Context, path string, opts *BackendOpts) (bool, error) {
+	return b.exists(ctx, path, opts)
+}
+
+func (b *S3Backend) exists(ctx context.Context, path string, opts *BackendOpts, options ...func(*s3.Options)) (bool, error) {
 	_, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(b.bucket(opts)),
 		Key:    aws.String(path),
-	})
+	}, options...)
 	if err != nil {
 		if _, ok := errors.AsType[*s3types.NoSuchKey](err); ok {
 			return false, nil

@@ -716,3 +716,17 @@ func TestLoadEncryptionKeys(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestAllowStorageMismatch(t *testing.T) {
+	withBaseEnv(t)
+	for _, raw := range []string{"", "yes", "TRUE", "false", "true"} {
+		t.Setenv("SKADIA_ALLOW_STORAGE_MISMATCH", raw)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AllowStorageMismatch != (raw == "true") {
+			t.Errorf("unexpected override for %q", raw)
+		}
+	}
+}

@@ -105,6 +105,14 @@ func runServer() {
 	// Settings store — write-through cache over server_settings table.
 	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 
+	backends := newStorageBackends(cfg)
+	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
+	if err := storageReady(ctx, cfg, store); err != nil {
+		slog.Error("storage check failed, server cannot start", "error", storageFailure(cfg, err, "restart the API service"))
+		os.Exit(1)
+	}
+	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
+
 	// Register the worker before any job can reference its ID. Claims
 	// start only after all task definitions and resume hooks are installed.
 	resumeHooks := &legacyResumeHooks{}
@@ -151,11 +159,6 @@ func runServer() {
 	bestEffortsService := &bestefforts.Service{Store: db}
 
 	seedLibraryDefaults(ctx, settingsStore)
-	backends := newStorageBackends(cfg)
-	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
-	if !storageReady(cfg, store) {
-		exitStartup(1)
-	}
 
 	artifactStore, err := buildGDPRArtifactStore(cfg)
 	if err != nil {

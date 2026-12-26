@@ -44,6 +44,11 @@ func runImportCLI(args []string) int {
 	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 	sfs := newStorageBackends(cfg).store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
 
+	if err := storageReady(ctx, cfg, sfs); err != nil {
+		fmt.Fprintf(os.Stderr, "import: aborted: %v\n", storageFailure(cfg, err, "retry api import"))
+		return 1
+	}
+
 	source, err := dataimport.OpenSource(*archivePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "import: open source failed: %v\n", err)

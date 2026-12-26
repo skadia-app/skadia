@@ -51,6 +51,7 @@ type Config struct {
 	StorageBackend        string // "local" (default) or "s3"
 	LibraryBasePath       string // e.g. /data/library
 	LibraryKeepVersions   int    // 0=delete, 1=keep last, -1=keep all
+	AllowStorageMismatch  bool
 	LibrarySyncEnabled    bool
 	LibrarySyncAutoImport bool
 	MaxUserStorageBytes   int64 // Safety-valve quota (0=unlimited, default 50GB)
@@ -246,6 +247,7 @@ func Load() (*Config, error) {
 		StorageBackend:        getEnvDefault("STORAGE_BACKEND", "local"),
 		LibraryBasePath:       getEnvDefault("LIBRARY_BASE_PATH", "/data/library"),
 		LibraryKeepVersions:   parseIntDefault(os.Getenv("LIBRARY_KEEP_VERSIONS"), 1),
+		AllowStorageMismatch:  os.Getenv("SKADIA_ALLOW_STORAGE_MISMATCH") == "true",
 		LibrarySyncEnabled:    os.Getenv("LIBRARY_SYNC_ENABLED") == "true",
 		LibrarySyncAutoImport: os.Getenv("LIBRARY_SYNC_AUTO_IMPORT") == "true",
 		MaxUserStorageBytes:   parseMaxStorageBytes(os.Getenv("MAX_USER_STORAGE_BYTES"), int64(50)*1024*1024*1024),
