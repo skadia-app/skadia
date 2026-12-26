@@ -111,12 +111,50 @@ test_packages_of_the_test_shards() {
   assert_partition "test shards cover every package once" handler-1 database-1 rest-1 rest-2
 }
 
-test_rest_halves_alternate() {
+# The packages with a run time in the script go first, each to the half with
+# less time so far; the others fill up the shorter half. The only package
+# here with a run time is internal/migrate.
+test_rest_halves_follow_the_run_times() {
+  assert_eq "$MODULE/internal/migrate" "$(shard rest-1)" "rest-1 packages"
   assert_eq "$MODULE/cmd/server
+$MODULE/internal/alpha
 $MODULE/internal/bravo
-$MODULE/internal/zulu" "$(shard rest-1)" "rest-1 packages"
-  assert_eq "$MODULE/internal/alpha
-$MODULE/internal/migrate" "$(shard rest-2)" "rest-2 packages"
+$MODULE/internal/zulu" "$(shard rest-2)" "rest-2 packages"
+}
+
+# Entries of the run time table: package and seconds per line.
+rest_seconds() {
+  sed -n "/^rest_seconds='$/,/^'$/p" "$SCRIPT_UNDER_TEST" | sed '1d;$d'
+}
+
+# A package that is new in the middle of the list does not move the packages
+# with a run time.
+test_new_package_keeps_the_long_packages_in_place() {
+  local table before after
+  table="$(rest_seconds | sed -E "s|^([^ ]+) .*|$MODULE/\\1|" | sort)"
+  before="$(PACKAGES="$table" shard rest-1)"
+  after="$(PACKAGES="$(printf '%s\n%s\n' "$table" "$MODULE/internal/dawn" | sort)" shard rest-1 | grep -vFx "$MODULE/internal/dawn")"
+  [[ -n "$before" ]] || fail "no long packages in rest-1"
+  assert_eq "$before" "$after" "long packages of rest-1 after adding a package"
+}
+
+# A renamed or removed package would lose its run time unnoticed.
+test_run_times_name_real_packages() {
+  local name seconds last=999999 count=0
+  while read -r name seconds; do
+    compgen -G "$REPO_ROOT/services/api/$name/*_test.go" >/dev/null \
+      || fail "rest_seconds names $name, which has no tests in services/api"
+    case "$name" in
+      internal/handler | internal/database | internal/migrate/migrations)
+        fail "rest_seconds names $name, which is not one of the other packages" ;;
+    esac
+    [[ "$seconds" =~ ^[1-9][0-9]*$ ]] || fail "rest_seconds: no whole number of seconds for $name"
+    [[ "$seconds" -le "$last" ]] || fail "rest_seconds: $name is not in order, longest first"
+    last="$seconds"
+    count=$((count + 1))
+  done < <(rest_seconds)
+  [[ "$count" -gt 0 ]] || fail "no run times found in the script"
+  assert_eq "" "$(rest_seconds | cut -d' ' -f1 | sort | uniq -d)" "packages listed twice in rest_seconds"
 }
 
 # The two parts of a package carry the same expression, once with -run and
