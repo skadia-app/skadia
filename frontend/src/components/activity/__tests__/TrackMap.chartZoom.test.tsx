@@ -74,6 +74,8 @@ const mapMocks = vi.hoisted(() => {
       this.sources.add(id)
       const source = {
         data: spec.data,
+        tileSize: 512,
+        workerOptions: { geojsonVtOptions: { extent: 8192, tolerance: 6 } },
         setData: vi.fn((data: unknown) => {
           source.data = data
         }),
@@ -438,6 +440,8 @@ describe('TrackMap chart zoom coupling', () => {
     })
 
     expect(map.layers.has('track-line')).toBe(true)
+    // Short, separately colored lines must survive tiling in the new source as well.
+    expect(map.sourceData.get('track')).toMatchObject({ workerOptions: { geojsonVtOptions: { tolerance: 0 } } })
     expect(map.layers.has('highlight-line')).toBe(true)
     expect(map.layers.has('activity-track-summary-pois-layer')).toBe(true)
   })

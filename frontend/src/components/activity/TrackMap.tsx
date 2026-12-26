@@ -18,6 +18,7 @@ import { RESAMPLE_SPACING_M } from '@/lib/trackSummaryConstants'
 import { resampleStreamCoords } from '@/lib/resampleTrackCoords'
 import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import { Mountain } from 'lucide-react'
+import { ensureActivityTrackLayer } from './activityTrackLayer'
 import { useMetricColoring } from './useMetricColoring'
 import MapColorDropdown from './MapColorDropdown'
 import MapColorLegend from './MapColorLegend'
@@ -311,26 +312,7 @@ export default function TrackMap({
         }
       }
 
-      // Full track — populated by useMetricColoring hook (FeatureCollection with per-segment features)
-      if (!map.getSource('track')) {
-        map.addSource('track', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: [] },
-        })
-      }
-      if (!map.getLayer('track-line')) {
-        map.addLayer({
-          id: 'track-line',
-          type: 'line',
-          source: 'track',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: {
-            'line-color': sportColor, // overridden by hook immediately
-            'line-width': 3,
-            'line-opacity': 0.85, // overridden by hook
-          },
-        })
-      }
+      ensureActivityTrackLayer(map, sportColor)
 
       ensureChartHighlight(map, sportColor)
 
