@@ -497,6 +497,8 @@ it('reads an earlier date as read-only, offers a past entry and keeps today’s 
   const maintenance: WorkshopPartMaintenance = {
     tasks: [{ id: 'check', label: 'Inspect tread', state: 'overdue', onOpen: openTask }],
   }
+  const at = '2026-02-10T23:59:59.999999Z'
+  hooks.workshop.mockReturnValue({ data: view({ asOf: at }) })
   show('?asOf=2026-02-10', { onChange, maintenance })
   expect(status()).toBe('Mounted · First bicycle · Front')
   expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
@@ -506,7 +508,17 @@ it('reads an earlier date as read-only, offers a past entry and keeps today’s 
   await user.click(screen.getByRole('button', { name: 'Inspect tread' }))
   expect(openTask).toHaveBeenCalledOnce()
   await user.click(screen.getByRole('button', { name: /add a past entry/i }))
-  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', expect.objectContaining({ name: 'Front tire' }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', tire, undefined, { at })
+})
+
+it('starts a past inventory entry at the resolved activity instant even with an older date in the URL', async () => {
+  respond()
+  const at = '2026-04-15T13:14:15.123Z'
+  hooks.workshop.mockReturnValue({ data: view({ asOf: at }) })
+  const onChange = vi.fn()
+  show('?activity=ride&asOf=2026-02-10', { query: { view: 'inventory' }, onChange })
+  await userEvent.setup().click(screen.getByRole('button', { name: /add a past entry/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', tire, undefined, { at })
 })
 
 it('shows the part at an earlier day chosen in its history and leaves the page as it is', async () => {

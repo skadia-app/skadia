@@ -362,7 +362,7 @@ export function PartDetail({
         <button
           type="button"
           className={secondaryClass}
-          onClick={() => (day ? onChange('backdate', row, undefined, { at: day }) : onChange('backdate', row))}
+          onClick={() => onChange('backdate', row, undefined, { at: day ?? detail.data?.asOf })}
         >
           {t('workshop.parts.actions.backdate')}
         </button>
