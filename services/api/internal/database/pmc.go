@@ -3,7 +3,9 @@ package database
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +38,33 @@ func (db *DB) ActivityDay(ctx context.Context, userID, activityID string, starte
 			  ON a.user_id = u.id AND a.id = NULLIF($2::text, '')::uuid
 			WHERE u.id = $1`, userID, activityID, startedAt, broken).Scan(&day)
 	})
+	if err != nil {
+		return "", fmt.Errorf("resolve activity day: %w", err)
+	}
+	return day, nil
+}
+
+// activityDayIn is the rule of ActivityDay for a start, a recorded zone and an
+// account zone that the caller has read in tx. Only these two zones are
+// checked: one that the database does not know counts as not recorded, for the
+// account as UTC. Any other failure is returned.
+func activityDayIn(ctx context.Context, tx pgx.Tx, startedAt time.Time, recorded, account *string) (string, error) {
+	var zones []string
+	if recorded != nil && *recorded != "" {
+		zones = append(zones, *recorded)
+	}
+	if account != nil {
+		zones = append(zones, *account)
+	}
+	unknown, err := unknownTimeZones(zones, func(zone string) error { return checkStoredTimeZone(ctx, tx, zone) })
+	if err != nil {
+		return "", fmt.Errorf("resolve activity day: %w", err)
+	}
+	var day string
+	err = tx.QueryRow(ctx, `
+		SELECT `+activityLoadDaySQL("$1::timestamptz", "$4::text[]")+`::text
+		FROM (SELECT $2::text AS timezone) a CROSS JOIN (SELECT $3::text AS timezone) u`,
+		startedAt, recorded, account, slices.AppendSeq([]string{}, maps.Keys(unknown))).Scan(&day)
 	if err != nil {
 		return "", fmt.Errorf("resolve activity day: %w", err)
 	}

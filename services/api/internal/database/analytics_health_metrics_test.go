@@ -117,7 +117,7 @@ func TestGetHealthMetricsSparseSources(t *testing.T) {
 		{Name: "stress", Current: 25.5, Unit: "pts", Points: []database.HealthMetricPoint{{Date: "2025-01-02", Value: 0}, {Date: "2025-01-31", Value: 25.5}}},
 		{Name: "body_battery", Current: 80, Unit: "pts", Points: []database.HealthMetricPoint{{Date: "2025-01-02", Value: 0}, {Date: "2025-01-31", Value: 80}}},
 	}
-	got, err := db.GetHealthMetrics(context.Background(), userID, from, to)
+	got, err := db.GetHealthMetrics(context.Background(), userID, from, &to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestGetHealthMetricsSparseSources(t *testing.T) {
 		{"all null sleep", userID, from.AddDate(0, 0, 8), from.AddDate(0, 0, 8)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := db.GetHealthMetrics(context.Background(), tc.id, tc.from, tc.to)
+			got, err := db.GetHealthMetrics(context.Background(), tc.id, tc.from, &tc.to)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestGetHealthMetricsSparseObservationTrends(t *testing.T) {
 		{Name: "sleep_score", Current: 30, Unit: "pts", Trend: 200, Points: scorePoints},
 		{Name: "steps", Current: 2, Unit: "steps", Points: stepsPoints},
 	}
-	got, err := db.GetHealthMetrics(context.Background(), id, from, from.AddDate(0, 0, 30))
+	got, err := db.GetHealthMetrics(context.Background(), id, from, new(from.AddDate(0, 0, 30)))
 	if err != nil {
 		t.Fatal(err)
 	}

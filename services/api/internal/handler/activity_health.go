@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -11,18 +13,19 @@ import (
 // for the night/morning before the given activity.
 // GET /api/v1/activities/{id}/health-context
 func (h *Handler) GetActivityHealthContext(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	activity, _, ok := h.requireActivity(w, r, userID)
+	userID, activityID, ok := requireActivityRequestIDs(w, r)
 	if !ok {
 		return
 	}
 
-	hc, err := h.DB.GetHealthContextForActivity(r.Context(), userID, activity.ID, activity.StartedAt)
+	// The reader checks the activity in the snapshot of its health values.
+	hc, err := h.DB.GetHealthContextForActivity(r.Context(), userID, activityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
 	if err != nil {
-		slog.Error("get health context failed", "activity_id", activity.ID, "error", err)
+		slog.Error("get health context failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get health context", r.URL.Path)
 		return
 	}

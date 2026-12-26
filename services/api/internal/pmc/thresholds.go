@@ -98,15 +98,15 @@ func activityThresholds(ctx context.Context, db *database.DB, userID, activityID
 	if err != nil {
 		return nil, err
 	}
-	summaries, err := db.GetHealthDailySummaries(ctx, userID, dateStr, dateStr)
+	summary, err := db.StoredHealthDailySummary(ctx, userID, dateStr)
 	if err != nil {
 		return nil, err
 	}
-	if len(summaries) > 0 {
-		if daily := summaries[0].RestingHeartRate; daily != nil && *daily > 0 {
+	if summary != nil {
+		if daily := summary.RestingHeartRate; daily != nil && *daily > 0 {
 			t.RestingHR = *daily
 			t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
-		} else if mean := summaries[0].RestingHeartRate7dAvg; mean != nil && *mean > 0 {
+		} else if mean := summary.RestingHeartRate7dAvg; mean != nil && *mean > 0 {
 			t.RestingHR = *mean
 			t.Sources["resting_hr"] = "health_daily_summary_7d_avg:" + dateStr
 		}

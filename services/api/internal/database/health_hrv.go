@@ -62,13 +62,21 @@ func (db *DB) RecentHRVByDay(ctx context.Context, userID string, days int) (map[
 	return values, nil
 }
 
-// GetHealthHRV returns the HRV series of the user, see ReadHealthHRV.
+// GetHealthHRV returns the HRV series of the user in one account-bound
+// snapshot, see ReadHealthHRV. An empty bound defaults as in
+// healthRead.dateRange.
 func (db *DB) GetHealthHRV(ctx context.Context, userID, from, to string) ([]model.HealthHRVEntry, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	return ReadHealthHRV(ctx, db.Pool, userID, zone, from, to)
+	return healthValue(ctx, db, userID, func(r *healthRead) ([]model.HealthHRVEntry, error) {
+		from, to, err := r.dateRange(ctx, from, to)
+		if err != nil {
+			return nil, err
+		}
+		profile, err := r.accountProfile(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return ReadHealthHRV(ctx, r.tx, r.userID, profile.TimeZone, from, to)
+	})
 }
 
 // ReadHealthHRV returns every single reading, a separate entry per day with a
@@ -97,7 +105,7 @@ func ReadHealthHRV(ctx context.Context, q healthReader, userID, zone, from, to s
 		SELECT `+localDay+`, user_id, measured_at_utc, rmssd_ms, sdrr_ms,
 		       avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
 		       time_of_day, source_type, extra_data, created_at
-		FROM health_snapshots CROSS JOIN window_bounds`+localDayJoin+measurementFilter, userID, from, to, zone)
+		FROM public.health_snapshots CROSS JOIN window_bounds`+localDayJoin+measurementFilter, userID, from, to, zone)
 	if err != nil {
 		return nil, fmt.Errorf("query health hrv: %w", err)
 	}
@@ -173,33 +181,33 @@ func (d HRVDay) entries(userID string) []model.HealthHRVEntry {
 	return out
 }
 
-// GetLatestHealthHRV returns the newer of the last value of a day and the last
+// latestHealthHRV returns the newer of the last value of a day and the last
 // weekly mean, on the same day the value of the day. It looks up the last
 // readings first so that only their days are evaluated.
-func (db *DB) GetLatestHealthHRV(ctx context.Context, userID string) (*model.HealthHRVEntry, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
+func latestHealthHRV(ctx context.Context, r *healthRead) (*model.HealthHRVEntry, error) {
+	profile, err := r.accountProfile(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var last *time.Time
-	if err := db.Pool.QueryRow(ctx, `SELECT GREATEST(
-			(SELECT measured_at_utc FROM health_snapshots WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY measured_at_utc DESC LIMIT 1),
-			(SELECT ts FROM health_hrv_night_values WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY ts DESC LIMIT 1),
-			(SELECT calendar_date::timestamp AT TIME ZONE 'UTC' FROM health_readiness_scores
+	if err := r.tx.QueryRow(ctx, `SELECT GREATEST(
+			(SELECT measured_at_utc FROM public.health_snapshots WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY measured_at_utc DESC LIMIT 1),
+			(SELECT ts FROM public.health_hrv_night_values WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY ts DESC LIMIT 1),
+			(SELECT calendar_date::timestamp AT TIME ZONE 'UTC' FROM public.health_readiness_scores
 			  WHERE user_id = $1 AND hrv_weekly_avg_ms > 0 ORDER BY calendar_date DESC LIMIT 1))`,
-		userID).Scan(&last); err != nil {
+		r.userID).Scan(&last); err != nil {
 		return nil, fmt.Errorf("find latest hrv: %w", err)
 	}
 	if last == nil {
 		return nil, nil
 	}
-	days, err := hrvDaysAround(ctx, db.Pool, userID, zone, *last)
+	days, err := hrvDaysAround(ctx, r.tx, r.userID, profile.TimeZone, *last)
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range slices.Backward(days) {
 		// The value of the day comes last.
-		if entries := d.entries(userID); len(entries) > 0 {
+		if entries := d.entries(r.userID); len(entries) > 0 {
 			return &entries[len(entries)-1], nil
 		}
 	}

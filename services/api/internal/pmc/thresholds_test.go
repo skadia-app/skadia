@@ -107,7 +107,7 @@ func TestEffectiveThresholds_RestingHR(t *testing.T) {
 		if err != nil || th.RestingHR != tc.want {
 			t.Errorf("activity zone %q: thresholds = %+v, %v, want RHR %d", tc.zone, th, err, tc.want)
 		}
-		hc, err := db.GetHealthContextForActivity(ctx, userID, id, start)
+		hc, err := db.GetHealthContextForActivity(ctx, userID, id)
 		if err != nil {
 			t.Fatal(err)
 		}

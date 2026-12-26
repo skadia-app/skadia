@@ -603,9 +603,12 @@ func TestStepsImporter_LastTrainingLoadOfDay(t *testing.T) {
 						t.Fatal(errs)
 					}
 				}
-				load, err := p.DB.GetLatestHealthTrainingLoad(t.Context(), p.UserID)
-				if err != nil || load == nil || *load.ATLAcute != tc.want {
-					t.Errorf("load: %+v %v", load, err)
+				overview, err := p.DB.GetHealthOverview(t.Context(), p.UserID)
+				if err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				if load := overview.LatestTrainingLoad; load == nil || *load.ATLAcute != tc.want {
+					t.Errorf("load: %+v", load)
 				}
 			}
 		})

@@ -57,7 +57,7 @@ func TestTrainingLoadCountsLegs(t *testing.T) {
 		SELECT $1, unnest($2::date[]), 50`, seed.UserID, []string{"2026-02-01", "2026-02-02", "2026-03-11", "2026-04-13", "2026-04-21"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.GetHRVCorrelation(ctx, seed.UserID, from, to)
+	got, err := db.GetHRVCorrelation(ctx, seed.UserID, from, &to)
 	if err != nil {
 		t.Fatal(err)
 	}

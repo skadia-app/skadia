@@ -145,7 +145,14 @@ func TestManualHealthMobileCalendar(t *testing.T) {
 		t.Errorf("timestamped pressure: %+v %v", pressures, err)
 	}
 	post("sleep", `{"deep_seconds":1000}`, 200)
-	night, err := h.DB.GetLatestHealthSleep(ctx, uid)
+	latestNight := func() (*model.HealthSleep, error) {
+		overview, err := h.DB.GetHealthOverview(ctx, uid)
+		if err != nil {
+			return nil, err
+		}
+		return overview.LatestSleep, nil
+	}
+	night, err := latestNight()
 	midnight := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
 	if err != nil || night == nil || !night.SleepStartUTC.Equal(midnight) || !night.SleepEndUTC.Equal(midnight) || *night.DeepSeconds != 1000 {
 		t.Fatalf("stage-only night %+v %v", night, err)
@@ -154,7 +161,7 @@ func TestManualHealthMobileCalendar(t *testing.T) {
 	post("sleep", `{"sleep_start_utc":"2025-01-02T03:00:00Z","sleep_end_utc":"2025-01-02T11:00:00Z"}`, 200)
 	post("sleep", `{"sleep_start_utc":"2025-01-02T12:00:00Z"}`, 200) // half a window changes nothing
 	post("sleep", `{"deep_seconds":3600}`, 200)
-	night, err = h.DB.GetLatestHealthSleep(ctx, uid)
+	night, err = latestNight()
 	if err != nil || night == nil || night.DeepSeconds == nil || *night.DeepSeconds != 3600 || night.SleepEndUTC.UTC().Hour() != 11 {
 		t.Fatalf("night %+v %v", night, err)
 	}

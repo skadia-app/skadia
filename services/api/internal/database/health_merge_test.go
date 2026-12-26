@@ -193,7 +193,7 @@ func TestHealthConfirmedEntry(t *testing.T) {
 		if err := write(step.source, step.state, step.grams); err != step.err {
 			t.Fatalf("step %d: %v, want %v", i, err, step.err)
 		}
-		row, err := db.GetLatestHealthWeight(t.Context(), uid)
+		row, err := latestHealthRow(t.Context(), db, uid, weightRecords)
 		if err != nil || row.WeightG != step.want {
 			t.Errorf("step %d: %+v %v, want %d", i, row, err, step.want)
 		}
@@ -214,7 +214,7 @@ func TestHealthWeightBMI(t *testing.T) {
 	}
 	check := func(want float64) {
 		t.Helper()
-		latest, err := db.GetLatestHealthWeight(t.Context(), uid)
+		latest, err := latestHealthRow(t.Context(), db, uid, weightRecords)
 		if err != nil || latest.BMI == nil || *latest.BMI != want {
 			t.Errorf("latest: %+v %v, want %g", latest, err, want)
 		}
@@ -304,7 +304,7 @@ func TestHealthWeightBMIWithoutHeight(t *testing.T) {
 			WeightG: step.grams, SourceType: "garmin", Origin: model.HealthOrigin{ExportState: step.state}}); err != nil {
 			t.Fatal(err)
 		}
-		row, err := db.GetLatestHealthWeight(t.Context(), uid)
+		row, err := latestHealthRow(t.Context(), db, uid, weightRecords)
 		if err != nil || row.WeightG != step.grams || row.BMI == nil || *row.BMI != step.want {
 			t.Errorf("%s: %+v %v, want BMI %g", step.state, row, err, step.want)
 		}

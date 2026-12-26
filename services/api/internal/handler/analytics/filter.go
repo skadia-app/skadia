@@ -51,31 +51,38 @@ type AnalyticsFilter struct {
 	ExcludeGear []uuid.UUID // unit must not use any of these gear items
 }
 
+// parseDateOnlyBounds reads only the "from" and "to" calendar-date params.
+// A missing or invalid lower bound is zero; a missing or invalid upper bound
+// is nil, distinct from an explicitly requested 0001-01-01. Callers choose
+// their own default upper bound.
+func parseDateOnlyBounds(r *http.Request) (from time.Time, to *time.Time) {
+	q := r.URL.Query()
+	from, _ = time.Parse(time.DateOnly, q.Get("from"))
+	if end, err := time.Parse(time.DateOnly, q.Get("to")); err == nil {
+		to = &end
+	}
+	return
+}
+
 // parseDateOnly reads only the "from" and "to" query params (YYYY-MM-DD).
 // All other query params are silently ignored. This is intentional for
 // pure-aggregate handlers whose DB queries do not apply activity filters.
 // from defaults to the zero value (no lower bound); to defaults to now.
 func parseDateOnly(r *http.Request) (from, to time.Time) {
-	q := r.URL.Query()
-	if v := q.Get("from"); v != "" {
-		from, _ = time.Parse(time.DateOnly, v)
+	from, end := parseDateOnlyBounds(r)
+	if end != nil {
+		return from, *end
 	}
-	to = time.Now()
-	if v := q.Get("to"); v != "" {
-		if t, err := time.Parse(time.DateOnly, v); err == nil {
-			to = t
-		}
-	}
-	return
+	return from, time.Now()
 }
 
 // accountDates is parseDateOnly for values stored per calendar day: without a
 // valid "to" the range ends on the account's current day, which can differ from the
 // server's. If that day cannot be read, it answers the request and ok is false.
 func (h *Handler) accountDates(w http.ResponseWriter, r *http.Request, userID string) (from, to time.Time, ok bool) {
-	from, to = parseDateOnly(r)
-	if _, err := time.Parse(time.DateOnly, r.URL.Query().Get("to")); err == nil {
-		return from, to, true
+	from, end := parseDateOnlyBounds(r)
+	if end != nil {
+		return from, *end, true
 	}
 	to, ok = h.accountToday(w, r, userID)
 	return from, to, ok

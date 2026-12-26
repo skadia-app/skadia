@@ -129,7 +129,7 @@ func (f visibilityFixture) assertCounted(t *testing.T, wantID string, wantDistan
 	if err != nil || len(zones) != 1 || zones[0].TotalSeconds != 600 {
 		t.Errorf("zone distribution = %+v, err = %v; want 600 s", zones, err)
 	}
-	hrv, err := f.db.GetHRVCorrelation(ctx, f.userID, f.day, f.day.AddDate(0, 0, 1))
+	hrv, err := f.db.GetHRVCorrelation(ctx, f.userID, f.day, new(f.day.AddDate(0, 0, 1)))
 	if err != nil || len(hrv) != 1 || hrv[0].DailyTSS != 50 {
 		t.Errorf("hrv correlation = %+v, err = %v; want load 50", hrv, err)
 	}

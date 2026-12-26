@@ -31,7 +31,7 @@ func TestGetHRVCorrelation(t *testing.T) {
 	}
 
 	day := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
-	got, err := db.GetHRVCorrelation(ctx, uid, day, day.AddDate(0, 0, 1))
+	got, err := db.GetHRVCorrelation(ctx, uid, day, new(day.AddDate(0, 0, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestGetWeightAnalyticsUsesLocalDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	got, err := db.GetWeightAnalytics(ctx, uid, day, day.AddDate(0, 0, 1))
+	got, err := db.GetWeightAnalytics(ctx, uid, day, new(day.AddDate(0, 0, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestGetWeightAnalyticsUsesLocalDays(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("weights = %v, want %v", got, want)
 	}
-	last, err := db.GetLatestHealthWeight(ctx, uid)
+	last, err := latestHealthRow(ctx, db, uid, weightRecords)
 	if err != nil || last == nil || last.CalendarDate != "2026-01-04" {
 		t.Errorf("latest weight = %+v, %v; want 2026-01-04", last, err)
 	}

@@ -47,3 +47,21 @@ func TestHealthAnalyticsEndOnAccountDay(t *testing.T) {
 		}
 	}
 }
+
+// A failed read answers with a fixed text. Its cause can describe the
+// database and stays in the log.
+func TestHealthAnalyticsKeepReadFailureOutOfAnswer(t *testing.T) {
+	h := &Handler{DB: &database.DB{Pool: testdb.Open(t)}}
+	// An account without a profile: the readers cannot tell its day.
+	id := uuid.NewString()
+	for name, get := range map[string]http.HandlerFunc{"hrv": h.GetHRV, "hrv/correlation": h.GetHRVCorrelation,
+		"sleep": h.GetSleep, "weight": h.GetWeight, "health-metrics": h.GetHealthMetrics} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/"+name, nil)
+		rec := httptest.NewRecorder()
+		get(rec, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, id)))
+		body := rec.Body.String()
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(body, "failed to read health values") || strings.Contains(body, "profile") {
+			t.Errorf("%s: %d %s, want a failure without its cause", name, rec.Code, body)
+		}
+	}
+}

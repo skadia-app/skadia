@@ -69,6 +69,7 @@ func TestAccountReadsSurviveAPIProcessRestart(t *testing.T) {
 			}
 			assertAccountRestartReads(t, client, baseURL, session.Token, account, accounts[1-i].activity)
 			assertAccountRestartLiftWorkoutReads(t, client, baseURL, session.Token, account, accounts[1-i])
+			assertAccountRestartHealthReads(t, client, baseURL, session.Token, account, accounts[1-i])
 		}
 		client.CloseIdleConnections()
 		process.stop(t)
@@ -85,6 +86,8 @@ type accountRestartFixture struct {
 	liftEnabled           bool
 	elapsed, zoneIndex    int
 	zoneHigh, minPo2      float64
+	heightCM, weightG     int
+	restingHR             int
 }
 
 func seedAccountRestartFixtures(t *testing.T, db *database.DB) []accountRestartFixture {
@@ -144,6 +147,7 @@ func seedAccountRestartFixtures(t *testing.T, db *database.DB) []accountRestartF
 			t.Fatal("could not seed synthetic exclusion")
 		}
 		seedAccountRestartLiftWorkout(t, db, &account, start, i)
+		seedAccountRestartHealth(t, db, &account, start, i)
 		accounts = append(accounts, account)
 	}
 	return accounts
@@ -612,5 +616,5 @@ func accountRestartDatabaseState(t *testing.T, db *database.DB) string {
 		)::text`).Scan(&snapshot); err != nil {
 		t.Fatal("could not snapshot synthetic account read permissions")
 	}
-	return snapshot
+	return snapshot + accountRestartHealthState(t, db)
 }
