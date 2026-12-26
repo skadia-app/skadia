@@ -91,7 +91,7 @@ export function TemplateEditor({
             type="button"
             key={name}
             onClick={() => insert(name)}
-            className="rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-700 hover:border-accent-500 dark:border-neutral-600 dark:text-neutral-200"
+            className="rounded border border-neutral-300 px-2 py-1 text-xs text-neutral-700 hover:border-accent-DEFAULT dark:border-neutral-600 dark:text-neutral-200"
           >
             {'{' + name + '}'}
           </button>

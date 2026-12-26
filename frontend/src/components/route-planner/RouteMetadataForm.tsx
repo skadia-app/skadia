@@ -115,13 +115,13 @@ function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: 
               }}
               className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-sm rounded-md transition-colors text-left cursor-pointer ${
                 selectedSet.has(tag.id)
-                  ? 'bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-700 dark:text-accent-300'
+                  ? 'bg-accent-100 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100'
                   : 'hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-800 dark:text-neutral-200'
               }`}
             >
               <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
               <span>{tag.name}</span>
-              {selectedSet.has(tag.id) && <span className="ml-auto text-accent-DEFAULT text-xs">&#10003;</span>}
+              {selectedSet.has(tag.id) && <span className="ml-auto text-xs">&#10003;</span>}
             </button>
           ))}
         </div>

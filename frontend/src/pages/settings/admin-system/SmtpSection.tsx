@@ -112,7 +112,7 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
           type="button"
           onClick={handleTestEmail}
           disabled={!smtpConfigured || testingEmail}
-          className="text-sm text-accent-500 hover:text-accent-600 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="text-sm text-neutral-900 dark:text-neutral-100 underline decoration-accent-DEFAULT underline-offset-2 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {testingEmail ? t('settings.adminSystem.smtp.sending') : t('settings.adminSystem.smtp.sendTest')}
         </button>

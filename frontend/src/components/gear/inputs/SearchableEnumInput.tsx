@@ -256,13 +256,13 @@ export default function SearchableEnumInput({
                   onClick={() => choose(opt.key)}
                   className={`block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 cursor-pointer ${
                     activeIndex === idx
-                      ? 'bg-accent-50 dark:bg-accent-900/30'
+                      ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
                       : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
                   }`}
                 >
                   {optionLabel(opt, language)}
                   {opt.detail && (
-                    <span className="block text-xs text-neutral-600 dark:text-neutral-400">{opt.detail}</span>
+                    <span className="block text-xs text-neutral-600 dark:text-neutral-300">{opt.detail}</span>
                   )}
                 </button>
               </Fragment>
@@ -278,9 +278,9 @@ export default function SearchableEnumInput({
               aria-selected={false}
               onMouseDown={e => e.preventDefault()}
               onClick={chooseCustom}
-              className={`block w-full px-3 py-2 text-left text-sm text-neutral-500 dark:text-neutral-400 italic cursor-pointer ${
+              className={`block w-full px-3 py-2 text-left text-sm text-neutral-600 dark:text-neutral-300 italic cursor-pointer ${
                 activeIndex === filtered.length
-                  ? 'bg-accent-50 dark:bg-accent-900/30'
+                  ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
                   : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
               }`}
             >

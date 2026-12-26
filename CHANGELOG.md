@@ -222,6 +222,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Restaurants, huts, parking lots and other places mapped as outlines appear after the next import of a region, including automatic updates. The map, search and reachable area use the same point inside each outline. Airfields mapped as closed ways are imported once. Existing stops and places on activities change when you reprocess those activities.
 - Parking lots marked as private or closed to access are hidden on the map and in reachable areas. Search and the assistant can still find them.
 - Place searches filtered by amenity now find restaurants, parking lots and other matching places. Reachable areas list only places inside the displayed boundary.
+- The administration Save button, the assistant button in Insights and selected controls are visible in the light theme.
 - The pages for places and areas offer editing and archiving only to accounts that may do it, and saving a place or area sends only what you changed. Before, someone who may only change the name of an area could not save it. An area whose outline is not closed is refused with `400` instead of `500`.
 - Activity details now show a message when disciplines, the combined track, dive details, heart rate and power zones, or best efforts cannot be loaded. The activity list also reports a failed discipline load when a multisport row is expanded; reopening the row tries again. Empty results are not shown as errors.
 

@@ -56,7 +56,7 @@ export default function AdminSystemTab() {
         <button
           type="button"
           onClick={() => refetch()}
-          className="text-sm text-accent-500 hover:text-accent-600 cursor-pointer transition-colors"
+          className="text-sm text-neutral-900 dark:text-neutral-100 underline decoration-accent-DEFAULT underline-offset-2 cursor-pointer transition-colors"
         >
           {t('common.retry')}
         </button>

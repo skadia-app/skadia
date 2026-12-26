@@ -57,7 +57,7 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-screen">
-        <div className="animate-spin h-8 w-8 border-2 border-accent border-t-transparent rounded-full" />
+        <div className="animate-spin h-8 w-8 border-2 border-accent-DEFAULT border-t-transparent rounded-full" />
       </div>
     )
   }

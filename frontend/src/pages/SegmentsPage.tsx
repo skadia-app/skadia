@@ -576,7 +576,7 @@ export default function SegmentsPage() {
               setSelectionMode(m => !m)
               setSelectedIds(new Set())
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${selectionMode ? 'border-accent-DEFAULT bg-accent-50 dark:bg-accent-900/20 text-accent-700 dark:text-accent-400' : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${selectionMode ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100' : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
           >
             {selectionMode ? t('segmentsList.actions.done') : t('segmentsList.actions.select')}
           </button>
@@ -1009,12 +1009,10 @@ export default function SegmentsPage() {
               onClick={() => (selectionMode ? toggleSelect(segment.id) : navigate(`/segments/${segment.id}`))}
               className={`relative rounded-xl border p-4 transition-all cursor-pointer group ${
                 selectionMode && selectedIds.has(segment.id)
-                  ? 'border-accent-DEFAULT bg-accent-50 dark:bg-accent-900/20 shadow-sm'
+                  ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 shadow-sm'
                   : 'border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700 hover:shadow-sm'
               } ${
-                segment.visibility === 'private' && segment.created_by !== me?.user_id
-                  ? 'opacity-60 ring-1 ring-neutral-600'
-                  : ''
+                segment.visibility === 'private' && segment.created_by !== me?.user_id ? 'ring-1 ring-neutral-600' : ''
               }`}
             >
               {selectionMode && (
@@ -1023,7 +1021,7 @@ export default function SegmentsPage() {
                   checked={selectedIds.has(segment.id)}
                   onChange={() => toggleSelect(segment.id)}
                   onClick={e => e.stopPropagation()}
-                  className="absolute top-3 left-3 h-4 w-4 accent-primary z-10 cursor-pointer"
+                  className="absolute top-3 left-3 h-4 w-4 accent-accent-DEFAULT z-10 cursor-pointer"
                 />
               )}
               <div className={`flex items-start justify-between mb-2 ${selectionMode ? 'pl-6' : ''}`}>
@@ -1118,7 +1116,7 @@ export default function SegmentsPage() {
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-300">
                 {segment.distance_m != null && <span>{formatDistance(segment.distance_m)}</span>}
                 {segment.elevation_gain_m != null && segment.elevation_gain_m > 0 && (
                   <span>+{formatElevation(segment.elevation_gain_m)}</span>
@@ -1126,15 +1124,13 @@ export default function SegmentsPage() {
                 <span>
                   {t('segmentDetail.stats.efforts', { count: segment.effort_count })}
                   {segment.ridden_count > 0 && (
-                    <span className="text-neutral-400 ml-1">
+                    <span className="ml-1">
                       · {t('segmentsList.cards.ownEfforts', { count: segment.ridden_count })}
                     </span>
                   )}
                 </span>
                 {!!segment.segment_type_meta?.surface && (
-                  <span className="text-neutral-400 italic">
-                    {surfaceLabel(String(segment.segment_type_meta.surface))}
-                  </span>
+                  <span className="italic">{surfaceLabel(String(segment.segment_type_meta.surface))}</span>
                 )}
                 {segment.course_kind === 'checkpoint_sequence' && segment.control_summary && (
                   <span>
