@@ -4837,7 +4837,10 @@
       "siblingGain": "Valeur confirmée du fichier · {{name}}",
       "siblingLoss": "{{name}} · Descente importée, parfois complétée, ou calculée si absente",
       "missing": "Valeur manquante",
-      "withoutLift": "Hors remontées mécaniques"
+      "withoutLift": "Hors remontées mécaniques",
+      "selectedAtMerge": "Sélection lors de la fusion",
+      "savedGps": "Source GPS enregistrée",
+      "otherTotals": "La source exacte des autres indicateurs est inconnue"
     },
     "chartTabs": {
       "all": "Tout",

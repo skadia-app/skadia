@@ -172,6 +172,8 @@ const FIELDS: FieldDef[] = [
   },
 ]
 
+export const CORE_FUSION_FIELDS = FIELDS.filter(field => field.category === 'core')
+
 // ── Category divider rows ─────────────────────────────────────────────────────
 
 const CATEGORY_LABEL_KEYS: Record<FieldCategory, string | null> = {

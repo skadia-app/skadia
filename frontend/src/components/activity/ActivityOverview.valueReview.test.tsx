@@ -2,17 +2,14 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, RecordingGroup } from '@/api/types'
 import type { ValueCheck, ValueMetricState } from '@/api/valueCheck'
+import { clearToken, setToken } from '@/lib/auth'
 import { i18n } from '@/i18n/i18n'
 import { recordingGroup, recordingMember } from '@/test/recordingGroup'
 import ActivityOverview from './ActivityOverview'
 
-vi.mock('@/api/client', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/api/client')>()),
-  apiClient: vi.fn(() => Promise.reject(new Error('no requests expected'))),
-}))
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: vi.fn(), removeToast: vi.fn(), clearGroup: vi.fn() }),
 }))
@@ -130,7 +127,13 @@ function renderOverview(vc: ValueCheck | null | undefined, entry = '/activities/
 const probe = () => screen.getByTestId('location').textContent
 const dialog = () => screen.queryByRole('dialog', { name: 'Correct values' })
 
+afterEach(() => {
+  clearToken()
+  vi.restoreAllMocks()
+})
+
 beforeEach(async () => {
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no requests expected'))
   await i18n.changeLanguage('en')
 })
 
@@ -438,10 +441,12 @@ describe('recording origins', () => {
   })
 
   it('withholds cached evidence during invalidation, on errors and on version disagreement', async () => {
-    const { client, change } = show({ ...grouped, value_check: vc } as Activity, vc)
+    const detail = { ...grouped, value_check: vc }
+    const { client, change } = show(detail, vc)
     const source = () => screen.queryByText(/Cleaned GPS track/)
     expect(source()).toBeInTheDocument()
     for (const [key, data] of [
+      [['activity', grouped.id], detail],
       [['activity-value-check', grouped.id], vc],
       [['recording-group', group.id], group],
     ] as const) {
@@ -483,6 +488,22 @@ describe('recording origins', () => {
     expect(screen.queryByText('Distance')).toBeNull()
   })
 
+  it('keeps verified methods on a merge and checks the descent independently', () => {
+    show(
+      { ...grouped, source: 'fusion', recording_group_id: null },
+      check({
+        distance: metric({ effective_source: 'gps' }),
+        elevation: metric({ effective_source: 'dem', effective_value: 745, effective_loss_value: 854 }),
+        moving_time: metric({ effective_source: 'recording', effective_value: 9973 }),
+      }),
+      null,
+    )
+    expect(screen.getByText(i18n.t('valueCheck.source.gps'))).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('valueCheck.source.dem'))).toBeInTheDocument()
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('does not claim a parser method for imported totals in a merge, including in the dialog', () => {
     show(
       { ...grouped, source: 'fusion', recording_group_id: null },
@@ -500,4 +521,196 @@ describe('recording origins', () => {
     expect(within(screen.getByRole('dialog')).getByText('Unknown')).toBeInTheDocument()
     expect(screen.queryByText(i18n.t('valueCheck.fileOrigin.parser_derived'))).toBeNull()
   })
+})
+
+describe('saved merge selections', () => {
+  function delayedResponse() {
+    let resolve!: (response: Response) => void
+    const promise = new Promise<Response>(done => {
+      resolve = done
+    })
+    return { promise, resolve }
+  }
+
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const pair = (field_key: string, n: number) => ({ field_key, source_id: id(n) })
+  const merged: Activity = { ...ACTIVITY, id: id(0), source: 'fusion', avg_heart_rate: 144 }
+  const source = (n: number, name?: string) => ({ ...ACTIVITY, id: id(n), recording_device_name: name })
+  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Selected at merge' }))
+  function view(
+    activity: Activity,
+    group?: RecordingGroup,
+    client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } }),
+  ) {
+    const tree = (item: Activity) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityOverview activity={item} recordingGroup={group} bestEfforts={[]} nearMisses={[]} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const rendered = render(tree(activity))
+    return { client, change: (next: Activity) => rendered.rerender(tree(next)) }
+  }
+  function choice(key: string) {
+    return screen.getByText(key, { selector: 'dt' }).nextElementSibling
+  }
+  it('uses the seven saved series, confirmed members and cached details, without attributing the average', () => {
+    const group = recordingGroup(3)
+    group.members[0] = { ...recordingMember(1), activity_id: id(0), is_fused: true }
+    group.members[1] = { ...recordingMember(2), activity_id: id(1), source_device: null }
+    group.members[2] = { ...recordingMember(3), activity_id: id(2), recording_device_name: 'Watch' }
+    const client = new QueryClient()
+    client.setQueryData(['activity', id(3)], source(3, 'Watch'))
+    client.setQueryData(['activity', id(4)], {
+      ...source(4, 'Old name'),
+      source: 'fusion',
+      fusion_memberships: [pair('hr', 6)],
+    })
+    view(
+      {
+        ...merged,
+        source: 'upload',
+        recording_group_id: group.id,
+        fusion_memberships: [
+          pair('hr', 2),
+          pair('hr', 2),
+          pair('gps', 1),
+          pair('gps', 2),
+          pair('speed', 3),
+          pair('altitude', 4),
+          pair('power', 1),
+          pair('power', 2),
+          pair('_', 5),
+          pair('stance_time', 5),
+          pair('cadence', 0),
+          { field_key: 'temperature', source_id: 'invalid' },
+        ],
+      },
+      group,
+      client,
+    )
+    expect(screen.queryByText('Heart rate')).toBeNull()
+    toggle()
+    expect(screen.getAllByRole('definition')).toHaveLength(7)
+    expect(choice('Heart rate')).toHaveTextContent('Watch (3)')
+    expect(choice('Speed')).toHaveTextContent('Watch (4)')
+    expect(choice('GPS track')).toHaveTextContent('Combined')
+    expect(choice('Elevation profile')).toHaveTextContent('Combined (5)')
+    for (const key of ['Power', 'Cadence', 'Temperature']) expect(choice(key)).toHaveTextContent('Unknown')
+    expect(screen.getByText(/144/).parentElement).not.toHaveTextContent('Watch')
+    expect(screen.getByText(/individual source of the other metrics/)).toBeInTheDocument()
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('recognizes the fused member without memberships but keeps a contributing recording ordinary', () => {
+    const group = recordingGroup(2)
+    group.members[0].is_fused = true
+    group.members[1].fusion_source_count = 1
+    const ordinary = { ...ACTIVITY, id: group.members[1].activity_id, recording_group_id: group.id }
+    const { change } = view(ordinary, group)
+    expect(screen.queryByRole('button', { name: 'Selected at merge' })).toBeNull()
+    change({ ...ordinary, id: group.members[0].activity_id })
+    toggle()
+    expect(screen.getByText('The individual source of the other metrics is unknown')).toBeInTheDocument()
+    expect(screen.queryByRole('definition')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('reserves slots before replies arrive, shares one request per source, and keeps missing names local', async () => {
+    const first = delayedResponse()
+    vi.mocked(fetch)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(Response.json(source(2)))
+    view({
+      ...merged,
+      source: 'upload',
+      fusion_memberships: [pair('gps', 2), pair('hr', 1), pair('hr', 1), pair('speed', 2)],
+    })
+    expect(fetch).not.toHaveBeenCalled()
+    toggle()
+    expect(await screen.findAllByText('Recording 2')).toHaveLength(2)
+    expect(choice('Saved GPS source')).toHaveTextContent('Recording 2')
+    first.resolve(Response.json({ ...source(1), title: 'Title only', recording_device_id: id(9) }))
+    expect(await screen.findByText('Recording 1')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(id(9))
+    expect(fetch).toHaveBeenCalledTimes(2)
+    toggle()
+    toggle()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('is silent when collapsed and makes one logical detail request that can renew the session after 401', async () => {
+    const token = (iat: number) => `header.${btoa(JSON.stringify({ sub: 'test', iat }))}.signature`
+    setToken(token(1))
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ token: token(2) }))
+      .mockResolvedValueOnce(Response.json(source(1, 'Computer')))
+    view({ ...merged, fusion_memberships: [pair('hr', 1), pair('power', 1)] })
+    expect(fetch).not.toHaveBeenCalled()
+    toggle()
+    expect(await screen.findAllByText('Computer')).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/activities/' + id(1))
+    expect(vi.mocked(fetch).mock.calls[2][0]).toBe(vi.mocked(fetch).mock.calls[0][0])
+  })
+
+  it('isolates unavailable, wrong-account and wrong-id answers without automatic retries', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ ...source(2, 'Wrong account'), user_id: 'elsewhere' }))
+      .mockResolvedValueOnce(Response.json(source(7, 'Wrong id')))
+      .mockResolvedValueOnce(Response.json(source(4, 'Verified')))
+    const { client } = view({
+      ...merged,
+      fusion_memberships: [pair('hr', 1), pair('gps', 2), pair('cadence', 3), pair('temperature', 4)],
+    })
+    toggle()
+    await screen.findByText('Verified')
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    for (const key of ['Heart rate', 'GPS track', 'Cadence']) expect(choice(key)).toHaveTextContent('Unknown')
+    expect(document.body).not.toHaveTextContent('Wrong')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    await act(() => client.invalidateQueries({ queryKey: ['activity', id(4)] }))
+    expect(screen.queryByText('Verified')).toBeNull()
+    expect(screen.queryByText(i18n.t('common.loading'))).toBeNull()
+    expect(screen.queryByRole('definition')).toBeNull()
+    expect(screen.getByText('Unknown', { selector: 'div[id] > p:first-child' })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('skips all loads above six distinct sources and collapses unknown choices to one line', () => {
+    view({
+      ...merged,
+      fusion_memberships: ['gps', 'hr', 'speed', 'power', 'cadence', 'temperature', 'altitude'].map((key, i) =>
+        pair(key, i + 1),
+      ),
+    })
+    toggle()
+    expect(screen.queryByRole('definition')).toBeNull()
+    expect(screen.getByText('Unknown', { selector: 'div[id] > p:first-child' })).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([{ id: id(8) }, { user_id: 'other' }])(
+    'drops late replies when the opened recording changes %o',
+    async changeTo => {
+      const late = delayedResponse()
+      vi.mocked(fetch).mockReturnValueOnce(late.promise)
+      const original = { ...merged, fusion_memberships: [pair('gps', 1)] }
+      const { client, change } = view(original)
+      toggle()
+      expect(choice('GPS track')).toHaveTextContent(i18n.t('common.loading'))
+      change({ ...merged, ...changeTo, fusion_memberships: [pair('hr', 2)] })
+      late.resolve(Response.json(source(1, 'Late reply')))
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+      expect(screen.queryByText('Late reply')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Selected at merge' })).toHaveAttribute('aria-expanded', 'false')
+      change(original)
+      expect(screen.getByRole('button', { name: 'Selected at merge' })).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Late reply')).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    },
+  )
 })

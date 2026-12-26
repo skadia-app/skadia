@@ -4837,7 +4837,10 @@
       "siblingGain": "Confirmed file value · {{name}}",
       "siblingLoss": "{{name}} · Imported descent, possibly supplemented, or calculated if missing",
       "missing": "Value missing",
-      "withoutLift": "Excluding lift rides"
+      "withoutLift": "Excluding lift rides",
+      "selectedAtMerge": "Selected at merge",
+      "savedGps": "Saved GPS source",
+      "otherTotals": "The individual source of the other metrics is unknown"
     },
     "chartTabs": {
       "all": "All",

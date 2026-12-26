@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { Activity, RecordingGroup } from '@/api/types'
 import type { ValueCheck } from '@/api/valueCheck'
 import { usePendingValueMetrics } from '@/hooks/useActivityValueCheck'
+import { useFusionChoices } from '@/hooks/useFusionChoices'
 import { canonicalUuid } from '@/lib/uuid'
 import { totalOrigins, type ReadState, recordingContext } from '@/lib/valueCheckOrigins'
 import { valueCheckQueryKey } from '@/lib/valueCheckQueryKeys'
@@ -43,7 +44,8 @@ export function useRecordingOrigins(
   const pending = usePendingValueMetrics(id)
   const grouped = !!activity.recording_group_id || !!group
   const currentGroup = grouped && groupState === 'ready' ? group : undefined
-  const context = recordingContext(t, activity, currentGroup)
+  const choices = useFusionChoices(activity, currentGroup, detail === 'ready' && (!grouped || groupState !== 'pending'))
+  const context = recordingContext(t, activity, currentGroup, choices.others)
   const { fused, labels } = context
   const groupRead = grouped && groupState === 'ready' && !currentGroup ? 'error' : groupState
   const origins = totalOrigins(t, activity, context, check, { detail, group: groupRead, check: checkState, pending })
@@ -54,5 +56,5 @@ export function useRecordingOrigins(
     const name = detail === 'ready' && labels.get(canonicalUuid(id))
     subtitle = t('activityDetail.overview.opened', { name: name || t('common.unknown') })
   }
-  return { context, origins, subtitle }
+  return { context, origins, subtitle, choices }
 }

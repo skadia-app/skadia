@@ -1,3 +1,4 @@
+import { FusionChoices } from '@/components/activity/FusionChoices'
 import { useRecordingOrigins } from '@/hooks/useRecordingOrigins'
 import { useTranslation } from 'react-i18next'
 import type { Activity, RecordingGroup, StreamPoint } from '@/api/types'
@@ -42,7 +43,7 @@ export default function ActivityOverview({
   const { t } = useTranslation()
   const valueDialog = useValueReviewDialog()
   const polling = useValueCheckPolling(activity.id)
-  const { context, origins, subtitle } = useRecordingOrigins(
+  const { context, origins, subtitle, choices } = useRecordingOrigins(
     activity,
     recordingGroup,
     valueCheck,
@@ -87,6 +88,8 @@ export default function ActivityOverview({
           activeActivityId={activeActivityId ?? activity.id}
           onActiveActivityChange={onActiveActivityChange}
         />
+
+        {context.fused && <FusionChoices choices={choices} labels={context.labels} />}
 
         {activity.sport_type !== 'multisport' && (
           <div className="mt-3">

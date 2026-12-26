@@ -4837,7 +4837,10 @@
       "siblingGain": "Valore confermato del file · {{name}}",
       "siblingLoss": "{{name}} · Discesa importata, talvolta integrata, o calcolata se assente",
       "missing": "Valore mancante",
-      "withoutLift": "Senza impianti di risalita"
+      "withoutLift": "Senza impianti di risalita",
+      "selectedAtMerge": "Scelta al momento della fusione",
+      "savedGps": "Fonte GPS salvata",
+      "otherTotals": "La singola fonte delle altre metriche è sconosciuta"
     },
     "chartTabs": {
       "all": "Tutto",
