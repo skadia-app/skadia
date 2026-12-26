@@ -87,11 +87,11 @@ env_is_set_or_file() {
     env_is_set "$key" || env_is_set "${key}_FILE"
 }
 
-# encryption_key_variable — prints which variable holds the key the API encrypts
-# with, empty if none does. Same order as services/api/internal/secretstore/ring.go.
-encryption_key_variable() {
+# Preserve the order in which earlier versions selected the writing key.
+OLDER_ENCRYPTION_KEYS=({SETTINGS,OAUTH,LLM,KOMOOT}_ENCRYPTION_KEY)
+older_encryption_key_variable() {
     local key
-    for key in ENCRYPTION_KEY {SETTINGS,OAUTH,LLM,KOMOOT}_ENCRYPTION_KEY; do
+    for key in "${OLDER_ENCRYPTION_KEYS[@]}"; do
         if env_is_set_or_file "$key"; then
             printf '%s\n' "$key"
             return 0

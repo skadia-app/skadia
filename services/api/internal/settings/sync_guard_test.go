@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // projectRoot resolves the repository root relative to this package.
@@ -44,12 +46,8 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 		"JWT_SECRET_FILE":               true,
 		"ENCRYPTION_KEY_FILE":           true,
 		"ENCRYPTION_KEY_PREVIOUS_FILE":  true,
-		"OAUTH_ENCRYPTION_KEY_FILE":     true,
 		"STRAVA_CLIENT_SECRET_FILE":     true,
 		"GOOGLE_CLIENT_SECRET_FILE":     true,
-		"LLM_ENCRYPTION_KEY_FILE":       true,
-		"KOMOOT_ENCRYPTION_KEY_FILE":    true,
-		"SETTINGS_ENCRYPTION_KEY_FILE":  true,
 		"BOOTSTRAP_ADMIN_PASSWORD_FILE": true,
 		// Internal/experimental routing feature flags (not end-user config)
 		"ROUTING_BIDIRECTIONAL": true,
@@ -63,6 +61,28 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 	composeData, err := os.ReadFile(filepath.Join(root, "docker-compose.yml"))
 	if err != nil {
 		t.Fatalf("reading docker-compose.yml: %v", err)
+	}
+
+	// The API needs the retired names only to detect an incomplete upgrade.
+	// Keep them out of new installations but require independent pass-through.
+	var compose struct {
+		Services struct {
+			API struct {
+				Environment map[string]string
+			}
+		}
+	}
+	if err := yaml.Unmarshal(composeData, &compose); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"SETTINGS", "OAUTH", "LLM", "KOMOOT"} {
+		for _, suffix := range []string{"_ENCRYPTION_KEY", "_ENCRYPTION_KEY_FILE"} {
+			name := prefix + suffix
+			composeOnlyVars[name] = true
+			if compose.Services.API.Environment[name] != "${"+name+":-}" {
+				t.Errorf("Compose must pass %s directly to the API for the startup check", name)
+			}
+		}
 	}
 
 	envData, err := os.ReadFile(filepath.Join(root, ".env.example"))
@@ -151,11 +171,6 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		"GARAGE_ACCESS_KEY":    true,
 		"GARAGE_SECRET_KEY":    true,
 		"SMTP_PASSWORD":        true,
-		// Older variables, optional since there is ENCRYPTION_KEY.
-		"SETTINGS_ENCRYPTION_KEY": true,
-		"OAUTH_ENCRYPTION_KEY":    true,
-		"LLM_ENCRYPTION_KEY":      true,
-		"KOMOOT_ENCRYPTION_KEY":   true,
 		// Has a dev default in .env.example — user must change for production.
 		"POSTGRES_PASSWORD": true,
 	}

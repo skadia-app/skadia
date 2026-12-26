@@ -3,7 +3,6 @@ package reencrypt
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
@@ -17,8 +16,7 @@ type Usage struct {
 	// CanStore is false without a key to store values with.
 	CanStore bool       `json:"can_store"`
 	Keys     []KeyUsage `json:"keys"`
-	// Outdated counts the readable values that are not stored with the current key
-	// in the current format.
+	// Outdated counts the readable values that are not stored with the current key.
 	Outdated int `json:"outdated"`
 	// Settled is true once this process has done all its runs. What is outdated
 	// then stays so until the next start.
@@ -54,7 +52,6 @@ func (s *Service) Usage(ctx context.Context) (Usage, error) {
 	for _, k := range s.secrets.Keys() {
 		usage.Keys = append(usage.Keys, KeyUsage{Variables: k.Variables, Current: k.Current})
 	}
-	current := s.secrets.CurrentPrefix()
 	for _, c := range columns {
 		values, err := c.values(ctx, s.pool, "")
 		if err != nil {
@@ -71,7 +68,7 @@ func (s *Service) Usage(ctx context.Context) (Usage, error) {
 				continue
 			}
 			usage.Keys[key].Values++
-			if current != "" && !strings.HasPrefix(v.stored, current) {
+			if usage.CanStore && !usage.Keys[key].Current {
 				usage.Outdated++
 			}
 		}

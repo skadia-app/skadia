@@ -35,8 +35,8 @@ function renderSection() {
   )
 }
 
-const earlier = (values: number, name = 'ENCRYPTION_KEY_PREVIOUS', position?: number) => ({
-  variables: [{ name, position }],
+const earlier = (values: number, position = 1) => ({
+  variables: [{ name: 'ENCRYPTION_KEY_PREVIOUS', position }],
   current: false,
   values,
 })
@@ -64,16 +64,14 @@ describe('EncryptionSection', () => {
 
   it('releases a key only when no value needs it and the server has finished', async () => {
     show({
-      keys: [
-        earlier(2, 'ENCRYPTION_KEY_PREVIOUS', 1),
-        earlier(0, 'ENCRYPTION_KEY_PREVIOUS', 2),
-        earlier(0, 'LLM_ENCRYPTION_KEY'),
-      ],
+      keys: [earlier(2), earlier(0, 2), earlier(0, 3)],
     })
     const items = await screen.findAllByRole('listitem')
     expect(items.map(item => item.textContent)).toEqual([
       expect.stringMatching(/ENCRYPTION_KEY_PREVIOUS \(Nr\. 1\).*2 Werte brauchen/),
-      expect.stringMatching(/ENCRYPTION_KEY_PREVIOUS \(Nr\. 2\)LLM_ENCRYPTION_KEY.*kannst du sie entfernen/),
+      expect.stringMatching(
+        /ENCRYPTION_KEY_PREVIOUS \(Nr\. 2\)ENCRYPTION_KEY_PREVIOUS \(Nr\. 3\).*kannst du sie entfernen/,
+      ),
     ])
   })
 
@@ -91,11 +89,15 @@ describe('EncryptionSection', () => {
     })
     const [komoot, models] = await screen.findAllByRole('listitem')
     expect(komoot).toHaveTextContent(
-      /Komoot.*2 Werte sind mit einem Schlüssel.*1 Wert gehört an eine andere Stelle.*neu bei Komoot anmelden/,
+      /Komoot.*2 Werte brauchen einen fehlenden Schlüssel.*älteres Format.*1 Wert gehört an eine andere Stelle.*neu bei Komoot anmelden/,
     )
     expect(models).toHaveTextContent(/fehlt die Adresse.*KI & ML/)
     expect(models).not.toHaveTextContent(/0 Werte/)
-    expect(screen.getByText(/trage ihn in ENCRYPTION_KEY_PREVIOUS ein .* Sonst/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Sicherung.*separat.*Zwischenversion.*d80cdfd79c.*trage ihn in ENCRYPTION_KEY_PREVIOUS ein .* Falls beides/,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('does not ask for values again that cannot be stored', async () => {
@@ -105,22 +107,25 @@ describe('EncryptionSection', () => {
       unusable: [{ store: 'komoot_credentials', no_key: 1, misplaced: 0, no_address: 0 }],
     })
     expect(await screen.findByRole('listitem')).not.toHaveTextContent(/anmelden/)
-    expect(screen.getByText(/trage ihn in ENCRYPTION_KEY ein/)).not.toHaveTextContent(/Sonst/)
+    expect(screen.getByText(/trage ihn in ENCRYPTION_KEY ein/)).not.toHaveTextContent(/Falls beides/)
   })
 
-  it.each([
-    ['ENCRYPTION_KEY', true],
-    ['SETTINGS_ENCRYPTION_KEY', false],
-  ])('says for %s and another variable with the same key which one is enough: %s', async (name, enough) => {
-    show({ keys: [{ variables: [{ name }, { name: 'LLM_ENCRYPTION_KEY' }], current: true, values: 3 }] })
-    await screen.findByText('LLM_ENCRYPTION_KEY')
-    expect(screen.queryAllByText(/Derselbe Schlüssel/)).toHaveLength(enough ? 1 : 0)
+  it('identifies only the repeated entry in the list of previous keys', async () => {
+    show({
+      keys: [
+        { variables: [{ name: 'ENCRYPTION_KEY' }, ...earlier(0, 2).variables], current: true, values: 3 },
+        earlier(1),
+      ],
+      outdated: 1,
+    })
+    await screen.findByText(/Derselbe Schlüssel/)
+    expect(screen.getByRole('listitem')).toHaveTextContent(/Nr\. 1.*1 Wert braucht/)
   })
 
   it('does not ask to enter mails again', async () => {
     show({ unusable: [{ store: 'email_outbox', no_key: 1, misplaced: 0, no_address: 0 }] })
     expect(await screen.findByRole('listitem')).toHaveTextContent(/verfallen/)
-    expect(screen.queryByText(/Sonst/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Falls beides/)).not.toBeInTheDocument()
   })
 
   it('loads again until the server has finished, and shows no earlier numbers after an error', async () => {

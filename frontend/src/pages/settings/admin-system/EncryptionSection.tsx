@@ -75,7 +75,7 @@ function Usage({ usage }: { usage: EncryptionUsage }) {
         <div className="space-y-2">
           <h3 className={HEADING_CLASS}>{t('settings.adminSystem.encryption.currentKey')}</h3>
           <Variables variables={current.variables} />
-          {current.variables.length > 1 && current.variables.some(({ name }) => name === 'ENCRYPTION_KEY') && (
+          {current.variables.some(({ name }) => name === 'ENCRYPTION_KEY_PREVIOUS') && (
             <p className={HINT_CLASS}>{t('settings.adminSystem.encryption.currentKeyRepeated')}</p>
           )}
         </div>
@@ -112,6 +112,7 @@ function Usage({ usage }: { usage: EncryptionUsage }) {
           {missing.length > 0 && (
             <p className={HINT_CLASS}>
               {t('settings.adminSystem.encryption.addMissingKey', {
+                revision: 'd80cdfd79c',
                 variable: usage.can_store ? 'ENCRYPTION_KEY_PREVIOUS' : 'ENCRYPTION_KEY',
               })}
               {usage.can_store &&
