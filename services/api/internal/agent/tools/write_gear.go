@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -60,7 +63,11 @@ var updateGearMetadataInputSchema = json.RawMessage(`{
         "brand": {"type": "string"},
         "model_name": {"type": "string"},
         "notes": {"type": "string"},
-        "attributes": {"type": "object"}
+        "attribute_changes": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Named attribute keys to set; unmentioned attributes stay unchanged. Values cannot be null; remove attributes on the gear page."
+        }
       },
       "additionalProperties": false,
       "minProperties": 1
@@ -130,6 +137,7 @@ func UpdateGearMetadataTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
+		PrepareWrite:         prepareUpdateGearMetadata,
 		SummaryForUser:       summarizeUpdateGearMetadata,
 		SummaryParams:        []string{"fields", "gear"},
 		ExecuteWrite:         executeUpdateGearMetadata,
@@ -181,11 +189,11 @@ type createGearArgs struct {
 type updateGearMetadataArgs struct {
 	GearID string `json:"gear_id"`
 	Fields struct {
-		Name       *string        `json:"name"`
-		Brand      *string        `json:"brand"`
-		ModelName  *string        `json:"model_name"`
-		Notes      *string        `json:"notes"`
-		Attributes map[string]any `json:"attributes"`
+		Name             *string        `json:"name,omitempty"`
+		Brand            *string        `json:"brand,omitempty"`
+		ModelName        *string        `json:"model_name,omitempty"`
+		Notes            *string        `json:"notes,omitempty"`
+		AttributeChanges map[string]any `json:"attribute_changes,omitempty"`
 	} `json:"fields"`
 }
 
@@ -257,29 +265,176 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	return map[string]any{"affected_id": g.ID, "gear_id": g.ID, "components": componentResults, "status": "ok"}, nil
 }
 
-func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+func parseUpdateGearMetadataArgs(args json.RawMessage) (updateGearMetadataArgs, database.GearMetadataPatch, error) {
 	if err := validateArgs("update_gear_metadata", updateGearMetadataInputSchema, args); err != nil {
-		return nil, err
+		return updateGearMetadataArgs{}, database.GearMetadataPatch{}, err
 	}
 	var in updateGearMetadataArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return nil, err
+		return in, database.GearMetadataPatch{}, err
 	}
-	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
-		return nil, err
+	in.GearID = strings.TrimSpace(in.GearID)
+	if in.GearID == "" {
+		return in, database.GearMetadataPatch{}, agent.ToolInputError("gear_id is required")
 	}
-	update := &model.GearUpdate{
-		Name:       trimPtr(in.Fields.Name),
-		Brand:      trimPtr(in.Fields.Brand),
-		Model:      trimPtr(in.Fields.ModelName),
-		Notes:      in.Fields.Notes,
-		Attributes: in.Fields.Attributes,
+	_, canonicalGearID, ok := parseStrictUUID(in.GearID)
+	if !ok {
+		return in, database.GearMetadataPatch{}, agent.ToolInputError("gear_id must be a UUID")
 	}
-	g, err := updateGear(ctx, deps, userID, in.GearID, update)
+	in.GearID = canonicalGearID
+	if in.Fields.Name != nil {
+		trimmed := strings.TrimSpace(*in.Fields.Name)
+		if trimmed == "" {
+			return in, database.GearMetadataPatch{}, agent.ToolInputError("fields.name must not be empty")
+		}
+		in.Fields.Name = &trimmed
+	}
+	var attrChanges map[string]any
+	if in.Fields.AttributeChanges != nil {
+		var err error
+		attrChanges, err = parseUpdateGearAttributeChanges(in.Fields.AttributeChanges)
+		if err != nil {
+			return in, database.GearMetadataPatch{}, err
+		}
+		in.Fields.AttributeChanges = attrChanges
+	}
+	patch := database.GearMetadataPatch{
+		Name:             trimPtr(in.Fields.Name),
+		Brand:            trimPtr(in.Fields.Brand),
+		Model:            trimPtr(in.Fields.ModelName),
+		Notes:            in.Fields.Notes,
+		AttributeChanges: attrChanges,
+	}
+	return in, patch, nil
+}
+
+func parseUpdateGearAttributeChanges(raw map[string]any) (map[string]any, error) {
+	if len(raw) == 0 {
+		return nil, agent.ToolInputError("fields.attribute_changes must not be empty")
+	}
+	attrChanges := make(map[string]any, len(raw))
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		if strings.TrimSpace(key) == "" {
+			return nil, agent.ToolInputError("attribute_changes keys must not be empty")
+		}
+		val := raw[key]
+		if key == "serial_number" {
+			if val == nil {
+				return nil, agent.ToolInputError("serial_number cannot be removed here; edit it on the gear page")
+			}
+			s, ok := val.(string)
+			if !ok {
+				return nil, agent.ToolInputError("serial_number must be a non-empty string")
+			}
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				return nil, agent.ToolInputError("serial_number cannot be empty; remove it on the gear page")
+			}
+			attrChanges[key] = trimmed
+			continue
+		}
+		if val == nil {
+			if _, known := gearpkg.LookupAttribute(key); known {
+				return nil, agent.ToolInputError(key + " cannot be null; remove attributes on the gear page")
+			}
+			return nil, agent.ToolInputError("attribute_changes values must not be null; remove attributes on the gear page")
+		}
+		attrChanges[key] = val
+	}
+	return attrChanges, nil
+}
+
+func mapGearMetadataPatchError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if patchErr, ok := errors.AsType[*database.GearMetadataPatchError](err); ok {
+		return agent.ToolInputError(patchErr.Message)
+	}
+	if invalid, ok := errors.AsType[*database.WorkshopInvalidError](err); ok {
+		return mapWorkshopInvalidGearPatchError(invalid)
+	}
+	if errors.Is(err, database.ErrGearNotFound) {
+		return fmt.Errorf("FORBIDDEN")
+	}
+	if errors.Is(err, database.ErrGearNotEditable) {
+		return agent.ToolInputError("gear cannot be modified in its current review status")
+	}
+	if errors.Is(err, database.ErrGearWritePathChanged) {
+		return fmt.Errorf("WORKSHOP_BUSY: equipment state changed while applying the update; try again")
+	}
+	return workshopToolError(err)
+}
+
+func mapWorkshopInvalidGearPatchError(err *database.WorkshopInvalidError) error {
+	switch err.Condition {
+	case database.WorkshopInvalidIdentity:
+		return agent.ToolInputError("gear details are invalid")
+	case database.WorkshopInvalidHistory:
+		return fmt.Errorf("WORKSHOP_REVIEW_REQUIRED: %s", workshopToolExplanations[database.WorkshopConflictHistory])
+	case database.WorkshopInvalidUnsettled:
+		return fmt.Errorf("WORKSHOP_REVIEW_REQUIRED: %s", workshopToolExplanations[database.WorkshopConflictReview])
+	case database.WorkshopInvalidInactive:
+		return fmt.Errorf("WORKSHOP_BUSY: equipment state changed while applying the update; try again")
+	case database.WorkshopInvalidDecided:
+		return agent.ToolInputError("gear cannot be modified in its current review status")
+	default:
+		return agent.ToolInputError("gear update could not be applied")
+	}
+}
+
+func prepareUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
+	in, patch, err := parseUpdateGearMetadataArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"affected_id": g.ID, "gear_id": g.ID, "status": "ok"}, nil
+	if deps == nil || deps.DB == nil {
+		return nil, fmt.Errorf("database is not configured")
+	}
+	gearName, err := deps.DB.PrepareGearMetadataPatch(ctx, userID, in.GearID, patch)
+	if err != nil {
+		return nil, mapGearMetadataPatchError(err)
+	}
+	preparedArgs, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	fieldNames := updateGearFieldNames(in)
+	fields := strings.Join(fieldNames, ", ")
+	preview := map[string]any{
+		"kind":      "update_gear_metadata",
+		"gear_id":   in.GearID,
+		"gear_name": gearName,
+		"fields":    fieldNames,
+	}
+	if len(in.Fields.AttributeChanges) > 0 {
+		preview["attribute_keys"] = slices.Sorted(maps.Keys(in.Fields.AttributeChanges))
+	}
+	return &PreparedWrite{
+		Summary:       fmt.Sprintf("Update gear %s: %s", gearName, fields),
+		SummaryParams: map[string]any{"gear": gearName, "fields": fields},
+		Preview:       preview,
+		Args:          preparedArgs,
+	}, nil
+}
+
+func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+	in, patch, err := parseUpdateGearMetadataArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	if deps == nil || deps.DB == nil || deps.Tx == nil {
+		return nil, fmt.Errorf("database transaction is not configured")
+	}
+	unchanged, err := deps.DB.ApplyGearMetadataPatchAssistant(ctx, deps.Tx, userID, in.GearID, patch)
+	if err != nil {
+		return nil, mapGearMetadataPatchError(err)
+	}
+	res := map[string]any{"affected_id": in.GearID, "gear_id": in.GearID, "status": "ok"}
+	if unchanged {
+		res["unchanged"] = true
+	}
+	return res, nil
 }
 
 func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, update *model.GearUpdate) (g *model.Gear, err error) {
@@ -415,8 +570,8 @@ func normalizeAgentComponentType(typeKey string) (string, error) {
 }
 
 func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	var in updateGearMetadataArgs
-	if err := json.Unmarshal(args, &in); err != nil {
+	in, _, err := parseUpdateGearMetadataArgs(args)
+	if err != nil {
 		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
@@ -539,9 +694,7 @@ func updateGearFieldNames(in updateGearMetadataArgs) []string {
 	if in.Fields.Notes != nil {
 		fields = append(fields, "notes")
 	}
-	if in.Fields.Attributes != nil {
-		fields = append(fields, "attributes")
-	}
+	fields = append(fields, slices.Sorted(maps.Keys(in.Fields.AttributeChanges))...)
 	if len(fields) == 0 {
 		fields = append(fields, "metadata")
 	}

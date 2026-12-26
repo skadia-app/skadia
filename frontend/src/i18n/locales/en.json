@@ -10574,6 +10574,7 @@
         },
         "tag": "Tag",
         "gear": "Gear",
+        "fields": "Fields",
         "name": "Name",
         "rule": {
           "warning": "Sensitive actions",

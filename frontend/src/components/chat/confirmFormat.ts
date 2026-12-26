@@ -99,6 +99,12 @@ function formatPreview(
     if (mode) lines.push(`${t('chatPage.confirm.preview.action')}: ${formatMode(mode, t)}`)
     const gearName = textValue(preview.gear_name)
     if (gearName) lines.push(`${t('chatPage.confirm.preview.gear')}: ${gearName}`)
+    if (kind === 'update_gear_metadata') {
+      const changedFields = uniqueStrings(preview.fields, preview.attribute_keys)
+      if (changedFields.length > 0) {
+        lines.push(`${t('chatPage.confirm.preview.fields')}: ${changedFields.join(', ')}`)
+      }
+    }
     const routeName = textValue(preview.name)
     if (routeName) lines.push(`${t('chatPage.confirm.preview.name')}: ${routeName}`)
     const profile = textValue(preview.profile)
@@ -146,6 +152,22 @@ function formatExternalReadPurpose(purpose: string, t: TFunction): string {
 
 export function textValue(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value : ''
+}
+
+function uniqueStrings(...lists: unknown[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      const text = textValue(item)
+      if (text && !seen.has(text)) {
+        seen.add(text)
+        out.push(text)
+      }
+    }
+  }
+  return out
 }
 
 function formatObjectLines(record: Record<string, unknown>, prefix: string): string {

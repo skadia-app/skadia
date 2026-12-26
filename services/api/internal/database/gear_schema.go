@@ -60,23 +60,32 @@ func (db *DB) GetGearCatalogForDisplay(ctx context.Context, userID string) (gear
 	return db.gearCatalog(ctx, userID, true)
 }
 
-func (db *DB) gearCatalog(ctx context.Context, userID string, recorded bool) (gear.AccountCatalog, *gear.PersonalCatalog, error) {
-	tx, err := db.workshopTx(ctx, userID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return gear.AccountCatalog{}, nil, err
-	}
-	defer tx.Rollback(ctx)
+func loadGearCatalogTx(ctx context.Context, q Querier, userID string) (gear.AccountCatalog, *gear.PersonalCatalog, error) {
 	var personal *gear.PersonalCatalog
-	err = tx.QueryRow(ctx, `SELECT a.payload->'catalog' FROM workshop_operations a
+	err := q.QueryRow(ctx, `SELECT a.payload->'catalog' FROM workshop_operations a
  WHERE a.user_id=$1 AND a.kind='catalog'
  AND NOT EXISTS (SELECT FROM workshop_operations b WHERE b.user_id=a.user_id AND b.supersedes=a.id)
  ORDER BY a.sequence DESC LIMIT 1`, userID).Scan(&personal)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return gear.AccountCatalog{}, nil, err
 	}
-	base, err := baseGearSchema(ctx, tx, userID)
+	base, err := baseGearSchema(ctx, q, userID)
 	if err != nil {
 		return gear.AccountCatalog{}, nil, err
+	}
+	c, err := resolveGearCatalog(base, personal)
+	return c, personal, err
+}
+
+func (db *DB) gearCatalog(ctx context.Context, userID string, recorded bool) (gear.AccountCatalog, *gear.PersonalCatalog, error) {
+	tx, err := db.workshopTx(ctx, userID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return gear.AccountCatalog{}, nil, err
+	}
+	defer tx.Rollback(ctx)
+	c, personal, err := loadGearCatalogTx(ctx, tx, userID)
+	if err != nil {
+		return c, personal, err
 	}
 	var identities []*workshop.Identity
 	if recorded {
@@ -86,10 +95,6 @@ func (db *DB) gearCatalog(ctx context.Context, userID string, recorded bool) (ge
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return gear.AccountCatalog{}, nil, err
-	}
-	c, err := resolveGearCatalog(base, personal)
-	if err != nil {
-		return c, personal, err
 	}
 	return workshop.CatalogWithTypes(c, identities), personal, nil
 }

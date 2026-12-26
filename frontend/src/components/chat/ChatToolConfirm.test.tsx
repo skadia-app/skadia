@@ -75,6 +75,31 @@ describe('ChatToolConfirm', () => {
     expect(screen.getByText(/\"name\": \"Kette\"/)).toBeInTheDocument()
   })
 
+  it('renders update_gear_metadata preview field names and attribute keys on one localized line without values', () => {
+    const { container } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'update_gear_metadata',
+          summary: 'Update gear Dive Tank: notes, volume, serial_number',
+          preview: {
+            kind: 'update_gear_metadata',
+            gear_id: '11111111-1111-1111-1111-111111111111',
+            gear_name: 'Dive Tank',
+            fields: ['notes', 'volume'],
+            attribute_keys: ['volume', 'serial_number'],
+            attribute_changes: { serial_number: 'SN-HIDDEN-123' },
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+
+    expect(container).toHaveTextContent(/Gear:\s*Dive Tank/)
+    expect(container).toHaveTextContent(/Felder:\s*notes, volume, serial_number/)
+    expect(container).not.toHaveTextContent('SN-HIDDEN-123')
+  })
+
   it('renders compact activity sample fields from backend previews', () => {
     render(
       <ChatToolConfirm

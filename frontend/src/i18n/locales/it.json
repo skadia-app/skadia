@@ -10574,6 +10574,7 @@
         },
         "tag": "Tag",
         "gear": "Gear",
+        "fields": "Campi",
         "name": "Nome",
         "rule": {
           "warning": "Azioni sensibili",

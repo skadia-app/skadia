@@ -10574,6 +10574,7 @@
         },
         "tag": "Tag",
         "gear": "Équipement",
+        "fields": "Champs",
         "name": "Nom",
         "rule": {
           "warning": "Actions sensibles",

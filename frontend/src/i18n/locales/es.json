@@ -10574,6 +10574,7 @@
         },
         "tag": "Tag",
         "gear": "Equipamiento",
+        "fields": "Campos",
         "name": "Nombre",
         "rule": {
           "warning": "Acciones sensibles",

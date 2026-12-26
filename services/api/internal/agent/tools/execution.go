@@ -300,7 +300,7 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			switch toolName {
 			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods",
-				"bulk_tag_activities", "batch_set_activity_gear":
+				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata":
 				return schemaInputError(compiled, invalid)
 			}
 		}
