@@ -96,7 +96,7 @@ func TestEffectiveThresholds_ZonesOrder(t *testing.T) {
 	}
 
 	// Defaults must not stand in for values that cannot be read.
-	for _, statement := range []string{"FROM training_zones", "ftp_w", "FROM health_daily"} {
+	for _, statement := range []string{"FROM training_zones", "ftp_w", "FROM public.health_daily"} {
 		failing := &database.DB{Pool: testdb.OpenFailing(t, statement)}
 		if got, err := EffectiveThresholds(t.Context(), failing, user, 2, 7, time.Now()); !errors.Is(err, context.Canceled) {
 			t.Errorf("failed read of %q: thresholds %+v, error %v, want that of the read", statement, got, err)

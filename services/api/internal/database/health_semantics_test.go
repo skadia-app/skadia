@@ -33,6 +33,35 @@ func insertHealthTestUser(t *testing.T, db *DB, timezone string) string {
 	return uid
 }
 
+// latestHealthRow reads the last row of one health table in a snapshot of
+// its own, as the health overview reads each of them in its snapshot.
+func latestHealthRow[T any](ctx context.Context, db *DB, userID string, h healthRows[T]) (*T, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) (*T, error) { return latestHealth(ctx, r, h) })
+}
+
+// latestHRVEntry is latestHealthRow for the HRV value of the overview.
+func latestHRVEntry(ctx context.Context, db *DB, userID string) (*model.HealthHRVEntry, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) (*model.HealthHRVEntry, error) { return latestHealthHRV(ctx, r) })
+}
+
+// insertHealthTestActivity stores an activity of the account that starts at
+// start, for the readers that take the day from the stored activity.
+func insertHealthTestActivity(t *testing.T, db *DB, userID string, start time.Time) string {
+	t.Helper()
+	var id string
+	if err := db.Pool.QueryRow(context.Background(),
+		`INSERT INTO activities (user_id, sport_type, started_at) VALUES ($1, 'running', $2) RETURNING id::text`,
+		userID, start).Scan(&id); err != nil {
+		t.Fatalf("insert test activity: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, id); err != nil {
+			t.Errorf("cleanup activity: %v", err)
+		}
+	})
+	return id
+}
+
 func TestHealthUpsert_SourcePriorityProtectsValues(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
@@ -151,15 +180,15 @@ func TestHealthObservationOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := db.GetLatestHealthReadiness(ctx, uid)
+	r, err := latestHealthRow(ctx, db, uid, readinessRecords)
 	if err != nil || r == nil || *r.Score != 75 || *r.SleepScore != 90 {
 		t.Errorf("readiness %+v %v", r, err)
 	}
-	l, err := db.GetLatestHealthTrainingLoad(ctx, uid)
+	l, err := latestHealthRow(ctx, db, uid, trainingLoadRecords)
 	if err != nil || l == nil || *l.ATLAcute != 80 {
 		t.Errorf("load %+v %v", l, err)
 	}
-	d, err := db.GetLatestHealthDailySummary(ctx, uid)
+	d, err := latestHealthRow(ctx, db, uid, dailySummaryRecords)
 	if err != nil || d == nil || *d.RestingHeartRate != 48 || *d.RestingHeartRate7dAvg != 52 {
 		t.Errorf("daily %+v %v", d, err)
 	}
@@ -177,7 +206,7 @@ func TestHealthUpgrade(t *testing.T) {
 		if err := db.UpsertHealthDailySummary(ctx, &model.HealthDailySummary{UserID: uid, CalendarDate: day, SourceType: "garmin", RestingHeartRate7dAvg: new(54)}); err != nil {
 			t.Fatal(err)
 		}
-		d, err := db.GetLatestHealthDailySummary(ctx, uid)
+		d, err := latestHealthRow(ctx, db, uid, dailySummaryRecords)
 		if err != nil || d == nil || d.RestingHeartRate == nil || *d.RestingHeartRate != 54 || *d.RestingHeartRate7dAvg != 54 {
 			t.Errorf("%s %+v %v", src, d, err)
 		}
@@ -261,7 +290,7 @@ func TestHealthTransactionalConflicts(t *testing.T) {
 			}
 		}
 	}
-	sleep, err := db.GetLatestHealthSleep(ctx, uid)
+	sleep, err := latestHealthRow(ctx, db, uid, sleepRecords)
 	if err != nil || sleep == nil || *sleep.DeepSeconds != 3600 || !sleep.SleepEndUTC.Equal(at) {
 		t.Fatalf("sleep %+v %v", sleep, err)
 	}
@@ -288,7 +317,7 @@ func TestHealthUpgradeMixedSources(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		d, err := db.GetLatestHealthDailySummary(ctx, uid)
+		d, err := latestHealthRow(ctx, db, uid, dailySummaryRecords)
 		if err != nil || d == nil || d.RestingHeartRate == nil || *d.RestingHeartRate != 54 || *d.TotalSteps != 10000 || *d.RestingHeartRate7dAvg != 54 {
 			t.Errorf("legacy mixed order %v: %+v %v", sources, d, err)
 		}
@@ -365,7 +394,7 @@ func TestHealthUpgradePreservesUnconfirmedDailyPulse(t *testing.T) {
 		if err := db.UpsertHealthDailySummary(ctx, &model.HealthDailySummary{UserID: uid, CalendarDate: "2025-01-03", SourceType: src, RestingHeartRate7dAvg: &avg}); err != nil {
 			t.Fatal(err)
 		}
-		row, err := db.GetLatestHealthDailySummary(ctx, uid)
+		row, err := latestHealthRow(ctx, db, uid, dailySummaryRecords)
 		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 52 || *row.RestingHeartRateOrigin != "unknown" {
 			t.Fatalf("%s changed an unconfirmed daily value: %+v %v", src, row, err)
 		}
@@ -391,7 +420,7 @@ func TestHealthLegacyMeanWithDailyReading(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		row, err := db.GetLatestHealthDailySummary(ctx, uid)
+		row, err := latestHealthRow(ctx, db, uid, dailySummaryRecords)
 		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 49 || row.RestingHeartRate7dAvg == nil || *row.RestingHeartRate7dAvg != 54 || *row.RestingHeartRateOrigin != "measured" {
 			t.Errorf("%v lost daily or reference pulse: %+v %v", sources, row, err)
 		}

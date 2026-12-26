@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -44,7 +42,7 @@ func TestSleepDurationInEveryReader(t *testing.T) {
 				}
 			}
 
-			latest, err := db.GetLatestHealthSleep(t.Context(), uid)
+			latest, err := latestHealthRow(t.Context(), db, uid, sleepRecords)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +64,7 @@ func TestSleepDurationInEveryReader(t *testing.T) {
 			}
 			check("health metrics", minutes)
 
-			activity, err := db.GetHealthContextForActivity(t.Context(), uid, uuid.NewString(), day.Add(10*time.Hour))
+			activity, err := db.GetHealthContextForActivity(t.Context(), uid, insertHealthTestActivity(t, db, uid, day.Add(10*time.Hour)))
 			if err != nil || activity == nil || activity.SleepScore == nil {
 				t.Fatalf("health context of an activity = %v, %v", activity, err)
 			}

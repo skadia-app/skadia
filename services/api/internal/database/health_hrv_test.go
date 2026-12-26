@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -227,19 +226,19 @@ func TestHRVSeries(t *testing.T) {
 		t.Errorf("instants:\n%s\nwant\n%s", got, want)
 	}
 
-	latest, err := db.GetLatestHealthHRV(t.Context(), uid)
+	latest, err := latestHRVEntry(t.Context(), db, uid)
 	if err != nil || latest == nil || latest.CalendarDate != "2026-06-16" || latest.SeriesKind != model.HRVNightAvg || *latest.RmssdMS != 50 {
 		t.Errorf("latest value of the same day: %+v %v", latest, err)
 	}
 	if err := db.UpsertHealthReadinessScore(t.Context(), &model.HealthReadinessScore{UserID: uid, CalendarDate: "2026-07-01", SourceType: "garmin", HRVWeeklyAvgMS: new(60.0)}); err != nil {
 		t.Fatal(err)
 	}
-	latest, err = db.GetLatestHealthHRV(t.Context(), uid)
+	latest, err = latestHRVEntry(t.Context(), db, uid)
 	if err != nil || latest == nil || latest.CalendarDate != "2026-07-01" || *latest.WeeklyAvgMS != 60 || latest.RmssdMS != nil {
 		t.Errorf("latest weekly mean: %+v %v", latest, err)
 	}
 	empty := insertHealthTestUser(t, db, "UTC")
-	if latest, err := db.GetLatestHealthHRV(t.Context(), empty); err != nil || latest != nil {
+	if latest, err := latestHRVEntry(t.Context(), db, empty); err != nil || latest != nil {
 		t.Errorf("without data: %+v %v", latest, err)
 	}
 }
@@ -325,7 +324,8 @@ func TestHealthContextHRVBeforeStart(t *testing.T) {
 			for _, r := range tc.readings {
 				r.write(t, db, uid)
 			}
-			hc, err := db.GetHealthContextForActivity(t.Context(), uid, uuid.New().String(), hrvTime(t, "2026-06-15T10:00:00Z"))
+			activity := insertHealthTestActivity(t, db, uid, hrvTime(t, "2026-06-15T10:00:00Z"))
+			hc, err := db.GetHealthContextForActivity(t.Context(), uid, activity)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -359,7 +359,7 @@ func TestHRVNightValuesInEveryReader(t *testing.T) {
 		t.Fatalf("overview: %+v %v", overview, err)
 	}
 	got["overview"] = overview.LatestHRV.RmssdMS
-	activity, err := db.GetHealthContextForActivity(t.Context(), uid, uuid.NewString(), today.Add(23*time.Hour))
+	activity, err := db.GetHealthContextForActivity(t.Context(), uid, insertHealthTestActivity(t, db, uid, today.Add(23*time.Hour)))
 	if err != nil || activity == nil {
 		t.Fatalf("activity: %+v %v", activity, err)
 	}

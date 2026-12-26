@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -304,25 +303,11 @@ func (h *Handler) invalidateHealthAnalytics(userID, kind string) {
 	}
 }
 
-// defaultRange returns from/to query params, defaulting to the last month up
-// to the present day of the account. The defaults are dates, so the whole of
-// that day counts, also a reading of this second.
-func (h *Handler) defaultRange(r *http.Request, userID string) (from, to string, err error) {
-	from = r.URL.Query().Get("from")
-	to = r.URL.Query().Get("to")
-	if from != "" && to != "" {
-		return from, to, nil
-	}
-	now, err := h.DB.AccountNow(r.Context(), userID)
-	if err != nil {
-		return "", "", err
-	}
-	return cmp.Or(from, now.AddDate(0, -1, 0).Format(time.DateOnly)), cmp.Or(to, now.Format(time.DateOnly)), nil
-}
-
-// healthListHandler creates a handler that fetches a typed health list with date range filtering.
+// healthListHandler creates a handler that fetches a typed health list with
+// date range filtering. The reader takes the from/to query params as they are:
+// without one of them it defaults to the last month up to the present day of
+// the account, which it reads in the same snapshot as the list.
 func healthListHandler[T any](
-	h *Handler,
 	fetch func(ctx context.Context, userID, from, to string) ([]T, error),
 	label string,
 ) http.HandlerFunc {
@@ -331,11 +316,7 @@ func healthListHandler[T any](
 		if !ok {
 			return
 		}
-		var items []T
-		from, to, err := h.defaultRange(r, userID)
-		if err == nil {
-			items, err = fetch(r.Context(), userID, from, to)
-		}
+		items, err := fetch(r.Context(), userID, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 		if err != nil {
 			slog.Error("get "+label+" failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get "+label, r.URL.Path)
@@ -349,16 +330,16 @@ func healthListHandler[T any](
 }
 
 func (h *Handler) GetHealthDailySummaries(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthDailySummaries, "health daily summaries")(w, r)
+	healthListHandler(h.DB.GetHealthDailySummaries, "health daily summaries")(w, r)
 }
 func (h *Handler) GetHealthSleep(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthSleep, "health sleep")(w, r)
+	healthListHandler(h.DB.GetHealthSleep, "health sleep")(w, r)
 }
 func (h *Handler) GetHealthHRV(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthHRV, "health hrv")(w, r)
+	healthListHandler(h.DB.GetHealthHRV, "health hrv")(w, r)
 }
 func (h *Handler) GetHealthWeight(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthWeight, "health weight")(w, r)
+	healthListHandler(h.DB.GetHealthWeight, "health weight")(w, r)
 }
 
 // POST /health/weight — manual weight entry creation
@@ -544,22 +525,22 @@ func (h *Handler) createHealthRestingHeartRateInner(w http.ResponseWriter, r *ht
 }
 
 func (h *Handler) GetHealthReadiness(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthReadiness, "health readiness")(w, r)
+	healthListHandler(h.DB.GetHealthReadiness, "health readiness")(w, r)
 }
 func (h *Handler) GetHealthTrainingLoad(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthTrainingLoad, "health training load")(w, r)
+	healthListHandler(h.DB.GetHealthTrainingLoad, "health training load")(w, r)
 }
 func (h *Handler) GetHealthStress(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthStress, "health stress")(w, r)
+	healthListHandler(h.DB.GetHealthStress, "health stress")(w, r)
 }
 func (h *Handler) GetHealthSpO2(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthSpO2, "health spo2")(w, r)
+	healthListHandler(h.DB.GetHealthSpO2, "health spo2")(w, r)
 }
 func (h *Handler) GetHealthBloodPressure(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthBloodPressure, "health blood pressure")(w, r)
+	healthListHandler(h.DB.GetHealthBloodPressure, "health blood pressure")(w, r)
 }
 func (h *Handler) GetHealthFitnessAge(w http.ResponseWriter, r *http.Request) {
-	healthListHandler(h, h.DB.GetHealthFitnessAge, "health fitness age")(w, r)
+	healthListHandler(h.DB.GetHealthFitnessAge, "health fitness age")(w, r)
 }
 
 // parseMeasuredAt reads the time of a manual entry. An entry without a time

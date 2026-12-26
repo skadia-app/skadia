@@ -18,6 +18,7 @@ type healthRows[T any] struct {
 	columns string
 	fields  func(*T) []any // scan targets in the order of columns
 	window  healthWindow
+	height  bool // columns use profile.height_cm, the height of the account
 }
 
 // healthWindow selects the rows between two bounds, $2 and $3 of user $1.
@@ -73,17 +74,33 @@ var (
 		filter: `CROSS JOIN window_bounds` + localDayJoin + measurementFilter}
 )
 
-// between returns the rows from..to in ascending order.
-func (h healthRows[T]) between(ctx context.Context, db *DB, userID, from, to string) ([]T, error) {
-	args := []any{userID, from, to}
-	if h.window.localDay != "" {
-		zone, err := db.AccountTimeZone(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, zone)
+// profileOf returns the account values that the rows need. Tables with one
+// row per calendar day need none, so their readers do not depend on it.
+func (h healthRows[T]) profileOf(ctx context.Context, r *healthRead) (requestAccountProfile, error) {
+	if h.window.localDay == "" && !h.height {
+		return requestAccountProfile{}, nil
 	}
-	rows, err := db.Pool.Query(ctx, h.window.with+" SELECT "+h.columns+" FROM "+h.table+" "+h.window.filter+" ORDER BY "+h.key, args...)
+	return r.accountProfile(ctx)
+}
+
+// heightJoin provides profile.height_cm from the argument at position.
+func heightJoin(position int) string {
+	return fmt.Sprintf(" CROSS JOIN (SELECT $%d::int AS height_cm) profile", position)
+}
+
+// between returns the rows from..to in ascending order. profile holds the
+// zone and the height of the account; the caller has read them in the
+// transaction of q.
+func (h healthRows[T]) between(ctx context.Context, q healthReader, profile requestAccountProfile, userID, from, to string) ([]T, error) {
+	source, args := "public."+h.table, []any{userID, from, to}
+	if h.window.localDay != "" {
+		args = append(args, profile.TimeZone)
+	}
+	if h.height {
+		args = append(args, profile.HeightCm)
+		source += heightJoin(len(args))
+	}
+	rows, err := q.Query(ctx, h.window.with+" SELECT "+h.columns+" FROM "+source+" "+h.window.filter+" ORDER BY "+h.key, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get %s: %w", h.table, err)
 	}
@@ -95,17 +112,17 @@ func (h healthRows[T]) between(ctx context.Context, db *DB, userID, from, to str
 }
 
 // latest returns the last row, nil if there is none.
-func (h healthRows[T]) latest(ctx context.Context, db *DB, userID string) (*T, error) {
-	from, args := h.table, []any{userID}
+func (h healthRows[T]) latest(ctx context.Context, q healthReader, profile requestAccountProfile, userID string) (*T, error) {
+	source, args := "public."+h.table, []any{userID}
 	if h.window.localDay != "" {
-		zone, err := db.AccountTimeZone(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		from += " CROSS JOIN (SELECT $2::text AS tz) account" + h.window.localDay
-		args = append(args, zone)
+		source += " CROSS JOIN (SELECT $2::text AS tz) account" + h.window.localDay
+		args = append(args, profile.TimeZone)
 	}
-	rows, err := db.Pool.Query(ctx, "SELECT "+h.columns+" FROM "+from+" WHERE user_id = $1 ORDER BY "+h.key+" DESC LIMIT 1", args...)
+	if h.height {
+		args = append(args, profile.HeightCm)
+		source += heightJoin(len(args))
+	}
+	rows, err := q.Query(ctx, "SELECT "+h.columns+" FROM "+source+" WHERE user_id = $1 ORDER BY "+h.key+" DESC LIMIT 1", args...)
 	if err != nil {
 		return nil, fmt.Errorf("get latest %s: %w", h.table, err)
 	}
@@ -144,12 +161,24 @@ var dailySummaryRecords = healthRows[model.HealthDailySummary]{
 	},
 }
 
+// GetHealthDailySummaries and the readers below answer a request in one
+// account-bound snapshot. An empty bound defaults as in healthRead.dateRange.
 func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to string) ([]model.HealthDailySummary, error) {
-	return dailySummaryRecords.between(ctx, db, userID, from, to)
+	return getHealthList(ctx, db, userID, dailySummaryRecords, from, to)
 }
 
-func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*model.HealthDailySummary, error) {
-	return dailySummaryRecords.latest(ctx, db, userID)
+// StoredHealthDailySummary returns the summary of one calendar day, nil if
+// there is none, for the threshold resolution of the training load
+// (pmc.EffectiveThresholds). That resolution runs for imports and
+// recomputations, and also when GET /stats/pmc lists the estimated
+// thresholds. It reads with the rights of the pool, filtered by user_id, and
+// is not account-bound; the health routes use GetHealthDailySummaries.
+func (db *DB) StoredHealthDailySummary(ctx context.Context, userID, day string) (*model.HealthDailySummary, error) {
+	rows, err := dailySummaryRecords.between(ctx, db.Pool, requestAccountProfile{}, userID, day, day)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
 }
 
 // SleepSecondsSQL is the time asleep of a row of health_sleep, NULL if unknown.
@@ -180,24 +209,20 @@ var sleepRecords = healthRows[model.HealthSleep]{
 }
 
 func (db *DB) GetHealthSleep(ctx context.Context, userID, from, to string) ([]model.HealthSleep, error) {
-	return sleepRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthSleep(ctx context.Context, userID string) (*model.HealthSleep, error) {
-	return sleepRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, sleepRecords, from, to)
 }
 
 // weightBMI is the stored BMI if it was recorded with the stored weight. For
 // another weight, for example after a person has corrected an imported one, it
 // follows from the height in the profile, else in proportion to the weights.
+// The reader passes the height (healthRows.height).
 const weightBMI = `COALESCE(
 		CASE WHEN COALESCE((metric_meta->'bmi'->>'weight_g')::int, weight_g) = weight_g THEN bmi END,
-		(SELECT round(weight_g * 10.0 / (u.height_cm * u.height_cm), 1)::float8
-		 FROM users u WHERE u.id = user_id AND u.height_cm > 0),
+		CASE WHEN profile.height_cm > 0 THEN round(weight_g * 10.0 / (profile.height_cm * profile.height_cm), 1)::float8 END,
 		round((bmi * weight_g / (metric_meta->'bmi'->>'weight_g')::int)::numeric, 1)::float8)`
 
 var weightRecords = healthRows[model.HealthWeightEntry]{
-	table: "health_weight_entries", key: "measured_at_utc", window: measurementWindow,
+	table: "health_weight_entries", key: "measured_at_utc", window: measurementWindow, height: true,
 	columns: `user_id, ` + localDay + `, measured_at_utc, weight_g, ` + weightBMI + `, body_fat_pct, muscle_mass_g, bone_mass_g,
 		source_type, extra_data,
 		percent_hydration, visceral_fat_mass_g, basal_met, active_met,
@@ -217,11 +242,7 @@ var weightRecords = healthRows[model.HealthWeightEntry]{
 }
 
 func (db *DB) GetHealthWeight(ctx context.Context, userID, from, to string) ([]model.HealthWeightEntry, error) {
-	return weightRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthWeight(ctx context.Context, userID string) (*model.HealthWeightEntry, error) {
-	return weightRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, weightRecords, from, to)
 }
 
 var readinessRecords = healthRows[model.HealthReadinessScore]{
@@ -239,11 +260,7 @@ var readinessRecords = healthRows[model.HealthReadinessScore]{
 }
 
 func (db *DB) GetHealthReadiness(ctx context.Context, userID, from, to string) ([]model.HealthReadinessScore, error) {
-	return readinessRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthReadiness(ctx context.Context, userID string) (*model.HealthReadinessScore, error) {
-	return readinessRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, readinessRecords, from, to)
 }
 
 var trainingLoadRecords = healthRows[model.HealthTrainingLoad]{
@@ -259,11 +276,7 @@ var trainingLoadRecords = healthRows[model.HealthTrainingLoad]{
 }
 
 func (db *DB) GetHealthTrainingLoad(ctx context.Context, userID, from, to string) ([]model.HealthTrainingLoad, error) {
-	return trainingLoadRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthTrainingLoad(ctx context.Context, userID string) (*model.HealthTrainingLoad, error) {
-	return trainingLoadRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, trainingLoadRecords, from, to)
 }
 
 var stressRecords = healthRows[model.HealthStressSnapshot]{
@@ -277,11 +290,7 @@ var stressRecords = healthRows[model.HealthStressSnapshot]{
 }
 
 func (db *DB) GetHealthStress(ctx context.Context, userID, from, to string) ([]model.HealthStressSnapshot, error) {
-	return stressRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthStress(ctx context.Context, userID string) (*model.HealthStressSnapshot, error) {
-	return stressRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, stressRecords, from, to)
 }
 
 var spO2Records = healthRows[model.HealthSpO2Snapshot]{
@@ -295,11 +304,7 @@ var spO2Records = healthRows[model.HealthSpO2Snapshot]{
 }
 
 func (db *DB) GetHealthSpO2(ctx context.Context, userID, from, to string) ([]model.HealthSpO2Snapshot, error) {
-	return spO2Records.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthSpO2(ctx context.Context, userID string) (*model.HealthSpO2Snapshot, error) {
-	return spO2Records.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, spO2Records, from, to)
 }
 
 var bloodPressureRecords = healthRows[model.HealthBloodPressure]{
@@ -314,11 +319,7 @@ var bloodPressureRecords = healthRows[model.HealthBloodPressure]{
 }
 
 func (db *DB) GetHealthBloodPressure(ctx context.Context, userID, from, to string) ([]model.HealthBloodPressure, error) {
-	return bloodPressureRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthBloodPressure(ctx context.Context, userID string) (*model.HealthBloodPressure, error) {
-	return bloodPressureRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, bloodPressureRecords, from, to)
 }
 
 var fitnessAgeRecords = healthRows[model.HealthFitnessAge]{
@@ -332,9 +333,5 @@ var fitnessAgeRecords = healthRows[model.HealthFitnessAge]{
 }
 
 func (db *DB) GetHealthFitnessAge(ctx context.Context, userID, from, to string) ([]model.HealthFitnessAge, error) {
-	return fitnessAgeRecords.between(ctx, db, userID, from, to)
-}
-
-func (db *DB) GetLatestHealthFitnessAge(ctx context.Context, userID string) (*model.HealthFitnessAge, error) {
-	return fitnessAgeRecords.latest(ctx, db, userID)
+	return getHealthList(ctx, db, userID, fitnessAgeRecords, from, to)
 }

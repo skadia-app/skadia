@@ -160,39 +160,44 @@ func (db *DB) UpsertHealthFitnessAge(ctx context.Context, s *model.HealthFitness
 
 // --- GetHealthOverview ---
 
-// GetHealthOverview returns the most recent value of every health metric for a user.
+// GetHealthOverview returns the most recent value of every health metric for
+// a user. All of them come from one account-bound snapshot.
 func (db *DB) GetHealthOverview(ctx context.Context, userID string) (*model.HealthOverview, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) (*model.HealthOverview, error) { return healthOverview(ctx, r) })
+}
+
+func healthOverview(ctx context.Context, r *healthRead) (*model.HealthOverview, error) {
 	overview := &model.HealthOverview{}
 	var err error
 
-	if overview.LatestDailySummary, err = db.GetLatestHealthDailySummary(ctx, userID); err != nil {
+	if overview.LatestDailySummary, err = latestHealth(ctx, r, dailySummaryRecords); err != nil {
 		return nil, fmt.Errorf("overview daily summary: %w", err)
 	}
-	if overview.LatestSleep, err = db.GetLatestHealthSleep(ctx, userID); err != nil {
+	if overview.LatestSleep, err = latestHealth(ctx, r, sleepRecords); err != nil {
 		return nil, fmt.Errorf("overview sleep: %w", err)
 	}
-	if overview.LatestHRV, err = db.GetLatestHealthHRV(ctx, userID); err != nil {
+	if overview.LatestHRV, err = latestHealthHRV(ctx, r); err != nil {
 		return nil, fmt.Errorf("overview hrv: %w", err)
 	}
-	if overview.LatestWeight, err = db.GetLatestHealthWeight(ctx, userID); err != nil {
+	if overview.LatestWeight, err = latestHealth(ctx, r, weightRecords); err != nil {
 		return nil, fmt.Errorf("overview weight: %w", err)
 	}
-	if overview.LatestReadiness, err = db.GetLatestHealthReadiness(ctx, userID); err != nil {
+	if overview.LatestReadiness, err = latestHealth(ctx, r, readinessRecords); err != nil {
 		return nil, fmt.Errorf("overview readiness: %w", err)
 	}
-	if overview.LatestTrainingLoad, err = db.GetLatestHealthTrainingLoad(ctx, userID); err != nil {
+	if overview.LatestTrainingLoad, err = latestHealth(ctx, r, trainingLoadRecords); err != nil {
 		return nil, fmt.Errorf("overview training load: %w", err)
 	}
-	if overview.LatestStress, err = db.GetLatestHealthStress(ctx, userID); err != nil {
+	if overview.LatestStress, err = latestHealth(ctx, r, stressRecords); err != nil {
 		return nil, fmt.Errorf("overview stress: %w", err)
 	}
-	if overview.LatestSpO2, err = db.GetLatestHealthSpO2(ctx, userID); err != nil {
+	if overview.LatestSpO2, err = latestHealth(ctx, r, spO2Records); err != nil {
 		return nil, fmt.Errorf("overview spo2: %w", err)
 	}
-	if overview.LatestBloodPressure, err = db.GetLatestHealthBloodPressure(ctx, userID); err != nil {
+	if overview.LatestBloodPressure, err = latestHealth(ctx, r, bloodPressureRecords); err != nil {
 		return nil, fmt.Errorf("overview blood pressure: %w", err)
 	}
-	if overview.LatestFitnessAge, err = db.GetLatestHealthFitnessAge(ctx, userID); err != nil {
+	if overview.LatestFitnessAge, err = latestHealth(ctx, r, fitnessAgeRecords); err != nil {
 		return nil, fmt.Errorf("overview fitness age: %w", err)
 	}
 
@@ -241,11 +246,32 @@ func wholeMinutes(seconds *int) *int {
 }
 
 // GetHealthContextForActivity returns health context (sleep, HRV, resting HR)
-// from the night/morning before the given activity start time.
-func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityID string, activityStartedAt time.Time) (*HealthContext, error) {
-	hc := &HealthContext{}
+// from the night/morning before the start of the user's activity, nil if there
+// is none, and ErrActivityNotFound for an activity that is not the user's. The
+// activity, the profile and the health values come from one account-bound
+// snapshot.
+func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityID string) (*HealthContext, error) {
+	return healthValue(ctx, db, userID, func(r *healthRead) (*HealthContext, error) { return healthContextOfActivity(ctx, r, activityID) })
+}
 
-	activityDate, err := db.ActivityDay(ctx, userID, activityID, activityStartedAt)
+func healthContextOfActivity(ctx context.Context, r *healthRead, activityID string) (*HealthContext, error) {
+	// The activity comes first: another account's or an unknown one is not
+	// found, whatever the state of the profile.
+	var startedAt time.Time
+	var recordedZone *string
+	err := r.tx.QueryRow(ctx, `SELECT started_at, timezone FROM public.activities WHERE id = $1 AND user_id = $2`,
+		activityID, r.userID).Scan(&startedAt, &recordedZone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrActivityNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read activity of the health context: %w", err)
+	}
+	profile, err := r.accountProfile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	activityDate, err := activityDayIn(ctx, r.tx, startedAt, recordedZone, profile.StoredTimeZone)
 	if err != nil {
 		return nil, err
 	}
@@ -254,9 +280,10 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 		return nil, err
 	}
 	prevDate := day.AddDate(0, 0, -1).Format(time.DateOnly)
+	hc := &HealthContext{}
 
 	// Sleep: the night of activityDate, else the one before.
-	nights, err := db.GetHealthSleep(ctx, userID, prevDate, activityDate)
+	nights, err := sleepRecords.between(ctx, r.tx, requestAccountProfile{}, r.userID, prevDate, activityDate)
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +297,7 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 
 	// HRV: value of the day from readings before the activity start, else of
 	// the previous day.
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	days, err := HRVDays(ctx, db.Pool, userID, prevDate, activityDate, zone, &activityStartedAt)
+	days, err := HRVDays(ctx, r.tx, r.userID, prevDate, activityDate, profile.TimeZone, &startedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -287,12 +310,12 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 	}
 
 	// Resting HR from daily summary on activity date.
-	err = db.Pool.QueryRow(ctx, `
+	err = r.tx.QueryRow(ctx, `
 		SELECT resting_heart_rate
-		FROM health_daily_summary
+		FROM public.health_daily_summary
 		WHERE user_id = $1
 		  AND calendar_date = $2::date
-	`, userID, activityDate).Scan(&hc.RestingHR)
+	`, r.userID, activityDate).Scan(&hc.RestingHR)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("get resting heart rate of the activity day: %w", err)
 	}

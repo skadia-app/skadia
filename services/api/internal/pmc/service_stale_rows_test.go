@@ -212,7 +212,7 @@ func TestComputeStoredTSSKeepsLoadWhenReadFails(t *testing.T) {
 	}{
 		"zones of the sub-sport": {7, "FROM training_zones"},
 		"zones of the sport":     {0, "FROM training_zones"},
-		"day":                    {7, "FROM health_daily_summary"},
+		"day":                    {7, "FROM public.health_daily_summary"},
 		"profile":                {7, "ftp_w, lthr_bpm"},
 		"session values":         {7, "avg_power_w, avg_heart_rate, distance_m, started_at"},
 		"stream sources":         {7, "a.id = ANY($1::uuid[])"},
