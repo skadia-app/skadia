@@ -83,8 +83,8 @@ type FusionPassOutcome struct {
 	Applied bool
 	// Complete is set when the cache now holds the state of the pass.
 	Complete bool
-	// Unsettled lists the pairs without a current result. A candidate row of
-	// such a pair may be outdated.
+	// Unsettled excludes pairs from grouping when their comparison is
+	// pending or an obsolete candidate may still be locked.
 	Unsettled []FusionPair
 }
 
@@ -461,6 +461,12 @@ func applyFusionPassTx(ctx context.Context, tx pgx.Tx, userID string, pass Fusio
 			return outcome, err
 		}
 		outcome.Complete = !open
+	} else {
+		// A lock kept at least one obsolete candidate in the table. Exclude
+		// these keys from grouping without holding up unrelated matches.
+		for _, key := range staleCandidates {
+			outcome.Unsettled = append(outcome.Unsettled, FusionPair{ActivityIDA: key.a, ActivityIDB: key.b})
+		}
 	}
 	if outcome.Complete {
 		if _, err := tx.Exec(ctx,
