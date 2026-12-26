@@ -1,12 +1,9 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -18,72 +15,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-func (h *Handler) UpdateSegmentVersionValidity(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureAvailable(w, r, capabilities.KeySegmentVersionWorkflow) {
-		return
-	}
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	update, err := decodeSegmentVersionValidityUpdate(r)
-	if err != nil {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
-		return
-	}
-	revision, err := h.DB.UpdateSegmentVersionValidity(
-		r.Context(),
-		chi.URLParam(r, "id"),
-		chi.URLParam(r, "version_id"),
-		userID,
-		middleware.GetIsAdmin(r.Context()),
-		update,
-	)
-	if err != nil {
-		writeSegmentVersionChangeError(w, r, err)
-		return
-	}
-	if revision.RecalculationRunID != nil {
-		h.startSegmentRecalculationRuns("segment-version-validity")
-	}
-	httputil.WriteJSON(w, http.StatusOK, revision)
-}
-
-func (h *Handler) UpdateSegmentVersionGeometry(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureAvailable(w, r, capabilities.KeySegmentVersionWorkflow) {
-		return
-	}
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	var update model.SegmentGeometryUpdate
-	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	if strings.TrimSpace(update.OperationID) == "" {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", "operation_id is required", r.URL.Path)
-		return
-	}
-	revision, err := h.DB.UpdateSegmentVersionGeometry(
-		r.Context(),
-		chi.URLParam(r, "id"),
-		chi.URLParam(r, "version_id"),
-		userID,
-		middleware.GetIsAdmin(r.Context()),
-		update,
-	)
-	if err != nil {
-		writeSegmentVersionChangeError(w, r, err)
-		return
-	}
-	if revision.RecalculationRunID != nil {
-		h.startSegmentRecalculationRuns("segment-version-geometry")
-	}
-	httputil.WriteJSON(w, http.StatusOK, revision)
-}
 
 func (h *Handler) ListSegmentVersionRevisions(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureAvailable(w, r, capabilities.KeySegmentVersionWorkflow) {
@@ -168,64 +99,6 @@ func segmentVersionRevisionSummaryFromModel(revision model.SegmentVersionRevisio
 	}
 }
 
-func decodeSegmentVersionValidityUpdate(r *http.Request) (model.SegmentVersionValidityUpdate, error) {
-	var raw map[string]json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
-		return model.SegmentVersionValidityUpdate{}, fmt.Errorf("invalid JSON body")
-	}
-	var update model.SegmentVersionValidityUpdate
-	if v, ok := raw["operation_id"]; ok {
-		_ = json.Unmarshal(v, &update.OperationID)
-	}
-	if strings.TrimSpace(update.OperationID) == "" {
-		return update, fmt.Errorf("operation_id is required")
-	}
-	from, err := parseRequiredNullableRFC3339(raw, "valid_from_at")
-	if err != nil {
-		return update, err
-	}
-	until, err := parseRequiredNullableRFC3339(raw, "valid_until_at")
-	if err != nil {
-		return update, err
-	}
-	update.ValidFromAt = from
-	update.ValidUntilAt = until
-	update.Recalculate = true
-	if v, ok := raw["reason"]; ok {
-		_ = json.Unmarshal(v, &update.Reason)
-	}
-	if v, ok := raw["recalculate"]; ok {
-		_ = json.Unmarshal(v, &update.Recalculate)
-	}
-	if v, ok := raw["equivalence_decision"]; ok {
-		_ = json.Unmarshal(v, &update.EquivalenceDecision)
-	}
-	if v, ok := raw["privacy_zone_confirmed"]; ok {
-		_ = json.Unmarshal(v, &update.PrivacyZoneConfirmed)
-	}
-	return update, nil
-}
-
-func parseRequiredNullableRFC3339(raw map[string]json.RawMessage, key string) (*time.Time, error) {
-	value, ok := raw[key]
-	if !ok {
-		return nil, fmt.Errorf("%s is required; use null for unbounded", key)
-	}
-	if string(value) == "null" {
-		return nil, nil
-	}
-	var s string
-	if err := json.Unmarshal(value, &s); err != nil {
-		return nil, fmt.Errorf("%s must be null or an RFC3339 timestamp", key)
-	}
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil {
-		return nil, fmt.Errorf("%s must be an RFC3339 timestamp with timezone", key)
-	}
-	utc := t.UTC()
-	return &utc, nil
-}
-
 func parseBoundedIntQuery(r *http.Request, key string, fallback, min, max int) int {
 	raw := r.URL.Query().Get(key)
 	if raw == "" {
@@ -242,14 +115,6 @@ func parseBoundedIntQuery(r *http.Request, key string, fallback, min, max int) i
 		return max
 	}
 	return value
-}
-
-// writeSegmentVersionChangeError is writeSegmentVersionWorkflowError for a step
-// that changes the course people see.
-func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err error) {
-	if !writeSegmentExposureError(w, r, err) {
-		writeSegmentVersionWorkflowError(w, r, err)
-	}
 }
 
 func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, err error) {

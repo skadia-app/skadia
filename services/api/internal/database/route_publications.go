@@ -408,71 +408,14 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return "", nil, err
 	}
-
-	var versionID string
-	if err := tx.QueryRow(ctx, `
-		WITH boundary AS (
-			SELECT NOW() AS at
-		),
-		next_version AS (
-			SELECT COALESCE(MAX(version_number), 0) + 1 AS number
-			FROM segment_versions
-			WHERE segment_id = $1
-		),
-		active AS (
-			SELECT id
-			FROM segment_versions
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= (SELECT at FROM boundary))
-			  AND (valid_until_at IS NULL OR (SELECT at FROM boundary) < valid_until_at)
-			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-			         version_number DESC
-			LIMIT 1
-		),
-		next_future AS (
-			SELECT MIN(valid_from_at) AS at
-			FROM segment_versions
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND valid_from_at > (SELECT at FROM boundary)
-		),
-		closed AS (
-			UPDATE segment_versions sv
-			SET valid_until_at = boundary.at
-			FROM active, boundary
-			WHERE sv.id = active.id
-			  AND (sv.valid_until_at IS NULL OR sv.valid_until_at > boundary.at)
-			RETURNING sv.id
-		),
-		g AS (
-			SELECT ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) AS geom
-		)
-		INSERT INTO segment_versions (
-			segment_id, version_number, track, start_point, end_point, valid_from, created_by,
-			valid_from_at, valid_until_at, validity_basis, matching_contract_key, matching_contract_version, published_at
-		)
-		SELECT $1,
-		       next_version.number,
-		       g.geom,
-		       ST_StartPoint(g.geom),
-		       ST_EndPoint(g.geom),
-		       CURRENT_DATE,
-		       $3,
-		       boundary.at,
-		       next_future.at,
-		       'editor_asserted',
-		       'course_gps_v1',
-		       1,
-		       boundary.at
-		FROM g, next_version, next_future, boundary, closed
-		RETURNING id
-	`, segmentID, trackGeoJSON, input.ActorUserID).Scan(&versionID); err != nil {
-		return "", nil, fmt.Errorf("insert route-derived course version: %w", err)
+	// loadRoutePublicationTargetForUpdateTx holds the segment lock.
+	now, err := currentDBTimeTx(ctx, tx)
+	if err != nil {
+		return "", nil, err
+	}
+	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		return "", nil, err
 	}
 	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, input.Visibility, input.AccessScopeID); err != nil {
 		return "", nil, err
@@ -493,23 +436,21 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 		segmentSportGroupFromPredicates(predicates), predicatesJSON); err != nil {
 		return "", nil, fmt.Errorf("update route-derived course segment: %w", err)
 	}
-	if _, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
+	res, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+		SegmentID:             segmentID,
+		ActorUserID:           input.ActorUserID,
+		Operation:             "route_publication",
+		Reason:                "route_publication",
+		At:                    now,
+		Before:                before,
+		TrackGeoJSON:          trackGeoJSON,
+		EquivalenceDecision:   input.EquivalenceDecision,
+		ContinueFromVersionID: continueFromVersionID,
+	})
+	if err != nil {
 		return "", nil, err
 	}
-	trustedEvidence := map[string]any(nil)
-	if strings.TrimSpace(continueFromVersionID) != "" {
-		trustedEvidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, segmentID, continueFromVersionID, versionID, input.ActorUserID)
-		if err != nil {
-			return "", nil, err
-		}
-	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, continueFromVersionID, input.ActorUserID, input.OperationID, input.EquivalenceDecision, "route_publication", trustedEvidence); err != nil {
-		return "", nil, err
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return "", nil, err
-	}
-	return versionID, trustedEvidence, nil
+	return res.VersionID, res.CompatibilityEvidence, nil
 }
 
 func loadRoutePublicationSnapshotTx(ctx context.Context, tx pgx.Tx, snapshotID string) (*routePublicationSnapshot, error) {

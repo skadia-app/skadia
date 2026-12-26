@@ -355,17 +355,6 @@ func rebuildCheckpointCourseProjectionTx(ctx context.Context, tx pgx.Tx, segment
 	return nil
 }
 
-func segmentIsCheckpointCourseTx(ctx context.Context, tx pgx.Tx, segmentID string) (bool, error) {
-	var courseKind string
-	if err := tx.QueryRow(ctx, `SELECT course_kind FROM segments WHERE id = $1`, segmentID).Scan(&courseKind); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, ErrSegmentNotFound
-		}
-		return false, fmt.Errorf("load segment course kind: %w", err)
-	}
-	return courseKind == string(model.CourseKindCheckpointSequence), nil
-}
-
 func ValidateCheckpointControls(controls []model.CheckpointControl, rankable bool) error {
 	if rankable && len(controls) < 2 {
 		return fmt.Errorf("%w: rankable checkpoint course requires at least start and finish controls", ErrSegmentValidation)

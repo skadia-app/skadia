@@ -223,11 +223,7 @@ func TestSegmentRunReplacesAllEffortsOfAnActivity(t *testing.T) {
 			e.exec(t, `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, versionID, e.startedAt.Add(2*time.Second))
 			e.exec(t, `UPDATE segment_efforts SET started_at = $2 WHERE id = $1`, e.drawnEffort, e.startedAt.Add(5*time.Second))
 			until := e.startedAt.Add(4 * time.Second)
-			if _, err := e.h.DB.UpdateSegmentVersionValidity(t.Context(), e.drawn, versionID, e.userID, false, model.SegmentVersionValidityUpdate{
-				OperationID: uuid.NewString(), ValidUntilAt: &until, Recalculate: true,
-			}); err != nil {
-				t.Fatalf("change the period: %v", err)
-			}
+			e.setVersionBoundsAndQueueRun(t, versionID, nil, &until)
 			e.h.processSegmentRecalculationRuns(t.Context())
 			if got := e.efforts(t, e.drawn); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Errorf("efforts %v, want %v", got, tc.want)

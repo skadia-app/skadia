@@ -162,30 +162,6 @@ type SegmentVersion struct {
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 }
 
-type SegmentVersionValidityUpdate struct {
-	OperationID         string     `json:"operation_id"`
-	ValidFromAt         *time.Time `json:"valid_from_at"`
-	ValidUntilAt        *time.Time `json:"valid_until_at"`
-	Reason              string     `json:"reason,omitempty"`
-	Recalculate         bool       `json:"recalculate"`
-	EquivalenceDecision string     `json:"equivalence_decision,omitempty"`
-	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
-	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
-}
-
-type SegmentGeometryUpdate struct {
-	OperationID         string          `json:"operation_id"`
-	TrackGeoJSON        json.RawMessage `json:"track_geojson"`
-	StartPointGeoJSON   json.RawMessage `json:"start_point_geojson"`
-	EndPointGeoJSON     json.RawMessage `json:"end_point_geojson"`
-	Reason              string          `json:"reason,omitempty"`
-	Recalculate         bool            `json:"recalculate"`
-	EquivalenceDecision string          `json:"equivalence_decision,omitempty"`
-	EquivalenceEvidence map[string]any  `json:"equivalence_evidence,omitempty"`
-	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
-	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
-}
-
 type SegmentVersionRevision struct {
 	ID                    string          `json:"id"`
 	SegmentID             string          `json:"segment_id"`

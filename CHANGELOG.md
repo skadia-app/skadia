@@ -208,7 +208,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
 - `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name. The upgrade deletes the stored values, and account exports no longer contain them.
-- `POST /api/v1/segments/{id}/versions/revisions/{revision_id}/rollback` is gone. It reset a segment and all its versions to an earlier state, and no page of Skadia used it. Period and course of a version can still be changed through the API.
+- `POST /api/v1/segments/{id}/versions/revisions/{revision_id}/rollback` is gone. It reset a segment and all its versions to an earlier state, and no page of Skadia used it.
+- `PATCH /api/v1/segments/{id}/versions/{version_id}/validity` and `PATCH /api/v1/segments/{id}/versions/{version_id}/geometry` are gone. No page of Skadia used them.
 - `GET /api/v1/target-collections` no longer takes `bbox`, and collections no longer contain `bounds`. No page of Skadia used either. Stop all older API processes before the upgrade: they still need the stored values.
 
 ### Fixed

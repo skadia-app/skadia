@@ -1,14 +1,43 @@
 package handler
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// setVersionBoundsAndQueueRun updates the validity window of versionID and
+// seeds a recalculation run covering all viewers for tests that exercise
+// period-bounded recalculation runs.
+func (e *importedLiftEnv) setVersionBoundsAndQueueRun(t *testing.T, versionID string, from, until *time.Time) string {
+	t.Helper()
+	// Cover the old and new periods so existing efforts outside the new one can be removed.
+	var lower, upper *time.Time
+	if err := e.h.DB.Pool.QueryRow(t.Context(), `
+		UPDATE segment_versions SET valid_from_at = $2, valid_until_at = $3 WHERE id = $1
+		RETURNING CASE WHEN old.valid_from_at IS NOT NULL AND new.valid_from_at IS NOT NULL
+		               THEN LEAST(old.valid_from_at, new.valid_from_at) END,
+		          CASE WHEN old.valid_until_at IS NOT NULL AND new.valid_until_at IS NOT NULL
+		               THEN GREATEST(old.valid_until_at, new.valid_until_at) END`, versionID, from, until).Scan(&lower, &upper); err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{
+		SegmentID:      e.drawn,
+		Audience:       database.SegmentViewers,
+		OperationID:    uuid.NewString(),
+		IdempotencyKey: uuid.NewString(),
+		FromAt:         lower,
+		UntilAt:        upper,
+	}, "test validity change", nil)
+	if err != nil {
+		t.Fatalf("seed recalculation run: %v", err)
+	}
+	return runID
+}
 
 // addRide adds an activity of the user along the lifts at the same time as the
 // first one.
@@ -39,12 +68,7 @@ func (e *importedLiftEnv) recompute(t *testing.T, userID string) (runID string) 
 // and returns the run of this change.
 func (e *importedLiftEnv) changePeriod(t *testing.T, from time.Time) (runID string) {
 	t.Helper()
-	revision, err := e.h.DB.UpdateSegmentVersionValidity(t.Context(), e.drawn, segmentCurrentVersionID(t, e.h.DB.Pool, e.drawn), e.userID, false,
-		model.SegmentVersionValidityUpdate{OperationID: uuid.NewString(), ValidFromAt: &from, Recalculate: true})
-	if err != nil {
-		t.Fatalf("change the period: %v", err)
-	}
-	return *revision.RecalculationRunID
+	return e.setVersionBoundsAndQueueRun(t, segmentCurrentVersionID(t, e.h.DB.Pool, e.drawn), &from, nil)
 }
 
 // runCovers checks that the run is finished and has processed exactly the given
@@ -71,8 +95,17 @@ func (e *importedLiftEnv) runCovers(t *testing.T, name, runID string, activityID
 func TestSegmentRunsFinishSideBySide(t *testing.T) {
 	setup := func(t *testing.T) (e *importedLiftEnv, guestID, guestRide string) {
 		e = newImportedLiftEnv(t)
-		e.exec(t, `UPDATE segments SET visibility = 'public' WHERE id = $1`, e.drawn)
 		guestID = insertTestUser(t, e.h.DB.Pool)
+		// Other fixtures ride this same line. Only these two users should see it.
+		scope, err := e.h.DB.CreateObjectAccessScope(t.Context(), routeObjectAccessScopeInput(e.userID, guestID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.exec(t, `UPDATE segments SET visibility = 'shared', access_scope_id = $2 WHERE id = $1`, e.drawn, scope.ID)
+		t.Cleanup(func() {
+			_, _ = e.h.DB.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, e.drawn)
+			_, _ = e.h.DB.Pool.Exec(context.Background(), `DELETE FROM object_access_scopes WHERE id = $1`, scope.ID)
+		})
 		return e, guestID, e.addRide(t, guestID)
 	}
 	riders := func(t *testing.T, e *importedLiftEnv) (current int) {

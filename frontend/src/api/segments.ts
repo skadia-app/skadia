@@ -189,28 +189,6 @@ export type SegmentLeaderboardQuery = {
   leaderboard_equivalence_group_id?: string
 }
 
-export type SegmentVersionValidityUpdate = {
-  operation_id: string
-  valid_from_at: string | null
-  valid_until_at: string | null
-  reason?: string
-  recalculate: boolean
-  equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
-  privacy_zone_confirmed?: boolean
-}
-
-export type SegmentGeometryUpdate = {
-  operation_id: string
-  track_geojson: unknown
-  start_point_geojson: unknown
-  end_point_geojson: unknown
-  reason?: string
-  recalculate: boolean
-  equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
-  equivalence_evidence?: Record<string, unknown>
-  privacy_zone_confirmed?: boolean
-}
-
 export type SegmentVersionRevision = {
   id: string
   segment_id: string
@@ -528,28 +506,6 @@ export async function publishSegment(
   return apiClient<SegmentRecalculationRunResponse>(`/segments/${id}/publish`, {
     method: 'POST',
     body,
-  })
-}
-
-export async function updateSegmentVersionValidity(
-  segmentId: string,
-  versionId: string,
-  payload: SegmentVersionValidityUpdate,
-): Promise<SegmentVersionRevision> {
-  return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/${versionId}/validity`, {
-    method: 'PATCH',
-    body: payload,
-  })
-}
-
-export async function updateSegmentVersionGeometry(
-  segmentId: string,
-  versionId: string,
-  payload: SegmentGeometryUpdate,
-): Promise<SegmentVersionRevision> {
-  return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/${versionId}/geometry`, {
-    method: 'PATCH',
-    body: payload,
   })
 }
 

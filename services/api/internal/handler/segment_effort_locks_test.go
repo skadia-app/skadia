@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -174,13 +173,9 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 	}
 	others := map[string]segmentLockStep{
 		"change of the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
-			var versionID string
-			if err := e.h.DB.Pool.QueryRow(ctx, `SELECT id FROM segment_versions WHERE segment_id = $1`, e.drawn).Scan(&versionID); err != nil {
-				return err
-			}
-			from := e.startedAt.Add(-time.Hour)
-			_, err := db.UpdateSegmentVersionValidity(ctx, e.drawn, versionID, e.userID, false, model.SegmentVersionValidityUpdate{
-				OperationID: uuid.NewString(), ValidFromAt: &from, Recalculate: true,
+			_, err := db.UpdateSegment(ctx, e.drawn, e.userID, false, &model.SegmentUpdate{
+				Bidirectional: new(false),
+				VersionChange: &model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection},
 			})
 			return err
 		},

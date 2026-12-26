@@ -58,9 +58,9 @@ type segmentVersionPeriod struct {
 }
 
 // syncActiveSegmentVersionEligibilitySnapshotTx copies the settings of the
-// segment into the version of today and returns its period, or nil when no
-// version is valid today.
-func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.Tx, segmentID string) (*segmentVersionPeriod, error) {
+// segment into the version valid at the given database instant and returns its
+// period, or nil when no version is valid then.
+func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.Tx, segmentID string, at time.Time) (*segmentVersionPeriod, error) {
 	var period segmentVersionPeriod
 	err := tx.QueryRow(ctx, `
 		WITH current_segment AS (
@@ -81,8 +81,8 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 			  AND matching_contract_key = 'course_gps_v1'
 			  AND matching_contract_version = 1
 			  AND validity_basis <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= NOW())
-			  AND (valid_until_at IS NULL OR NOW() < valid_until_at)
+			  AND (valid_from_at IS NULL OR valid_from_at <= $2)
+			  AND (valid_until_at IS NULL OR $2 < valid_until_at)
 			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
 			         version_number DESC
 			LIMIT 1
@@ -98,7 +98,7 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 		FROM current_segment cs, active_version av
 		WHERE sv.id = av.id
 		RETURNING sv.valid_from_at, sv.valid_until_at
-	`, segmentID).Scan(&period.from, &period.until)
+	`, segmentID, at).Scan(&period.from, &period.until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

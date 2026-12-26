@@ -39,6 +39,10 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if err != nil || current == nil {
 		return nil, err
 	}
+	now, err := currentDBTimeTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	if update.SegmentType != nil {
 		if err := checkSegmentTypeChange(current.segmentType, *update.SegmentType); err != nil {
 			return nil, err
@@ -63,6 +67,13 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if change.ambiguous && !answered && current.ownerID == userID {
 		return nil, segmentChangeKindRequiredTx(ctx, tx, segmentID, change)
 	}
+	var before SegmentVersionSnapshot
+	if newVersion {
+		before, err = LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	widened, err := current.applyAccessUpdateTx(ctx, tx, segmentID, userID, update)
 	if err != nil {
 		return nil, err
@@ -74,9 +85,17 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	}
 	var runID *string
 	if newVersion {
-		err = db.addSegmentVersionTx(ctx, tx, segmentID, change.equivalenceDecision())
+		_, err = db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+			SegmentID:           segmentID,
+			ActorUserID:         userID,
+			Operation:           "manual_new_version",
+			Reason:              "manual_new_version",
+			At:                  now,
+			Before:              before,
+			EquivalenceDecision: change.equivalenceDecision(),
+		})
 	} else if len(changes.set) > 0 {
-		runID, err = db.updateVersionOfTodayTx(ctx, tx, segmentID, userID, change)
+		runID, err = db.updateVersionOfTodayTx(ctx, tx, segmentID, userID, now, change)
 	}
 	if err != nil {
 		return nil, err
@@ -110,19 +129,11 @@ func segmentVersionChangeKind(change *model.SegmentVersionChange) (newVersion, a
 	}
 }
 
-// addSegmentVersionTx starts a version with the stored settings.
-func (db *DB) addSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, equivalenceDecision string) error {
-	if err := db.createNewSegmentVersionTx(ctx, tx, segmentID, equivalenceDecision); err != nil {
-		return err
-	}
-	return db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID)
-}
-
 // updateVersionOfTodayTx gives the version of today the stored settings. When
 // they decide about matching, it also creates a run over the activities in the
 // period of the version and returns its ID.
-func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, change segmentChange) (*string, error) {
-	period, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID)
+func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, at time.Time, change segmentChange) (*string, error) {
+	period, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID, at)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +143,7 @@ func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil || !change.rules {
 		return nil, err
 	}
-	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until, true)
+	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until)
 }
 
 // segmentUpdateState is the stored state an update is compared with.
@@ -366,146 +377,6 @@ func sameSegmentTypeMeta(a, b []byte) bool {
 	return len(left) == 0 && len(right) == 0 || reflect.DeepEqual(left, right)
 }
 
-// createNewSegmentVersion copies the latest segment_version into a new version row.
-func (db *DB) createNewSegmentVersion(ctx context.Context, segmentID string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin create new segment version tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	if err := db.createNewSegmentVersionTx(ctx, tx, segmentID, "version_specific"); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit create new segment version tx: %w", err)
-	}
-	return nil
-}
-
-// createNewSegmentVersionTx copies the latest segment_version into a new version row.
-func (db *DB) createNewSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, equivalenceDecision string) error {
-	var actorUserID string
-	if err := tx.QueryRow(ctx, `SELECT created_by FROM segments WHERE id = $1`, segmentID).Scan(&actorUserID); err != nil {
-		return fmt.Errorf("select segment owner for new version: %w", err)
-	}
-	_, _, err := db.createNewSegmentVersionWithPolicyTx(ctx, tx, segmentID, actorUserID, "manual_new_version", equivalenceDecision)
-	return err
-}
-
 // errNoSegmentVersionToday refuses a change of the version of today when there
 // is none.
 var errNoSegmentVersionToday = fmt.Errorf("%w: no version of the segment is valid today", ErrSegmentValidation)
-
-func (db *DB) createNewSegmentVersionWithPolicyTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operation, equivalenceDecision string) (string, string, error) {
-	operationID := stableOperationHash(segmentID, actorUserID, operation, time.Now().UTC().Format(time.RFC3339Nano))
-	isCheckpoint, err := segmentIsCheckpointCourseTx(ctx, tx, segmentID)
-	if err != nil {
-		return "", "", err
-	}
-	if isCheckpoint {
-		return "", "", fmt.Errorf("%w: checkpoint course controls require a checkpoint version operation", ErrSegmentValidation)
-	}
-	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return "", "", err
-	}
-	var versionID, previousVersionID string
-	err = tx.QueryRow(ctx, `
-		WITH boundary AS (
-			SELECT NOW() AS at
-		),
-		next_version AS (
-			SELECT COALESCE(MAX(version_number), 0) + 1 AS number
-			FROM segment_versions
-			WHERE segment_id = $1
-		),
-		active AS (
-			SELECT id, segment_id, version_number, track, start_point, end_point, created_by
-			FROM segment_versions
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= (SELECT at FROM boundary))
-			  AND (valid_until_at IS NULL OR (SELECT at FROM boundary) < valid_until_at)
-			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-			         version_number DESC
-			LIMIT 1
-		),
-		next_future AS (
-			SELECT MIN(valid_from_at) AS at
-			FROM segment_versions
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND valid_from_at > (SELECT at FROM boundary)
-		),
-		closed AS (
-			UPDATE segment_versions sv
-			SET valid_until_at = boundary.at
-			FROM active, boundary
-			WHERE sv.id = active.id
-			  AND (sv.valid_until_at IS NULL OR sv.valid_until_at > boundary.at)
-			RETURNING sv.id
-		)
-		INSERT INTO segment_versions (
-			segment_id, version_number, track, start_point, end_point, valid_from, created_by,
-			valid_from_at, valid_until_at, validity_basis, matching_contract_key, matching_contract_version, published_at
-		)
-		SELECT segment_id,
-		       next_version.number,
-		       track,
-		       start_point,
-		       end_point,
-		       CURRENT_DATE,
-		       created_by,
-		       boundary.at,
-		       next_future.at,
-		       'editor_asserted',
-		       'course_gps_v1',
-		       1,
-		       boundary.at
-		FROM active, next_version, next_future, boundary, closed
-		RETURNING id, (SELECT id FROM active)`, segmentID).Scan(&versionID, &previousVersionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", errNoSegmentVersionToday
-	}
-	if err != nil {
-		return "", "", fmt.Errorf("create new segment version: %w", err)
-	}
-	var continueFrom string
-	var evidence map[string]any
-	if equivalenceDecision == "continue_group" {
-		continueFrom = previousVersionID
-		if evidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, segmentID, continueFrom, versionID, actorUserID); err != nil {
-			return "", "", err
-		}
-	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, continueFrom, actorUserID, operationID, equivalenceDecision, operation, evidence); err != nil {
-		return "", "", err
-	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return "", "", err
-	}
-	beforeHash, err := segmentVersionSnapshotHash(before)
-	if err != nil {
-		return "", "", err
-	}
-	inputHash, err := segmentVersionOperationInputHash(operation, map[string]any{
-		"operation":            operation,
-		"equivalence_decision": equivalenceDecision,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	if _, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, operation, operation, before, after, nil, nil, nil, operationID, inputHash, nil, beforeHash); err != nil {
-		return "", "", err
-	}
-	groupID, err := activeLeaderboardEquivalenceGroupTx(ctx, tx, segmentID, versionID)
-	if err != nil {
-		return "", "", err
-	}
-	return versionID, groupID, nil
-}

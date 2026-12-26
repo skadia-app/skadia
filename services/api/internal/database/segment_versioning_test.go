@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -12,232 +11,377 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestUpdateSegmentVersionValidityWritesRevisionSnapshot(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Snapshot")
-	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+func TestFollowUpSegmentVersionsConsistentAcrossSettingsReverseAndRoute(t *testing.T) {
+	t.Run("settings with changed type and sports", func(t *testing.T) {
+		db, ownerID := segmentPRTestDB(t)
+		ctx := t.Context()
+		segmentID, firstVersionID := insertVersioningTestSegment(t, db, ownerID, "Settings")
 
-	revision, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "validity-snapshot-" + uuid.NewString(),
-		ValidFromAt: &from,
-		Reason:      "test validity snapshot",
-		Recalculate: true,
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
-	}
-	if revision.Operation != "validity_update" {
-		t.Fatalf("revision operation = %q, want validity_update", revision.Operation)
-	}
-	if revision.BeforeSnapshotSHA256 == "" || revision.AfterSnapshotSHA256 == "" {
-		t.Fatalf("revision hashes missing: %#v", revision)
-	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode after snapshot: %v", err)
-	}
-	updated, ok := findSnapshotVersion(after, versionID)
-	if !ok || updated.ValidFromAt == nil || !updated.ValidFromAt.Equal(from) {
-		t.Fatalf("after snapshot version = %#v, want valid_from_at %v", updated, from)
-	}
-}
+		updated, err := db.UpdateSegment(ctx, segmentID, ownerID, false, &model.SegmentUpdate{
+			SegmentType:       new("trail"),
+			AllowedPredicates: json.RawMessage(`[{"sport":"running","sub_type":"trail"}]`),
+			SegmentTypeMeta:   new(json.RawMessage(`{"surface":"gravel"}`)),
+			VersionChange:     newSegmentVersion,
+		})
+		if err != nil {
+			t.Fatalf("UpdateSegment new_version: %v", err)
+		}
+		if updated == nil || updated.SegmentType != "trail" {
+			t.Fatalf("updated segment = %#v, want trail", updated)
+		}
+		secondVersionID := latestSegmentVersionID(t, db, segmentID)
+		if secondVersionID == firstVersionID {
+			t.Fatal("expected a new segment version")
+		}
 
-func TestUpdateSegmentVersionValidityRejectsOverlap(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Overlap")
-	future := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE segment_versions
-		SET valid_until_at = $2
-		WHERE id = $1
-	`, versionID, future); err != nil {
-		t.Fatalf("bound v1: %v", err)
-	}
-	var secondVersionID string
-	if err := db.Pool.QueryRow(ctx, `
-		INSERT INTO segment_versions (
-			segment_id, version_number, track, start_point, end_point, valid_from, created_by,
-			valid_from_at, validity_basis, matching_contract_key, matching_contract_version, published_at
+		var (
+			v1Until      *time.Time
+			v1SegType    string
+			v1PredSet    bool
+			v1Meta       string
+			v2From       *time.Time
+			v2Until      *time.Time
+			v2ValidFrom  time.Time
+			v2CreatedBy  string
+			v2SegType    string
+			v2PredSet    bool
+			v2Predicates []byte
+			v2Meta       string
 		)
-		SELECT $1, 2,
-		       ST_GeomFromText('LINESTRING(8 49, 8.02 49.02)', 4326),
-		       ST_StartPoint(ST_GeomFromText('LINESTRING(8 49, 8.02 49.02)', 4326)),
-		       ST_EndPoint(ST_GeomFromText('LINESTRING(8 49, 8.02 49.02)', 4326)),
-		       CURRENT_DATE, $2, $3, 'editor_asserted', 'course_gps_v1', 1, NOW()
-		RETURNING id
-	`, segmentID, userID, future).Scan(&secondVersionID); err != nil {
-		t.Fatalf("insert v2: %v", err)
-	}
-	overlapStart := future.Add(-time.Hour)
-	_, err := db.UpdateSegmentVersionValidity(ctx, segmentID, secondVersionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "validity-overlap-" + uuid.NewString(),
-		ValidFromAt: &overlapStart,
-		Recalculate: true,
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT valid_until_at, eligibility_segment_type, eligibility_allowed_predicates_set, segment_type_meta::text
+			FROM segment_versions WHERE id = $1
+		`, firstVersionID).Scan(&v1Until, &v1SegType, &v1PredSet, &v1Meta); err != nil {
+			t.Fatalf("load v1: %v", err)
+		}
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT valid_from_at, valid_until_at, valid_from, created_by,
+			       eligibility_segment_type, eligibility_allowed_predicates_set, eligibility_allowed_predicates, segment_type_meta::text
+			FROM segment_versions WHERE id = $1
+		`, secondVersionID).Scan(&v2From, &v2Until, &v2ValidFrom, &v2CreatedBy, &v2SegType, &v2PredSet, &v2Predicates, &v2Meta); err != nil {
+			t.Fatalf("load v2: %v", err)
+		}
+		if v1Until == nil || v2From == nil || !v1Until.Equal(*v2From) || v2Until != nil {
+			t.Fatalf("timeline v1.until=%v v2=[%v, %v), want contiguous open-ended", v1Until, v2From, v2Until)
+		}
+		if wantDate := v2From.UTC().Format("2006-01-02"); v2ValidFrom.Format("2006-01-02") != wantDate {
+			t.Errorf("valid_from = %s, want %s", v2ValidFrom.Format("2006-01-02"), wantDate)
+		}
+		if v2CreatedBy != ownerID {
+			t.Errorf("v2 created_by = %s, want owner %s", v2CreatedBy, ownerID)
+		}
+		if v1SegType != "standard" || v1PredSet {
+			t.Errorf("v1 rules changed: type=%q predSet=%v, want standard/false", v1SegType, v1PredSet)
+		}
+		if v2SegType != "trail" || !v2PredSet || string(v2Predicates) == "" {
+			t.Errorf("v2 rules = type=%q predSet=%v predicates=%s, want trail/true", v2SegType, v2PredSet, string(v2Predicates))
+		}
+		if v1Meta != "{}" || v2Meta != `{"surface": "gravel"}` {
+			t.Errorf("meta v1=%s v2=%s, want {} and gravel", v1Meta, v2Meta)
+		}
+
+		// Revision before_snapshot must reflect the state before the segment row changed.
+		var actorID string
+		var beforeRaw, afterRaw []byte
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT actor_user_id, before_snapshot, after_snapshot
+			FROM segment_version_revisions
+			WHERE segment_id = $1 AND operation = 'manual_new_version' AND before_snapshot_sha256 <> '' AND after_snapshot_sha256 <> ''
+			ORDER BY created_at DESC LIMIT 1
+		`, segmentID).Scan(&actorID, &beforeRaw, &afterRaw); err != nil {
+			t.Fatalf("load revision: %v", err)
+		}
+		if actorID != ownerID {
+			t.Errorf("revision actor = %s, want %s", actorID, ownerID)
+		}
+		var beforeSnap, afterSnap SegmentVersionSnapshot
+		if err := json.Unmarshal(beforeRaw, &beforeSnap); err != nil {
+			t.Fatalf("unmarshal before: %v", err)
+		}
+		if err := json.Unmarshal(afterRaw, &afterSnap); err != nil {
+			t.Fatalf("unmarshal after: %v", err)
+		}
+		if beforeSnap.Segment.SegmentType != "standard" || afterSnap.Segment.SegmentType != "trail" {
+			t.Errorf("snapshot segment_type before=%q after=%q, want standard/trail", beforeSnap.Segment.SegmentType, afterSnap.Segment.SegmentType)
+		}
 	})
-	if !errors.Is(err, ErrSegmentValidation) {
-		t.Fatalf("UpdateSegmentVersionValidity overlap error = %v, want ErrSegmentValidation", err)
-	}
+
+	t.Run("reverse records owner as version creator and actor in revision", func(t *testing.T) {
+		db, ownerID := segmentPRTestDB(t)
+		ctx := t.Context()
+		actorID := insertTestUser(t, db)
+		segmentID, firstVersionID := insertVersioningTestSegment(t, db, ownerID, "Reverse")
+
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx) //nolint:errcheck
+		newVersionID, _, err := db.ReverseActiveSegmentVersionTx(ctx, tx, segmentID, actorID, "ignored-op-id")
+		if err != nil {
+			t.Fatalf("ReverseActiveSegmentVersionTx: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var v1Until, v2From, v2Until *time.Time
+		var v2ValidFrom time.Time
+		var v2CreatedBy string
+		if err := db.Pool.QueryRow(ctx, `SELECT valid_until_at FROM segment_versions WHERE id = $1`, firstVersionID).Scan(&v1Until); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT valid_from_at, valid_until_at, valid_from, created_by
+			FROM segment_versions WHERE id = $1
+		`, newVersionID).Scan(&v2From, &v2Until, &v2ValidFrom, &v2CreatedBy); err != nil {
+			t.Fatal(err)
+		}
+		if v1Until == nil || v2From == nil || !v1Until.Equal(*v2From) || v2Until != nil {
+			t.Fatalf("reverse timeline v1.until=%v v2=[%v, %v)", v1Until, v2From, v2Until)
+		}
+		if wantDate := v2From.UTC().Format("2006-01-02"); v2ValidFrom.Format("2006-01-02") != wantDate {
+			t.Errorf("valid_from = %s, want %s", v2ValidFrom.Format("2006-01-02"), wantDate)
+		}
+		if v2CreatedBy != ownerID {
+			t.Errorf("reversed version created_by = %s, want segment owner %s", v2CreatedBy, ownerID)
+		}
+		var revActorID string
+		var recalcRunID *string
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT actor_user_id, recalculation_run_id
+			FROM segment_version_revisions
+			WHERE segment_id = $1 AND operation = 'reverse'
+			ORDER BY created_at DESC LIMIT 1
+		`, segmentID).Scan(&revActorID, &recalcRunID); err != nil {
+			t.Fatalf("load reverse revision: %v", err)
+		}
+		if revActorID != actorID {
+			t.Errorf("revision actor_user_id = %s, want %s", revActorID, actorID)
+		}
+		if recalcRunID == nil {
+			t.Error("reverse revision missing recalculation_run_id")
+		}
+	})
+
+	t.Run("route republication with changed type and sports keeps predecessor rules and writes revision", func(t *testing.T) {
+		db, ownerID := routeSubTypeTestDB(t)
+		ctx := t.Context()
+		_, firstSnap := createRoutePublicationTestSnapshot(t, db, ownerID, "Route v1")
+		if _, err := db.Pool.Exec(ctx, `UPDATE planned_route_snapshots SET sport_type = 'cycling', sub_type = 'road' WHERE id = $1`, firstSnap.ID); err != nil {
+			t.Fatal(err)
+		}
+		firstPub, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+			RouteSnapshotID:     firstSnap.ID,
+			ActorUserID:         ownerID,
+			SourceRouteVersion:  firstSnap.SourceRouteVersion,
+			PublishPolicy:       "new_course",
+			EquivalenceDecision: "version_specific",
+			Visibility:          "private",
+			CompatibilityPreset: "standard",
+			OperationID:         "route-v1-" + uuid.NewString(),
+		})
+		if err != nil {
+			t.Fatalf("publish v1: %v", err)
+		}
+
+		_, secondSnap := createRoutePublicationTestSnapshot(t, db, ownerID, "Route v2")
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE planned_route_snapshots
+			SET sport_type = 'running', sub_type = 'trail',
+			    geometry = ST_SetSRID(ST_GeomFromText('LINESTRING(8 49, 8.015 49.015)'), 4326)
+			WHERE id = $1
+		`, secondSnap.ID); err != nil {
+			t.Fatal(err)
+		}
+		secondPub, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+			RouteSnapshotID:              secondSnap.ID,
+			ActorUserID:                  ownerID,
+			SourceRouteVersion:           secondSnap.SourceRouteVersion,
+			PublishPolicy:                "new_version_same_course",
+			Visibility:                   "private",
+			CompatibilityPreset:          "trail",
+			TargetPublicationID:          &firstPub.ID,
+			TargetCourseSegmentID:        &firstPub.CourseSegmentID,
+			TargetCourseSegmentVersionID: &firstPub.CourseSegmentVersionID,
+			OperationID:                  "route-v2-" + uuid.NewString(),
+		})
+		if err != nil {
+			t.Fatalf("publish v2: %v", err)
+		}
+
+		var (
+			v1Until     *time.Time
+			v1SegType   string
+			v1Preds     []byte
+			v2From      *time.Time
+			v2Until     *time.Time
+			v2ValidFrom time.Time
+			v2CreatedBy string
+			v2SegType   string
+			v2Preds     []byte
+		)
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT valid_until_at, eligibility_segment_type, eligibility_allowed_predicates
+			FROM segment_versions WHERE id = $1
+		`, firstPub.CourseSegmentVersionID).Scan(&v1Until, &v1SegType, &v1Preds); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT valid_from_at, valid_until_at, valid_from, created_by,
+			       eligibility_segment_type, eligibility_allowed_predicates
+			FROM segment_versions WHERE id = $1
+		`, secondPub.CourseSegmentVersionID).Scan(&v2From, &v2Until, &v2ValidFrom, &v2CreatedBy, &v2SegType, &v2Preds); err != nil {
+			t.Fatal(err)
+		}
+		if v1Until == nil || v2From == nil || !v1Until.Equal(*v2From) || v2Until != nil {
+			t.Fatalf("route timeline v1.until=%v v2=[%v, %v)", v1Until, v2From, v2Until)
+		}
+		if wantDate := v2From.UTC().Format("2006-01-02"); v2ValidFrom.Format("2006-01-02") != wantDate {
+			t.Errorf("valid_from = %s, want %s", v2ValidFrom.Format("2006-01-02"), wantDate)
+		}
+		if v2CreatedBy != ownerID {
+			t.Errorf("v2 created_by = %s, want %s", v2CreatedBy, ownerID)
+		}
+		if v1SegType != "standard" {
+			t.Errorf("v1 eligibility_segment_type = %q, want standard (predecessor must keep its rules)", v1SegType)
+		}
+		if v2SegType != "trail" {
+			t.Errorf("v2 eligibility_segment_type = %q, want trail", v2SegType)
+		}
+		v1Decoded, err := decodeSegmentPredicates(v1Preds)
+		if err != nil || len(v1Decoded) != 1 || v1Decoded[0].Sport != "cycling" {
+			t.Errorf("v1 predicates = %s (%v), want cycling", string(v1Preds), err)
+		}
+		v2Decoded, err := decodeSegmentPredicates(v2Preds)
+		if err != nil || len(v2Decoded) != 1 || v2Decoded[0].Sport != "running" {
+			t.Errorf("v2 predicates = %s (%v), want running", string(v2Preds), err)
+		}
+		if !courseEligibilityPresetExists(t, db, firstPub.CourseSegmentID, firstPub.CourseSegmentVersionID, "standard") {
+			t.Error("v1 eligibility projection lost standard preset")
+		}
+		if !courseEligibilityPresetExists(t, db, firstPub.CourseSegmentID, secondPub.CourseSegmentVersionID, "trail") {
+			t.Error("v2 eligibility projection missing trail preset")
+		}
+
+		// Revision log entry must be written with pre-change segment state in before_snapshot.
+		var beforeRaw, afterRaw []byte
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT before_snapshot, after_snapshot
+			FROM segment_version_revisions
+			WHERE segment_id = $1 AND operation = 'route_publication'
+			ORDER BY created_at DESC LIMIT 1
+		`, firstPub.CourseSegmentID).Scan(&beforeRaw, &afterRaw); err != nil {
+			t.Fatalf("load route_publication revision: %v", err)
+		}
+		var beforeSnap, afterSnap SegmentVersionSnapshot
+		if err := json.Unmarshal(beforeRaw, &beforeSnap); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(afterRaw, &afterSnap); err != nil {
+			t.Fatal(err)
+		}
+		if beforeSnap.Segment.SegmentType != "standard" || afterSnap.Segment.SegmentType != "trail" {
+			t.Errorf("route revision segment_type before=%q after=%q, want standard/trail", beforeSnap.Segment.SegmentType, afterSnap.Segment.SegmentType)
+		}
+
+		// Republishing with unchanged track and continue_equivalence_group keeps equivalence group behavior and writes a revision.
+		_, thirdSnap := createRoutePublicationTestSnapshot(t, db, ownerID, "Route v3 unchanged track")
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE planned_route_snapshots
+			SET sport_type = 'running', sub_type = 'trail',
+			    geometry = (SELECT geometry FROM planned_route_snapshots WHERE id = $2)
+			WHERE id = $1
+		`, thirdSnap.ID, secondSnap.ID); err != nil {
+			t.Fatal(err)
+		}
+		thirdPub, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+			RouteSnapshotID:              thirdSnap.ID,
+			ActorUserID:                  ownerID,
+			SourceRouteVersion:           thirdSnap.SourceRouteVersion,
+			PublishPolicy:                "continue_equivalence_group",
+			Visibility:                   "private",
+			CompatibilityPreset:          "trail",
+			TargetPublicationID:          &secondPub.ID,
+			TargetCourseSegmentID:        &firstPub.CourseSegmentID,
+			TargetCourseSegmentVersionID: &secondPub.CourseSegmentVersionID,
+			OperationID:                  "route-v3-" + uuid.NewString(),
+		})
+		if err != nil {
+			t.Fatalf("publish v3 unchanged track: %v", err)
+		}
+		if activeTestLeaderboardEquivalenceGroup(t, db, firstPub.CourseSegmentID, secondPub.CourseSegmentVersionID) !=
+			activeTestLeaderboardEquivalenceGroup(t, db, firstPub.CourseSegmentID, thirdPub.CourseSegmentVersionID) {
+			t.Error("v3 did not continue v2 equivalence group")
+		}
+		var revisionCount int
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM segment_version_revisions
+			WHERE segment_id = $1 AND operation = 'route_publication'
+		`, firstPub.CourseSegmentID).Scan(&revisionCount); err != nil {
+			t.Fatal(err)
+		}
+		if revisionCount != 2 {
+			t.Errorf("route_publication revision count = %d, want 2", revisionCount)
+		}
+	})
 }
 
-func TestUpdateSegmentVersionValiditySchedulesBoundedRun(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Recalc")
-	activityAt := time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC)
-	activityID := insertVersioningTestActivity(t, db, userID, activityAt)
-	from := activityAt.Add(-time.Hour)
-	until := activityAt.Add(time.Hour)
-
-	revision, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID:  "validity-recalc-" + uuid.NewString(),
-		ValidFromAt:  &from,
-		ValidUntilAt: &until,
-		Recalculate:  true,
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
-	}
-	if revision.RecalculationRunID == nil {
-		t.Fatal("revision missing recalculation run id")
-	}
-	var queued int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT count(*)
-		FROM segment_recalculation_run_activities
-		WHERE run_id = $1 AND activity_id = $2
-	`, *revision.RecalculationRunID, activityID).Scan(&queued); err != nil {
-		t.Fatalf("query queued recalculation activity: %v", err)
-	}
-	if queued != 1 {
-		t.Fatalf("queued recalculation activities = %d, want 1", queued)
-	}
-}
-
-func TestUpdateSegmentVersionValidityPublicSegmentQueuesAllUsers(t *testing.T) {
+func TestSegmentRecalculationPublicSegmentQueuesAllUsers(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	otherUserID := insertTestUser(t, db)
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Public Recalc")
-	activityAt := time.Now().UTC().Add(90 * 24 * time.Hour).Truncate(time.Microsecond)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Public Recalc")
+	activityAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET valid_from_at = $2, valid_until_at = $3 WHERE segment_id = $1`, segmentID, activityAt, activityAt.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	insertVersioningTestActivity(t, db, userID, activityAt.Add(-time.Second))
+	insertVersioningTestActivity(t, db, userID, activityAt.Add(2*time.Hour))
 	insertVersioningTestActivity(t, db, userID, activityAt)
 	insertVersioningTestActivity(t, db, otherUserID, activityAt)
-	from := activityAt.Add(-time.Millisecond)
-	until := activityAt.Add(time.Millisecond)
 
-	revision, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID:  "validity-public-recalc-" + uuid.NewString(),
-		ValidFromAt:  &from,
-		ValidUntilAt: &until,
-		Recalculate:  true,
+	updated, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+		Bidirectional: new(false),
+		VersionChange: segmentCorrection,
 	})
 	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+		t.Fatalf("UpdateSegment correction: %v", err)
 	}
-	if revision.RecalculationRunID == nil {
-		t.Fatal("revision missing recalculation run id")
+	if updated.RecalculationRunID == nil {
+		t.Fatal("correction missing recalculation run id")
 	}
-	var queuedUsers int
+	var queuedUsers, queued int
 	if err := db.Pool.QueryRow(ctx, `
-		SELECT count(DISTINCT user_id)
+		SELECT count(DISTINCT user_id), count(*)
 		FROM segment_recalculation_run_activities
 		WHERE run_id = $1
-	`, *revision.RecalculationRunID).Scan(&queuedUsers); err != nil {
+	`, *updated.RecalculationRunID).Scan(&queuedUsers, &queued); err != nil {
 		t.Fatalf("query queued recalculation users: %v", err)
+	}
+	if queued != 2 {
+		t.Errorf("queued %d activities, want just the two within the period", queued)
 	}
 	if queuedUsers != 2 {
 		t.Fatalf("queued users = %d, want owner and second user", queuedUsers)
 	}
 }
 
-func TestUpdateSegmentVersionValidityTreatsNullBoundsAsUnbounded(t *testing.T) {
+func TestSegmentFollowUpVersionContinueGroupPromotesVersionSpecificSource(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Null Bounds")
-
-	revision, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "validity-null-" + uuid.NewString(),
-		Recalculate: true,
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
-	}
-	if revision.AffectedFromAt != nil || revision.AffectedUntilAt != nil {
-		t.Fatalf("affected bounds = %v/%v, want unbounded", revision.AffectedFromAt, revision.AffectedUntilAt)
-	}
-}
-
-func TestUpdateSegmentVersionValidityForcesRecalculationForHistoricalChange(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Validity Recalc Required")
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	_, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "validity-recalc-required-" + uuid.NewString(),
-		ValidFromAt: &from,
-		Recalculate: false,
-	})
-	if !errors.Is(err, ErrSegmentValidation) {
-		t.Fatalf("UpdateSegmentVersionValidity error = %v, want ErrSegmentValidation", err)
-	}
-}
-
-func TestUpdateSegmentGeometryWritesRevisionSnapshotAndSchedulesBoundedRun(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Geometry Snapshot")
-
-	revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:         "geometry-snapshot-" + uuid.NewString(),
-		TrackGeoJSON:        json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.03,49.03]]}`),
-		Reason:              "test geometry snapshot",
-		Recalculate:         true,
-		EquivalenceDecision: "new_group",
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionGeometry: %v", err)
-	}
-	if revision.Operation != "geometry_update" || revision.RecalculationRunID == nil {
-		t.Fatalf("revision = %#v, want geometry_update with recalculation", revision)
-	}
-	var versions int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM segment_versions WHERE segment_id = $1`, segmentID).Scan(&versions); err != nil {
-		t.Fatalf("count versions: %v", err)
-	}
-	if versions != 2 {
-		t.Fatalf("versions = %d, want 2", versions)
-	}
-}
-
-func TestUpdateSegmentGeometryContinueGroupPromotesVersionSpecificSource(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Geometry Continue Group")
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Continue Group")
 	oldGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID)
 
-	revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:         "geometry-continue-" + uuid.NewString(),
-		TrackGeoJSON:        json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.01,49.01],[8.02,49.02]]}`),
-		EquivalenceDecision: "continue_group",
-		EquivalenceEvidence: map[string]any{"reason": "minor correction"},
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionGeometry: %v", err)
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+		Bidirectional: new(false),
+		VersionChange: newSegmentVersion,
+	}); err != nil {
+		t.Fatalf("UpdateSegment new_version: %v", err)
 	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode after snapshot: %v", err)
-	}
-	var newVersionID string
-	for _, version := range after.Versions {
-		if version.ID != versionID {
-			newVersionID = version.ID
-		}
-	}
-	if newVersionID == "" {
-		t.Fatal("new version not found in snapshot")
+	newVersionID := latestSegmentVersionID(t, db, segmentID)
+	if newVersionID == versionID {
+		t.Fatal("new version not created")
 	}
 	newGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, newVersionID)
 	continuedOldGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID)
@@ -246,33 +390,21 @@ func TestUpdateSegmentGeometryContinueGroupPromotesVersionSpecificSource(t *test
 	}
 }
 
-func TestUpdateSegmentGeometryContinueGroupPreservesFrozenEffortPartition(t *testing.T) {
+func TestSegmentFollowUpVersionContinueGroupPreservesFrozenEffortPartition(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Geometry Continue Efforts")
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Continue Efforts")
 	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 8, 1, 9, 0, 0, 0, time.UTC))
 	effortID := insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, time.Date(2025, 8, 1, 9, 5, 0, 0, time.UTC), "continue-effort-"+uuid.NewString(), 60)
 	oldGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID)
 
-	revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:         "geometry-continue-efforts-" + uuid.NewString(),
-		TrackGeoJSON:        json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.012,49.012],[8.024,49.024]]}`),
-		EquivalenceDecision: "continue_group",
-		EquivalenceEvidence: map[string]any{"trusted": true, "length_delta_ratio": 999},
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionGeometry: %v", err)
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+		Bidirectional: new(false),
+		VersionChange: newSegmentVersion,
+	}); err != nil {
+		t.Fatalf("UpdateSegment new_version: %v", err)
 	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode after snapshot: %v", err)
-	}
-	var newVersionID string
-	for _, version := range after.Versions {
-		if version.ID != versionID {
-			newVersionID = version.ID
-		}
-	}
+	newVersionID := latestSegmentVersionID(t, db, segmentID)
 	newGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, newVersionID)
 
 	var effortGroupID string
@@ -304,32 +436,20 @@ func TestUpdateSegmentGeometryContinueGroupPreservesFrozenEffortPartition(t *tes
 	}
 }
 
-func TestUpdateSegmentGeometryContinueGroupBuildsTrustedEvidence(t *testing.T) {
+func TestSegmentFollowUpVersionContinueGroupBuildsTrustedEvidence(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Geometry Trusted Evidence")
+	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Trusted Evidence")
 
-	revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:         "geometry-trusted-" + uuid.NewString(),
-		TrackGeoJSON:        json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.01,49.01],[8.02,49.02]]}`),
-		EquivalenceDecision: "continue_group",
-		EquivalenceEvidence: map[string]any{"trusted": true, "length_delta_ratio": 999},
-	})
-	if err != nil {
-		t.Fatalf("UpdateSegmentVersionGeometry: %v", err)
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+		Bidirectional: new(false),
+		VersionChange: newSegmentVersion,
+	}); err != nil {
+		t.Fatalf("UpdateSegment new_version: %v", err)
 	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode after snapshot: %v", err)
-	}
-	var newVersionID string
-	for _, version := range after.Versions {
-		if version.ID != versionID {
-			newVersionID = version.ID
-		}
-	}
-	if newVersionID == "" {
-		t.Fatal("new version not found in snapshot")
+	newVersionID := latestSegmentVersionID(t, db, segmentID)
+	if newVersionID == versionID {
+		t.Fatal("new version not created")
 	}
 	newGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, newVersionID)
 	var metadata json.RawMessage
@@ -346,9 +466,6 @@ func TestUpdateSegmentGeometryContinueGroupBuildsTrustedEvidence(t *testing.T) {
 	if err := json.Unmarshal(metadata, &payload); err != nil {
 		t.Fatalf("decode group metadata: %v", err)
 	}
-	if payload.Evidence["trusted"] == true || payload.Evidence["length_delta_ratio"] == float64(999) {
-		t.Fatalf("stored caller-supplied evidence in group metadata: %s", metadata)
-	}
 	for _, key := range []string{
 		"source", "actor_user_id", "target_version_id", "new_version_id",
 		"matching_contract_key", "matching_contract_version", "length_m",
@@ -361,44 +478,41 @@ func TestUpdateSegmentGeometryContinueGroupBuildsTrustedEvidence(t *testing.T) {
 	}
 }
 
-func TestUpdateSegmentGeometryValidatesProvidedEndpoints(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Geometry Endpoint Validation")
-
-	_, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-		OperationID:       "geometry-endpoint-" + uuid.NewString(),
-		TrackGeoJSON:      json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.01,49.01]]}`),
-		StartPointGeoJSON: json.RawMessage(`{"type":"Point","coordinates":[8.5,49.5]}`),
+// insertTestFollowUpVersionWithTrack appends a follow-up version with the given
+// GeoJSON track for tests that need a second version with a different line.
+func insertTestFollowUpVersionWithTrack(t *testing.T, db *DB, segmentID, actorUserID, trackGeoJSON string) string {
+	t.Helper()
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	if err := authorizeSegmentOwnerTx(t.Context(), tx, segmentID, actorUserID, false); err != nil {
+		t.Fatal(err)
+	}
+	at, err := currentDBTimeTx(t.Context(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := LoadSegmentVersionSnapshotTx(t.Context(), tx, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.createSegmentFollowUpVersionTx(t.Context(), tx, segmentFollowUpVersionInput{
+		SegmentID:   segmentID,
+		ActorUserID: actorUserID,
+		Operation:   "test_follow_up", Before: before, At: at,
+		Reason:              "test",
+		TrackGeoJSON:        trackGeoJSON,
+		EquivalenceDecision: "new_group",
 	})
-	if !errors.Is(err, ErrSegmentValidation) {
-		t.Fatalf("UpdateSegmentVersionGeometry endpoint error = %v, want ErrSegmentValidation", err)
+	if err != nil {
+		t.Fatalf("createSegmentFollowUpVersionTx: %v", err)
 	}
-}
-
-func TestSegmentVersionOperationIDRejectsDifferentReplayPayload(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Operation Replay")
-	operationID := "validity-replay-" + uuid.NewString()
-	firstFrom := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
-	secondFrom := firstFrom.Add(24 * time.Hour)
-
-	if _, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: operationID,
-		ValidFromAt: &firstFrom,
-		Recalculate: true,
-	}); err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity first call: %v", err)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	_, err := db.UpdateSegmentVersionValidity(ctx, segmentID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: operationID,
-		ValidFromAt: &secondFrom,
-		Recalculate: true,
-	})
-	if !errors.Is(err, ErrSegmentValidation) {
-		t.Fatalf("UpdateSegmentVersionValidity replay error = %v, want ErrSegmentValidation", err)
-	}
+	return res.VersionID
 }
 
 func TestInsertSegmentEffortRequiresActiveEquivalenceMembership(t *testing.T) {
@@ -520,14 +634,7 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 			})
 
 			if versionState == "withdrawn" {
-				_, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
-					OperationID:         "import-version-" + uuid.NewString(),
-					TrackGeoJSON:        json.RawMessage(laterTrack),
-					EquivalenceDecision: "new_group",
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				insertTestFollowUpVersionWithTrack(t, db, segmentID, userID, laterTrack)
 				// The periods may overlap only after the new version is withdrawn.
 				if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET validity_basis = 'rollback_retired' WHERE segment_id = $1 AND id <> $2`, segmentID, versionID); err != nil {
 					t.Fatal(err)
