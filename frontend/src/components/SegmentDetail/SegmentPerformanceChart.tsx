@@ -44,7 +44,7 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
   const avgTime = sorted.length > 0 ? sorted.reduce((s, p) => s + p.elapsed_time_s, 0) / sorted.length : 0
 
   const containerRef = useECharts(
-    () => {
+    theme => {
       if (sorted.length === 0) return {}
 
       const timeData = sorted.map(p => {
@@ -65,6 +65,11 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
       })
       const minTime = timeData.length > 0 ? Math.min(...timeData.map(d => (d.value as number[])[0])) : 0
       const maxTime = timeData.length > 0 ? Math.max(...timeData.map(d => (d.value as number[])[0])) : 0
+      // Within half a year several ticks fall into the same month.
+      const tickFormat: Intl.DateTimeFormatOptions =
+        maxTime - minTime < 180 * 24 * 60 * 60 * 1000
+          ? { day: 'numeric', month: 'short' }
+          : { month: 'short', year: '2-digit' }
 
       return {
         tooltip: {
@@ -84,7 +89,7 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
           min: minTime,
           max: maxTime,
           axisLabel: {
-            formatter: (v: number) => fmtDate(v, { month: 'short', year: '2-digit' }, undefined, locale),
+            formatter: (v: number) => fmtDate(v, tickFormat, undefined, locale),
             fontSize: 10,
             rotate: 30,
           },
@@ -93,6 +98,7 @@ export function SegmentPerformanceChart({ performances }: SegmentPerformanceChar
           type: 'value',
           name: t('segmentsList.leaderboard.columns.time'),
           axisLabel: { formatter: (v: number) => fmtDuration(v) },
+          splitLine: { lineStyle: { color: theme.gridLineColor } },
         },
         series: [
           {

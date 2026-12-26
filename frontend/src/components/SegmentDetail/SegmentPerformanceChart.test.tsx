@@ -22,8 +22,8 @@ vi.mock('echarts/components', () => ({ GridComponent: {}, TooltipComponent: {} }
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
 vi.mock('@/hooks/useECharts', () => ({
-  useECharts: (factory: () => any) => {
-    state.option = factory()
+  useECharts: (factory: (theme: any) => any) => {
+    state.option = factory({ isDark: true, textColor: '#aaa', gridLineColor: '#333' })
     return { current: null }
   },
 }))
@@ -82,7 +82,24 @@ describe('SegmentPerformanceChart formatting', () => {
     const tick = state.option.xAxis.axisLabel.formatter(timestamp)
 
     expect(tooltip).toContain('05/31/2026')
-    expect(tick).toBe('May 26')
+    expect(tick).toBe('May 31')
+  })
+
+  it('names months and years on the axis over a longer period', async () => {
+    await i18n.changeLanguage('en')
+
+    render(
+      <SegmentPerformanceChart
+        performances={[{ ...basePerformances[0], started_at: '2025-05-31T12:00:00Z' }, basePerformances[1]]}
+      />,
+    )
+
+    expect(state.option.xAxis.axisLabel.formatter(new Date('2025-05-31T12:00:00Z').getTime())).toBe('May 25')
+  })
+
+  it('draws the grid in the color of the theme', () => {
+    render(<SegmentPerformanceChart performances={basePerformances} />)
+    expect(state.option.yAxis.splitLine.lineStyle.color).toBe('#333')
   })
 
   it("shows the day of a run in the activity's time zone", async () => {

@@ -200,6 +200,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Lift segments no longer show an unknown elevation profile on the segment page.
+- The performance trend of a segment no longer has bright grid lines in the dark theme. Over less than half a year its axis shows days instead of repeating the same month.
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.
