@@ -18,6 +18,9 @@ func checkHealthMigration(t *testing.T, name, probe string) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	if name == "health_hrv_days" {
+		rollBackLaterRequestMigrations(t, tx, healthRequestTopic)
+	}
 	check := func(want bool) {
 		t.Helper()
 		var got bool

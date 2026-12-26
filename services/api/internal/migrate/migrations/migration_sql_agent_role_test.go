@@ -303,6 +303,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	testdb.LockForRoleReplay(ctx, t, tx)
+	rollBackLaterRequestMigrations(t, tx, healthRequestTopic)
 	// Remove later policies and views that use the installation role helper.
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_sql_agent_data_areas.down.sql")); err != nil {
 		t.Fatalf("apply SQL agent data areas down: %v", err)
