@@ -173,8 +173,10 @@ func (h *Handler) hasRunningShadowfsJob(ctx context.Context) (bool, error) {
 // the same storage backends, bucket routing and retention policy.
 func (h *Handler) NewStorageReconcileJob() *shadowfs.ReconcileJob {
 	cfg := h.Config
-	return shadowfs.NewReconcileJob(h.DB.Pool, cfg.LocalBE, cfg.S3BE, cfg.LibraryBasePath,
+	job := shadowfs.NewReconcileJob(h.DB.Pool, cfg.LocalBE, cfg.S3BE, cfg.LibraryBasePath,
 		cfg.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings, cfg.KeepVersions)
+	job.KeepMissing = cfg.AllowStorageMismatch
+	return job
 }
 
 // StartReconciliation triggers a one-off shadowfs reconciliation job that

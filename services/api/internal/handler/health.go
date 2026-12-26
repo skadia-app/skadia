@@ -191,14 +191,15 @@ type HandlerConfig struct {
 	ImportAllowedDirs []string
 
 	// ShadowFS — used by rename handlers and admin dashboard
-	LibraryBasePath   string // e.g. /data/library (local backend only)
-	StorageBackend    string // "local" or "s3"
-	KeepVersions      int    // 0=delete, 1=keep last, -1=keep all
-	SyncEnabled       bool
-	LocalBE           shadowfs.StorageBackend // nil when no local backend
-	S3BE              shadowfs.StorageBackend // nil when no S3 backend
-	BucketFn          func(string) string     // fileType → S3 bucket
-	FrontendStaticDir string                  // directory serving production frontend assets
+	LibraryBasePath      string // e.g. /data/library (local backend only)
+	StorageBackend       string // "local" or "s3"
+	KeepVersions         int    // 0=delete, 1=keep last, -1=keep all
+	AllowStorageMismatch bool
+	SyncEnabled          bool
+	LocalBE              shadowfs.StorageBackend // nil when no local backend
+	S3BE                 shadowfs.StorageBackend // nil when no S3 backend
+	BucketFn             func(string) string     // fileType → S3 bucket
+	FrontendStaticDir    string                  // directory serving production frontend assets
 }
 
 // Livez returns 200 if the process is alive. Does NOT check external dependencies.
