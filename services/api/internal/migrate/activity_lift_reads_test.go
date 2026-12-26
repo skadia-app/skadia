@@ -41,7 +41,7 @@ func TestActivityLiftReadsRunnerRefusalAndRetry(t *testing.T) {
 	if target.version >= provisionalMigrationFloor {
 		t.Fatal("finalize lift migration numbering before running database tests")
 	}
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

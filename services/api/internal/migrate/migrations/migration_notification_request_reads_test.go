@@ -19,7 +19,7 @@ const notificationRequestTopic = "notification_request_reads"
 
 func notificationMigrationTx(t *testing.T) pgx.Tx {
 	t.Helper()
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

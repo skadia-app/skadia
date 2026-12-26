@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -175,8 +174,18 @@ func startResumeEngine(t *testing.T, env *resumeTestEnv) *tasks.Engine {
 // a worker but without its loops (tests drive it directly).
 func startTestEngine(t *testing.T, pool *pgxpool.Pool, cat *tasks.Catalog, hooks tasks.Hooks) *tasks.Engine {
 	t.Helper()
+	return startTestEngineAs(t, pool, newTestWorkerID(), cat, hooks)
+}
+
+func newTestWorkerID() string {
+	return "test-handler-" + uuid.NewString()[:8]
+}
+
+// startTestEngineAs is startTestEngine with a given worker ID, for a pool
+// whose sessions carry it.
+func startTestEngineAs(t *testing.T, pool *pgxpool.Pool, workerID string, cat *tasks.Catalog, hooks tasks.Hooks) *tasks.Engine {
+	t.Helper()
 	mgr := shutdown.NewManager()
-	workerID := "test-handler-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	e, err := tasks.New(pool, tasks.Config{
 		WorkerID:    workerID,
 		Hostname:    "test-host",

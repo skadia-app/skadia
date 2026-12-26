@@ -148,10 +148,16 @@ func TestCreateRoute_PersistEnrichment(t *testing.T) {
 func TestMigration000325_UpDown(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
+	// Rolled back at the end, so that other tests never see the change.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
 
 	hasColumn := func(col string) bool {
 		var exists bool
-		err := db.Pool.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT EXISTS(
 				SELECT 1 FROM information_schema.columns
 				WHERE table_name = 'planned_routes' AND column_name = $1
@@ -164,7 +170,7 @@ func TestMigration000325_UpDown(t *testing.T) {
 
 	runSQL := func(label, sql string) {
 		t.Helper()
-		if _, err := db.Pool.Exec(ctx, sql); err != nil {
+		if _, err := tx.Exec(ctx, sql); err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}
 	}

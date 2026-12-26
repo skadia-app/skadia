@@ -11,7 +11,7 @@ import (
 // answers, whose service is unknown, are removed, that the same place can be
 // stored per service and that the migration can be undone and applied again.
 func TestMigration_ReverseGeocodeCacheEndpoint_RoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

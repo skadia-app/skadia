@@ -13,7 +13,7 @@ import (
 // the browser loads can have a time, and that undoing the migration leaves
 // addresses an older version can use.
 func TestMigration_MapLayersTimeMode_ConstraintsAndRoundTrip(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {

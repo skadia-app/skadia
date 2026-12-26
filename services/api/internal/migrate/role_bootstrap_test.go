@@ -42,7 +42,7 @@ func TestBootstrapRoleSQL(t *testing.T) {
 }
 
 func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := t.Context()
 	up, err := migrationFS.ReadFile("migrations/000437_installation_roles.up.sql")
 	if err != nil {

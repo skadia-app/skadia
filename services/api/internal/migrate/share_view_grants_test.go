@@ -50,7 +50,7 @@ func TestShareViewGrantsRunnerRefusalAndRetry(t *testing.T) {
 		t.Fatal("the earlier migration no longer starts with the function")
 	}
 
-	admin := testdb.Open(t)
+	admin := testdb.OpenOwn(t)
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)

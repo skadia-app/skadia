@@ -9,7 +9,7 @@ import (
 
 func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 	ctx := t.Context()
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 
 func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_request_rules")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, tc := range []struct {
 		name  string
 		setup string
@@ -223,7 +223,7 @@ func TestMigration_ActivityRequestRules_DownIsOneStatement(t *testing.T) {
 
 func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testing.T) {
 	_, down := migrationSQLFilesByTopic(t, "activity_request_rules")
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	for _, tc := range []struct {
 		name, setup, want string
 	}{

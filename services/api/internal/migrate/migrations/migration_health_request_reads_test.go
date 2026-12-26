@@ -78,7 +78,7 @@ func healthRequestBegin(t *testing.T, parent pgx.Tx) pgx.Tx {
 
 func healthRequestFixture(t *testing.T, down string) (pgx.Tx, [2]string, string) {
 	t.Helper()
-	tx, err := testdb.Open(t).Begin(t.Context())
+	tx, err := testdb.OpenOwn(t).Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +703,7 @@ func TestMigration_HealthRequestReads_KeepsHarmlessGrants(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, healthRequestTopic)
 	other := healthRequestSyntheticRole()
 	var role string
-	if err := testdb.Open(t).QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&role); err != nil {
+	if err := testdb.OpenOwn(t).QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&role); err != nil {
 		t.Fatal(err)
 	}
 	request := pgx.Identifier{role}.Sanitize()
@@ -816,7 +816,7 @@ func TestMigration_HealthRequestReads_OrdinaryOwner(t *testing.T) {
 
 func TestMigration_HealthRequestReads_RefusesOtherStartingStates(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, healthRequestTopic)
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var role, tableOwner string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text, pg_get_userbyid(relowner)
 		FROM pg_class WHERE oid='public.health_sleep'::regclass`).Scan(&role, &tableOwner); err != nil {
@@ -873,7 +873,7 @@ func TestMigration_HealthRequestReads_RefusesOtherStartingStates(t *testing.T) {
 
 func TestMigration_HealthRequestReads_RollbackRefusesChanges(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, healthRequestTopic)
-	fixture := testdb.Open(t)
+	fixture := testdb.OpenOwn(t)
 	var role string
 	if err := fixture.QueryRow(t.Context(), `SELECT public.skadia_db_role('skadia_request')::text`).Scan(&role); err != nil {
 		t.Fatal(err)
@@ -956,7 +956,7 @@ func TestMigration_HealthRequestReads_RollbackRefusesChanges(t *testing.T) {
 // limit they set, with the error the runner starts again after.
 func TestMigration_HealthRequestReads_LockWaitEnds(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, healthRequestTopic)
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	reader, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)

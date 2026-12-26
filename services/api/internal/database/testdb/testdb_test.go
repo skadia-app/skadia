@@ -184,3 +184,29 @@ func withoutEnv(env []string, key string) []string {
 	}
 	return filtered
 }
+
+func TestOpenSharesOnePool(t *testing.T) {
+	first := testdb.Open(t)
+	if second := testdb.Open(t); second != first {
+		t.Error("Open returned two pools")
+	}
+	own := testdb.OpenOwn(t)
+	if own == first {
+		t.Fatal("OpenOwn returned the shared pool")
+	}
+	own.Close()
+	if err := first.Ping(t.Context()); err != nil {
+		t.Errorf("shared pool after closing an own one: %v", err)
+	}
+}
+
+// A connection that the test's own cleanup gives back must not count as kept.
+func TestOpenWaitsAfterTheCleanupsOfTheTest(t *testing.T) {
+	pool := testdb.Open(t)
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Release)
+	testdb.Open(t)
+}

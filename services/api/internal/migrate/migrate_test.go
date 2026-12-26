@@ -164,7 +164,7 @@ func privateSchemaPool(t *testing.T, maxConns int32) (pool *pgxpool.Pool, schema
 	t.Helper()
 	ctx := t.Context()
 	schema = fmt.Sprintf("migrate_test_%d", time.Now().UnixNano())
-	shared := testdb.Open(t)
+	shared := testdb.OpenOwn(t)
 	if _, err := shared.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func requireRunLockFree(t *testing.T, pool *pgxpool.Pool) {
 
 func TestRunWaitsForAnotherProcess(t *testing.T) {
 	ctx := t.Context()
-	shared := testdb.Open(t)
+	shared := testdb.OpenOwn(t)
 	// One connection is enough: the migrations run on the one with the lock.
 	pool, schema := privateSchemaPool(t, 1)
 	latest, err := LatestEmbeddedVersion()

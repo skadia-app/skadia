@@ -11,7 +11,7 @@ import (
 )
 
 func TestMigration_OsmTablesStagingParity_AllowsMixedGeomsAndMultiRegionOsmIDs(t *testing.T) {
-	pool := testdb.Open(t)
+	pool := testdb.OpenOwn(t)
 	ctx := context.Background()
 
 	// 1. Verify osm_boundaries, osm_forests, osm_waters, osm_waterways, osm_lifts
