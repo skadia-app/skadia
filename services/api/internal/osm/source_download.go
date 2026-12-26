@@ -118,8 +118,10 @@ func DownloadSource(ctx context.Context, client *httpfetch.Client, d SourceDownl
 	return SourceDownloadResult{Size: rr.Size, Resumed: rr.Resumed, Header: hdr}, nil
 }
 
-// PBFHeader holds the replication fields of a PBF file header.
+// PBFHeader holds the generator and replication fields of a PBF file header.
 type PBFHeader struct {
+	// Generator is the writing program (empty when absent).
+	Generator string
 	// ReplicationURL is the replication base URL ("" when absent). It comes
 	// from the file: check it with httpfetch.Client.Allowed before use.
 	ReplicationURL string
@@ -144,7 +146,7 @@ const (
 	maxPBFBlob       = 32 << 20
 )
 
-// ReadPBFHeader reads the replication fields from the header block of a PBF
+// ReadPBFHeader reads the generator and replication fields from the header block of a PBF
 // file. It reads only the first block, so it is cheap for files of any size.
 // Header blocks stored raw, zlib- or lz4-compressed are decoded; other
 // compressions return ErrPBFCompression.
@@ -199,6 +201,8 @@ func readPBFHeader(r io.Reader) (PBFHeader, error) {
 	var h PBFHeader
 	if err := walkProto(block, func(num protowire.Number, typ protowire.Type, v []byte, n uint64) {
 		switch {
+		case num == 16 && typ == protowire.BytesType:
+			h.Generator = string(v)
 		case num == 32 && typ == protowire.VarintType:
 			if n > 0 {
 				h.Timestamp = time.Unix(int64(n), 0).UTC()

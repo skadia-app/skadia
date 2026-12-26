@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"log/slog"
@@ -22,9 +23,28 @@ import (
 //go:embed osmium_filter.txt
 var osmiumFilterExpressions string
 
+var filterGenerator = fmt.Sprintf("skadia-%x", sha256.Sum256([]byte(osmiumFilterExpressions)))
+
+// FilteredCopyStatus reports whether a filtered copy occupies space and
+// whether the import can reuse it. A stale copy stays until its replacement
+// is complete, so the disk estimate needs both answers.
+func FilteredCopyStatus(rawPBF string) (exists, fresh bool) {
+	path := FilteredPath(rawPBF)
+	filtered, err := os.Stat(path)
+	if err != nil || !filtered.Mode().IsRegular() || filtered.Size() == 0 {
+		return false, false
+	}
+	raw, err := os.Stat(rawPBF)
+	if err != nil || !raw.Mode().IsRegular() || raw.Size() == 0 || !filtered.ModTime().After(raw.ModTime()) {
+		return true, false
+	}
+	header, err := ReadPBFHeader(path)
+	return true, err == nil && header.Generator == filterGenerator
+}
+
 // OsmiumPreprocess runs osmium tags-filter on each PBF, then merges them.
 // Returns the path to the merged+filtered PBF, or "" if osmium is not available (fallback).
-// Filtered PBFs are cached alongside raw PBFs — re-filtering is skipped if newer.
+// A cached copy must be newer than its source and match the current filter.
 // The filter writes to a temporary name and the result is renamed into place
 // only after osmium succeeded, so a filter that was stopped or killed never
 // leaves a truncated file under the cached name.
@@ -32,11 +52,6 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 	if _, err := exec.LookPath("osmium"); err != nil {
 		slog.Warn("osm import: osmium not found, skipping preprocessing")
 		return "", nil
-	}
-
-	filterFile := filepath.Join(dataDir, "skadia-filter.txt")
-	if err := os.WriteFile(filterFile, []byte(osmiumFilterExpressions), 0644); err != nil {
-		return "", fmt.Errorf("osmium: write filter file: %w", err)
 	}
 
 	reporter.SetPhase("filter")
@@ -50,34 +65,11 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 
 		filteredPBF := FilteredPath(rawPBF)
 
-		rawInfo, _ := os.Stat(rawPBF)
-		filtInfo, filtErr := os.Stat(filteredPBF)
-		if filtErr == nil && rawInfo != nil && filtInfo.ModTime().After(rawInfo.ModTime()) {
+		if _, fresh := FilteredCopyStatus(rawPBF); fresh {
 			slog.Info("osm import: reusing filtered PBF", "path", filepath.Base(filteredPBF))
-			filteredPBFs = append(filteredPBFs, filteredPBF)
-			reporter.SetProgress(int64(i + 1))
-			continue
+		} else if err := filterPBF(ctx, rawPBF, filteredPBF); err != nil {
+			return "", err
 		}
-
-		slog.Info("osm import: filtering PBF", "input", filepath.Base(rawPBF))
-		tmpPBF := FilteredTempPath(filteredPBF)
-		cmd := extproc.Command(ctx, "osmium", "tags-filter",
-			rawPBF,
-			"--expressions", filterFile,
-			"-o", tmpPBF,
-			"--overwrite",
-			"-f", "pbf,compress=lz4",
-		)
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			os.Remove(tmpPBF)
-			return "", fmt.Errorf("osmium tags-filter %s: %w", filepath.Base(rawPBF), err)
-		}
-		if err := os.Rename(tmpPBF, filteredPBF); err != nil {
-			os.Remove(tmpPBF)
-			return "", fmt.Errorf("osmium tags-filter %s: move result: %w", filepath.Base(rawPBF), err)
-		}
-
 		filteredPBFs = append(filteredPBFs, filteredPBF)
 		reporter.SetProgress(int64(i + 1))
 	}
@@ -102,8 +94,41 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 	return mergedPBF, nil
 }
 
-// FilteredPath returns the path of the filtered copy of a source file, which
-// the import keeps beside the source and reuses while it is newer.
+func filterPBF(ctx context.Context, rawPBF, filteredPBF string) error {
+	slog.Info("osm import: filtering PBF", "input", filepath.Base(rawPBF))
+	file, err := os.CreateTemp("", "skadia-filter-*.txt")
+	if err != nil {
+		return fmt.Errorf("osmium: create filter file: %w", err)
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.WriteString(osmiumFilterExpressions)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return fmt.Errorf("osmium: write filter file: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("osmium: close filter file: %w", closeErr)
+	}
+
+	tmpPBF := FilteredTempPath(filteredPBF)
+	cmd := extproc.Command(ctx, "osmium", "tags-filter", rawPBF,
+		"--expressions", file.Name(),
+		"--output-header=generator="+filterGenerator,
+		"-o", tmpPBF, "--overwrite", "-f", "pbf,compress=lz4",
+	)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Remove(tmpPBF)
+		return fmt.Errorf("osmium tags-filter %s: %w", filepath.Base(rawPBF), err)
+	}
+	if err := os.Rename(tmpPBF, filteredPBF); err != nil {
+		os.Remove(tmpPBF)
+		return fmt.Errorf("osmium tags-filter %s: move result: %w", filepath.Base(rawPBF), err)
+	}
+	return nil
+}
+
+// FilteredPath returns the path of the filtered copy beside its source.
 func FilteredPath(rawPBF string) string {
 	return strings.TrimSuffix(rawPBF, ".osm.pbf") + "-filtered.osm.pbf"
 }
