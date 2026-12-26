@@ -324,7 +324,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                   type="button"
                   disabled={!draft}
                   onClick={save}
-                  className="flex-1 py-1 text-xs rounded bg-[color:var(--color-accent-DEFAULT,#F97316)] text-white font-medium hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex-1 py-1 text-xs rounded bg-accent-DEFAULT text-white font-medium hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {t('common.save')}
                 </button>

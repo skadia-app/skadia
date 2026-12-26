@@ -45,6 +45,30 @@ describe('ColorPicker', () => {
     expect(cancel).not.toHaveBeenCalled()
   })
 
+  it('uses the adaptive accent button once a mixed color has a valid draft', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    render(<ColorPicker value="#123456" mixed onChange={vi.fn()} onConfirm={onConfirm} />)
+    await user.click(screen.getByTitle('#123456'))
+    const input = screen.getByRole('textbox')
+    const button = screen.getByRole('button', { name: i18n.t('common.save') })
+    expect(input).toHaveValue('')
+    expect(button).toBeDisabled()
+    await user.type(input, '#abcd')
+    expect(button).toBeDisabled()
+    await user.click(button)
+    await user.keyboard('{Enter}')
+    expect(onConfirm).not.toHaveBeenCalled()
+    await user.clear(input)
+    await user.type(input, '#abcdef')
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith('#ABCDEF')
+    // These are the shared accent theme's normal and hover foreground selectors.
+    expect(button).toHaveClass('bg-accent-DEFAULT', 'hover:bg-accent-600')
+    expect(button).not.toHaveClass('hover:opacity-90')
+  })
+
   it('keeps the open draft when refreshed colors become mixed', async () => {
     const user = userEvent.setup()
     const props = { onChange: vi.fn(), onConfirm: vi.fn() }
