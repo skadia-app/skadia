@@ -158,6 +158,13 @@ export const SEGMENT_RESULT_QUERY_KEYS: readonly string[] = [
   'map-segments',
 ]
 
+/** Marks every cached segment detail, list, map, rank and time query stale. */
+export function invalidateSegmentResults(qc: QueryClient): void {
+  for (const key of SEGMENT_RESULT_QUERY_KEYS) {
+    qc.invalidateQueries({ queryKey: [key] })
+  }
+}
+
 /**
  * Cross-activity aggregates computed from the effective totals of many
  * activities. Prefix matching reaches only keys that start with the same root,

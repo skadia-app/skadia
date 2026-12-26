@@ -141,11 +141,7 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 		conditions = append(conditions, "se.leaderboard_sport_type = "+args.bind(q.SportType))
 	}
 	if q.IsReverse != nil {
-		direction := "forward"
-		if *q.IsReverse {
-			direction = "reverse"
-		}
-		conditions = append(conditions, "se.leaderboard_direction = "+args.bind(direction))
+		conditions = append(conditions, effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+" = "+args.bind(*q.IsReverse))
 	}
 	if q.GearID != "" {
 		conditions = append(conditions, "se.gear_id = "+args.bind(q.GearID))
@@ -167,7 +163,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		WITH matching AS (
 			SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
 			       se.user_id, se.started_at, se.elapsed_time_s,
-			       se.is_reverse, se.sport_type, se.sub_type,
+			       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse, se.sport_type, se.sub_type,
 		       COALESCE(act.is_indoor, false) AS is_indoor,
 		       COALESCE(act.is_virtual, false) AS is_virtual,
 		       COALESCE(act.is_electric, false) AS is_electric,
@@ -176,7 +172,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 			       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 			       COALESCE(current_gv.group_id::text, se.leaderboard_equivalence_group_id::text, '') AS equivalence_group_id,
 			       se.leaderboard_sport_type,
-		       se.leaderboard_direction,
+		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
 		       sv.version_number,
 		       se.in_leaderboard, se.created_at,
 		       s.name AS segment_name,
@@ -188,6 +184,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
+		` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
 		JOIN users u ON u.id = se.user_id
 		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
 			JOIN activities act ON act.id = se.activity_id

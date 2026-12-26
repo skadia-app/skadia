@@ -71,6 +71,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- On a segment page you choose one sport and one direction for your rides and the trend, and each choice shows how many times you have. Directions are called uphill and downhill if the segment has such an elevation profile, otherwise course direction and opposite direction. If your times cannot be loaded, the page says so and offers to try again.
+- The direction of a segment time now refers to the course as it is today, also for rides from before the segment was reversed. In the API this applies to `is_reverse`, as a filter and in the answers, of `GET /api/v1/segments/{id}/leaderboard`, `GET /api/v1/segments/{id}/performances`, `GET /api/v1/activities/{id}/segments` and the lists of personal and overall best times. The history of an activity on a segment keeps the direction on the version it names. `performances` also returns `leaderboard_sport_type`, and the segments of an activity return `segment_type`.
+- Reversing a segment switches its elevation profile between uphill and downhill, and the dialog says so beforehand. Lifts and flat or mixed segments keep theirs. Segments reversed before this update are not changed: if uphill and downhill are the wrong way round there, change the elevation profile by hand. After reversing or saving a segment, its times and lists reload at once.
 - Training and lifetime statistics (year progression, rolling year progression, training volume, zone distribution, personal records, lifetime stats, Eddington numbers, sport, country and distance distributions, yearly overview and streaks) now read from a single account-bound database snapshot per response. Existing visibility rules, filters, response shapes and API-key scopes are unchanged; gear-name distributions stay on their existing path. When the database fails, these routes answer `500` with a fixed message. Before, most of them returned the text of the database error.
 - Before startup and `api import`, Skadia looks for older and newer files in the library folder or on S3. In each bucket it checks activities and health data, media and documents, and other files separately. It warns if some files are missing.
 - After the update, Skadia will not start if it cannot find any of the older files. This happens if the library folder is not mounted, a bucket setting is wrong or missing, you switched storage without moving any files, or only recent uploads are in the new bucket. Check the mount and bucket settings. For a move between local storage and S3, follow the commands in the message. If uploads went to two buckets, combine their contents before switching back. Use `SKADIA_ALLOW_STORAGE_MISMATCH=true` only for confirmed loss or an intentional split. The write buckets must still be reachable.
@@ -196,6 +199,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Lift segments no longer show an unknown elevation profile on the segment page.
+- The performance trend of a segment no longer has bright grid lines in the dark theme. Over less than half a year its axis shows days instead of repeating the same month.
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.

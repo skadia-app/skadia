@@ -7,6 +7,7 @@ import type { StreamPoint } from '@/api/types'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { fmtDuration } from '@/lib/format'
+import { activityEffortDirectionLabel } from '@/lib/segmentDirection'
 
 const activitySegmentsRefreshDelaysMs = [1_000, 2_500, 5_000, 10_000]
 
@@ -187,22 +188,20 @@ export default function ActivitySegments({ activityId, streams }: Props) {
                     )}
                   </td>
                   <td className="px-3 py-2 text-center">
-                    <span
-                      title={
-                        effort.course_kind === 'checkpoint_sequence'
-                          ? t('activitySegments.checkpointCourseCompleted')
-                          : effort.is_reverse
-                            ? t('activitySegments.reverseDirection')
-                            : t('activitySegments.referenceDirection')
+                    {(() => {
+                      const dirLabel = activityEffortDirectionLabel(effort, t)
+                      if (!dirLabel) {
+                        return <span className="text-neutral-400 text-xs">–</span>
                       }
-                      className={`text-xs font-medium ${effort.is_reverse ? 'text-amber-500 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}
-                    >
-                      {effort.course_kind === 'checkpoint_sequence'
-                        ? t('activitySegments.completed')
-                        : effort.is_reverse
-                          ? t('activitySegments.reverseShort')
-                          : t('activitySegments.normalShort')}
-                    </span>
+                      return (
+                        <span
+                          title={dirLabel}
+                          className={`text-xs font-medium ${effort.is_reverse ? 'text-amber-500 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}
+                        >
+                          {dirLabel}
+                        </span>
+                      )
+                    })()}
                   </td>
                 </tr>
               ))}

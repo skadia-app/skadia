@@ -6369,7 +6369,6 @@
     "fallbackName": "Segmento",
     "activityList": {
       "loading": "Cargando...",
-      "empty": "No hay actividades con estos filtros.",
       "count_one": "{{count}} actividad",
       "count_other": "{{count}} actividades",
       "filteredCount_one": "{{filtered}} de {{total}} actividad",
@@ -6377,9 +6376,12 @@
       "directions": {
         "liftUp": "Subida",
         "liftDown": "Bajada",
-        "standard": "Sentido normal",
-        "reverse": "Sentido inverso"
-      }
+        "standard": "Sentido del recorrido",
+        "reverse": "Sentido contrario"
+      },
+      "noOwnRides": "Todavía no tienes salidas propias",
+      "emptyInRange": "No hay salidas en el período seleccionado.",
+      "loadError": "No se pudieron cargar tus salidas."
     },
     "minimap": {
       "noMapData": "No hay datos de mapa disponibles"
@@ -6389,6 +6391,10 @@
       "share": "Volver a compartir",
       "keepPrivate": "Dejar privado",
       "keepPrivateFailed": "No se pudo modificar el segmento"
+    },
+    "performanceFilters": {
+      "sport": "Deporte",
+      "direction": "Dirección"
     }
   },
   "segmentEdit": {
@@ -6422,7 +6428,9 @@
     "modals": {
       "reverseTitle": "¿Invertir dirección?",
       "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
-      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?"
+      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
+      "reverseMessageAndSwap": "¿Guardar la dirección del segmento como nueva versión? El perfil de elevación cambiará de {{from}} a {{to}}.",
+      "reverseWithEffortsAndSwap": "El cambio de sentido se guardará como una nueva versión del segmento. El perfil de elevación cambiará de {{from}} a {{to}}. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer."
     },
     "change": {
       "noValue": "sin indicar",
@@ -12952,11 +12960,6 @@
     "empty": "No hay coincidencias de segmento",
     "unnamed": "Sin nombre",
     "checkpointCourseCompleted": "Recorrido de checkpoints completado",
-    "reverseDirection": "Dirección inversa",
-    "referenceDirection": "Dirección de referencia",
-    "completed": "Completado",
-    "reverseShort": "← Inverso",
-    "normalShort": "→ Normal",
     "table": {
       "segment": "Segmento",
       "time": "Tiempo",

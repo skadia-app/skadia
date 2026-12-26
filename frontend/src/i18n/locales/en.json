@@ -6369,7 +6369,6 @@
     "fallbackName": "Segment",
     "activityList": {
       "loading": "Loading...",
-      "empty": "No activities with these filters.",
       "count_one": "{{count}} activity",
       "count_other": "{{count}} activities",
       "filteredCount_one": "{{filtered}} of {{total}} activity",
@@ -6377,9 +6376,12 @@
       "directions": {
         "liftUp": "Uphill ride",
         "liftDown": "Downhill ride",
-        "standard": "Standard",
-        "reverse": "Reverse"
-      }
+        "standard": "Course direction",
+        "reverse": "Opposite direction"
+      },
+      "noOwnRides": "No rides of your own yet",
+      "emptyInRange": "No rides in the selected period.",
+      "loadError": "Could not load your rides."
     },
     "minimap": {
       "noMapData": "No map data available"
@@ -6389,6 +6391,10 @@
       "share": "Share again",
       "keepPrivate": "Keep private",
       "keepPrivateFailed": "Segment could not be changed"
+    },
+    "performanceFilters": {
+      "sport": "Sport",
+      "direction": "Direction"
     }
   },
   "segmentEdit": {
@@ -6422,7 +6428,9 @@
     "modals": {
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
-      "reverseMessage": "Store the segment direction as a new version?"
+      "reverseMessage": "Store the segment direction as a new version?",
+      "reverseMessageAndSwap": "Store the segment direction as a new version? The elevation profile will switch from {{from}} to {{to}}.",
+      "reverseWithEffortsAndSwap": "The direction will be stored as a new segment version. The elevation profile will switch from {{from}} to {{to}}. Existing efforts stay assigned to their original version. This action cannot be undone."
     },
     "change": {
       "noValue": "not set",
@@ -12952,11 +12960,6 @@
     "empty": "No segment matches",
     "unnamed": "Unnamed",
     "checkpointCourseCompleted": "Checkpoint course completed",
-    "reverseDirection": "Reverse direction",
-    "referenceDirection": "Reference direction",
-    "completed": "Completed",
-    "reverseShort": "← Reverse",
-    "normalShort": "→ Normal",
     "table": {
       "segment": "Segment",
       "time": "Time",

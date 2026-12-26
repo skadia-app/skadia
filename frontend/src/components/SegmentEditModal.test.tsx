@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import SegmentEditModal from './SegmentEditModal'
 import type { Segment } from '@/api/segments'
 import { segmentPredicatesForSelection } from '@/lib/segmentProjection'
+import { SEGMENT_RESULT_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
 
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
@@ -532,5 +533,74 @@ describe('SegmentEditModal', () => {
     fireEvent.change(screen.getByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
     save()
     await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(2))
+  })
+
+  it.each([
+    { segment_type: 'standard', climb_type: 'bergauf', effort_count: 0, swap: 'von Bergauf auf Bergab' },
+    { segment_type: 'trail', climb_type: 'bergab', effort_count: 4, swap: 'von Bergab auf Bergauf' },
+    { segment_type: 'standard', climb_type: 'standard', effort_count: 2, swap: null },
+    { segment_type: 'lift', climb_type: 'bergfahrt', effort_count: 0, swap: null },
+  ])(
+    'announces elevation profile swap ($swap) in reverse dialog for $segment_type/$climb_type',
+    async ({ segment_type, climb_type, effort_count, swap }) => {
+      const seg = segmentFixture({ segment_type, climb_type, effort_count })
+      mocks.fetchSegment.mockResolvedValue(seg)
+      renderModal(seg)
+
+      const reverseBtn = await screen.findByRole('button', { name: /Richtung umkehren/ })
+      await waitFor(() => expect(reverseBtn).toBeEnabled())
+      fireEvent.click(reverseBtn)
+
+      const modal = await latestModal('Richtung umkehren?')
+      if (swap) {
+        expect(modal.message).toContain(swap)
+      } else {
+        expect(modal.message).not.toContain('Höhenprofil')
+      }
+    },
+  )
+
+  it('invalidates all segment result query keys after reversing and after saving', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    const seg = segmentFixture({ climb_type: 'bergauf' })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.reverseSegment.mockResolvedValue({ efforts_updated: 0 })
+    mocks.updateSegment.mockResolvedValue(seg)
+
+    const onClose = vi.fn()
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <SegmentEditModal segment={seg} onClose={onClose} />
+      </QueryClientProvider>,
+    )
+
+    const reverseBtn = await screen.findByRole('button', { name: /Richtung umkehren/ })
+    await waitFor(() => expect(reverseBtn).toBeEnabled())
+    fireEvent.click(reverseBtn)
+    press(await latestModal('Richtung umkehren?'), 'Umkehren')
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    for (const key of SEGMENT_RESULT_QUERY_KEYS) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+    }
+
+    invalidateSpy.mockClear()
+    unmount()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SegmentEditModal segment={seg} onClose={onClose} />
+      </QueryClientProvider>,
+    )
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    save()
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2))
+    for (const key of SEGMENT_RESULT_QUERY_KEYS) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+    }
   })
 })
