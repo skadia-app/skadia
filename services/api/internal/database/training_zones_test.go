@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -199,5 +200,132 @@ func TestSetUserProfileFieldsIfNull_RunningFTP(t *testing.T) {
 	}
 	if p, err := db.GetUserProfile(t.Context(), user); err != nil || p.FtpW != nil {
 		t.Errorf("profile %+v, error %v, want no FTP", p, err)
+	}
+}
+
+func TestProfileImportKeepsHeartRate(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	user, other := trainingZonesTestUser(t, db.Pool), trainingZonesTestUser(t, db.Pool)
+	if _, err := db.Pool.Exec(ctx, "UPDATE users SET max_hr_bpm=162 WHERE id=$1", other); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{user, other} {
+		for _, bpm := range []int{173, 194} {
+			if err := db.SetUserProfileFieldsIfNull(ctx, id, &model.UserProfileImport{MaxHR: bpm}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p, err := db.GetUserProfile(ctx, user)
+	if err != nil || p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != 173 {
+		t.Errorf("first imported maximum lost: %+v, %v", p, err)
+	}
+	p, err = db.GetUserProfile(ctx, other)
+	if err != nil || p.MaxHrDetectedBpm != nil || p.MaxHrBpm == nil || *p.MaxHrBpm != 162 {
+		t.Errorf("manual maximum was not respected: %+v, %v", p, err)
+	}
+}
+
+func TestProfileImportFillsOnlyMissingRunningPower(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	for _, source := range []string{"garmin", model.ZoneSourceManual} {
+		user := trainingZonesTestUser(t, db.Pool)
+		zone := model.TrainingZone{UserID: user, Sport: model.FITSportRunning, ZoneType: model.ZoneTypeProfile, SourceType: source, MaxHeartRate: new(int16(175))}
+		if err := db.UpsertTrainingZones(ctx, &zone); err != nil {
+			t.Fatal(err)
+		}
+		for _, ftp := range []int{295, 340} {
+			if err := db.SetUserProfileFieldsIfNull(ctx, user, &model.UserProfileImport{RunningFTP: ftp}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(want int32) {
+			t.Helper()
+			rows, err := db.GetTrainingZones(ctx, user, nil, nil)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("zones: %+v, %v", rows, err)
+			}
+			z := rows[0]
+			if z.SourceType != source || z.FunctionalThresholdPower == nil || *z.FunctionalThresholdPower != want || z.MaxHeartRate == nil || *z.MaxHeartRate != 175 {
+				t.Fatalf("want %s with %d W and 175 bpm, got %+v", source, want, z)
+			}
+		}
+		check(295)
+		zone.SourceType, zone.FunctionalThresholdPower = "garmin", new(int32(315))
+		if err := db.UpsertTrainingZones(ctx, &zone); err != nil {
+			t.Fatal(err)
+		}
+		check(315)
+	}
+}
+
+func TestRaiseDetectedMaxHR(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	user := trainingZonesTestUser(t, db.Pool)
+	for _, bpm := range []int{160, 185, 170} {
+		if err := db.RaiseDetectedMaxHR(t.Context(), user, bpm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := db.GetUserProfile(t.Context(), user)
+	if err != nil || p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != 185 {
+		t.Fatalf("want 185 bpm, got %+v, %v", p, err)
+	}
+}
+
+func TestProfileImportConcurrentEdit(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	for name, values := range map[string]model.UserProfileImport{
+		"gender": {Gender: "F"}, "birth": {AgeYears: 36}, "height": {HeightCm: 171},
+		"weight": {WeightKg: 64}, "resting": {RestingHR: 50}, "maximum": {MaxHR: 191},
+		"threshold": {LTHR: 162}, "cycling": {FTP: 250}, "running": {RunningFTP: 300},
+	} {
+		t.Run(name, func(t *testing.T) {
+			user := trainingZonesTestUser(t, db.Pool)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			tx, err := db.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.WithoutCancel(ctx))
+			if _, err := tx.Exec(ctx, `UPDATE users SET gender='M',birth_date='1994-06-02',height_cm=180,weight_kg=72,
+				resting_hr_bpm=55,max_hr_bpm=172,lthr_bpm=157,ftp_w=225 WHERE id=$1`, user); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO training_zones(user_id,sport,sub_sport,zone_type,functional_threshold_power,source_type)
+				VALUES($1,$2,0,$3,275,$4)`, user, model.FITSportRunning, model.ZoneTypeProfile, model.ZoneSourceManual); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- db.SetUserProfileFieldsIfNull(ctx, user, &values) }()
+			// Each field must reach the locked row before the edit becomes visible.
+			for blocked := false; !blocked; {
+				select {
+				case err := <-done:
+					t.Fatalf("import did not wait for the edit: %v", err)
+				default:
+				}
+				if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity
+					WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))`, int32(tx.Conn().PgConn().PID())).Scan(&blocked); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			var kept bool
+			if err := db.Pool.QueryRow(ctx, `SELECT gender='M' AND birth_date='1994-06-02' AND height_cm=180 AND weight_kg=72
+				AND resting_hr_bpm=55 AND max_hr_bpm=172 AND max_hr_detected_bpm IS NULL AND lthr_bpm=157 AND ftp_w=225
+				AND functional_threshold_power=275 FROM users u JOIN training_zones z ON u.id=z.user_id WHERE u.id=$1`, user).Scan(&kept); err != nil || !kept {
+				t.Fatalf("manual edit lost: %v", err)
+			}
+		})
 	}
 }
