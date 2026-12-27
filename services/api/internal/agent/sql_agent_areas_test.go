@@ -311,8 +311,10 @@ func TestReadonlyPoolIgnoresSQLAreas(t *testing.T) {
 }
 
 // TestDistinctOverManyChunks plans SELECT DISTINCT over a hypertable with many
-// chunks. A policy condition that names no column of the table makes that
-// fail for the SQL agent role and for the readonly role that inherits it.
+// chunks. A policy condition that names no column of the table rules out the
+// skip scan for the SQL agent role and for the readonly role that inherits it;
+// TimescaleDB 2.25 and 2.26, which existing installations can still run, even
+// fail to plan the query.
 func TestDistinctOverManyChunks(t *testing.T) {
 	db := openSQLAgentTestDB(t)
 	tx, err := db.Pool.Begin(t.Context())
@@ -325,6 +327,15 @@ func TestDistinctOverManyChunks(t *testing.T) {
 		if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
+	}
+	skipScan := func() (bool, error) {
+		t.Helper()
+		rows, err := tx.Query(t.Context(), `EXPLAIN SELECT DISTINCT activity_id FROM segment_efforts`)
+		if err != nil {
+			return false, err
+		}
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		return strings.Contains(strings.Join(plan, "\n"), "SkipScan"), err
 	}
 	rider, activity, segment, version := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	exec(`INSERT INTO users (id, username, email) VALUES ($1::uuid, $1::text, $1::text || '@example.test')`, rider)
@@ -345,16 +356,16 @@ func TestDistinctOverManyChunks(t *testing.T) {
 				t.Fatalf("%s, %s: %d rows, %v; want 1", base, column, n, err)
 			}
 		}
+		if used, err := skipScan(); err != nil || !used {
+			t.Fatalf("%s: skip scan = %t, %v; want true", base, used, err)
+		}
 		exec(`RESET ROLE`)
 	}
 
-	// The same condition without the column fails on these rows, so they do
-	// make the planner choose the plan in question.
+	// Without the column the same rows are not read with a skip scan.
 	exec(`DO $$ BEGIN EXECUTE format('ALTER POLICY sql_agent_area_activities ON segment_efforts USING ((SELECT current_user <> %L))', public.skadia_db_role('skadia_sql_agent')); END $$`)
 	exec(`SET LOCAL ROLE ` + pgx.Identifier{dbrole.ForDatabase(dbrole.Readonly, tx.Conn().Config().Database)}.Sanitize())
-	if _, err := tx.Exec(t.Context(), `SELECT DISTINCT activity_id FROM segment_efforts`); err == nil {
-		t.Fatal("the database can plan a condition without a column now, so the policies no longer need one")
-	} else if !strings.Contains(err.Error(), "SkipScan") {
-		t.Fatal(err)
+	if used, err := skipScan(); used || err != nil && !strings.Contains(err.Error(), "SkipScan") {
+		t.Fatalf("condition without a column: skip scan = %t, %v; want false", used, err)
 	}
 }
