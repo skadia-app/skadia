@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -502,7 +503,7 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 		DBNow:           time.Now().UTC(),
 	}
 
-	started := h.triggerFusionQueueCompute(ctx, userID, state, false)
+	started := h.triggerFusionQueueCompute(ctx, userID, state, fusionDebounced)
 	if started {
 		t.Fatal("triggerFusionQueueCompute with negative age (InvalidatedAt > DBNow) started immediately, want deferred")
 	}
@@ -594,6 +595,25 @@ func TestFusionQueueRecordingPages(t *testing.T) {
 		read(h.GetRecordingGroupOverview, "recording-groups/overview"+query, &groups)
 		if groups.Total != 51 || len(groups.Groups) != 50 {
 			t.Fatalf("%q: got %d groups of %d, want 50 of 51", query, len(groups.Groups), groups.Total)
+		}
+	}
+}
+
+func TestRunFusionQueueCompute_RecordingGroupTitle(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		h, db, user := fusionIncrementalSetup(t)
+		fusionDays(t, db, user, count)
+		runFusionJob(t, h, user)
+		notifs, err := db.ListNotifications(t.Context(), user, 10)
+		if err != nil || len(notifs) != 1 {
+			t.Fatalf("notifications = %v, error = %v", notifs, err)
+		}
+		n := notifs[0]
+		if n.Title != "New possible recording groups found" || n.Data["key"] != "notifications.fusion.candidatesFound" {
+			t.Errorf("%d pairs: unexpected notification %q, %v", count, n.Title, n.Data)
+		}
+		if got := fusionAnnouncements(t, db, user); !slices.Equal(got, []string{strconv.Itoa(count)}) {
+			t.Errorf("announced %v, want %d pairs", got, count)
 		}
 	}
 }

@@ -98,9 +98,13 @@ func (db *DB) insertBackgroundJobOn(ctx context.Context, q Querier, id, userID, 
 // Returns ("", false, nil) when a job is already running for this user.
 // Returns (jobID, true, nil) when the job was successfully inserted.
 func (db *DB) InsertBackgroundJobGuarded(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (string, bool, error) {
+	return insertBackgroundJobGuarded(ctx, db.Pool, userID, jobType, entityID, entityName, total)
+}
+
+func insertBackgroundJobGuarded(ctx context.Context, q Querier, userID, jobType string, entityID, entityName *string, total int64) (string, bool, error) {
 	id := uuid.New().String()
 	// Predicate matches idx_bg_jobs_one_running (migration 000358_lift_review_state.up.sql).
-	tag, err := db.Pool.Exec(ctx, `
+	tag, err := q.Exec(ctx, `
 		INSERT INTO background_jobs (id, user_id, job_type, entity_id, entity_name, status, progress_total)
 		VALUES ($1, $2, $3, $4, $5, 'running', $6)
 		ON CONFLICT (user_id, job_type) WHERE status = 'running' AND job_type <> 'lift_recompute' DO NOTHING

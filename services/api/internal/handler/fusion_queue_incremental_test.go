@@ -169,6 +169,7 @@ func fusionIncrementalSetup(t *testing.T) (*Handler, *database.DB, string) {
 	cleanupUserJobsAndNotifs(t, db, userID)
 	h := &Handler{DB: db, FusionQueueDebounce: -1}
 	h.fusionRetryDelay = func(int) time.Duration { return 0 }
+	t.Cleanup(h.StopPendingTimers)
 	return h, db, userID
 }
 

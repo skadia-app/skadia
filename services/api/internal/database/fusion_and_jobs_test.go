@@ -198,10 +198,14 @@ func TestGetCachedFusionCandidates_Order(t *testing.T) {
 
 	// Dismissing a pair and taking it back writes its row to another place.
 	first := []string{want[0].a, want[0].b}
+	if _, err := pool.Exec(ctx, `INSERT INTO fusion_pair_checks (user_id, activity_id_a, activity_id_b, fingerprint, is_candidate)
+		SELECT user_id::uuid, activity_id_a, activity_id_b, 'test', true FROM fusion_candidates WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
 	if err := DismissFusionCandidates(ctx, pool, userID, first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RestoreFusionCandidates(ctx, pool, userID, first); err != nil {
+	if err := db.RestoreFusionPair(ctx, userID, first, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("after undo")

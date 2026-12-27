@@ -386,6 +386,84 @@ func (db *DB) GetFusionCacheState(ctx context.Context, userID string) (FusionCac
 	return state, nil
 }
 
+// FusionJobStart is the outcome of InsertFusionJob: the ID of a new job, or
+// that another one is running, or how long automatic starts still have to wait.
+type FusionJobStart struct {
+	JobID   string
+	Running bool
+	RetryIn time.Duration
+}
+
+// InsertFusionJob starts a comparison job unless one is running. Except for a
+// rescan it also waits after failed jobs. It reserves the running slot before
+// it reads the history: another process may have failed its job while this
+// insert waited for the unique index. That needs a new snapshot for the second
+// statement, hence READ COMMITTED. A paused attempt is rolled back.
+func (db *DB) InsertFusionJob(ctx context.Context, userID string, rescan bool) (FusionJobStart, error) {
+	const jobType = "fusion_queue_compute"
+	var start FusionJobStart
+	if rescan {
+		id, created, err := db.InsertBackgroundJobGuarded(ctx, userID, jobType, nil, nil, 0)
+		return FusionJobStart{JobID: id, Running: err == nil && !created}, err
+	}
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return start, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	id, created, err := insertBackgroundJobGuarded(ctx, tx, userID, jobType, nil, nil, 0)
+	if err != nil || !created {
+		return FusionJobStart{Running: err == nil}, err
+	}
+	start.RetryIn, err = fusionRetryIn(ctx, tx, userID, jobType)
+	if err != nil || start.RetryIn > 0 {
+		return start, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return start, err
+	}
+	start.JobID = id
+	return start, nil
+}
+
+// fusionRetryIn returns the rest of the pause after failed jobs, zero without
+// one. Imports can invalidate the cache again during an outage, so only a
+// successful comparison resets the streak. Five failures reach the 16-minute
+// cap. Job retention can shorten a streak, and with it the pause.
+func fusionRetryIn(ctx context.Context, tx pgx.Tx, userID, jobType string) (time.Duration, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT status, finished_at, clock_timestamp()
+		FROM background_jobs
+		WHERE user_id = $1 AND job_type = $2 AND finished_at IS NOT NULL
+		  AND (status = 'completed' OR
+		       (status = 'failed' AND COALESCE(error, '') NOT IN ('cancelled', 'shutdown', 'interrupted')))
+		ORDER BY finished_at DESC LIMIT 5`, userID, jobType)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var age time.Duration
+	failures := 0
+	for rows.Next() {
+		var status string
+		var finished, now time.Time
+		if err := rows.Scan(&status, &finished, &now); err != nil {
+			return 0, err
+		}
+		if status == "completed" {
+			break
+		}
+		if failures == 0 {
+			age = now.Sub(finished)
+		}
+		failures++
+	}
+	if err := rows.Err(); err != nil || failures == 0 {
+		return 0, err
+	}
+	return max(leaseJobBackoff(failures)-age, 0), nil
+}
+
 // GetCachedFusionCandidates returns the open pairs of a user from
 // fusion_candidates with the metadata of both activities: not dismissed and not
 // in one recording group. Without any it returns an empty slice, never nil.
@@ -568,27 +646,75 @@ func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID 
 // boundary between accounts.
 const fusionPairsAmongSQL = `user_id = $1 AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])`
 
-// DismissFusionCandidates keeps the given recordings of a user separate from
-// each other: the queue no longer offers a pair of two of them, and they are
-// not grouped automatically. A pair that is already dismissed keeps its time.
+const dismissFusionSQL = `UPDATE fusion_candidates SET dismissed_at = clock_timestamp() WHERE ` + fusionPairsAmongSQL
+
+// DismissFusionCandidates records a new decision for every pair in a
+// dissolved group, superseding any earlier individual dismissal.
 func DismissFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) error {
-	if _, err := q.Exec(ctx, `
-		UPDATE fusion_candidates SET dismissed_at = NOW()
-		 WHERE `+fusionPairsAmongSQL+` AND dismissed_at IS NULL`, userID, activityIDs); err != nil {
-		return fmt.Errorf("dismiss fusion candidates: %w", err)
-	}
-	return nil
+	_, err := q.Exec(ctx, dismissFusionSQL, userID, activityIDs)
+	return err
 }
 
-// RestoreFusionCandidates takes back DismissFusionCandidates and reports
-// whether the user has such a pair at all; one that was open stays open.
-func RestoreFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) (bool, error) {
-	tag, err := q.Exec(ctx,
-		`UPDATE fusion_candidates SET dismissed_at = NULL WHERE `+fusionPairsAmongSQL, userID, activityIDs)
-	if err != nil {
-		return false, fmt.Errorf("restore fusion candidates: %w", err)
+// DismissFusionPair gives the caller an undo token only for its own change.
+// A repeated request leaves the original decision and its time alone.
+func (db *DB) DismissFusionPair(ctx context.Context, userID string, pair []string) (*time.Time, error) {
+	var stamp time.Time
+	err := db.Pool.QueryRow(ctx, dismissFusionSQL+` AND dismissed_at IS NULL RETURNING dismissed_at`, userID, pair).Scan(&stamp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	return &stamp, err
+}
+
+var ErrFusionDismissalChanged = errors.New("fusion dismissal changed")
+
+// RestoreFusionPair takes back a dismissal. Only a pair that the last
+// comparison confirmed is open again at once. Any other row was kept just to
+// remember the dismissal, and automatic grouping must not see it: it goes, and
+// without a stored comparison the next pass decides whether the pair returns.
+//
+// It serializes with passes so a negative check cannot be missed while the pass
+// is storing it or deciding which candidates to prune. The statement after the
+// lock needs a new snapshot, hence READ COMMITTED. The users row comes last, as
+// in a cascade. A writer with the opposite order ends in a lock timeout here,
+// before the server looks for a deadlock.
+//
+// Older clients omit the timestamp. An already open pair stays open.
+func (db *DB) RestoreFusionPair(ctx context.Context, userID string, pair []string, expected *time.Time) error {
+	return pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := lockFusionPassesTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := boundSportLockWaitTx(ctx, tx); err != nil {
+			return err
+		}
+		var current *time.Time
+		var match *bool // the stored comparison, nil without one
+		err := tx.QueryRow(ctx, `
+			SELECT dismissed_at, (
+				SELECT c.is_candidate FROM fusion_pair_checks c
+				WHERE c.user_id = fc.user_id::uuid AND c.activity_id_a = fc.activity_id_a
+				  AND c.activity_id_b = fc.activity_id_b
+			)
+			FROM fusion_candidates fc WHERE `+fusionPairsAmongSQL+` FOR UPDATE`, userID, pair).Scan(&current, &match)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil || current == nil {
+			return err
+		}
+		if expected != nil && !current.Equal(*expected) {
+			return ErrFusionDismissalChanged
+		}
+		if match != nil && *match {
+			_, err = tx.Exec(ctx, `UPDATE fusion_candidates SET dismissed_at = NULL WHERE `+fusionPairsAmongSQL, userID, pair)
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM fusion_candidates WHERE `+fusionPairsAmongSQL, userID, pair); err != nil || match != nil {
+			return err
+		}
+		return invalidateFusionCacheOn(ctx, tx, userID)
+	})
 }
 
 // FusionSourceIDs includes physical multisport streams, but never expands an

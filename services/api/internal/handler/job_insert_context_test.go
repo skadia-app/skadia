@@ -50,6 +50,7 @@ var jobInsertFuncs = map[string]bool{
 	"InsertBackgroundJobGuarded":  true,
 	"InsertBackgroundJobWithID":   true,
 	"InsertBackgroundJobTx":       true,
+	"InsertFusionJob":             true,
 	"InsertCompressionJob":        true,
 	"InsertRuleApplyJobGuarded":   true,
 	"InsertRuleApplyJobGuardedTx": true,

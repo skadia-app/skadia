@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiClient } from '@/api/client'
+import { ApiError, apiClient } from '@/api/client'
 import type { GroupOverview } from '@/api/recordingGroups'
 import { ToastContainer } from '@/components/Toast'
 import { i18n } from '@/i18n/i18n'
@@ -25,6 +25,8 @@ const pairs = [
 ]
 
 /** The server: which pairs are dismissed, the groups, and what happens to the next request for a path. */
+const stamp = '2026-03-04T05:06:07.123456Z'
+let nextStamp = stamp
 const dismissed = new Set<string>()
 let groups: GroupOverview[] = []
 const next = new Map<string, () => Promise<unknown>>()
@@ -40,7 +42,12 @@ async function serve(path: string, options?: { body?: unknown }): Promise<unknow
 
 /** Reads see the state at the time of the request, writes take effect unless the request fails. */
 function answerOf(path: string, body: { activity_id_a: string }): () => unknown {
-  if (path === '/fusion-candidates/dismiss') return () => void dismissed.add(body.activity_id_a)
+  if (path === '/fusion-candidates/dismiss')
+    return () => {
+      if (dismissed.has(body.activity_id_a)) return null
+      dismissed.add(body.activity_id_a)
+      return { dismissed_at: nextStamp }
+    }
   if (path === '/fusion-candidates/restore') return () => void dismissed.delete(body.activity_id_a)
   if (path.startsWith('/fusion-queue')) {
     const items = pairs.filter(pair => !dismissed.has(pair.pairs[0].activity_id_a))
@@ -72,6 +79,7 @@ async function renderQueue() {
       <ToastProvider>
         <MemoryRouter initialEntries={['/workshop/fusion']}>
           <Link to="/activities">Leave</Link>
+          <Link to="/workshop/fusion">Return</Link>
           <Routes>
             <Route path="/workshop/fusion" element={<FusionQueuePage />} />
             <Route path="/activities" element={<ActivityList />} />
@@ -89,6 +97,7 @@ const queueText = (key: string) => i18n.t(`workshopOperations.fusionQueue.${key}
 const answers = (key: string) => screen.queryAllByRole('button', { name: queueText(key) })
 const keepSeparate = (row = 0) => fireEvent.click(answers('dismiss')[row])
 const undoButtons = () => screen.queryAllByRole('button', { name: i18n.t('common.undo') })
+const retryRestore = () => screen.getByRole('button', { name: i18n.t('common.retry') })
 const undo = () => {
   expect(undoButtons()).toHaveLength(1)
   fireEvent.click(undoButtons()[0])
@@ -100,6 +109,7 @@ describe('FusionQueuePage undo', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     dismissed.clear()
+    nextStamp = stamp
     groups = []
     next.clear()
     vi.mocked(apiClient).mockImplementation(serve as typeof apiClient)
@@ -118,7 +128,7 @@ describe('FusionQueuePage undo', () => {
     undo()
     expect(await screen.findByText('First Ride')).toBeInTheDocument()
     expect(requests('/fusion-candidates/restore')).toEqual([
-      { activity_id_a: 'activity-a', activity_id_b: 'activity-b' },
+      { activity_id_a: 'activity-a', activity_id_b: 'activity-b', dismissed_at: stamp },
     ])
     for (const key of ['groupOnly', 'dismiss']) {
       expect(answers(key)).toHaveLength(2)
@@ -126,6 +136,102 @@ describe('FusionQueuePage undo', () => {
     }
     expect(queryClient.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
     expect(toasts()).toEqual([])
+  })
+
+  it('does not undo another tab’s dismissal when the pair was already dismissed', async () => {
+    await renderQueue()
+    dismissed.add('activity-a')
+    keepSeparate()
+    await gone('First Ride')
+    expect(undoButtons()).toHaveLength(0)
+  })
+
+  it('explains a newer decision without offering a stale retry', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    next.set('/fusion-candidates/restore', () => Promise.reject(new ApiError(409, 'changed')))
+    undo()
+    await screen.findByText(queueText('toasts.restoreFailedTitle'))
+    expect(screen.getByText(i18n.t('recordingCards.changed'))).toBeInTheDocument()
+    expect(undoButtons()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: i18n.t('common.retry') })).toBeNull()
+  })
+
+  it.each(['return', 'saving'])('keeps the failed restore and the new undo separate (%s)', async order => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    let rejectUndo = () => {}
+    let finishDismiss = () => {}
+    next.set(
+      '/fusion-candidates/restore',
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectUndo = () => reject(new Error('offline'))
+        }),
+    )
+    if (order === 'return') {
+      undo()
+      fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+      fireEvent.click(screen.getByRole('link', { name: 'Return' }))
+      await screen.findByText('Second Ride')
+      keepSeparate()
+      await gone('Second Ride')
+      rejectUndo()
+    } else {
+      next.set('/fusion-candidates/dismiss', () => new Promise<void>(resolve => (finishDismiss = resolve)))
+      keepSeparate()
+      undo()
+      rejectUndo()
+      await screen.findByText(queueText('toasts.restoreFailedTitle'))
+      finishDismiss()
+      await gone('Second Ride')
+    }
+    await screen.findByText(queueText('toasts.restoreFailedTitle'))
+    expect(undoButtons()).toHaveLength(1)
+    fireEvent.click(retryRestore())
+    await screen.findByText('First Ride')
+    expect([...dismissed]).toEqual(['activity-c'])
+    undo()
+    await screen.findByText('Second Ride')
+    expect(dismissed.size).toBe(0)
+  })
+
+  it('keeps the new token when an earlier restore of the same pair loses its response', async () => {
+    await renderQueue()
+    keepSeparate()
+    await gone('First Ride')
+    let loseResponse = () => {}
+    next.set(
+      '/fusion-candidates/restore',
+      () =>
+        new Promise<void>((_, reject) => {
+          dismissed.delete('activity-a')
+          loseResponse = () => reject(new Error('offline'))
+        }),
+    )
+    undo()
+    fireEvent.click(screen.getByRole('link', { name: 'Leave' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Return' }))
+    await screen.findByText('First Ride')
+    nextStamp = '2026-03-04T05:06:07.123457Z'
+    keepSeparate()
+    await gone('First Ride')
+    loseResponse()
+    await screen.findByText(queueText('toasts.restoreFailedTitle'))
+    next.set('/fusion-candidates/restore', () => Promise.reject(new ApiError(409, 'changed')))
+    fireEvent.click(retryRestore())
+    await screen.findByText(i18n.t('recordingCards.changed'))
+    undo()
+    await screen.findByText('First Ride')
+    expect(requests('/fusion-candidates/restore')).toEqual(
+      [stamp, stamp, nextStamp].map(dismissed_at => ({
+        activity_id_a: 'activity-a',
+        activity_id_b: 'activity-b',
+        dismissed_at,
+      })),
+    )
   })
 
   it('takes back only the last of two decisions', async () => {
@@ -201,7 +307,8 @@ describe('FusionQueuePage undo', () => {
     finish()
     await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
     expect(answers('dismiss')).toHaveLength(end === 'fails' ? 1 : 2)
-    expect(undoButtons()).toHaveLength(end === 'fails' ? 1 : 0)
+    expect(undoButtons()).toHaveLength(0)
+    if (end === 'fails') expect(retryRestore()).toBeEnabled()
   })
 
   it('does not offer stale answers after a failed reload and unlocks after retry', async () => {
@@ -214,7 +321,7 @@ describe('FusionQueuePage undo', () => {
     await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
   })
 
-  it('offers undo again when it failed', async () => {
+  it('offers a retry when undo failed', async () => {
     await renderQueue()
     keepSeparate()
     await gone('First Ride')
@@ -224,12 +331,12 @@ describe('FusionQueuePage undo', () => {
     expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.restoreFailedMessage'))])
     expect(screen.queryByText('First Ride')).not.toBeInTheDocument()
 
-    undo()
+    fireEvent.click(retryRestore())
     expect(await screen.findByText('First Ride')).toBeInTheDocument()
     expect(toasts()).toEqual([])
   })
 
-  it('replaces a failed undo with the next decision', async () => {
+  it('leaves a failed restore available after the next decision', async () => {
     await renderQueue()
     keepSeparate()
     await gone('First Ride')
@@ -239,7 +346,8 @@ describe('FusionQueuePage undo', () => {
     await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
     keepSeparate()
     await gone('Second Ride')
-    expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissed'))])
+    expect(retryRestore()).toBeEnabled()
+    expect(undoButtons()).toHaveLength(1)
   })
 
   it('offers undo for eight seconds and keeps the message about a failed undo', async () => {
@@ -261,7 +369,7 @@ describe('FusionQueuePage undo', () => {
     undo()
     await pass(60_000)
     expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.restoreFailedTitle'))])
-    expect(undoButtons()).toHaveLength(1)
+    expect(retryRestore()).toBeEnabled()
   })
 
   it('still works after leaving the page', async () => {

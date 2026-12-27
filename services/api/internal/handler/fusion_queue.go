@@ -126,11 +126,9 @@ func fusionRowToEntry(row database.FusionCandidateRow) FusionQueueEntry {
 // GetFusionQueue gibt Tier-2 Fusionskandidaten zurück.
 // GET /api/v1/fusion-queue?limit=20[&trigger=debounced]
 //
-// A stale cache is recomputed at once. With trigger=debounced the recompute
-// waits for the debounce window, as in GET /recording-groups: for readers that
-// ask again after every finished run and must not split an upload batch. The
-// answer then says "computing": false although a run is due; it starts when the
-// window has passed.
+// After a failure, automatic retries wait even on page visits. Reads with
+// trigger=debounced also wait for uploads to settle. Both delays return
+// computing=false until a job starts.
 func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -181,16 +179,18 @@ func (h *Handler) GetFusionCases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fusionQueueComputing(r *http.Request, userID string) bool {
-	// Check staleness and trigger a background recompute, at once when the user
-	// explicitly opens the Fusion Queue page.
-	forceImmediate := r.URL.Query().Get("trigger") != "debounced"
+	// Page visits bypass only the upload debounce.
+	trigger := fusionPageVisit
+	if r.URL.Query().Get("trigger") == "debounced" {
+		trigger = fusionDebounced
+	}
 	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
 	if err != nil {
 		slog.Error("fusion queue: cache check failed", "error", err)
 	}
 	computing := false
 	if err == nil && state.Stale {
-		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, forceImmediate)
+		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, trigger)
 	} else if err == nil {
 		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
 		computing = running
@@ -294,15 +294,23 @@ func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID str
 	if err != nil {
 		slog.Warn("fusion queue: cache staleness check failed", "error", err)
 	} else if state.Stale {
-		h.triggerFusionQueueCompute(ctx, userID, state, false)
+		h.triggerFusionQueueCompute(ctx, userID, state, fusionDebounced)
 	}
 }
+
+type fusionTrigger int
+
+const (
+	fusionDebounced fusionTrigger = iota
+	fusionPageVisit
+	fusionManualRescan
+)
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an
 // already-loaded FusionCacheState. It returns true when a recompute job is running
 // (newly started or already in progress), and false when skipped, fast-pathed (no
-// possible pair), or deferred by the trailing debounce window.
-func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, forceImmediate bool) bool {
+// possible pair), or deferred by debounce or failure backoff.
+func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, trigger fusionTrigger) bool {
 	if !state.Stale || shutdown.IsClosed() {
 		return false
 	}
@@ -340,7 +348,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 	// so multi-file uploads coalesce even across multiple API replicas or concurrent
 	// GET /recording-groups polls.
 	debounce := h.fusionQueueDebounce()
-	if !forceImmediate && debounce > 0 && state.InvalidatedAt != nil {
+	if trigger == fusionDebounced && debounce > 0 && state.InvalidatedAt != nil {
 		age := max(state.DBNow.Sub(*state.InvalidatedAt), 0)
 		if age < debounce {
 			remaining := debounce - age + fusionQueueRescheduleSlack
@@ -349,14 +357,21 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 		}
 	}
 
-	jobID, created, err := h.registerJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	start, err := h.DB.InsertFusionJob(insertCtx, userID, trigger == fusionManualRescan)
 	if err != nil {
 		slog.Warn("fusion queue compute: insert job failed", "user_id", userID, "error", err)
 		return false
 	}
-	if !created {
-		return true
+	if start.RetryIn > 0 {
+		h.scheduleFusionQueueCompute(userID, start.RetryIn+fusionQueueRescheduleSlack)
+		return false
 	}
+	if start.JobID == "" {
+		return start.Running
+	}
+	jobID := start.JobID
 
 	h.cancelPendingFusionQueueTimer(userID)
 	shutdown.Go("fusion-queue-compute-"+jobID, func(bgCtx context.Context) {
@@ -760,10 +775,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 	// see the updated unread count.
 	notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
 	totalNewCandidates, err := h.DB.AnnounceNewFusionCandidates(notifCtx, userID, func(tx pgx.Tx, count int) error {
-		title := fmt.Sprintf("%d possible fusion candidates found", count)
-		if count == 1 {
-			title = "1 possible fusion candidate found"
-		}
+		const title = "New possible recording groups found"
 		return database.NotifyUserKeyed(notifCtx, tx, userID, "fusion", title, "",
 			"notifications.fusion.candidatesFound", map[string]any{"count": count})
 	})
@@ -865,7 +877,7 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]bool{
-		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, true),
+		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, fusionManualRescan),
 	})
 }
 
@@ -873,36 +885,44 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 // {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}, in any order. The
 // result has the canonical spelling: uuid.Parse accepts more than the database.
 // It answers a broken request itself and then returns false.
-func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, *time.Time, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 
 	var body struct {
-		A string `json:"activity_id_a"`
-		B string `json:"activity_id_b"`
+		A           string          `json:"activity_id_a"`
+		B           string          `json:"activity_id_b"`
+		DismissedAt json.RawMessage `json:"dismissed_at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit", r.URL.Path)
-			return nil, false
+			return nil, nil, false
 		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	if body.A == "" || body.B == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	a, err := uuid.Parse(body.A)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a not a valid UUID", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	b, err := uuid.Parse(body.B)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_b not a valid UUID", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
-	return []string{a.String(), b.String()}, true
+	var stamp *time.Time
+	if body.DismissedAt != nil {
+		if err := json.Unmarshal(body.DismissedAt, &stamp); err != nil || stamp == nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid dismissed_at", r.URL.Path)
+			return nil, nil, false
+		}
+	}
+	return []string{a.String(), b.String()}, stamp, true
 }
 
 // DismissFusionCandidate keeps the two recordings of a pair separate: the queue
@@ -910,26 +930,32 @@ func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 //
 // POST /api/v1/fusion-candidates/dismiss
 //
-// Answers 204 also when the pair is already dismissed or does not exist.
+// Answers 200 with dismissed_at for a new decision, 204 if the pair is
+// already dismissed or does not exist.
 func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	pair, ok := decodeFusionPair(w, r)
+	pair, _, ok := decodeFusionPair(w, r)
 	if !ok {
 		return
 	}
-	if err := database.DismissFusionCandidates(r.Context(), h.DB.Pool, userID, pair); err != nil {
+	stamp, err := h.DB.DismissFusionPair(r.Context(), userID, pair)
+	if err != nil {
 		slog.Error("dismiss fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if stamp == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]time.Time{"dismissed_at": stamp.UTC()})
 }
 
-// RestoreFusionCandidate takes back DismissFusionCandidate: the pair is open
-// again.
+// RestoreFusionCandidate takes back a dismissal. A newer decision than
+// the optional dismissed_at survives and returns 409.
 //
 // POST /api/v1/fusion-candidates/restore
 //
@@ -940,19 +966,20 @@ func (h *Handler) RestoreFusionCandidate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	pair, ok := decodeFusionPair(w, r)
+	pair, stamp, ok := decodeFusionPair(w, r)
 	if !ok {
 		return
 	}
-	found, err := database.RestoreFusionCandidates(r.Context(), h.DB.Pool, userID, pair)
-	if err != nil {
+	err := h.DB.RestoreFusionPair(r.Context(), userID, pair, stamp)
+	switch {
+	case errors.Is(err, database.ErrNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "fusion candidate not found", r.URL.Path)
+	case errors.Is(err, database.ErrFusionDismissalChanged):
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "fusion dismissal changed", r.URL.Path)
+	case err != nil:
 		slog.Error("restore fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if !found {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "fusion candidate not found", r.URL.Path)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

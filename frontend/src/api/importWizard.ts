@@ -129,17 +129,18 @@ export async function rescanFusionQueue(): Promise<Pick<RecordingCases, 'computi
   return apiClient<Pick<RecordingCases, 'computing'>>('/fusion-queue/rescan', { method: 'POST' })
 }
 
-export async function dismissFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {
-  return apiClient<void>('/fusion-candidates/dismiss', {
+/** Only a newly stored decision returns an undo token. Keep the full
+ * timestamp as text because a Date would discard microseconds. */
+export function dismissFusionCandidate(activityIdA: string, activityIdB: string) {
+  return apiClient<{ dismissed_at: string } | null>('/fusion-candidates/dismiss', {
     method: 'POST',
     body: { activity_id_a: activityIdA, activity_id_b: activityIdB },
   })
 }
 
-/** Takes back `dismissFusionCandidate`: the pair is open again. */
-export async function restoreFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {
+export function restoreFusionCandidate(activityIdA: string, activityIdB: string, dismissedAt: string) {
   return apiClient<void>('/fusion-candidates/restore', {
     method: 'POST',
-    body: { activity_id_a: activityIdA, activity_id_b: activityIdB },
+    body: { activity_id_a: activityIdA, activity_id_b: activityIdB, dismissed_at: dismissedAt },
   })
 }

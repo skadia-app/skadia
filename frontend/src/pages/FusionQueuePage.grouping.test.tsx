@@ -738,6 +738,13 @@ describe('independent sections', () => {
 
 describe('the exact pairs of a decision', () => {
   const answers = merge.pairs.map(({ activity_id_a, activity_id_b }) => ({ activity_id_a, activity_id_b }))
+  const decisions = answers.map((pair, i) => ({ ...pair, dismissed_at: `2026-03-04T05:06:07.12345${i}Z` }))
+  beforeEach(() => {
+    post.mockImplementation(async (_, body) => {
+      const pair = body as (typeof answers)[number]
+      return decisions.find(p => p.activity_id_a === pair.activity_id_a && p.activity_id_b === pair.activity_id_b)
+    })
+  })
   it('dismisses and restores just the four comparisons, retrying only failed restores', async () => {
     cases.mockResolvedValueOnce(queueOf(merge)).mockResolvedValueOnce(queueOf())
     show()
@@ -746,14 +753,17 @@ describe('the exact pairs of a decision', () => {
     await screen.findByText(label('noGpsPairs'))
     expect(heading()).toHaveFocus()
     expect(post.mock.calls).toEqual(answers.map(pair => ['/fusion-candidates/dismiss', pair]))
-    post.mockClear().mockRejectedValueOnce(failure)
+    post.mockClear().mockRejectedValueOnce(failure).mockRejectedValueOnce(conflict())
     act(() => addToast.mock.calls[0][0].action.onClick())
     await screen.findByText('Recording a')
-    expect(post.mock.calls).toEqual(answers.map(pair => ['/fusion-candidates/restore', pair]))
-    expect(addToast.mock.calls[1][0].type).toBe('error')
-    act(() => addToast.mock.calls[1][0].action.onClick())
+    expect(post.mock.calls).toEqual(decisions.map(pair => ['/fusion-candidates/restore', pair]))
+    const [changed, failed] = addToast.mock.calls.slice(1).map(([toast]) => toast)
+    expect(changed).toMatchObject({ type: 'error', message: i18n.t('recordingCards.changed') })
+    expect(changed.action).toBeUndefined()
+    expect(failed).toMatchObject({ type: 'error', message: expect.stringContaining('1 von 4') })
+    act(() => failed.action.onClick())
     await waitFor(() => expect(cases).toHaveBeenCalledTimes(4))
-    expect(post.mock.calls.slice(4)).toEqual([['/fusion-candidates/restore', answers[0]]])
+    expect(post.mock.calls.slice(4)).toEqual([['/fusion-candidates/restore', decisions[0]]])
     expect(overview).toHaveBeenCalledOnce()
   })
   it('reloads even after one dismissal fails, then saves only the remaining pair', async () => {
@@ -768,6 +778,8 @@ describe('the exact pairs of a decision', () => {
     await screen.findByText(/Wert für 1 von 4 Paaren/)
     expect(addToast.mock.calls[0][0]).toMatchObject({ type: 'error', message: expect.stringContaining('1 von 4') })
     expect(post).toHaveBeenCalledTimes(4)
+    // The next answer clears its group, and with it any undo in there.
+    expect(addToast.mock.calls[0][0].group).toBeUndefined()
     fireEvent.click(button('dismiss'))
     await screen.findByText(label('noGpsPairs'))
     expect(post.mock.calls.slice(4)).toEqual([['/fusion-candidates/dismiss', answers[0]]])
