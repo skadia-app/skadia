@@ -124,6 +124,10 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		filename = "imported.fit"
 	}
 
+	h.processDownloadedBytes(w, r, userID, filename, fileBytes)
+}
+
+func (h *Handler) processDownloadedBytes(w http.ResponseWriter, r *http.Request, userID, filename string, fileBytes []byte) {
 	result, importErr := h.importFileBytes(r.Context(), userID, fileBytes, filename)
 	if importErr != nil {
 		writeImportFileError(w, r, importErr)
