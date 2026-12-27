@@ -90,15 +90,6 @@ func segmentLapFields(l *model.SegmentLapRecord) []any {
 	}
 }
 
-func (db *DB) InsertActivitySegmentLaps(ctx context.Context, activityID string, laps []model.SegmentLapRecord) error {
-	if len(laps) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueActivitySegmentLaps(batch, activityID, laps)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueActivitySegmentLaps(batch *pgx.Batch, activityID string, laps []model.SegmentLapRecord) {
 	insert := `INSERT INTO activity_segment_laps (` + segmentLapColumnsSQL + `, activity_id)
 		VALUES (` + sqlParameters(1, len(sqlColumnNames(segmentLapColumnsSQL))+1) + `)

@@ -9,15 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivityJumps(ctx context.Context, activityID string, jumps []model.JumpRecord) error {
-	if len(jumps) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueActivityJumps(batch, activityID, jumps)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueActivityJumps(batch *pgx.Batch, activityID string, jumps []model.JumpRecord) {
 	for _, j := range jumps {
 		batch.Queue(`

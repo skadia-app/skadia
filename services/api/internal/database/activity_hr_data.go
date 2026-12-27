@@ -9,15 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivityHrData(ctx context.Context, activityID string, hrs []model.HrDataRecord) error {
-	if len(hrs) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueActivityHrData(batch, activityID, hrs)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueActivityHrData(batch *pgx.Batch, activityID string, hrs []model.HrDataRecord) {
 	for _, h := range hrs {
 		batch.Queue(`

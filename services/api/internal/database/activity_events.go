@@ -33,10 +33,6 @@ func LoadActivityWindowTx(ctx context.Context, tx pgx.Tx, userID, activityID str
 	return window, events, err
 }
 
-func (db *DB) InsertActivityEvents(ctx context.Context, activityID string, events []model.EventRecord) error {
-	return insertActivityEvents(ctx, db.Pool, activityID, events)
-}
-
 func insertActivityEvents(ctx context.Context, q Querier, activityID string, events []model.EventRecord) error {
 	if len(events) == 0 {
 		return nil
@@ -128,11 +124,13 @@ func getActivityEvents(ctx context.Context, tx pgx.Tx, activityID string, limit,
 	return result, nil
 }
 
+const deleteTimerEventsSQL = `DELETE FROM activity_events WHERE activity_id=$1 AND event=$2`
+
 // ReplaceTimerEventsTx synchronizes the timer transitions without disturbing
 // other details. A split stores those of TimerEventsDuring its own interval.
 // The caller applies totals in tx.
 func ReplaceTimerEventsTx(ctx context.Context, tx pgx.Tx, id string, events []model.EventRecord, from, to time.Time) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1 AND event=$2`, id, valueCheckEventTimer); err != nil {
+	if _, err := tx.Exec(ctx, deleteTimerEventsSQL, id, valueCheckEventTimer); err != nil {
 		return fmt.Errorf("replace timer events: %w", err)
 	}
 	return insertActivityEvents(ctx, tx, id, TimerEventsDuring(events, from, to))

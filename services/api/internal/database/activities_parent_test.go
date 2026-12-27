@@ -258,7 +258,7 @@ func TestAggregateParentMetricsRecordingWindow(t *testing.T) {
 	add(0, 600, new(600))
 	id := add(300, 600, new(300))
 	check(900, 900, nil)
-	if err := db.InsertActivityEvents(ctx, id, []model.EventRecord{{Timestamp: start.Add(300 * time.Second), EventType: 4}, {Timestamp: start.Add(600 * time.Second), EventType: 0}}); err != nil {
+	if _, err := db.ReplaceRecordingRows(ctx, uid, id, &model.ActivityData{Events: []model.EventRecord{{Timestamp: start.Add(300 * time.Second), EventType: 4}, {Timestamp: start.Add(600 * time.Second), EventType: 0}}}, &model.ActivityData{}, RecordingRows{Details: true}); err != nil {
 		t.Fatal(err)
 	}
 	check(900, 900, new(900))

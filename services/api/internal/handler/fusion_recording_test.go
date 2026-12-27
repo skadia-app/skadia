@@ -18,6 +18,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -63,7 +64,7 @@ func TestFusionMergedRecordingReplay(t *testing.T) {
 			insertStreams(t, f.h.DB, a, []model.StreamPoint{gps(1, 21), gps(6, 22), gps(30, 22.004), gps(37, 24)})
 			insertStreams(t, f.h.DB, leg, []model.StreamPoint{gps(2, 31), gps(6, 32), gps(31, 22.005)})
 			insertStreams(t, f.h.DB, c, []model.StreamPoint{{Time: at(19), PowerW: new(int16(232))}})
-			if err := f.h.DB.InsertActivityEvents(ctx, a, []model.EventRecord{{Timestamp: at(5), EventType: 4}}); err != nil {
+			if _, err := f.h.DB.ReplaceRecordingRows(ctx, f.userID, a, &model.ActivityData{Events: []model.EventRecord{{Timestamp: at(5), EventType: 4}}}, &model.ActivityData{}, database.RecordingRows{Details: true}); err != nil {
 				t.Fatal(err)
 			}
 			// Model a completed edit landing between preflight and locked reload.

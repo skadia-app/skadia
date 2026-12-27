@@ -97,6 +97,7 @@ func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, 
 }
 
 type parserMetricsOptions struct {
+	bulk                     bool
 	includeSportAndModifiers bool
 	keepFusionOrigin         bool
 }

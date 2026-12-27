@@ -9,15 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivitySets(ctx context.Context, activityID string, sets []model.SetRecord) error {
-	if len(sets) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueActivitySets(batch, activityID, sets)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueActivitySets(batch *pgx.Batch, activityID string, sets []model.SetRecord) {
 	for _, s := range sets {
 		batch.Queue(`

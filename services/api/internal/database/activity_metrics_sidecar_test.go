@@ -115,8 +115,12 @@ func TestUpdateSidecarActivityMetricsRoutesTotalsThroughWritePath(t *testing.T) 
 	}
 	data := &model.ActivityData{SportType: "running", StartedAt: time.Now().UTC().Truncate(time.Second),
 		DistanceM: 5000, ElevationGainM: 60}
-	if err := db.UpdateSidecarActivityMetrics(ctx, activityID, data, SidecarMetricsOptions{ManualEntry: true}); err != nil {
+	if err := db.UpdateSidecarActivityMetrics(ctx, activityID, data, SidecarMetricsOptions{ManualEntry: true, Bulk: true}); err != nil {
 		t.Fatalf("UpdateSidecarActivityMetrics: %v", err)
+	}
+	var bulk bool
+	if err := db.Pool.QueryRow(ctx, `SELECT bulk FROM activity_derived_recompute_queue WHERE activity_id=$1`, activityID).Scan(&bulk); err != nil || !bulk {
+		t.Fatalf("sidecar bulk priority: %v, %v", bulk, err)
 	}
 	var dist, gain, loss, avg, mx float64
 	var moving int

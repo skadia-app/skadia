@@ -50,18 +50,6 @@ func queueDeveloperApps(batch *pgx.Batch, activityID string, apps []model.Develo
 	}
 }
 
-// DeleteDeveloperApps removes all developer app records for an activity.
-func (db *DB) DeleteDeveloperApps(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM activity_developer_apps WHERE activity_id = $1`,
-		activityID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete developer apps: %w", err)
-	}
-	return nil
-}
-
 // SetDeveloperAppDeviceID links a developer app entry to a resolved hardware device.
 func (db *DB) SetDeveloperAppDeviceID(ctx context.Context, activityID string, applicationID []byte, deviceID string) error {
 	_, err := db.Pool.Exec(ctx,

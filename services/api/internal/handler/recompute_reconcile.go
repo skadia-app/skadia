@@ -51,7 +51,7 @@ func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *mo
 			return errors.Join(reconcileErrs...)
 		}
 		if changes.Totals || activitysync.ValueCheckInputChanged(beforeTags, activity) {
-			if _, reErr := r.h.DB.ApplyActivityTotals(ctx, r.activityID, database.TotalsOptions{}); reErr != nil {
+			if _, reErr := r.h.DB.ApplyActivityTotals(ctx, r.activityID, database.TotalsOptions{Bulk: r.bulk}); reErr != nil {
 				slog.Warn("reprocess tags: apply activity totals failed", "activity_id", r.activityID, "error", reErr)
 				reconcileErrs = append(reconcileErrs, fmt.Errorf("apply activity totals: %w", reErr))
 			}

@@ -214,12 +214,3 @@ func sensorTypeLabel(deviceType string) string {
 	}
 	return deviceType
 }
-
-// DeleteSensors removes all sensor records for an activity.
-func (db *DB) DeleteSensors(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_sensors WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete sensors: %w", err)
-	}
-	return nil
-}

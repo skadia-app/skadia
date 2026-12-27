@@ -157,6 +157,10 @@ func replaceRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, int
 	if _, err := tx.Exec(ctx, `DELETE FROM activity_rr_intervals WHERE activity_id = $1`, activityID); err != nil {
 		return fmt.Errorf("delete rr intervals: %w", err)
 	}
+	return copyRRIntervalsTx(ctx, tx, activityID, intervals)
+}
+
+func copyRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, intervals []uint16) error {
 	if len(intervals) == 0 {
 		return nil
 	}

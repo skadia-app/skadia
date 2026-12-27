@@ -15,6 +15,7 @@ import (
 
 // SidecarMetricsOptions selects the optional parts of UpdateSidecarActivityMetrics.
 type SidecarMetricsOptions struct {
+	Bulk bool
 	// IncludeSportAndModifiers also rewrites the sport tuple, the FIT sport
 	// ids (a sidecar has none, so they become NULL) and the four modifier flags.
 	IncludeSportAndModifiers bool
@@ -206,7 +207,7 @@ func (db *DB) applySidecarMetricsTx(ctx context.Context, tx pgx.Tx, activityID s
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update sidecar activity metrics: %w", err)
 	}
-	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file, Bulk: opts.Bulk})
 	if err != nil || !changed {
 		return ch, err
 	}

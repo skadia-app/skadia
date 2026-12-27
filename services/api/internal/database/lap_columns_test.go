@@ -136,12 +136,16 @@ func TestInsertedSegmentLapsReadBackEveryField(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
 	id := insertRewriteTestActivity(t, ctx, db.Pool, time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC))
+	var user string
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id FROM activities WHERE id=$1", id).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
 	full := model.SegmentLapRecord{ID: uuid.NewString()}
 	fillLapFields(t, &full)
 	full.MessageIndex = 0
 	empty := model.SegmentLapRecord{ID: uuid.NewString(), MessageIndex: 1}
-	if err := db.InsertActivitySegmentLaps(ctx, id, []model.SegmentLapRecord{full, empty}); err != nil {
-		t.Fatalf("InsertActivitySegmentLaps: %v", err)
+	if _, err := db.ReplaceRecordingRows(ctx, user, id, &model.ActivityData{SegmentLaps: []model.SegmentLapRecord{full, empty}}, &model.ActivityData{}, RecordingRows{Details: true}); err != nil {
+		t.Fatalf("replace recording rows: %v", err)
 	}
 	laps, err := db.GetActivitySegmentLaps(ctx, id, 10, 0)
 	if err != nil {

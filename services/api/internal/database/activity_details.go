@@ -21,24 +21,9 @@ func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.La
 
 // ReplaceLapsTx participates in the same transaction as the file totals.
 func ReplaceLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model.LapRecord) error {
-	return writeLapsTx(ctx, tx, activityID, laps, true)
-}
-
-// ReconcileLapTimingTx preserves the IDs and dependent records of matching
-// laps. A metrics replay can correct stale boundaries as well as missing laps.
-func ReconcileLapTimingTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData) error {
-	return writeLapsTx(ctx, tx, activityID, data.Laps, false)
-}
-
-func writeLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model.LapRecord, replace bool) error {
-	if len(laps) == 0 && !replace {
-		return nil
-	}
 	batch := &pgx.Batch{}
-	if replace {
-		batch.Queue("DELETE FROM activity_laps WHERE activity_id = $1", activityID)
-	}
-	queueLaps(batch, activityID, laps, replace)
+	batch.Queue("DELETE FROM activity_laps WHERE activity_id = $1", activityID)
+	queueLaps(batch, activityID, laps, true)
 	return tx.SendBatch(ctx, batch).Close()
 }
 

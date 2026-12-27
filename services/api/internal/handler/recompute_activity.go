@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 )
@@ -20,12 +21,13 @@ import (
 // activityRecompute binds the selected work to one activity and its owner.
 // Each worker has its own copy, even when the scope map is shared.
 type activityRecompute struct {
-	h          *Handler
-	activityID string
-	userID     string
-	scope      recomputeScopeFlags
-	bulk       bool
-	skipped    []string
+	h              *Handler
+	activityID     string
+	userID         string
+	scope          recomputeScopeFlags
+	bulk           bool
+	skipped        []string
+	recordingWrite database.RecordingWrite
 	// segments defers the refresh of segments to the end of a bulk run.
 	segments *database.SegmentCollector
 }
@@ -190,18 +192,13 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 			return nil, err
 		}
 	}
-	if r.scope.doSensors {
-		if err := r.replaceSensors(ctx, data); err != nil {
-			return nil, err
-		}
-	}
-	if r.scope.doDetails {
-		if err := r.replaceDetails(ctx, data); err != nil {
-			return nil, err
-		}
-	}
 	if err := r.updateMetrics(ctx, original, rewriteSport); err != nil {
 		return nil, err
+	}
+	if r.scope.doSensors && importer.RegisterRecordingSensors(ctx, r.h.DB, r.userID, r.activityID, data, r.recordingWrite) {
+		if err := r.markSourcesReady(ctx, "sensors"); err != nil {
+			return nil, err
+		}
 	}
 	if rewriteSport && info.SportTypeIsManual {
 		// Chosen while the metrics were waiting for the activity.
@@ -209,8 +206,7 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 	}
 
 	if r.scope.doDetails {
-		// Lap zone rows refer to the IDs committed by the details refresh.
-		r.saveTimeInZones(ctx, data)
+		r.registerDetailMetadata(ctx, data)
 	}
 	final := reprocessFinalActivityData(data, info, rewriteSport, sportType, subType)
 	if original.sidecar != nil {

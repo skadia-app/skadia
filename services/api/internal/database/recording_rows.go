@@ -22,21 +22,25 @@ type RecordingRows struct {
 	RRIntervals     bool
 	Dive            bool
 	Bulk            bool
-	tolerateInvalid bool
+	KeepLapsIfEmpty bool // A details-only refresh can lack lap evidence.
+	newRecording    bool // Old groups belong to a displaced file.
+	timingOnly      bool
 	replayUnbatched bool
 }
 
 // AllRecordingRows is the selection for an import or a newly restored activity.
 // A malformed optional group must not indefinitely block the recording.
 func AllRecordingRows() RecordingRows {
-	return RecordingRows{Details: true, Sensors: true, RRIntervals: true, Dive: true, tolerateInvalid: true}
+	return RecordingRows{Details: true, Sensors: true, RRIntervals: true, Dive: true, newRecording: true}
 }
 
 // RecordingWrite identifies the recheck covered by the caller's totals pass.
 type RecordingWrite struct {
-	requestedAt    time.Time
-	SkippedSensors bool
-	SkippedApps    bool
+	requestedAt      time.Time
+	SkippedSensors   bool
+	SkippedApps      bool
+	SkippedDetails   bool
+	SkippedIntervals bool
 }
 
 // RetryDeadlock waits before replaying an aborted transaction. The caller must
@@ -69,18 +73,21 @@ func (db *DB) ReplaceRecordingRows(ctx context.Context, userID, id string, data,
 		if err == nil {
 			return result, nil
 		}
-		// A parameter encoding failure during batch preparation may
-		// close the pipeline before the savepoint can be restored. In
-		// that case the entire transaction was lost. Replay once, using
-		// individual statements so encoding happens before transmission.
-		if prep, ok := errors.AsType[pgx.ErrPreprocessingBatch](err); ok && rows.tolerateInvalid && !rows.replayUnbatched && recordingDataError(prep) == "encode" && ctx.Err() == nil {
-			rows.replayUnbatched = true
-			continue
-		}
-		if !RetryDeadlock(ctx, err, attempt) {
+		if !rows.retry(ctx, err, attempt) {
 			return RecordingWrite{}, fmt.Errorf("replace recording rows: %w", err)
 		}
 	}
+}
+
+// A batch encoding failure can close the connection before the savepoint
+// is restored. Replay the lost transaction once with individual statements
+// so parameters are encoded before transmission.
+func (rows *RecordingRows) retry(ctx context.Context, err error, attempt int) bool {
+	if prep, ok := errors.AsType[pgx.ErrPreprocessingBatch](err); ok && !rows.replayUnbatched && recordingDataError(prep) == "encode" && ctx.Err() == nil {
+		rows.replayUnbatched = true
+		return true
+	}
+	return RetryDeadlock(ctx, err, attempt)
 }
 
 func (rows RecordingRows) writeAndQueueRecordingTx(ctx context.Context, tx pgx.Tx, userID, id string, data, shown *model.ActivityData, result *RecordingWrite) error {
@@ -103,51 +110,61 @@ func (rows RecordingRows) writeAndQueueRecordingTx(ctx context.Context, tx pgx.T
  RETURNING requested_at`, id).Scan(&result.requestedAt)
 }
 
-// recordingBatch retains group boundaries for the exceptional case where a
-// data error requires replay. The normal path sends just one batch.
-type recordingBatch struct {
-	pgx.Batch
-	groups []recordingGroup
-}
+// Each group owns its deletion as well as the rows that replace it.
+// The normal path sends every group together in one batch.
+type recordingBatch []recordingGroup
 
 type recordingGroup struct {
-	name string
-	end  int
+	name    string
+	clear   *pgx.QueuedQuery
+	inserts pgx.Batch
 }
 
-func (b *recordingBatch) end(name string) {
-	if len(b.groups) == 0 || b.groups[len(b.groups)-1].end != b.Len() {
-		b.groups = append(b.groups, recordingGroup{name, b.Len()})
+func (b *recordingBatch) group(name, clear string, args ...any) *pgx.Batch {
+	g := recordingGroup{name: name}
+	if clear != "" {
+		g.clear = &pgx.QueuedQuery{SQL: clear, Arguments: args}
 	}
+	*b = append(*b, g)
+	return &(*b)[len(*b)-1].inserts
 }
 
 func replaceRecordingRowsTx(ctx context.Context, tx pgx.Tx, id string, data, shown *model.ActivityData, rows RecordingRows) (RecordingWrite, error) {
-	b := rows.recordingBatch(id, normalizedRecording(data), shown)
-	if rows.replayUnbatched {
-		return b.replay(ctx, tx, id, data.RRIntervals, true)
+	groups := rows.recordingBatch(id, normalizedRecording(data), shown)
+	if len(groups) == 0 {
+		return RecordingWrite{}, nil
 	}
-	write := func(q pgx.Tx) error {
-		if b.Len() > 0 {
-			if err := q.SendBatch(ctx, &b.Batch).Close(); err != nil {
+	if !rows.replayUnbatched {
+		err, fatal := RunOptionalStep(ctx, tx, func(q pgx.Tx) error {
+			if err := groups.send(ctx, q); err != nil {
 				return err
 			}
+			if rows.RRIntervals {
+				return copyRRIntervalsTx(ctx, q, id, data.RRIntervals)
+			}
+			return nil
+		})
+		if fatal != nil {
+			return RecordingWrite{}, fatal
 		}
-		if rows.RRIntervals {
-			return replaceRRIntervalsTx(ctx, q, id, data.RRIntervals)
+		if recordingDataError(err) == "" {
+			return RecordingWrite{}, err
 		}
-		return nil
 	}
-	if !rows.tolerateInvalid {
-		return RecordingWrite{}, write(tx)
+	return groups.replay(ctx, tx, id, data.RRIntervals, rows)
+}
+
+func (groups recordingBatch) send(ctx context.Context, tx pgx.Tx) error {
+	batch := &pgx.Batch{}
+	for _, g := range groups {
+		if g.clear != nil {
+			batch.Queue(g.clear.SQL, g.clear.Arguments...)
+		}
+		for _, stmt := range g.inserts.QueuedQueries {
+			batch.Queue(stmt.SQL, stmt.Arguments...)
+		}
 	}
-	err, fatal := RunOptionalStep(ctx, tx, write)
-	if fatal != nil {
-		return RecordingWrite{}, fatal
-	}
-	if recordingDataError(err) == "" {
-		return RecordingWrite{}, err
-	}
-	return b.replay(ctx, tx, id, data.RRIntervals, false)
+	return tx.SendBatch(ctx, batch).Close()
 }
 
 func recordingDataError(err error) string {
@@ -166,14 +183,25 @@ func recordingDataError(err error) string {
 	return ""
 }
 
-func (g recordingGroup) insert(ctx context.Context, tx pgx.Tx, id string, batch *pgx.Batch, rr []uint16, unbatched bool) error {
+func (g *recordingGroup) clearPrevious(ctx context.Context, tx pgx.Tx) error {
+	if g.clear == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, g.clear.SQL, g.clear.Arguments...)
+	return err
+}
+
+func (g *recordingGroup) insert(ctx context.Context, tx pgx.Tx, id string, rr []uint16, unbatched bool) error {
 	if g.name == "rr_intervals" {
-		return replaceRRIntervalsTx(ctx, tx, id, rr)
+		return copyRRIntervalsTx(ctx, tx, id, rr)
+	}
+	if g.inserts.Len() == 0 {
+		return nil
 	}
 	if !unbatched {
-		return tx.SendBatch(ctx, batch).Close()
+		return tx.SendBatch(ctx, &g.inserts).Close()
 	}
-	for _, stmt := range batch.QueuedQueries {
+	for _, stmt := range g.inserts.QueuedQueries {
 		if _, err := tx.Exec(ctx, stmt.SQL, stmt.Arguments...); err != nil {
 			return err
 		}
@@ -181,26 +209,29 @@ func (g recordingGroup) insert(ctx context.Context, tx pgx.Tx, id string, batch 
 	return nil
 }
 
-func (b *recordingBatch) replay(ctx context.Context, tx pgx.Tx, id string, rr []uint16, unbatched bool) (RecordingWrite, error) {
-	// Clear the previous recording even when a group of the new one cannot
-	// be represented. Never leave rows belonging to the displaced file.
-	var result RecordingWrite
-	start := 0
-	for _, g := range b.groups {
-		batch := &pgx.Batch{}
-		for _, q := range b.QueuedQueries[start:g.end] {
-			batch.Queue(q.SQL, q.Arguments...)
+func (g *recordingGroup) replay(ctx context.Context, tx pgx.Tx, id string, rr []uint16, rows RecordingRows) (stepErr, txErr error) {
+	// A replacement discards stale rows even if the new group is invalid.
+	// A recompute of the same recording rolls the deletion back with the group.
+	if rows.newRecording {
+		if err := g.clearPrevious(ctx, tx); err != nil {
+			return nil, err
 		}
-		start = g.end
-		if g.name == "clear" {
-			if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-				return RecordingWrite{}, err
+	}
+	return RunOptionalStep(ctx, tx, func(q pgx.Tx) error {
+		if !rows.newRecording {
+			if err := g.clearPrevious(ctx, q); err != nil {
+				return err
 			}
-			continue
 		}
-		err, fatal := RunOptionalStep(ctx, tx, func(q pgx.Tx) error {
-			return g.insert(ctx, q, id, batch, rr, unbatched)
-		})
+		return g.insert(ctx, q, id, rr, rows.replayUnbatched)
+	})
+}
+
+func (b recordingBatch) replay(ctx context.Context, tx pgx.Tx, id string, rr []uint16, rows RecordingRows) (RecordingWrite, error) {
+	var result RecordingWrite
+	for i := range b {
+		g := &b[i]
+		err, fatal := g.replay(ctx, tx, id, rr, rows)
 		if fatal != nil {
 			return RecordingWrite{}, fatal
 		}
@@ -217,93 +248,74 @@ func (b *recordingBatch) replay(ctx context.Context, tx pgx.Tx, id string, rr []
 			result.SkippedSensors = true
 		case "developer_apps":
 			result.SkippedApps = true
+		case "rr_intervals":
+			result.SkippedIntervals = true
+		default:
+			result.SkippedDetails = true
 		}
 	}
 	return result, nil
 }
 
-func (rows RecordingRows) recordingBatch(id string, data, shown *model.ActivityData) *recordingBatch {
-	b := &recordingBatch{}
-	batch := &b.Batch
+func (rows RecordingRows) recordingBatch(id string, data, shown *model.ActivityData) recordingBatch {
+	var b recordingBatch
 	if rows.Sensors {
-		batch.Queue("DELETE FROM activity_sensors WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_developer_apps WHERE activity_id=$1", id)
+		queueSensors(b.group("sensors", "DELETE FROM activity_sensors WHERE activity_id=$1", id), id, data.Sensors)
+		queueDeveloperApps(b.group("developer_apps", "DELETE FROM activity_developer_apps WHERE activity_id=$1", id), id, data.DeveloperApps)
 	}
 	if rows.Dive {
-		batch.Queue("DELETE FROM activity_dive_gases WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_dive_settings WHERE activity_id=$1", id)
-	}
-	if rows.Details {
-		queueDeleteRecordedTimeInZones(batch, id, shown.Partial && len(shown.TimeInZoneData) == 0)
-		batch.Queue("DELETE FROM activity_laps WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_segment_laps WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_splits WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_split_summaries WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_lengths WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_climb_pro_events WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_events WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_sets WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_jumps WHERE activity_id=$1", id)
-		batch.Queue("DELETE FROM activity_hr_data WHERE activity_id=$1", id)
-	}
-	b.end("clear")
-	if rows.Sensors {
-		queueSensors(batch, id, data.Sensors)
-		b.end("sensors")
-		queueDeveloperApps(batch, id, data.DeveloperApps)
-		b.end("developer_apps")
-	}
-	if rows.Dive {
-		if data.DiveSettings != nil {
-			queueDiveSettings(batch, id, *data.DiveSettings)
-		}
-		b.end("dive_settings")
+		gases := b.group("dive_gases", "DELETE FROM activity_dive_gases WHERE activity_id=$1", id)
 		for _, gas := range data.DiveGases {
-			queueDiveGas(batch, id, gas)
+			queueDiveGas(gases, id, gas)
 		}
-		b.end("dive_gases")
+		settings := b.group("dive_settings", "DELETE FROM activity_dive_settings WHERE activity_id=$1", id)
+		if data.DiveSettings != nil {
+			queueDiveSettings(settings, id, *data.DiveSettings)
+		}
 	}
 	if rows.Details {
-		b.queueRecordingDetails(id, data, shown)
+		b.queueRecordingDetails(id, data, shown, rows.KeepLapsIfEmpty)
+	} else if rows.timingOnly {
+		// Preserve IDs and zones of existing laps and all non-timer events.
+		queueLaps(b.group("laps", ""), id, data.Laps, false)
+		queueActivityEvents(b.group("events", deleteTimerEventsSQL, id, valueCheckEventTimer), id, TimerEventsDuring(data.Events, time.Time{}, time.Time{}))
 	}
 	if rows.RRIntervals {
-		b.groups = append(b.groups, recordingGroup{"rr_intervals", b.Len()})
+		b.group("rr_intervals", "DELETE FROM activity_rr_intervals WHERE activity_id=$1", id)
 	}
 	return b
 }
 
-func (b *recordingBatch) queueRecordingDetails(id string, data, shown *model.ActivityData) {
-	batch := &b.Batch
-	queueLaps(batch, id, data.Laps, true)
-	for i := range data.Laps {
-		lap := &data.Laps[i].ID
-		queueTimeInZones(batch, id, lap, nil, data.LapTimeInZones[*lap])
+func (b *recordingBatch) queueRecordingDetails(id string, data, shown *model.ActivityData, keepLapsIfEmpty bool) {
+	// Deleting the parent cascades to its own recorded zones only.
+	if keepLapsIfEmpty && len(data.Laps) == 0 {
+		b.group("laps", "DELETE FROM activity_time_in_zone WHERE activity_id=$1 AND lap_id IS NOT NULL", id)
+	} else {
+		laps := b.group("laps", "DELETE FROM activity_laps WHERE activity_id=$1", id)
+		queueLaps(laps, id, data.Laps, true)
+		for i := range data.Laps {
+			lap := &data.Laps[i].ID
+			queueTimeInZones(laps, id, lap, nil, data.LapTimeInZones[*lap])
+		}
 	}
-	b.end("laps")
-	queueActivitySegmentLaps(batch, id, data.SegmentLaps)
+	segments := b.group("segment_laps", "DELETE FROM activity_segment_laps WHERE activity_id=$1", id)
+	queueActivitySegmentLaps(segments, id, data.SegmentLaps)
 	for i := range data.SegmentLaps {
 		segment := &data.SegmentLaps[i].ID
-		queueTimeInZones(batch, id, nil, segment, data.SegmentLapTimeInZones[*segment])
+		queueTimeInZones(segments, id, nil, segment, data.SegmentLapTimeInZones[*segment])
 	}
-	b.end("segment_laps")
-	queueTimeInZones(batch, id, nil, nil, shown.TimeInZoneData)
-	b.end("session_zones")
-	queueSplits(batch, id, data.Splits)
-	b.end("splits")
-	queueSplitSummaries(batch, id, data.SplitSummaries)
-	b.end("split_summaries")
-	queueLengths(batch, id, data.Lengths)
-	b.end("lengths")
-	queueClimbProEvents(batch, id, data.ClimbProEvents)
-	b.end("climbs")
-	queueActivityEvents(batch, id, data.Events)
-	b.end("events")
-	queueActivitySets(batch, id, data.Sets)
-	b.end("sets")
-	queueActivityJumps(batch, id, data.Jumps)
-	b.end("jumps")
-	queueActivityHrData(batch, id, data.HrData)
-	b.end("hr_data")
+	if !shown.Partial || len(shown.TimeInZoneData) > 0 {
+		session := b.group("session_zones", "DELETE FROM activity_time_in_zone WHERE activity_id=$1 AND lap_id IS NULL AND segment_lap_id IS NULL", id)
+		queueTimeInZones(session, id, nil, nil, shown.TimeInZoneData)
+	}
+	queueSplits(b.group("splits", "DELETE FROM activity_splits WHERE activity_id=$1", id), id, data.Splits)
+	queueSplitSummaries(b.group("split_summaries", "DELETE FROM activity_split_summaries WHERE activity_id=$1", id), id, data.SplitSummaries)
+	queueLengths(b.group("lengths", "DELETE FROM activity_lengths WHERE activity_id=$1", id), id, data.Lengths)
+	queueClimbProEvents(b.group("climbs", "DELETE FROM activity_climb_pro_events WHERE activity_id=$1", id), id, data.ClimbProEvents)
+	queueActivityEvents(b.group("events", "DELETE FROM activity_events WHERE activity_id=$1", id), id, data.Events)
+	queueActivitySets(b.group("sets", "DELETE FROM activity_sets WHERE activity_id=$1", id), id, data.Sets)
+	queueActivityJumps(b.group("jumps", "DELETE FROM activity_jumps WHERE activity_id=$1", id), id, data.Jumps)
+	queueActivityHrData(b.group("hr_data", "DELETE FROM activity_hr_data WHERE activity_id=$1", id), id, data.HrData)
 }
 
 func logSkippedRecordingGroup(id, group, code string, err error) {
