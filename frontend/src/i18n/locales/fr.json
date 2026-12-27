@@ -4498,7 +4498,7 @@
       "title": "Pour les activités déjà présentes :",
       "enrichMissing": {
         "label": "Compléter, garder le meilleur fichier",
-        "desc": "Complète les informations manquantes. Le nouveau fichier remplace l’enregistrement s’il contient toutes les mesures et tous les tours déjà enregistrés et apporte des mesures supplémentaires."
+        "desc": "Complète les informations manquantes. Le nouveau fichier ne remplace l’enregistrement que s’il conserve toutes les données sauvegardées (mesures, période couverte, tours et autres données enregistrées) et apporte de nouvelles mesures."
       },
       "replaceAll": {
         "label": "Tout remplacer",

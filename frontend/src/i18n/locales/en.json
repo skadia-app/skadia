@@ -4498,7 +4498,7 @@
       "title": "For activities that already exist:",
       "enrichMissing": {
         "label": "Fill gaps, use the better recording",
-        "desc": "Fills in missing details. The new file replaces the recording if it includes all the stored measurements and laps and adds new measurements."
+        "desc": "Fills in missing details. The new file replaces the recording only if it preserves all saved data (measurements, time span, laps and other recorded data) and adds new measurements."
       },
       "replaceAll": {
         "label": "Replace everything",
