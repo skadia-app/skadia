@@ -930,7 +930,9 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID st
 	if err != nil {
 		return nil, err
 	}
-	db.StartQueuedRecompute(ctx, userID)
+	// The request refreshes the changed recordings before it answers. A job
+	// started now would take some of them away from it.
+	db.startRecomputeJobs(ctx, userID)
 	return changed, nil
 }
 

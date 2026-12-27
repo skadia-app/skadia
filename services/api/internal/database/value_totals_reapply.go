@@ -123,6 +123,7 @@ type activityWriteInputs struct {
 	electric, running bool
 	excluded          countingFlags
 	onFoot            bool
+	movingThreshold   float64
 }
 
 type activityWriteObserver func(before, after activityWriteInputs)
@@ -130,7 +131,7 @@ type activityWriteObserver func(before, after activityWriteInputs)
 var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text,
     ROW(sport_type, sub_type, is_virtual, exclude_from_heatmap)::text,
     COALESCE(is_electric, false), ` + countingFlagsSQL("activities") + `, COALESCE(sport_type = 'running', false),
-    COALESCE(sport_type, '')
+    COALESCE(sport_type, ''), COALESCE(sub_type, '')
 	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2
 	ORDER BY id FOR NO KEY UPDATE`
 
@@ -164,7 +165,7 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 	if err != nil {
 		return nil, err
 	}
-	var changed, powerChanged []string
+	var changed, powerChanged, movingChanged []string
 	for id, b := range before {
 		a, ok := after[id]
 		if !ok {
@@ -176,12 +177,20 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 		if a.totals != b.totals {
 			changed = append(changed, id)
 		}
+		if a.movingThreshold != b.movingThreshold {
+			movingChanged = append(movingChanged, id)
+		}
 		if a.onFoot != b.onFoot {
 			powerChanged = append(powerChanged, id)
 		}
 	}
 	sort.Strings(changed)
 	users, err := enqueueValueRecheckIDsTx(ctx, tx, changed, bulk)
+	// A threshold change also changes the totals projection, so the same
+	// users will be woken after commit.
+	if err == nil && len(movingChanged) > 0 {
+		err = queueSportChangesTx(ctx, tx, userID, movingChanged, true)
+	}
 	if err != nil || len(powerChanged) == 0 {
 		return users, err
 	}
@@ -210,12 +219,13 @@ func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []str
 	inputs := make(map[string]activityWriteInputs, len(ids))
 	for rows.Next() {
 		var id string
-		var sportType string
+		var sportType, subType string
 		var v activityWriteInputs
-		if err := rows.Scan(&id, &v.totals, &v.heatmap, &v.electric, &v.excluded, &v.running, &sportType); err != nil {
+		if err := rows.Scan(&id, &v.totals, &v.heatmap, &v.electric, &v.excluded, &v.running, &sportType, &subType); err != nil {
 			return nil, fmt.Errorf("read value check inputs: %w", err)
 		}
 		v.onFoot = sport.OnFoot(sportType)
+		v.movingThreshold = sport.MovingThresholdForTuple(sportType, subType)
 		inputs[id] = v
 	}
 	if err := rows.Err(); err != nil {
@@ -311,8 +321,19 @@ func enqueueValueDecisionDependentsTx(ctx context.Context, tx pgx.Tx, userID str
 // job). Call it after the commit of a transaction that queued rows for
 // the users. A failure is logged only: the runner's sweep starts the job
 // within a tick. The same transaction may have changed what counts, so it
-// also starts counting refreshes and pending recording group comparisons.
+// also starts counting refreshes, group comparisons and sport changes.
 func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
+	db.startRecomputeJobs(ctx, userIDs...)
+	for _, u := range userIDs {
+		if u != "" {
+			db.startSportChangeJob(ctx, u)
+		}
+	}
+}
+
+// startRecomputeJobs leaves out the sport changes. The caller refreshes
+// those itself, and the sweep picks up what it could not finish.
+func (db *DB) startRecomputeJobs(ctx context.Context, userIDs ...string) {
 	for _, u := range userIDs {
 		if u == "" {
 			continue
