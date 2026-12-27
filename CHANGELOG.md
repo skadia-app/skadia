@@ -241,6 +241,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Segment leaderboards across all versions now award each place once per sport and direction, including when a course has been reversed.
 - The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.
 - Segment times, leaderboards and personal records refresh after a recalculation, even when it finishes between updates or only some activities are processed successfully.
+- When an import cannot save a file, for example because the disk is full, the error now says that file access failed instead of naming a network error.
 - The date range on the segment page uses the days shown in the list. Before, rides recorded in another time zone could be missing on the first or last day.
 - The page of a checkpoint course without a version valid today opens again. Before, it said that the segment was not found.
 - The activity map keeps short sections of the track visible when you zoom out, both in the activity details and in full screen.

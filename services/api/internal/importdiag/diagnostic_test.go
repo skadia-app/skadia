@@ -4,6 +4,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -39,5 +43,20 @@ func TestImportHistoryLegacyTimeout(t *testing.T) {
 	msg := "processing timeout — server may have restarted"
 	if got := HistoryReason(&msg); got == nil || *got != "timeout" {
 		t.Fatal("legacy timeout lost")
+	}
+}
+
+func TestFullDiskIsNoNetworkError(t *testing.T) {
+	for want, err := range map[string]error{
+		"file access failed": &fs.PathError{Op: "write", Path: "private.fit", Err: syscall.ENOSPC},
+		"network error":      &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+	} {
+		if got := SafeErrorReason(fmt.Errorf("save: %w", err)); got != want {
+			t.Errorf("reason %q, want %q", got, want)
+		}
+	}
+	link := &os.LinkError{Op: "rename", Old: "private.fit", New: "other.fit", Err: syscall.EXDEV}
+	if got := SafeErrorReason(link); got != "file access failed" {
+		t.Errorf("rename: reason %q", got)
 	}
 }

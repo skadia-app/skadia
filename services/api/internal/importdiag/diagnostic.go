@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -125,11 +126,15 @@ func SafeErrorReason(err error) string {
 	if _, ok := errors.AsType[*url.Error](err); ok || errors.Is(err, ErrNetworkRequest) {
 		return ErrNetworkRequest.Error()
 	}
+	// The errors of the operating system inside a file error, such as a full
+	// disk, also satisfy net.Error. Look at the file error first.
+	_, pathErr := errors.AsType[*fs.PathError](err)
+	_, linkErr := errors.AsType[*os.LinkError](err)
+	if pathErr || linkErr {
+		return "file access failed"
+	}
 	if _, ok := errors.AsType[net.Error](err); ok {
 		return "network error"
-	}
-	if _, ok := errors.AsType[*fs.PathError](err); ok {
-		return "file access failed"
 	}
 	if _, ok := errors.AsType[sqlStateError](err); ok {
 		return "database error"
