@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -15,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -125,6 +128,9 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 			Pool:    pool,
 			DataDir: d.cfg.OSMDataDir,
 			DBURL:   d.cfg.DatabaseURL,
+			CheckSchema: func(ctx context.Context, tx pgx.Tx) error {
+				return migrate.RequireCurrentSchema(ctx, tx)
+			},
 		},
 		Sources:        geodata.HTTPSourceFetcher{Client: download},
 		Reload:         reloader.Reload,

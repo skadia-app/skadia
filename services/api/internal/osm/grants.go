@@ -49,15 +49,25 @@ type sqlQueryExecer interface {
 // repair fallback reads them before it drops the table and applies them to
 // the renamed copy, so every role keeps exactly the access it had.
 func tableGrantStmts(ctx context.Context, db sqlQueryExecer, table string) ([]string, error) {
+	return replacementGrants(ctx, db, table, table)
+}
+
+func replacementGrants(ctx context.Context, db sqlQueryExecer, table, replacement string) ([]string, error) {
 	rows, err := db.Query(ctx, `
+		WITH grants AS (
+			SELECT c.relowner, '' AS col, c.relacl AS acl FROM pg_class c WHERE c.oid = $1::text::regclass
+			UNION ALL
+			SELECT c.relowner, format(' (%I)', att.attname), att.attacl
+			FROM pg_class c JOIN pg_attribute att ON att.attrelid=c.oid
+			WHERE c.oid=$1::text::regclass AND att.attacl IS NOT NULL AND NOT att.attisdropped
+		)
 		SELECT format('GRANT %s ON %s TO %s%s',
-		              a.privilege_type,
-		              c.oid::regclass,
+		              a.privilege_type || g.col, $2::text,
 		              CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
 		              CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
-		FROM pg_class c, aclexplode(c.relacl) a
-		WHERE c.oid = $1::text::regclass AND a.grantee <> c.relowner
-		ORDER BY 1`, table)
+		FROM grants g, aclexplode(g.acl) a
+		WHERE a.grantee <> g.relowner
+		ORDER BY 1`, table, replacement)
 	if err != nil {
 		return nil, err
 	}

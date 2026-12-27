@@ -83,7 +83,7 @@ func enrichmentBBoxClause(ctx context.Context, pool *pgxpool.Pool, regionFilter 
 			(SELECT ST_Extent(w.geom) FROM osm_ways w
 			 JOIN osm_way_regions wr ON w.osm_id = wr.osm_id
 			 WHERE wr.region_id = ANY($1::text[])
-			   AND w.highway != 'ferry'), 0.5))`,
+			   AND w.`+nonFerry+`), 0.5))`,
 		regions).Scan(&bboxWKT)
 	switch {
 	case err != nil && opts.NoGlobalFallback:
@@ -257,26 +257,12 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 
 	// Include previous members so removing the last route clears the flag.
 	// Membership and network are independent: an unranked route still counts.
-	_, err = conn.Exec(ctx, tuning+`
-		WITH memberships AS (
-			SELECT m.way_osm_id, r.route, r.network
-			FROM osm_route_way_members m
-			JOIN osm_routes r ON r.osm_id = m.route_osm_id
-			WHERE r.route IN ('bicycle', 'hiking', 'foot')
-			UNION ALL
+	previous := `UNION ALL
 			SELECT w.osm_id, '', NULL FROM osm_ways w
 			WHERE (w.is_cycleroute OR w.is_hikeroute OR w.cycleroute_network IS NOT NULL
-				OR w.hikeroute_network IS NOT NULL)`+bboxClause+`
-		), best AS (
-			SELECT way_osm_id,
-				bool_or(route = 'bicycle') AS cycle,
-				bool_or(route IN ('hiking', 'foot')) AS hike,
-				(ARRAY['icn','ncn','rcn','lcn'])[min(array_position(ARRAY['icn','ncn','rcn','lcn'], network))
-					FILTER (WHERE route = 'bicycle')] AS cycle_net,
-				(ARRAY['iwn','nwn','rwn','lwn'])[min(array_position(ARRAY['iwn','nwn','rwn','lwn'], network))
-					FILTER (WHERE route IN ('hiking','foot'))] AS hike_net
-			FROM memberships GROUP BY way_osm_id
-		)
+				OR w.hikeroute_network IS NOT NULL)` + bboxClause
+	_, err = conn.Exec(ctx, tuning+`
+		WITH best AS (`+routeFlags("", previous)+`)
 		UPDATE osm_ways w SET is_cycleroute = b.cycle, cycleroute_network = b.cycle_net,
 			is_hikeroute = b.hike, hikeroute_network = b.hike_net
 		FROM best b
@@ -333,4 +319,26 @@ func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return nil
+}
+
+const nonFerry = "highway <> 'ferry'"
+
+// The refresh also considers previous memberships, so it clears removed
+// flags. A first import only needs the rows in the staging schema.
+func routeFlags(schema, previous string) string {
+	if schema != "" {
+		schema += "."
+	}
+	memberships := `SELECT m.way_osm_id, r.route, r.network
+			FROM ` + schema + `osm_route_way_members m
+			JOIN ` + schema + `osm_routes r ON r.osm_id = m.route_osm_id
+			WHERE r.route IN ('bicycle', 'hiking', 'foot') ` + previous
+	return `SELECT way_osm_id,
+				bool_or(route = 'bicycle') AS cycle,
+				bool_or(route IN ('hiking', 'foot')) AS hike,
+				(ARRAY['icn','ncn','rcn','lcn'])[min(array_position(ARRAY['icn','ncn','rcn','lcn'], network))
+					FILTER (WHERE route = 'bicycle')] AS cycle_net,
+				(ARRAY['iwn','nwn','rwn','lwn'])[min(array_position(ARRAY['iwn','nwn','rwn','lwn'], network))
+					FILTER (WHERE route IN ('hiking','foot'))] AS hike_net
+			FROM (` + memberships + `) memberships GROUP BY way_osm_id`
 }

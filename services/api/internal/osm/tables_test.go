@@ -1,7 +1,6 @@
 package osm
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,9 +14,8 @@ import (
 func TestImportTablesMatchLua(t *testing.T) {
 	// Shorthand definitions take the name first. define_table takes an
 	// options table with a name field, possibly after the index options.
-	definition := regexp.MustCompile(`osm2pgsql\.define_(\w*?)table\(\s*(?:\{[^'"]*?\bname\s*=\s*)?['"](\w+)['"]`)
 	script := string(LuaScript)
-	defs := definition.FindAllStringSubmatch(script, -1)
+	defs := luaTable.FindAllStringSubmatch(script, -1)
 	if len(defs) != strings.Count(script, "osm2pgsql.define_") {
 		t.Fatal("unrecognized table definition in skadia-osm.lua")
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -19,10 +20,13 @@ type Pipeline struct {
 	Pool    *pgxpool.Pool
 	DataDir string
 	DBURL   string
+	// CheckSchema verifies migration compatibility inside the caller's transaction.
+	CheckSchema func(context.Context, pgx.Tx) error
 }
 
 // PipelineConfig holds per-run import settings.
 type PipelineConfig struct {
+	JobID        string // Set by the area worker. Only owned jobs may publish a first import.
 	Categories   []string
 	BuildBRouter bool
 	// LocalPBFOnly imports the source file that is already on disk and never
@@ -255,6 +259,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 
 	reporter.SetPhase("import")
 	reporter.SetProgress(0)
+	reporter.SetTotal(0)
 
 	if !p.prepareStaging(ctx, regionID, stagingSchema, reporter) {
 		return false
@@ -271,13 +276,19 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	// Enrichment columns already exist in public.osm_ways.
 	// ImportRegionFromStaging copies only columns defined by the Lua script.
 
-	if !p.mergeStagingRegion(ctx, regionID, stagingSchema, pbfPath, config.Categories, importStart, reporter) {
+	published, ok := p.mergeStagingRegion(ctx, lock.Conn(), regionID, stagingSchema, pbfPath, config, importStart, reporter)
+	if !ok {
 		return false
 	}
 
 	durationS := int(time.Since(importStart).Seconds())
 
-	p.finalizeRegionImport(ctx, regionID, reporter)
+	if published {
+		p.refreshCountryBoundaryIndex(ctx, regionID)
+	} else {
+		p.finalizeRegionImport(ctx, regionID, reporter)
+	}
+	reporter.SetProgress(importTotal())
 
 	// NOTE: reporter.Complete() is NOT called here — the caller manages job completion
 	// because multiple regions share one reporter in sequential mode.

@@ -724,6 +724,7 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		reg.SizeMB = int((sourceBytes + 1<<20 - 1) >> 20)
 	}
 	err = s.cfg.Pipeline.RunPerRegionErr(ctx, reg, osm.PipelineConfig{
+		JobID:      in.JobID,
 		Categories: a.EffectiveCategories(), LocalPBFOnly: true, SkipDiskCheck: true, SourcePath: path,
 		MemoryInterrupted: a.Import.Interrupted, RecordRead: in.RecordRead,
 	}, prog)
@@ -877,7 +878,7 @@ func samplePeak(ctx context.Context, every time.Duration, size func(context.Cont
 // or stopped one reports no change (the pass that completes it later does).
 func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
-	if !slices.Contains(a.EffectiveCategories(), "ways") {
+	if !osm.EnrichWays(a.EffectiveCategories()) {
 		return StepResult{}, nil
 	}
 	var hasWays bool

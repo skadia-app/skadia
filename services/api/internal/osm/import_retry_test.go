@@ -228,9 +228,26 @@ func TestImportInterruptedUsesDatabaseDespiteBudget(t *testing.T) {
 	// The same input on a worker with enough visible memory formerly
 	// repeated the in-memory read on every manual retry.
 	for _, interrupted := range []bool{false, true} {
-		cfg := PipelineConfig{MemoryInterrupted: interrupted}
+		var window []bool
+		reason := ReadMemory
+		want := []bool{true, false}
+		if interrupted {
+			reason = ReadInterrupted
+			want = []bool{false}
+		}
+		cfg := PipelineConfig{MemoryInterrupted: interrupted, RecordRead: func(read ImportRead, active bool) error {
+			if read.Reason != reason {
+				t.Errorf("read reason %q, want %q", read.Reason, reason)
+			}
+			window = append(window, active)
+			return nil
+		}}
 		if _, ok := p.runStagingPlan(t.Context(), "retry", cfg, "staging_retry", "raw.pbf", "import.lua", plan, nopProgress{}); !ok {
 			t.Fatal("import failed")
+		}
+		// Publication may start immediately after staging returns.
+		if !slices.Equal(window, want) {
+			t.Fatalf("read window before publication: %v, want %v", window, want)
 		}
 	}
 	data, err := os.ReadFile(os.Getenv("ATTEMPTS"))
