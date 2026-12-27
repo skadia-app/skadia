@@ -582,4 +582,18 @@ func TestFusionQueueRecordingPages(t *testing.T) {
 	if groups.Total != 1 || len(groups.Groups) != 1 || groups.Groups[0].ID != group.ID || len(groups.Groups[0].Recordings) != 2 {
 		t.Fatalf("unexpected group page: %+v", groups)
 	}
+
+	// A single group cannot distinguish the default from any smaller page.
+	for range 50 {
+		ids := []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)}
+		if _, err := db.CreateRecordingGroup(ctx, userID, ids, ids[0], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{"", "?limit=0", "?limit=101", "?limit=invalid"} {
+		read(h.GetRecordingGroupOverview, "recording-groups/overview"+query, &groups)
+		if groups.Total != 51 || len(groups.Groups) != 50 {
+			t.Fatalf("%q: got %d groups of %d, want 50 of 51", query, len(groups.Groups), groups.Total)
+		}
+	}
 }
