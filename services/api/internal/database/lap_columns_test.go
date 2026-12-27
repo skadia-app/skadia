@@ -78,13 +78,17 @@ func TestInsertedLapsReadBackEveryField(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
 	id := insertRewriteTestActivity(t, ctx, db.Pool, time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC))
+	var user string
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id FROM activities WHERE id=$1", id).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
 	full := model.LapRecord{ID: uuid.NewString()}
 	fillLapFields(t, &full)
 	full.MessageIndex = 0
 	empty := model.LapRecord{ID: uuid.NewString(), MessageIndex: 1}
 	zeroTimer := model.LapRecord{ID: uuid.NewString(), MessageIndex: 2, HasTimer: true}
-	if err := db.InsertLaps(ctx, id, []model.LapRecord{full, empty, zeroTimer}); err != nil {
-		t.Fatalf("InsertLaps: %v", err)
+	if _, err := db.ReplaceRecordingRows(ctx, user, id, &model.ActivityData{Laps: []model.LapRecord{full, empty, zeroTimer}}, &model.ActivityData{}, RecordingRows{Details: true}); err != nil {
+		t.Fatalf("replace recording rows: %v", err)
 	}
 	laps, err := db.GetLaps(ctx, id)
 	if err != nil {

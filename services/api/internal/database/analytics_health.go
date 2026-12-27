@@ -141,25 +141,6 @@ func (db *DB) GetRRIntervals(ctx context.Context, activityID string) ([]int16, e
 	return result, rows.Err()
 }
 
-// InsertRRIntervals stores raw R-R intervals (in ms) for an activity.
-// Existing rows for the activity are replaced on re-import (DELETE + CopyFrom).
-func (db *DB) InsertRRIntervals(ctx context.Context, activityID string, intervals []uint16) error {
-	if len(intervals) == 0 {
-		return nil
-	}
-
-	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		return replaceRRIntervalsTx(ctx, tx, activityID, intervals)
-	})
-}
-
-func replaceRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, intervals []uint16) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM activity_rr_intervals WHERE activity_id = $1`, activityID); err != nil {
-		return fmt.Errorf("delete rr intervals: %w", err)
-	}
-	return copyRRIntervalsTx(ctx, tx, activityID, intervals)
-}
-
 func copyRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, intervals []uint16) error {
 	if len(intervals) == 0 {
 		return nil

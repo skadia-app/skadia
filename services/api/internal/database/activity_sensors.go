@@ -14,15 +14,6 @@ import (
 // placed after all ANT+/BLE sensors (which use 0-254).
 const devAppDeviceIndex = 999
 
-func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []model.SensorRecord) error {
-	if len(sensors) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueSensors(batch, activityID, sensors)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueSensors(batch *pgx.Batch, activityID string, sensors []model.SensorRecord) {
 	for _, s := range sensors {
 		batch.Queue(`

@@ -134,13 +134,12 @@ func seedAccountRestartFixtures(t *testing.T, db *database.DB) []accountRestartF
 		}); err != nil {
 			t.Fatal("could not seed synthetic measurement samples")
 		}
-		if err := db.InsertDiveSettings(t.Context(), model.DiveSettings{ActivityID: account.activity,
-			GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025}); err != nil {
-			t.Fatal("could not seed synthetic dive settings")
+		diveRows := &model.ActivityData{
+			DiveSettings: &model.DiveSettings{GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025},
+			DiveGases:    []model.DiveGas{{GasIndex: 0, OxygenPct: 21, Status: "enabled", Mode: "open_circuit"}},
 		}
-		if err := db.InsertDiveGases(t.Context(), []model.DiveGas{{ActivityID: account.activity,
-			GasIndex: 0, OxygenPct: 21, Status: "enabled", Mode: "open_circuit"}}); err != nil {
-			t.Fatal("could not seed synthetic dive gases")
+		if _, err := db.ReplaceRecordingRows(t.Context(), id, account.activity, diveRows, diveRows, database.RecordingRows{Dive: true}); err != nil {
+			t.Fatal("could not seed synthetic dive data")
 		}
 		if _, err := db.Pool.Exec(t.Context(), `INSERT INTO best_effort_exclusions(user_id,activity_id,category)
 			VALUES($1,$2,'dist_10km')`, id, account.activity); err != nil {

@@ -168,13 +168,14 @@ func TestActivityDiveAndZonesAfterWebSignIn(t *testing.T) {
 		model.StreamPoint{Time: start.Add(2 * time.Minute), HeartRate: new(int16(120)), Po2: new(1.4), DepthM: new(7.0)})
 	seed(leg, model.StreamPoint{Time: start.Add(20 * time.Second), HeartRate: new(int16(150)), Po2: new(2.8), DepthM: new(30.0)})
 	seed(foreign, model.StreamPoint{Time: start.Add(25 * time.Second), HeartRate: new(int16(180)), Po2: new(1.9)})
-	if err := db.InsertDiveSettings(t.Context(), model.DiveSettings{ActivityID: own, GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025}); err != nil {
-		t.Fatal(err)
+	diveRows := &model.ActivityData{
+		DiveSettings: &model.DiveSettings{GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025},
+		DiveGases: []model.DiveGas{
+			{GasIndex: 2, OxygenPct: 50, Status: "enabled", Mode: "open_circuit"},
+			{GasIndex: 0, OxygenPct: 21, Status: "enabled", Mode: "open_circuit"},
+		},
 	}
-	if err := db.InsertDiveGases(t.Context(), []model.DiveGas{
-		{ActivityID: own, GasIndex: 2, OxygenPct: 50, Status: "enabled", Mode: "open_circuit"},
-		{ActivityID: own, GasIndex: 0, OxygenPct: 21, Status: "enabled", Mode: "open_circuit"},
-	}); err != nil {
+	if _, err := db.ReplaceRecordingRows(t.Context(), a, own, diveRows, diveRows, database.RecordingRows{Dive: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -242,13 +243,18 @@ func TestActivityDiveAndZonesAfterWebSignIn(t *testing.T) {
 
 	t.Run("zones-session-priority-and-own-profile", func(t *testing.T) {
 		lap := uuid.NewString()
-		exec(t, `INSERT INTO activity_laps (id,activity_id,message_index) VALUES ($1,$2,1)`, lap, own)
+		data := &model.ActivityData{Laps: []model.LapRecord{{ID: lap, MessageIndex: 1}}}
 		zone := func(typ string, index int, high float64, seconds int) model.TimeInZoneData {
 			return model.TimeInZoneData{ZoneType: typ, ZoneIndex: index, ZoneHigh: high, Seconds: seconds}
 		}
 		save := func(lap *string, zones ...model.TimeInZoneData) {
 			t.Helper()
-			if err := db.SaveTimeInZones(t.Context(), own, lap, nil, zones); err != nil {
+			if lap == nil {
+				data.TimeInZoneData = zones
+			} else {
+				data.LapTimeInZones = map[string][]model.TimeInZoneData{*lap: zones}
+			}
+			if _, err := db.ReplaceRecordingRows(t.Context(), a, own, data, data, database.RecordingRows{Details: true}); err != nil {
 				t.Fatal(err)
 			}
 		}

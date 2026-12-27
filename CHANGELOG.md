@@ -213,6 +213,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Newly restored activities now include segment laps, lap zones, events, sets, jumps, heart rate samples, dive details and developer apps from the original recording.
 - Activity imports keep recorded time in zones for laps and segment laps. Duplicate numbering no longer drops recording details. If one group contains invalid data, the other groups are still saved. A temporary failure keeps the previous details so importing the file again can finish the import.
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.

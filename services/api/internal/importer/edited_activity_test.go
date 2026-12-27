@@ -464,7 +464,8 @@ func TestReplacementKeepsZonesOfTheEditedActivity(t *testing.T) {
 	e := newIVEnv(t)
 	id := e.editedActivity()
 	zones := []model.TimeInZoneData{{ZoneType: "hr", ZoneIndex: 2, ZoneHigh: 160, Seconds: 700}}
-	if err := e.db.SaveTimeInZones(e.ctx, id, nil, nil, zones); err != nil {
+	d := &model.ActivityData{TimeInZoneData: zones}
+	if _, err := e.db.ReplaceRecordingRows(e.ctx, e.user, id, d, d, database.RecordingRows{Details: true}); err != nil {
 		t.Fatal(err)
 	}
 	before := e.editedState(id)

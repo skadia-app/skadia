@@ -12,21 +12,6 @@ import (
 
 // --- Laps ---
 
-func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.LapRecord) error {
-	if len(laps) == 0 {
-		return nil
-	}
-	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error { return ReplaceLapsTx(ctx, tx, activityID, laps) })
-}
-
-// ReplaceLapsTx participates in the same transaction as the file totals.
-func ReplaceLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model.LapRecord) error {
-	batch := &pgx.Batch{}
-	batch.Queue("DELETE FROM activity_laps WHERE activity_id = $1", activityID)
-	queueLaps(batch, activityID, laps, true)
-	return tx.SendBatch(ctx, batch).Close()
-}
-
 func queueLaps(batch *pgx.Batch, activityID string, laps []model.LapRecord, replace bool) {
 	conflict := ` ON CONFLICT (activity_id,message_index) DO UPDATE SET
    start_time=EXCLUDED.start_time, end_time=EXCLUDED.end_time,
@@ -77,15 +62,6 @@ func getLaps(ctx context.Context, q Querier, activityID string) ([]model.LapResp
 }
 
 // --- Splits ---
-
-func (db *DB) InsertSplits(ctx context.Context, activityID string, splits []model.SplitRecord) error {
-	if len(splits) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueSplits(batch, activityID, splits)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
 
 func queueSplits(batch *pgx.Batch, activityID string, splits []model.SplitRecord) {
 	for _, s := range splits {
@@ -188,15 +164,6 @@ func (db *DB) UpdateSplitClimbingGrade(ctx context.Context, activityID, splitID 
 
 // --- Split Summaries ---
 
-func (db *DB) InsertSplitSummaries(ctx context.Context, activityID string, summaries []model.SplitSummaryRecord) error {
-	if len(summaries) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueSplitSummaries(batch, activityID, summaries)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueSplitSummaries(batch *pgx.Batch, activityID string, summaries []model.SplitSummaryRecord) {
 	for _, s := range summaries {
 		batch.Queue(`
@@ -271,15 +238,6 @@ func getSplitSummaries(ctx context.Context, q Querier, activityID string) ([]mod
 }
 
 // --- Lengths ---
-
-func (db *DB) InsertLengths(ctx context.Context, activityID string, lengths []model.LengthRecord) error {
-	if len(lengths) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueLengths(batch, activityID, lengths)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
 
 func queueLengths(batch *pgx.Batch, activityID string, lengths []model.LengthRecord) {
 	for _, l := range lengths {
@@ -357,15 +315,6 @@ func getLengths(ctx context.Context, tx pgx.Tx, activityID string) ([]model.Leng
 }
 
 // --- ClimbPro Events ---
-
-func (db *DB) InsertClimbProEvents(ctx context.Context, activityID string, events []model.ClimbProEventRecord) error {
-	if len(events) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	queueClimbProEvents(batch, activityID, events)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
 
 func queueClimbProEvents(batch *pgx.Batch, activityID string, events []model.ClimbProEventRecord) {
 	for _, e := range events {

@@ -53,13 +53,12 @@ func BenchmarkEffectiveDetails50k(b *testing.B) {
 				TotalElapsedTimeS: partS, TotalTimerTimeS: partS, TotalMovingTimeS: partS,
 				TotalDistanceM: d, AvgSpeedMS: d / partS, MaxSpeedMS: 1.5}
 		}
-		if err := db.InsertLaps(ctx, id, laps); err != nil {
-			b.Fatalf("insert laps: %v", err)
+		d := &model.ActivityData{Laps: laps, Splits: splits}
+		write, err := db.ReplaceRecordingRows(ctx, user, id, d, d, RecordingRows{Details: true})
+		if err != nil {
+			b.Fatal(err)
 		}
-		if err := db.InsertSplits(ctx, id, splits); err != nil {
-			b.Fatalf("insert splits: %v", err)
-		}
-		if _, err := db.ApplyActivityTotals(ctx, id, TotalsOptions{File: file}); err != nil {
+		if _, err := db.ApplyActivityTotals(ctx, id, TotalsOptions{File: file, Recording: write}); err != nil {
 			b.Fatalf("ApplyActivityTotals: %v", err)
 		}
 		return id

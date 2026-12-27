@@ -53,14 +53,6 @@ func (db *DB) GetOwnedActivityDiveInfo(ctx context.Context, userID, activityID s
 	return result, nil
 }
 
-// InsertDiveSettings inserts a DiveSettings record for the given activity.
-// On conflict (re-import) the existing row is left unchanged.
-func (db *DB) InsertDiveSettings(ctx context.Context, ds model.DiveSettings) error {
-	batch := &pgx.Batch{}
-	queueDiveSettings(batch, ds.ActivityID, ds)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueDiveSettings(batch *pgx.Batch, id string, ds model.DiveSettings) {
 	batch.Queue(
 		`INSERT INTO activity_dive_settings (
@@ -105,16 +97,6 @@ func getDiveSettings(ctx context.Context, q Querier, activityID string) (*model.
 		return nil, fmt.Errorf("%w: %w", ErrDiveSettingsRead, err)
 	}
 	return &ds, nil
-}
-
-// InsertDiveGases inserts all DiveGas records for the given activity.
-// On conflict (re-import, same gas_index) the existing row is left unchanged.
-func (db *DB) InsertDiveGases(ctx context.Context, gases []model.DiveGas) error {
-	batch := &pgx.Batch{}
-	for _, g := range gases {
-		queueDiveGas(batch, g.ActivityID, g)
-	}
-	return db.Pool.SendBatch(ctx, batch).Close()
 }
 
 func queueDiveGas(batch *pgx.Batch, id string, g model.DiveGas) {

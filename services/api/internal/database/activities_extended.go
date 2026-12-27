@@ -67,26 +67,6 @@ func getTimeInZones(ctx context.Context, q dbQueryer, activityID string, lapID *
 	return zones, nil
 }
 
-// SaveTimeInZones replaces time-in-zone data for a given scope (activity + optional lap/segment_lap).
-// It DELETEs existing rows for the scope, then batch-INSERTs the new zones.
-// If zones is empty, only the DELETE is performed (clearing old data).
-func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *string, segmentLapID *string, zones []model.TimeInZoneData) error {
-	batch := &pgx.Batch{}
-
-	// DELETE existing zones for this scope.
-	// IS NOT DISTINCT FROM handles NULL correctly: NULL IS NOT DISTINCT FROM NULL → true.
-	batch.Queue(
-		`DELETE FROM activity_time_in_zone
-		 WHERE activity_id = $1
-		 AND (lap_id IS NOT DISTINCT FROM $2)
-		 AND (segment_lap_id IS NOT DISTINCT FROM $3)`,
-		activityID, lapID, segmentLapID,
-	)
-
-	queueTimeInZones(batch, activityID, lapID, segmentLapID, zones)
-	return db.Pool.SendBatch(ctx, batch).Close()
-}
-
 func queueTimeInZones(batch *pgx.Batch, activityID string, lapID, segmentLapID *string, zones []model.TimeInZoneData) {
 	for _, z := range zones {
 		var zoneHigh *float64

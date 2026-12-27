@@ -155,7 +155,7 @@ func TestProcessActivity_StrategyReplaceAll_RefusesEmptyStreamsBeforeMutation(t 
 	}); err != nil {
 		t.Fatalf("InsertStreams: %v", err)
 	}
-	if err := db.InsertLaps(ctx, activityID, []model.LapRecord{
+	if _, err := db.ReplaceRecordingRows(ctx, userID, activityID, &model.ActivityData{Laps: []model.LapRecord{
 		{
 			ID:                uuid.NewString(),
 			MessageIndex:      0,
@@ -165,8 +165,8 @@ func TestProcessActivity_StrategyReplaceAll_RefusesEmptyStreamsBeforeMutation(t 
 			TotalElapsedTimeS: 60,
 			TotalDistanceM:    1000,
 		},
-	}); err != nil {
-		t.Fatalf("InsertLaps: %v", err)
+	}}, &model.ActivityData{}, database.RecordingRows{Details: true}); err != nil {
+		t.Fatalf("replace recording rows: %v", err)
 	}
 
 	incoming := &model.ActivityData{

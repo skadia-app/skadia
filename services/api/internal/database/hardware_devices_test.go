@@ -220,8 +220,8 @@ func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T
 		{DeviceIndex: 1, SerialNumber: &serial, SourceType: "antplus", ManufacturerID: 1, ProductName: "Family Sensor"},
 		{DeviceIndex: 2, SerialNumber: &serial, SourceType: "antplus", ManufacturerID: 32, ProductName: "Other Sensor"},
 	}
-	if err := db.InsertSensors(ctx, activityID, sensors); err != nil {
-		t.Fatalf("InsertSensors: %v", err)
+	if _, err := db.ReplaceRecordingRows(ctx, userID, activityID, &model.ActivityData{Sensors: sensors}, &model.ActivityData{}, RecordingRows{Sensors: true}); err != nil {
+		t.Fatalf("replace recording rows: %v", err)
 	}
 
 	want := map[int16]string{}
