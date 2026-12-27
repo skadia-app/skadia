@@ -125,18 +125,36 @@ export interface SegmentLeaderboardSport {
   }[]
 }
 
+export interface SegmentVersionPeriod {
+  id: string
+  position: number
+  valid_from_at: string | null
+  valid_until_at: string | null
+  is_current: boolean
+  leaderboard_group_id: string
+  surface?: string
+  sac_scale?: string
+  mtb_scale?: string
+  difficulty_color?: string
+  comparable_with_previous?: boolean
+  reversed?: boolean
+  note?: string
+}
+
 export interface SegmentVersions {
   state?: string
   sports: SegmentLeaderboardSport[]
   reference_version_id?: string
-  versions: {
-    id: string
-    position: number
-    valid_from_at: string | null
-    valid_until_at: string | null
-    is_current: boolean
-    leaderboard_group_id: string
-  }[]
+  versions: SegmentVersionPeriod[]
+}
+
+export interface UpdateSegmentVersionPayload {
+  state: string
+  valid_from_day?: string
+  time_zone?: string
+  note?: string | null
+  /** answers the 409 that exposing a different course in a privacy zone can return; holds for this request only */
+  privacy_zone_confirmed?: boolean
 }
 
 export interface SegmentPerformance {
@@ -420,6 +438,17 @@ export async function fetchSegmentPerformances(segmentId: string): Promise<Segme
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {
   return apiClient<UpdatedSegment>(`/segments/${id}`, { method: 'PUT', body: payload })
+}
+
+export async function updateSegmentVersion(
+  segmentId: string,
+  versionId: string,
+  payload: UpdateSegmentVersionPayload,
+): Promise<UpdatedSegment> {
+  return apiClient<UpdatedSegment>(
+    `/segments/${encodeURIComponent(segmentId)}/versions/${encodeURIComponent(versionId)}`,
+    { method: 'PATCH', body: payload },
+  )
 }
 
 export async function createSegment(payload: CreateSegmentPayload): Promise<Segment> {

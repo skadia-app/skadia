@@ -6416,6 +6416,36 @@
     "performanceFilters": {
       "sport": "Sportart",
       "direction": "Richtung"
+    },
+    "versions": {
+      "title": "Versionen",
+      "versionNumber": "Version {{position}}",
+      "fromBeginning": "von Anfang an",
+      "since": "seit {{date}}",
+      "reversed": "Umgekehrte Richtung",
+      "comparableWithPrevious": "Zeiten vergleichbar mit vorheriger Version",
+      "notComparableWithPrevious": "Zeiten nicht vergleichbar mit vorheriger Version",
+      "noValidVersion": "Keine Version gültig",
+      "loadError": "Versionen konnten nicht geladen werden.",
+      "editAria": "Version {{position}} bearbeiten",
+      "edit": {
+        "title": "Version {{position}} bearbeiten",
+        "titleGeneric": "Version bearbeiten",
+        "startLabel": "Gültig ab",
+        "startHint": "Das Ende der vorherigen Version verschiebt sich mit. Betroffene Fahrten werden neu ausgewertet.",
+        "startHintFirst": "Betroffene Fahrten werden neu ausgewertet.",
+        "missingVersion": "Diese Version gibt es nicht mehr.",
+        "readOnlyAfterConflict": "Dieser Versionsverlauf kann derzeit nur angezeigt werden.",
+        "errors": {
+          "notAfterPrevious": "Der Tag muss nach dem Beginn der vorherigen Version ({{date}}) liegen.",
+          "notAfterPreviousGeneric": "Der Tag muss nach dem Beginn der vorherigen Version liegen.",
+          "notBeforeEnd": "Der Tag darf höchstens der {{date}} sein, danach gilt diese Version nicht mehr.",
+          "notBeforeEndGeneric": "Der Tag darf nicht nach dem Ende dieser Version liegen."
+        }
+      },
+      "toasts": {
+        "saved": "Gespeichert"
+      }
     }
   },
   "segmentEdit": {

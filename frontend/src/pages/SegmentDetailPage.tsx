@@ -20,6 +20,7 @@ import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerfo
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
+import { SegmentVersionsSection } from '@/components/SegmentDetail/SegmentVersionsSection'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
@@ -345,6 +346,8 @@ export default function SegmentDetailPage() {
       </div>
 
       <SegmentResults segment={segment} perfState={perfState} ownRun={ownRun} dateFiltered={!!(dateFrom || dateTo)} />
+
+      <SegmentVersionsSection segment={segment} viewerId={me?.user_id} ownRun={ownRun} />
 
       <TargetOverlayTabs
         subjectKind="course"
