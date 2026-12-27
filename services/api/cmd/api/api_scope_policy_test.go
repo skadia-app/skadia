@@ -272,10 +272,13 @@ func TestAPIScopePolicy_RecordingReads(t *testing.T) {
 	}
 }
 
-// Both answers to a fusion candidate change activity data.
+// Answering a fusion candidate changes activity data.
 func TestAPIScopePolicy_FusionCandidateAnswers(t *testing.T) {
 	policy, validRoutes := middleware.DefaultAPIScopePolicy(), middleware.CollectValidChiRoutes(buildLiveTestRouter(t, nil))
-	for _, pattern := range []string{"/api/v1/fusion-candidates/dismiss", "/api/v1/fusion-candidates/restore"} {
+	for _, pattern := range []string{
+		"/api/v1/fusion-candidates/dismiss", "/api/v1/fusion-candidates/restore",
+		"/api/v1/recording-groups/{id}/members", "/api/v1/recording-groups/{id}/merge",
+	} {
 		rk := middleware.RouteKey{Method: http.MethodPost, Pattern: middleware.NormalizeChiPattern(pattern)}
 		if _, ok := validRoutes[rk]; !ok {
 			t.Errorf("route %s is not registered", rk.Pattern)

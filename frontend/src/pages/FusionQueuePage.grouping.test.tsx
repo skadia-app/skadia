@@ -1,21 +1,28 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '@/api/client'
+import { ApiError, apiClient } from '@/api/client'
 import { dismissFusionCandidate, getFusionQueue, type FusionQueueEntry } from '@/api/importWizard'
-import { addGroupMember, createRecordingGroup, fetchRecordingGroups } from '@/api/recordingGroups'
+import { addGroupMember, createRecordingGroup, fetchRecordingGroup, fetchRecordingGroups } from '@/api/recordingGroups'
 import { i18n } from '@/i18n/i18n'
 import { queueEntry } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
 
 const addToast = vi.fn()
-vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast, clearGroup: vi.fn() }) }))
+const clearGroup = vi.fn()
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast, clearGroup }) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/components/DuplicateReviewPanel', () => ({ default: () => <div data-testid="group-cards" /> }))
 vi.mock('@/components/fusion/FusionGroupContextDialog', () => ({ default: () => <div data-testid="group-dialog" /> }))
-vi.mock('@/api/recordingGroups', () => ({
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn(),
+}))
+vi.mock('@/api/recordingGroups', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/recordingGroups')>()),
+  fetchRecordingGroup: vi.fn(),
   fetchRecordingGroups: vi.fn(async () => []),
   createRecordingGroup: vi.fn(async () => ({ id: 'new-group' })),
   addGroupMember: vi.fn(async () => undefined),
@@ -52,6 +59,7 @@ function renderPage() {
         <Routes>
           <Route path="/workshop/fusion" element={<FusionQueuePage />} />
           <Route path="/fusion" element={<FusionFormProbe />} />
+          <Route path="/activities/group/:id" element={<GroupProbe />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -59,6 +67,7 @@ function renderPage() {
   return queryClient
 }
 
+const GroupProbe = () => <div data-testid="group-page">{useLocation().pathname}</div>
 const FusionFormProbe = () => <div data-testid="fusion-form">{useLocation().search}</div>
 
 const queueText = (key: string) => i18n.t(`workshopOperations.fusionQueue.${key}`)
@@ -152,6 +161,205 @@ describe('FusionQueuePage grouping', () => {
   })
 })
 
+describe('FusionQueuePage merging recording groups', () => {
+  const groups = { group_id_a: 'one', group_id_b: 'two' }
+  const recordings = (id: string, ...names: string[]) =>
+    ({
+      id,
+      primary_activity_id: names[0],
+      members: names.map(name => ({
+        activity_id: name,
+        title: name,
+        sport_type: 'cycling',
+        started_at: '2026-03-22T09:00:00Z',
+        distance_m: 12000,
+        elevation_gain_m: null,
+      })),
+    }) as never
+  const confirm = () => within(screen.getByRole('dialog')).getByRole('button', { name: queueText('mergeGroups') })
+  async function open() {
+    const client = await renderQueue(groups, Promise.resolve(queueOf({ ...queueEntry, ...groups })))
+    fireEvent.click(queueButton('mergeGroups'))
+    await screen.findByText('Watch')
+    return client
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(fetchRecordingGroup)
+      .mockReset()
+      .mockResolvedValueOnce(recordings('one', 'Bike', 'Phone'))
+      .mockResolvedValueOnce(recordings('two', 'Watch', 'Computer'))
+    vi.mocked(apiClient).mockReset()
+  })
+
+  it('replaces both snapshots on conflict and waits for a new confirmation, then refreshes every detail', async () => {
+    vi.mocked(fetchRecordingGroup)
+      .mockResolvedValueOnce(recordings('one', 'Bike', 'Phone', 'Extra'))
+      .mockResolvedValueOnce(recordings('two', 'Watch', 'Computer'))
+    vi.mocked(apiClient)
+      .mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'groups_changed' }))
+      .mockResolvedValueOnce({ id: 'one', primary_activity_id: 'Computer' })
+    const client = await open()
+    expect(fetchRecordingGroup).toHaveBeenCalledWith('one')
+    expect(fetchRecordingGroup).toHaveBeenCalledWith('two')
+    fireEvent.click(confirm())
+    expect(await screen.findByText('Extra')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('groupMerge.changed'))
+    expect(apiClient).toHaveBeenCalledTimes(1)
+    expect(apiClient).toHaveBeenCalledWith('/recording-groups/one/merge', {
+      method: 'POST',
+      body: { group_id: 'two', activity_ids: ['Bike', 'Phone', 'Watch', 'Computer'] },
+    })
+    const ids = ['Bike', 'Phone', 'Extra', 'Watch', 'Computer']
+    for (const id of ids) client.setQueryData(['activity', id], { id })
+    fireEvent.click(confirm())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(apiClient).toHaveBeenLastCalledWith('/recording-groups/one/merge', {
+      method: 'POST',
+      body: { group_id: 'two', activity_ids: ids },
+    })
+    for (const id of ids) expect(client.getQueryState(['activity', id])?.isInvalidated).toBe(true)
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'success',
+        message: expect.stringContaining('Computer'),
+        action: expect.objectContaining({ onClick: expect.any(Function) }),
+      }),
+    )
+  })
+
+  it('restores focus after the pair disappears and links to the surviving group', async () => {
+    vi.mocked(apiClient).mockResolvedValueOnce({ id: 'one', primary_activity_id: 'Computer' })
+    await renderQueue(groups)
+    const trigger = queueButton('mergeGroups')
+    trigger.focus()
+    fireEvent.click(trigger)
+    await screen.findByText('Watch')
+    fireEvent.click(confirm())
+    const heading = screen.getByRole('heading', { name: new RegExp(queueText('gpsSimilarityPairs')) })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(trigger).not.toBeInTheDocument()
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'success', duration: 0, group: expect.any(String) }),
+    )
+    expect(clearGroup).toHaveBeenCalledWith(addToast.mock.calls[0][0].group)
+    expect(clearGroup.mock.invocationCallOrder[0]).toBeLessThan(addToast.mock.invocationCallOrder[0])
+    act(() => addToast.mock.calls[0][0].action.onClick())
+    expect(await screen.findByTestId('group-page')).toHaveTextContent('/activities/group/one')
+  })
+
+  it('keeps focus on the queue through a slow reload after the initial read returns 404', async () => {
+    vi.mocked(fetchRecordingGroup)
+      .mockReset()
+      .mockResolvedValueOnce(recordings('one', 'Bike'))
+      .mockRejectedValueOnce(new ApiError(404, '', { status: 404 }))
+    let reload = (_queue: never) => {}
+    await renderQueue(
+      groups,
+      new Promise(resolve => {
+        reload = resolve
+      }),
+    )
+    const trigger = queueButton('mergeGroups')
+    trigger.focus()
+    fireEvent.click(trigger)
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith({ type: 'error', title: i18n.t('groupMerge.gone'), duration: 0 }),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(getFusionQueue).toHaveBeenCalledTimes(2)
+    const heading = screen.getByRole('heading', { name: new RegExp(queueText('gpsSimilarityPairs')) })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(trigger).toBeInTheDocument()
+    reload(queueOf())
+    await waitFor(() => expect(trigger).not.toBeInTheDocument())
+    expect(heading).toHaveFocus()
+    expect(apiClient).not.toHaveBeenCalled()
+  })
+
+  it('does not confirm a detail response missing its primary recording', async () => {
+    vi.mocked(fetchRecordingGroup)
+      .mockReset()
+      .mockResolvedValueOnce(recordings('one', 'Bike'))
+      .mockResolvedValueOnce({
+        id: 'two',
+        primary_activity_id: 'missing',
+        members: [{ activity_id: 'Watch' }],
+      } as never)
+    await renderQueue(groups)
+    fireEvent.click(queueButton('mergeGroups'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('groupMerge.loadFailed'))
+    expect(confirm()).toBeDisabled()
+    expect(apiClient).not.toHaveBeenCalled()
+  })
+
+  it('waits for a manual retry if either group fails to load and keeps the confirmed list stable', async () => {
+    vi.mocked(fetchRecordingGroup)
+      .mockReset()
+      .mockResolvedValueOnce(recordings('one', 'Bike'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(recordings('one', 'Bike'))
+      .mockResolvedValueOnce(recordings('two', 'Watch'))
+    const client = await renderQueue(groups, Promise.resolve(queueOf({ ...queueEntry, ...groups })))
+    fireEvent.click(queueButton('mergeGroups'))
+    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
+    await waitFor(() => expect(getFusionQueue).toHaveBeenCalledTimes(2))
+    expect(fetchRecordingGroup).toHaveBeenCalledTimes(2)
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(retry)
+    await screen.findByText('Watch')
+    await client.invalidateQueries({ queryKey: ['recording-group'] })
+    expect(fetchRecordingGroup).toHaveBeenCalledTimes(4)
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('cannot confirm a partial load or an outdated snapshot after a failed reload', async () => {
+    vi.mocked(fetchRecordingGroup)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(recordings('two', 'Watch'))
+      .mockResolvedValueOnce(recordings('one', 'Bike', 'Extra'))
+      .mockResolvedValueOnce(recordings('two', 'Watch'))
+    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'groups_changed' }))
+    await open()
+    fireEvent.click(confirm())
+    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
+    expect(confirm()).toBeDisabled()
+    expect(screen.queryByText('Bike')).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    await screen.findByText('Extra')
+    expect(confirm()).toBeEnabled()
+    expect(apiClient).toHaveBeenCalledTimes(1)
+  })
+
+  it('links to both groups when the chosen recording would be hidden', async () => {
+    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'primary_hidden' }))
+    await open()
+    fireEvent.click(confirm())
+    const notice = await screen.findByRole('alert')
+    expect(
+      within(notice)
+        .getAllByRole('link')
+        .map(a => a.getAttribute('href')),
+    ).toEqual(['/activities/group/one', '/activities/group/two'])
+    expect(confirm()).toBeDisabled()
+    expect(getFusionQueue).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    [404, undefined, 'groupMerge.gone'],
+    [409, 'fusion_busy', 'groupMerge.busy'],
+    [409, 'multisport_leg', 'fusionGroupContext.toasts.multisportLegTitle'],
+  ] as const)('leaves a persistent error and reloads the queue on %i %s', async (status, code, key) => {
+    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(status, '', { status, code }))
+    await open()
+    fireEvent.click(confirm())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(getFusionQueue).toHaveBeenCalledTimes(2)
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: i18n.t(key), duration: 0 }))
+    for (const button of pairButtons()) expect(button).toBeEnabled()
+  })
+})
+
 describe('FusionQueuePage answers', () => {
   beforeEach(() => vi.clearAllMocks())
 
@@ -160,14 +368,18 @@ describe('FusionQueuePage answers', () => {
   it.each<[string, Groups, string[]]>([
     ['neither is in a group', { group_id_a: null, group_id_b: null }, ['groupOnly', 'dismiss', 'merge']],
     ['one is in a group', { group_id_a: 'group-1', group_id_b: null }, ['groupOnly', 'dismiss', 'merge']],
-    ['they are in different groups', { group_id_a: 'group-1', group_id_b: 'group-2' }, ['dismiss', 'merge']],
+    [
+      'they are in different groups',
+      { group_id_a: 'group-1', group_id_b: 'group-2' },
+      ['mergeGroups', 'dismiss', 'merge'],
+    ],
     ['they are in the same group', { group_id_a: 'group-1', group_id_b: 'group-1' }, []],
   ])('offers what fits when %s', async (_name, groups, answers) => {
     await renderQueue(groups)
     const buttons = pairButtons()
     expect(buttons.map(button => button.textContent)).toEqual(answers.map(queueText))
     expect(buttons.filter(filled).map(button => button.textContent)).toEqual(
-      answers.includes('groupOnly') ? [groupOnly()] : [],
+      answers.filter(answer => ['groupOnly', 'mergeGroups'].includes(answer)).map(queueText),
     )
   })
 

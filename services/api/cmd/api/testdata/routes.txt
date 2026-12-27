@@ -601,6 +601,7 @@ required      POST   /api/v1/privacy-zones
 required      POST   /api/v1/recording-groups
 required      POST   /api/v1/recording-groups/{id}/dissolve
 required      POST   /api/v1/recording-groups/{id}/members
+required      POST   /api/v1/recording-groups/{id}/merge
 required      POST   /api/v1/route-publications/{id}/relationships
 required      POST   /api/v1/routes
 required      POST   /api/v1/routes/from-activity/{activityId}

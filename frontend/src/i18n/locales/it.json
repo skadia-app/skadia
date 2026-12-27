@@ -12099,6 +12099,7 @@
       "groupBadge": "Gruppo",
       "candidateMeta": "{{overlap}}% sovrapposizione · {{minutes}} min differenza",
       "merge": "Fondi",
+      "mergeGroups": "Sì, unisci i gruppi",
       "groupOnly": "Sì, raggruppa",
       "dismiss": "No, tieni separate",
       "dismissTitle": "Non suggerire più questa coppia",
@@ -13334,6 +13335,19 @@
     },
     "ariaLabel": "Legenda per {{title}}",
     "unscaled": "senza scala"
+  },
+  "groupMerge": {
+    "question": "Unire i gruppi di registrazioni?",
+    "explanation": "Tutte le registrazioni saranno conservate. Ne conterà solo una. Non potrai ripristinare i due gruppi originali.",
+    "group": "Gruppo {{number}}",
+    "loadFailed": "Non è stato possibile caricare tutte le registrazioni dei due gruppi.",
+    "changed": "Le registrazioni sono cambiate. Controlla il nuovo elenco e conferma di nuovo.",
+    "hidden": "La registrazione primaria verrebbe nascosta perché è la fonte di una fusione. Scegli un’altra registrazione primaria nella pagina del gruppo.",
+    "busy": "Al momento non puoi modificare i gruppi. Riprova tra poco.",
+    "gone": "Un gruppo non è più disponibile.",
+    "failed": "Impossibile unire i gruppi. Riprova.",
+    "success": "Gruppi uniti",
+    "counts": "Ora conta «{{name}}»."
   },
   "fusionGroupContext": {
     "title": "Collegata a un gruppo",

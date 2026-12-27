@@ -1368,6 +1368,7 @@ export interface RecordingGroupMember {
   title_auto: string | null
   title_is_manual?: boolean
   started_at: string
+  timezone?: string | null
   sport_type: string
   sub_type?: string | null
   is_electric: boolean

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -445,10 +446,14 @@ type fusionGearEditBarrierTx struct {
 	groupLockIssued bool
 }
 
-func (tx *fusionGearEditBarrierTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+func (tx *fusionGearEditBarrierTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(sql, "FROM recording_groups") && strings.HasSuffix(sql, "FOR NO KEY UPDATE") {
 		tx.groupLockIssued = true
 	}
+	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+func (tx *fusionGearEditBarrierTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if err := tx.releaseEditAtMemberLock(ctx, sql); err != nil {
 		return mockErrRow{err: err}
 	}
