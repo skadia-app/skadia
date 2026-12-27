@@ -452,9 +452,9 @@ func applyFusionMetadataOverrides(
 }
 
 // applyFusionSportSelection applies the sport the user chose for the result,
-// also to the members of the group it is merged in. It returns those as they
-// were before, to be reconciled after the commit.
-func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) (map[string]*model.Activity, error) {
+// also to the members of the group it is merged in. It returns the IDs queued
+// for refresh after the commit.
+func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) ([]string, error) {
 	if selection == nil {
 		return nil, nil
 	}

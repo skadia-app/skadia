@@ -38,8 +38,8 @@ type fusionFinalizeParams struct {
 	auditData        []byte
 	fitLevel         bool
 	originals        []fusionOriginal
-	// Group members that got the chosen sport, as they were before.
-	sportChanged map[string]*model.Activity
+	// IDs queued for refresh by the sport choice.
+	sportChanged []string
 }
 
 func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalizeParams {

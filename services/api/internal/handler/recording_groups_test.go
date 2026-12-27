@@ -28,6 +28,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // doAddGroupMember sends POST /recording-groups/{groupID}/members with the given
@@ -733,19 +734,21 @@ func TestReconcileGroupSportChange_SkipsDeletedMember(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 	h := &Handler{DB: db, ActivitySync: &activitysync.Reconciler{DB: db}}
-	before := map[string]*model.Activity{}
-	for range 2 {
-		id := insertMinimalActivity(t, db, userID)
-		activity, err := db.GetActivity(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[id] = activity
+	ids := []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)}
+	group, err := db.CreateRecordingGroup(t.Context(), userID, ids, ids[0], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := db.SetRecordingGroupSportType(t.Context(), userID, group.ID, database.RecordingGroupSportTuple{SportType: "running"})
+	if err != nil || len(changed) != 2 {
+		t.Fatalf("queued %v: %v", changed, err)
+	}
+	for _, id := range ids {
 		if _, err := pool.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := h.reconcileGroupSportChange(t.Context(), userID, before, false); err != nil {
+	if err := h.refreshChosenSports(t.Context(), userID, changed, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -761,6 +764,7 @@ func TestFusionMerge_GroupSportReconcilesOtherMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(shutdown.Reset)
 	refreshed := make(chan string, 16)
 	h := &Handler{DB: db, ActivitySync: &activitysync.Reconciler{DB: db, RefreshFilePath: func(_ context.Context, _, id string) error {
 		refreshed <- id

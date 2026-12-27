@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -71,7 +73,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	ids, err := database.FusionSourceIDs(ctx, h.DB.Pool, userID, req.Sources)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to resolve recordings", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to resolve recordings")
 		return
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -85,81 +87,44 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := h.beginTx(ctx)
 	if err != nil {
-		slog.Error("fusion-merge: begin transaction failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to begin transaction", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to begin transaction")
 		return
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	lockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
-	if err != nil {
-		slog.Error("fusion-merge: advisory lock query failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "fusion advisory lock: "+err.Error(), r.URL.Path)
-		return
-	}
-	if !lockAcquired {
-		slog.Warn("fusion-merge: advisory lock contention — another merge in progress for this user", "user_id", userID)
-		writeFusionConflict(w, r, fusionCodeBusy, "another fusion operation is already in progress for this user")
-		return
-	}
-
-	if err := database.LockFusionStreamsTx(ctx, tx, ids); err != nil {
-		slog.Error("fusion-merge: lock source streams failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to lock recordings", r.URL.Path)
-		return
-	}
-	if !input.checkSourcesTx(w, r, tx) {
-		return
-	}
-	acquired, err := database.TryLockWorkshopAssignmentsTx(ctx, tx, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to lock gear assignments", r.URL.Path)
-		return
-	}
-	if !acquired {
-		writeFusionConflict(w, r, "workshop_busy", "gear is being updated, retry fusion")
-		return
-	}
-	// The preflight used unlocked rows. Repeat the source selection from
-	// locked metadata before using any field, time range or file reference.
-	acts, err := database.LoadLockedFusionSourcesTx(ctx, tx, userID, req.Sources, ids)
-	if err != nil {
-		slog.Warn("fusion-merge: pin sources failed", "error", err)
-		writeFusionConflict(w, r, fusionCodeBusy, "recordings changed during merge")
-		return
-	}
-	input, ok = selectFusionSources(w, r, userID, req, acts)
+	input, ok = input.lockSourcesTx(w, r, tx, ids)
 	if !ok {
 		return
 	}
 
 	merged, err := createMergedActivity(ctx, tx, input.metadataSource)
 	if err != nil {
-		slog.Error("fusion-merge: create merged activity failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to create merged activity", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to create merged activity")
 		return
 	}
 
 	earlyWarnings, err := applyFusionMetadataOverrides(ctx, tx, merged.ID, input.metadataSource.ID, req.FieldMap, input.activities)
 	if err != nil {
-		slog.Error("fusion-merge: metadata overrides failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply metadata overrides", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to apply metadata overrides")
 		return
 	}
 	sportChanged, err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		if database.IsRecordingGroupBusy(err) {
+			writeFusionTxError(w, r, err, "failed to apply sport choice")
+		} else {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		}
 		return
 	}
 	// After the sport selection: it may lift an exclusion.
 	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.Sport != nil); err != nil {
-		slog.Error("fusion-merge: apply display settings failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply display settings", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to apply display settings")
 		return
 	}
 
 	if err := h.mergeFusionStreamsTx(ctx, tx, input, merged.ID); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeFusionTxError(w, r, err, err.Error())
 		return
 	}
 
@@ -167,54 +132,146 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	fp.sportChanged = sportChanged
 	// Workshop eligibility depends on the start of the merged timeline.
 	if err := updateFusionWindowTx(ctx, tx, &fp); err != nil {
-		slog.Error("fusion-merge: determine window failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine recording window", r.URL.Path)
+		writeFusionTxError(w, r, err, "failed to determine recording window")
 		return
 	}
 	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
-		slog.Error("fusion-merge: applyFusionTxExtras failed, rolling back", "merged_id", merged.ID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "merge finalization failed: "+err.Error(), r.URL.Path)
+		writeFusionTxError(w, r, err, "merge finalization failed: "+err.Error())
 		return
 	}
 	mergeWarnings = append(earlyWarnings, mergeWarnings...)
 
 	if err := input.hideFusionSourcesTx(ctx, tx, merged.ID); err != nil {
-		slog.Error("fusion-merge: hide sources failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
+		writeFusionTxError(w, r, err, "hide sources failed: "+err.Error())
 		return
 	}
 	startRecompute, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		writeFusionTxError(w, r, err, err.Error())
 		return
 	}
 
+	totalsChange, ok := h.commitFusionResult(w, r, tx, input, &fp, mergedTotals)
+	if !ok {
+		return
+	}
+	unlock()
+	mergeWarnings = h.finishCommittedFusion(ctx, fp, totalsChange, startRecompute, mergeWarnings)
+
+	slog.Info("fusion-merge: completed", "new_id", merged.ID, "sources", req.Sources)
+	httputil.WriteJSON(w, http.StatusCreated, fusionMergeResponse{
+		ID:             merged.ID,
+		Warnings:       fusionWarningMessages(mergeWarnings),
+		WarningDetails: mergeWarnings,
+	})
+}
+
+// A lock conflict rolls back the entire merge, including conflicts inside
+// optional savepoints. The client can retry the same choice.
+func writeFusionTxError(w http.ResponseWriter, r *http.Request, err error, message string) {
+	if database.IsRecordingGroupBusy(err) {
+		writeFusionConflict(w, r, fusionCodeBusy, "recordings are being updated")
+		return
+	}
+	slog.Error("fusion-merge: transaction failed", "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", message, r.URL.Path)
+}
+
+// Lock in writer order before re-reading the sources. A sport choice
+// additionally serializes changes to sport tags and checks for a restore.
+func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Request, tx pgx.Tx, ids []string) (*fusionMergeInput, bool) {
+	ctx, req, userID := r.Context(), input.req, input.userID
+	if req.Sport != nil {
+		if err := database.LockSportChoiceTx(ctx, tx, userID); err != nil {
+			writeFusionTxError(w, r, err, "failed to lock sport choice")
+			return nil, false
+		}
+	}
+	lockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
+	if err != nil {
+		writeFusionTxError(w, r, err, "fusion advisory lock: "+err.Error())
+		return nil, false
+	}
+	if !lockAcquired {
+		slog.Warn("fusion-merge: advisory lock contention — another merge in progress for this user", "user_id", userID)
+		writeFusionConflict(w, r, fusionCodeBusy, "another fusion operation is already in progress for this user")
+		return nil, false
+	}
+
+	if err := database.LockFusionStreamsTx(ctx, tx, ids); err != nil {
+		writeFusionTxError(w, r, err, "failed to lock recordings")
+		return nil, false
+	}
+	if !input.checkSourcesTx(w, r, tx) {
+		return nil, false
+	}
+	acquired, err := database.TryLockWorkshopAssignmentsTx(ctx, tx, userID)
+	if err != nil {
+		writeFusionTxError(w, r, err, "failed to lock gear assignments")
+		return nil, false
+	}
+	if !acquired {
+		writeFusionConflict(w, r, "workshop_busy", "gear is being updated, retry fusion")
+		return nil, false
+	}
+	// The preflight used unlocked rows. Repeat the source selection from
+	// locked metadata before using any field, time range or file reference.
+	acts, err := database.LoadLockedFusionSourcesTx(ctx, tx, userID, req.Sources, ids)
+	if err != nil {
+		slog.Warn("fusion-merge: pin sources failed", "error", err)
+		writeFusionConflict(w, r, fusionCodeBusy, "recordings changed during merge")
+		return nil, false
+	}
+	return selectFusionSources(w, r, userID, req, acts)
+}
+
+// The sport, any new moving time and both refresh requests must all be
+// durable before the merged file can be attached.
+func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx pgx.Tx, input *fusionMergeInput, fp *fusionFinalizeParams, mergedTotals *database.FileTotals) (database.TotalsChange, bool) {
+	ctx, req, userID, merged := r.Context(), input.req, input.userID, fp.merged
 	// Evaluate the final window and memberships. Only a single GPS source
 	// can supply a distance decision.
 	gpsSourceID := req.FieldMap["gps"]
 	if gpsSourceID == "fuse" {
 		gpsSourceID = ""
 	}
+	if req.Sport != nil {
+		queued, err := database.ApplyFusionSportTx(ctx, tx, input.metadataSource, merged.ID, mergedTotals)
+		if err != nil {
+			writeFusionTxError(w, r, err, "failed to apply sport to merged recording")
+			return database.TotalsChange{}, false
+		}
+		if queued {
+			fp.sportChanged = append(fp.sportChanged, merged.ID)
+		}
+	}
 	totalsChange, err := h.applyFusionTotals(ctx, tx, merged.ID, gpsSourceID, mergedTotals)
 	if err != nil {
-		slog.Error("fusion-merge: apply totals failed", "merged_id", merged.ID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "apply totals failed", r.URL.Path)
-		return
+		writeFusionTxError(w, r, err, "apply totals failed")
+		return database.TotalsChange{}, false
 	}
 
 	// Last, because every other request for the activity starts the job at once.
 	if err := database.QueueFusionResultTx(ctx, tx, userID, merged.ID); err != nil {
-		slog.Error("fusion-merge: queue recompute failed", "merged_id", merged.ID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to queue the recompute", r.URL.Path)
-		return
+		writeFusionTxError(w, r, err, "failed to queue the recompute")
+		return database.TotalsChange{}, false
+	}
+	if req.Sport != nil {
+		if err := database.CheckGroupRestoreTx(ctx, tx, userID); err != nil {
+			writeFusionTxError(w, r, err, "failed to check restore before sport choice")
+			return database.TotalsChange{}, false
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		slog.Error("fusion-merge: commit transaction failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to commit transaction", r.URL.Path)
-		return
+		writeFusionTxError(w, r, err, "failed to commit transaction")
+		return database.TotalsChange{}, false
 	}
-	unlock()
+	return totalsChange, true
+}
+
+func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizeParams, totalsChange database.TotalsChange, startRecompute bool, mergeWarnings []fusionWarning) []fusionWarning {
+	userID, merged := fp.userID, fp.merged
 	if fp.fitLevel {
 		// Keep attachment independent of HTTP cancellation after commit, but
 		// report its outcome to the caller before returning the merge result.
@@ -233,7 +290,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	// The committed visibility change affects source assignments and their
 	// immediate legs even when no effective metrics changed on the result.
-	gearActivityIDs := append([]string{merged.ID}, req.Sources...)
+	gearActivityIDs := append([]string{merged.ID}, fp.allSourceIDs...)
 	gearCtx, cancelGearRefresh := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	if _, err := h.DB.RefreshGearUsageForActivityVisibilityChange(gearCtx, gearActivityIDs, userID); err != nil {
 		slog.Warn("fusion-merge: refresh gear usage failed", "merged_id", merged.ID, "error", err)
@@ -251,10 +308,5 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	h.DB.StartCountingRefresh(ctx, userID)
 
-	slog.Info("fusion-merge: completed", "new_id", merged.ID, "sources", req.Sources)
-	httputil.WriteJSON(w, http.StatusCreated, fusionMergeResponse{
-		ID:             merged.ID,
-		Warnings:       fusionWarningMessages(mergeWarnings),
-		WarningDetails: mergeWarnings,
-	})
+	return mergeWarnings
 }
