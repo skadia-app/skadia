@@ -703,6 +703,25 @@ describe('useActiveJobs job transitions', () => {
     }
   })
 
+  it.each([
+    ['running', 'completed'],
+    ['running', 'failed'],
+    ['unseen', 'completed'],
+    ['unseen', 'failed'],
+  ] as const)(
+    'silently refreshes values, ranks and tiles after a sport change that was %s and %s',
+    async (before, status) => {
+      const job = makeJob({ job_type: 'activity_sport_changes', status: 'running' })
+      const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
+      invalidateSpy.mockClear()
+      await push([{ ...job, status }])
+      for (const key of ['activity', 'activity-value-check', 'activities', 'gear', 'segment', 'summit-tile-version']) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+      expect(notification).not.toHaveBeenCalled()
+    },
+  )
+
   it('refreshes statistics once more after several counting refreshes in a row', () => {
     vi.useFakeTimers()
     try {

@@ -80,6 +80,7 @@ export interface ActiveJob {
     // Value plausibility
     | 'value_check'
     | 'stream_recompute'
+    | 'activity_sport_changes'
     | 'value_transition'
     | 'value_bulk'
     | string

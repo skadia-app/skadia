@@ -71,6 +71,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
   value_check: 'valueCheck',
   stream_recompute: 'streamRecompute',
+  activity_sport_changes: 'activitySportChanges',
   value_transition: 'valueTransition',
   value_bulk: 'valueBulk',
   segment_effort_zones: 'segmentEffortZones',

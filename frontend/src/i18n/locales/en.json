@@ -1546,6 +1546,7 @@
       "geodataOfflineMap": "Offline map",
       "valueCheck": "Value check",
       "streamRecompute": "Recompute stream data",
+      "activitySportChanges": "Update values after a sport change",
       "valueTransition": "Change value",
       "valueBulk": "Bulk value changes",
       "privacyTracks": "Apply private zones to tracks and heatmap",
