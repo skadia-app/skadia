@@ -155,7 +155,7 @@ func TestActivityDetailStream_AccountWindowAndCompression(t *testing.T) {
 			}
 		}
 		t.Run(storage, func(t *testing.T) {
-			detailStreamAccessPrivileges(t, f.Pool)
+			assertNoRequestChunkPrivileges(t, f.Pool)
 			if storage != "uncompressed" {
 				t.Run("window_plan", func(t *testing.T) { detailStreamComparePlan(t, f, first, start.Add(time.Second)) })
 			}
@@ -262,32 +262,26 @@ func TestActivityDetailStream_OperatorParentPolicy(t *testing.T) {
 	}
 }
 
-func detailStreamAccessPrivileges(t *testing.T, pool testdb.Querier) {
+func assertNoRequestChunkPrivileges(t *testing.T, q testdb.Querier) {
 	t.Helper()
 	ctx := t.Context()
 	var requestRole string
-	if err := pool.QueryRow(ctx, `SELECT public.skadia_db_role('skadia_request')`).Scan(&requestRole); err != nil {
+	if err := q.QueryRow(ctx, `SELECT public.skadia_db_role('skadia_request')`).Scan(&requestRole); err != nil {
 		t.Fatal(err)
 	}
 
 	// Inspect effective privileges, not merely explicit ACL entries: inherited
 	// table or column rights would otherwise escape this contract assertion.
-	rows, err := pool.Query(ctx, `WITH relations AS (
- SELECT 'public.activity_streams'::regclass AS oid
- UNION
- SELECT format('%I.%I',c.schema_name,c.table_name)::regclass
- FROM _timescaledb_catalog.chunk c
- JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id
- WHERE h.schema_name='public' AND h.table_name='activity_streams'
- UNION
- SELECT format('%I.%I',compressed.schema_name,compressed.table_name)::regclass
- FROM _timescaledb_catalog.chunk c
- JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id
- JOIN _timescaledb_catalog.chunk compressed ON compressed.id=c.compressed_chunk_id
- WHERE h.schema_name='public' AND h.table_name='activity_streams'
- ) SELECT oid::text FROM relations WHERE
+	relations := []string{"public.activity_streams"}
+	for _, c := range testdb.Chunks(t, ctx, q, "activity_streams") {
+		relations = append(relations, c.Table)
+		if c.BatchTable != "" {
+			relations = append(relations, c.BatchTable)
+		}
+	}
+	rows, err := q.Query(ctx, `SELECT oid::text FROM unnest($2::text[]) name, LATERAL (SELECT name::regclass AS oid) relation WHERE
  has_table_privilege($1,oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
- OR has_any_column_privilege($1,oid,'SELECT,INSERT,UPDATE,REFERENCES')`, requestRole)
+ OR has_any_column_privilege($1,oid,'SELECT,INSERT,UPDATE,REFERENCES')`, requestRole, relations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,28 +308,13 @@ func detailStreamComparePlan(t *testing.T, f *testdb.CompressedFixture, activity
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	rows, err := tx.Query(ctx, `SELECT c.table_name, COALESCE(cc.table_name, ''), i.range_start <= $1 AND $1 < i.range_end
- FROM _timescaledb_catalog.chunk c
- LEFT JOIN _timescaledb_catalog.chunk cc ON cc.id=c.compressed_chunk_id
- JOIN timescaledb_information.chunks i ON i.chunk_schema=c.schema_name AND i.chunk_name=c.table_name
- WHERE i.hypertable_schema='public' AND i.hypertable_name='activity_streams'`, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	type chunkRelations struct {
-		Chunk, Batch string
-		Target       bool
-	}
-	physical, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chunkRelations])
-	if err != nil {
-		t.Fatal(err)
-	}
+	physical := testdb.Chunks(t, ctx, tx, "activity_streams")
 	target, batchRelation := map[string]bool{}, map[string]bool{}
 	for _, x := range physical {
-		target[x.Chunk] = x.Target
-		if x.Batch != "" {
-			target[x.Batch] = x.Target
-			batchRelation[x.Batch] = true
+		target[x.Name] = x.Contains(at)
+		if x.BatchName != "" {
+			target[x.BatchName] = x.Contains(at)
+			batchRelation[x.BatchName] = true
 		}
 	}
 	if len(physical) < 2 {
