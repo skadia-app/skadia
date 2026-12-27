@@ -48,6 +48,7 @@ var requestInserts = map[string]string{
 	"activity_sets":                    "(activity_id,message_index) VALUES (@activity,1)",
 	"activity_split_summaries":         "(activity_id,message_index) VALUES (@activity,1)",
 	"activity_splits":                  "(activity_id,message_index) VALUES (@activity,1)",
+	"activity_sport_changes":           "(activity_id,moving_time) VALUES (@activity,true)",
 	"activity_stops":                   "(activity_id,started_at,ended_at) VALUES (@activity,now(),now())",
 	"activity_tag_removals":            "(activity_id,tag_id) VALUES (@activity,@tag)",
 	"activity_tags":                    "(activity_id,tag_id) VALUES (@activity,@tag)",
