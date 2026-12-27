@@ -706,6 +706,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If the primary recording of an activity is private, others no longer see segment times of its other recordings: not on leaderboards, not in ranks and counts and not among the rides recorded on a segment. You still see them yourself.
 - Deleting an account now finishes only when all of its library files are removed. An interrupted deletion resumes in the next run, and the task reports what is still pending. Update all API and worker processes together and keep the original storage reachable until deletion finishes. After permanent storage loss, `SKADIA_ALLOW_STORAGE_MISMATCH=true` lets the deletion continue; if it stays enabled, files of deleted accounts can remain on other storage with only a warning in the log.
 - Library folder names are compared regardless of case and Unicode form and cannot use folders reserved for other data. Existing names stay valid.
+- Deleting an activity now also deletes earlier versions of its original file.
 
 ---
 

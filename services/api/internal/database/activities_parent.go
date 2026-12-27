@@ -299,22 +299,31 @@ func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Acti
 // ReplaceMultisportOriginal changes the parent original and its derived
 // session identities together. A concurrent change to any leg aborts the swap.
 func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activity, fileHash, fileID, format, filename string, oldHashes, newHashes []string) error {
+	if parent.FileHash == nil {
+		return fmt.Errorf("multisport recording changed during replacement")
+	}
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE activities SET file_hash = $4, file_id = NULLIF($5, '')::uuid,
-			    original_file_format = $6, original_filename = $7
-			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND sport_type = 'multisport'`,
-			parent.UserID, parent.ID, parent.FileHash, fileHash, fileID, format, filename)
+		linked, err := LinkActivityOriginalFileTx(ctx, tx, ActivityOriginalLink{
+			UserID:                parent.UserID,
+			ActivityID:            parent.ID,
+			FileID:                fileID,
+			Format:                format,
+			Filename:              filename,
+			OverwriteFileIdentity: true,
+			FileHash:              &fileHash,
+			RequireFileHash:       parent.FileHash,
+			RequireMultisport:     true,
+		})
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != 1 {
+		if !linked {
 			return fmt.Errorf("multisport recording changed during replacement")
 		}
-		tag, err = tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE activities a SET file_hash = h.new_hash
 			FROM unnest($3::text[], $4::text[]) h(old_hash, new_hash)
 			WHERE a.user_id = $1 AND a.parent_id = $2 AND a.file_hash = h.old_hash`,

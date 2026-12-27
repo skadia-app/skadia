@@ -54,6 +54,16 @@ func TestFusionFITAttachmentWithSinglePoolConnection(t *testing.T) {
 	if err != nil || info == nil || info.FileID == "" {
 		t.Fatalf("attachment missing: info=%+v err=%v", info, err)
 	}
+	var parentType, parentID, status string
+	var replacedBy *string
+	if err := f.pool.QueryRow(ctx, `
+		SELECT COALESCE(parent_type, ''), COALESCE(parent_id::text, ''), status, replaced_by::text
+		FROM user_files WHERE id = $1 AND user_id = $2`, info.FileID, f.userID).Scan(&parentType, &parentID, &status, &replacedBy); err != nil {
+		t.Fatalf("read attached file owner: %v", err)
+	}
+	if parentType != "activity" || parentID != id || status != "active" || replacedBy != nil {
+		t.Fatalf("attached file = (%q, %q, %q, %v), want (activity, %s, active, nil)", parentType, parentID, status, replacedBy, id)
+	}
 	f.fs.mu.Lock()
 	raw := append([]byte(nil), f.fs.blobs[info.FileID]...)
 	f.fs.mu.Unlock()
