@@ -3,19 +3,23 @@ package handler
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func (h *Handler) hotfolderFile(t *testing.T, name string, raw []byte) string {
@@ -290,6 +294,60 @@ func TestSingleFileImportGzipOnlyName(t *testing.T) {
 			if err != nil || original != "imported.gpx" || stored != original {
 				t.Fatalf("original %q, stored %q, %v", original, stored, err)
 			}
+		})
+	}
+}
+
+type cancelImportFS struct {
+	shadowfs.ShadowFS
+	cancel context.CancelFunc
+}
+
+func (fs cancelImportFS) Put(ctx context.Context, _ shadowfs.FileEntry, _ io.Reader) (shadowfs.FileRecord, error) {
+	fs.cancel()
+	return shadowfs.FileRecord{}, ctx.Err()
+}
+
+func TestSingleFileImportCanceledDuringStorage(t *testing.T) {
+	for _, source := range []string{"upload", "url", "hotfolder"} {
+		t.Run(source, func(t *testing.T) {
+			f := newSingleFileFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.h.ShadowFS = cancelImportFS{f.h.ShadowFS, cancel}
+			raw := recordingGPX(false)
+			if source == "hotfolder" {
+				path := f.h.hotfolderFile(t, "ride.gpx", raw)
+				if err := f.h.UploadFromFile(ctx, f.userID, path); err == nil {
+					t.Fatal("canceled import succeeded")
+				}
+			} else if w := f.fileResponse(ctx, source, "ride.gpx", raw); w.Code != 500 {
+				t.Fatalf("status %d", w.Code)
+			}
+			var status string
+			var n int
+			if err := f.pool.QueryRow(t.Context(), "SELECT count(*),min(status) FROM import_log WHERE user_id=$1 AND source_platform=$2", f.userID, source).Scan(&n, &status); err != nil || n != 1 || status != "error" || ctx.Err() == nil {
+				t.Fatalf("after cancellation: %d entries, status %q, %v", n, status, err)
+			}
+		})
+	}
+}
+
+func TestSingleFileImportHistoryDeadlines(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	cancel()
+	write := fileHistoryWriter(parent)
+	var previous context.Context
+	for range 2 {
+		write(func(ctx context.Context) {
+			deadline, ok := ctx.Deadline()
+			if ctx.Err() != nil || !ok || time.Until(deadline) > 30*time.Second {
+				t.Fatalf("unexpected history context: %v, %v", deadline, ctx.Err())
+			}
+			if previous != nil && previous.Err() == nil {
+				t.Fatal("previous history write still active")
+			}
+			previous = ctx
 		})
 	}
 }

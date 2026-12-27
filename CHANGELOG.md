@@ -222,6 +222,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Import history shows the final outcome even if the connection closes during import.
 - The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.
 - Recordings imported from a gzip-compressed file keep the original file name without the `.gz` suffix.
 - Import history now includes unreadable files from uploads and URL imports.

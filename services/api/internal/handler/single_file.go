@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
@@ -53,10 +54,37 @@ type singleFileResult struct {
 	fallback                             *model.Activity
 }
 
-func (h *Handler) startFileImport(ctx context.Context, userID string, source fileSource, name string, size int64) *database.ImportTracker {
-	tracker := h.DB.NewImportTracker(ctx, userID, string(source), name, &size, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
+// Give each history write its own deadline. A canceled request or a slow
+// previous write must not prevent the final status from being recorded.
+type historyWriter func(func(context.Context))
+
+func fileHistoryWriter(ctx context.Context) historyWriter {
+	return func(write func(context.Context)) {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		write(writeCtx)
+	}
+}
+
+func (h *Handler) startFileImport(write historyWriter, userID string, source fileSource, name string, size int64) *database.ImportTracker {
+	var tracker *database.ImportTracker
+	write(func(ctx context.Context) {
+		tracker = h.DB.NewImportTracker(ctx, userID, string(source), name, &size, nil, model.ImportTypeActivity)
+	})
+	write(tracker.Processing)
 	return tracker
+}
+
+func (source fileSource) logFailure(format string, fit *garmin.FITResult, failure *importError) {
+	// The folder watcher logs the returned error itself.
+	if failure == nil || source == fileHotfolder {
+		return
+	}
+	detail := slog.String("format", importdiag.FileFormat(format))
+	if fit != nil {
+		detail = slog.Int("fit_type", int(fit.Type))
+	}
+	slog.Error("file import failed", "source", source, detail, "reason", importdiag.LogReason(failure.cause))
 }
 
 func (h *Handler) importSingleFile(ctx context.Context, userID string, source fileSource, name string, raw []byte, maxSize int64) (out singleFileResult, failure *importError) {
@@ -69,19 +97,7 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 	if err == nil && filename == "" {
 		filename = "imported." + format
 	}
-	if source != fileHotfolder {
-		// The folder watcher logs the returned error itself.
-		defer func() {
-			if failure == nil {
-				return
-			}
-			detail := slog.String("format", importdiag.FileFormat(format))
-			if out.nonActivityFIT != nil {
-				detail = slog.Int("fit_type", int(out.nonActivityFIT.Type))
-			}
-			slog.Error("file import failed", "source", source, detail, "reason", importdiag.LogReason(failure.cause))
-		}()
-	}
+	defer func() { source.logFailure(format, out.nonActivityFIT, failure) }()
 	// HTTP size rejections have no history entry, even when only
 	// decompression reveals that the input exceeds the limit.
 	if source != fileHotfolder && errors.Is(err, importdiag.ErrFileTooLarge) {
@@ -91,17 +107,18 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 	if err == nil && source != fileHotfolder {
 		size = int64(len(content))
 	}
-	tracker := h.startFileImport(ctx, userID, source, filename, size)
+	write := fileHistoryWriter(ctx)
+	tracker := h.startFileImport(write, userID, source, filename, size)
 	if err != nil {
-		tracker.Error(ctx, err)
+		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return singleFileResult{}, &importError{importErrBadFormat, err}
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(content))
-	tracker.SetFileHash(ctx, hash)
+	write(func(ctx context.Context) { tracker.SetFileHash(ctx, hash) })
 	if format == "fit" {
 		fit, routeErr := h.routeFIT(ctx, userID, content)
 		if fit.Handled {
-			fit.Record(ctx, tracker, routeErr)
+			fit.RecordWith(tracker, routeErr, write)
 			if routeErr != nil {
 				return singleFileResult{nonActivityFIT: &fit}, &importError{importErrFIT, routeErr}
 			}
@@ -110,20 +127,22 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 	}
 	sessions, err := parseSingleFile(content, filename, format)
 	if err != nil {
-		tracker.Error(ctx, err)
+		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return singleFileResult{}, &importError{importErrParse, err}
 	}
 	result, err := h.finishFileActivities(ctx, userID, source, filename, format, hash, content, sessions)
 	if err != nil {
-		tracker.Error(ctx, err)
+		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return singleFileResult{}, activityImportError(len(sessions) > 1, err)
 	}
 	tracker.KeptEdits(result.editsKept)
-	if result.status == "skipped" {
-		tracker.Skipped(ctx, "duplicate", &result.id)
-	} else {
-		tracker.Completed(ctx, result.id)
-	}
+	write(func(ctx context.Context) {
+		if result.status == "skipped" {
+			tracker.Skipped(ctx, "duplicate", &result.id)
+		} else {
+			tracker.Completed(ctx, result.id)
+		}
+	})
 	result.hash = hash
 	return result, nil
 }

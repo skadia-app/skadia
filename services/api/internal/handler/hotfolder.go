@@ -42,7 +42,9 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	fileBytes, err := readHotfolderInput(filePath, info, maxSize)
 	if err != nil {
 		// The folder has no HTTP response to report a failed read.
-		h.startFileImport(ctx, userID, fileHotfolder, filename, info.Size()).Error(ctx, err)
+		write := fileHistoryWriter(ctx)
+		tracker := h.startFileImport(write, userID, fileHotfolder, filename, info.Size())
+		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return err
 	}
 	result, importErr := h.importSingleFile(ctx, userID, fileHotfolder, filename, fileBytes, maxSize)
