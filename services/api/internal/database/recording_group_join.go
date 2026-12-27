@@ -74,6 +74,14 @@ func (m confirmedMembers) hasPrimary(g *RecordingGroup) bool {
 // Group locks fence inserts. Lock the memberships against removal as well,
 // and check ownership of every actual member, including ones omitted by the caller.
 func lockConfirmedMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, confirmed, joining []string) (confirmedMembers, error) {
+	m, err := lockCurrentMembersTx(ctx, tx, userID, groups, joining)
+	if err == nil && !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
+		return m, ErrRecordingGroupsChanged
+	}
+	return m, err
+}
+
+func lockCurrentMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, joining []string) (confirmedMembers, error) {
 	var m confirmedMembers
 	rows, err := tx.Query(ctx, `SELECT activity_id::text, group_id::text FROM recording_group_members
 		WHERE group_id = ANY($1::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`, groups)
@@ -105,9 +113,6 @@ func lockConfirmedMembersTx(ctx context.Context, tx pgx.Tx, userID string, group
 		}
 		return m, err
 	}
-	if !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
-		return m, ErrRecordingGroupsChanged
-	}
 	return m, nil
 }
 
@@ -123,7 +128,7 @@ func lockRecordingGroupJoinTx(ctx context.Context, tx pgx.Tx, userID, groupID st
 			}
 			return err
 		}
-	} else if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false, activityIDs...); err != nil {
+	} else if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, activityIDs...); err != nil {
 		return err
 	}
 	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
@@ -247,7 +252,7 @@ func (db *DB) JoinGroupOfSecondaryTx(ctx context.Context, tx pgx.Tx, activityID,
 	err := tx.QueryRow(ctx, `SELECT g.id::text, g.primary_choice
 		FROM recording_group_members m
 		JOIN activities a ON a.id = m.activity_id
-		JOIN recording_groups g ON g.id = m.group_id
+		JOIN recording_groups g ON g.id = m.group_id AND g.user_id = a.user_id
 		WHERE a.id = $1 AND a.is_group_secondary
 		FOR NO KEY UPDATE OF g`, activityID).Scan(&groupID, &choice)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -263,7 +268,7 @@ func (db *DB) JoinGroupOfSecondaryTx(ctx context.Context, tx pgx.Tx, activityID,
 	if err := setChoice("legacy"); err != nil {
 		return fmt.Errorf("keep primary of recording group: %w", err)
 	}
-	if err := insertMemberTx(ctx, tx, groupID, newID, false); err != nil {
+	if err := insertMemberTx(ctx, tx, groupID, newID, recordingMemberOrigin{sourceID: &activityID}); err != nil {
 		return err
 	}
 	// The trigger that updates the members runs now, while the choice is held,

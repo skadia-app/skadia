@@ -5,14 +5,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// SportSnapshot is the sport one source reports for an activity.
-type SportSnapshot struct {
-	Sport      string
-	SubType    string
-	IsElectric bool
-	IsIndoor   bool
-	IsVirtual  bool
-}
+// SportSnapshot is the shared representation of a recorded or reported sport.
+type SportSnapshot = sport.Snapshot
 
 // SportSnapshotOf returns the sport currently set on parsed activity data.
 func SportSnapshotOf(data *model.ActivityData) SportSnapshot {
@@ -58,22 +52,6 @@ func linkedServices(a *model.Activity) []string {
 	return services
 }
 
-// IsSpecific reports whether the snapshot names a single known sport.
-func (s SportSnapshot) IsSpecific() bool {
-	return !sport.IsUnspecified(s.Sport) && s.Sport != "multisport"
-}
-
-// SubTypesDiffer reports whether both sources name a specific subtype and the
-// two are not the same.
-func (s SportSnapshot) SubTypesDiffer(other SportSnapshot) bool {
-	return s.HasSubType() && other.HasSubType() && s.SubType != other.SubType
-}
-
-// HasSubType reports whether the subtype says more than the sport.
-func (s SportSnapshot) HasSubType() bool {
-	return sport.CanonicalSubTypeID(s.SubType) != ""
-}
-
 // SportConflict is the question which of two reported sports an activity has.
 type SportConflict struct {
 	PlatformSource string // connected service that reported Platform
@@ -114,26 +92,6 @@ func (c SportConflict) metadata(activityID string) map[string]any {
 	}
 }
 
-// normalized returns the snapshot with the current name of the sport and the
-// modifiers the subtype implies. ok is false if the sport is not known.
-func (s SportSnapshot) normalized() (snapshot SportSnapshot, ok bool) {
-	if s.Sport == "" {
-		return SportSnapshot{}, false
-	}
-	tuple, implied, err := sport.NormalizeSportTupleForImport(s.Sport, s.SubType)
-	if err != nil {
-		return SportSnapshot{}, false
-	}
-	set := func(modifier, implied *bool) {
-		*modifier = *modifier || implied != nil && *implied
-	}
-	s.Sport, s.SubType = tuple.SportType, tuple.SubType
-	set(&s.IsElectric, implied.IsElectric)
-	set(&s.IsIndoor, implied.IsIndoor)
-	set(&s.IsVirtual, implied.IsVirtual)
-	return s, true
-}
-
 // SportQuestionsSettled reports whether none of the stored questions about the
 // sport of an activity would be asked today: at least one side of each names a
 // specific sport, both sides agree with each other and with the activity, the
@@ -148,35 +106,19 @@ func SportQuestionsSettled(questions []*model.SportConflictMeta, activity *model
 	return len(questions) > 0
 }
 
-// namesModifierMissingIn reports whether the source s names a modifier that
-// current lacks. The default of a broad sport, such as indoor for training, says
-// nothing about a more specific one; only a machine always stands indoors.
-func (s SportSnapshot) namesModifierMissingIn(current SportSnapshot) bool {
-	named := s
-	if s.Sport != current.Sport && s.Sport != "fitness_equipment" && s.broaderThan(current) {
-		implied, _ := SportSnapshot{Sport: s.Sport}.normalized()
-		named.IsElectric = s.IsElectric && !implied.IsElectric
-		named.IsIndoor = s.IsIndoor && !implied.IsIndoor
-		named.IsVirtual = s.IsVirtual && !implied.IsVirtual
-	}
-	return named.IsElectric && !current.IsElectric ||
-		named.IsIndoor && !current.IsIndoor ||
-		named.IsVirtual && !current.IsVirtual
-}
-
 func sportQuestionSettled(question *model.SportConflictMeta, activity *model.ActivitySummary) bool {
 	if question == nil {
 		return false
 	}
-	platform, platformOK := platformSide(question).normalized()
-	file, fileOK := fileSide(question).normalized()
+	platform, platformOK := platformSide(question).Normalized()
+	file, fileOK := fileSide(question).Normalized()
 	current := SportSnapshot{
 		Sport: activity.SportType, IsElectric: activity.IsElectric, IsIndoor: activity.IsIndoor, IsVirtual: activity.IsVirtual,
 	}
 	if activity.SubType != nil {
 		current.SubType = sport.CanonicalSubTypeID(*activity.SubType)
 	}
-	if !platformOK || !fileOK || !current.IsSpecific() || !platform.IsSpecific() && !file.IsSpecific() || contradict(platform, file) {
+	if !platformOK || !fileOK || !current.IsSpecific() || !platform.IsSpecific() && !file.IsSpecific() || platform.Contradicts(file) {
 		return false
 	}
 	if current.IsElectric && !platform.IsElectric && !file.IsElectric ||
@@ -186,7 +128,7 @@ func sportQuestionSettled(question *model.SportConflictMeta, activity *model.Act
 	}
 	for _, side := range []SportSnapshot{platform, file} {
 		reported := &PlatformSport{Reported: side}
-		if reported.Contradicts(current) || reported.reconcile(current) != current || side.namesModifierMissingIn(current) {
+		if reported.Contradicts(current) || reported.reconcile(current) != current || side.NamesModifierMissingIn(current) {
 			return false
 		}
 	}

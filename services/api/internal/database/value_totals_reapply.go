@@ -311,13 +311,14 @@ func enqueueValueDecisionDependentsTx(ctx context.Context, tx pgx.Tx, userID str
 // job). Call it after the commit of a transaction that queued rows for
 // the users. A failure is logged only: the runner's sweep starts the job
 // within a tick. The same transaction may have changed what counts, so it
-// also starts the counting refresh of the users when one is due.
+// also starts counting refreshes and pending recording group comparisons.
 func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
 	for _, u := range userIDs {
 		if u == "" {
 			continue
 		}
 		db.StartCountingRefresh(ctx, u)
+		db.startRecordingSportJob(ctx, u)
 		if skipStreamRecomputeJobInsert != nil && skipStreamRecomputeJobInsert() {
 			continue
 		}

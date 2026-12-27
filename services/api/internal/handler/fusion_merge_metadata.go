@@ -451,9 +451,17 @@ func applyFusionMetadataOverrides(
 	return warnings, nil
 }
 
-// applyFusionSportSelection applies the sport the user chose for the result,
-// also to the members of the group it is merged in. It returns the IDs queued
-// for refresh after the commit.
+// An implicit sport comes directly from a locked recording. Do not normalize
+// it as user input or turn the suggestion into a choice for the whole group.
+func (m *fusionMergeInput) applySport(ctx context.Context, tx pgx.Tx, db *database.DB, mergedID string) ([]string, error) {
+	if m.inheritedSport != nil {
+		return nil, writeFusionSport(ctx, tx, mergedID, m.inheritedSport.RecordingGroupSportTuple)
+	}
+	return applyFusionSportSelection(ctx, tx, db, mergedID, m.req.Sport, m.req.GroupID)
+}
+
+// applyFusionSportSelection applies an explicit choice to the result and,
+// in group mode, its peers. It returns the IDs queued for refresh.
 func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) ([]string, error) {
 	if selection == nil {
 		return nil, nil
@@ -465,57 +473,55 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 	if tuple.SportType == "multisport" {
 		return nil, errors.New("choose a single sport for the merged recording")
 	}
-	isElectric := boolFromSelection(selection.IsElectric, patch.IsElectric, false)
-	isIndoor := boolFromSelection(selection.IsIndoor, patch.IsIndoor, sporttax.IsIndoor(tuple.SportType, tuple.SubType))
-	isVirtual := boolFromSelection(selection.IsVirtual, nil, false)
-	var subType any
-	if tuple.SubType != "" {
-		subType = tuple.SubType
+	chosen := database.RecordingGroupSportTuple{
+		SportType:  tuple.SportType,
+		IsElectric: new(boolFromSelection(selection.IsElectric, patch.IsElectric, false)),
+		IsIndoor:   new(boolFromSelection(selection.IsIndoor, patch.IsIndoor, sporttax.IsIndoor(tuple.SportType, tuple.SubType))),
 	}
-	_, err = q.Exec(ctx, `
+	if tuple.SubType != "" {
+		chosen.SubType = &tuple.SubType
+	}
+	group := groupID != nil && *groupID != ""
+	if !group {
+		chosen.IsVirtual = new(boolFromSelection(selection.IsVirtual, nil, false))
+	}
+	if err := writeFusionSport(ctx, q, mergedID, chosen); err != nil || !group {
+		return nil, err
+	}
+	tx, ok := q.(pgx.Tx)
+	if !ok {
+		return nil, fmt.Errorf("recording group sport sync requires transaction")
+	}
+	return db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, chosen)
+}
+
+// Keep the merged sport on reprocessing. In group mode the membership
+// records whether it is still open to refinement. A nil virtual flag
+// retains the metadata source's status and exclusion.
+func writeFusionSport(ctx context.Context, q database.Querier, mergedID string, s database.RecordingGroupSportTuple) error {
+	_, err := q.Exec(ctx, `
 		UPDATE activities
 		SET sport_type = $2,
 		    sub_type = $3,
 		    is_electric = $4,
 		    is_indoor = $5,
-		    is_virtual = $6,
+		    is_virtual = COALESCE($6, is_virtual),
 		    exclude_from_heatmap = `+database.HeatmapExclusionSQL("", "$6::boolean")+`,
 		    sport_type_is_manual = TRUE,
 		    sport_conflict_pending = FALSE,
 		    has_edits = TRUE
 		WHERE id = $1`,
-		mergedID, tuple.SportType, subType, isElectric, isIndoor, isVirtual,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if groupID != nil && *groupID != "" {
-		tx, ok := q.(pgx.Tx)
-		if !ok {
-			return nil, fmt.Errorf("recording group sport sync requires transaction")
-		}
-		var subTypePtr *string
-		if tuple.SubType != "" {
-			subTypePtr = &tuple.SubType
-		}
-		return db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, database.RecordingGroupSportTuple{
-			SportType:  tuple.SportType,
-			SubType:    subTypePtr,
-			IsElectric: new(isElectric),
-			IsIndoor:   new(isIndoor),
-			IsVirtual:  new(isVirtual),
-		})
-	}
-	return nil, nil
+		mergedID, s.SportType, s.SubType, s.IsElectric, s.IsIndoor, s.IsVirtual)
+	return err
 }
 
 // applyFusionDisplaySettings gives the merged activity the strictest settings
 // of the recordings with the given ids (the sources and the legs of multisport
 // sources): it contains data of all of them, so it must not show more than any
 // single one. A virtual recording is excluded from the heatmap by its flag;
-// with sportChosen the user has decided whether the result is virtual, and
-// that exclusion no longer counts.
-func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string, sportChosen bool) error {
+// a group or explicit selection determines the result's virtual status
+// separately. Explicit exclusions on real recordings always count.
+func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string, independentVirtualStatus bool) error {
 	rows, err := tx.Query(ctx, `
 		SELECT COALESCE(visibility, ''), COALESCE(hide_map, false), data_visibility, is_virtual,
 		       ARRAY[`+database.CountingColumnsSQL("")+`]
@@ -536,7 +542,7 @@ func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string,
 		hideMap = hideMap || hide
 		for i, excluded := range exclusions {
 			area := model.CountingAreas[i]
-			if excluded && (area != "heatmap" || !virtual || !sportChosen) {
+			if excluded && (area != "heatmap" || !virtual || !independentVirtualStatus) {
 				counts[area] = false
 			}
 		}

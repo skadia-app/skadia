@@ -304,36 +304,7 @@ func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	testdb.LockForRoleReplay(ctx, t, tx)
 	rollBackLaterRequestMigrations(t, tx, healthRequestTopic)
-	// Remove later policies and views that use the installation role helper.
-	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_sql_agent_data_areas.down.sql")); err != nil {
-		t.Fatalf("apply SQL agent data areas down: %v", err)
-	}
-	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
-	if _, err := tx.Exec(ctx, liftDown); err != nil {
-		t.Fatalf("apply activity lift reads down: %v", err)
-	}
-	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
-	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
-		t.Fatalf("apply activity zone profile down: %v", err)
-	}
-	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
-	if _, err := tx.Exec(ctx, measurementDown); err != nil {
-		t.Fatalf("apply activity measurement reads down: %v", err)
-	}
-	// The original role migration transfers table grants only and cannot drop a
-	// role that still holds newer column grants or policies.
-	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_contribution_outings.down.sql")); err != nil {
-		t.Fatalf("apply contribution outings down: %v", err)
-	}
-	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_segments_of_counting_activities.down.sql")); err != nil {
-		t.Fatalf("apply segments of counting activities down: %v", err)
-	}
-	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_workshop_receipt_times_reader.down.sql")); err != nil {
-		t.Fatalf("apply workshop receipt times reader down: %v", err)
-	}
-	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_workshop_maintenance_reader.down.sql")); err != nil {
-		t.Fatalf("apply workshop maintenance reader down: %v", err)
-	}
+	testdb.UndoRoleDependencies(t, tx, ".", "activity_lift_reads")
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
 		t.Fatalf("restore historical role grants: %v", err)
 	}

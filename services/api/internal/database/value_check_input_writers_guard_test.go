@@ -116,6 +116,7 @@ var checkInputWriterExceptions = map[string]string{
 
 	// Not a check input after all.
 	"internal/database/activity_import.go:updateSplitSourceFileTx":             "changes only source_file_id in existing split metadata. WindowEditedSQL reads activity_id and edit_type, both unchanged",
+	"internal/database/recording_sport_questions.go:KeepRecordingSports":       "only acknowledges a question via sport_sync and the group decision, leaving the sibling set and all activity values unchanged",
 	"internal/database/counting_settings.go:buildParentCountingSQL":            "only exclusion flags, never inputs to a value check (TestTotalsWriteGuardCountingColumns)",
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
 

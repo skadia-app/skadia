@@ -68,7 +68,7 @@ func TestSportChangeConcurrentClaimsAndBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SetRecordingGroupSportType(ctx, user, group.ID, RecordingGroupSportTuple{IsVirtual: new(true)}); err != nil {
+	if _, err := db.SetRecordingGroupSportType(ctx, user, group.ID, RecordingGroupSportTuple{IsIndoor: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -308,7 +308,7 @@ func TestSportChangeRollbackAndLockedRequest(t *testing.T) {
 	if err := requireFusionLockTx(ctx, tx, user); err != nil {
 		t.Fatal(err)
 	}
-	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, user, group.ID, false); err != nil {
+	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, user, group.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := db.SetRecordingGroupSportTypeTx(ctx, tx, group.ID, choice); err != nil || len(ids) != 2 {

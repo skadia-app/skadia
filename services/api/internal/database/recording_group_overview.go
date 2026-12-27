@@ -16,8 +16,9 @@ type RecordingGroupOverlap struct {
 
 type RecordingGroupOverview struct {
 	RecordingGroup
-	Recordings []RecordingPreview    `json:"recordings"`
-	Overlap    RecordingGroupOverlap `json:"overlap"`
+	SportQuestion *RecordingSportQuestion `json:"sport_question"`
+	Recordings    []RecordingPreview      `json:"recordings"`
+	Overlap       RecordingGroupOverlap   `json:"overlap"`
 }
 
 type RecordingGroupPage struct {
@@ -90,8 +91,13 @@ func (db *DB) GetRecordingGroupOverview(ctx context.Context, userID string, limi
 		if err != nil {
 			return err
 		}
+		sports, err := loadRecordingSports(ctx, tx, userID, ids)
+		if err != nil {
+			return err
+		}
 		for i := range page.Groups {
 			g := &page.Groups[i]
+			g.SportQuestion = sports[g.ID].question()
 			g.Recordings = previews[recordingSide{id: g.ID, group: true}]
 			n := len(g.Recordings)
 			g.Overlap.PossiblePairs = n * (n - 1) / 2

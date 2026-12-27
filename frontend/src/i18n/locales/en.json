@@ -1547,6 +1547,7 @@
       "valueCheck": "Value check",
       "streamRecompute": "Recompute stream data",
       "activitySportChanges": "Update values after a sport change",
+      "recordingGroupSports": "Compare sports in recording groups",
       "valueTransition": "Change value",
       "valueBulk": "Bulk value changes",
       "privacyTracks": "Apply private zones to tracks and heatmap",

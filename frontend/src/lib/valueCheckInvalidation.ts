@@ -278,6 +278,7 @@ const DERIVED_RUN_JOB_TYPES: ReadonlySet<string> = new Set([
   'stream_recompute',
   'recompute_all_tss',
   'activity_sport_changes',
+  'recording_group_sports',
 ])
 
 const VALUE_RUN_JOB_TYPES: ReadonlySet<string> = new Set(['value_check', 'value_bulk'])
@@ -295,8 +296,8 @@ function isRealValueRun(job: ActiveJob): boolean {
  * - A real value run that ended, however it ended: account-wide.
  * - A dry run: nothing, it wrote nothing.
  * - A derived recompute (`stream_recompute`), the recalculation of the
- *   training load of all activities and the refresh after a sport change:
- *   account-wide only when no real value run of the user is still going (its
+ *   training load of all activities, the refresh after a sport change and the
+ *   comparison of sports in recording groups: account-wide only when no real value run of the user is still going (its
  *   end invalidates anyway); at most once per gap, a completion inside the gap
  *   is caught up once at its end.
  */

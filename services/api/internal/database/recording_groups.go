@@ -9,8 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // fieldRichnessExpr counts the present optional summary fields of the
@@ -104,7 +102,8 @@ type RecordingGroupMemberDetail struct {
 // RecordingGroupWithMembers is a RecordingGroup together with its member details.
 type RecordingGroupWithMembers struct {
 	RecordingGroup
-	Members []RecordingGroupMemberDetail `json:"members"`
+	Members       []RecordingGroupMemberDetail `json:"members"`
+	SportQuestion *RecordingSportQuestion      `json:"sport_question"`
 }
 
 // CreateRecordingGroup creates a new recording group with the given member activity IDs.
@@ -307,10 +306,13 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 	}
 }
 
-func recordingMemberActivityColumns() string {
+func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	return `a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
-		CASE WHEN a.user_id = rg.user_id THEN a.timezone END, a.sport_type, a.sub_type,
+	return `rgm.activity_id, rgm.is_fused,
+		(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = rg.user_id) AS fusion_source_count,
+		(rg.primary_activity_id = rgm.activity_id) AS is_primary,
+		a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
+		a.timezone, a.sport_type, a.sub_type,
 		a.is_electric, a.is_indoor, a.is_virtual,
 		a.source_device, a.source, ` + deviceNameSelect + `,
 		a.original_file_format, a.distance_m, a.elapsed_time_s, a.timer_time_s,
@@ -318,51 +320,58 @@ func recordingMemberActivityColumns() string {
 		a.has_gps, a.elevation_gain_m, a.elevation_loss_m`
 }
 
-// GetRecordingGroupsForUser returns all recording groups for a user with member details.
-// Uses a CTE to limit groups first, then JOINs members — prevents LIMIT applying to joined rows.
-// When limit <= 0, all groups are returned (GDPR export). offset is ignored when limit <= 0.
-func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limit, offset int) ([]RecordingGroupWithMembers, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
+const recordingMemberJoin = `
+		JOIN recording_group_members rgm ON rgm.group_id = rg.id
+		JOIN activities a ON a.id = rgm.activity_id AND a.user_id = rg.user_id
+		` + deviceNameJoin + ` AND rd.user_id = rg.user_id`
 
-	if limit > 0 {
-		rows, err = db.Pool.Query(ctx, `
-			WITH limited_groups AS (
-				SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
-				FROM recording_groups
-				WHERE user_id = $1
-				ORDER BY created_at DESC
-				LIMIT $2 OFFSET $3
-			)
-			SELECT
-				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
-				rgm.activity_id, rgm.is_fused,
-				(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-						`+recordingMemberActivityColumns()+`
-			FROM limited_groups rg
-			JOIN recording_group_members rgm ON rgm.group_id = rg.id
-			JOIN activities a ON a.id = rgm.activity_id
-			`+deviceNameJoin+`
-			ORDER BY rg.created_at DESC, rgm.activity_id`,
-			userID, limit, offset)
-	} else {
-		rows, err = db.Pool.Query(ctx, `
-			SELECT
-				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
-				rgm.activity_id, rgm.is_fused, (SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-						`+recordingMemberActivityColumns()+`
-			FROM recording_groups rg
-			JOIN recording_group_members rgm ON rgm.group_id = rg.id
-			JOIN activities a ON a.id = rgm.activity_id
-			`+deviceNameJoin+`
-			WHERE rg.user_id = $1
-			ORDER BY rg.created_at DESC, rgm.activity_id`,
-			userID)
+// GetRecordingGroupsForUser limits groups before joining their members.
+// A nonpositive limit returns all groups, ignoring offset.
+func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	return db.recordingGroups(ctx, userID, nil, limit, offset)
+}
+
+// GetRecordingGroupDetails reads the members and sport question in a single
+// snapshot, preserving the chronological member order of the detail view.
+func (db *DB) GetRecordingGroupDetails(ctx context.Context, userID, groupID string) (*RecordingGroupWithMembers, error) {
+	groups, err := db.recordingGroups(ctx, userID, &groupID, 1, 0)
+	if err != nil {
+		return nil, err
 	}
+	if len(groups) == 0 {
+		return nil, ErrNotFound
+	}
+	return &groups[0], nil
+}
+
+func (db *DB) recordingGroups(ctx context.Context, userID string, groupID *string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	var groups []RecordingGroupWithMembers
+	err := withUserTx(ctx, db.Pool, userID, requestReadSnapshot, func(tx pgx.Tx) error {
+		var err error
+		groups, err = recordingGroupsTx(ctx, tx, userID, groupID, limit, offset)
+		return err
+	})
+	return groups, err
+}
+
+func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	var pageSize *int
+	if limit > 0 {
+		pageSize = &limit
+	} else {
+		offset = 0
+	}
+	rows, err := tx.Query(ctx, `
+		WITH limited_groups AS (
+			SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
+			FROM recording_groups WHERE user_id = $1 AND ($4::uuid IS NULL OR id = $4)
+			ORDER BY created_at DESC, id LIMIT $2 OFFSET $3
+		)
+		SELECT rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual,
+			rg.created_at, rg.confirmed, rg.primary_choice, `+recordingMemberColumns()+`
+		FROM limited_groups rg `+recordingMemberJoin+`
+		ORDER BY rg.created_at DESC, rg.id, CASE WHEN $4 IS NOT NULL THEN a.started_at END, rgm.activity_id`,
+		userID, pageSize, offset, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("query recording groups: %w", err)
 	}
@@ -395,8 +404,13 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 		return nil, fmt.Errorf("iterate recording groups: %w", err)
 	}
 
+	sports, err := loadRecordingSports(ctx, tx, userID, groupOrder)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]RecordingGroupWithMembers, 0, len(groupOrder))
 	for _, id := range groupOrder {
+		groupMap[id].SportQuestion = sports[id].question()
 		result = append(result, *groupMap[id])
 	}
 	return result, nil
@@ -469,27 +483,44 @@ func ReleaseMultisportLegsFromGroupsTx(ctx context.Context, tx pgx.Tx, activityI
 // and is responsible for Commit/Rollback, and calls StartQueuedRecompute
 // for the user after the commit.
 func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
-	return db.addMemberTx(ctx, tx, groupID, activityID, false)
+	return db.addMemberTx(ctx, tx, groupID, activityID, recordingMemberOrigin{})
+}
+
+// A split keeps the source's comparison and sport origin. An implicit
+// fusion also inherits the comparison, but marks the result manual for
+// reprocessing and therefore supplies its own refinement eligibility.
+type recordingMemberOrigin struct {
+	fused    bool
+	sourceID *string
+	fromRule *bool
 }
 
 // addMemberTx inserts a member, marked as fused or not. Group
 // membership is a check input of the members' totals, so it queues a
 // re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
-func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
-	if err := insertMemberTx(ctx, tx, groupID, activityID, isFused); err != nil {
+func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, origin recordingMemberOrigin) error {
+	if err := insertMemberTx(ctx, tx, groupID, activityID, origin); err != nil {
 		return err
 	}
 	_, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
 	return err
 }
 
-func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
+func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, origin recordingMemberOrigin) error {
 	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
 		return err
 	}
-	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, $3)`
-	tag, err := tx.Exec(ctx, query, groupID, activityID, isFused)
+	// Copy even a missing or superseded snapshot. An explicit fusion
+	// choice was applied before this member was inserted.
+	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused, sport_sync, sport_from_rule, sport_baseline)
+		SELECT $1, a.id, $3, COALESCE(p.sport_sync, CASE WHEN $3 THEN 'matched' ELSE 'new' END),
+			COALESCE($5,p.sport_from_rule,false),
+			CASE WHEN p.activity_id IS NOT NULL THEN p.sport_baseline WHEN $3 THEN ` + recordingSportSnapshot + ` END
+		FROM activities a JOIN recording_groups g ON g.id=$1 AND g.user_id=a.user_id
+		LEFT JOIN recording_group_members p ON p.group_id=g.id AND p.activity_id=$4
+		WHERE a.id=$2 AND ($4 IS NULL OR p.activity_id IS NOT NULL)`
+	tag, err := tx.Exec(ctx, query, groupID, activityID, origin.fused, origin.sourceID, origin.fromRule)
 	if err != nil {
 		return fmt.Errorf("add recording group member (tx): %w", err)
 	}
@@ -503,8 +534,12 @@ func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, 
 // and queues a re-check of the group's members in it. The caller owns the TX
 // and is responsible for Commit/Rollback, and calls StartQueuedRecompute
 // for the user after the commit.
-func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
-	return db.addMemberTx(ctx, tx, groupID, activityID, true)
+func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, inherited *FusionGroupSport) error {
+	origin := recordingMemberOrigin{fused: true}
+	if inherited != nil {
+		origin.sourceID, origin.fromRule = &inherited.primaryID, &inherited.fromRule
+	}
+	return db.addMemberTx(ctx, tx, groupID, activityID, origin)
 }
 
 // SetRecordingGroupPrimaryTx validates membership and updates primary_activity_id
@@ -661,7 +696,7 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false)
+	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID)
 }
 
 // LockRecordingGroupForFusionTx takes the owned group row before any member
@@ -669,7 +704,12 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 // not wait on a member while holding the group: multisport ungroup can hold
 // that activity first and need the group when its memberships are removed.
 func LockRecordingGroupForFusionTx(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
-	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, true)
+	groups := []string{groupID}
+	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
+		return err
+	}
+	_, err := lockCurrentMembersTx(ctx, tx, userID, groups, nil)
+	return err
 }
 
 // LockAdHocFusionSourcesTx takes every affected group lock before any source
@@ -731,15 +771,12 @@ func LockAdHocFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sou
 	return nil
 }
 
-func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, forFusion bool, joining ...string) error {
-	groupLock, memberLock := "FOR UPDATE", "FOR UPDATE OF a"
-	if forFusion {
-		groupLock, memberLock = "FOR NO KEY UPDATE", "FOR UPDATE OF a NOWAIT"
-	}
-	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, []string{groupID}, groupLock); err != nil {
+func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, joining ...string) error {
+	groups := []string{groupID}
+	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE"); err != nil {
 		return err
 	}
-	return lockRecordingGroupActivitiesTx(ctx, tx, userID, []string{groupID}, joining, memberLock)
+	return lockRecordingGroupActivitiesTx(ctx, tx, userID, groups, joining, "FOR UPDATE OF a")
 }
 
 // Lock groups before reading their members. FOR UPDATE also excludes a
@@ -860,17 +897,9 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 // GetRecordingGroupMembers returns the member details for a recording group.
 func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]RecordingGroupMemberDetail, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			rgm.activity_id, rgm.is_fused,
-			(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-			(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-			`+recordingMemberActivityColumns()+`
-		FROM recording_group_members rgm
-		JOIN recording_groups rg ON rg.id = rgm.group_id
-		JOIN activities a ON a.id = rgm.activity_id
-		`+deviceNameJoin+`
-		WHERE rgm.group_id = $1
-		ORDER BY a.started_at`, groupID)
+		SELECT `+recordingMemberColumns()+`
+		FROM recording_groups rg `+recordingMemberJoin+`
+		WHERE rg.id = $1 ORDER BY a.started_at`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("query recording group members: %w", err)
 	}
@@ -893,30 +922,11 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 // SetRecordingGroupSportType returns the activities queued for refresh.
 func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
 	var changed []string
-	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if err := LockSportChoiceTx(ctx, tx, userID); err != nil {
-			return err
-		}
-		if err := requireFusionLockTx(ctx, tx, userID); err != nil {
-			return err
-		}
-		groups := []string{groupID}
-		if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
-			return err
-		}
-		if err := lockRecordingGroupActivitiesTx(ctx, tx, userID, groups, nil, "FOR UPDATE OF a NOWAIT"); err != nil {
-			return err
-		}
+	err := db.changeGroupSport(ctx, userID, groupID, func(tx pgx.Tx) error {
 		var err error
 		changed, err = db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple)
-		if err != nil {
-			return err
-		}
-		return CheckGroupRestoreTx(ctx, tx, userID)
+		return err
 	})
-	if IsRecordingGroupBusy(err) {
-		return nil, ErrFusionOperationInProgress
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -924,114 +934,89 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID st
 	return changed, nil
 }
 
-// SetRecordingGroupSportTypeTx updates a group's sport tuple and propagates the
-// explicit user decision to standalone member activities in the same transaction.
-// A multisport container and its individual legs retain their own sport types.
-// The sport tuple and the indoor/virtual flags are check inputs of the
-// members' totals, so a tuple that sets any of them queues a re-check of the
-// members in tx; the caller calls StartQueuedRecompute after the commit.
-//
-// The caller holds the locks of the group and its members. Only changed
-// members need a refresh, committed together with the sport choice.
-func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
-	var sportTypeArg any
-	if tuple.SportType != "" {
-		sportTypeArg = tuple.SportType
+func (db *DB) changeGroupSport(ctx context.Context, userID, groupID string, change func(pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockGroupSportTx(ctx, tx, userID, groupID); err != nil {
+			return err
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		return FinishGroupSportTx(ctx, tx, userID)
+	})
+	if IsRecordingGroupBusy(err) {
+		return ErrFusionOperationInProgress
 	}
-	tag, err := tx.Exec(ctx,
-		`UPDATE recording_groups
-		 SET sport_type = COALESCE($2, sport_type),
-		     sub_type = CASE WHEN $2 IS NULL THEN sub_type ELSE $3 END,
-		     is_electric = COALESCE($4, is_electric),
-		     is_indoor = COALESCE($5, is_indoor),
-		     is_virtual = COALESCE($6, is_virtual)
-		 WHERE id = $1`,
-		groupID, sportTypeArg, tuple.SubType, tuple.IsElectric, tuple.IsIndoor, tuple.IsVirtual,
-	)
+	return err
+}
+
+func lockGroupSportTx(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
+	if err := LockSportChoiceTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	return LockRecordingGroupForFusionTx(ctx, tx, userID, groupID)
+}
+
+func FinishGroupSportTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+		return err
+	}
+	return CheckGroupRestoreTx(ctx, tx, userID)
+}
+
+// SetRecordingGroupSportTypeTx records a choice while the caller holds the
+// group and member locks. Older clients also send virtual status. It belongs
+// to the recording, so neither the group nor another member inherits it.
+func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
+	if tuple.SportType == "" && tuple.IsElectric == nil && tuple.IsIndoor == nil {
+		return nil, nil
+	}
+	stored, err := groupChoiceForArrivalsTx(ctx, tx, groupID, tuple)
+	if err != nil {
+		return nil, err
+	}
+	var userID string
+	if tuple.SportType == "" {
+		// Mentioning sport_type in SET would signal a legacy sport choice.
+		err = tx.QueryRow(ctx, `UPDATE recording_groups SET
+			is_electric=COALESCE($2,is_electric),is_indoor=COALESCE($3,is_indoor)
+			WHERE id=$1 RETURNING user_id::text`, groupID, tuple.IsElectric, tuple.IsIndoor).Scan(&userID)
+	} else {
+		err = tx.QueryRow(ctx, `UPDATE recording_groups SET
+			sport_type=$2,sub_type=$3,is_electric=COALESCE($4,is_electric),is_indoor=COALESCE($5,is_indoor),
+			sport_choice='chosen',sport_attempts=0,sport_retry_at=NULL
+			WHERE id=$1 RETURNING user_id::text`,
+			groupID, stored.SportType, stored.SubType, stored.IsElectric, stored.IsIndoor).Scan(&userID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("set recording group sport type: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil, fmt.Errorf("set recording group sport type: group %s not found", groupID)
-	}
+	return applyGroupChoiceTx(ctx, tx, userID, groupID, tuple, false)
+}
 
-	rows, err := tx.Query(ctx, `
-		SELECT a.id::text
-		FROM recording_group_members rgm
-		JOIN recording_groups rg ON rg.id = rgm.group_id
-		JOIN activities a ON a.id = rgm.activity_id AND a.user_id = rg.user_id
-		WHERE rgm.group_id = $1 AND a.sport_type <> 'multisport' AND a.parent_id IS NULL ORDER BY a.id`, groupID)
+const recordingSportSnapshot = `public.recording_sport_snapshot(a.sport_type,a.sub_type,a.is_electric,a.is_indoor)`
+const comparableRecording = `a.sport_type <> 'multisport' AND ` + multisportParentIDSQL + ` IS NULL`
+
+// A later arrival inherits the decision, including answers to import
+// questions. Never reapply it to a recording already in the group.
+func applyGroupChoiceTx(ctx context.Context, tx pgx.Tx, userID, groupID string, tuple RecordingGroupSportTuple, arrivalsOnly bool) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT a.id::text FROM recording_group_members m
+		JOIN activities a ON a.id=m.activity_id AND a.user_id=$1
+		WHERE m.group_id=$2 AND (NOT $3 OR m.sport_sync='new') AND `+comparableRecording+` ORDER BY a.id`,
+		userID, groupID, arrivalsOnly)
 	if err != nil {
-		return nil, fmt.Errorf("set recording group sport type: list members: %w", err)
+		return nil, err
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, fmt.Errorf("set recording group sport type: list members: %w", err)
+		return nil, err
 	}
-	before := make(map[string]*model.Activity, len(ids))
-	for _, id := range ids {
-		if before[id], err = getActivity(ctx, tx, id); err != nil {
-			return nil, fmt.Errorf("set recording group sport type: load member: %w", err)
-		}
-	}
-
-	_, err = tx.Exec(ctx,
-		`UPDATE activities a
-		 SET sport_type = COALESCE($2, a.sport_type),
-		     sub_type = CASE WHEN $2 IS NULL THEN a.sub_type ELSE $3 END,
-		     is_electric = COALESCE($4, a.is_electric),
-		     is_indoor = COALESCE($5, a.is_indoor),
-		     is_virtual = COALESCE($6, a.is_virtual),
-		     exclude_from_heatmap = `+HeatmapExclusionSQL("a.", "$6::boolean")+`,
-		     sport_type_is_manual = CASE
-		       WHEN $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL THEN a.sport_type_is_manual
-		       ELSE TRUE
-		     END,
-		     has_edits = CASE
-		       WHEN $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL THEN a.has_edits
-		       ELSE TRUE
-		     END,
-		     sport_conflict_pending = a.sport_conflict_pending
-		       AND $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL
-		 FROM recording_group_members rgm
-		 JOIN recording_groups rg ON rg.id = rgm.group_id
-		 WHERE rgm.group_id = $1
-		   AND rgm.activity_id = a.id
-		   AND rg.user_id = a.user_id
-		   AND a.sport_type <> 'multisport'
-		   AND a.parent_id IS NULL`,
-		groupID, sportTypeArg, tuple.SubType, tuple.IsElectric, tuple.IsIndoor, tuple.IsVirtual,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("set recording group member sport type: %w", err)
-	}
-	if tuple != (RecordingGroupSportTuple{}) {
-		// As with a single activity, any choice answers what is still open.
-		if _, err := tx.Exec(ctx,
-			`UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
-			 WHERE `+openSportQuestionSQL+` AND (user_id, metadata->>'activity_id') IN (
-			   SELECT a.user_id, a.id::text FROM recording_group_members rgm
-			   JOIN activities a ON a.id = rgm.activity_id
-			   WHERE rgm.group_id = $1 AND NOT a.sport_conflict_pending)`, groupID); err != nil {
-			return nil, fmt.Errorf("resolve sport questions of recording group: %w", err)
-		}
-	}
-	if tuple.SportType != "" || tuple.IsIndoor != nil || tuple.IsVirtual != nil {
-		if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
-			return nil, err
-		}
-	}
-	return queueGroupSportChangesTx(ctx, tx, ids, before)
-}
-
-func queueGroupSportChangesTx(ctx context.Context, tx pgx.Tx, ids []string, before map[string]*model.Activity) ([]string, error) {
 	var changed []string
 	for _, id := range ids {
-		after, err := getActivity(ctx, tx, id)
-		if err != nil {
-			return nil, err
-		}
-		queued, err := queueSportChangeTx(ctx, tx, before[id], after, false)
+		queued, err := writeMemberSportTx(ctx, tx, userID, id, tuple, true)
 		if err != nil {
 			return nil, err
 		}
@@ -1039,5 +1024,49 @@ func queueGroupSportChangesTx(ctx context.Context, tx pgx.Tx, ids []string, befo
 			changed = append(changed, id)
 		}
 	}
+	if _, err := tx.Exec(ctx, `UPDATE import_queue SET status='resolved',resolved_at=now()
+		WHERE user_id=$1 AND `+openSportQuestionSQL+` AND metadata->>'activity_id'=ANY($2::text[])`, userID, ids); err != nil {
+		return nil, fmt.Errorf("resolve sport questions of recording group: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE recording_group_members m SET
+		sport_sync=CASE WHEN $3 THEN 'matched' ELSE m.sport_sync END,
+		sport_from_rule=false, sport_baseline=CASE WHEN $3 THEN `+recordingSportSnapshot+` ELSE m.sport_baseline END
+		FROM activities a WHERE m.group_id=$1 AND (NOT $2 OR m.sport_sync='new')
+			AND a.id=m.activity_id AND a.user_id=$4`, groupID, arrivalsOnly, tuple.SportType != "", userID); err != nil {
+		return nil, err
+	}
+	if tuple.SportType != "" || tuple.IsIndoor != nil {
+		if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
+			return nil, err
+		}
+	}
 	return changed, nil
+}
+
+// Both a refinement and a user choice survive reprocessing. Only the choice
+// is an edit and answers import questions. Callers recheck the group once.
+func writeMemberSportTx(ctx context.Context, tx pgx.Tx, userID, id string, tuple RecordingGroupSportTuple, chosen bool) (bool, error) {
+	before, err := getActivity(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE activities a SET
+		sport_type=COALESCE($3,a.sport_type),
+		sub_type=CASE WHEN $3 IS NULL THEN a.sub_type ELSE $4 END,
+		is_electric=COALESCE($5,a.is_electric),is_indoor=COALESCE($6,a.is_indoor),
+		sport_type_is_manual=true,has_edits=a.has_edits OR $7,
+		sport_conflict_pending=a.sport_conflict_pending AND NOT $7
+		WHERE a.user_id=$1 AND a.id=$2 AND `+comparableRecording,
+		userID, id, nullString(tuple.SportType), tuple.SubType, tuple.IsElectric, tuple.IsIndoor, chosen)
+	if err != nil {
+		return false, fmt.Errorf("set member sport: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return false, ErrRecordingGroupsChanged
+	}
+	after, err := getActivity(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	return queueSportChangeTx(ctx, tx, before, after, false)
 }

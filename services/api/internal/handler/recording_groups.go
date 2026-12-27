@@ -17,25 +17,23 @@ import (
 )
 
 // requireGroupOwner loads the recording group identified by the "id" URL param,
-// checks that it belongs to userID, and returns it.
-// On error it writes the appropriate HTTP response and returns (nil, false).
-func (h *Handler) requireGroupOwner(w http.ResponseWriter, r *http.Request, userID, groupID string) (*database.RecordingGroupWithMembers, bool) {
+// checks that it belongs to userID and reports failures to the caller.
+func (h *Handler) requireGroupOwner(w http.ResponseWriter, r *http.Request, userID, groupID string) bool {
 	group, err := h.DB.GetRecordingGroup(r.Context(), groupID)
 	if err != nil {
 		slog.Error("get recording group", "group_id", groupID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get recording group", r.URL.Path)
-		return nil, false
+		return false
 	}
 	if group == nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
-		return nil, false
+		return false
 	}
 	if group.UserID != userID {
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "access denied", r.URL.Path)
-		return nil, false
+		return false
 	}
-	// Wrap in RecordingGroupWithMembers for a uniform return type; members are not loaded here.
-	return &database.RecordingGroupWithMembers{RecordingGroup: *group}, true
+	return true
 }
 
 // GetRecordingGroups godoc
@@ -98,19 +96,14 @@ func (h *Handler) GetRecordingGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	groupID := chi.URLParam(r, "id")
 
-	group, ok := h.requireGroupOwner(w, r, userID, groupID)
-	if !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
-
-	members, err := h.DB.GetRecordingGroupMembers(r.Context(), groupID)
+	group, err := h.DB.GetRecordingGroupDetails(r.Context(), userID, groupID)
 	if err != nil {
-		slog.Error("get recording group members", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get recording group members", r.URL.Path)
+		writeRecordingGroupError(w, r, "get recording group details", err)
 		return
 	}
-	group.Members = members
-
 	httputil.WriteJSON(w, http.StatusOK, group)
 }
 
@@ -123,7 +116,7 @@ func (h *Handler) GetRecordingGroupMembers(w http.ResponseWriter, r *http.Reques
 	}
 	groupID := chi.URLParam(r, "id")
 
-	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
 
@@ -146,7 +139,7 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 	}
 	groupID := chi.URLParam(r, "id")
 
-	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
 
@@ -185,7 +178,7 @@ func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
 
@@ -226,7 +219,7 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
 
@@ -276,6 +269,33 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 		slog.Warn("group sport saved, refresh pending", "group_id", groupID, "error", err)
 	}
 
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type keepRecordingSportsRequest struct {
+	Choices []database.RecordingSportChoice `json:"choices"`
+}
+
+// KeepRecordingSports leaves each recording with its own sport.
+// POST /api/v1/recording-groups/{id}/keep-sports
+func (h *Handler) KeepRecordingSports(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httputil.DecodeJSON[keepRecordingSportsRequest](w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "group ID must be a UUID", r.URL.Path)
+		return
+	}
+	if err := h.DB.KeepRecordingSports(r.Context(), userID, id.String(), body.Choices); err != nil {
+		writeRecordingGroupError(w, r, "keep recording sports", err)
+		return
+	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -411,7 +431,7 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the group exists and belongs to this user.
-	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
+	if !h.requireGroupOwner(w, r, userID, groupID) {
 		return
 	}
 

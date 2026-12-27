@@ -64,7 +64,7 @@ func (h *Handler) recordFusionMembershipsTx(ctx context.Context, tx pgx.Tx, inpu
 
 	// Group updates queue their own recheck and must commit with the merge.
 	groupID := *req.GroupID
-	if err := h.DB.AddRecordingGroupMemberFusedTx(ctx, tx, groupID, mergedID); err != nil {
+	if err := h.DB.AddRecordingGroupMemberFusedTx(ctx, tx, groupID, mergedID, input.inheritedSport); err != nil {
 		slog.Error("fusion-merge: add fused member to group (in tx) failed", "group", groupID, "error", err)
 		return false, fmt.Errorf("add fused group member: %w", err)
 	}

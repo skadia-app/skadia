@@ -1547,6 +1547,7 @@
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
       "activitySportChanges": "Mettre à jour les valeurs après un changement de sport",
+      "recordingGroupSports": "Comparer les sports des groupes d’enregistrements",
       "valueTransition": "Changement de valeur",
       "valueBulk": "Modification groupée des valeurs",
       "privacyTracks": "Appliquer les zones privées aux traces et à la heatmap",

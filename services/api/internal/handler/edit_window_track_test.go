@@ -437,6 +437,47 @@ func TestSplitOfSecondaryRecording(t *testing.T) {
 	}
 }
 
+func TestSplitOfSecondaryInheritsSportComparison(t *testing.T) {
+	for _, mode := range []string{"corrected", "refined by rule"} {
+		t.Run(mode, func(t *testing.T) {
+			e, id := newEWTEnv(t)
+			db := e.h.DB
+			primary := insertMinimalActivity(t, db, e.userID)
+			corrected := mode == "corrected"
+			e.exec(`UPDATE activities SET sport_type='cycling',sub_type=NULL,sport_type_is_manual=false,
+				is_electric=(id=$1 OR $3),is_indoor=false WHERE id IN ($1,$2)`, primary, id, corrected)
+			group := mergeTestGroup(t, db, e.userID, []string{primary, id})
+			reconcile := func() {
+				t.Helper()
+				if err := db.ReconcileRecordingSports(e.ctx, e.userID, group); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile()
+			if corrected {
+				if _, err := db.UpdateActivity(e.ctx, id, e.userID, &model.ActivityUpdate{IsElectric: new(false)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			part := e.ewtSplit(id, 1800)
+			e.srDrain()
+			reconcile()
+			arrival := insertMinimalActivity(t, db, e.userID)
+			e.exec(`UPDATE activities SET sub_type='mountain',is_electric=true WHERE id=$1`, arrival)
+			if added, err := db.JoinRecordingGroup(e.ctx, e.userID, group, arrival); err != nil || !added {
+				t.Fatalf("join: %t %v", added, err)
+			}
+			reconcile()
+			if e.srCount(`SELECT count(*) FROM activities a JOIN recording_group_members m ON a.id=m.activity_id
+				WHERE a.id IN ($1,$2) AND m.sport_sync='matched' AND m.sport_from_rule=$3 AND a.is_electric=$3
+				AND a.sub_type IS NOT DISTINCT FROM CASE WHEN $3 THEN 'mountain' END
+				AND m.sport_baseline=jsonb_build_array('cycling',a.sub_type,true,false)`, id, part, !corrected) != 2 {
+				t.Fatal("the two parts did not retain the same correction or eligibility for refinement")
+			}
+		})
+	}
+}
+
 func TestSplitRefusedDuringFusion(t *testing.T) {
 	e, id := newEWTEnv(t)
 	e.h.ShadowFS = ewtShadowFS{e.fs}

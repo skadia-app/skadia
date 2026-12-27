@@ -41,6 +41,10 @@ func LockRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, sou
 // source links. The result's own gear counts too: it may have been reassigned
 // since the merge.
 func DeleteRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, sourceIDs []string) (ActivityDeletion, error) {
+	// Only the reverted result is exempt from reopening the comparison.
+	if _, err := tx.Exec(ctx, "SELECT set_config('skadia.reverted_fusion', $1::uuid::text, true)", id); err != nil {
+		return ActivityDeletion{}, err
+	}
 	deletion, err := deleteActivitiesTx(ctx, tx, userID, []string{id}, sourceIDs)
 	if err == nil && len(deletion.deletedIDs) == 0 {
 		err = ErrActivityNotFound

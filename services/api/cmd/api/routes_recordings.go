@@ -25,6 +25,7 @@ func mountRecordingGroupRoutes(r chi.Router, h *handler.Handler) {
 	r.Post("/recording-groups/{id}/members", h.AddGroupMember)
 	r.Post("/recording-groups/{id}/merge", h.MergeRecordingGroups)
 	r.Post("/recording-groups/{id}/dissolve", h.DissolveRecordingGroup)
+	r.Post("/recording-groups/{id}/keep-sports", h.KeepRecordingSports)
 	r.Patch("/recording-groups/{id}/primary", h.SetRecordingGroupPrimary)
 	r.Patch("/recording-groups/{id}/sport-type", h.SetRecordingGroupSportType)
 }

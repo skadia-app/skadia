@@ -104,6 +104,47 @@ func TestSetRecordingGroupSportTypePreservesAbsentModifiers(t *testing.T) {
 	}
 }
 
+func TestSetRecordingGroupSportTypeOmittedModifiersOnArrival(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		electric   bool
+	}{
+		{"omitted", `{"sport_type":"cycling","sub_type":"mountain"}`, true},
+		{"explicit false", `{"sport_type":"cycling","sub_type":"mountain","is_electric":false}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := fusionTestPool(t)
+			db := &database.DB{Pool: pool}
+			user := insertTestUser(t, pool)
+			a, b := insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)
+			c := insertMinimalActivity(t, db, user)
+			execFusionTestSQL(t, db, `UPDATE activities SET is_electric=true,is_indoor=true WHERE id IN ($1,$2,$3)`, a, b, c)
+			group := mergeTestGroup(t, db, user, []string{a, b})
+			ctx := t.Context()
+			if err := db.ReconcileRecordingSports(ctx, user, group); err != nil {
+				t.Fatal(err)
+			}
+			rr := doSetGroupSportType(t, &Handler{DB: db}, user, group, []byte(tc.body))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("PATCH: %d %s", rr.Code, rr.Body.String())
+			}
+			if added, err := db.JoinRecordingGroup(ctx, user, group, c); err != nil || !added {
+				t.Fatalf("join: %t %v", added, err)
+			}
+			if err := db.ReconcileRecordingSports(ctx, user, group); err != nil {
+				t.Fatal(err)
+			}
+			var valid bool
+			err := pool.QueryRow(ctx, `SELECT count(*)=3 AND bool_and(a.is_electric=$2 AND a.is_indoor AND a.sub_type='mountain'
+				AND m.sport_baseline=jsonb_build_array('cycling','mountain',$2::boolean,true))
+				FROM recording_group_members m JOIN activities a ON a.id=m.activity_id WHERE m.group_id=$1`, group, tc.electric).Scan(&valid)
+			if err != nil || !valid {
+				t.Fatalf("arrival did not inherit the selected sport with its modifiers: %v", err)
+			}
+		})
+	}
+}
+
 func TestSetRecordingGroupSportTypePropagatesToMembers(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
@@ -144,8 +185,8 @@ func TestSetRecordingGroupSportTypePropagatesToMembers(t *testing.T) {
 		if err := rows.Scan(&sportType, &subType, &isVirtual, &excludeFromHeatmap, &isManual); err != nil {
 			t.Fatalf("scan member activity: %v", err)
 		}
-		if sportType != "cycling" || subType == nil || *subType != "mountain" || !isVirtual || !excludeFromHeatmap || !isManual {
-			t.Fatalf("member tuple/modifiers = %s/%v virtual=%v heatmap=%v manual=%v, want cycling/mountain true/true/true",
+		if sportType != "cycling" || subType == nil || *subType != "mountain" || isVirtual || excludeFromHeatmap || !isManual {
+			t.Fatalf("member tuple/modifiers = %s/%v virtual=%v heatmap=%v manual=%v, want cycling/mountain false/false/true",
 				sportType, subType, isVirtual, excludeFromHeatmap, isManual)
 		}
 	}
@@ -680,7 +721,7 @@ func TestAddGroupMember_Conflict409(t *testing.T) {
 	}
 }
 
-// A sport or virtual change of the group reaches the heatmap of its members.
+// Changing the group sport preserves the real track of a mixed group.
 func TestSetRecordingGroupSportTypeUpdatesMemberHeatmap(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
@@ -695,6 +736,9 @@ func TestSetRecordingGroupSportTypeUpdatesMemberHeatmap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, act1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET is_virtual=true,exclude_from_heatmap=true WHERE id=$1`, act2); err != nil {
 		t.Fatal(err)
 	}
 	group, err := db.CreateRecordingGroup(ctx, userID, []string{act1, act2}, act1, "")
@@ -715,11 +759,15 @@ func TestSetRecordingGroupSportTypeUpdatesMemberHeatmap(t *testing.T) {
 	h := &Handler{DB: db}
 	for _, step := range []struct{ body, want string }{
 		{`{"sport_type":"running"}`, "running"},
-		{`{"sport_type":"running","is_virtual":true}`, ""},
+		{`{"sport_type":"running","is_virtual":true}`, "running"},
 		{`{"is_virtual":false}`, "running"},
 	} {
 		if rr := doSetGroupSportType(t, h, userID, group.ID, []byte(step.body)); rr.Code != http.StatusOK {
 			t.Fatalf("PATCH %s = %d, body = %s", step.body, rr.Code, rr.Body.String())
+		}
+		virtual, err := db.GetActivity(ctx, act2)
+		if err != nil || !virtual.IsVirtual || !virtual.Counting.Excluded("heatmap") {
+			t.Fatalf("virtual member after %s: %v", step.body, err)
 		}
 		if got := sports(); got != step.want {
 			t.Errorf("heatmap after %s = %q, want %q", step.body, got, step.want)
@@ -787,6 +835,40 @@ func TestFusionMerge_GroupSportReconcilesOtherMembers(t *testing.T) {
 			}
 		case <-timeout:
 			t.Fatal("the member outside the merge was not reconciled")
+		}
+	}
+}
+
+func TestSetRecordingGroupSportTypeSavesOnlySportChoice(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	user := insertTestUser(t, pool)
+	a, b := insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)
+	g, err := db.CreateRecordingGroup(t.Context(), user, []string{a, b}, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		body, choice, state string
+		electric, manual    bool
+	}{
+		{`{"is_virtual":true}`, "auto", "new", false, false},
+		{`{"is_electric":true}`, "auto", "new", true, true},
+		{`{"sport_type":"cycling","sub_type":"road"}`, "chosen", "matched", true, true},
+		{`{"is_electric":false}`, "chosen", "matched", false, true},
+	} {
+		if rr := doSetGroupSportType(t, h, user, g.ID, []byte(step.body)); rr.Code != http.StatusOK {
+			t.Fatalf("PATCH %s: %d %s", step.body, rr.Code, rr.Body.String())
+		}
+		var valid bool
+		err = pool.QueryRow(t.Context(), `SELECT count(*)=2 AND bool_and(g.sport_choice=$2 AND m.sport_sync=$3
+			AND g.is_electric=$4 AND a.is_electric=$4 AND NOT g.is_virtual AND NOT a.is_virtual
+			AND (a.sport_type_is_manual IS TRUE)=$5 AND NOT m.sport_from_rule)
+			FROM recording_groups g JOIN recording_group_members m ON m.group_id=g.id
+			JOIN activities a ON a.id=m.activity_id WHERE g.id=$1`, g.ID, step.choice, step.state, step.electric, step.manual).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatalf("group decision after %s: %v, %v", step.body, valid, err)
 		}
 	}
 }
