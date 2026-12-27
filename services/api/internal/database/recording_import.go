@@ -109,6 +109,9 @@ func (db *DB) CommitRecordingImport(ctx context.Context, imp RecordingImport, da
 	if err != nil {
 		return TotalsChange{}, err
 	}
+	if imp.Replace {
+		db.ActivityImported()
+	}
 	data.MovingTimeS, data.TotalsOrigins = snapshot.MovingTimeS, snapshot.TotalsOrigins
 	data.ImportPendingHash = snapshot.ImportPendingHash
 	return change, nil

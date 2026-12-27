@@ -752,6 +752,7 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 		inserted, err = s.DB.InsertActivity(ctx, userID, data)
 	}
 	if err == nil {
+		s.DB.ActivityImported()
 		return inserted.ID, true, nil
 	}
 	if !fileHashConflict(err) {

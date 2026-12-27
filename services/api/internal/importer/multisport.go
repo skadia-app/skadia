@@ -552,6 +552,7 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("replace multisport original: %w", err)
 		}
 		result.RecordingStored = fileID != ""
+		s.DB.ActivityImported()
 		result.RecordingReplaced = !resuming
 	}
 	// A recording container has totals from the legs but no independent

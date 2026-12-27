@@ -23,7 +23,11 @@ import (
 // file_hash is stored so re-imports of the same file can detect the existing parent.
 // A Strava ID that another activity holds stays there and is cleared in act.
 func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) error {
-	return insertMultisportParent(ctx, db.Pool, act)
+	if err := insertMultisportParent(ctx, db.Pool, act); err != nil {
+		return err
+	}
+	db.ActivityImported()
+	return nil
 }
 
 func insertMultisportParent(ctx context.Context, q rowQuerier, act *model.Activity) error {

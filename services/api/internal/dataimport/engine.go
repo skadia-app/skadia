@@ -49,9 +49,10 @@ type Engine struct {
 
 // ImportInput describes a single import run.
 type ImportInput struct {
-	Source       Source
-	TargetUserID string
-	OnProgress   func(ProgressEvent)
+	Source           Source
+	TargetUserID     string
+	OnProgress       func(ProgressEvent)
+	ActivityImported func() // called after each committed activity insert
 }
 
 // ValidationResult is the outcome of ValidateAccount.

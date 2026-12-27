@@ -224,6 +224,7 @@ func (s *Service) insertParts(ctx context.Context, userID string, parts []Divide
 	if err != nil {
 		return nil, fmt.Errorf("insert parts of the recording: %w", err)
 	}
+	s.DB.ActivityImported()
 	return created, nil
 }
 

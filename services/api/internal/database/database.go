@@ -26,7 +26,8 @@ type DB struct {
 	// osmBoundaryCols caches which optional osm_boundaries columns exist.
 	osmBoundaryCols osmBoundaryColumnsCache
 	// countryIndex refreshes the country boundary index in the background.
-	countryIndex countryIndexRefresher
+	countryIndex  countryIndexRefresher
+	activityStats activityStatistics
 	// syncMetrics holds Prometheus instruments for WithSystemModifierTagSyncSuspended.
 	// Nil means "use the package default". Tests inject an isolated registry.
 	syncMetrics *systemModifierTagSyncMetrics
@@ -127,6 +128,7 @@ func newDB(ctx context.Context, databaseURL, workerID string) (*DB, error) {
 }
 
 func (db *DB) Close() {
+	db.activityStats.close(db.refreshActivityStatistics)
 	db.countryIndex.close()
 	if db.ReadonlyPool != nil {
 		db.ReadonlyPool.Close()
