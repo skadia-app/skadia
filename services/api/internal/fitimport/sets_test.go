@@ -1,6 +1,7 @@
 package fitimport
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -92,5 +93,20 @@ func TestExtractSets_EmptyInput(t *testing.T) {
 	result := ExtractSets(nil)
 	if len(result) != 0 {
 		t.Errorf("expected 0 sets for nil input, got %d", len(result))
+	}
+}
+
+func TestRecordingArrayPositions(t *testing.T) {
+	sets := ExtractSets([]*mesgdef.Set{
+		{Category: []typedef.ExerciseCategory{7, 65535}, CategorySubtype: []uint16{3, 65535}},
+		{Category: []typedef.ExerciseCategory{65534}, CategorySubtype: []uint16{65534}},
+	})
+	if !slices.Equal(sets[0].ExerciseCategories, []int16{7, -1}) || !slices.Equal(sets[0].ExerciseSubtypes, []int16{3, -1}) ||
+		!slices.Equal(sets[1].ExerciseCategories, []int16{-1}) || !slices.Equal(sets[1].ExerciseSubtypes, []int16{-1}) {
+		t.Fatalf("misaligned exercises: %+v", sets)
+	}
+	length := ExtractLengths([]*mesgdef.Length{{StrokeCount: []uint16{2, 65534, 65535, 5}}})[0]
+	if !slices.Equal(length.StrokeCount, []int16{2, -1, -1, 5}) {
+		t.Fatalf("stroke counts: %v", length.StrokeCount)
 	}
 }

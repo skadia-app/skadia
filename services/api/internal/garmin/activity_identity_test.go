@@ -16,6 +16,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -461,7 +462,7 @@ func TestGarminImportPreservesFusionResults(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := db.InsertSensors(ctx, merged, []model.SensorRecord{{DeviceIndex: 1, SourceType: "antplus", ProductName: "Combined sensor"}}); err != nil {
+			if _, err := db.ReplaceRecordingRows(ctx, user, merged, &model.ActivityData{Sensors: []model.SensorRecord{{DeviceIndex: 1, SourceType: "antplus", ProductName: "Combined sensor"}}}, &model.ActivityData{}, database.RecordingRows{Sensors: true}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_fusion_memberships(merged_id,source_id,field_key,user_id) VALUES($1,$2,'_',$4),($1,$3,'_',$4)`, merged, source, second, user); err != nil {

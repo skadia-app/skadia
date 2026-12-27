@@ -710,26 +710,10 @@ func reportedValues(data *model.ActivityData, otherMaxHR int) *model.ReportedVal
 // mergeActivityData merges parsedData (GPS/stream data) into base (CSV metadata).
 // GPS and stream fields from parsed file take precedence; CSV metrics fill gaps.
 func mergeActivityData(base, parsed *model.ActivityData) {
-	// Always use GPS/stream/track data from parsed file
-	base.HasGPS = parsed.HasGPS
-	base.StartLat = parsed.StartLat
-	base.StartLng = parsed.StartLng
-	base.EndLat = parsed.EndLat
-	base.EndLng = parsed.EndLng
-	base.Streams = parsed.Streams
-	base.Events = parsed.Events
-	base.TrackPoints = parsed.TrackPoints
-	base.Sensors = parsed.Sensors
-	base.Laps = parsed.Laps
-	base.Splits = parsed.Splits
-	base.SplitSummaries = parsed.SplitSummaries
-	base.Lengths = parsed.Lengths
-	base.ClimbProEvents = parsed.ClimbProEvents
+	base.CopyRecordingRowsFrom(parsed)
+	base.StartLat, base.StartLng = parsed.StartLat, parsed.StartLng
+	base.EndLat, base.EndLng = parsed.EndLat, parsed.EndLng
 	base.TimeInZoneData = parsed.TimeInZoneData
-
-	// The clock of the device gives the local time of a recording without GPS.
-	base.LocalTimestamp, base.LocalTimestampUTC = parsed.LocalTimestamp, parsed.LocalTimestampUTC
-	base.DeviceTzOffsetQuarters = parsed.DeviceTzOffsetQuarters
 
 	// Use a complete file window together with its timer, including a
 	// genuine zero. Reprocessing the stored track must yield the same times.

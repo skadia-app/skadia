@@ -9,12 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivityJumps(ctx context.Context, activityID string, jumps []model.JumpRecord) error {
-	if len(jumps) == 0 {
-		return nil
-	}
-
-	batch := &pgx.Batch{}
+func queueActivityJumps(batch *pgx.Batch, activityID string, jumps []model.JumpRecord) {
 	for _, j := range jumps {
 		batch.Queue(`
 			INSERT INTO activity_jumps (
@@ -31,24 +26,6 @@ func (db *DB) InsertActivityJumps(ctx context.Context, activityID string, jumps 
 			j.Lat, j.Lng,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range jumps {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert activity jump: %w", err)
-		}
-	}
-	return nil
-}
-
-func (db *DB) DeleteActivityJumps(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_jumps WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete activity jumps: %w", err)
-	}
-	return nil
 }
 
 // GetOwnedActivityJumps reads an account's activity jumps under the request role.

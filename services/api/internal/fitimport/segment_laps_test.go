@@ -2,6 +2,7 @@ package fitimport
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -272,5 +273,16 @@ func TestExtractSegmentLaps_TimeAndDistance(t *testing.T) {
 	}
 	if rec.AvgPowerW == nil || *rec.AvgPowerW != 250 {
 		t.Errorf("AvgPowerW: got %v, want 250", rec.AvgPowerW)
+	}
+}
+
+func TestRecordingUnsignedValuesDoNotWrap(t *testing.T) {
+	lap := ExtractSegmentLaps([]*mesgdef.SegmentLap{{TotalWork: 1 << 31, TotalCycles: 1<<31 - 1, AvgPower: 32767, MaxPower: 32768, Manufacturer: 42000}})[0]
+	if lap.TotalWorkJ != nil || lap.TotalCycles == nil || *lap.TotalCycles != math.MaxInt32 || lap.AvgPowerW == nil || *lap.AvgPowerW != math.MaxInt16 || lap.MaxPowerW != nil || lap.Manufacturer != nil {
+		t.Fatal("segment lap value wrapped or lost")
+	}
+	set := ExtractSets([]*mesgdef.Set{{WeightDisplayUnit: 40000, WktStepIndex: 40000, CategorySubtype: []uint16{1, 40000}}})[0]
+	if set.WeightDisplayUnit != nil || set.WktStepIndex != nil || !slices.Equal(set.ExerciseSubtypes, []int16{1, -1}) {
+		t.Fatal("set value wrapped")
 	}
 }

@@ -54,7 +54,7 @@ func TimeBetween(t time.Time, from, to *time.Time) bool {
 //
 // A new field belongs in the copy only if it holds for every part.
 func (d *ActivityData) PartOfRecording() *ActivityData {
-	return &ActivityData{
+	part := &ActivityData{
 		Partial: true,
 
 		ImportPendingHash:     d.ImportPendingHash,
@@ -64,67 +64,75 @@ func (d *ActivityData) PartOfRecording() *ActivityData {
 		ImportGearOutcome:     d.ImportGearOutcome,
 		Reported:              d.Reported,
 
-		FileHash:               d.FileHash,
-		FileFormat:             d.FileFormat,
-		OriginalName:           d.OriginalName,
-		Source:                 d.Source,
-		SourceDevice:           d.SourceDevice,
-		FileCreatorSWVersion:   d.FileCreatorSWVersion,
-		RecordingDevice:        d.RecordingDevice,
-		Sensors:                d.Sensors,
-		DeveloperFieldDefs:     d.DeveloperFieldDefs,
-		DeveloperApps:          d.DeveloperApps,
-		UserProfileImport:      d.UserProfileImport,
-		LocalTimestamp:         d.LocalTimestamp,
-		LocalTimestampUTC:      d.LocalTimestampUTC,
-		DeviceUtcOffset:        d.DeviceUtcOffset,
-		DeviceTzOffsetQuarters: d.DeviceTzOffsetQuarters,
-		Timezone:               d.Timezone,
-		Title:                  d.Title,
-		Description:            d.Description,
-		Tags:                   d.Tags,
-		Visibility:             d.Visibility,
-		SportType:              d.SportType,
-		SubType:                d.SubType,
-		FitSportID:             d.FitSportID,
-		FitSubSportID:          d.FitSubSportID,
-		SportName:              d.SportName,
-		SportProfileName:       d.SportProfileName,
-		SportIndex:             d.SportIndex,
-		NumSessions:            d.NumSessions,
-		IsIndoor:               d.IsIndoor,
-		IsElectric:             d.IsElectric,
-		IsVirtual:              d.IsVirtual,
-		IsCommute:              d.IsCommute,
-		IsManualEntry:          d.IsManualEntry,
-		SportConflictPending:   d.SportConflictPending,
-		SwimStroke:             d.SwimStroke,
-		PoolLengthM:            d.PoolLengthM,
-		PoolLengthUnit:         d.PoolLengthUnit,
-		DiveSettings:           d.DiveSettings,
-		DiveGases:              d.DiveGases,
-		Workout:                d.Workout,
-		WorkoutSteps:           d.WorkoutSteps,
-		WorkoutID:              d.WorkoutID,
-		StartedAt:              d.StartedAt,
-		EndedAt:                d.EndedAt,
-		ElapsedTimeS:           d.ElapsedTimeS,
-		HasGPS:                 d.HasGPS,
-		Streams:                d.Streams,
-		TrackPoints:            d.TrackPoints,
-		HasHighRateTrack:       d.HasHighRateTrack,
-		RRIntervals:            d.RRIntervals,
-		HrData:                 d.HrData,
-		Events:                 d.Events,
-		Laps:                   d.Laps,
-		LapTimeInZones:         d.LapTimeInZones,
-		SegmentLaps:            d.SegmentLaps,
-		SegmentLapTimeInZones:  d.SegmentLapTimeInZones,
-		Splits:                 d.Splits,
-		SplitSummaries:         d.SplitSummaries,
-		Lengths:                d.Lengths,
-		ClimbProEvents:         d.ClimbProEvents,
-		Sets:                   d.Sets,
-		Jumps:                  d.Jumps,
+		FileHash:             d.FileHash,
+		FileFormat:           d.FileFormat,
+		OriginalName:         d.OriginalName,
+		Source:               d.Source,
+		FileCreatorSWVersion: d.FileCreatorSWVersion,
+		UserProfileImport:    d.UserProfileImport,
+		Timezone:             d.Timezone,
+		Title:                d.Title,
+		Description:          d.Description,
+		Tags:                 d.Tags,
+		Visibility:           d.Visibility,
+		SportType:            d.SportType,
+		SubType:              d.SubType,
+		FitSportID:           d.FitSportID,
+		FitSubSportID:        d.FitSubSportID,
+		SportName:            d.SportName,
+		SportProfileName:     d.SportProfileName,
+		SportIndex:           d.SportIndex,
+		NumSessions:          d.NumSessions,
+		IsIndoor:             d.IsIndoor,
+		IsElectric:           d.IsElectric,
+		IsVirtual:            d.IsVirtual,
+		IsCommute:            d.IsCommute,
+		IsManualEntry:        d.IsManualEntry,
+		SportConflictPending: d.SportConflictPending,
+		SwimStroke:           d.SwimStroke,
+		PoolLengthM:          d.PoolLengthM,
+		PoolLengthUnit:       d.PoolLengthUnit,
+		Workout:              d.Workout,
+		WorkoutSteps:         d.WorkoutSteps,
+		WorkoutID:            d.WorkoutID,
+		StartedAt:            d.StartedAt,
+		EndedAt:              d.EndedAt,
+		ElapsedTimeS:         d.ElapsedTimeS,
 	}
+	part.CopyRecordingRowsFrom(d)
+	return part
+}
+
+// CopyRecordingRowsFrom shares the file's samples, detail records and device
+// identity with the activity. Session zones and totals describe a particular
+// window, so the caller selects them separately.
+func (d *ActivityData) CopyRecordingRowsFrom(file *ActivityData) {
+	d.SourceDevice = file.SourceDevice
+	d.RecordingDevice = file.RecordingDevice
+	d.Sensors = file.Sensors
+	d.DeveloperFieldDefs = file.DeveloperFieldDefs
+	d.DeveloperApps = file.DeveloperApps
+	d.LocalTimestamp = file.LocalTimestamp
+	d.LocalTimestampUTC = file.LocalTimestampUTC
+	d.DeviceUtcOffset = file.DeviceUtcOffset
+	d.DeviceTzOffsetQuarters = file.DeviceTzOffsetQuarters
+	d.DiveSettings = file.DiveSettings
+	d.DiveGases = file.DiveGases
+	d.HasGPS = file.HasGPS
+	d.Streams = file.Streams
+	d.TrackPoints = file.TrackPoints
+	d.HasHighRateTrack = file.HasHighRateTrack
+	d.RRIntervals = file.RRIntervals
+	d.HrData = file.HrData
+	d.Events = file.Events
+	d.Laps = file.Laps
+	d.LapTimeInZones = file.LapTimeInZones
+	d.SegmentLaps = file.SegmentLaps
+	d.SegmentLapTimeInZones = file.SegmentLapTimeInZones
+	d.Splits = file.Splits
+	d.SplitSummaries = file.SplitSummaries
+	d.Lengths = file.Lengths
+	d.ClimbProEvents = file.ClimbProEvents
+	d.Sets = file.Sets
+	d.Jumps = file.Jumps
 }

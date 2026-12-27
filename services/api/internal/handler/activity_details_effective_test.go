@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/muktihari/fit/encoder"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -78,6 +77,11 @@ func rvtFITLaps(t *testing.T, sessionDistM float64) []byte {
 		s.AvgSpeed = uint32(math.Round(400.0 / float64(dur) * 1000))
 		msgs = append(msgs, s.ToMesg(nil))
 	}
+	segment := mesgdef.NewSegmentLap(nil)
+	segment.MessageIndex = 0
+	segment.StartTime, segment.Timestamp = at(200), at(600)
+	segment.TotalElapsedTime, segment.TotalDistance = 400*1000, 300*100
+	msgs = append(msgs, segment.ToMesg(nil))
 	s := mesgdef.NewSession(nil)
 	s.StartTime = rvtStart
 	s.Timestamp = rvtStart.Add(rvtDurationS * time.Second)
@@ -171,13 +175,6 @@ func TestDetailsAPI_EffectiveLapsAndSplits(t *testing.T) {
 
 	// Segment laps are adjusted, but their body carries no value field,
 	// so the header names none.
-	start := rvtStart.Add(200 * time.Second)
-	el, dist := 400.0, 300.0
-	if err := e.h.DB.InsertActivitySegmentLaps(e.ctx, id, []model.SegmentLapRecord{{
-		ID: uuid.NewString(), StartTime: &start, TotalElapsedTimeS: &el, TotalDistanceM: &dist,
-	}}); err != nil {
-		t.Fatalf("insert segment lap: %v", err)
-	}
 	if _, fields, err := e.h.DB.GetEffectiveSegmentLaps(e.ctx, id, 50, 0); err != nil || len(fields) == 0 {
 		t.Fatalf("segment laps not adjusted: %v %v", fields, err)
 	}

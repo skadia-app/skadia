@@ -82,12 +82,12 @@ func (e *ivEnv) activity() string {
 			TotalDistanceM: 3 * dur, AvgSpeedMS: 3, MaxSpeedMS: 3.5,
 		}
 	}
-	if err := e.db.InsertSplits(e.ctx, id, []model.SplitRecord{
+	if _, err := e.db.ReplaceRecordingRows(e.ctx, e.userID, id, &model.ActivityData{Splits: []model.SplitRecord{
 		split(0, "interval_warmup", 0, 600),
 		split(1, "interval_active", 600, 1200),
 		split(2, "interval_rest", 1200, 1800),
 		split(3, "interval_active", 1800, 2400),
-	}); err != nil {
+	}}, &model.ActivityData{}, database.RecordingRows{Details: true}); err != nil {
 		e.t.Fatalf("insert splits: %v", err)
 	}
 	return id

@@ -9,12 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivityHrData(ctx context.Context, activityID string, hrs []model.HrDataRecord) error {
-	if len(hrs) == 0 {
-		return nil
-	}
-
-	batch := &pgx.Batch{}
+func queueActivityHrData(batch *pgx.Batch, activityID string, hrs []model.HrDataRecord) {
 	for _, h := range hrs {
 		batch.Queue(`
 			INSERT INTO activity_hr_data (
@@ -25,24 +20,6 @@ func (db *DB) InsertActivityHrData(ctx context.Context, activityID string, hrs [
 			h.FilteredBpm, h.EventTimestamp,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range hrs {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert activity hr data: %w", err)
-		}
-	}
-	return nil
-}
-
-func (db *DB) DeleteActivityHrData(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_hr_data WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete activity hr data: %w", err)
-	}
-	return nil
 }
 
 // GetOwnedActivityHrData reads stored HR samples in the activity's account-bound transaction.

@@ -125,7 +125,7 @@ func TestParserMetricsKeepSportChosenMeanwhile(t *testing.T) {
 	if _, err := db.UpdateActivity(t.Context(), activity.ID, user, &model.ActivityUpdate{SportType: new("hiking"), SubType: new("")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.ReplayParserMetrics(t.Context(), activity.ID, info, data, true, false); err != nil {
+	if _, err := db.ReplayParserMetrics(t.Context(), activity.ID, info, data, true, RecordingRows{}); err != nil {
 		t.Fatal(err)
 	}
 	if !info.SportTypeIsManual || info.SportType != "hiking" {

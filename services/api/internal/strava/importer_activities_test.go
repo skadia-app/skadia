@@ -3,6 +3,7 @@ package strava
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -218,5 +219,41 @@ func TestParseStravaDateTime(t *testing.T) {
 		if got, err := parseStravaDateTime(s); err != nil || !got.Equal(want) {
 			t.Errorf("parseStravaDateTime(%q) = %v, %v, want %v", s, got, err, want)
 		}
+	}
+}
+
+// Exercise every record collection, including newly added row types. Gear,
+// tags and the optional workout plan have separate ownership.
+func TestMergeActivityDataKeepsRecordingRows(t *testing.T) {
+	parsed := &model.ActivityData{SourceDevice: "Synthetic recorder", HasHighRateTrack: true}
+	v := reflect.ValueOf(parsed).Elem()
+	for sf, field := range v.Fields() {
+		name := sf.Name
+		switch name {
+		case "WorkoutSteps", "ImportGearIDs", "ImportGearCandidates", "Tags":
+			continue
+		case "RecordingDevice", "DiveSettings":
+			field.Set(reflect.New(field.Type().Elem()))
+		default:
+			switch field.Kind() {
+			case reflect.Slice:
+				if field.Type().Elem().Kind() == reflect.Struct || name == "RRIntervals" {
+					field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+				}
+			case reflect.Map:
+				field.Set(reflect.MakeMap(field.Type()))
+			}
+		}
+	}
+	base := &model.ActivityData{Title: "Row title", DistanceM: 1200}
+	mergeActivityData(base, parsed)
+	got := reflect.ValueOf(base).Elem()
+	for sf, field := range v.Fields() {
+		if !field.IsZero() && !reflect.DeepEqual(field.Interface(), got.FieldByIndex(sf.Index).Interface()) {
+			t.Errorf("missing recording field %s", sf.Name)
+		}
+	}
+	if base.Title != "Row title" || base.DistanceM != 1200 {
+		t.Fatal("row metadata or totals overwritten")
 	}
 }

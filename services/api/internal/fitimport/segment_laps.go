@@ -49,9 +49,9 @@ func applySegmentLapIdentity(rec *model.SegmentLapRecord, l *mesgdef.SegmentLap)
 		rec.UUID = &l.Uuid
 	}
 	rec.Status = intPtr[int16](l.Status, typedef.SegmentLapStatusInvalid)
-	rec.Manufacturer = intPtr[int16](l.Manufacturer, typedef.ManufacturerInvalid)
+	rec.Manufacturer = detailInt[int16](l.Manufacturer, typedef.ManufacturerInvalid)
 	rec.RepetitionNum = intPtr[int32](l.RepetitionNum, basetype.Uint16Invalid)
-	rec.WktStepIndex = intPtr[int16](l.WktStepIndex, typedef.MessageIndexInvalid)
+	rec.WktStepIndex = detailInt[int16](l.WktStepIndex, typedef.MessageIndexInvalid)
 }
 
 func timePtr(t time.Time) *time.Time {
@@ -97,8 +97,8 @@ func applySegmentLapTotals(rec *model.SegmentLapRecord, l *mesgdef.SegmentLap) {
 	rec.TotalDescentM = intPtr[int32](l.TotalDescent, basetype.Uint16Invalid)
 	rec.TotalFractionalAscentM = scaledPtr(l.TotalFractionalAscentScaled())
 	rec.TotalFractionalDescentM = scaledPtr(l.TotalFractionalDescentScaled())
-	rec.TotalCycles = intPtr[int32](l.TotalCycles, basetype.Uint32Invalid)
-	rec.TotalWorkJ = intPtr[int32](l.TotalWork, basetype.Uint32Invalid)
+	rec.TotalCycles = detailInt[int32](l.TotalCycles, basetype.Uint32Invalid)
+	rec.TotalWorkJ = detailInt[int32](l.TotalWork, basetype.Uint32Invalid)
 	rec.TotalCalories = intPtr[int32](l.TotalCalories, basetype.Uint16Invalid)
 	rec.TotalFatCalories = intPtr[int32](l.TotalFatCalories, basetype.Uint16Invalid)
 }
@@ -124,9 +124,9 @@ func applySegmentLapSensors(rec *model.SegmentLapRecord, l *mesgdef.SegmentLap) 
 	rec.AvgFractionalCadence = scaledPtr(l.AvgFractionalCadenceScaled())
 	rec.MaxFractionalCadence = scaledPtr(l.MaxFractionalCadenceScaled())
 	rec.TotalFractionalCycles = scaledPtr(l.TotalFractionalCyclesScaled())
-	rec.AvgPowerW = intPtr[int16](l.AvgPower, basetype.Uint16Invalid)
-	rec.MaxPowerW = intPtr[int16](l.MaxPower, basetype.Uint16Invalid)
-	rec.NormalizedPowerW = intPtr[int16](l.NormalizedPower, basetype.Uint16Invalid)
+	rec.AvgPowerW = detailInt[int16](l.AvgPower, basetype.Uint16Invalid)
+	rec.MaxPowerW = detailInt[int16](l.MaxPower, basetype.Uint16Invalid)
+	rec.NormalizedPowerW = detailInt[int16](l.NormalizedPower, basetype.Uint16Invalid)
 	rec.AvgTemperatureC = intPtr[int16](l.AvgTemperature, basetype.Sint8Invalid)
 	rec.MaxTemperatureC = intPtr[int16](l.MaxTemperature, basetype.Sint8Invalid)
 }

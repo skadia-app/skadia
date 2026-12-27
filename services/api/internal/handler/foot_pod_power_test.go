@@ -82,7 +82,7 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 				laps[i] = model.LapRecord{ID: uuid.NewString(), MessageIndex: i, StartTime: start, EndTime: start.Add(seconds / 2 * time.Second),
 					AvgPowerW: 111, MaxPowerW: 111, NormalizedPowerW: 111}
 			}
-			if err := f.h.DB.InsertLaps(t.Context(), id, laps); err != nil {
+			if _, err := f.h.DB.ReplaceRecordingRows(t.Context(), f.userID, id, &model.ActivityData{Laps: laps}, &model.ActivityData{}, database.RecordingRows{Details: true}); err != nil {
 				t.Fatal(err)
 			}
 			if c.windowS < seconds {

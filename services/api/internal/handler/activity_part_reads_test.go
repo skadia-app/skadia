@@ -72,10 +72,11 @@ func newActivityPartFixture(t *testing.T, pool *pgxpool.Pool) activityPartFixtur
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.InsertDiveSettings(ctx, model.DiveSettings{ActivityID: f.dive, GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025}); err != nil {
-		t.Fatal(err)
+	diveRows := &model.ActivityData{
+		DiveSettings: &model.DiveSettings{GfLow: 35, GfHigh: 75, WaterType: "salt", WaterDensity: 1025},
+		DiveGases:    []model.DiveGas{{OxygenPct: 21, Status: "enabled", Mode: "open_circuit"}},
 	}
-	if err := db.InsertDiveGases(ctx, []model.DiveGas{{ActivityID: f.dive, OxygenPct: 21, Status: "enabled", Mode: "open_circuit"}}); err != nil {
+	if _, err := db.ReplaceRecordingRows(ctx, f.account, f.dive, diveRows, diveRows, database.RecordingRows{Dive: true}); err != nil {
 		t.Fatal(err)
 	}
 

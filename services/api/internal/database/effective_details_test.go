@@ -27,11 +27,25 @@ var edCuts = []int{0, 900, 1900, 2750, 3600}
 
 func edAt(s int) time.Time { return vtStart.Add(time.Duration(s) * time.Second) }
 
-// edLaps inserts one device lap per pair of cuts. The device values are
+func (e *vtEnv) edDetails(id string, cuts []int, withSplits bool) {
+	e.t.Helper()
+	d := &model.ActivityData{}
+	if len(cuts) > 0 {
+		d.Laps = edLaps(cuts)
+	}
+	if withSplits {
+		d.Splits, d.SplitSummaries = edSplits()
+		d.SegmentLaps = edSegmentLaps()
+	}
+	if _, err := e.db.ReplaceRecordingRows(e.ctx, e.user, id, d, d, RecordingRows{Details: true}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// edLaps returns one device lap per pair of cuts. The device values are
 // recognisable: distance 500 m, an average speed over 0.9 × the timer time
 // (so the device time base differs from the timer time), heart rate 120.
-func (e *vtEnv) edLaps(id string, cuts []int) {
-	e.t.Helper()
+func edLaps(cuts []int) []model.LapRecord {
 	laps := make([]model.LapRecord, 0, len(cuts)-1)
 	for i := range len(cuts) - 1 {
 		dur := float64(cuts[i+1] - cuts[i])
@@ -43,9 +57,7 @@ func (e *vtEnv) edLaps(id string, cuts []int) {
 			TotalAscentM: 11, TotalDescentM: 7, AvgHeartRate: 120,
 		})
 	}
-	if err := e.db.InsertLaps(e.ctx, id, laps); err != nil {
-		e.t.Fatalf("insert laps: %v", err)
-	}
+	return laps
 }
 
 // edEffectiveD returns D(t) of the effective stream: the largest effective
@@ -127,7 +139,7 @@ func TestEffectiveLaps_GPSDecisionTiles(t *testing.T) {
 	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
 		t.Fatalf("decision %s", vtDecision(d))
 	}
-	e.edLaps(id, edCuts)
+	e.edDetails(id, edCuts, false)
 	dist, maxSpeed := e.esTotals(id)
 	D := e.edEffectiveD(id)
 	if D(edAt(0)) <= 0 {
@@ -202,7 +214,7 @@ func TestEffectiveLaps_GroupDecisionSumsToApplied(t *testing.T) {
 		t.Fatalf("decision %s", vtDecision(d))
 	}
 
-	e.edLaps(own, edCuts)
+	e.edDetails(own, edCuts, false)
 	laps, fields, err := e.db.GetEffectiveLaps(e.ctx, own)
 	if err != nil {
 		t.Fatalf("effective laps: %v", err)
@@ -231,7 +243,7 @@ func TestEffectiveLaps_RecordingElevationAndMovingTime(t *testing.T) {
 		if vtDecision(rows[valuecheck.MetricElevation]) != "auto/recording" || rows[valuecheck.MetricDistance].Decision != nil && rows[valuecheck.MetricDistance].Decision.Source != valuecheck.SourceFile {
 			t.Fatalf("decisions: elevation %s distance %s", vtDecision(rows[valuecheck.MetricElevation]), vtDecision(rows[valuecheck.MetricDistance]))
 		}
-		e.edLaps(id, edCuts)
+		e.edDetails(id, edCuts, false)
 		raw, _ := e.db.GetLaps(e.ctx, id)
 		laps, fields, err := e.db.GetEffectiveLaps(e.ctx, id)
 		if err != nil {
@@ -286,7 +298,7 @@ func TestEffectiveLaps_RecordingElevationAndMovingTime(t *testing.T) {
 		if vtDecision(rows[valuecheck.MetricMovingTime]) != "auto/recording" || vtDecision(rows[valuecheck.MetricElevation]) == "auto/recording" {
 			t.Fatalf("decisions: moving %s elevation %s", vtDecision(rows[valuecheck.MetricMovingTime]), vtDecision(rows[valuecheck.MetricElevation]))
 		}
-		e.edLaps(id, edCuts)
+		e.edDetails(id, edCuts, false)
 		raw, _ := e.db.GetLaps(e.ctx, id)
 		laps, fields, err := e.db.GetEffectiveLaps(e.ctx, id)
 		if err != nil {
@@ -318,9 +330,7 @@ func TestEffectiveDetails_FileOnlyIsRaw(t *testing.T) {
 	ref := vtReference(t, vtDefaultHike())
 	id := e.activity(vtAct{})
 	e.apply(id, TotalsOptions{File: vtPlausible(ref)})
-	e.edLaps(id, edCuts)
-	e.edSplits(id)
-	e.edSegmentLaps(id)
+	e.edDetails(id, edCuts, true)
 
 	src, err := LoadEffectiveDetailSources(e.ctx, e.pool, id)
 	if err != nil {
@@ -366,11 +376,10 @@ func TestEffectiveDetails_FileOnlyIsRaw(t *testing.T) {
 	}
 }
 
-// edSplits inserts two "active" splits tiling the first half, one
+// edSplits returns two "active" splits tiling the first half, one
 // "rest" split over the stop, an active split without a start time, a
 // summary per split type and one for a type without splits.
-func (e *vtEnv) edSplits(id string) {
-	e.t.Helper()
+func edSplits() ([]model.SplitRecord, []model.SplitSummaryRecord) {
 	split := func(i int, typ string, from, to int) model.SplitRecord {
 		dur := float64(to - from)
 		return model.SplitRecord{
@@ -383,23 +392,18 @@ func (e *vtEnv) edSplits(id string) {
 	noStart := split(3, "active", 0, 100)
 	noStart.StartTime, noStart.EndTime = time.Time{}, time.Time{}
 	splits := []model.SplitRecord{split(0, "active", 0, 700), split(1, "active", 700, 1500), split(2, "rest", 1500, 1800), noStart}
-	if err := e.db.InsertSplits(e.ctx, id, splits); err != nil {
-		e.t.Fatalf("insert splits: %v", err)
-	}
+
 	sums := []model.SplitSummaryRecord{
 		{MessageIndex: 0, SplitType: "active", NumSplits: 3, TotalTimerTimeS: 1600, TotalMovingTimeS: 1600, TotalDistanceM: 1200, TotalAscentM: 15, TotalDescentM: 9, AvgSpeedMS: 0.9, MaxSpeedMS: 8.5, AvgHeartRate: 130},
 		{MessageIndex: 1, SplitType: "rest", NumSplits: 1, TotalTimerTimeS: 300, TotalDistanceM: 400, AvgSpeedMS: 1.1, MaxSpeedMS: 8.5},
 		{MessageIndex: 2, SplitType: "warmup", NumSplits: 0, TotalTimerTimeS: 60, TotalDistanceM: 50, AvgSpeedMS: 0.8, MaxSpeedMS: 1.2},
 	}
-	if err := e.db.InsertSplitSummaries(e.ctx, id, sums); err != nil {
-		e.t.Fatalf("insert split summaries: %v", err)
-	}
+	return splits, sums
 }
 
-// edSegmentLaps inserts two segment laps (start + elapsed, no end) and one
+// edSegmentLaps returns two segment laps (start + elapsed, no end) and one
 // without a start time.
-func (e *vtEnv) edSegmentLaps(id string) {
-	e.t.Helper()
+func edSegmentLaps() []model.SegmentLapRecord {
 	seg := func(i int16, from, dur int) model.SegmentLapRecord {
 		el := float64(dur)
 		return model.SegmentLapRecord{
@@ -411,9 +415,7 @@ func (e *vtEnv) edSegmentLaps(id string) {
 	}
 	noStart := seg(2, 0, 100)
 	noStart.StartTime = nil
-	if err := e.db.InsertActivitySegmentLaps(e.ctx, id, []model.SegmentLapRecord{seg(0, 200, 400), seg(1, 2000, 600), noStart}); err != nil {
-		e.t.Fatalf("insert segment laps: %v", err)
-	}
+	return []model.SegmentLapRecord{seg(0, 200, 400), seg(1, 2000, 600), noStart}
 }
 
 func TestEffectiveSplitsAndSegmentLaps_GPSDecision(t *testing.T) {
@@ -424,8 +426,7 @@ func TestEffectiveSplitsAndSegmentLaps_GPSDecision(t *testing.T) {
 	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
 		t.Fatalf("decision %s", vtDecision(d))
 	}
-	e.edSplits(id)
-	e.edSegmentLaps(id)
+	e.edDetails(id, nil, true)
 	D := e.edEffectiveD(id)
 
 	rawSplits, _ := e.db.GetSplits(e.ctx, id)
@@ -509,7 +510,7 @@ func TestEffectiveLaps_LapWithoutStartUnchanged(t *testing.T) {
 	ref := vtReference(t, vtDefaultHike())
 	id := e.activity(vtAct{})
 	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
-	e.edLaps(id, edCuts)
+	e.edDetails(id, edCuts, false)
 	e.exec(`UPDATE activity_laps SET start_time = NULL WHERE activity_id = $1 AND message_index = 2`, id)
 	e.exec(`UPDATE activity_laps SET end_time = NULL WHERE activity_id = $1 AND message_index = 3`, id)
 	e.exec(`UPDATE activity_laps SET avg_speed_ms = NULL, total_timer_time_s = NULL, total_moving_time_s = NULL,

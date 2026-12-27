@@ -126,10 +126,10 @@ func applyDiveEquipment(data *model.ActivityData, diveSettingsMsg *mesgdef.DiveS
 			ds.SafetyStopEnabled = diveSettingsMsg.SafetyStopEnabled == 1
 		}
 		if diveSettingsMsg.SafetyStopTime != basetype.Uint16Invalid {
-			ds.SafetyStopTimeS = int(diveSettingsMsg.SafetyStopTime)
+			ds.SafetyStopTimeS = new(int(diveSettingsMsg.SafetyStopTime))
 		}
 		if diveSettingsMsg.RepeatDiveInterval != basetype.Uint16Invalid {
-			ds.RepeatDiveIntervalS = int(diveSettingsMsg.RepeatDiveInterval)
+			ds.RepeatDiveIntervalS = new(int(diveSettingsMsg.RepeatDiveInterval))
 		}
 		if diveSettingsMsg.CcrLowSetpoint != basetype.Uint8Invalid {
 			ds.CcrLowSetpoint = diveSettingsMsg.CcrLowSetpointScaled()

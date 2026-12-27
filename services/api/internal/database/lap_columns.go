@@ -75,7 +75,7 @@ func lapInsertValues(l *model.LapRecord) []any {
 		nilIfZeroInt(l.AvgPowerW), nilIfZeroInt(l.MaxPowerW), nilIfZeroInt(l.NormalizedPowerW),
 		nilIfZeroInt(l.AvgTemperatureC),
 		nilIfZeroF64(l.StartLat), nilIfZeroF64(l.StartLng), nilIfZeroF64(l.EndLat), nilIfZeroF64(l.EndLng),
-		nilIfZeroInt(l.TotalWorkJ), nilIfEmpty(l.Intensity), nilIfEmpty(l.SwimStroke),
+		recordingCount(l.TotalWorkJ), nilIfEmpty(l.Intensity), nilIfEmpty(l.SwimStroke),
 		nilIfZeroInt(l.NumLengths), nilIfZeroInt(l.NumActiveLengths),
 		nilIfZeroF64(l.AvgAltitudeM), nilIfZeroF64(l.MaxAltitudeM), nilIfZeroF64(l.MinAltitudeM),
 		// Cycles/Strokes

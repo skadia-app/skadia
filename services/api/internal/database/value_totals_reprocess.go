@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -183,12 +182,11 @@ func (db *DB) KeepRecordedAltitudeForParsedStreamsTx(ctx context.Context, tx pgx
 // ReplayParserMetrics commits the timing evidence and the metrics it
 // supports together. An explicit details refresh replaces all events and
 // laps. Otherwise preserve non-timer events, lap IDs and unrelated fields.
-func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *ReprocessInfo, data *model.ActivityData, rewriteSport, details bool) error {
+func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *ReprocessInfo, data *model.ActivityData, rewriteSport bool, rows RecordingRows) (RecordingWrite, error) {
+	rows.timingOnly = !rows.Details
+	var write RecordingWrite
 	var change TotalsChange
 	apply := func(ctx context.Context, tx pgx.Tx) error {
-		if err := LockActivityStreamsTx(ctx, tx, id); err != nil {
-			return err
-		}
 		current, err := LockReprocessInfoTx(ctx, tx, info.UserID, id)
 		if err != nil {
 			return err
@@ -196,23 +194,9 @@ func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *Reproces
 		if current == nil || current.ReprocessOriginal != info.ReprocessOriginal || current.ImportPending {
 			return errors.New("recording changed before metrics update")
 		}
-		if details {
-			if err := ReplaceLapsTx(ctx, tx, id, data.Laps); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1`, id); err != nil {
-				return err
-			}
-			if err := insertActivityEvents(ctx, tx, id, data.Events); err != nil {
-				return err
-			}
-		} else {
-			if err := ReconcileLapTimingTx(ctx, tx, id, data); err != nil {
-				return err
-			}
-			if err := ReplaceTimerEventsTx(ctx, tx, id, data.Events, time.Time{}, time.Time{}); err != nil {
-				return err
-			}
+		write, err = replaceRecordingRowsTx(ctx, tx, id, data, data, rows)
+		if err != nil {
+			return err
 		}
 		keepOrigin, err := hasFusionReplayOrigin(ctx, tx, info.UserID, id)
 		if err != nil {
@@ -224,19 +208,26 @@ func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *Reproces
 		change, err = db.writeParserMetricsTx(ctx, tx, id, data, parserMetricsOptions{
 			includeSportAndModifiers: rewriteSport && !current.SportTypeIsManual,
 			keepFusionOrigin:         keepOrigin,
+			bulk:                     rows.Bulk,
 		})
 		return err
 	}
-	var err error
-	if rewriteSport {
-		err = db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{id}, apply)
-	} else {
-		err = db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error { return apply(ctx, tx) })
+	for attempt := 0; ; attempt++ {
+		var err error
+		if rewriteSport {
+			lockStreams := func(tx pgx.Tx) error { return LockActivityStreamsTx(ctx, tx, id) }
+			err = db.withSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", info.UserID, []string{id}, lockStreams, apply)
+		} else {
+			err = db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error { return apply(ctx, tx) })
+		}
+		if err == nil {
+			break
+		}
+		if !rows.retry(ctx, err, attempt) {
+			return RecordingWrite{}, err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	return db.afterParserMetrics(ctx, id, change)
+	return write, db.afterParserMetrics(ctx, id, change)
 }
 
 // applyParserMetricsTx writes the parser metrics of a reprocessed file and
@@ -271,7 +262,7 @@ func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update activity metrics: %w", err)
 	}
-	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: FileTotalsFromData(data)})
+	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: FileTotalsFromData(data), Bulk: opts.bulk})
 	if err != nil || !changed {
 		return ch, err
 	}

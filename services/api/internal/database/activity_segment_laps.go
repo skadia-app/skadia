@@ -90,36 +90,13 @@ func segmentLapFields(l *model.SegmentLapRecord) []any {
 	}
 }
 
-func (db *DB) InsertActivitySegmentLaps(ctx context.Context, activityID string, laps []model.SegmentLapRecord) error {
-	if len(laps) == 0 {
-		return nil
-	}
-
-	batch := &pgx.Batch{}
+func queueActivitySegmentLaps(batch *pgx.Batch, activityID string, laps []model.SegmentLapRecord) {
 	insert := `INSERT INTO activity_segment_laps (` + segmentLapColumnsSQL + `, activity_id)
 		VALUES (` + sqlParameters(1, len(sqlColumnNames(segmentLapColumnsSQL))+1) + `)
 		ON CONFLICT (activity_id, message_index) DO NOTHING`
 	for i := range laps {
 		batch.Queue(insert, append(segmentLapFields(&laps[i]), activityID)...)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range laps {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert activity segment lap: %w", err)
-		}
-	}
-	return nil
-}
-
-func (db *DB) DeleteActivitySegmentLaps(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_segment_laps WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete activity segment laps: %w", err)
-	}
-	return nil
 }
 
 func (db *DB) GetActivitySegmentLaps(ctx context.Context, activityID string, limit, offset int) ([]model.SegmentLapRecord, error) {

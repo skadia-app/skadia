@@ -21,7 +21,7 @@ func TestExtractSegmentLaps_AllFields(t *testing.T) {
 	l.Name = "Example climb"
 	l.Uuid = "example-segment"
 	l.Status = typedef.SegmentLapStatusFail
-	l.Manufacturer = 40000 // wraps around in the signed column type
+	l.Manufacturer = 30000
 	l.Sport = typedef.SportCycling
 	l.SubSport = typedef.SubSportMountain
 	l.Event = typedef.EventLap
@@ -119,7 +119,7 @@ func TestExtractSegmentLaps_AllFields(t *testing.T) {
 		Name:                           new("Example climb"),
 		UUID:                           new("example-segment"),
 		Status:                         new(int16(1)),
-		Manufacturer:                   new(int16(40000 - 65536)),
+		Manufacturer:                   new(int16(30000)),
 		Sport:                          new(int16(2)),
 		SubSport:                       new(int16(8)),
 		Event:                          new(int16(9)),

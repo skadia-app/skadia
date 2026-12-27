@@ -104,7 +104,7 @@ func applyLapPosition(rec *model.LapRecord, l *mesgdef.Lap) {
 
 // applyLapCycles sets cycles, strokes and fractional cadence of a lap.
 func applyLapCycles(rec *model.LapRecord, l *mesgdef.Lap) {
-	rec.TotalCycles = intPtr[int32](l.TotalCycles, basetype.Uint32Invalid)
+	rec.TotalCycles = detailInt[int32](l.TotalCycles, basetype.Uint32Invalid)
 	rec.AvgStrokeDistanceM = scaledPtr(l.AvgStrokeDistanceScaled())
 	rec.FirstLengthIndex = intPtr[int32](l.FirstLengthIndex, basetype.Uint16Invalid)
 	rec.AvgFractionalCadence = scaledPtr(l.AvgFractionalCadenceScaled())
@@ -214,6 +214,6 @@ func applyLapScoresAndReferences(rec *model.LapRecord, l *mesgdef.Lap) {
 	rec.PlayerScore = intPtr[int32](l.PlayerScore, basetype.Uint16Invalid)
 	rec.OpponentScore = intPtr[int32](l.OpponentScore, basetype.Uint16Invalid)
 	rec.RepetitionNum = intPtr[int32](l.RepetitionNum, basetype.Uint16Invalid)
-	rec.WktStepIndex = intPtr[int16](l.WktStepIndex, typedef.MessageIndexInvalid)
+	rec.WktStepIndex = detailInt[int16](l.WktStepIndex, typedef.MessageIndexInvalid)
 	rec.EventGroup = intPtr[int16](l.EventGroup, basetype.Uint8Invalid)
 }

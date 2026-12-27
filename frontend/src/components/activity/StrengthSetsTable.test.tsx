@@ -21,6 +21,16 @@ describe('StrengthSetsTable', () => {
     await i18n.changeLanguage('de')
   })
 
+  it('keeps the first exercise and treats missing positions as unknown', () => {
+    const sets = [
+      activitySet({ exercise_categories: [7, -1], exercise_subtypes: [3, -1] }),
+      activitySet({ exercise_categories: [-1, 7] }),
+    ]
+    render(<StrengthSetsTable sets={sets} />)
+    expect(screen.getByText(i18n.t('activityDetail.strengthSets.exercises.curls'))).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('activityDetail.strengthSets.unknown'))).toBeInTheDocument()
+  })
+
   it('formats FIT kilogram display-unit weights without changing the stored kg value', () => {
     render(<StrengthSetsTable sets={[activitySet({ weight_display_unit: 1 })]} />)
 

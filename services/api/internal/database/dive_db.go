@@ -53,10 +53,8 @@ func (db *DB) GetOwnedActivityDiveInfo(ctx context.Context, userID, activityID s
 	return result, nil
 }
 
-// InsertDiveSettings inserts a DiveSettings record for the given activity.
-// On conflict (re-import) the existing row is left unchanged.
-func (db *DB) InsertDiveSettings(ctx context.Context, ds model.DiveSettings) error {
-	_, err := db.Pool.Exec(ctx,
+func queueDiveSettings(batch *pgx.Batch, id string, ds model.DiveSettings) {
+	batch.Queue(
 		`INSERT INTO activity_dive_settings (
 			activity_id, gf_low, gf_high, water_type, water_density,
 			deco_model, po2_warn, po2_critical, po2_deco,
@@ -65,13 +63,12 @@ func (db *DB) InsertDiveSettings(ctx context.Context, ds model.DiveSettings) err
 			ccr_high_setpoint, ccr_high_setpoint_depth_m
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (activity_id) DO NOTHING`,
-		ds.ActivityID, ds.GfLow, ds.GfHigh, ds.WaterType, ds.WaterDensity,
+		id, ds.GfLow, ds.GfHigh, ds.WaterType, ds.WaterDensity,
 		ds.DecoModel, ds.Po2Warn, ds.Po2Critical, ds.Po2Deco,
-		ds.SafetyStopEnabled, ds.SafetyStopTimeS, ds.RepeatDiveIntervalS,
+		ds.SafetyStopEnabled, recordingSmallInt(ds.SafetyStopTimeS), recordingSmallInt(ds.RepeatDiveIntervalS),
 		ds.CcrLowSetpoint, ds.CcrLowSetpointDepthM,
 		ds.CcrHighSetpoint, ds.CcrHighSetpointDepthM,
 	)
-	return err
 }
 
 // getDiveSettings returns the stored settings, or nil when absent.
@@ -102,22 +99,14 @@ func getDiveSettings(ctx context.Context, q Querier, activityID string) (*model.
 	return &ds, nil
 }
 
-// InsertDiveGases inserts all DiveGas records for the given activity.
-// On conflict (re-import, same gas_index) the existing row is left unchanged.
-func (db *DB) InsertDiveGases(ctx context.Context, gases []model.DiveGas) error {
-	for _, g := range gases {
-		_, err := db.Pool.Exec(ctx,
-			`INSERT INTO activity_dive_gases (
+func queueDiveGas(batch *pgx.Batch, id string, g model.DiveGas) {
+	batch.Queue(
+		`INSERT INTO activity_dive_gases (
 				activity_id, gas_index, helium_pct, oxygen_pct, status, mode
 			) VALUES ($1,$2,$3,$4,$5,$6)
 			ON CONFLICT (activity_id, gas_index) DO NOTHING`,
-			g.ActivityID, g.GasIndex, g.HeliumPct, g.OxygenPct, g.Status, g.Mode,
-		)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		id, g.GasIndex, g.HeliumPct, g.OxygenPct, g.Status, g.Mode,
+	)
 }
 
 func getDivePo2Stats(ctx context.Context, q Querier, activityID string) (*model.DivePo2Stats, error) {

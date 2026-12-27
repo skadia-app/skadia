@@ -45,7 +45,7 @@ func (db *DB) WithSystemModifierTagSyncSuspended(
 	activityIDs []string,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
-	return db.withSystemModifierTagSyncSuspended(ctx, caller, "", activityIDs, fn)
+	return db.withSystemModifierTagSyncSuspended(ctx, caller, "", activityIDs, nil, fn)
 }
 
 // WithSystemModifierTagSyncSuspendedForUser is WithSystemModifierTagSyncSuspended
@@ -59,7 +59,7 @@ func (db *DB) WithSystemModifierTagSyncSuspendedForUser(
 	activityIDs []string,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
-	return db.withSystemModifierTagSyncSuspended(ctx, caller, userID, activityIDs, fn)
+	return db.withSystemModifierTagSyncSuspended(ctx, caller, userID, activityIDs, nil, fn)
 }
 
 func (db *DB) withSystemModifierTagSyncSuspended(
@@ -67,6 +67,7 @@ func (db *DB) withSystemModifierTagSyncSuspended(
 	caller string,
 	userID string,
 	activityIDs []string,
+	beforeActivities func(pgx.Tx) error,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) (err error) {
 	if fn == nil {
@@ -161,6 +162,14 @@ func (db *DB) withSystemModifierTagSyncSuspended(
 				err = fmt.Errorf("lock lifecycle: %w", e)
 				return err
 			}
+		}
+	}
+
+	// A recording replay must hold the stream lock before the activity
+	// row, including when a sport rewrite needs the modifier sync gate.
+	if beforeActivities != nil {
+		if err := beforeActivities(tx); err != nil {
+			return err
 		}
 	}
 

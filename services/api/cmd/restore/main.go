@@ -691,9 +691,8 @@ func restoreOne(
 
 	inserted := activityID == ""
 	if inserted {
-		// Neue Aktivität: Kern-Einfügung (activity + user_files + file_id) in einer Transaktion.
-		// Sub-Daten (streams, track, etc.) werden danach best-effort eingefügt —
-		// identisch zum normalen Importer-Pattern (service.go PostProcess).
+		// Commit the activity and file link together. A failure restoring
+		// dependent data below leaves this restore marked partial.
 		var activity *model.Activity
 		txErr := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 			// InsertActivity direkt über TX ausführen um die Aktivitäts-Einfügung
@@ -748,9 +747,12 @@ func restoreOne(
 			return "", "", txErr
 		}
 
-		// Sub-Daten best-effort außerhalb TX (identisch zum normalen Importer-Pattern).
+		unlock, err := db.AcquireActivityPostProcessLock(ctx, activityID)
+		if err != nil {
+			return "", activityID, err
+		}
+		defer unlock()
 
-		// Streams einfügen.
 		if len(actData.Streams) > 0 {
 			if err := db.InsertStreams(ctx, activityID, actData.Streams); err != nil {
 				slog.Warn("insert streams fehlgeschlagen", "id", activityID, "error", err)
@@ -758,9 +760,16 @@ func restoreOne(
 			}
 		}
 
+		// Timer events and sensor types are inputs to the totals check.
+		write, err := db.ReplaceRecordingRows(ctx, userID, activityID, actData, actData, database.AllRecordingRows())
+		if err != nil {
+			slog.Warn("restore recording rows failed", "id", activityID, "error", err)
+			subErr = err
+		}
+
 		// Store the parsed totals as file values and check them against the
 		// stored stream; runs without a stream too (eligibility decides).
-		if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: importer.FileTotals(actData)}); err != nil {
+		if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: importer.FileTotals(actData), Recording: write}); err != nil {
 			slog.Warn("apply activity totals fehlgeschlagen", "id", activityID, "error", err)
 			subErr = err
 		}
@@ -769,62 +778,6 @@ func restoreOne(
 		if len(actData.TrackPoints) > 0 {
 			if err := db.InsertTrack(ctx, activityID, actData.TrackPoints); err != nil {
 				slog.Warn("insert track fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-
-		// R-R-Intervalle (FIT only).
-		if len(actData.RRIntervals) > 0 {
-			if err := db.InsertRRIntervals(ctx, activityID, actData.RRIntervals); err != nil {
-				slog.Warn("insert rr intervals fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-
-		// Laps, Splits, Lengths, ClimbPro.
-		if len(actData.Laps) > 0 {
-			if err := db.InsertLaps(ctx, activityID, actData.Laps); err != nil {
-				slog.Warn("insert laps fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-		if len(actData.Splits) > 0 {
-			if err := db.InsertSplits(ctx, activityID, actData.Splits); err != nil {
-				slog.Warn("insert splits fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-		if len(actData.SplitSummaries) > 0 {
-			if err := db.InsertSplitSummaries(ctx, activityID, actData.SplitSummaries); err != nil {
-				slog.Warn("insert split summaries fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-		if len(actData.Lengths) > 0 {
-			if err := db.InsertLengths(ctx, activityID, actData.Lengths); err != nil {
-				slog.Warn("insert lengths fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-		if len(actData.ClimbProEvents) > 0 {
-			if err := db.InsertClimbProEvents(ctx, activityID, actData.ClimbProEvents); err != nil {
-				slog.Warn("insert climb pro fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-
-		// Sensoren.
-		if len(actData.Sensors) > 0 {
-			if err := db.InsertSensors(ctx, activityID, actData.Sensors); err != nil {
-				slog.Warn("insert sensors fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
-
-		// Time-in-Zones.
-		if len(actData.TimeInZoneData) > 0 {
-			if err := db.SaveTimeInZones(ctx, activityID, nil, nil, actData.TimeInZoneData); err != nil {
-				slog.Warn("save time in zones fehlgeschlagen", "id", activityID, "error", err)
 				subErr = err
 			}
 		}

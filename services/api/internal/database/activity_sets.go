@@ -9,12 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func (db *DB) InsertActivitySets(ctx context.Context, activityID string, sets []model.SetRecord) error {
-	if len(sets) == 0 {
-		return nil
-	}
-
-	batch := &pgx.Batch{}
+func queueActivitySets(batch *pgx.Batch, activityID string, sets []model.SetRecord) {
 	for _, s := range sets {
 		batch.Queue(`
 			INSERT INTO activity_sets (
@@ -34,24 +29,6 @@ func (db *DB) InsertActivitySets(ctx context.Context, activityID string, sets []
 			s.WktStepIndex,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range sets {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert activity set: %w", err)
-		}
-	}
-	return nil
-}
-
-func (db *DB) DeleteActivitySets(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_sets WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete activity sets: %w", err)
-	}
-	return nil
 }
 
 // GetOwnedActivitySets reads an account's activity sets under the request role.
