@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,14 +156,24 @@ func TestMigration_SegmentVersionValidityAndMatchMetadata_RejectsOverlappingVers
 	_, err = tx.Exec(ctx, `
 		INSERT INTO segment_versions (
 			segment_id, version_number, track, valid_from, created_by,
-			valid_from_at, valid_until_at, validity_basis
+			valid_from_at, valid_until_at, validity_basis,
+			eligibility_segment_type, eligibility_sport_group,
+			eligibility_allowed_predicates_set, eligibility_bidirectional,
+			eligibility_visibility, eligibility_elevation_kind,
+			climb_type, terrain_type
 		)
 		VALUES (
 			$1, 2, ST_GeomFromText('LINESTRING(8 49, 8.02 49.02)', 4326),
-			'2026-01-15', $2, '2026-01-15T00:00:00Z', '2026-03-01T00:00:00Z', 'editor_asserted'
+			'2026-01-15', $2, '2026-01-15T00:00:00Z', '2026-03-01T00:00:00Z', 'editor_asserted',
+			'standard', 'bike', false, true, 'public', 'flat',
+			'standard', 'standard'
 		)`, segmentID, userID)
 	if err == nil {
 		t.Fatal("expected overlapping version validity to fail")
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != "23P01" || pgErr.ConstraintName != "segment_versions_course_gps_v1_no_overlap" {
+		t.Fatalf("overlap error = %v, want 23P01 on segment_versions_course_gps_v1_no_overlap", err)
 	}
 }
 

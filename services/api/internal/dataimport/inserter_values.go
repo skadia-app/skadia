@@ -10,12 +10,10 @@ import (
 // older exports were written. Those exports may carry an explicit NULL, which
 // the target now rejects; omitting the column lets the default apply instead.
 //
-// This is deliberately an explicit list rather than every NOT NULL + default
-// column: some tables (e.g. segment_versions eligibility_* snapshot columns)
-// have BEFORE INSERT triggers that derive a value from other rows when the
-// incoming value is NULL, and substituting the column default would bypass
-// that derivation. The activities flags below have no such NULL-specific
-// derivation: sync_system_flags_and_tags coalesces is_indoor to false before
+// Keep this list explicit. A BEFORE INSERT trigger may use NULL to derive a
+// value from another row. Applying a default first would skip that derivation.
+// The activities flags below have no such NULL-specific derivation.
+// sync_system_flags_and_tags coalesces is_indoor to false before
 // OR-ing in the 'Indoor' tag, so the default yields the same result.
 var nullDefaultColumns = map[string]map[string]bool{
 	"activities":    {"is_indoor": true, "hide_map": true, "is_round_trip": true},

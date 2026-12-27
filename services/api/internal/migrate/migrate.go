@@ -288,6 +288,10 @@ func registerTables(ctx context.Context, db migrationDB) error {
 	if err != nil {
 		return fmt.Errorf("encode shared table predicates: %w", err)
 	}
+	return registerTablesWithRules(ctx, db, shared)
+}
+
+func registerTablesWithRules(ctx context.Context, db migrationDB, shared []byte) error {
 	var issues, partitions []string
 	if err := db.QueryRow(ctx, `SELECT skadia_rules.register_tables($1::jsonb),
         ARRAY(SELECT DISTINCT rel FROM skadia_rules.partition_grants)`, shared).Scan(&issues, &partitions); err != nil {

@@ -59,6 +59,8 @@ type SegmentVersionSnapshotRow struct {
 	EligibilityBidirectional        bool                      `json:"eligibility_bidirectional"`
 	EligibilityVisibility           string                    `json:"eligibility_visibility"`
 	EligibilityElevationKind        string                    `json:"eligibility_elevation_kind"`
+	ClimbType                       string                    `json:"climb_type"`
+	TerrainType                     string                    `json:"terrain_type"`
 	Controls                        []model.CheckpointControl `json:"controls,omitempty"`
 }
 
@@ -119,7 +121,8 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 		       eligibility_segment_type, eligibility_sport_group,
 		       COALESCE(eligibility_allowed_predicates, 'null'::jsonb),
 		       eligibility_allowed_predicates_set, eligibility_bidirectional,
-		       eligibility_visibility, eligibility_elevation_kind
+		       eligibility_visibility, eligibility_elevation_kind,
+		       climb_type, terrain_type
 		FROM segment_versions
 		WHERE segment_id = $1
 		ORDER BY version_number, id
@@ -149,6 +152,8 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 			&row.EligibilityBidirectional,
 			&row.EligibilityVisibility,
 			&row.EligibilityElevationKind,
+			&row.ClimbType,
+			&row.TerrainType,
 		); err != nil {
 			return snapshot, fmt.Errorf("scan segment version snapshot row: %w", err)
 		}
