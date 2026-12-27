@@ -116,71 +116,16 @@ export interface RecordingCases {
   computing: boolean
 }
 
+/** Debounced reads let a batch of uploads finish before starting a new comparison. */
 export function getFusionCases(limit: number, signal?: AbortSignal, trigger?: 'debounced') {
   return apiClient<RecordingCases>(`/fusion-queue/cases?limit=${limit}${trigger ? '&trigger=debounced' : ''}`, {
     signal,
   })
 }
 
-// Fusion Queue (Tier-2 GPS-Similarity)
-export interface FusionQueueEntry {
-  activity_id_a: string
-  activity_id_b: string
-  title_a: string
-  title_b: string
-  started_at_a: string
-  started_at_b: string
-  sport_type_a: string // may differ, e.g. "cycling" vs "hiking"
-  sport_type_b: string
-  sub_type_a: string
-  sub_type_b: string
-  is_electric_a: boolean
-  is_electric_b: boolean
-  is_indoor_a: boolean
-  is_indoor_b: boolean
-  is_virtual_a: boolean
-  is_virtual_b: boolean
-  distance_m_a: number
-  distance_m_b: number
-  overlap_percent: number
-  field_richness_a: number
-  field_richness_b: number
-  time_diff_sec: number
-  source_device_a: string
-  source_a: string
-  original_file_format_a: string
-  source_device_b: string
-  source_b: string
-  original_file_format_b: string
-  /** Non-null if activity A is already member of a recording group */
-  group_id_a?: string | null
-  /** Non-null if activity B is already member of a recording group */
-  group_id_b?: string | null
-}
-
-export interface FusionQueueResponse {
-  items: FusionQueueEntry[]
-  computing: boolean
-}
-
-/**
- * Reading the queue starts an outdated comparison at once. With `debounced` it
- * waits until an upload batch is through: for readers that ask again after
- * every finished run.
- */
-export async function getFusionQueue(
-  limit = 20,
-  signal?: AbortSignal,
-  trigger?: 'debounced',
-): Promise<FusionQueueResponse> {
-  return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}${trigger ? `&trigger=${trigger}` : ''}`, {
-    signal,
-  })
-}
-
 /** Compares all recordings again, not only new and changed ones. */
-export async function rescanFusionQueue(): Promise<Pick<FusionQueueResponse, 'computing'>> {
-  return apiClient<Pick<FusionQueueResponse, 'computing'>>('/fusion-queue/rescan', { method: 'POST' })
+export async function rescanFusionQueue(): Promise<Pick<RecordingCases, 'computing'>> {
+  return apiClient<Pick<RecordingCases, 'computing'>>('/fusion-queue/rescan', { method: 'POST' })
 }
 
 export async function dismissFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {

@@ -43,14 +43,6 @@ export interface RecordingGroupSportPayload {
   is_virtual?: boolean
 }
 
-export async function fetchRecordingGroups(limit?: number, offset?: number): Promise<RecordingGroup[]> {
-  const params = new URLSearchParams()
-  if (limit != null) params.set('limit', String(limit))
-  if (offset != null) params.set('offset', String(offset))
-  const qs = params.toString()
-  return apiClient<RecordingGroup[]>(`/recording-groups${qs ? `?${qs}` : ''}`)
-}
-
 export async function fetchRecordingGroup(id: string): Promise<RecordingGroup> {
   return apiClient<RecordingGroup>(`/recording-groups/${id}`)
 }
@@ -98,14 +90,13 @@ export async function createRecordingGroup(activityIds: string[]): Promise<Pick<
 /**
  * Add an activity to an existing recording group.
  * With confirmed members a changed set returns 409 groups_changed.
- * Without a confirmation a repeated join still succeeds.
  * Throws ApiError with status 409 if the activity belongs to a different group,
  * with the code multisport_leg if it is a leg of a multisport activity, and with
  * fusion_busy while another fusion operation of the user runs.
  * Status 400 with the code fusion_source means that it was merged into another
  * activity.
  */
-export async function addGroupMember(groupId: string, activityId: string, confirmed?: string[]): Promise<void> {
+export async function addGroupMember(groupId: string, activityId: string, confirmed: string[]): Promise<void> {
   return apiClient<void>(`/recording-groups/${groupId}/members`, {
     method: 'POST',
     body: { activity_id: activityId, activity_ids: confirmed },

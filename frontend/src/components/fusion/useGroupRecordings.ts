@@ -62,11 +62,10 @@ export function useGroupRecordings() {
     }
   }
 
-  async function group(action: () => Promise<{ id: string }>, activityIds: string[]): Promise<boolean> {
+  async function group(action: () => Promise<{ id: string }>, activityIds: string[]) {
     try {
       const saved = await run(action, activityIds)
       showGroup(saved.id, t('fusionGroupContext.toasts.grouped'))
-      return true
     } catch (err) {
       const text = recordingGroupErrorText(
         err,
@@ -75,18 +74,17 @@ export function useGroupRecordings() {
         { title: t('groupMerge.busy') },
       )
       addToast({ type: 'error', ...text, duration: 0 })
-      return false
     }
   }
 
   return {
     isGrouping,
     createGroup: (activityIds: string[]) => group(() => createRecordingGroup(activityIds), activityIds),
-    joinGroup: (groupId: string, activityId: string, confirmed?: string[]) =>
+    joinGroup: (groupId: string, activityId: string, confirmed: string[]) =>
       group(async () => {
         await addGroupMember(groupId, activityId, confirmed)
         return { id: groupId }
-      }, [activityId, ...(confirmed ?? [])]),
+      }, [activityId, ...confirmed]),
     mergeGroups: (target: string, source: string, activityIds: string[], onChanged: () => Promise<void>) =>
       run(() => mergeRecordingGroups(target, source, activityIds), activityIds, onChanged),
   }

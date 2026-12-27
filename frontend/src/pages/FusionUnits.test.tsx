@@ -55,10 +55,6 @@ vi.mock('@/components/DuplicateReviewPanel', () => ({
   default: () => <div data-testid="duplicate-review-panel" />,
 }))
 
-vi.mock('@/components/fusion/FusionGroupContextDialog', () => ({
-  default: () => <div data-testid="fusion-group-context-dialog" />,
-}))
-
 vi.mock('@/components/comparison/MultiTrackMap', () => ({
   default: () => <div data-testid="multi-track-map" />,
 }))

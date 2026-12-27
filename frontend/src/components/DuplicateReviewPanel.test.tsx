@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { dissolveRecordingGroup } from '@/api/recordingGroups'
 import type { GroupOverview } from '@/api/recordingGroups'
@@ -43,15 +43,7 @@ function expectMemberDetailsInvalidated(queryClient: QueryClient) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('cards of the recording groups', () => {
   it('highlights no action, also while the editor needs a sport first', () => {

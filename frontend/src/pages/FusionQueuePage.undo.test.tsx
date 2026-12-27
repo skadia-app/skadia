@@ -14,7 +14,6 @@ import { decision, group, queueOf, recording, side } from './fusionQueue.test-su
 import FusionQueuePage from './FusionQueuePage'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
-vi.mock('@/components/fusion/QueueMiniMap', () => ({ default: () => null }))
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: vi.fn(),
