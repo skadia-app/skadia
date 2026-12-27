@@ -288,12 +288,19 @@ func registerTables(ctx context.Context, db migrationDB) error {
 	if err != nil {
 		return fmt.Errorf("encode shared table predicates: %w", err)
 	}
-	var issues []string
-	if err := db.QueryRow(ctx, "SELECT skadia_rules.register_tables($1::jsonb)", shared).Scan(&issues); err != nil {
+	var issues, partitions []string
+	if err := db.QueryRow(ctx, `SELECT skadia_rules.register_tables($1::jsonb),
+        ARRAY(SELECT DISTINCT rel FROM skadia_rules.partition_grants)`, shared).Scan(&issues, &partitions); err != nil {
 		return fmt.Errorf("register account tables: %w", err)
 	}
 	if len(issues) != 0 {
 		slog.Warn("Some database objects were skipped while applying access rules. Check local schema changes.", "details", issues)
+	}
+	if len(partitions) != 0 {
+		slog.Warn("Removing direct access to time series partitions", "tables", partitions)
+	}
+	if _, err := db.Exec(ctx, "CALL skadia_rules.apply_rules()"); err != nil {
+		return fmt.Errorf("apply account rules (release dependent views before schema changes and restore the rules afterwards): %w", err)
 	}
 	return nil
 }

@@ -21,7 +21,12 @@ func TestMigration_AccountRegister_Coverage(t *testing.T) {
             UNION ALL
 			SELECT c.oid::regclass::text FROM skadia_rules.application_relations c
 			WHERE c.relkind IN ('r','p','v','m','f') AND c.relnamespace<>'skadia_rules'::regnamespace
-            AND c.oid IS DISTINCT FROM to_regclass('public._test_meta')
+            AND NOT (c.relkind='v' AND c.relnamespace='skadia_account'::regnamespace AND (
+                EXISTS (SELECT FROM skadia_rules.class WHERE guarded AND rel=c.relname)
+                OR EXISTS (SELECT FROM skadia_rules.existing_view WHERE rel=c.relname)))
+            AND NOT (c.relkind='v' AND c.relnamespace='skadia_task'::regnamespace
+                AND EXISTS (SELECT FROM skadia_rules.class WHERE kind='series' AND rel=c.relname))
+            AND c.oid IS DISTINCT FROM to_regclass('public._test_meta') AND c.oid<>'public.skadia_accounts'::regclass
 			AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
 			AND NOT EXISTS (SELECT FROM skadia_rules.class WHERE to_regclass(rel)=c.oid)
 			AND NOT EXISTS (SELECT FROM skadia_rules.existing_view WHERE to_regclass(rel)=c.oid)

@@ -81,15 +81,10 @@ func TestAgentAccessesBelongToTheirUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	// A plain role that may use the table sees only what the policy shows.
-	role := pgx.Identifier{"agent_access_reader_" + uuid.NewString()[:8]}.Sanitize()
-	for _, stmt := range []string{
-		`CREATE ROLE ` + role + ` NOLOGIN NOSUPERUSER NOBYPASSRLS`,
-		`GRANT SELECT, INSERT, UPDATE ON agent_accesses TO ` + role,
-	} {
-		if _, err := tx.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
+	// Use the same non-owner role and grants as account queries.
+	var role string
+	if err := tx.QueryRow(ctx, "SELECT quote_ident(dbrole) FROM skadia_rules.identities WHERE id='account'").Scan(&role); err != nil {
+		t.Fatal(err)
 	}
 	actAs := func(userID string) {
 		t.Helper()
