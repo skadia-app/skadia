@@ -257,7 +257,7 @@
     },
     "preview_activity_selection": {
       "area": "activities",
-      "summary": "Preview owned activities matching reusable selection criteria without mutating data.",
+      "summary": "Preview matching activities without writing.",
       "preview": true
     },
     "query_activities": {
@@ -319,7 +319,7 @@
     },
     "resolve_entity": {
       "area": "other",
-      "summary": "Resolve a user-owned activity, gear item, tag, or planned route, or a visible segment…"
+      "summary": "Find IDs by literal substring."
     },
     "resolve_route_feature": {
       "area": "routing",

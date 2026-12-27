@@ -44,7 +44,7 @@ func RegisterEntityTools(reg *Registry) {
 func ResolveEntityTool() *Tool {
 	return &Tool{
 		Name:        "resolve_entity",
-		Description: "Resolve a user-owned activity, gear item, tag, or planned route, or a visible segment, by partial name before using an ID-based tool.",
+		Description: "Find IDs by literal substring. Entered and automatic activity titles match. matched_title gives alternate hits.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["entity_type","query"],"properties":{"entity_type":{"type":"string","enum":["activity","gear","tag","route","segment"]},"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
@@ -80,16 +80,16 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		return nil, fmt.Errorf("decode resolve_entity args: %w", err)
 	}
 	limit := boundedLimit(args.Limit, 10, 20)
-	query := "%" + strings.TrimSpace(args.Query) + "%"
+	query := "%" + database.EscapeLike(strings.TrimSpace(args.Query)) + "%"
 	var sql string
 	var params []any
 	switch args.EntityType {
 	case "activity":
 		sql = `
-			SELECT id::text, COALESCE(title, sport_type) AS name, 'activity' AS entity_type,
+			SELECT id::text, ` + titleColumns("$2", "") + `, 'activity' AS entity_type,
 			       started_at, sport_type, distance_m
 			FROM activities a
-			WHERE a.user_id = $1 AND COALESCE(title, '') ILIKE $2
+			WHERE a.user_id = $1 AND ` + ownTitleMatches("$2") + `
 			  AND ` + database.VisibleActivitySQL() + `
 			ORDER BY started_at DESC
 			LIMIT $3`
@@ -134,6 +134,15 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 	if err != nil {
 		return nil, err
 	}
+	if args.EntityType == "activity" {
+		for _, row := range rows {
+			row["name"] = row["title"]
+			if row["name"] == "" {
+				row["name"] = row["sport_type"]
+			}
+			delete(row, "title")
+		}
+	}
 	return map[string]any{"entity_type": args.EntityType, "query": strings.TrimSpace(args.Query), "matches": rows, "count": len(rows)}, nil
 }
 
@@ -159,11 +168,11 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		FROM gear
 		WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + `
 		  AND name ILIKE $2
-		  AND ($3 = '' OR type = $3 OR type LIKE ($3 || '.%'))
+		  AND ($3 = '' OR type = $3 OR starts_with(type, $3 || '.'))
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)
 		ORDER BY is_retired ASC, name ASC
 		LIMIT $5`
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+strings.TrimSpace(args.Query)+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
 	if err != nil {
 		return nil, err
 	}

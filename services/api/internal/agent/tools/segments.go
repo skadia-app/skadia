@@ -147,7 +147,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 	var effortConditions []string
 	params := []any{userID}
 	if strings.TrimSpace(args.Query) != "" {
-		params = append(params, "%"+args.Query+"%")
+		params = append(params, "%"+database.EscapeLike(args.Query)+"%")
 		segmentConditions = append(segmentConditions, fmt.Sprintf("s.name ILIKE $%d", len(params)))
 	}
 	effortConditions, params = applySegmentEffortFilters(effortConditions, params, filters)
@@ -156,18 +156,18 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 		having = "HAVING COUNT(se.id) > 0\n"
 	}
 	sql := `WITH effort_matches AS (
-			SELECT se.id, se.segment_id, se.started_at, se.elapsed_time_s, a.title AS activity_title, a.id::text AS activity_id
+			SELECT se.id, se.segment_id, se.started_at, se.elapsed_time_s, a.id::text AS activity_id
 			FROM ` + database.CountedEffortsOfUserSQL("$1::uuid") + ` se
 			JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
 		WHERE ` + strings.Join(effortConditions, " AND ") + `
 	)
-	SELECT s.id::text AS id, s.name, s.sport_group, s.allowed_predicates,
+	SELECT best.*, ` + rankedTitleSQL("best.pr_activity_id") + ` AS _pr_activity_title FROM (
+		SELECT s.id::text AS id, s.name, s.sport_group, s.allowed_predicates,
 	       ROUND((s.distance_m / 1000.0)::numeric, 2)::float8 AS distance_km,
 	       s.elevation_gain_m,
 	       COALESCE(COUNT(se.id), 0) AS effort_count,
 	       MIN(se.elapsed_time_s) AS pr_seconds,
 	       (array_agg(se.started_at::date ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC))[1] AS pr_date,
-	       (array_agg(se.activity_title ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC))[1] AS pr_activity_title,
 	       (array_agg(se.activity_id ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC))[1] AS pr_activity_id,
 	       MAX(se.started_at)::date AS last_attempt
 		FROM segments s
@@ -176,7 +176,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 			GROUP BY s.id, s.name, s.sport_group, s.allowed_predicates, s.distance_m, s.elevation_gain_m
 			` + having + `
 			ORDER BY MAX(se.started_at) DESC NULLS LAST, s.name ASC
-			LIMIT ` + fmt.Sprint(args.limit())
+			LIMIT ` + fmt.Sprint(args.limit()) + ") best"
 	return sql, params
 }
 

@@ -56,7 +56,7 @@
   },
   "aggregate_stats": {
     "name": "aggregate_stats",
-    "description": "Activity stats (default 30 days). all_history for lifetime. Skips excluded activities. Counts multisport once per group. total_duration in hours including pauses.",
+    "description": "Activity stats (default 30 days). all_history: lifetime. Skip excluded, count multisport once/group. Duration: hours with pauses. Search both titles across legs and recordings.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -377,6 +377,7 @@
               "type": "string"
             },
             "title_search": {
+              "description": "Own titles only",
               "type": "string"
             }
           },
@@ -490,6 +491,7 @@
               "type": "string"
             },
             "title_search": {
+              "description": "Own titles only",
               "type": "string"
             }
           },
@@ -2073,7 +2075,7 @@
   },
   "preview_activity_selection": {
     "name": "preview_activity_selection",
-    "description": "Preview owned activities matching reusable selection criteria without mutating data.",
+    "description": "Preview matching activities without writing.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2150,6 +2152,7 @@
           "type": "string"
         },
         "title_search": {
+          "description": "Own titles only",
           "type": "string"
         }
       },
@@ -2158,7 +2161,7 @@
   },
   "query_activities": {
     "name": "query_activities",
-    "description": "List recordings (default 30 days). Duration includes pauses, longest first when sorted by duration, in whole minutes. For totals use aggregate_stats as rows include multisport legs and excluded_from_stats.",
+    "description": "List recordings (default 30 days). Includes legs and excluded rows: use aggregate_stats for totals. Duration: whole minutes with pauses, longest first. Search both titles across legs and recordings.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2338,7 +2341,7 @@
   },
   "query_activity_terrain_summary": {
     "name": "query_activity_terrain_summary",
-    "description": "Return stored terrain, elevation, grade, and environmental context for owned activities.",
+    "description": "Return stored terrain, elevation, grade, and environmental context for owned activities. Match either own title.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2566,7 +2569,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Rank activities (default 365 days). Use all_history for lifetime records. Skips excluded activities. Ranks multisport legs separately. Duration includes pauses. count covers visible records.",
+    "description": "Rank activities (default 365 days). all_history: lifetime. Skip excluded, rank legs separately. Duration includes pauses. count: visible rows. Search both titles across legs and recordings.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2897,7 +2900,7 @@
   },
   "resolve_entity": {
     "name": "resolve_entity",
-    "description": "Resolve a user-owned activity, gear item, tag, or planned route, or a visible segment, by partial name before using an ID-based tool.",
+    "description": "Find IDs by literal substring. Entered and automatic activity titles match. matched_title gives alternate hits.",
     "input_schema": {
       "type": "object",
       "required": [

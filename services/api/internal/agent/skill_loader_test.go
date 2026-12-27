@@ -173,10 +173,10 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := skills["activities"]
-	if len(activity.FewShotExamples) != 4 {
+	if len(activity.FewShotExamples) != 5 {
 		t.Fatal(activity.FewShotExamples)
 	}
-	examples := activity.FormatFewShots(4)
+	examples := activity.FormatFewShots(5)
 	for i, want := range []struct {
 		tool string
 		args map[string]any
@@ -185,6 +185,7 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		{"query_activities", map[string]any{"sport_type": "running", "days": 30.0, "sort_by": "duration", "limit": 2.0}},
 		{"aggregate_stats", map[string]any{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}},
 		{"aggregate_time_series", map[string]any{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650.0}},
+		{"query_activities", map[string]any{"title_search": "Lake Loop", "date_from": "2026-04-01", "date_to": "2026-04-30"}},
 	} {
 		ex := activity.FewShotExamples[i]
 		var args map[string]any

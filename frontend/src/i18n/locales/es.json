@@ -10812,6 +10812,7 @@
         }
       },
       "summaryValues": {
+        "untitledActivity": "{{sport}} del {{date}}",
         "action": {
           "add": "añadir",
           "remove": "quitar"

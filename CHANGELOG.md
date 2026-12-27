@@ -225,6 +225,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.
+- Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.
+- The assistant removes invisible characters from activity, place and other names it shows or saves. Flags of regions such as Scotland or Wales stay intact.
 - You can give a sub-sport such as road cycling or trail running its own color. Before, choosing it recolored the whole sport. Without its own color, a sub-sport follows its sport. Sub-sport colors are on the map filters and, below each sport, in the sport color settings. `PATCH /api/v1/settings/sport-colors` accepts keys such as `cycling:road`, and multisport tracks and photo activity summaries include `sub_type`.
 - The English fallback notification for possible recording groups no longer contains the number of matching pairs.
 - Updating a map area keeps neighbouring areas’ hiking and cycling routes intact. Paths pick up or lose route markings when an area is imported or removed, even if a different area supplies the paths. The assistant shows each matching route once.

@@ -53,7 +53,7 @@ func activityListFilter(filters model.ActivityFilters) OutingFilter {
 		f.Whole("a.visited_country_codes && " + f.Arg(codes) + "::text[]")
 	}
 	if filters.Search != "" {
-		found := " ILIKE '%' || " + f.Arg(filters.Search) + " || '%'"
+		found := " ILIKE '%' || " + f.Arg(EscapeLike(filters.Search)) + " || '%'"
 		f.Whole(`a.title` + found + ` OR a.title_auto` + found + ` OR EXISTS (
 			SELECT 1 FROM recording_group_members rgm_p
 			JOIN recording_group_members rgm_s ON rgm_s.group_id = rgm_p.group_id

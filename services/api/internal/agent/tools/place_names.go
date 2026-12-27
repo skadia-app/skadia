@@ -22,6 +22,14 @@ var placeNameColumns = []string{"start_city", "start_state", "start_country"}
 // direction-override characters into single spaces, trims the result and
 // truncates it to maxPlaceNameRunes runes.
 func sanitizePlaceName(value string) string {
+	return cleanName(value, maxPlaceNameRunes)
+}
+
+func singleLineName(value string) string {
+	return cleanName(value, len(value))
+}
+
+func cleanName(value string, limit int) string {
 	if value == "" {
 		return ""
 	}
@@ -29,16 +37,19 @@ func sanitizePlaceName(value string) string {
 	b.Grow(len(value))
 	pendingSpace := false
 	runes := 0
-	for _, r := range value {
+	for i, r := range value {
+		if invisibleNameRune(r) {
+			continue
+		}
 		if r == utf8.RuneError || unicode.IsControl(r) || unicode.IsSpace(r) || isDirectionControl(r) {
 			pendingSpace = runes > 0
 			continue
 		}
-		if runes >= maxPlaceNameRunes {
+		if runes >= limit {
 			break
 		}
 		if pendingSpace {
-			if runes+1 >= maxPlaceNameRunes {
+			if runes+1 >= limit {
 				break
 			}
 			b.WriteByte(' ')
@@ -47,8 +58,37 @@ func sanitizePlaceName(value string) string {
 		}
 		b.WriteRune(r)
 		runes++
+		if r == '\U0001f3f4' {
+			// Copy a complete subdivision flag suffix as a unit. The loop
+			// skips the individual tags on subsequent iterations.
+			tags := flagTags(value[i+utf8.RuneLen(r):])
+			n := utf8.RuneCountInString(tags)
+			if runes+n > limit {
+				break
+			}
+			b.WriteString(tags)
+			runes += n
+		}
 	}
 	return b.String()
+}
+
+// Drop invisible spacing and standalone tags without splitting a word.
+// Keep ZWNJ and ZWJ: they can change the spelling of a name.
+func invisibleNameRune(r rune) bool {
+	return r == '\u200b' || r == '\u2060' || r == '\ufeff' || r == '\U000e0001' || (r >= '\U000e0020' && r <= '\U000e007f')
+}
+
+func flagTags(s string) string {
+	for i, r := range s {
+		if i > 0 && r == '\U000e007f' {
+			return s[:i+utf8.RuneLen(r)]
+		}
+		if r < '\U000e0020' || r > '\U000e007e' {
+			break
+		}
+	}
+	return ""
 }
 
 // isDirectionControl reports the bidirectional embedding, override and
@@ -57,7 +97,7 @@ func isDirectionControl(r rune) bool {
 	switch {
 	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 		return true
-	case r == 0x2028, r == 0x2029, r == 0x200E, r == 0x200F:
+	case r == 0x061C, r == 0x2028, r == 0x2029, r == 0x200E, r == 0x200F:
 		return true
 	}
 	return false

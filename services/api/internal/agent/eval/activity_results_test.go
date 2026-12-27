@@ -5,27 +5,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Capture the first tool result in the next model request, through the real gateway.
 func activityReply(t *testing.T, runtime *tools.AgentToolRuntime, user, name, args string, limit int) (string, agent.SSEEvent) {
 	t.Helper()
+	return activityReplyWithTrust(t, runtime, user, name, args, limit, nil)
+}
+
+var titleConnection = harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000}
+
+func activityReplyWithTrust(t *testing.T, runtime *tools.AgentToolRuntime, user, name, args string, limit int, store agent.TrustStore) (string, agent.SSEEvent) {
+	t.Helper()
 	model := newScriptedModel([][]scriptedCall{{{Tool: name, Args: json.RawMessage(args)}}}, "done")
 	setting := fmt.Appendf(nil, `{"base_profile":"custom","overrides":{"tool_exposure":"full","tool_result_limit":%d}}`, limit)
 	var reply string
 	a := agent.New(agent.Config{
-		LLMResolver:  harnessResolver(harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000}),
+		LLMResolver: harnessResolver(titleConnection), TrustStore: store,
 		ProfileStore: fixtureProfileStore{setting: setting}, Tools: runtime,
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			for _, m := range params.Messages {
@@ -37,7 +48,11 @@ func activityReply(t *testing.T, runtime *tools.AgentToolRuntime, user, name, ar
 		},
 	})
 	sink := &captureSink{}
-	if err := a.Stream(t.Context(), agent.ChatRequest{UserID: user, SessionID: harnessSessionID, MessageID: "m", Message: "Show my activity statistics.", Locale: "en"}, sink); err != nil {
+	sessionID := harnessSessionID
+	if store == nil {
+		sessionID = uuid.NewString()
+	}
+	if err := a.Stream(t.Context(), agent.ChatRequest{UserID: user, SessionID: sessionID, MessageID: "m", Message: "Show my activity statistics.", Locale: "en"}, sink); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range sink.events {
@@ -166,5 +181,68 @@ func TestBulkSelectionInputErrorsFitModelBudget(t *testing.T) {
 				t.Errorf("event=%+v reply(%d)=%s", event, utf8.RuneCountInString(reply), reply)
 			}
 		})
+	}
+}
+
+func titleRuntime(t *testing.T, pool *pgxpool.Pool, seed testdb.Outings) *tools.AgentToolRuntime {
+	t.Helper()
+	ctx := t.Context()
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	v := make([]float64, 1152)
+	v[0] = 1
+	vector, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_photos (id, user_id, activity_id, original_filename, content_type, file_size_bytes, clip_embedding)
+ VALUES ($1,$2,$3,'photo.jpg','image/jpeg',123,$4::vector)`, uuid.NewString(), seed.UserID, seed.Activities["ride"], string(vector)); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": v, "dim": len(v)})
+	}))
+	t.Cleanup(server.Close)
+	runtime.Deps.MLBaseURL = server.URL
+	return runtime
+}
+
+func TestActivityTitleTrust(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title=NULL, title_auto='Peak Trail' WHERE id=$1`, seed.Activities["ride"]); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cfg, err := harnessResolver(titleConnection).Resolve(ctx, seed.UserID, model.LLMRoleToolAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := agent.ModelIdentityFor(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := titleRuntime(t, pool, seed)
+	for _, external := range []string{"query_activity_terrain_summary", "search_photos_by_content"} {
+		store := agent.NewMemoryTrustStore()
+		store.AddSession(seed.UserID, harnessSessionID)
+		if err := store.SetModelLevel(ctx, seed.UserID, identity, agent.TrustAutoSingle); err != nil {
+			t.Fatal(err)
+		}
+		decide := func() agent.AutoConfirmDecision {
+			return agent.NewWriteTrustTurn(store, seed.UserID, harnessSessionID, cfg).Decide(ctx, false, agent.WriteImpact{Objects: 1, ObjectsKnown: true})
+		}
+		reply, _ := activityReplyWithTrust(t, runtime, seed.UserID, "query_activities", `{"date_from":"2026-01-01","title_search":"Peak"}`, 5, store)
+		if !strings.Contains(reply, "Peak Trail") || !decide().Auto {
+			t.Fatalf("after list: %v %s", decide(), reply)
+		}
+		args := `{"date_from":"2026-01-01","title_query":"Peak"}`
+		if external == "search_photos_by_content" {
+			args = `{"query":"Peak"}`
+		}
+		reply, event := activityReplyWithTrust(t, runtime, seed.UserID, external, args, 5, store)
+		if event.Outcome != "succeeded" || !strings.Contains(reply, "Peak Trail") || decide().Reason != agent.AutoConfirmForeignContent {
+			t.Errorf("after %s: %v %s", external, decide(), reply)
+		}
 	}
 }

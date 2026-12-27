@@ -49,16 +49,24 @@ func recordingsOfOutingsSQL(user string) string {
 	return `SELECT activity_id, outing_id FROM skadia_activity_contributions WHERE user_id = ` + user
 }
 
-// outingsOfRecordingsSQL returns a query for the outings of which at least one
-// recording meets the condition on its activity row a. recordings names a table
-// with the rows of recordingsOfOutingsSQL.
-//
+// MatchingRecordingsSQL returns activity_id and outing_id for each recording
+// whose activity row a meets condition. It includes the same legs and devices
+// as OutingsWithSQL, so callers can also explain which recording matched.
+func MatchingRecordingsSQL(user, condition string) string {
+	return matchingRecordingsSQL("("+recordingsOfOutingsSQL(user)+")", user, condition)
+}
+
+// recordings may also name a materialized set shared by several conditions.
 // Both sets and those within the condition are read once and looked up for each
 // row. IS TRUE keeps the planner from joining them, as it might compare every
 // recording with every other then, see contributionsSQL.
-func outingsOfRecordingsSQL(recordings, user, condition string) string {
-	return `SELECT r.outing_id FROM ` + recordings + ` r
+func matchingRecordingsSQL(recordings, user, condition string) string {
+	return `SELECT r.activity_id, r.outing_id FROM ` + recordings + ` r
         WHERE (r.activity_id IN (SELECT a.id FROM activities a WHERE a.user_id = ` + user + ` AND (` + condition + `) IS TRUE)) IS TRUE`
+}
+
+func outingsOfRecordingsSQL(recordings, user, condition string) string {
+	return "SELECT outing_id FROM (" + matchingRecordingsSQL(recordings, user, condition) + ") matched"
 }
 
 // OutingsWithSQL is the condition that an activity stands for an outing of which

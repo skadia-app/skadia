@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -130,6 +131,18 @@ type tagActivityArgs struct {
 	Mode              string `json:"mode"`
 }
 
+// A metadata update may omit the title. Neither write can clear it.
+func cleanActivityTitle(title *string) error {
+	if title == nil {
+		return nil
+	}
+	*title = singleLineName(*title)
+	if *title == "" {
+		return agent.ToolInputError("title must not be empty")
+	}
+	return nil
+}
+
 func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 	if err := validateArgs("update_activity_metadata", updateActivityMetadataInputSchema, args); err != nil {
 		return nil, err
@@ -138,29 +151,12 @@ func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps
 	if err := json.Unmarshal(args, &in); err != nil {
 		return nil, err
 	}
-	if err := requireOwnedActivity(ctx, deps, in.ActivityID, userID); err != nil {
-		return nil, err
-	}
-	activity, err := deps.DB.UpdateActivityMetadataTx(ctx, deps.Tx, in.ActivityID, userID, &model.ActivityUpdate{
-		Title:       trimPtr(in.Fields.Title),
+	return writeActivityMetadata(ctx, deps, userID, in.ActivityID, &model.ActivityUpdate{
+		Title:       in.Fields.Title,
 		Description: in.Fields.Description,
 		SportType:   trimPtr(in.Fields.SportType),
 		SubType:     trimPtr(in.Fields.SubType),
 	})
-	if err != nil {
-		return nil, err
-	}
-	if in.Fields.SportType != nil || in.Fields.SubType != nil {
-		// A changed sport tuple queued a re-check of the totals in the
-		// transaction; start the job once it commits.
-		db := deps.DB
-		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-			db.StartQueuedRecompute(jobCtx, userID)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"affected_id": activity.ID, "activity_id": activity.ID, "status": "ok"}, nil
 }
 
 func executeRenameActivity(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -171,13 +167,29 @@ func executeRenameActivity(ctx context.Context, deps *WriteExecutionDeps, userID
 	if err := json.Unmarshal(args, &in); err != nil {
 		return nil, err
 	}
-	if err := requireOwnedActivity(ctx, deps, in.ActivityID, userID); err != nil {
+	return writeActivityMetadata(ctx, deps, userID, in.ActivityID, &model.ActivityUpdate{Title: &in.Title})
+}
+
+func writeActivityMetadata(ctx context.Context, deps *WriteExecutionDeps, userID, activityID string, update *model.ActivityUpdate) (any, error) {
+	if err := cleanActivityTitle(update.Title); err != nil {
 		return nil, err
 	}
-	title := strings.TrimSpace(in.Title)
-	activity, err := deps.DB.UpdateActivityMetadataTx(ctx, deps.Tx, in.ActivityID, userID, &model.ActivityUpdate{Title: &title})
+	if err := requireOwnedActivity(ctx, deps, activityID, userID); err != nil {
+		return nil, err
+	}
+	activity, err := deps.DB.UpdateActivityMetadataTx(ctx, deps.Tx, activityID, userID, update)
 	if err != nil {
 		return nil, err
+	}
+	if update.SportType != nil || update.SubType != nil {
+		// A changed sport tuple queued a re-check of the totals in the
+		// transaction; start the job once it commits.
+		db := deps.DB
+		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
+			db.StartQueuedRecompute(jobCtx, userID)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"affected_id": activity.ID, "activity_id": activity.ID, "status": "ok"}, nil
 }
@@ -205,14 +217,19 @@ func summarizeUpdateActivityMetadata(ctx context.Context, deps *Deps, userID str
 	if err := json.Unmarshal(args, &in); err != nil {
 		return WriteSummary{}, err
 	}
-	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
+	if err := cleanActivityTitle(in.Fields.Title); err != nil {
+		return WriteSummary{}, err
+	}
+	params := map[string]any{}
+	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID, params)
 	if err != nil {
 		return WriteSummary{}, err
 	}
 	fields := strings.Join(activityFieldNames(in), ", ")
+	params["fields"] = fields
 	return WriteSummary{
 		Text:   fmt.Sprintf("Update activity '%s': %s", name, fields),
-		Params: map[string]any{"activity": name, "fields": fields},
+		Params: params,
 	}, nil
 }
 
@@ -221,13 +238,18 @@ func summarizeRenameActivity(ctx context.Context, deps *Deps, userID string, arg
 	if err := json.Unmarshal(args, &in); err != nil {
 		return WriteSummary{}, err
 	}
-	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
+	if err := cleanActivityTitle(&in.Title); err != nil {
+		return WriteSummary{}, err
+	}
+	params := map[string]any{}
+	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID, params)
 	if err != nil {
 		return WriteSummary{}, err
 	}
+	params["title"] = in.Title
 	return WriteSummary{
 		Text:   fmt.Sprintf("Rename activity '%s' to '%s'", name, in.Title),
-		Params: map[string]any{"activity": name, "title": in.Title},
+		Params: params,
 	}, nil
 }
 

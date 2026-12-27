@@ -73,16 +73,17 @@ func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string)
 // a whole. The distance limits a result, so for records that of each ranked leg,
 // and otherwise that of the selected legs together. It also returns the criteria
 // for the response.
-func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria, now time.Time, defaultDays int) (database.OutingFilter, map[string]any, error) {
+func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria, now time.Time, defaultDays int) (database.OutingFilter, map[string]any, string, error) {
 	criteria, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
-		return database.OutingFilter{}, nil, err
+		return database.OutingFilter{}, nil, "", err
 	}
 	period, defaultDaysApplied := resolveActivityPeriod(&criteria, now, defaultDays)
-	return outingFilterForPeriod(area, criteria, period), activitySelectionCriteriaResponse(criteria, defaultDaysApplied), nil
+	filter, pattern := outingFilterForPeriod(area, criteria, period)
+	return filter, activitySelectionCriteriaResponse(criteria, defaultDaysApplied), pattern, nil
 }
 
-func outingFilterForPeriod(area database.CountingArea, criteria activitySelectionCriteria, period []periodBound) database.OutingFilter {
+func outingFilterForPeriod(area database.CountingArea, criteria activitySelectionCriteria, period []periodBound) (database.OutingFilter, string) {
 	var filter database.OutingFilter
 	for _, bound := range period {
 		filter.Whole("a.started_at " + bound.operator + " " + filter.Arg(bound.at))
@@ -106,16 +107,18 @@ func outingFilterForPeriod(area database.CountingArea, criteria activitySelectio
 	} else {
 		filter.DistanceBetween(criteria.MinDistanceKM, criteria.MaxDistanceKM)
 	}
-	if criteria.TitleSearch != "" {
-		filter.Any("a.title ILIKE " + filter.Arg("%"+criteria.TitleSearch+"%"))
-	}
 	if criteria.GearID != "" {
 		filter.Gear([]uuid.UUID{criteria.gear})
 	}
 	if criteria.TagName != "" {
 		filter.Any(taggedActivitySQL(filter.Arg(criteria.TagName)))
 	}
-	return filter
+	pattern := ""
+	if criteria.TitleSearch != "" {
+		pattern = filter.Arg("%" + database.EscapeLike(criteria.TitleSearch) + "%")
+		filter.Any(ownTitleMatches(pattern))
+	}
+	return filter, pattern
 }
 
 type activityAggregate struct {
@@ -140,7 +143,7 @@ func activityMetricName(name string) string {
 }
 
 func (a activityAggregate) query(userID string, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, err := activityOutingFilter(database.CountingTotals, a.criteria, now, a.defaultDays)
+	filter, criteria, _, err := activityOutingFilter(database.CountingTotals, a.criteria, now, a.defaultDays)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -149,16 +152,20 @@ func (a activityAggregate) query(userID string, now time.Time) (string, []any, m
 }
 
 func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, err := activityOutingFilter(database.CountingRecords, args.criteria(args.AllHistory), now, defaultActivityTrendDays)
+	filter, criteria, pattern, err := activityOutingFilter(database.CountingRecords, args.criteria(args.AllHistory), now, defaultActivityTrendDays)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	recordType := args.recordType()
 	order := recordOrderSQL[recordType] + ", started_at DESC NULLS LAST, id"
 	// Ranked before the activities are read, so only the listed ones are.
-	sql := "WITH " + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
-		fmt.Sprintf("SELECT id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
-		"SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " +
+	prefix := ""
+	if pattern != "" {
+		prefix = outingTitleMatches(pattern, true) + ", "
+	}
+	sql := "WITH " + prefix + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
+		fmt.Sprintf("SELECT id,outing_id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
+		"SELECT a.id, " + titleColumns(pattern, "ranked.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, a.elevation_gain_m, " +
 		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city, " +
 		recordValueSQL[recordType] + " AS record_value " +
@@ -167,7 +174,7 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 }
 
 func buildComparePeriodSQL(userID string, period activityDates, criteria activitySelectionCriteria) (string, []any) {
-	filter := outingFilterForPeriod(database.CountingTotals, criteria, period.bounds(nil))
+	filter, _ := outingFilterForPeriod(database.CountingTotals, criteria, period.bounds(nil))
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +

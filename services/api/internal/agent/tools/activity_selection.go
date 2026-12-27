@@ -23,25 +23,40 @@ const (
 	maxBulkTagActivityIDs        = 5000
 )
 
-var previewActivitySelectionInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
-    "sport_type": {"type": "string"},
+// The preview and both bulk writes accept the same recording filters.
+// Only the preview exposes country codes and the sample size.
+const activitySelectionFilters = `"sport_type": {"type": "string"},
     "sub_type": {"type": "string"},
     "days": {"type": "integer", "minimum": 1},
     "date_from": {"type": "string", "format": "date"},
     "date_to": {"type": "string", "format": "date"},
     "min_distance_km": {"type": "number", "minimum": 0},
     "max_distance_km": {"type": "number", "minimum": 0},
-    "title_search": {"type": "string"},
+    "title_search": {"type": "string", "description": "Own titles only"},
     "gear_id": {"type": "string", "format": "uuid"},
     "tag_name": {"type": "string"},
     "is_electric": {"type": "boolean"},
     "is_indoor": {"type": "boolean"},
     "is_virtual": {"type": "boolean"},
-    "is_commute": {"type": "boolean"},
+    "is_commute": {"type": "boolean"}`
+
+const bulkActivitySelectionSchema = `{
+      "type": "object",
+      "properties": {
+        "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+        "sport_query": {"type": "string"},
+        ` + activitySelectionFilters + `,
+        "all_history": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }`
+
+var previewActivitySelectionInputSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
+    ` + activitySelectionFilters + `,
     "country_codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z]{2}$"}, "description": "ISO-3166-1 alpha-2 country codes matched against all countries detected for an activity"},
     "all_history": {"type": "boolean"},
     "sample_size": {"type": "integer", "minimum": 1, "maximum": 50}
@@ -85,7 +100,8 @@ type activitySelectionPlan struct {
 	Params              []any
 	// OwnTag is the condition that the activity itself has the tag of the criteria,
 	// empty without one.
-	OwnTag string
+	OwnTag       string
+	TitlePattern string
 }
 
 type activitySelectionResult struct {
@@ -101,7 +117,7 @@ type activitySelectionResult struct {
 func PreviewActivitySelectionTool() *Tool {
 	return &Tool{
 		Name:           "preview_activity_selection",
-		Description:    "Preview owned activities matching reusable selection criteria without mutating data.",
+		Description:    "Preview matching activities without writing.",
 		InputSchema:    previewActivitySelectionInputSchema,
 		Permission:     PermissionRead,
 		AuditMode:      AuditPreview,
@@ -135,12 +151,12 @@ func executePreviewActivitySelection(ctx context.Context, deps *PreviewExecution
 }
 
 func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, sampleSize int) (*activitySelectionResult, error) {
-	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
+	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownRecording)
 	if err != nil {
 		return nil, err
 	}
 	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	sampleSQL := activitySelectionSelectSQL(plan.Conditions, sampleSize)
+	sampleSQL := activitySelectionSelectSQL(plan, sampleSize)
 	var count int
 	var rawSample []map[string]any
 	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
@@ -195,7 +211,7 @@ func resolveNormalizedActivitySelectionIDs(ctx context.Context, pool *pgxpool.Po
 // the caller's repeatable-read transaction so follow-up queries can inspect the
 // same snapshot without re-running the selection.
 func resolveActivitySelectionIDsTx(ctx context.Context, tx pgx.Tx, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	plan := buildActivitySelectionPlanFromNormalized(userID, normalized, now, ownTags)
+	plan := buildActivitySelectionPlanFromNormalized(userID, normalized, now, ownRecording)
 	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
 	idSQL := "SELECT a.id::text FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") +
 		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", cap+1)
@@ -343,31 +359,31 @@ func hasExplicitActivitySelection(criteria activitySelectionCriteria) bool {
 		len(criteria.CountryCodes) > 0
 }
 
-// tagScope says which activities the criterion for a tag finds.
-type tagScope int
+// recordingScope sets the reach of both title and tag criteria.
+type recordingScope int
 
 const (
-	// ownTags finds the activities that have the tag themselves. Write tools use
+	// ownRecording matches only a recording’s own titles and tags. Write tools use
 	// it, also in their previews: they change exactly these rows.
-	ownTags tagScope = iota
-	// outingTags also finds an activity by the tag of a leg or of another device of
+	ownRecording recordingScope = iota
+	// wholeOuting also matches titles and tags on a leg or another device of
 	// its recording group, as the statistics do.
-	outingTags
+	wholeOuting
 )
 
 // buildActivitySelectionPlan selects the activities a search finds and a write
 // tool changes: every visible one, also those left out of the statistics, a
 // multisport activity and each of its legs on their own. For sums see
 // activityOutingFilter.
-func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time, tags tagScope) (*activitySelectionPlan, error) {
+func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time, scope recordingScope) (*activitySelectionPlan, error) {
 	normalized, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
 		return nil, err
 	}
-	return buildActivitySelectionPlanFromNormalized(userID, normalized, now, tags), nil
+	return buildActivitySelectionPlanFromNormalized(userID, normalized, now, scope), nil
 }
 
-func buildActivitySelectionPlanFromNormalized(userID string, normalized activitySelectionCriteria, now time.Time, tags tagScope) *activitySelectionPlan {
+func buildActivitySelectionPlanFromNormalized(userID string, normalized activitySelectionCriteria, now time.Time, scope recordingScope) *activitySelectionPlan {
 	conditions := []string{"a.user_id = $1"}
 	params := []any{userID}
 
@@ -400,9 +416,15 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		params = append(params, *normalized.MaxDistanceKM*1000)
 		conditions = append(conditions, fmt.Sprintf("a.distance_m <= $%d", len(params)))
 	}
+	titlePattern := ""
 	if normalized.TitleSearch != "" {
-		params = append(params, "%"+normalized.TitleSearch+"%")
-		conditions = append(conditions, fmt.Sprintf("a.title ILIKE $%d", len(params)))
+		params = append(params, "%"+database.EscapeLike(normalized.TitleSearch)+"%")
+		titlePattern = fmt.Sprintf("$%d", len(params))
+		match := ownTitleMatches(titlePattern)
+		if scope == wholeOuting {
+			match = "(" + match + " OR (a.id IN (SELECT outing_id FROM title_matches)) IS TRUE)"
+		}
+		conditions = append(conditions, match)
 	}
 	if normalized.GearID != "" {
 		params = append(params, normalized.gear)
@@ -413,7 +435,7 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		params = append(params, normalized.TagName)
 		ownTag = taggedActivitySQL(fmt.Sprintf("$%d", len(params)))
 		tagged := ownTag
-		if tags == outingTags {
+		if scope == wholeOuting {
 			tagged = "(" + ownTag + " OR " + database.OutingsWithSQL("$1", ownTag) + ")"
 		}
 		conditions = append(conditions, tagged)
@@ -423,6 +445,7 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
 		Params:              params,
 		OwnTag:              ownTag,
+		TitlePattern:        titlePattern,
 	}
 }
 
@@ -586,11 +609,11 @@ func resolveSelectionSport(criteria *activitySelectionCriteria) error {
 	return nil
 }
 
-func activitySelectionSelectSQL(conditions []string, limit int) string {
-	return "SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " +
+func activitySelectionSelectSQL(plan *activitySelectionPlan, limit int) string {
+	return "SELECT a.id, " + titleColumns(plan.TitlePattern, "") + ", a.sport_type, a.sub_type, a.started_at, " +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
 		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.start_city " +
-		"FROM activities a WHERE " + strings.Join(conditions, " AND ") + " " +
+		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", limit)
 }
 

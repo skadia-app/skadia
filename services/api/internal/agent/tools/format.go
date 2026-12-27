@@ -62,6 +62,9 @@ func formatActivityCompact(row map[string]any) map[string]any {
 		"city":        stringValue(row["start_city"]),
 	}
 
+	if matched, ok := row["matched_title"]; ok {
+		result["matched_title"] = matched
+	}
 	if boolValue(row["excluded_from_stats"]) {
 		result["excluded_from_stats"] = true
 	}

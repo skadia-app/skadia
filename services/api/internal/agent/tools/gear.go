@@ -682,7 +682,7 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		Status: req.Status, IncludeRetired: req.IncludeRetired,
 	}
 	if req.GearQuery != "" {
-		filter.GearPattern = "%" + escapeLikeContains(req.GearQuery) + "%"
+		filter.GearPattern = "%" + database.EscapeLike(req.GearQuery) + "%"
 	}
 	intervalOffset := 0
 	if req.IntervalOffset != nil {
@@ -773,10 +773,7 @@ func requireReadPool(deps *Deps, toolName string) (*pgxpool.Pool, error) {
 }
 
 func escapeLikePrefix(value string) string {
-	escaped := strings.ReplaceAll(value, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `%`, `\%`)
-	escaped = strings.ReplaceAll(escaped, `_`, `\_`)
-	return escaped + "%"
+	return database.EscapeLike(value) + "%"
 }
 
 type gearStatRow struct {

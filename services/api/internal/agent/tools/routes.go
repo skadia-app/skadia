@@ -406,7 +406,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
 	params := []any{userID, sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500))}
 	if strings.TrimSpace(args.LocationName) != "" {
-		params = append(params, "%"+args.LocationName+"%")
+		params = append(params, "%"+database.EscapeLike(args.LocationName)+"%")
 		conditions = append(conditions, fmt.Sprintf("(a.start_city ILIKE $%d OR a.start_state ILIKE $%d)", len(params), len(params)))
 	}
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
@@ -429,7 +429,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 		conditions = append(conditions, fmt.Sprintf("a.id = $%d", len(params)))
 	}
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
+	sql := "SELECT a.id, " + titleColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
 		"ROUND((a.distance_m / 1000.0)::numeric, 1)::float8 AS distance_km, " +
 		"a.elevation_gain_m, a.start_city " +
 		"FROM activities a WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
