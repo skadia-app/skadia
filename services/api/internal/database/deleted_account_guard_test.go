@@ -60,9 +60,9 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/checkpoint_courses.go:GetCheckpointCourseExportMetadata":             contentCheckedElsewhere,
 	"internal/database/target_collections.go:CanEditTarget":                                 contentCheckedElsewhere,
 	"internal/database/target_places_regions.go:updateTargetObject":                         contentCheckedElsewhere,
-	"internal/database/governance.go:governanceGrantableSQL":                                contentCheckedElsewhere,
+	"internal/accesssql/governance.go:GovernanceGrantableSQL":                               contentCheckedElsewhere,
 	"internal/database/target_collections.go:UpdateTargetCollection":                        contentCheckedElsewhere,
-	"internal/database/object_access.go:activeViewGrantSQL":                                 contentCheckedElsewhere,
+	"internal/accesssql/visibility.go:ActiveViewGrantSQL":                                   contentCheckedElsewhere,
 	"internal/database/target_overlays.go:validateTargetOverlayVersion":                     contentCheckedElsewhere,
 	"internal/database/target_overlays.go:CanManageTargetReports":                           contentCheckedElsewhere,
 	"internal/database/target_overlays.go:targetOverlaySubjectOwnerUserID":                  contentCheckedElsewhere,
@@ -70,8 +70,8 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/target_overlays.go:targetReportSelectSQL":                            contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScope":                                 contentCheckedElsewhere,
 	"internal/database/governance.go:UpdateGovernanceScopeTargetBinding":                    contentCheckedElsewhere,
-	"internal/database/governance.go:governanceGrantedPermissionsSQL":                       contentCheckedElsewhere,
-	"internal/database/governance.go:governanceUserRoleSQL":                                 contentCheckedElsewhere,
+	"internal/accesssql/governance.go:governanceGrantedPermissionsSQL":                      contentCheckedElsewhere,
+	"internal/accesssql/governance.go:GovernanceUserRoleSQL":                                contentCheckedElsewhere,
 	"internal/database/governance.go:governanceScopeOwnedByTx":                              contentCheckedElsewhere,
 	"internal/database/governance.go:requireGovernanceRoleGrantTx":                          contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":              contentCheckedElsewhere,
@@ -122,7 +122,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/course_eligibility.go:VerifyCourseEligibilityProjectionCoverage":     contentUpkeep,
 	"internal/database/governance.go:rebuildGovernanceActorTargetProjectionTx":              contentUpkeep,
 	"internal/database/governance.go:governanceTargetRightsSQL":                             contentUpkeep,
-	"internal/database/governance.go:governanceTargetOwnerSQL":                              contentUpkeep,
+	"internal/accesssql/governance.go:GovernanceTargetOwnerSQL":                             contentUpkeep,
 	"internal/database/rule_execution.go:StoredRuleSegment":                                 contentUpkeep,
 	"internal/database/segments.go:GetSegmentEndpointsBatch":                                contentUpkeep,
 	"internal/database/segments.go:segmentVersionsNearSQL":                                  contentUpkeep,
@@ -131,14 +131,14 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 
 // contentRuleFunc are the functions that contain the rule for deleted accounts.
 var contentRuleFunc = map[string]bool{
-	"accountNotDeletedSQL":                  true,
-	"noDeletedAccountSQL":                   true,
-	"segmentKeptSQL":                        true,
+	"AccountNotDeletedSQL":                  true,
+	"NoDeletedAccountSQL":                   true,
+	"SegmentKeptSQL":                        true,
 	"targetKeptSQL":                         true,
 	"rideOnKeptSegmentSQL":                  true,
 	"visibleSegmentAccessSQL":               true,
 	"visibleSegmentAccessWithScopesSQL":     true,
-	"readableSegmentSQL":                    true,
+	"ReadableSegmentSQL":                    true,
 	"VisibleSegmentAccessForCurrentUserSQL": true,
 	"visibleTargetObjectSQL":                true,
 	"visibleTargetCollectionSQL":            true,
@@ -166,7 +166,7 @@ func TestEveryReaderOfSharedContentHasTheRule(t *testing.T) {
 	// SQL that ends where the code for places and regions adds the table name.
 	namedRe := regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join|using)\s+(?:%s|$)`)
 	forEachTableReader(t, namedRe, contentRuleFunc, func(key string, rule bool) {
-		if strings.HasPrefix(key, "internal/database/target_") || strings.HasPrefix(key, "internal/database/governance.go:") {
+		if strings.HasPrefix(key, "internal/database/target_") || strings.HasPrefix(key, "internal/database/governance.go:") || strings.HasPrefix(key, "internal/accesssql/") {
 			check(key, rule)
 		}
 	})

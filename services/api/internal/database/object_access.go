@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -210,7 +211,7 @@ func (db *DB) RevokeObjectAccessGrants(ctx context.Context, scopeID, ownerUserID
 		return ErrObjectAccessNotFound
 	}
 	var hasLiveGrant bool
-	if err := tx.QueryRow(ctx, `SELECT `+activeViewGrantSQL("$1", ""), scopeID).Scan(&hasLiveGrant); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+accesssql.ActiveViewGrantSQL("$1", ""), scopeID).Scan(&hasLiveGrant); err != nil {
 		return fmt.Errorf("check live object access grants: %w", err)
 	}
 	if !hasLiveGrant {
@@ -353,7 +354,7 @@ func validateObjectAccessScopeForShare(ctx context.Context, q rowQuerier, scopeI
 			WHERE s.id = $1
 			  AND s.owner_kind = 'user'
 			  AND s.owner_user_id = $2
-			  AND `+openAccessScopeSQL("s", "", "")+`
+			  AND `+accesssql.OpenAccessScopeSQL("s", "", "")+`
 		)
 	`, scopeID, ownerUserID).Scan(&exists); err != nil {
 		return fmt.Errorf("validate object access scope: %w", err)
@@ -373,7 +374,7 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 
 	if strings.TrimSpace(viewerUserID) != "" {
 		args = append(args, viewerUserID)
-		clauses = append(clauses, userPrincipalSQL(fmt.Sprintf("$%d::uuid", len(args))))
+		clauses = append(clauses, accesssql.UserPrincipalSQL(fmt.Sprintf("$%d::uuid", len(args))))
 	}
 	if linkTokenHash != nil && strings.TrimSpace(*linkTokenHash) != "" {
 		args = append(args, *linkTokenHash)
@@ -393,7 +394,7 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 	rows, err := db.Pool.Query(ctx, `
 		SELECT s.id
 		FROM object_access_scopes s
-		WHERE `+openAccessScopeSQL("s", keptForViewerSQL("$1::boolean", noDeletedAccountSQL("s.owner_user_id")), strings.Join(clauses, " OR "))+`
+		WHERE `+accesssql.OpenAccessScopeSQL("s", accesssql.KeptForViewerSQL("$1::boolean", accesssql.NoDeletedAccountSQL("s.owner_user_id")), strings.Join(clauses, " OR "))+`
 	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("resolve visible access scopes: %w", err)
@@ -414,59 +415,6 @@ func (db *DB) ResolveVisibleAccessScopes(ctx context.Context, viewerUserID strin
 	return ids, nil
 }
 
-// viewGrantSQL holds if the user has a grant to view the access scope and its
-// owner is not deleted, or the user sees what deleted accounts shared. Scopes
-// opened by a link are resolved beforehand (ResolveVisibleAccessScopes).
-func viewGrantSQL(scopeExpr, userExpr, seesDeletedExpr string) string {
-	return fmt.Sprintf(`EXISTS (
-		SELECT 1
-		FROM object_access_scopes oas
-		WHERE oas.id = %s
-		  AND %s
-	)`, scopeExpr, openAccessScopeSQL("oas",
-		keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL("oas.owner_user_id")), userPrincipalSQL(userExpr)))
-}
-
-// openAccessScopeSQL is the rule for a share that is in force, for the queries
-// of the application: the access scope behind alias is not revoked and has a
-// view grant that is not revoked. ownerKeptSQL adds what must hold for the
-// owner of the scope; readers pass the rule for deleted accounts, checks
-// limited to the owner's own scopes pass nothing. principalSQL narrows the
-// grant as in activeViewGrantSQL. Who owns the scope is for the caller to say.
-//
-// The restricted database roles get the same conditions from the view
-// skadia_view_grants (migration share_view_grants). A change of the rule
-// belongs in both.
-func openAccessScopeSQL(alias, ownerKeptSQL, principalSQL string) string {
-	sql := alias + ".revoked_at IS NULL"
-	if ownerKeptSQL != "" {
-		sql += " AND " + ownerKeptSQL
-	}
-	return sql + " AND " + activeViewGrantSQL(alias+".id", principalSQL)
-}
-
-// activeViewGrantSQL holds if the access scope has a view grant that is not
-// revoked. principalSQL, if not empty, limits it to the grants of the
-// principals it names; it refers to the grant as oag.
-func activeViewGrantSQL(scopeExpr, principalSQL string) string {
-	if principalSQL != "" {
-		principalSQL = " AND (" + principalSQL + ")"
-	}
-	return fmt.Sprintf(`EXISTS (
-		SELECT 1
-		FROM object_access_grants oag
-		WHERE oag.access_scope_id = %s
-		  AND oag.permission = 'view'
-		  AND oag.revoked_at IS NULL%s
-	)`, scopeExpr, principalSQL)
-}
-
-// userPrincipalSQL names the grants given to one account, for
-// activeViewGrantSQL.
-func userPrincipalSQL(userExpr string) string {
-	return fmt.Sprintf("(oag.principal_kind = 'user' AND oag.principal_user_id = %s)", userExpr)
-}
-
 func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {
 	return visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, adminExpr, "")
 }
@@ -474,8 +422,8 @@ func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {
 // visibleSegmentAccessWithScopesSQL decides who sees a segment. adminExpr lifts
 // every limit, seesDeletedExpr only the one for deleted accounts.
 func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, seesDeletedExpr, resolvedScopesExpr string) string {
-	return segmentAccessSQL(alias, userExpr, adminExpr, keptForViewerSQL(seesDeletedExpr, segmentKeptSQL(alias)),
-		sharedSegmentSQL(alias, segmentGrantSQL(alias, userExpr, seesDeletedExpr, resolvedScopesExpr)))
+	return accesssql.SegmentAccessSQL(alias, userExpr, adminExpr, accesssql.KeptForViewerSQL(seesDeletedExpr, accesssql.SegmentKeptSQL(alias)),
+		accesssql.SharedSegmentSQL(alias, accesssql.SegmentGrantSQL(alias, userExpr, seesDeletedExpr, resolvedScopesExpr)))
 }
 
 // matchableSegmentSQL decides which segments a user's activities are matched
@@ -486,15 +434,6 @@ func matchableSegmentSQL(alias, userExpr string) string {
 	return visibleSegmentAccessWithScopesSQL(alias, userExpr, "false", "true", "")
 }
 
-// readableSegmentSQL decides who may read a segment and lists the courses and
-// route publications in collections: visible access as above, or a governance
-// permission on the course. userExpr must have type uuid.
-func readableSegmentSQL(alias, userExpr, adminExpr, seesDeletedExpr, resolvedScopesExpr string) string {
-	return segmentAccessSQL(alias, userExpr, adminExpr, keptForViewerSQL(seesDeletedExpr, segmentKeptSQL(alias)),
-		sharedSegmentSQL(alias, segmentGrantSQL(alias, userExpr, seesDeletedExpr, resolvedScopesExpr)),
-		governanceTargetVisibleSQL("'course'", alias+".id", userExpr))
-}
-
 // VisibleSegmentAccessForCurrentUserSQL applies segment visibility for a
 // transaction-bound account without an administrative override or link scopes.
 // The caller must set app.current_user_id transaction-locally before querying.
@@ -502,37 +441,13 @@ func readableSegmentSQL(alias, userExpr, adminExpr, seesDeletedExpr, resolvedSco
 // application pool, without direct reads of the access-control tables or users.
 // alias must be a trusted SQL identifier, never user input.
 func VisibleSegmentAccessForCurrentUserSQL(alias string) string {
-	return segmentAccessSQL(
+	return accesssql.SegmentAccessSQL(
 		alias,
 		"NULLIF(current_setting('app.current_user_id', true), '')::uuid",
 		"false",
 		fmt.Sprintf("(%s OR %s.created_by IN (SELECT public.skadia_accounts_with_visible_segments()))", ImportedLiftSQL(alias), alias),
-		sharedSegmentSQL(alias, fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias)),
+		accesssql.SharedSegmentSQL(alias, fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias)),
 	)
-}
-
-// segmentAccessSQL is the one rule for who sees a segment: its owner, an
-// administrator, everyone if it is public, and those for whom one of the
-// grants holds. The last two need keptExpr: the segment does not go with a
-// deleted account.
-func segmentAccessSQL(alias, userExpr, adminExpr, keptExpr string, grants ...string) string {
-	return fmt.Sprintf(`(
-		%[1]s.created_by = %[2]s
-		OR %[3]s = true
-		OR ((%[1]s.visibility = 'public' OR %[5]s) AND %[4]s)
-	)`, alias, userExpr, adminExpr, keptExpr, strings.Join(grants, " OR "))
-}
-
-func sharedSegmentSQL(alias, grantExpr string) string {
-	return fmt.Sprintf("(%s.visibility = 'shared' AND (%s))", alias, grantExpr)
-}
-
-func segmentGrantSQL(alias, userExpr, seesDeletedExpr, resolvedScopesExpr string) string {
-	grant := viewGrantSQL(alias+".access_scope_id", userExpr, seesDeletedExpr)
-	if strings.TrimSpace(resolvedScopesExpr) != "" {
-		grant += fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
-	}
-	return grant
 }
 
 func validateSegmentAccessScopePair(visibility string, accessScopeID *string) error {

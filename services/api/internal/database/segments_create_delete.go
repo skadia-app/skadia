@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -245,12 +246,9 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, 
 	return exists, err
 }
 
-// ImportedLiftSQL matches lifts imported from map data; segments is the name or
-// alias of the table. Only the lift detection stores and replaces their
-// efforts. Lifts a user drew have no osm_lift_id and are matched like every
-// other segment.
+// ImportedLiftSQL matches lifts imported from map data.
 func ImportedLiftSQL(segments string) string {
-	return "(" + segments + ".segment_type = 'lift' AND " + segments + ".osm_lift_id IS NOT NULL)"
+	return accesssql.ImportedLiftSQL(segments)
 }
 
 // IsImportedLift reports whether the segment is a lift imported from map data.

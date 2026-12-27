@@ -23,6 +23,7 @@ var targetObjectWriters = map[string]bool{
 	"internal/database/target_places_regions.go:archiveTargetObject": false, // archived_at
 	"internal/database/gdpr_targets.go:deleteUserTargetObjectsTx":    false, // created_by
 	"internal/dataimport/engine_tables.go:resolveDeferredFKsTx":      false, // references between rows
+	"internal/database/dbaccount/copy.go:CopyFrom":                   false, // no caller copies places or regions
 	"internal/database/activity_details.go:UpdateLapPower":           false, // other tables
 	"internal/database/gear_components.go:ApplyGearComponents":       false, // other tables
 	"internal/database/health_merge.go:reconcileMeasurement":         false, // other tables

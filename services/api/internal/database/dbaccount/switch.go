@@ -24,15 +24,15 @@ var ErrMissing = errors.New("database work requires an identity")
 
 // Switch holds one policy for the lifetime of a pool and its dedicated connections.
 type Switch struct {
-	mode   Mode
-	role   func(base, database string) string
+	mode Mode
+
 	mu     sync.Mutex
 	counts map[string]uint64
 	logged map[[2]string]bool
 }
 
 func NewSwitch(mode Mode) *Switch {
-	return &Switch{mode: mode, role: dbrole.ForDatabase, counts: make(map[string]uint64), logged: make(map[[2]string]bool)}
+	return &Switch{mode: mode, counts: make(map[string]uint64), logged: make(map[[2]string]bool)}
 }
 
 func (s *Switch) off() bool { return s == nil || s.mode == Off }
@@ -83,7 +83,9 @@ func (s *Switch) configure(cfg *pgx.ConnConfig) error {
 	return nil
 }
 
-func denied(e *pgconn.PgError) bool { return e.Code == "42501" || e.Code == "25006" }
+func denied(e *pgconn.PgError) bool {
+	return e.Code == "42501" || e.Code == "25006" || e.Code == "44000"
+}
 
 // Connect binds a dedicated connection before handing it to the caller.
 func (s *Switch) Connect(ctx context.Context, cfg *pgx.ConnConfig) (*pgx.Conn, error) {
@@ -134,7 +136,7 @@ func (s *Switch) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	// A transaction-local role ends with its transaction. Never carry its
 	// marker into the next checkout, even after an interrupted callback.
 	state.current = state.bound
-	if state.bound != want {
+	if state.bound != want || want.base != "" && want.changed(conn.PgConn()) {
 		if err := s.bind(ctx, conn, want, false); err != nil {
 			return false, err
 		}
@@ -145,7 +147,7 @@ func (s *Switch) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 }
 
 func (s *Switch) bind(ctx context.Context, conn *pgx.Conn, i identity, local bool) error {
-	sql := i.statements(s.role(i.base, conn.Config().Database), local)
+	sql := i.statements(dbrole.ForDatabase(i.base, conn.Config().Database), local)
 	_, err := conn.PgConn().Exec(ctx, sql).ReadAll()
 	if err != nil && !errors.Is(err, ctx.Err()) {
 		if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || !denied(pg) {
@@ -167,18 +169,36 @@ func (i identity) statements(role string, local bool) string {
 		}
 		return "RESET ROLE; RESET app.current_user_id; RESET app.link_token_hash; RESET app.admin; RESET search_path; RESET default_transaction_read_only"
 	}
-	path := "public"
-	if !i.system() {
-		path = "skadia_account, public"
-	}
 	sql := set + "ROLE " + pgx.Identifier{role}.Sanitize() +
 		"; " + set + "app.current_user_id = '" + i.account + "'" +
 		"; " + set + "app.link_token_hash = '" + i.link + "'" +
 		"; " + set + "app.admin = " + onOff[i.admin] +
-		"; " + set + "search_path = " + path
+		"; " + set + "search_path = " + i.path()
 	if !local {
 		// Common may fill shared caches even during a read-only tool call.
-		sql += "; SET default_transaction_read_only = " + onOff[i.readOnly && i.purpose != Common]
+		sql += "; SET default_transaction_read_only = " + i.readSetting()
 	}
 	return sql
+}
+
+// These parameters arrive with the server response. PostgreSQL does not
+// report the role name or the custom app settings through this channel.
+func (i identity) changed(conn *pgconn.PgConn) bool {
+	return conn.ParameterStatus("is_superuser") == "on" ||
+		conn.ParameterStatus("search_path") != i.path() ||
+		conn.ParameterStatus("default_transaction_read_only") != i.readSetting()
+}
+
+func (i identity) path() string {
+	if i.system() {
+		return "skadia_task, public, pg_temp"
+	}
+	return "skadia_account, public, pg_temp"
+}
+
+func (i identity) readSetting() string {
+	if i.readOnly && i.purpose != Common {
+		return "on"
+	}
+	return "off"
 }

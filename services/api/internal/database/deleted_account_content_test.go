@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -454,7 +455,7 @@ func TestAccessScopesOfDeletedAccount(t *testing.T) {
 				continue
 			}
 			var got bool
-			if err := f.db.Pool.QueryRow(t.Context(), `SELECT `+viewGrantSQL("$1::uuid", "$2::uuid", "$3::boolean"), f.scopeID, v.userID, v.admin).Scan(&got); err != nil {
+			if err := f.db.Pool.QueryRow(t.Context(), `SELECT `+accesssql.ViewGrantSQL("$1::uuid", "$2::uuid", "$3::boolean"), f.scopeID, v.userID, v.admin).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
 			if want := want && v.linkHash == nil; got != want {

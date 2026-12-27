@@ -17,8 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
-// Existing, distinct roles let these tests observe real SET ROLE changes
-// independently of the grants and policies on application tables.
 func switchPool(t *testing.T, mode Mode, size int32, reports uint64) (*pgxpool.Pool, *Switch) {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
@@ -27,14 +25,6 @@ func switchPool(t *testing.T, mode Mode, size int32, reports uint64) (*pgxpool.P
 	}
 	cfg.MaxConns = size
 	s := NewSwitch(mode)
-	s.role = func(base, db string) string {
-		names := map[string]string{
-			roleAccount: dbrole.Request, roleReader: dbrole.Readonly, roleAgent: dbrole.SQLAgent,
-			roleSystem + "compare": dbrole.Tiles, roleSystem + "common": dbrole.Tiles,
-			roleSystem + "upkeep": dbrole.Tiles,
-		}
-		return dbrole.ForDatabase(names[base], db)
-	}
 	if err = s.Install(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +51,7 @@ type stamp struct {
 }
 
 func accountStamp(id string) stamp {
-	return stamp{role: dbrole.Request, account: id, path: "skadia_account, public"}
+	return stamp{role: roleAccount, account: id, path: "skadia_account, public, pg_temp"}
 }
 
 func checkSession(ctx context.Context, q rower, db string, want stamp) error {
@@ -170,8 +160,7 @@ func TestBindingFailureDiscardsSession(t *testing.T) {
 			if err := pool.QueryRow(own, "SELECT pg_backend_pid()").Scan(&before); err != nil {
 				t.Fatal(err)
 			}
-			// This purpose has no role in the test mapping.
-			bad := System(ctx, Jobs)
+			bad := identity{base: "synthetic_absent"}.replace(ctx)
 			if _, err := pool.Exec(bad, "SELECT 1"); err == nil {
 				t.Error("checkout succeeded")
 			}
@@ -295,7 +284,7 @@ func TestReportLoginDoesNotAcceptMarkedStatements(t *testing.T) {
 		t.Fatalf("marked work on login: %v", err)
 	}
 	if err = s.InSystem(ctx, tx, Compare, func(c context.Context) error {
-		return checkSession(c, tx, pool.Config().ConnConfig.Database, stamp{role: dbrole.Tiles, path: "public"})
+		return checkSession(c, tx, pool.Config().ConnConfig.Database, stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +314,62 @@ func TestUnboundConnection(t *testing.T) {
 			_, err = conn.Exec(ctx, "SELECT 1")
 			if mode == Strict && !errors.Is(err, ErrMissing) || mode == Report && err != nil || s.ReportCounts()["unbound connection"] != 1 {
 				t.Fatalf("unbound query: %v, reports %v", err, s.ReportCounts())
+			}
+		})
+	}
+}
+
+func TestCheckoutRepairsReportedSettings(t *testing.T) {
+	pool, _ := switchPool(t, Strict, 1, 0)
+	ctx := As(t.Context(), a)
+	for _, stmt := range []string{"SET search_path=public", "SET default_transaction_read_only=on", "RESET ROLE"} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSession(ctx, pool, pool.Config().ConnConfig.Database, accountStamp(a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRoleWrites(t *testing.T) {
+	ctx := t.Context()
+	owner := As(ctx, a)
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context
+		statement string
+		allowed   bool
+	}{
+		{"account", owner, "UPDATE activities SET sport_type=sport_type WHERE false", true},
+		{"tool", AsAgent(owner), "UPDATE activities SET sport_type=sport_type WHERE false", true},
+		{"reader", AsReadOnly(owner), "UPDATE activities SET sport_type=sport_type WHERE false", false},
+		{"settings", System(ctx, Settings), "UPDATE server_settings SET value=value WHERE false", false},
+		{"upkeep", System(ctx, Upkeep), "UPDATE activities SET sport_type=sport_type WHERE false", false},
+		{"tool authority", AsAgent(owner), "DELETE FROM agent_confirmations WHERE false", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var denied uint64
+			if !tc.allowed {
+				denied = 2
+			}
+			pool, _ := switchPool(t, Strict, 1, denied)
+			for _, mode := range []pgx.TxAccessMode{"", pgx.ReadWrite} {
+				tx, err := pool.BeginTx(tc.ctx, pgx.TxOptions{AccessMode: mode})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = tx.Exec(tc.ctx, tc.statement)
+				_ = tx.Rollback(ctx)
+				if tc.allowed {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "42501" && (mode != "" || pg.Code != "25006") {
+					t.Fatalf("%q: %v", mode, err)
+				}
 			}
 		})
 	}

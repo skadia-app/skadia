@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -293,7 +294,7 @@ func TestShareValidityViewGrant(t *testing.T) {
 			got := []string{}
 			for _, name := range shareValidityScopeNames {
 				var holds bool
-				if err := f.db.Pool.QueryRow(t.Context(), `SELECT `+viewGrantSQL("$1", "$2", "$3::boolean"),
+				if err := f.db.Pool.QueryRow(t.Context(), `SELECT `+accesssql.ViewGrantSQL("$1", "$2", "$3::boolean"),
 					f.scopes[name], tt.userID, tt.seesDeleted).Scan(&holds); err != nil {
 					t.Fatalf("view grant on scope %s: %v", name, err)
 				}

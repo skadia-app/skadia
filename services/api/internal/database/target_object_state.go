@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -24,12 +25,12 @@ type targetObjectKind struct {
 
 var (
 	targetPlaces = targetObjectKind{
-		kind: "place", table: "target_places", subkind: "place_kind", subkinds: allowedTargetPlaceKinds,
+		kind: accesssql.PlaceKind, table: accesssql.PlaceTable, subkind: "place_kind", subkinds: allowedTargetPlaceKinds,
 		shapes: map[string]struct{}{"Point": {}}, stored: "%s",
 		bounds: "geom", centroid: "geom",
 	}
 	targetRegions = targetObjectKind{
-		kind: "region", table: "target_regions", subkind: "region_kind", subkinds: allowedTargetRegionKinds,
+		kind: accesssql.RegionKind, table: accesssql.RegionTable, subkind: "region_kind", subkinds: allowedTargetRegionKinds,
 		shapes: map[string]struct{}{"Polygon": {}, "MultiPolygon": {}}, stored: "ST_Multi(%s)",
 		bounds: "ST_Envelope(geom)", centroid: "ST_PointOnSurface(geom)",
 	}

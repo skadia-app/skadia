@@ -13,8 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-
-	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 // Many accounts share few sessions. Each round observes real session
@@ -34,13 +32,13 @@ func TestStressAccounts(t *testing.T) {
 				switch (w + step) % 6 {
 				case 0:
 					c = AsReadOnly(c)
-					want.role, want.read = dbrole.Readonly, true
+					want.role, want.read = roleReader, true
 				case 1:
 					c = System(c, Compare)
-					want = stamp{role: dbrole.Tiles, path: "public"}
+					want = stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"}
 				case 2:
 					c = AsAgent(c)
-					want.role = dbrole.SQLAgent
+					want.role = roleAgent
 				case 3:
 					c = AsGuest(c)
 					want.account = ""

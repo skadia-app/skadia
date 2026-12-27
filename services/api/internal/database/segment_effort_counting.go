@@ -1,5 +1,7 @@
 package database
 
+import "github.com/skadia-app/skadia/services/api/internal/accesssql"
+
 // Which activities count is decided by the views in activity_counting.go. Several
 // devices can record the same ride, and only one of them counts on a segment.
 
@@ -103,7 +105,7 @@ func effortOutsideZonesSQL(effort string) string {
 // When an account is deleted or restored, a trigger queues the segments it rode
 // for new ranks and counts.
 func effortCountsPubliclySQL(effort, activity string) string {
-	return `(` + activity + `.visibility = 'public' AND counting.shown_to_others IS TRUE AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accountNotDeletedSQL(effort+".user_id") + `)`
+	return `(` + activity + `.visibility = 'public' AND counting.shown_to_others IS TRUE AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accesssql.AccountNotDeletedSQL(effort+".user_id") + `)`
 }
 
 // effortNotHeldSQL holds unless the efforts of the rider wait for a check

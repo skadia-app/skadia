@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -31,7 +32,7 @@ func scanSegmentEffort(row pgx.Row, e *model.SegmentEffort, extra ...any) error 
 // rideOnKeptSegmentSQL leaves out a rider's efforts on segments that went with
 // somebody else's deleted account. They stay stored for when it is restored.
 func rideOnKeptSegmentSQL(efforts, segments string) string {
-	return "(" + segments + ".created_by = " + efforts + ".user_id OR " + segmentKeptSQL(segments) + ")"
+	return "(" + segments + ".created_by = " + efforts + ".user_id OR " + accesssql.SegmentKeptSQL(segments) + ")"
 }
 
 // GetActivitySegmentEfforts lists the current efforts of an activity. Surface
