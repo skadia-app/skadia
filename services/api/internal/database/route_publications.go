@@ -289,15 +289,8 @@ func loadRoutePublicationTargetForUpdateTx(ctx context.Context, tx pgx.Tx, input
 	if input.TargetCourseSegmentVersionID != nil && strings.TrimSpace(*input.TargetCourseSegmentVersionID) != "" {
 		target.CourseSegmentVersionID = *input.TargetCourseSegmentVersionID
 	}
-	var versionBelongs bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM segment_versions
-			WHERE id = $1
-			  AND segment_id = $2
-		)
-	`, target.CourseSegmentVersionID, target.CourseSegmentID).Scan(&versionBelongs); err != nil {
+	versionBelongs, err := segmentVersionBelongs(ctx, tx, target.CourseSegmentID, target.CourseSegmentVersionID)
+	if err != nil {
 		return nil, fmt.Errorf("validate target course version: %w", err)
 	}
 	if !versionBelongs {

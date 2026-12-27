@@ -147,6 +147,47 @@ type SegmentVersionUpdate struct {
 	PrivacyZoneConfirmed bool             `json:"privacy_zone_confirmed,omitempty"`
 }
 
+// SegmentVersionRemovalRequest carries the edit state for removing the newest
+// version of a segment.
+type SegmentVersionRemovalRequest struct {
+	State string `json:"state"`
+}
+
+// SegmentVersionRemoval describes whether the newest version can be removed
+// and what settings change on the segment when it is, or why removal is blocked.
+type SegmentVersionRemoval struct {
+	Changed       []SegmentFieldChange
+	BlockedReason string
+}
+
+func (r SegmentVersionRemoval) MarshalJSON() ([]byte, error) {
+	if r.BlockedReason != "" {
+		return json.Marshal(struct {
+			BlockedReason string `json:"blocked_reason"`
+		}{BlockedReason: r.BlockedReason})
+	}
+	changed := r.Changed
+	if changed == nil {
+		changed = []SegmentFieldChange{}
+	}
+	return json.Marshal(struct {
+		Changed []SegmentFieldChange `json:"changed"`
+	}{Changed: changed})
+}
+
+func (r *SegmentVersionRemoval) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Changed       []SegmentFieldChange `json:"changed"`
+		BlockedReason string               `json:"blocked_reason"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	r.Changed = wire.Changed
+	r.BlockedReason = wire.BlockedReason
+	return nil
+}
+
 // What a SegmentFieldChange is about.
 const (
 	SegmentChangeConcernsWay   = "way"
@@ -377,19 +418,20 @@ type SegmentLeaderboardQuery struct {
 // SegmentVersionPeriod is the public part of a version used to compare times
 // and show the version list. Note is set for the owner and admins only.
 type SegmentVersionPeriod struct {
-	ID                     string     `json:"id"`
-	Position               int        `json:"position"`
-	ValidFromAt            *time.Time `json:"valid_from_at"`
-	ValidUntilAt           *time.Time `json:"valid_until_at"`
-	IsCurrent              bool       `json:"is_current"`
-	LeaderboardGroupID     string     `json:"leaderboard_group_id"`
-	Surface                string     `json:"surface,omitempty"`
-	SACScale               string     `json:"sac_scale,omitempty"`
-	MTBScale               string     `json:"mtb_scale,omitempty"`
-	DifficultyColor        string     `json:"difficulty_color,omitempty"`
-	ComparableWithPrevious bool       `json:"comparable_with_previous"`
-	Reversed               bool       `json:"reversed"`
-	Note                   *string    `json:"note,omitempty"`
+	ID                     string                 `json:"id"`
+	Position               int                    `json:"position"`
+	ValidFromAt            *time.Time             `json:"valid_from_at"`
+	ValidUntilAt           *time.Time             `json:"valid_until_at"`
+	IsCurrent              bool                   `json:"is_current"`
+	LeaderboardGroupID     string                 `json:"leaderboard_group_id"`
+	Surface                string                 `json:"surface,omitempty"`
+	SACScale               string                 `json:"sac_scale,omitempty"`
+	MTBScale               string                 `json:"mtb_scale,omitempty"`
+	DifficultyColor        string                 `json:"difficulty_color,omitempty"`
+	ComparableWithPrevious bool                   `json:"comparable_with_previous"`
+	Reversed               bool                   `json:"reversed"`
+	Note                   *string                `json:"note,omitempty"`
+	Removal                *SegmentVersionRemoval `json:"removal,omitempty"`
 }
 
 type SegmentLeaderboardDirections struct {

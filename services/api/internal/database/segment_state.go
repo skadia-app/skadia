@@ -31,12 +31,19 @@ type segmentEditState struct {
 func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID string, admin bool, at *time.Time) (segmentEditState, error) {
 	var state segmentEditState
 	var values, rawPredicates, meta []byte
+	var retiredIDs []string
 	err := q.QueryRow(ctx, `
 		SELECT s.allowed_predicates, s.segment_type_meta,
 		       jsonb_build_array(s.segment_type, s.bidirectional, s.terrain_type, s.climb_type, s.elevation_kind,
 		                         s.visibility, s.access_scope_id, periods.versions),
 		       NOT COALESCE(periods.current, false) OR COALESCE(periods.future, false),
-		       periods.current_valid_from_at
+		       periods.current_valid_from_at,
+		       COALESCE((
+		         SELECT array_agg(sv.id::text ORDER BY sv.id)
+		         FROM segment_versions sv
+		         WHERE sv.segment_id = s.id
+		           AND sv.validity_basis = 'rollback_retired'
+		       ), ARRAY[]::text[])
 		FROM segments s
 		CROSS JOIN LATERAL (
 		  SELECT jsonb_agg(jsonb_build_array(sv.id, extract(epoch FROM sv.valid_from_at),
@@ -51,7 +58,7 @@ func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID 
 		  WHERE sv.segment_id = s.id AND `+segmentTimelineFilterSQL()+`
 		) periods
 		WHERE s.id = $1 AND ($3 OR s.created_by = NULLIF($2,'')::uuid)
-	`, segmentID, viewerID, admin, at).Scan(&rawPredicates, &meta, &values, &state.readOnly, &state.currentValidFromAt)
+	`, segmentID, viewerID, admin, at).Scan(&rawPredicates, &meta, &values, &state.readOnly, &state.currentValidFromAt, &retiredIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, nil
 	}
@@ -70,7 +77,11 @@ func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID 
 	if err != nil {
 		return state, err
 	}
-	raw, err := json.Marshal([]any{json.RawMessage(values), sports, details})
+	parts := []any{json.RawMessage(values), sports, details}
+	if len(retiredIDs) > 0 {
+		parts = append(parts, retiredIDs)
+	}
+	raw, err := json.Marshal(parts)
 	if err != nil {
 		return state, err
 	}
