@@ -6445,7 +6445,34 @@
         }
       },
       "toasts": {
-        "saved": "Guardado"
+        "saved": "Guardado",
+        "removed": "Versión eliminada"
+      },
+      "remove": {
+        "action": "Eliminar versión",
+        "title": "¿Eliminar la versión {{position}}?",
+        "confirm": "Eliminar versión",
+        "removing": "Eliminando...",
+        "fromRoute": "Esta versión procede de una ruta. Solo se puede cambiar volviendo a publicar la ruta.",
+        "previousAppliesSince": "A partir del {{date}} volverá a aplicarse la versión {{position}}.",
+        "previousApplies": "Después volverá a aplicarse la versión {{position}}.",
+        "changesTitle": "Cambiarán los siguientes datos del segmento:",
+        "recalculate": "Las actividades desde este día se evaluarán de nuevo para todo el mundo. Hasta entonces faltarán sus tiempos y algunos tiempos pueden desaparecer o añadirse.",
+        "recalculateNoDate": "Las actividades afectadas se evaluarán de nuevo para todo el mundo. Hasta entonces faltarán sus tiempos y algunos tiempos pueden desaparecer o añadirse.",
+        "dropsLeaderboard": "Se suprimirá la clasificación propia de esta versión.",
+        "noteLost": "Se perderá la nota de esta versión.",
+        "unsavedEditsLost": "Se descartarán los cambios no guardados en este diálogo.",
+        "irreversible": "La eliminación no se puede deshacer.",
+        "conflictNotice": "Se ha cargado el estado actual. Revisa los datos y confirma de nuevo la eliminación.",
+        "fields": {
+          "elevationKind": "Perfil de elevación",
+          "climbType": "Tipo de subida",
+          "terrainType": "Tipo de terreno"
+        },
+        "errors": {
+          "onlyVersion": "No se puede eliminar la única versión.",
+          "notNewest": "Solo se puede eliminar la versión más reciente."
+        }
       }
     }
   },

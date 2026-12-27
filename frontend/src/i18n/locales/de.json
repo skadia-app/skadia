@@ -6445,7 +6445,34 @@
         }
       },
       "toasts": {
-        "saved": "Gespeichert"
+        "saved": "Gespeichert",
+        "removed": "Version entfernt"
+      },
+      "remove": {
+        "action": "Version entfernen",
+        "title": "Version {{position}} entfernen?",
+        "confirm": "Version entfernen",
+        "removing": "Entfernen...",
+        "fromRoute": "Diese Version stammt aus einer Route. Sie lässt sich nur ändern, indem man die Route erneut veröffentlicht.",
+        "previousAppliesSince": "Seit dem {{date}} gilt dann wieder Version {{position}}.",
+        "previousApplies": "Danach gilt wieder Version {{position}}.",
+        "changesTitle": "Folgende Angaben am Segment ändern sich:",
+        "recalculate": "Fahrten seit diesem Tag werden für alle neu ausgewertet. Bis dahin fehlen ihre Zeiten, und einzelne Zeiten können wegfallen oder dazukommen.",
+        "recalculateNoDate": "Betroffene Fahrten werden für alle neu ausgewertet. Bis dahin fehlen ihre Zeiten, und einzelne Zeiten können wegfallen oder dazukommen.",
+        "dropsLeaderboard": "Die eigene Bestenliste dieser Version entfällt.",
+        "noteLost": "Die Notiz dieser Version geht verloren.",
+        "unsavedEditsLost": "Nicht gespeicherte Eingaben im Dialog verfallen.",
+        "irreversible": "Das Entfernen lässt sich nicht rückgängig machen.",
+        "conflictNotice": "Der aktuelle Stand wurde geladen. Prüfe die Angaben und bestätige das Entfernen noch einmal.",
+        "fields": {
+          "elevationKind": "Höhenprofil",
+          "climbType": "Anstiegstyp",
+          "terrainType": "Geländeart"
+        },
+        "errors": {
+          "onlyVersion": "Die einzige Version lässt sich nicht entfernen.",
+          "notNewest": "Nur die neueste Version lässt sich entfernen."
+        }
       }
     }
   },

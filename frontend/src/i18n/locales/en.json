@@ -6445,7 +6445,34 @@
         }
       },
       "toasts": {
-        "saved": "Saved"
+        "saved": "Saved",
+        "removed": "Version removed"
+      },
+      "remove": {
+        "action": "Remove version",
+        "title": "Remove version {{position}}?",
+        "confirm": "Remove version",
+        "removing": "Removing...",
+        "fromRoute": "This version comes from a route. It can only be changed by publishing the route again.",
+        "previousAppliesSince": "Version {{position}} will apply again from {{date}}.",
+        "previousApplies": "Version {{position}} will apply again after this.",
+        "changesTitle": "The following segment details will change:",
+        "recalculate": "Activities from this day on will be evaluated again for everyone. Their times will be missing until then, and individual times may drop out or be added.",
+        "recalculateNoDate": "Affected activities will be evaluated again for everyone. Their times will be missing until then, and individual times may drop out or be added.",
+        "dropsLeaderboard": "This version’s separate leaderboard will be dropped.",
+        "noteLost": "This version’s note will be lost.",
+        "unsavedEditsLost": "Unsaved changes in this dialog will be discarded.",
+        "irreversible": "Removing a version cannot be undone.",
+        "conflictNotice": "The latest state was loaded. Review the details and confirm removal again.",
+        "fields": {
+          "elevationKind": "Elevation profile",
+          "climbType": "Climb type",
+          "terrainType": "Terrain type"
+        },
+        "errors": {
+          "onlyVersion": "The only version cannot be removed.",
+          "notNewest": "Only the newest version can be removed."
+        }
       }
     }
   },

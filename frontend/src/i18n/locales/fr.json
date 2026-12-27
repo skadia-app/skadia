@@ -6445,7 +6445,34 @@
         }
       },
       "toasts": {
-        "saved": "Enregistré"
+        "saved": "Enregistré",
+        "removed": "Version supprimée"
+      },
+      "remove": {
+        "action": "Supprimer la version",
+        "title": "Supprimer la version {{position}} ?",
+        "confirm": "Supprimer la version",
+        "removing": "Suppression...",
+        "fromRoute": "Cette version provient d’un itinéraire. Elle ne peut être modifiée qu’en publiant à nouveau l’itinéraire.",
+        "previousAppliesSince": "La version {{position}} s’appliquera de nouveau à partir du {{date}}.",
+        "previousApplies": "La version {{position}} s’appliquera de nouveau ensuite.",
+        "changesTitle": "Les informations suivantes du segment changeront :",
+        "recalculate": "Les activités à partir de ce jour seront réévaluées pour tout le monde. Leurs temps seront absents d’ici là, et certains temps peuvent disparaître ou s’ajouter.",
+        "recalculateNoDate": "Les activités concernées seront réévaluées pour tout le monde. Leurs temps seront absents d’ici là, et certains temps peuvent disparaître ou s’ajouter.",
+        "dropsLeaderboard": "Le classement propre à cette version disparaît.",
+        "noteLost": "La note de cette version sera perdue.",
+        "unsavedEditsLost": "Les saisies non enregistrées dans cette boîte de dialogue seront perdues.",
+        "irreversible": "La suppression d’une version est irréversible.",
+        "conflictNotice": "L’état actuel a été chargé. Vérifie les informations et confirme de nouveau la suppression.",
+        "fields": {
+          "elevationKind": "Profil d’altitude",
+          "climbType": "Type de montée",
+          "terrainType": "Type de terrain"
+        },
+        "errors": {
+          "onlyVersion": "La seule version ne peut pas être supprimée.",
+          "notNewest": "Seule la version la plus récente peut être supprimée."
+        }
       }
     }
   },

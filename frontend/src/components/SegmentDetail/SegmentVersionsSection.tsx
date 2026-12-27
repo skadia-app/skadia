@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, Pencil } from 'lucide-react'
@@ -218,12 +218,14 @@ function VersionTimelineRow({
   periodOpts,
   canEdit,
   onEdit,
+  registerEditButton,
 }: {
   item: VersionTimelineItem
   allStarts: (string | null)[]
   periodOpts: { timeZone: string; locale: string }
   canEdit: boolean
   onEdit: (versionId: string) => void
+  registerEditButton: (versionId: string, el: HTMLButtonElement | null) => void
 }) {
   const { t } = useTranslation()
   if (item.kind === 'gap') {
@@ -273,6 +275,7 @@ function VersionTimelineRow({
 
       {canEdit && (
         <button
+          ref={el => registerEditButton(version.id, el)}
           type="button"
           onClick={() => onEdit(version.id)}
           aria-label={t('segmentDetail.versions.editAria', { position: version.position })}
@@ -297,6 +300,7 @@ function VersionListContent({
   canEdit,
   onRetry,
   onEdit,
+  registerEditButton,
 }: {
   isLoading: boolean
   isError: boolean
@@ -308,6 +312,7 @@ function VersionListContent({
   canEdit: boolean
   onRetry: () => void
   onEdit: (versionId: string) => void
+  registerEditButton: (versionId: string, el: HTMLButtonElement | null) => void
 }) {
   const { t } = useTranslation()
   if (isLoading && !hasData) {
@@ -352,6 +357,7 @@ function VersionListContent({
               periodOpts={periodOpts}
               canEdit={canEdit}
               onEdit={onEdit}
+              registerEditButton={registerEditButton}
             />
           ))}
         </ol>
@@ -373,6 +379,25 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
 
   const [editingVersionId, setEditingVersionId] = useState<string | null>(null)
   const [showManualChange, setShowManualChange] = useState(false)
+  const [pendingFocusTarget, setPendingFocusTarget] = useState<{ versionId: string | null } | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+
+  function registerEditButton(versionId: string, el: HTMLButtonElement | null) {
+    if (el) {
+      editButtonRefs.current.set(versionId, el)
+    } else {
+      editButtonRefs.current.delete(versionId)
+    }
+  }
+
+  // After removing a version its trigger button disappears; hand focus to the previous version's edit button or section heading.
+  useEffect(() => {
+    if (editingVersionId !== null || pendingFocusTarget === null) return
+    const nextButton = pendingFocusTarget.versionId ? editButtonRefs.current.get(pendingFocusTarget.versionId) : null
+    ;(nextButton ?? headingRef.current)?.focus()
+    setPendingFocusTarget(null)
+  }, [editingVersionId, pendingFocusTarget])
 
   const unsupported = isImportedLift(segment) || segment.course_kind === 'checkpoint_sequence'
   const isOwner = Boolean(viewerId && viewerId === segment.created_by)
@@ -401,7 +426,12 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
       className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-white dark:bg-neutral-900"
     >
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
-        <h2 id="segment-versions-heading" className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+        <h2
+          ref={headingRef}
+          id="segment-versions-heading"
+          tabIndex={-1}
+          className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 focus:outline-none"
+        >
           {t('segmentDetail.versions.title')}
         </h2>
         {canEdit && (
@@ -433,6 +463,7 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
           canEdit={canEdit}
           onRetry={() => void versionsQuery.refetch()}
           onEdit={setEditingVersionId}
+          registerEditButton={registerEditButton}
         />
       </div>
 
@@ -441,6 +472,10 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
           segmentId={segment.id}
           versionId={editingVersionId}
           onClose={() => setEditingVersionId(null)}
+          onRemoved={previousVersionId => {
+            setPendingFocusTarget({ versionId: previousVersionId })
+            setEditingVersionId(null)
+          }}
         />
       )}
 

@@ -125,6 +125,11 @@ export interface SegmentLeaderboardSport {
   }[]
 }
 
+interface SegmentVersionRemoval {
+  changed?: SegmentFieldChange[]
+  blocked_reason?: 'from_route'
+}
+
 export interface SegmentVersionPeriod {
   id: string
   position: number
@@ -139,6 +144,7 @@ export interface SegmentVersionPeriod {
   comparable_with_previous?: boolean
   reversed?: boolean
   note?: string
+  removal?: SegmentVersionRemoval
 }
 
 export interface SegmentVersions {
@@ -155,6 +161,10 @@ export interface UpdateSegmentVersionPayload {
   note?: string | null
   /** answers the 409 that exposing a different course in a privacy zone can return; holds for this request only */
   privacy_zone_confirmed?: boolean
+}
+
+export interface DeleteSegmentVersionPayload {
+  state: string
 }
 
 export interface SegmentPerformance {
@@ -448,6 +458,17 @@ export async function updateSegmentVersion(
   return apiClient<UpdatedSegment>(
     `/segments/${encodeURIComponent(segmentId)}/versions/${encodeURIComponent(versionId)}`,
     { method: 'PATCH', body: payload },
+  )
+}
+
+export async function deleteSegmentVersion(
+  segmentId: string,
+  versionId: string,
+  payload: DeleteSegmentVersionPayload,
+): Promise<UpdatedSegment> {
+  return apiClient<UpdatedSegment>(
+    `/segments/${encodeURIComponent(segmentId)}/versions/${encodeURIComponent(versionId)}`,
+    { method: 'DELETE', body: payload },
   )
 }
 

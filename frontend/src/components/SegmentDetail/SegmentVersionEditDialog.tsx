@@ -1,8 +1,11 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { ArrowLeft } from 'lucide-react'
+import { ApiError } from '@/api/client'
 import {
+  deleteSegmentVersion,
   fetchSegment,
   fetchSegmentVersions,
   updateSegmentVersion,
@@ -15,11 +18,16 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { ConflictNoticeBanner } from '@/components/segment-editor/ConflictNoticeBanner'
 import {
+  ChangedFieldsList,
+  formatVisibleSegmentChanges,
   MAX_VERSION_NOTE_CHARS,
   segmentVersionStartError,
   VERSION_DATE_RE,
   type SegmentVersionStartErrorReason,
+  type VisibleSegmentChange,
 } from '@/components/segment-editor/SegmentChangeQuestion'
+import type { SegType } from '@/components/segment-editor/constants'
+import { isSegType } from '@/components/segment-editor/segmentEdits'
 import {
   isSegmentChangedError,
   saveErrorText,
@@ -39,6 +47,7 @@ interface Props {
   segmentId: string
   versionId: string
   onClose: () => void
+  onRemoved?: (previousVersionId: string | null) => void
 }
 
 interface SnapshotData {
@@ -61,9 +70,13 @@ async function loadVersionEditSnapshot(segmentId: string): Promise<SnapshotData>
 }
 
 const CANCEL_BUTTON =
-  'cursor-pointer px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed'
+  'cursor-pointer px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed'
 const PRIMARY_BUTTON =
-  'cursor-pointer px-4 py-1.5 text-sm font-medium bg-accent-DEFAULT rounded-lg text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed'
+  'cursor-pointer px-4 py-1.5 text-sm font-medium bg-accent-DEFAULT rounded-lg text-white hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed'
+const REMOVE_SECONDARY_BUTTON =
+  'cursor-pointer px-3 py-1.5 text-sm font-medium border border-red-300 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed'
+const REMOVE_CONFIRM_BUTTON =
+  'cursor-pointer px-4 py-1.5 text-sm font-medium bg-red-600 hover:bg-red-700 rounded-lg text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed'
 
 function localDayFromISO(iso: string | null | undefined, zone: string): string {
   if (!iso) return ''
@@ -171,7 +184,7 @@ export function SegmentSnapshotLoadModal({
   )
 }
 
-export function SegmentVersionEditDialog({ segmentId, versionId, onClose }: Props) {
+export function SegmentVersionEditDialog({ segmentId, versionId, onClose, onRemoved }: Props) {
   const { t } = useTranslation()
   const opening = useId()
 
@@ -196,7 +209,13 @@ export function SegmentVersionEditDialog({ segmentId, versionId, onClose }: Prop
   }
 
   return (
-    <SegmentVersionEditForm segmentId={segmentId} versionId={versionId} initial={snapshot.data} onClose={onClose} />
+    <SegmentVersionEditForm
+      segmentId={segmentId}
+      versionId={versionId}
+      initial={snapshot.data}
+      onClose={onClose}
+      onRemoved={onRemoved}
+    />
   )
 }
 
@@ -204,6 +223,163 @@ function conflictBannerMessage(versionMissing: boolean, readOnly: boolean, t: TF
   if (versionMissing) return t('segmentDetail.versions.edit.missingVersion')
   if (readOnly) return t('segmentDetail.versions.edit.readOnlyAfterConflict')
   return undefined
+}
+
+function removalEffectiveFrom(
+  previous: SegmentVersionPeriod | null,
+  target: SegmentVersionPeriod | null,
+): string | null {
+  const targetFrom = target?.valid_from_at ?? null
+  const prevUntil = previous?.valid_until_at ?? null
+  if (prevUntil && targetFrom) {
+    const prevMs = Date.parse(prevUntil)
+    const targetMs = Date.parse(targetFrom)
+    if (!Number.isNaN(prevMs) && !Number.isNaN(targetMs) && prevMs < targetMs) {
+      return prevUntil
+    }
+  }
+  return targetFrom ?? prevUntil
+}
+
+function isRemovableVersion(target: SegmentVersionPeriod | null, readOnly: boolean): boolean {
+  return Boolean(target?.removal && !target.removal.blocked_reason && !readOnly)
+}
+
+function removeErrorText(error: Error, t: TFunction): string | null {
+  if (isSegmentChangedError(error)) return null
+  if (error instanceof ApiError) {
+    if (error.json?.code === 'segment_versions_read_only') {
+      return t('segmentDetail.versions.edit.readOnlyAfterConflict')
+    }
+    if (error.json?.code === 'segment_version_not_removable') {
+      if (error.json.reason === 'from_route') return t('segmentDetail.versions.remove.fromRoute')
+      if (error.json.reason === 'only_version') return t('segmentDetail.versions.remove.errors.onlyVersion')
+      if (error.json.reason === 'not_newest') return t('segmentDetail.versions.remove.errors.notNewest')
+    }
+  }
+  return saveErrorText(error, t)
+}
+
+function VersionRemovalConfirmView({
+  idPrefix,
+  titleId,
+  summaryId,
+  target,
+  previous,
+  effectiveDateLabel,
+  visibleChanges,
+  hasUnsavedEdits,
+  conflictActive,
+  reloading,
+  reloadError,
+  isPending,
+  canConfirm,
+  errorText,
+  onRetryReload,
+  onBack,
+  onConfirm,
+}: {
+  idPrefix: string
+  titleId: string
+  summaryId: string
+  target: SegmentVersionPeriod
+  previous: SegmentVersionPeriod
+  effectiveDateLabel: string | null
+  visibleChanges: VisibleSegmentChange[]
+  hasUnsavedEdits: boolean
+  conflictActive: boolean
+  reloading: boolean
+  reloadError: boolean
+  isPending: boolean
+  canConfirm: boolean
+  errorText: string | null
+  onRetryReload: () => void
+  onBack: () => void
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  const backButtonRef = useRef<HTMLButtonElement>(null)
+
+  // Move focus to Back when entering confirmation so accidental Enter cannot confirm removal.
+  useEffect(() => {
+    backButtonRef.current?.focus()
+  }, [])
+
+  const changesId = `${idPrefix}-remove-changes`
+  const hasStoredNote = Boolean(target.note?.trim())
+  const dropsLeaderboard = !target.comparable_with_previous
+
+  return (
+    <div className="space-y-4">
+      <button
+        ref={backButtonRef}
+        type="button"
+        onClick={onBack}
+        disabled={isPending}
+        className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-sm text-accent-DEFAULT hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50"
+      >
+        <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden />
+        {t('common.back')}
+      </button>
+
+      <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('segmentDetail.versions.remove.title', { position: target.position })}
+      </h2>
+
+      {conflictActive && (
+        <ConflictNoticeBanner
+          message={t('segmentDetail.versions.remove.conflictNotice')}
+          reloading={reloading}
+          reloadError={reloadError}
+          onRetry={onRetryReload}
+        />
+      )}
+
+      <p id={summaryId} className="text-sm text-neutral-800 dark:text-neutral-200">
+        {effectiveDateLabel
+          ? t('segmentDetail.versions.remove.previousAppliesSince', {
+              date: effectiveDateLabel,
+              position: previous.position,
+            })
+          : t('segmentDetail.versions.remove.previousApplies', { position: previous.position })}
+      </p>
+
+      {visibleChanges.length > 0 && (
+        <div className="space-y-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 p-3">
+          <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+            {t('segmentDetail.versions.remove.changesTitle')}
+          </p>
+          <ChangedFieldsList id={changesId} items={visibleChanges} />
+        </div>
+      )}
+
+      <ul className="list-disc pl-5 space-y-1.5 text-sm text-neutral-700 dark:text-neutral-300">
+        <li>
+          {t(
+            effectiveDateLabel
+              ? 'segmentDetail.versions.remove.recalculate'
+              : 'segmentDetail.versions.remove.recalculateNoDate',
+          )}
+        </li>
+        {dropsLeaderboard && <li>{t('segmentDetail.versions.remove.dropsLeaderboard')}</li>}
+        {hasStoredNote && <li>{t('segmentDetail.versions.remove.noteLost')}</li>}
+        {hasUnsavedEdits && <li>{t('segmentDetail.versions.remove.unsavedEditsLost')}</li>}
+        <li>{t('segmentDetail.versions.remove.irreversible')}</li>
+      </ul>
+
+      {errorText && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {errorText}
+        </p>
+      )}
+
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <button type="button" onClick={onConfirm} disabled={!canConfirm} className={REMOVE_CONFIRM_BUTTON}>
+          {isPending ? t('segmentDetail.versions.remove.removing') : t('segmentDetail.versions.remove.confirm')}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function VersionEditFormFields({
@@ -344,6 +520,10 @@ function VersionEditStatusNotice({
   onRetry: () => void
 }) {
   const { t } = useTranslation()
+  const notice = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (versionMissing || readOnly) notice.current?.focus()
+  }, [versionMissing, readOnly])
   if (conflictActive) {
     return (
       <ConflictNoticeBanner
@@ -354,21 +534,239 @@ function VersionEditStatusNotice({
       />
     )
   }
-  if (versionMissing) {
-    return (
-      <p role="alert" className="text-sm text-amber-800 dark:text-amber-200">
-        {t('segmentDetail.versions.edit.missingVersion')}
-      </p>
-    )
+  if (!versionMissing && !readOnly) return null
+  return (
+    <p ref={notice} tabIndex={-1} role="alert" className="text-sm text-amber-800 dark:text-amber-200">
+      {conflictBannerMessage(versionMissing, readOnly, t)}
+    </p>
+  )
+}
+
+function VersionEditView({
+  idPrefix,
+  titleId,
+  target,
+  previous,
+  conflictActive,
+  versionMissing,
+  readOnly,
+  reloading,
+  reloadError,
+  isBusy,
+  isSaving,
+  canSave,
+  canRemove,
+  blockedFromRoute,
+  hasEditableStart,
+  day,
+  limits,
+  dateError,
+  note,
+  noteTooLong,
+  genericError,
+  removeButtonRef,
+  onRetryReload,
+  onDayChange,
+  onNoteChange,
+  onSubmit,
+  onEnterRemoveConfirm,
+  onClose,
+}: {
+  idPrefix: string
+  titleId: string
+  target: SegmentVersionPeriod | null
+  previous: SegmentVersionPeriod | null
+  conflictActive: boolean
+  versionMissing: boolean
+  readOnly: boolean
+  reloading: boolean
+  reloadError: boolean
+  isBusy: boolean
+  isSaving: boolean
+  canSave: boolean
+  canRemove: boolean
+  blockedFromRoute: boolean
+  hasEditableStart: boolean
+  day: string
+  limits: ReturnType<typeof versionEditDayLimits>
+  dateError: string | null
+  note: string
+  noteTooLong: boolean
+  genericError: string | null
+  removeButtonRef: React.RefObject<HTMLButtonElement | null>
+  onRetryReload: () => void
+  onDayChange: (value: string) => void
+  onNoteChange: (value: string) => void
+  onSubmit: (e: React.FormEvent) => void
+  onEnterRemoveConfirm: () => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+        {target
+          ? t('segmentDetail.versions.edit.title', { position: target.position })
+          : t('segmentDetail.versions.edit.titleGeneric')}
+      </h2>
+
+      <VersionEditStatusNotice
+        conflictActive={conflictActive}
+        versionMissing={versionMissing}
+        readOnly={readOnly}
+        reloading={reloading}
+        reloadError={reloadError}
+        onRetry={onRetryReload}
+      />
+
+      {!versionMissing && (
+        <form onSubmit={onSubmit} className="space-y-4" noValidate>
+          <VersionEditFormFields
+            idPrefix={idPrefix}
+            disabled={isBusy || readOnly}
+            hasEditableStart={hasEditableStart}
+            hasPrevious={previous !== null}
+            day={day}
+            minDay={limits.minDay}
+            maxDay={limits.maxDay}
+            dateError={dateError}
+            note={note}
+            noteTooLong={noteTooLong}
+            onDayChange={onDayChange}
+            onNoteChange={onNoteChange}
+          />
+
+          {blockedFromRoute && (
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              {t('segmentDetail.versions.remove.fromRoute')}
+            </p>
+          )}
+
+          {genericError && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {genericError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            {canRemove && (
+              <button
+                ref={removeButtonRef}
+                type="button"
+                onClick={onEnterRemoveConfirm}
+                disabled={isBusy || reloadError}
+                className={REMOVE_SECONDARY_BUTTON}
+              >
+                {t('segmentDetail.versions.remove.action')}
+              </button>
+            )}
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={onClose} disabled={isBusy} className={CANCEL_BUTTON}>
+                {t('common.cancel')}
+              </button>
+              <button type="submit" disabled={!canSave} className={PRIMARY_BUTTON}>
+                {isSaving ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {versionMissing && (
+        <div className="flex justify-end pt-1">
+          <button type="button" onClick={onClose} className={CANCEL_BUTTON}>
+            {t('common.close')}
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function formatRemovalConfirmState(
+  baseline: SnapshotData,
+  target: SegmentVersionPeriod,
+  previous: SegmentVersionPeriod,
+  zone: string,
+  language: ReturnType<typeof supportedLanguageFrom>,
+  locale: string,
+  t: TFunction,
+) {
+  const segType: SegType = isSegType(baseline.segment.segment_type) ? baseline.segment.segment_type : 'standard'
+  const effectiveFrom = removalEffectiveFrom(previous, target)
+  const allStarts = baseline.versions.versions.map(v => v.valid_from_at)
+  const effectiveDateLabel = effectiveFrom
+    ? formatVersionInstant(effectiveFrom, allStarts, { timeZone: zone, locale })
+    : null
+  const visibleChanges = formatVisibleSegmentChanges(target.removal?.changed ?? [], segType, language, t, 'removal')
+  return { effectiveDateLabel, visibleChanges }
+}
+
+function deriveEditFormState(params: {
+  baseline: SnapshotData
+  target: SegmentVersionPeriod | null
+  previous: SegmentVersionPeriod | null
+  limits: ReturnType<typeof versionEditDayLimits>
+  day: string
+  initialDay: string
+  note: string
+  initialNote: string
+  serverDateError: SegmentVersionStartErrorReason | null
+  saveError: Error | null
+  removeError: Error | null
+  isBusy: boolean
+  reloadError: boolean
+  confirmingRemove: boolean
+  language: ReturnType<typeof supportedLanguageFrom>
+  locale: string
+  t: TFunction
+}) {
+  const { baseline, target, previous, limits, day, initialDay, note, initialNote, serverDateError, t } = params
+  const { prevStartLabel, maxBeforeEndLabel } = boundaryLabelsForEdit(
+    baseline.versions.versions,
+    previous,
+    limits.maxBeforeEnd,
+    { timeZone: limits.zone, locale: params.locale },
+  )
+  const hasEditableStart = target?.valid_from_at != null
+  const startDayChanged = hasEditableStart && day !== initialDay
+  const trimmedNote = note.trim()
+  const noteChanged = trimmedNote !== initialNote.trim()
+  const noteTooLong = Array.from(trimmedNote).length > MAX_VERSION_NOTE_CHARS
+  const readOnly = Boolean(baseline.segment.versions_read_only) || serverDateError === 'read_only'
+  const versionMissing = target === null
+  const canRemove = isRemovableVersion(target, readOnly) && previous !== null
+  const dateError = hasEditableStart
+    ? validateEditDay(day, startDayChanged, limits, serverDateError, prevStartLabel, maxBeforeEndLabel, t)
+    : null
+  const genericError =
+    params.saveError && !segmentVersionStartError(params.saveError) ? saveErrorText(params.saveError, t) : null
+  const removeErrorTextValue = params.removeError ? removeErrorText(params.removeError, t) : null
+  const canSave = !params.isBusy && !versionMissing && !readOnly && !params.reloadError && !dateError && !noteTooLong
+  const canConfirmRemove = !params.isBusy && canRemove && !params.reloadError
+  const showRemoveConfirm = params.confirmingRemove && target !== null && previous !== null && canRemove
+  const removalConfirm = showRemoveConfirm
+    ? formatRemovalConfirmState(baseline, target, previous, limits.zone, params.language, params.locale, t)
+    : null
+
+  return {
+    hasEditableStart,
+    startDayChanged,
+    trimmedNote,
+    noteChanged,
+    noteTooLong,
+    readOnly,
+    versionMissing,
+    canRemove,
+    blockedFromRoute: target?.removal?.blocked_reason === 'from_route' && !readOnly,
+    dateError,
+    genericError,
+    removeError: removeErrorTextValue,
+    canSave,
+    canConfirmRemove,
+    showRemoveConfirm,
+    removalConfirm,
   }
-  if (readOnly) {
-    return (
-      <p role="alert" className="text-sm text-amber-800 dark:text-amber-200">
-        {t('segmentDetail.versions.edit.readOnlyAfterConflict')}
-      </p>
-    )
-  }
-  return null
 }
 
 function SegmentVersionEditForm({
@@ -376,20 +774,26 @@ function SegmentVersionEditForm({
   versionId,
   initial,
   onClose,
+  onRemoved,
 }: {
   segmentId: string
   versionId: string
   initial: SnapshotData
   onClose: () => void
+  onRemoved?: (previousVersionId: string | null) => void
 }) {
   const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
+  const language = supportedLanguageFrom(i18n.language)
+  const locale = localeForLanguage(language)
   const qc = useQueryClient()
   const { addToast } = useToast()
   const askAboutZone = useZoneConfirmation()
 
   const idPrefix = useId()
   const titleId = `${idPrefix}-title`
+  const removeSummaryId = `${idPrefix}-remove-summary`
+  const removeButtonRef = useRef<HTMLButtonElement>(null)
+  const restoreRemoveButtonFocus = useRef(false)
 
   const [baseline, setBaseline] = useState<SnapshotData>(initial)
   const { target, previous } = findVersionContext(baseline.versions.versions, versionId)
@@ -403,6 +807,7 @@ function SegmentVersionEditForm({
   const [note, setNote] = useState(initialNote)
   const [serverDateError, setServerDateError] = useState<SegmentVersionStartErrorReason | null>(null)
   const [conflictActive, setConflictActive] = useState(false)
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
 
   const conflictReload = useSegmentConflictReload(
     () => loadVersionEditSnapshot(segmentId),
@@ -411,140 +816,187 @@ function SegmentVersionEditForm({
       // Keep user edits; refresh untouched fields from the new snapshot.
       if (day === initialDay) setDay(localDayFromISO(nextCtx.target?.valid_from_at, zone))
       if (note === initialNote) setNote(nextCtx.target?.note ?? '')
+      if (!isRemovableVersion(nextCtx.target, Boolean(fresh.segment.versions_read_only)) || !nextCtx.previous) {
+        setConfirmingRemove(false)
+      }
       setBaseline(fresh)
     },
   )
 
+  function handleMutationConflict() {
+    setServerDateError(null)
+    setConflictActive(true)
+    void conflictReload.reload()
+  }
+
+  function finishMutationSuccess(titleKey: string, recalcRunId?: string) {
+    addToast({
+      type: 'success',
+      title: t(titleKey),
+      ...(recalcRunId ? { message: t('segmentEdit.toasts.recalculating') } : {}),
+    })
+    invalidateSegmentResults(qc)
+    if (recalcRunId) void qc.invalidateQueries({ queryKey: ['active-jobs'] })
+  }
+
   const saveMut = useMutation({
     mutationFn: (payload: UpdateSegmentVersionPayload) => updateSegmentVersion(segmentId, versionId, payload),
     onSuccess: updated => {
-      addToast({
-        type: 'success',
-        title: t('segmentDetail.versions.toasts.saved'),
-        ...(updated.recalculation_run_id ? { message: t('segmentEdit.toasts.recalculating') } : {}),
-      })
-      invalidateSegmentResults(qc)
+      finishMutationSuccess('segmentDetail.versions.toasts.saved', updated.recalculation_run_id)
       onClose()
     },
     onError: (error, payload) => {
-      if (isSegmentChangedError(error)) {
-        setServerDateError(null)
-        setConflictActive(true)
-        void conflictReload.reload()
-        return
-      }
+      if (isSegmentChangedError(error)) return handleMutationConflict()
       const startError = segmentVersionStartError(error)
-      if (startError) {
-        setServerDateError(startError)
-        return
-      }
+      if (startError) return setServerDateError(startError)
       askAboutZone(error, () => saveMut.mutate({ ...payload, privacy_zone_confirmed: true }))
     },
   })
 
-  const { prevStartLabel, maxBeforeEndLabel } = boundaryLabelsForEdit(
-    baseline.versions.versions,
-    previous,
-    limits.maxBeforeEnd,
-    {
-      timeZone: zone,
-      locale,
+  const removeMut = useMutation({
+    mutationFn: (state: string) => deleteSegmentVersion(segmentId, versionId, { state }),
+    onSuccess: updated => {
+      finishMutationSuccess('segmentDetail.versions.toasts.removed', updated.recalculation_run_id)
+      if (onRemoved) onRemoved(previous?.id ?? null)
+      else onClose()
     },
-  )
-  const hasEditableStart = target?.valid_from_at != null
-  const startDayChanged = hasEditableStart && day !== initialDay
-  const trimmedNote = note.trim()
-  const noteChanged = trimmedNote !== initialNote.trim()
-  const noteTooLong = Array.from(trimmedNote).length > MAX_VERSION_NOTE_CHARS
-  const readOnly = Boolean(baseline.segment.versions_read_only) || serverDateError === 'read_only'
-  const versionMissing = target === null
+    onError: error => {
+      if (isSegmentChangedError(error)) return handleMutationConflict()
+      if (error instanceof ApiError && error.json?.code === 'segment_versions_read_only') {
+        setConfirmingRemove(false)
+        setServerDateError('read_only')
+      }
+    },
+  })
 
-  const dateError = hasEditableStart
-    ? validateEditDay(day, startDayChanged, limits, serverDateError, prevStartLabel, maxBeforeEndLabel, t)
-    : null
-  const genericError =
-    saveMut.error && !segmentVersionStartError(saveMut.error) ? saveErrorText(saveMut.error, t) : null
+  useEffect(() => {
+    if (!confirmingRemove && restoreRemoveButtonFocus.current) {
+      restoreRemoveButtonFocus.current = false
+      removeButtonRef.current?.focus()
+    }
+  }, [confirmingRemove])
 
-  const isBusy = saveMut.isPending || conflictReload.reloading
-  const canSave = !isBusy && !versionMissing && !readOnly && !conflictReload.reloadError && !dateError && !noteTooLong
+  const isBusy = saveMut.isPending || removeMut.isPending || conflictReload.reloading
+  const form = deriveEditFormState({
+    baseline,
+    target,
+    previous,
+    limits,
+    day,
+    initialDay,
+    note,
+    initialNote,
+    serverDateError,
+    saveError: saveMut.error,
+    removeError: removeMut.error,
+    isBusy,
+    reloadError: conflictReload.reloadError,
+    confirmingRemove,
+    language,
+    locale,
+    t,
+  })
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!canSave) return
-    if (!startDayChanged && !noteChanged) {
-      onClose()
-      return
-    }
+    if (!form.canSave) return
+    if (!form.startDayChanged && !form.noteChanged) return onClose()
     setConflictActive(false)
     setServerDateError(null)
-    saveMut.mutate(buildVersionEditPayload(baseline, startDayChanged, day, zone, noteChanged, trimmedNote))
+    saveMut.mutate(
+      buildVersionEditPayload(baseline, form.startDayChanged, day, zone, form.noteChanged, form.trimmedNote),
+    )
+  }
+
+  function enterRemoveConfirm() {
+    if (!form.canConfirmRemove) return
+    setConflictActive(false)
+    saveMut.reset()
+    removeMut.reset()
+    setConfirmingRemove(true)
+  }
+
+  function exitRemoveConfirm() {
+    if (isBusy) return
+    removeMut.reset()
+    restoreRemoveButtonFocus.current = true
+    setConfirmingRemove(false)
+  }
+
+  function handleConfirmRemove() {
+    if (!form.canConfirmRemove) return
+    setConflictActive(false)
+    removeMut.mutate(baseline.state)
+  }
+
+  function handleDialogClose() {
+    if (isBusy) return
+    if (form.showRemoveConfirm) return exitRemoveConfirm()
+    onClose()
   }
 
   return (
     <ModalShell
-      onClose={isBusy ? () => {} : onClose}
+      onClose={handleDialogClose}
       maxWidth="max-w-md"
       className="mx-3 w-full min-w-0 max-h-[90dvh] overflow-y-auto space-y-4"
       ariaLabelledBy={titleId}
+      ariaDescribedBy={form.showRemoveConfirm ? removeSummaryId : undefined}
     >
-      <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-        {target
-          ? t('segmentDetail.versions.edit.title', { position: target.position })
-          : t('segmentDetail.versions.edit.titleGeneric')}
-      </h2>
-
-      <VersionEditStatusNotice
-        conflictActive={conflictActive}
-        versionMissing={versionMissing}
-        readOnly={readOnly}
-        reloading={conflictReload.reloading}
-        reloadError={conflictReload.reloadError}
-        onRetry={() => void conflictReload.reload()}
-      />
-
-      {!versionMissing && (
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <VersionEditFormFields
-            idPrefix={idPrefix}
-            disabled={isBusy || readOnly}
-            hasEditableStart={hasEditableStart}
-            hasPrevious={previous !== null}
-            day={day}
-            minDay={limits.minDay}
-            maxDay={limits.maxDay}
-            dateError={dateError}
-            note={note}
-            noteTooLong={noteTooLong}
-            onDayChange={value => {
-              setDay(value)
-              setServerDateError(null)
-            }}
-            onNoteChange={setNote}
-          />
-
-          {genericError && (
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-              {genericError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose} disabled={isBusy} className={CANCEL_BUTTON}>
-              {t('common.cancel')}
-            </button>
-            <button type="submit" disabled={!canSave} className={PRIMARY_BUTTON}>
-              {saveMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {versionMissing && (
-        <div className="flex justify-end pt-1">
-          <button type="button" onClick={onClose} className={CANCEL_BUTTON}>
-            {t('common.close')}
-          </button>
-        </div>
+      {form.removalConfirm && target && previous ? (
+        <VersionRemovalConfirmView
+          idPrefix={idPrefix}
+          titleId={titleId}
+          summaryId={removeSummaryId}
+          target={target}
+          previous={previous}
+          effectiveDateLabel={form.removalConfirm.effectiveDateLabel}
+          visibleChanges={form.removalConfirm.visibleChanges}
+          hasUnsavedEdits={form.startDayChanged || form.noteChanged}
+          conflictActive={conflictActive}
+          reloading={conflictReload.reloading}
+          reloadError={conflictReload.reloadError}
+          isPending={removeMut.isPending}
+          canConfirm={form.canConfirmRemove}
+          errorText={form.removeError}
+          onRetryReload={() => void conflictReload.reload()}
+          onBack={exitRemoveConfirm}
+          onConfirm={handleConfirmRemove}
+        />
+      ) : (
+        <VersionEditView
+          idPrefix={idPrefix}
+          titleId={titleId}
+          target={target}
+          previous={previous}
+          conflictActive={conflictActive}
+          versionMissing={form.versionMissing}
+          readOnly={form.readOnly}
+          reloading={conflictReload.reloading}
+          reloadError={conflictReload.reloadError}
+          isBusy={isBusy}
+          isSaving={saveMut.isPending}
+          canSave={form.canSave}
+          canRemove={form.canRemove}
+          blockedFromRoute={form.blockedFromRoute}
+          hasEditableStart={form.hasEditableStart}
+          day={day}
+          limits={limits}
+          dateError={form.dateError}
+          note={note}
+          noteTooLong={form.noteTooLong}
+          genericError={form.genericError}
+          removeButtonRef={removeButtonRef}
+          onRetryReload={() => void conflictReload.reload()}
+          onDayChange={value => {
+            setDay(value)
+            setServerDateError(null)
+          }}
+          onNoteChange={setNote}
+          onSubmit={handleSubmit}
+          onEnterRemoveConfirm={enterRemoveConfirm}
+          onClose={onClose}
+        />
       )}
     </ModalShell>
   )
