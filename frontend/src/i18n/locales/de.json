@@ -14398,6 +14398,7 @@
       "failedNoStep": "Fehlgeschlagen: {{reason}}"
     },
     "hints": {
+      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import kann zum Beispiel Hütten, Gaststätten und Läden ergänzen, die als Gebäude eingetragen sind.",
       "autoOff": "automatische Updates aus",
       "scheduleOff": "automatische Updates aus (Zeitplan ausgeschaltet)",
       "oldAutoOff": "Kartendaten {{age}} alt, automatische Updates aus",
@@ -14458,6 +14459,22 @@
       "routing_landmarks": "Landmarken berechnen",
       "cleanup": "Zellen löschen",
       "cleanup_intermediate": "Zwischendateien löschen"
+    },
+    "importRead": {
+      "current": "Laufender Import {{path}}",
+      "last": "Letzter Importversuch {{path}}",
+      "memory": "im Arbeitsspeicher.",
+      "budget": "über die Datenbank. Geschätzt {{needed}} GB Arbeitsspeicher nötig, abzüglich Reserve {{available}} GB verfügbar.",
+      "shortfall": "über die Datenbank. Für die geschätzt nötigen {{needed}} GB Arbeitsspeicher fehlten nach Abzug der Reserve {{missing}}.",
+      "limit_unknown": "über die Datenbank. Das Speicherlimit ließ sich nicht ermitteln.",
+      "memory_unknown": "über die Datenbank. Der verfügbare Arbeitsspeicher ließ sich nicht ermitteln.",
+      "size_unknown": "über die Datenbank. Die Dateigröße ließ sich nicht ermitteln.",
+      "limit_unavailable": "über die Datenbank. Der Speicherverbrauch ließ sich nicht begrenzen.",
+      "memory_retry": "über die Datenbank. Der erste Versuch im Arbeitsspeicher brach mit einem Speicherfehler ab.",
+      "process_retry": "über die Datenbank. Der erste Versuch im Arbeitsspeicher brach ab.",
+      "interrupted": "über die Datenbank. Das Einlesen im Arbeitsspeicher wurde zuvor unterbrochen.",
+      "next": "Das Einlesen im Arbeitsspeicher wurde unterbrochen. Beim nächsten Versuch liest Skadia die Daten über die Datenbank ein.",
+      "advice": "Wenn das öfter passiert, gib dem API-Container ein eigenes Speicherlimit."
     },
     "planSteps": {
       "source_fetch": "Kartendatei laden",

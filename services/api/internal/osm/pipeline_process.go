@@ -62,15 +62,21 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 func (p *Pipeline) runStagingPlan(ctx context.Context, regionID string, config PipelineConfig,
 	stagingSchema, importPBF, luaPath string, plan importMemory, reporter ProgressReporter) (time.Time, bool) {
 	start := time.Now()
-	if plan.dataLimit > 0 && !canLimitData() {
+	if config.MemoryInterrupted {
+		plan.useDatabase(ReadInterrupted)
+	} else if plan.dataLimit > 0 && !canLimitData() {
 		slog.Warn("osm import: data limit unavailable, using database storage")
-		plan.dataLimit = 0
+		plan.useDatabase(ReadLimitUnavailable)
 	}
 	for {
 		slog.Info("osm import: starting osm2pgsql", "region", regionID,
 			"data_limit_bytes", plan.dataLimit, "slim_cache_mb", plan.cacheMB)
 		env := p.importEnvironment(config, plan.pg)
-		result := p.importAttempt(ctx, stagingSchema, importPBF, luaPath, env, plan, reporter)
+		result, recordErr := p.recordedAttempt(ctx, config, stagingSchema, importPBF, luaPath, env, plan, reporter)
+		if recordErr != nil {
+			reportPipelineFailure(reporter, "osm.import.failed", nil, recordErr.Error())
+			return start, false
+		}
 		if result.err == nil && ctx.Err() == nil {
 			slog.Info("osm import: osm2pgsql completed", "region", regionID, "duration", time.Since(start).Round(time.Second))
 			return start, true
@@ -85,12 +91,45 @@ func (p *Pipeline) runStagingPlan(ctx context.Context, regionID string, config P
 			}
 			reporter.SetProgress(0)
 			plan = p.importSettings(ctx, importPBF)
-			plan.dataLimit = 0
+			plan.useDatabase(result.retryReason())
 			continue
 		}
 		result.reportFailure(regionID, stagingSchema, reporter)
 		return start, false
 	}
+}
+
+func (result importResult) retryReason() string {
+	if result.limitFailed {
+		return ReadLimitUnavailable
+	}
+	if result.memoryFailure {
+		return ReadMemoryRetry
+	}
+	return ReadProcessRetry
+}
+
+func (plan *importMemory) useDatabase(reason string) {
+	plan.dataLimit = 0
+	plan.read = ImportRead{Reason: reason}
+}
+
+// Persist the decision before launch and close the memory window as soon
+// as Wait returns, even if a progress update is still in flight.
+func (p *Pipeline) recordedAttempt(ctx context.Context, config PipelineConfig, schema, file, lua string,
+	env []string, plan importMemory, reporter PhaseReporter) (importResult, error) {
+	var recordErr error
+	var ended func()
+	if config.RecordRead != nil {
+		if err := config.RecordRead(plan.read, plan.dataLimit > 0); err != nil {
+			return importResult{}, err
+		}
+		if plan.dataLimit > 0 {
+			ended = func() { recordErr = config.RecordRead(plan.read, false) }
+		}
+	}
+	result := p.importAttempt(ctx, schema, file, lua, env, plan, reporter, ended)
+	return result, recordErr
 }
 
 // prlimit applies both limits before exec. A kernel configured to ignore
@@ -132,7 +171,7 @@ func (p *Pipeline) importEnvironment(config PipelineConfig, pg pgTuningInput) []
 }
 
 func (p *Pipeline) importAttempt(ctx context.Context, stagingSchema, importPBF, luaPath string,
-	envVars []string, plan importMemory, reporter PhaseReporter) importResult {
+	envVars []string, plan importMemory, reporter PhaseReporter, ended func()) importResult {
 	var flatNodesPath string
 	if plan.dataLimit == 0 && plan.cacheMB == 0 {
 		// Each invocation owns its scratch, even when regions share DataDir.
@@ -162,16 +201,19 @@ func (p *Pipeline) importAttempt(ctx context.Context, stagingSchema, importPBF, 
 	cmd := extproc.Command(ctx, tool, args...)
 	cmd.Env = envVars
 
-	return runImporter(cmd, reporter)
+	return runImporter(cmd, reporter, ended)
 }
 
-func runImporter(cmd *extproc.Cmd, reporter PhaseReporter) importResult {
+func runImporter(cmd *extproc.Cmd, reporter PhaseReporter, ended func()) importResult {
 	// exec owns the child pipe so WaitDelay still bounds inherited descriptors.
 	output, writer := io.Pipe()
 	defer output.Close()
 	defer writer.Close()
 	cmd.Stdout, cmd.Stderr = writer, writer
 	if err := cmd.Start(); err != nil {
+		if ended != nil {
+			ended()
+		}
 		return importResult{err: err, startFailed: true}
 	}
 
@@ -208,6 +250,9 @@ func runImporter(cmd *extproc.Cmd, reporter PhaseReporter) importResult {
 	}()
 	err := cmd.Wait()
 	writer.Close()
+	if ended != nil {
+		ended()
+	}
 	<-drained
 	<-progressDone // No callback can overwrite a later phase or failure.
 	result.err = err

@@ -301,10 +301,14 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 	run.kinds = append(run.kinds, step.CellKinds()...)
 
 	started := time.Now()
-	res, stepErr := r.cfg.Steps.RunStep(ctx, step, StepInput{
+	in := StepInput{
 		JobID: run.jobID, Area: run.area, Work: run.work, Attempt: cloneAttempt(run.attempt),
 		Reporter: rep, IgnoreDisk: run.ignoreDisk, Policy: run.policy,
-	})
+	}
+	if step == StepOSMImport {
+		in.RecordRead = r.readRecorder(ctx, run)
+	}
+	res, stepErr := r.cfg.Steps.RunStep(ctx, step, in)
 	elapsed := time.Since(started)
 	run.wrote = run.wrote || res.Wrote
 	if res.Wrote && run.runWrote != nil {

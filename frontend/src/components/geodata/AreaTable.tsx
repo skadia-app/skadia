@@ -29,6 +29,7 @@ import {
   formatDate,
   formatDateTime,
   formatPlannedChangeDay,
+  importReadHints,
   offlineCellErrorText,
   plannedChangeText,
   sortPlannedChanges,
@@ -39,7 +40,8 @@ import { fmtBytes } from '@/lib/format'
 
 const thClass =
   'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
-const tdClass = 'px-3 py-2.5 align-top text-sm text-neutral-800 dark:text-neutral-200'
+const tdClass =
+  'px-3 py-2.5 align-top text-sm text-neutral-800 dark:text-neutral-200 max-sm:px-0 max-sm:py-0.5 max-sm:wrap-anywhere'
 const buttonClass =
   'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
 const linkButtonClass =
@@ -322,6 +324,34 @@ function RowMenu({
   )
 }
 
+function areaImportHints(
+  area: GeoArea,
+  primary: PrimaryAction | null,
+  disabled: boolean,
+  onAction: AreaTableProps['onAction'],
+): ReactNode[] {
+  const t = i18n.t.bind(i18n)
+  const hints: ReactNode[] = importReadHints(area.osm)
+  if (area.osm.older_content && area.state !== 'working' && area.state !== 'deleting') {
+    hints.push(
+      <span key="older-content">
+        {t('geodata.hints.olderContent')}{' '}
+        {primary?.action !== 'reimport' && (
+          <button
+            type="button"
+            className={linkButtonClass}
+            disabled={disabled || area.requested_ops.includes('reimport')}
+            onClick={() => onAction(area, 'reimport')}
+          >
+            {t('geodata.actions.reimport')}
+          </button>
+        )}
+      </span>,
+    )
+  }
+  return hints
+}
+
 interface RowProps extends Omit<AreaTableProps, 'areas'> {
   area: GeoArea
   now: Date
@@ -411,7 +441,9 @@ function AreaRow({
       </button>
     </>
   ) : null
-  const hints: ReactNode[] = []
+  const primary = primaryAction(area)
+  const busy = busyAreaId === area.id
+  const hints = hasOSM ? areaImportHints(area, primary, actionsDisabled || busy, onAction) : []
   if (hasOSM && !autoOn) {
     hints.push(
       old && age != null ? (
@@ -490,16 +522,17 @@ function AreaRow({
     )
   }
 
-  const primary = primaryAction(area)
-  const busy = busyAreaId === area.id
   const planned = sortPlannedChanges(area.planned_changes ?? [])
 
   return (
-    <tr className="border-t border-neutral-200 dark:border-neutral-800" data-state={area.state}>
+    <tr
+      className="border-t border-neutral-200 dark:border-neutral-800 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-2 max-sm:py-3"
+      data-state={area.state}
+    >
       <th scope="row" className={`${tdClass} font-medium text-left`}>
         {areaName(area)}
       </th>
-      <td className={tdClass}>
+      <td className={`${tdClass} max-sm:col-span-2`}>
         <div>{features.map(featureShortLabel).join(' · ')}</div>
         <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
           {features.map((f, i) => (
@@ -520,10 +553,13 @@ function AreaRow({
           </div>
         )}
       </td>
-      <td className={`${tdClass} whitespace-nowrap tabular-nums`}>
+      <td
+        className={`${tdClass} whitespace-nowrap tabular-nums max-sm:col-start-2 max-sm:row-start-1 max-sm:text-xs max-sm:text-right`}
+      >
+        {hasOSM && <span className="sm:hidden">{t('geodata.table.dataDate')} </span>}
         {hasOSM ? formatDate(area.osm.source_timestamp) : t('geodata.none')}
       </td>
-      <td className={tdClass}>
+      <td className={`${tdClass} max-sm:col-span-2`}>
         <div className="flex items-start gap-1.5">
           <StateIcon state={area.state} />
           <span>{stateText}</span>
@@ -573,7 +609,7 @@ function AreaRow({
           </ul>
         )}
       </td>
-      <td className={`${tdClass} text-right whitespace-nowrap`}>
+      <td className={`${tdClass} text-right whitespace-nowrap max-sm:col-span-2`}>
         <div className="inline-flex items-center gap-1.5">
           {primary && (
             <button
@@ -630,8 +666,8 @@ export default function AreaTable({ areas, now, ...rest }: AreaTableProps) {
       <div role="status" aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      <table className="w-full">
-        <thead>
+      <table className="w-full max-sm:block">
+        <thead className="max-sm:sr-only">
           <tr>
             <th scope="col" className={thClass}>
               {t('geodata.table.area')}
@@ -650,7 +686,7 @@ export default function AreaTable({ areas, now, ...rest }: AreaTableProps) {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-sm:block">
           {areas.map(area => (
             <AreaRow key={area.id} area={area} now={at} {...rest} />
           ))}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -115,11 +116,12 @@ func (w Work) RefreshOnly(appliedRev int64) bool { return w.Rev <= appliedRev }
 
 // StepInput is what a step function receives.
 type StepInput struct {
-	JobID    string
-	Area     Area // the area as the reconciler sees it (generations updated by earlier steps)
-	Work     Work
-	Attempt  Attempt // StepStarted[step] is when the step first began in this attempt
-	Reporter tasks.Reporter
+	RecordRead func(osm.ImportRead, bool) error
+	JobID      string
+	Area       Area // the area as the reconciler sees it (generations updated by earlier steps)
+	Work       Work
+	Attempt    Attempt // StepStarted[step] is when the step first began in this attempt
+	Reporter   tasks.Reporter
 	// IgnoreDisk is set when an admin confirmed the plan with the override:
 	// a step skips its own disk checks.
 	IgnoreDisk bool

@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Dati derivati obsoleti"
     },
     "hints": {
+      "olderContent": "Questa zona non è ancora stata importata con la versione attuale. Una nuova importazione può aggiungere, per esempio, rifugi, ristoranti e negozi segnati come edifici.",
       "autoOff": "aggiornamenti automatici disattivati",
       "scheduleOff": "aggiornamenti automatici disattivati (pianificazione disattivata)",
       "oldAutoOff": "Dati cartografici vecchi di {{age}}, aggiornamenti automatici disattivati",
@@ -14458,6 +14459,22 @@
       "routing_landmarks": "Calcola i punti di riferimento",
       "cleanup": "Elimina celle",
       "cleanup_intermediate": "Elimina file intermedi"
+    },
+    "importRead": {
+      "current": "Importazione in corso {{path}}",
+      "last": "Ultimo tentativo di importazione {{path}}",
+      "memory": "in memoria.",
+      "budget": "tramite il database. Memoria necessaria stimata {{needed}} GB, disponibili {{available}} GB al netto della riserva.",
+      "shortfall": "tramite il database. Al netto della riserva mancavano {{missing}} per raggiungere i {{needed}} GB stimati.",
+      "limit_unknown": "tramite il database. Impossibile leggere il limite di memoria.",
+      "memory_unknown": "tramite il database. Impossibile determinare la memoria disponibile.",
+      "size_unknown": "tramite il database. Impossibile determinare le dimensioni del file.",
+      "limit_unavailable": "tramite il database. Impossibile limitare l’uso della memoria.",
+      "memory_retry": "tramite il database. Il primo tentativo in memoria si è interrotto per un errore di memoria.",
+      "process_retry": "tramite il database. Il primo tentativo di lettura in memoria si è interrotto.",
+      "interrupted": "tramite il database. Una lettura precedente in memoria si è interrotta.",
+      "next": "La lettura in memoria si è interrotta. Al prossimo tentativo Skadia leggerà i dati tramite il database.",
+      "advice": "Se succede spesso, assegna al contenitore dell’API un limite di memoria dedicato."
     },
     "planSteps": {
       "source_fetch": "Caricare il file cartografico",

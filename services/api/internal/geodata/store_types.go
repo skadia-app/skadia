@@ -188,6 +188,7 @@ type Area struct {
 	ManualRequestedAt  *time.Time
 	ManualIgnoreDisk   bool
 	Attempt            Attempt
+	Import             ImportState
 	OSMGeneration      int64
 	EnrichedGeneration int64
 	OSMSourceTimestamp *time.Time

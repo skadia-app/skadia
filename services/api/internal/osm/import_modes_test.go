@@ -65,7 +65,7 @@ w11 v1 t2026-01-01T00:00:00Z Tamenity=parking Nn3,n4,n5,n3
 		if mode == "ram" {
 			plan.dataLimit = 1280 * mib
 		}
-		result := p.importAttempt(ctx, schema, filtered, lua, p.importEnvironment(PipelineConfig{}, readPGSettings(ctx, p.Pool)), plan, r)
+		result := p.importAttempt(ctx, schema, filtered, lua, p.importEnvironment(PipelineConfig{}, readPGSettings(ctx, p.Pool)), plan, r, nil)
 		if result.err != nil {
 			t.Fatalf("%s: %v %s", mode, result.err, result.tail())
 		}

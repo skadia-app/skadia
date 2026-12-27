@@ -14398,6 +14398,7 @@
       "derivedOutdated": "Datos derivados desactualizados"
     },
     "hints": {
+      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación puede añadir, por ejemplo, refugios, restaurantes y tiendas que figuran como edificios.",
       "autoOff": "actualizaciones automáticas desactivadas",
       "scheduleOff": "actualizaciones automáticas desactivadas (programación desactivada)",
       "oldAutoOff": "Datos cartográficos de hace {{age}}, actualizaciones automáticas desactivadas",
@@ -14458,6 +14459,22 @@
       "routing_landmarks": "Calcular puntos de referencia",
       "cleanup": "Borrar celdas",
       "cleanup_intermediate": "Borrar archivos intermedios"
+    },
+    "importRead": {
+      "current": "Importación en curso {{path}}",
+      "last": "Último intento de importación {{path}}",
+      "memory": "en memoria.",
+      "budget": "a través de la base de datos. Se estimaban necesarios {{needed}} GB de memoria y, descontada la reserva, había {{available}} GB disponibles.",
+      "shortfall": "a través de la base de datos. Descontada la reserva, faltaban {{missing}} para alcanzar los {{needed}} GB estimados.",
+      "limit_unknown": "a través de la base de datos. No se pudo leer el límite de memoria.",
+      "memory_unknown": "a través de la base de datos. No se pudo determinar la memoria disponible.",
+      "size_unknown": "a través de la base de datos. No se pudo determinar el tamaño del archivo.",
+      "limit_unavailable": "a través de la base de datos. No se pudo limitar el uso de memoria.",
+      "memory_retry": "a través de la base de datos. El primer intento en memoria se detuvo por un error de memoria.",
+      "process_retry": "a través de la base de datos. El primer intento de lectura en memoria se interrumpió.",
+      "interrupted": "a través de la base de datos. Se interrumpió una lectura anterior en memoria.",
+      "next": "Se interrumpió la lectura en memoria. En el próximo intento, Skadia leerá los datos a través de la base de datos.",
+      "advice": "Si se repite, asigna al contenedor de la API su propio límite de memoria."
     },
     "planSteps": {
       "source_fetch": "Cargar el archivo cartográfico",

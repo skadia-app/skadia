@@ -36,6 +36,12 @@ type PipelineConfig struct {
 	// SourcePath overrides the source file path; "" means
 	// <DataDir>/<region id>-latest.osm.pbf.
 	SourcePath string
+	// MemoryInterrupted is set only for an area whose previous worker
+	// disappeared during the in-memory read.
+	MemoryInterrupted bool
+	// RecordRead persists each path before starting the process and closes
+	// the in-memory window before any retry preparation or merge.
+	RecordRead func(read ImportRead, readingMemory bool) error
 }
 
 // CodeSourceMissing is the failure code of RunPerRegion with LocalPBFOnly
