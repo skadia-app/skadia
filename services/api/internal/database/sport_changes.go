@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 const (
@@ -53,14 +56,44 @@ func queueSportChangeTx(ctx context.Context, tx pgx.Tx, before, after *model.Act
 		return false, nil
 	}
 	moving := !fusionResult && before.MovingThreshold() != after.MovingThreshold()
-	_, err := tx.Exec(ctx, `INSERT INTO activity_sport_changes AS q (activity_id, moving_time)
-		VALUES ($1, $2) ON CONFLICT (activity_id) DO UPDATE SET
+	err := queueSportChangesTx(ctx, tx, after.UserID, []string{after.ID}, moving)
+	return err == nil, err
+}
+
+// The caller holds the activity locks. Take the request locks in the same
+// order for both individual choices and sets of changed activities.
+func queueSportChangesTx(ctx context.Context, tx pgx.Tx, userID string, ids []string, moving bool) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO activity_sport_changes AS q (activity_id, moving_time)
+		SELECT id, $3 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id
+		ON CONFLICT (activity_id) DO UPDATE SET
 			version = EXCLUDED.version, moving_time = q.moving_time OR EXCLUDED.moving_time,
-			claim_id = NULL, crashes = 0, attempts = 0, retry_at = EXCLUDED.retry_at`, after.ID, moving)
+			claim_id = NULL, crashes = 0, attempts = 0, retry_at = EXCLUDED.retry_at`, userID, ids, moving)
 	if err != nil {
-		return false, fmt.Errorf("queue sport change: %w", err)
+		return fmt.Errorf("queue sport change: %w", err)
 	}
-	return true, nil
+	if tag.RowsAffected() != int64(len(ids)) {
+		return ErrActivityNotFound
+	}
+	return nil
+}
+
+// retireMovingTimeRequestTx follows a writer that has just stored a time for
+// the current sport, even if the sport itself was already correct. It revokes
+// any older claim without losing the remaining work or segments. The caller
+// holds the activity lock.
+func retireMovingTimeRequestTx(ctx context.Context, tx pgx.Tx, userID, activityID string, file *FileTotals) error {
+	if file == nil || file.MovingTimeS == nil || (len(file.Only) > 0 && !slices.Contains(file.Only, valuecheck.MetricMovingTime)) {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE activity_sport_changes q
+		SET moving_time = false, version = DEFAULT, claim_id = NULL,
+		    crashes = 0, attempts = 0, retry_at = DEFAULT
+		FROM activities a WHERE a.id = q.activity_id AND a.user_id = $1
+		  AND q.activity_id = $2 AND q.moving_time`, userID, activityID)
+	if err != nil {
+		return fmt.Errorf("retire moving time request: %w", err)
+	}
+	return nil
 }
 
 // SportChange identifies one attempt at the current version of a recording.
@@ -179,6 +212,20 @@ func (db *DB) CountSportChanges(ctx context.Context, userID string) (int64, erro
 func (db *DB) InsertSportChangeJob(ctx context.Context, userID string) (bool, error) {
 	_, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeSportChanges)
 	return started, err
+}
+
+func (db *DB) startSportChangeJob(ctx context.Context, userID string) {
+	ctx = context.WithoutCancel(ctx)
+	var due, started bool
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+dueSportChanges+` AND a.user_id=$1)`, userID).Scan(&due)
+	if err == nil && due {
+		started, err = db.InsertSportChangeJob(ctx, userID)
+	}
+	if err != nil {
+		slog.Warn("sport changes: the sweep will retry starting the job", "user_id", userID, "error", err)
+	} else if started {
+		db.wakeLeaseJobRunner(userID)
+	}
 }
 
 func (db *DB) EnsureSportChangeJobs(ctx context.Context) (int, error) {

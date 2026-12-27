@@ -50,6 +50,7 @@ func (db *DB) EnrichImportedActivity(ctx context.Context, userID, id string, dat
 	}
 	var change TotalsChange
 	var submitted int
+	var thresholdChanged bool
 	snapshot := *data
 	err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
 		stored, err := lockImportedActivity(ctx, tx, userID, id)
@@ -73,10 +74,19 @@ func (db *DB) EnrichImportedActivity(ctx context.Context, userID, id string, dat
 			return fmt.Errorf("apply imported totals: %w", err)
 		}
 		submitted = len(fields) + count + len(change.Metrics)
+		// Filling gaps leaves the existing recording in place. Its time
+		// still needs the threshold of the newly supplied sport.
+		thresholdChanged = stored.MovingThreshold() != current.MovingThreshold()
+		if thresholdChanged {
+			return queueSportChangesTx(ctx, tx, userID, []string{id}, true)
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
+	}
+	if thresholdChanged {
+		db.startSportChangeJob(ctx, userID)
 	}
 	data.MovingTimeS, data.TotalsOrigins = snapshot.MovingTimeS, snapshot.TotalsOrigins
 	return submitted, db.AfterTotalsChange(ctx, change)

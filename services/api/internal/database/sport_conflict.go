@@ -329,7 +329,11 @@ func (db *DB) correctMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activi
 	if file == nil {
 		return TotalsChange{}, nil
 	}
-	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	change, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	if err != nil {
+		return change, err
+	}
+	return change, retireMovingTimeRequestTx(ctx, tx, userID, activityID, file)
 }
 
 // recordingMovingTimeTx gives an edit window precedence over the full recording.
@@ -343,7 +347,9 @@ func recordingMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID st
 		recording := *sport.Recording
 		activityutil.RecomputeMovingTimeForSport(&recording, sport.SportType, sport.SubType)
 		file = FileTotalsFromData(&recording)
-		file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
+		if file != nil {
+			file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
+		}
 	}
 	return file, edited, nil
 }

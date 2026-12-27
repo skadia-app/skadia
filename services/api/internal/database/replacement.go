@@ -111,10 +111,18 @@ func (db *DB) replaceActivityMetricsTx(ctx context.Context, tx pgx.Tx, stored *m
 	change, err := db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{
 		File: file, ReplacedFile: opt.replacedFile, SkipCheck: opt.postProcess,
 	})
-	if err == nil && windowChanged {
+	if err != nil {
+		return change, err
+	}
+	// The new recording can contain lap totals that its points cannot
+	// reproduce. A pending recalculation must not replace them.
+	if err := retireMovingTimeRequestTx(ctx, tx, userID, id, file); err != nil {
+		return change, err
+	}
+	if windowChanged {
 		return QueueWindowChangeTx(ctx, tx, change)
 	}
-	return change, err
+	return change, nil
 }
 
 // prepareReplacementSnapshot computes movement for the effective sport. When
