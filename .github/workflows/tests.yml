@@ -248,7 +248,7 @@ jobs:
         uses: ./.github/actions/test-postgres
         with:
           mode: start
-          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+          image: timescale/timescaledb-ha@sha256:cc6bd9c12357c7434219f0be607d7731fe19a68e529d1d97ac58077505ab1067
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
@@ -508,7 +508,7 @@ jobs:
         uses: ./.github/actions/test-postgres
         with:
           mode: start
-          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+          image: timescale/timescaledb-ha@sha256:cc6bd9c12357c7434219f0be607d7731fe19a68e529d1d97ac58077505ab1067
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
@@ -892,7 +892,7 @@ jobs:
         uses: ./.github/actions/test-postgres
         with:
           mode: start
-          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+          image: timescale/timescaledb-ha@sha256:cc6bd9c12357c7434219f0be607d7731fe19a68e529d1d97ac58077505ab1067
 
       - name: Read the Python version of the ML image
         id: python

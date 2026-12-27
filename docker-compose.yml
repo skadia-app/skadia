@@ -1,13 +1,28 @@
 services:
   postgres:
     # Not pinned by digest, unlike the versioned images below: a database keeps
-    # the TimescaleDB and PostGIS extension versions it was created with, and a
-    # build that no longer ships them cannot load the database. Pull a newer
-    # pg18 build deliberately, after checking that its
-    # com.timescaledb.image.timescaledb.available_versions label still lists the
-    # installed version (SELECT extversion FROM pg_extension), or update the
-    # extension first. A new build must also still ship pgrouting: migration
-    # 000129 creates it on a fresh database before 000191 drops it again.
+    # the extension versions it was created with, and TimescaleDB, its toolkit
+    # and vectorscale need the library of exactly that version. If a newer build
+    # still ships timescaledb-<installed version>.so, the database keeps working
+    # and the extension can be updated later. If not, every query fails until the
+    # extension is updated. Look into `pg_config --pkglibdir` of the new image;
+    # its available_versions label can name versions whose library is missing.
+    #
+    # So pull a newer pg18 build deliberately, and try it on a copy first:
+    #  1. Tag the current image, because pg18 moves to the new build.
+    #  2. Stop all services and copy the data directory.
+    #  3. Pull, then start only the postgres service.
+    #  4. In every database that has the extension (possibly also postgres and
+    #     template1), as the first statement of the session:
+    #     psql -X -U skadia -d <database> -c 'ALTER EXTENSION timescaledb UPDATE'
+    #     The image needs timescaledb--<installed>--<new>.sql for this, not the
+    #     old library. Then update the other extensions the same way.
+    #  5. Start the remaining services.
+    # To go back, restore the copy and start the tagged image; an updated data
+    # directory does not work with the old one.
+    #
+    # A new build must also still ship pgrouting: migration 000129 creates it on
+    # a fresh database before 000191 drops it again.
     image: timescale/timescaledb-ha:pg18
     restart: unless-stopped
     # IMPORTANT: 120s grace period for clean shutdown. PostgreSQL needs time to flush
