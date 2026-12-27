@@ -221,6 +221,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.
 - Recordings imported from a gzip-compressed file keep the original file name without the `.gz` suffix.
 - Import history now includes unreadable files from uploads and URL imports.
 - Imports count a replacement recording as updated. When replacing a multisport recording, each leg counts once. The Komoot import also shows the results by category. Its job response includes `module_results` for new imports.

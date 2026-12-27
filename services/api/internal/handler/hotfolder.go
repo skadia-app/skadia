@@ -49,7 +49,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	if importErr != nil {
 		return importErr.cause
 	}
-	if result.nonActivityFIT == nil && (result.status == "skipped" || result.editsKept || !h.hasStoredInput(ctx, userID, result.id, result.hash)) {
+	if result.nonActivityFIT == nil && (!result.accepted || !h.hasStoredInput(ctx, userID, result)) {
 		return nil
 	}
 	if err := removeImportedInput(filePath, info, fileBytes); err != nil {
@@ -87,8 +87,12 @@ func readHotfolderInput(filePath string, info os.FileInfo, maxSize int64) ([]byt
 	return raw, nil
 }
 
-func (h *Handler) hasStoredInput(ctx context.Context, userID, id, hash string) bool {
-	ok, err := h.DB.HasRecordingOriginal(ctx, userID, id, hash)
+func (h *Handler) hasStoredInput(ctx context.Context, userID string, result singleFileResult) bool {
+	if !result.recordingStored {
+		return false
+	}
+	// The active original may have changed since the import completed.
+	ok, err := h.DB.HasRecordingOriginal(ctx, userID, result.id, result.hash)
 	if err != nil {
 		slog.Warn("hotfolder: could not confirm stored original", "reason", importdiag.LogReason(err))
 	}

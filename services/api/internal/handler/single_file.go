@@ -48,6 +48,7 @@ type singleFileResult struct {
 	nonActivityFIT                       *garmin.FITResult
 	id, status, hash                     string
 	multisport, editsKept, resumeStorage bool
+	accepted, recordingStored            bool
 	overlapID                            string
 	fallback                             *model.Activity
 }
@@ -158,6 +159,7 @@ func (h *Handler) finishFileActivities(ctx context.Context, userID string, sourc
 		}
 		return singleFileResult{
 			id: m.ParentID, status: m.Status, editsKept: m.EditsKept, multisport: true,
+			accepted: acceptedRecording(m.Status, m.RecordingReplaced, m.Completed), recordingStored: m.RecordingStored,
 		}, nil
 	}
 	data := sessions[0]
@@ -185,9 +187,16 @@ func (h *Handler) finishFileActivities(ctx context.Context, userID string, sourc
 	}
 	return singleFileResult{
 		id: a.ActivityID, status: a.Status, editsKept: a.EditsKept, resumeStorage: a.ResumeStorage,
+		accepted: acceptedRecording(a.Status, a.RecordingReplaced, a.Completed), recordingStored: a.RecordingStored,
 		overlapID: overlap,
 		fallback:  &model.Activity{ID: a.ActivityID, UserID: userID, SportType: data.SportType, StartedAt: data.StartedAt},
 	}, nil
+}
+
+// An automatic upgrade may report "enriched". An explicit replacement may
+// accept the same recording without changing its hash.
+func acceptedRecording(status string, replaced, completed bool) bool {
+	return status == "created" || status == "replaced" || replaced || completed
 }
 
 func (h *Handler) importedActivity(ctx context.Context, userID string, result singleFileResult) *model.Activity {
