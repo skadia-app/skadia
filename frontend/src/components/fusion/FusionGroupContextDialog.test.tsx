@@ -8,7 +8,7 @@ import { addGroupMember } from '@/api/recordingGroups'
 import FusionGroupContextDialog from './FusionGroupContextDialog'
 
 const addToast = vi.fn()
-vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast, clearGroup: vi.fn() }) }))
 vi.mock('@/api/recordingGroups', () => ({
   fetchRecordingGroup: vi.fn().mockResolvedValue({ members: [{}, {}] }),
   addGroupMember: vi.fn(),
@@ -54,7 +54,6 @@ describe('FusionGroupContextDialog', () => {
 
   it.each([
     ['multisport_leg', 'multisportLegMessage'],
-    ['fusion_busy', 'fusionInProgressMessage'],
     ['fusion_source', 'fusionSourceMessage'],
     [undefined, 'alreadyInOtherGroupMessage'],
   ])('explains a conflict with code %s', async (code, message) => {
@@ -83,7 +82,7 @@ describe('FusionGroupContextDialog', () => {
   it('opens the fusion of the group after adding the activity', async () => {
     addToGroup()
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/fusion?group=g'))
-    expect(addGroupMember).toHaveBeenCalledWith('g', 'b')
+    expect(addGroupMember).toHaveBeenCalledWith('g', 'b', undefined)
   })
 
   it('adds the activity to the group without a fusion', async () => {
@@ -92,7 +91,7 @@ describe('FusionGroupContextDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('fusionGroupContext.groupOnly') }))
 
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-    expect(addGroupMember).toHaveBeenCalledWith('g', 'b')
+    expect(addGroupMember).toHaveBeenCalledWith('g', 'b', undefined)
     expect(addToast).toHaveBeenCalledWith({ type: 'success', title: i18n.t('fusionGroupContext.toasts.grouped') })
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
   })

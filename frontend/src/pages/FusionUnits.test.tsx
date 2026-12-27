@@ -7,17 +7,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
-import type { FusionQueueEntry } from '@/api/importWizard'
+import { queueEntry, queueOf } from './fusionQueue.test-support'
 import { ToastContainer } from '@/components/Toast'
 import type { RecordingGroup, RecordingGroupMember } from '@/api/types'
 import FusionPage from './FusionPage'
 import FusionQueuePage from './FusionQueuePage'
 
 const mocks = vi.hoisted(() => ({
-  fetchRecordingGroups: vi.fn(),
+  fetchGroupOverview: vi.fn(),
   fetchRecordingGroup: vi.fn(),
   fetchRecordingGroupMembers: vi.fn(),
-  getFusionQueue: vi.fn(),
+  getFusionCases: vi.fn(),
   dismissFusionCandidate: vi.fn(),
   rescanFusionQueue: vi.fn(),
   fetchActivity: vi.fn(),
@@ -30,13 +30,14 @@ vi.mock('@/providers/UserProvider', () => ({
 }))
 
 vi.mock('@/api/recordingGroups', () => ({
-  fetchRecordingGroups: mocks.fetchRecordingGroups,
+  GROUP_PAGE_SIZE: 50,
+  fetchGroupOverview: mocks.fetchGroupOverview,
   fetchRecordingGroup: mocks.fetchRecordingGroup,
   fetchRecordingGroupMembers: mocks.fetchRecordingGroupMembers,
 }))
 
 vi.mock('@/api/importWizard', () => ({
-  getFusionQueue: mocks.getFusionQueue,
+  getFusionCases: mocks.getFusionCases,
   dismissFusionCandidate: mocks.dismissFusionCandidate,
   rescanFusionQueue: mocks.rescanFusionQueue,
 }))
@@ -91,39 +92,6 @@ function wrapper(initialEntry = '/workshop/fusion') {
       </MemoryRouter>
     )
   }
-}
-
-const queueEntry: FusionQueueEntry = {
-  activity_id_a: 'activity-a',
-  activity_id_b: 'activity-b',
-  title_a: 'Morning Ride',
-  title_b: 'Device Track',
-  started_at_a: '2026-05-31T08:00:00Z',
-  started_at_b: '2026-05-31T08:01:00Z',
-  sport_type_a: 'cycling',
-  sport_type_b: 'cycling',
-  sub_type_a: 'road',
-  sub_type_b: 'road',
-  is_electric_a: false,
-  is_electric_b: false,
-  is_indoor_a: false,
-  is_indoor_b: false,
-  is_virtual_a: false,
-  is_virtual_b: false,
-  distance_m_a: 1609.344,
-  distance_m_b: 804.672,
-  overlap_percent: 98.44,
-  field_richness_a: 3,
-  field_richness_b: 2,
-  time_diff_sec: 60,
-  source_device_a: 'Device A',
-  source_a: 'fit',
-  original_file_format_a: 'fit',
-  source_device_b: 'Device B',
-  source_b: 'fit',
-  original_file_format_b: 'fit',
-  group_id_a: null,
-  group_id_b: null,
 }
 
 const groupMembers: RecordingGroupMember[] = [
@@ -197,10 +165,10 @@ const recordingGroup: RecordingGroup = {
 describe('Fusion unit formatting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.fetchRecordingGroups.mockResolvedValue([])
+    mocks.fetchGroupOverview.mockResolvedValue({ groups: [], total: 0 })
     mocks.fetchRecordingGroup.mockResolvedValue(recordingGroup)
     mocks.fetchRecordingGroupMembers.mockResolvedValue(groupMembers)
-    mocks.getFusionQueue.mockResolvedValue({ items: [queueEntry], computing: false })
+    mocks.getFusionCases.mockResolvedValue({ ...queueOf(queueEntry), computing: false })
     mocks.fetchActivity.mockResolvedValue(null)
     mocks.fetchActivityStreams.mockResolvedValue([])
   })
@@ -208,16 +176,18 @@ describe('Fusion unit formatting', () => {
   it('formats fusion queue candidate distances with the active unit preference', async () => {
     render(<FusionQueuePage />, { wrapper: wrapper() })
 
-    expect(await screen.findByText(content => content.includes('1.0 mi'))).toBeInTheDocument()
+    expect(await screen.findByText(content => content.includes('1.00 mi'))).toBeInTheDocument()
     expect(screen.getByText(content => content.includes('2,640 ft'))).toBeInTheDocument()
     expect(screen.queryByText(content => content.includes('1.6 km'))).not.toBeInTheDocument()
     expect(screen.queryByText(content => content.includes('805 m'))).not.toBeInTheDocument()
   })
 
-  it('writes the overlap in the notation of the app language', async () => {
+  it('rounds overlap and formats the start gap in the app language', async () => {
     await i18n.changeLanguage('de')
     render(<FusionQueuePage />, { wrapper: wrapper() })
-    expect(await screen.findByText(/^98,4% .* 1 min/)).toBeInTheDocument()
+    expect(await screen.findByText(/98 % Überlappung/)).toBeInTheDocument()
+    expect(screen.getByText(/1 min Zeitdifferenz/)).toBeInTheDocument()
+    expect(screen.getByText(/328 ft/)).toBeInTheDocument()
   })
 
   it('formats fusion source dropdown distances with the active unit preference', async () => {
@@ -235,8 +205,8 @@ describe('Fusion unit formatting', () => {
 describe('Comparing all recordings again', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.fetchRecordingGroups.mockResolvedValue([])
-    mocks.getFusionQueue.mockResolvedValue({ items: [queueEntry], computing: false })
+    mocks.fetchGroupOverview.mockResolvedValue({ groups: [], total: 0 })
+    mocks.getFusionCases.mockResolvedValue({ ...queueOf(queueEntry), computing: false })
   })
 
   async function clickRescan() {
@@ -261,7 +231,7 @@ describe('Comparing all recordings again', () => {
     await waitFor(() => expect(button).toBeDisabled())
     expect(screen.queryByText(i18n.t('workshopOperations.fusionQueue.computing'))).not.toBeInTheDocument()
 
-    mocks.getFusionQueue.mockResolvedValue({ items: [queueEntry], computing: true })
+    mocks.getFusionCases.mockResolvedValue({ ...queueOf(queueEntry), computing: true })
     answer({ computing: true })
     expect(await screen.findByText(i18n.t('workshopOperations.fusionQueue.computing'))).toBeInTheDocument()
     expect(button).toBeDisabled()
@@ -282,10 +252,10 @@ describe('Comparing all recordings again', () => {
 describe('Fusion into a recording group', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.fetchRecordingGroups.mockResolvedValue([])
+    mocks.fetchGroupOverview.mockResolvedValue({ groups: [], total: 0 })
     mocks.fetchRecordingGroup.mockResolvedValue(recordingGroup)
     mocks.fetchRecordingGroupMembers.mockResolvedValue(groupMembers)
-    mocks.getFusionQueue.mockResolvedValue({ items: [], computing: false })
+    mocks.getFusionCases.mockResolvedValue({ items: [], computing: false })
     mocks.fetchActivity.mockResolvedValue(null)
     mocks.fetchActivityStreams.mockResolvedValue([])
     mocks.executeFusionMerge.mockResolvedValue({ id: 'fused-1' })

@@ -1,526 +1,524 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiClient } from '@/api/client'
-import { dismissFusionCandidate, getFusionQueue, type FusionQueueEntry } from '@/api/importWizard'
-import { addGroupMember, createRecordingGroup, fetchRecordingGroup, fetchRecordingGroups } from '@/api/recordingGroups'
+import type { RecordingCases } from '@/api/importWizard'
+import type { GroupPage } from '@/api/recordingGroups'
 import { i18n } from '@/i18n/i18n'
-import { queueEntry } from './fusionQueue.test-support'
+import { decision, group, queueEntry, queueOf, recording, side } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
 
 const addToast = vi.fn()
 const clearGroup = vi.fn()
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast, clearGroup }) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
-vi.mock('@/components/DuplicateReviewPanel', () => ({ default: () => <div data-testid="group-cards" /> }))
-vi.mock('@/components/fusion/FusionGroupContextDialog', () => ({ default: () => <div data-testid="group-dialog" /> }))
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: vi.fn(),
 }))
-vi.mock('@/api/recordingGroups', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/api/recordingGroups')>()),
-  fetchRecordingGroup: vi.fn(),
-  fetchRecordingGroups: vi.fn(async () => []),
-  createRecordingGroup: vi.fn(async () => ({ id: 'new-group' })),
-  addGroupMember: vi.fn(async () => undefined),
-}))
-vi.mock('@/api/importWizard', () => ({
-  getFusionQueue: vi.fn(),
-  dismissFusionCandidate: vi.fn(),
-  restoreFusionCandidate: vi.fn(),
-  rescanFusionQueue: vi.fn(),
-}))
 
-type Groups = Pick<FusionQueueEntry, 'group_id_a' | 'group_id_b'>
-const queueOf = (...items: FusionQueueEntry[]) => ({ items, computing: false }) as never
+const cases = vi.fn<() => Promise<RecordingCases>>()
+const overview = vi.fn<(offset: number) => Promise<GroupPage>>()
+const post = vi.fn<(path: string, body: unknown) => Promise<unknown>>()
+const failure = new Error('offline')
+const conflict = (code = 'groups_changed') => new ApiError(409, '', { status: 409, code })
+const one = side('one', recording('a'), recording('b'))
+const two = side('two', recording('c'), recording('d'))
+const merge = decision(one, two)
+const withoutPrimary = decision({ ...one, recordings: [recording('x')] }, two)
+const multi = JSON.stringify({
+  type: 'MultiLineString',
+  coordinates: [
+    [
+      [1, 2],
+      [2, 3],
+    ],
+    [
+      [4, 5],
+      [5, 6],
+    ],
+  ],
+})
+const fresh = decision(
+  side('one', ...one.recordings, recording('e', { track_geojson: multi, started_at: '2026-05-31T09:15:00Z' })),
+  side('two', recording('f'), recording('g')),
+)
+fresh.pairs[0].overlap_percent = 92
 
-async function renderQueue(
-  groups: Groups,
-  reload: Promise<never> = Promise.resolve(queueOf()),
-  ...others: FusionQueueEntry[]
-) {
-  vi.mocked(getFusionQueue)
-    .mockReset()
-    .mockResolvedValueOnce(queueOf({ ...queueEntry, ...groups }, ...others))
-    .mockReturnValue(reload)
-  const queryClient = renderPage()
-  await screen.findByText('Morning Ride')
-  return queryClient
+function Location() {
+  return <output>{useLocation().pathname}</output>
 }
-
-function renderPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/workshop/fusion']}>
-        <Routes>
-          <Route path="/workshop/fusion" element={<FusionQueuePage />} />
-          <Route path="/fusion" element={<FusionFormProbe />} />
-          <Route path="/activities/group/:id" element={<GroupProbe />} />
-        </Routes>
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <FusionQueuePage />
+        <Location />
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return queryClient
+  return client
+}
+const label = (key: string) => i18n.t('workshopOperations.fusionQueue.' + key)
+const button = (key: string) => screen.getByRole('button', { name: label(key) })
+const dialog = () => within(screen.getByRole('dialog'))
+const confirm = () => dialog().getByRole('button', { name: label('mergeGroups') })
+const heading = () => screen.getByRole('heading', { name: /Zu entscheiden/ })
+const submit = () => fireEvent.click(confirm())
+const retry = () => screen.getByRole('button', { name: i18n.t('common.retry') })
+
+async function openMerge() {
+  const client = show()
+  const trigger = await screen.findByRole('button', { name: label('mergeGroups') })
+  trigger.focus()
+  fireEvent.click(trigger)
+  return { client, trigger }
 }
 
-const GroupProbe = () => <div data-testid="group-page">{useLocation().pathname}</div>
-const FusionFormProbe = () => <div data-testid="fusion-form">{useLocation().search}</div>
-
-const queueText = (key: string) => i18n.t(`workshopOperations.fusionQueue.${key}`)
-const queueButton = (key: string) => screen.getByRole('button', { name: queueText(key) })
-const groupOnly = () => queueText('groupOnly')
-/** The buttons of the open pairs, without those of the whole page. */
-const pairButtons = () =>
-  within(screen.getByRole('region', { name: new RegExp(queueText('gpsSimilarityPairs')) })).queryAllByRole('button')
-
-describe('FusionQueuePage grouping', () => {
-  beforeEach(() => vi.clearAllMocks())
-
-  it('groups two activities without a fusion and refreshes the lists', async () => {
-    await renderQueue({ group_id_a: null, group_id_b: null })
-    fireEvent.click(screen.getByRole('button', { name: groupOnly() }))
-
-    await waitFor(() => expect(screen.queryByText('Morning Ride')).not.toBeInTheDocument())
-    expect(createRecordingGroup).toHaveBeenCalledWith(['activity-a', 'activity-b'])
-    expect(addGroupMember).not.toHaveBeenCalled()
-    expect(fetchRecordingGroups).toHaveBeenCalledTimes(2)
-    expect(addToast).toHaveBeenCalledWith({ type: 'success', title: i18n.t('fusionGroupContext.toasts.grouped') })
-  })
-
-  it('offers nothing for the pair until the queue is reloaded', async () => {
-    let reload = (_queue: never) => {}
-    await renderQueue(
-      { group_id_a: null, group_id_b: null },
-      new Promise(resolve => {
-        reload = resolve
-      }),
-    )
-    const buttons = ['groupOnly', 'merge', 'dismiss'].map(queueButton)
-    fireEvent.click(buttons[0])
-    await waitFor(() => expect(getFusionQueue).toHaveBeenCalledTimes(2))
-    for (const button of buttons) expect(button).toBeDisabled()
-    fireEvent.click(buttons[0])
-    expect(createRecordingGroup).toHaveBeenCalledTimes(1)
-
-    reload(queueOf())
-    await waitFor(() => expect(screen.queryByText('Morning Ride')).not.toBeInTheDocument())
-    expect(getFusionQueue).toHaveBeenCalledTimes(2)
-  })
-
-  it('offers nothing for the other pairs of the trip until then either', async () => {
-    const other = { ...queueEntry, activity_id_a: 'activity-b', activity_id_b: 'activity-c', title_a: 'Third Track' }
-    await renderQueue({ group_id_a: null, group_id_b: null }, new Promise(() => {}), other)
-    const buttons = screen.getAllByRole('button', { name: groupOnly() })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[0])
-    await waitFor(() => expect(buttons[1]).toBeDisabled())
-    fireEvent.click(buttons[1])
-    expect(createRecordingGroup).toHaveBeenCalledTimes(1)
-  })
-
-  it('offers the pair again when it could not be grouped', async () => {
-    vi.mocked(createRecordingGroup).mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'fusion_busy' }))
-    await renderQueue({ group_id_a: null, group_id_b: null }, Promise.resolve(queueOf(queueEntry)))
-    const button = screen.getByRole('button', { name: groupOnly() })
-    fireEvent.click(button)
-    await waitFor(() => expect(addToast).toHaveBeenCalled())
-    await waitFor(() => expect(button).toBeEnabled())
-  })
-
-  it('offers nothing for a pair within one group', async () => {
-    await renderQueue({ group_id_a: 'group-1', group_id_b: 'group-1' })
-    expect(pairButtons()).toEqual([])
-  })
-
-  it('adds the other activity to an existing group', async () => {
-    await renderQueue({ group_id_a: null, group_id_b: 'group-1' })
-    fireEvent.click(screen.getByRole('button', { name: groupOnly() }))
-
-    await waitFor(() => expect(addGroupMember).toHaveBeenCalledWith('group-1', 'activity-a'))
-    expect(createRecordingGroup).not.toHaveBeenCalled()
-  })
-
-  it('explains a conflict and reloads the outdated list', async () => {
-    vi.mocked(createRecordingGroup).mockRejectedValueOnce(new ApiError(409, '', { status: 409 }))
-    await renderQueue({ group_id_a: null, group_id_b: null })
-    fireEvent.click(screen.getByRole('button', { name: groupOnly() }))
-
-    await waitFor(() =>
-      expect(addToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'error',
-          message: i18n.t('fusionGroupContext.toasts.alreadyInOtherGroupMessage'),
-        }),
-      ),
-    )
-    await waitFor(() => expect(screen.queryByText('Morning Ride')).not.toBeInTheDocument())
+beforeEach(async () => {
+  vi.resetAllMocks()
+  await i18n.changeLanguage('de')
+  cases.mockResolvedValue(queueOf(merge))
+  overview.mockResolvedValue({ groups: [], total: 0 })
+  post.mockResolvedValue({ id: 'one', primary_activity_id: 'a' })
+  vi.mocked(apiClient).mockImplementation(async (path, options) => {
+    if (path === '/fusion-queue/cases?limit=100') return cases()
+    if (path.startsWith('/recording-groups/overview?limit=50&offset='))
+      return overview(Number(path.split('offset=')[1]))
+    if (options?.method === 'POST') return post(path, options.body)
+    throw Error('unexpected read ' + path)
   })
 })
 
-describe('FusionQueuePage merging recording groups', () => {
-  const groups = { group_id_a: 'one', group_id_b: 'two' }
-  const recordings = (id: string, ...names: string[]) =>
-    ({
-      id,
-      primary_activity_id: names[0],
-      members: names.map(name => ({
-        activity_id: name,
-        title: name,
-        sport_type: 'cycling',
-        started_at: '2026-03-22T09:00:00Z',
-        distance_m: 12000,
-        elevation_gain_m: null,
-      })),
-    }) as never
-  const confirm = () => within(screen.getByRole('dialog')).getByRole('button', { name: queueText('mergeGroups') })
-  async function open() {
-    const client = await renderQueue(groups, Promise.resolve(queueOf({ ...queueEntry, ...groups })))
-    fireEvent.click(queueButton('mergeGroups'))
-    await screen.findByText('Watch')
-    return client
-  }
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(fetchRecordingGroup)
-      .mockReset()
-      .mockResolvedValueOnce(recordings('one', 'Bike', 'Phone'))
-      .mockResolvedValueOnce(recordings('two', 'Watch', 'Computer'))
-    vi.mocked(apiClient).mockReset()
-  })
-
-  it('replaces both snapshots on conflict and waits for a new confirmation, then refreshes every detail', async () => {
-    vi.mocked(fetchRecordingGroup)
-      .mockResolvedValueOnce(recordings('one', 'Bike', 'Phone', 'Extra'))
-      .mockResolvedValueOnce(recordings('two', 'Watch', 'Computer'))
-    vi.mocked(apiClient)
-      .mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'groups_changed' }))
-      .mockResolvedValueOnce({ id: 'one', primary_activity_id: 'Computer' })
-    const client = await open()
-    expect(fetchRecordingGroup).toHaveBeenCalledWith('one')
-    expect(fetchRecordingGroup).toHaveBeenCalledWith('two')
-    fireEvent.click(confirm())
-    expect(await screen.findByText('Extra')).toBeInTheDocument()
-    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('groupMerge.changed'))
-    expect(apiClient).toHaveBeenCalledTimes(1)
-    expect(apiClient).toHaveBeenCalledWith('/recording-groups/one/merge', {
-      method: 'POST',
-      body: { group_id: 'two', activity_ids: ['Bike', 'Phone', 'Watch', 'Computer'] },
+describe('recording decisions', () => {
+  it('creates a group, locks all answers through reload and links to the group', async () => {
+    let resolve!: (page: RecordingCases) => void
+    const read = new Promise<RecordingCases>(done => {
+      resolve = done
     })
-    const ids = ['Bike', 'Phone', 'Extra', 'Watch', 'Computer']
-    for (const id of ids) client.setQueryData(['activity', id], { id })
-    fireEvent.click(confirm())
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(apiClient).toHaveBeenLastCalledWith('/recording-groups/one/merge', {
-      method: 'POST',
-      body: { group_id: 'two', activity_ids: ids },
-    })
-    for (const id of ids) expect(client.getQueryState(['activity', id])?.isInvalidated).toBe(true)
-    expect(addToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'success',
-        message: expect.stringContaining('Computer'),
-        action: expect.objectContaining({ onClick: expect.any(Function) }),
-      }),
-    )
-  })
-
-  it('restores focus after the pair disappears and links to the surviving group', async () => {
-    vi.mocked(apiClient).mockResolvedValueOnce({ id: 'one', primary_activity_id: 'Computer' })
-    await renderQueue(groups)
-    const trigger = queueButton('mergeGroups')
-    trigger.focus()
-    fireEvent.click(trigger)
-    await screen.findByText('Watch')
-    fireEvent.click(confirm())
-    const heading = screen.getByRole('heading', { name: new RegExp(queueText('gpsSimilarityPairs')) })
-    await waitFor(() => expect(heading).toHaveFocus())
-    expect(trigger).not.toBeInTheDocument()
-    expect(addToast).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'success', duration: 0, group: expect.any(String) }),
-    )
-    expect(clearGroup).toHaveBeenCalledWith(addToast.mock.calls[0][0].group)
-    expect(clearGroup.mock.invocationCallOrder[0]).toBeLessThan(addToast.mock.invocationCallOrder[0])
+    cases.mockResolvedValueOnce(queueOf(queueEntry, merge)).mockReturnValueOnce(read)
+    const client = show()
+    await screen.findByText('Morning Ride')
+    expect(screen.getByRole('article', { name: /Morning Ride.*Device Track/ })).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: /Recording a.*Recording c/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: label('merge') })).not.toBeInTheDocument()
+    client.setQueryData(['activity', 'activity-a'], {})
+    fireEvent.click(button('groupOnly'))
+    await waitFor(() => expect(cases).toHaveBeenCalledTimes(2))
+    expect(post).toHaveBeenCalledWith('/recording-groups', { activity_ids: ['activity-a', 'activity-b'] })
+    for (const b of within(screen.getByRole('region', { name: /Zu entscheiden/ })).getAllByRole('button'))
+      expect(b).toBeDisabled()
+    resolve(queueOf(merge))
+    await waitFor(() => expect(button('mergeGroups')).toBeEnabled())
+    expect(client.getQueryState(['activity', 'activity-a'])?.isInvalidated).toBe(true)
+    expect(heading()).toHaveFocus()
     act(() => addToast.mock.calls[0][0].action.onClick())
-    expect(await screen.findByTestId('group-page')).toHaveTextContent('/activities/group/one')
+    expect(screen.getByText('/activities/group/one')).toBeInTheDocument()
   })
 
-  it('keeps focus on the queue through a slow reload after the initial read returns 404', async () => {
-    vi.mocked(fetchRecordingGroup)
-      .mockReset()
-      .mockResolvedValueOnce(recordings('one', 'Bike'))
-      .mockRejectedValueOnce(new ApiError(404, '', { status: 404 }))
-    let reload = (_queue: never) => {}
-    await renderQueue(
-      groups,
-      new Promise(resolve => {
-        reload = resolve
+  it('leaves focus with the user during a slow answer', async () => {
+    let finish!: (page: RecordingCases) => void
+    cases.mockReturnValueOnce(Promise.resolve(queueOf(queueEntry))).mockReturnValueOnce(
+      new Promise<RecordingCases>(resolve => {
+        finish = resolve
       }),
     )
-    const trigger = queueButton('mergeGroups')
-    trigger.focus()
-    fireEvent.click(trigger)
-    await waitFor(() =>
-      expect(addToast).toHaveBeenCalledWith({ type: 'error', title: i18n.t('groupMerge.gone'), duration: 0 }),
-    )
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(getFusionQueue).toHaveBeenCalledTimes(2)
-    const heading = screen.getByRole('heading', { name: new RegExp(queueText('gpsSimilarityPairs')) })
-    await waitFor(() => expect(heading).toHaveFocus())
-    expect(trigger).toBeInTheDocument()
-    reload(queueOf())
-    await waitFor(() => expect(trigger).not.toBeInTheDocument())
-    expect(heading).toHaveFocus()
-    expect(apiClient).not.toHaveBeenCalled()
+    show()
+    await screen.findByText('Morning Ride')
+    fireEvent.click(button('dismiss'))
+    await waitFor(() => expect(cases).toHaveBeenCalledTimes(2))
+    const refresh = screen.getByText(i18n.t('workshopOperations.duplicateReview.refreshList'))
+    refresh.focus()
+    finish(queueOf())
+    await screen.findByText(label('noGpsPairs'))
+    expect(refresh).toHaveFocus()
   })
 
-  it('does not confirm a detail response missing its primary recording', async () => {
-    vi.mocked(fetchRecordingGroup)
-      .mockReset()
-      .mockResolvedValueOnce(recordings('one', 'Bike'))
-      .mockResolvedValueOnce({
-        id: 'two',
-        primary_activity_id: 'missing',
-        members: [{ activity_id: 'Watch' }],
-      } as never)
-    await renderQueue(groups)
-    fireEvent.click(queueButton('mergeGroups'))
-    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('groupMerge.loadFailed'))
-    expect(confirm()).toBeDisabled()
-    expect(apiClient).not.toHaveBeenCalled()
-  })
-
-  it('waits for a manual retry if either group fails to load and keeps the confirmed list stable', async () => {
-    vi.mocked(fetchRecordingGroup)
-      .mockReset()
-      .mockResolvedValueOnce(recordings('one', 'Bike'))
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(recordings('one', 'Bike'))
-      .mockResolvedValueOnce(recordings('two', 'Watch'))
-    const client = await renderQueue(groups, Promise.resolve(queueOf({ ...queueEntry, ...groups })))
-    fireEvent.click(queueButton('mergeGroups'))
-    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
-    await waitFor(() => expect(getFusionQueue).toHaveBeenCalledTimes(2))
-    expect(fetchRecordingGroup).toHaveBeenCalledTimes(2)
-    expect(confirm()).toBeDisabled()
-    fireEvent.click(retry)
-    await screen.findByText('Watch')
-    await client.invalidateQueries({ queryKey: ['recording-group'] })
-    expect(fetchRecordingGroup).toHaveBeenCalledTimes(4)
-    expect(confirm()).toBeEnabled()
-  })
-
-  it('cannot confirm a partial load or an outdated snapshot after a failed reload', async () => {
-    vi.mocked(fetchRecordingGroup)
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(recordings('two', 'Watch'))
-      .mockResolvedValueOnce(recordings('one', 'Bike', 'Extra'))
-      .mockResolvedValueOnce(recordings('two', 'Watch'))
-    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'groups_changed' }))
-    await open()
-    fireEvent.click(confirm())
-    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
-    expect(confirm()).toBeDisabled()
-    expect(screen.queryByText('Bike')).not.toBeInTheDocument()
-    fireEvent.click(retry)
-    await screen.findByText('Extra')
-    expect(confirm()).toBeEnabled()
-    expect(apiClient).toHaveBeenCalledTimes(1)
-  })
-
-  it('links to both groups when the chosen recording would be hidden', async () => {
-    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(409, '', { status: 409, code: 'primary_hidden' }))
-    await open()
-    fireEvent.click(confirm())
-    const notice = await screen.findByRole('alert')
-    expect(
-      within(notice)
-        .getAllByRole('link')
-        .map(a => a.getAttribute('href')),
-    ).toEqual(['/activities/group/one', '/activities/group/two'])
-    expect(confirm()).toBeDisabled()
-    expect(getFusionQueue).toHaveBeenCalledTimes(2)
+  it('joins once for three pairs in both orientations and checks all shown members again after a conflict', async () => {
+    const join = decision(side(null, recording('single')), side('team', recording('a'), recording('b'), recording('c')))
+    join.pairs[1] = { activity_id_a: 'b', activity_id_b: 'single', overlap_percent: 98 }
+    cases
+      .mockResolvedValueOnce(queueOf(join))
+      .mockResolvedValueOnce(
+        queueOf(decision(join.sides[0], side('team', ...join.sides[1].recordings, recording('d')))),
+      )
+      .mockResolvedValue(queueOf())
+    post.mockRejectedValueOnce(conflict()).mockResolvedValue({ status: 'ok' })
+    show()
+    await screen.findByText('Recording single')
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'Gruppe' })).toHaveAttribute('href', '/activities/group/team')
+    fireEvent.click(button('groupOnly'))
+    await screen.findByText('Recording d')
+    expect(post).toHaveBeenCalledExactlyOnceWith('/recording-groups/team/members', {
+      activity_id: 'single',
+      activity_ids: ['a', 'b', 'c'],
+    })
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') }))
+    fireEvent.click(button('groupOnly'))
+    await screen.findByText(label('noGpsPairs'))
+    expect(post).toHaveBeenLastCalledWith('/recording-groups/team/members', {
+      activity_id: 'single',
+      activity_ids: ['a', 'b', 'c', 'd'],
+    })
+    expect(heading()).toHaveFocus()
   })
 
   it.each([
-    [404, undefined, 'groupMerge.gone'],
-    [409, 'fusion_busy', 'groupMerge.busy'],
-    [409, 'multisport_leg', 'fusionGroupContext.toasts.multisportLegTitle'],
-  ] as const)('leaves a persistent error and reloads the queue on %i %s', async (status, code, key) => {
-    vi.mocked(apiClient).mockRejectedValueOnce(new ApiError(status, '', { status, code }))
-    await open()
-    fireEvent.click(confirm())
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(getFusionQueue).toHaveBeenCalledTimes(2)
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: i18n.t(key), duration: 0 }))
-    for (const button of pairButtons()) expect(button).toBeEnabled()
-  })
-})
-
-describe('FusionQueuePage answers', () => {
-  beforeEach(() => vi.clearAllMocks())
-
-  const filled = (button: HTMLElement) => /(^|\s)bg-accent-DEFAULT(\s|$)/.test(button.className)
-
-  it.each<[string, Groups, string[]]>([
-    ['neither is in a group', { group_id_a: null, group_id_b: null }, ['groupOnly', 'dismiss', 'merge']],
-    ['one is in a group', { group_id_a: 'group-1', group_id_b: null }, ['groupOnly', 'dismiss', 'merge']],
-    [
-      'they are in different groups',
-      { group_id_a: 'group-1', group_id_b: 'group-2' },
-      ['mergeGroups', 'dismiss', 'merge'],
-    ],
-    ['they are in the same group', { group_id_a: 'group-1', group_id_b: 'group-1' }, []],
-  ])('offers what fits when %s', async (_name, groups, answers) => {
-    await renderQueue(groups)
-    const buttons = pairButtons()
-    expect(buttons.map(button => button.textContent)).toEqual(answers.map(queueText))
-    expect(buttons.filter(filled).map(button => button.textContent)).toEqual(
-      answers.filter(answer => ['groupOnly', 'mergeGroups'].includes(answer)).map(queueText),
-    )
-  })
-
-  it('opens the fusion form for two recordings without a group', async () => {
-    await renderQueue({ group_id_a: null, group_id_b: null })
-    fireEvent.click(queueButton('merge'))
-    expect(await screen.findByTestId('fusion-form')).toHaveTextContent('?ids=activity-a,activity-b')
-  })
-
-  it.each([null, 'group-2'])('asks first when a recording is in a group (other group: %s)', async other => {
-    await renderQueue({ group_id_a: 'group-1', group_id_b: other })
-    fireEvent.click(queueButton('merge'))
-    expect(screen.getByTestId('group-dialog')).toBeInTheDocument()
-  })
-
-  it('drops a pair that stays separate and renews the badge of the activity list', async () => {
-    vi.mocked(dismissFusionCandidate).mockResolvedValue(undefined)
-    const queryClient = await renderQueue({ group_id_a: null, group_id_b: null })
-    queryClient.setQueryData(['recording-groups-badge'], 1)
-    fireEvent.click(queueButton('dismiss'))
-    await waitFor(() => expect(screen.queryByText('Morning Ride')).not.toBeInTheDocument())
-    expect(dismissFusionCandidate).toHaveBeenCalledWith('activity-a', 'activity-b')
-    expect(queryClient.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
-  })
-
-  it('keeps the pair when the answer could not be saved', async () => {
-    vi.mocked(dismissFusionCandidate).mockRejectedValue(new Error('offline'))
-    await renderQueue({ group_id_a: null, group_id_b: null })
-    fireEvent.click(queueButton('dismiss'))
+    ['multisport_leg', 'multisportLegMessage'],
+    ['fusion_source', 'fusionSourceMessage'],
+    [undefined, 'alreadyInOtherGroupMessage'],
+  ])('explains a rejected join with code %s and offers the refreshed decision', async (code, message) => {
+    cases.mockResolvedValue(queueOf(decision(side(null, recording('single')), one)))
+    post.mockRejectedValueOnce(new ApiError(409, '', { status: 409, code }))
+    show()
+    await screen.findByText('Recording single')
+    fireEvent.click(button('groupOnly'))
     await waitFor(() =>
       expect(addToast).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'error', title: queueText('toasts.dismissFailedTitle') }),
+        expect.objectContaining({ type: 'error', message: i18n.t(`fusionGroupContext.toasts.${message}`) }),
       ),
     )
-    expect(screen.getByText('Morning Ride')).toBeInTheDocument()
+    expect(cases).toHaveBeenCalledTimes(2)
+    expect(button('groupOnly')).toBeEnabled()
+  })
+
+  it('keeps focus on a busy join and avoids assuming another fusion is running', async () => {
+    cases.mockResolvedValue(queueOf(decision(side(null, recording('single')), one)))
+    post.mockRejectedValueOnce(conflict('fusion_busy'))
+    show()
+    await screen.findByText('Recording single')
+    fireEvent.click(button('groupOnly'))
+    await waitFor(() => expect(button('groupOnly')).toHaveFocus())
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: i18n.t('groupMerge.busy') }))
+  })
+
+  it('keeps blocked cases dismissible and draws separate legs without fetching streams', async () => {
+    const blocked = decision(side(null, recording('a', { track_geojson: multi })), side(null, recording('b')))
+    cases.mockResolvedValue(queueOf({ ...blocked, blocked: true }))
+    show()
+    await screen.findByText(i18n.t('recordingCards.blocked'))
+    expect(button('dismiss')).toBeEnabled()
+    expect(screen.queryByRole('button', { name: label('groupOnly') })).toBeNull()
+    expect(screen.getByRole('img').querySelector('path')?.getAttribute('d')?.match(/M/g)).toHaveLength(2)
+    expect(vi.mocked(apiClient).mock.calls).toHaveLength(2)
   })
 })
 
-describe('FusionQueuePage sections', () => {
-  beforeEach(() => vi.clearAllMocks())
-
-  const shown = () =>
-    ['noGpsPairs', 'loadFailed', 'computing', 'openPairsHint'].filter(key => screen.queryByText(queueText(key)))
-  const answer = (response: Promise<unknown>) =>
-    vi
-      .mocked(getFusionQueue)
-      .mockReset()
-      .mockReturnValue(response as never)
-
-  it('puts the open pairs before the groups', async () => {
-    await renderQueue({ group_id_a: null, group_id_b: null })
-    expect(screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual([
-      `${queueText('gpsSimilarityPairs')} 1`,
-      i18n.t('workshopOperations.duplicateReview.groupedTitle'),
-    ])
-    expect(getFusionQueue).toHaveBeenCalledWith(100)
-  })
-
-  it('shows that the pairs are loading', () => {
-    answer(new Promise(() => {}))
-    renderPage()
-    expect(screen.getByRole('region', { name: queueText('gpsSimilarityPairs') })).toHaveTextContent(
-      i18n.t('common.loading'),
+describe('confirming two groups', () => {
+  it('freezes the displayed snapshot and replaces both sides, tracks and comparisons only on conflict', async () => {
+    post.mockRejectedValueOnce(conflict())
+    const { client } = await openMerge()
+    expect(dialog().getAllByRole('listitem')).toHaveLength(4)
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) client.setQueryData(['activity', id], {})
+    cases.mockResolvedValue(queueOf(fresh))
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['fusion-queue'] })
+    })
+    expect(dialog().getByText('Recording c')).toBeInTheDocument()
+    expect(dialog().queryByRole('img')).toBeNull()
+    submit()
+    await dialog().findByText(i18n.t('groupMerge.changed'))
+    expect(post).toHaveBeenCalledExactlyOnceWith('/recording-groups/one/merge', {
+      group_id: 'two',
+      activity_ids: ['a', 'b', 'c', 'd'],
+    })
+    expect(dialog().getByText('Recording e')).toBeInTheDocument()
+    expect(dialog().getByText('Recording f')).toBeInTheDocument()
+    expect(dialog().queryByText('Recording c')).toBeNull()
+    expect(dialog().getByRole('img')).toBeInTheDocument()
+    expect(dialog().getByText(/92–98 %/)).toBeInTheDocument()
+    expect(dialog().getByText(/1h 15m/)).toBeInTheDocument()
+    expect(cases).toHaveBeenCalledTimes(3)
+    cases.mockResolvedValue(queueOf())
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    submit()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(post).toHaveBeenLastCalledWith('/recording-groups/one/merge', {
+      group_id: 'two',
+      activity_ids: ['a', 'b', 'e', 'f', 'g'],
+    })
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+      expect(client.getQueryState(['activity', id])?.isInvalidated).toBe(true)
+    expect(heading()).toHaveFocus()
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ duration: 0, message: expect.stringContaining('Recording a') }),
     )
-    expect(shown()).toEqual([])
+    act(() => addToast.mock.calls[0][0].action.onClick())
+    expect(screen.getByText('/activities/group/one')).toBeInTheDocument()
   })
-
-  it.each<[string, () => Promise<unknown>, string[]]>([
-    ['the request failed', () => Promise.reject(new Error('offline')), ['loadFailed']],
-    ['a comparison runs without a pair yet', async () => ({ items: [], computing: true }), ['computing']],
-    [
-      'a comparison runs and there are pairs',
-      async () => ({ items: [queueEntry], computing: true }),
-      ['computing', 'openPairsHint'],
-    ],
-    ['there is nothing to decide', async () => queueOf(), ['noGpsPairs']],
-  ])('tells when %s', async (_name, response, texts) => {
-    answer(response())
-    renderPage()
-    await waitFor(() => expect(shown()).toEqual(texts))
+  it.each(['missing', 'blocked'] as const)('closes for a %s case with the right reason', async reason => {
+    post.mockRejectedValueOnce(conflict())
+    await openMerge()
+    cases.mockResolvedValue(reason === 'blocked' ? queueOf({ ...merge, blocked: true }) : { ...queueOf(), total: 101 })
+    submit()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(heading()).toHaveFocus()
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: i18n.t(reason === 'blocked' ? 'recordingCards.blocked' : 'recordingCards.changed'),
+      }),
+    )
   })
+  it('requires a new confirmation even after a failed reload and a retry returning the same IDs', async () => {
+    post.mockRejectedValueOnce(conflict())
+    await openMerge()
+    cases.mockRejectedValueOnce(failure)
+    submit()
+    await dialog().findByText(i18n.t('groupMerge.loadFailed'))
+    expect(confirm()).toBeDisabled()
+    expect(dialog().queryByText('Recording a')).toBeNull()
+    fireEvent.click(dialog().getByText(i18n.t('common.retry')))
+    await dialog().findByText(i18n.t('groupMerge.changed'))
+    expect(confirm()).toBeEnabled()
+    expect(post).toHaveBeenCalledOnce()
+  })
+  it('does not confirm a group missing its primary and returns focus on cancel', async () => {
+    cases.mockResolvedValue(queueOf(withoutPrimary))
+    const { trigger } = await openMerge()
+    expect(confirm()).toBeDisabled()
+    expect(dialog().getByText(i18n.t('groupMerge.noPrimary'))).toBeInTheDocument()
+    expect(dialog().queryByText(i18n.t('recordingCards.double'))).toBeNull()
+    expect(dialog().getByText('Recording x')).toBeInTheDocument()
+    expect(
+      dialog()
+        .getAllByRole('link')
+        .map(a => a.getAttribute('href')),
+    ).toContain('/activities/group/one')
+    fireEvent.click(dialog().getByText(i18n.t('common.cancel')))
+    expect(trigger).toHaveFocus()
+  })
+  it.each(['noPrimary', 'hidden'] as const)(
+    'explains a changed case without requesting confirmation when blocked by %s',
+    async reason => {
+      post.mockRejectedValueOnce(conflict())
+      await openMerge()
+      cases.mockResolvedValue(queueOf(reason === 'hidden' ? fresh : withoutPrimary))
+      submit()
+      if (reason === 'hidden') {
+        await dialog().findByText(i18n.t('groupMerge.changed'))
+        await waitFor(() => expect(confirm()).toBeEnabled())
+        post.mockRejectedValueOnce(conflict('primary_hidden'))
+        submit()
+      }
+      await dialog().findByText(i18n.t(`groupMerge.${reason}`))
+      expect(dialog().queryByText(i18n.t('groupMerge.changed'))).toBeNull()
+      expect(dialog().getByText(i18n.t('recordingCards.changed'))).toBeInTheDocument()
+      expect(confirm()).toBeDisabled()
+    },
+  )
+  it('keeps a busy confirmation retryable and links to both groups for a hidden primary', async () => {
+    post.mockRejectedValueOnce(conflict('fusion_busy')).mockRejectedValueOnce(conflict('primary_hidden'))
+    await openMerge()
+    cases.mockResolvedValue(queueOf(fresh))
+    submit()
+    await dialog().findByText(i18n.t('groupMerge.busy'))
+    expect(confirm()).toBeEnabled()
+    submit()
+    await dialog().findByText(i18n.t('groupMerge.hidden'))
+    expect(post.mock.calls[0]).toEqual(post.mock.calls[1])
+    expect(confirm()).toBeDisabled()
+    for (const id of ['one', 'two'])
+      expect(
+        dialog()
+          .getAllByRole('link')
+          .some(a => a.getAttribute('href') === '/activities/group/' + id),
+      ).toBe(true)
+  })
+  it.each([new ApiError(404, '', { status: 404 }), conflict('multisport_leg'), failure])(
+    'reports a rejected merge and refreshes the list',
+    async error => {
+      post.mockRejectedValueOnce(error)
+      await openMerge()
+      cases.mockResolvedValue(queueOf())
+      submit()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(heading()).toHaveFocus()
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', duration: 0 }))
+      expect(cases).toHaveBeenCalledTimes(2)
+    },
+  )
+})
 
-  it('shows that the pairs are loading while the browser is offline', () => {
+describe('independent sections', () => {
+  it('shows the full count and explains that more cases follow', async () => {
+    cases.mockResolvedValue({ ...queueOf(queueEntry), total: 132 })
+    show()
+    await screen.findByText('Morning Ride')
+    expect(heading()).toHaveTextContent('132')
+    expect(screen.getByText(i18n.t('recordingCards.remaining', { count: 1 }))).toBeInTheDocument()
+  })
+  it('shows loading alone while offline', () => {
     onlineManager.setOnline(false)
     try {
-      answer(Promise.resolve(queueOf()))
-      renderPage()
-      expect(getFusionQueue).not.toHaveBeenCalled()
-      expect(screen.getByRole('region', { name: queueText('gpsSimilarityPairs') })).toHaveTextContent(
-        i18n.t('common.loading'),
-      )
+      show()
+      expect(screen.getAllByText(i18n.t('common.loading'))).toHaveLength(2)
+      expect(screen.queryByText(label('noGpsPairs'))).toBeNull()
     } finally {
       onlineManager.setOnline(true)
     }
   })
-
-  it('keeps the pairs when a refresh fails', async () => {
-    const queryClient = await renderQueue({ group_id_a: null, group_id_b: null })
-    vi.mocked(getFusionQueue).mockReset().mockRejectedValue(new Error('offline'))
-    void queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
-    expect(await screen.findByText(queueText('loadFailed'))).toBeInTheDocument()
-    expect(screen.getByText('Morning Ride')).toBeInTheDocument()
-    expect(queueButton('groupOnly')).toBeEnabled()
+  it('leaves decisions usable after a group failure and never shows stale choices when their reload fails', async () => {
+    overview.mockRejectedValueOnce(failure)
+    cases.mockResolvedValueOnce(queueOf(queueEntry)).mockRejectedValueOnce(failure)
+    show()
+    await screen.findByText('Morning Ride')
+    expect(button('groupOnly')).toBeEnabled()
+    expect(screen.queryByText(i18n.t('workshopOperations.duplicateReview.empty'))).toBeNull()
+    overview.mockResolvedValue({ total: 1, groups: [group('g', recording('member'))] })
+    fireEvent.click(screen.getByText(i18n.t('workshopOperations.duplicateReview.refreshList')))
+    await screen.findByText(i18n.t('workshopOperations.duplicateReview.viewGroup'))
+    expect(screen.queryByText('Morning Ride')).toBeNull()
+    expect(screen.queryByText(label('noGpsPairs'))).toBeNull()
+    fireEvent.click(retry())
+    await screen.findByText('Recording a')
+  })
+  it('refreshes the overview and the count after comparison without job notifications', async () => {
+    cases.mockResolvedValueOnce({ ...queueOf(), computing: true })
+    const client = show()
+    client.setQueryData(['recording-groups-badge'], {})
+    await screen.findByText(label('computing'))
+    expect(screen.queryByText(label('noGpsPairs'))).toBeNull()
+    await screen.findByText('Recording a', {}, { timeout: 5000 })
+    await waitFor(() => expect(overview).toHaveBeenCalledTimes(2))
+    expect(client.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
+  })
+  it('retains the sport and the open question on a failed group refresh, but blocks a stale confirmation', async () => {
+    const team = group('team', recording('first'), recording('second', { sport_type: 'hiking' }))
+    overview.mockResolvedValue({ total: 1, groups: [team] })
+    const client = show()
+    const choice = await screen.findByRole('button', { name: /Radfahren/ })
+    fireEvent.click(choice)
+    fireEvent.click(screen.getByText(i18n.t('workshopOperations.recordingGroup.dissolveGroup')))
+    const confirmDissolve = () => dialog().getByText(i18n.t('workshopOperations.recordingGroup.confirmDissolveYes'))
+    const refreshGroups = () => client.invalidateQueries({ queryKey: ['recording-groups'] })
+    overview.mockRejectedValueOnce(failure)
+    await act(refreshGroups)
+    await waitFor(() => expect(confirmDissolve()).toBeDisabled())
+    expect(choice).toHaveAttribute('aria-pressed', 'true')
+    await act(refreshGroups)
+    await waitFor(() => expect(confirmDissolve()).toBeEnabled())
+    expect(choice).toHaveAttribute('aria-pressed', 'true')
+    expect(post).not.toHaveBeenCalled()
+  })
+  it('reads the loaded pages again when groups change places under the same total', async () => {
+    const order = ['g1', 'g2', 'g3', 'g4']
+    overview.mockImplementation(async offset => ({
+      total: 100,
+      groups: order.slice(offset / 25, offset / 25 + 2).map(id => group(id, recording('of-' + id))),
+    }))
+    show()
+    await screen.findAllByText('Recording of-g2')
+    // The first group moves to the end, so g3 slips from page two to page one.
+    order.push(order.shift()!)
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('recordingCards.more') }))
+    await screen.findAllByText('Recording of-g3')
+    for (const id of order) await screen.findAllByText('Recording of-' + id)
+    expect(overview.mock.calls.flat()).toEqual([0, 50, 0, 50])
   })
 
-  it('does not claim that there are no groups when they could not be loaded', async () => {
-    vi.mocked(fetchRecordingGroups).mockRejectedValueOnce(new Error('offline'))
-    answer(Promise.resolve(queueOf()))
-    const queryClient = renderPage()
-    const groups = screen.getByRole('region', { name: i18n.t('workshopOperations.duplicateReview.groupedTitle') })
-    expect(await within(groups).findByRole('alert')).toHaveTextContent(queueText('loadFailed'))
-    expect(within(groups).queryByTestId('group-cards')).not.toBeInTheDocument()
-
-    void queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
-    expect(await within(groups).findByTestId('group-cards')).toBeInTheDocument()
-    expect(within(groups).queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it.each([
-    ['no groups', [], false],
-    ['groups', [{ id: 'group-1', members: [] }], true],
-  ])('shows the error line when a refresh fails after %s were loaded', async (_name, loaded, keepsCards) => {
-    vi.mocked(fetchRecordingGroups)
-      .mockResolvedValueOnce(loaded as never)
-      .mockRejectedValueOnce(new Error('offline'))
-    answer(Promise.resolve(queueOf()))
-    const queryClient = renderPage()
-    expect(await screen.findByTestId('group-cards')).toBeInTheDocument()
-
-    void queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
-    expect(await screen.findByRole('alert')).toHaveTextContent(queueText('loadFailed'))
-    expect(screen.queryAllByTestId('group-cards')).toHaveLength(keepsCards ? 1 : 0)
-  })
-
-  it('caps the number of open pairs', async () => {
-    answer(
-      Promise.resolve(
-        queueOf(...Array.from({ length: 100 }, (_, i) => ({ ...queueEntry, activity_id_b: `activity-${i}` }))),
-      ),
+  it('reloads shifted pages, deduplicates and refreshes all loaded offsets after dissolving on page three', async () => {
+    let total = 151
+    const page = (offset: number) => ({ total, groups: [group('g' + offset, recording('a' + offset))] })
+    overview.mockImplementation(async offset => page(offset))
+    show()
+    const more = () => screen.getByRole('button', { name: i18n.t('recordingCards.more') })
+    const loadMore = async () => {
+      await waitFor(() => expect(more()).toBeEnabled())
+      fireEvent.click(more())
+    }
+    await screen.findByText('151')
+    total = 150
+    await loadMore()
+    await screen.findByText('150')
+    expect(overview.mock.calls.flat()).toEqual([0, 50, 0, 50])
+    overview.mockResolvedValueOnce({ total, groups: [...page(50).groups, ...page(100).groups] })
+    await loadMore()
+    await waitFor(() =>
+      expect(screen.getAllByText(i18n.t('workshopOperations.duplicateReview.viewGroup'))).toHaveLength(3),
     )
-    renderPage()
-    expect(await screen.findByRole('heading', { name: `${queueText('gpsSimilarityPairs')} 99+` })).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('recordingCards.more'))).toBeNull()
+    total = 149
+    const dissolve = i18n.t('workshopOperations.recordingGroup.dissolveGroup')
+    fireEvent.click(screen.getAllByText(dissolve)[2])
+    fireEvent.click(screen.getByText(i18n.t('workshopOperations.recordingGroup.confirmDissolveYes')))
+    await screen.findByText('149')
+    expect(post).toHaveBeenCalledWith('/recording-groups/g100/dissolve', undefined)
+    expect(overview.mock.calls.flat().slice(-3)).toEqual([0, 50, 100])
+  })
+})
+
+describe('the exact pairs of a decision', () => {
+  const answers = merge.pairs.map(({ activity_id_a, activity_id_b }) => ({ activity_id_a, activity_id_b }))
+  it('dismisses and restores just the four comparisons, retrying only failed restores', async () => {
+    cases.mockResolvedValueOnce(queueOf(merge)).mockResolvedValueOnce(queueOf())
+    show()
+    await screen.findByText('Recording a')
+    fireEvent.click(button('dismiss'))
+    await screen.findByText(label('noGpsPairs'))
+    expect(heading()).toHaveFocus()
+    expect(post.mock.calls).toEqual(answers.map(pair => ['/fusion-candidates/dismiss', pair]))
+    post.mockClear().mockRejectedValueOnce(failure)
+    act(() => addToast.mock.calls[0][0].action.onClick())
+    await screen.findByText('Recording a')
+    expect(post.mock.calls).toEqual(answers.map(pair => ['/fusion-candidates/restore', pair]))
+    expect(addToast.mock.calls[1][0].type).toBe('error')
+    act(() => addToast.mock.calls[1][0].action.onClick())
+    await waitFor(() => expect(cases).toHaveBeenCalledTimes(4))
+    expect(post.mock.calls.slice(4)).toEqual([['/fusion-candidates/restore', answers[0]]])
+    expect(overview).toHaveBeenCalledOnce()
+  })
+  it('reloads even after one dismissal fails, then saves only the remaining pair', async () => {
+    cases
+      .mockResolvedValueOnce(queueOf(merge))
+      .mockResolvedValueOnce(queueOf({ ...merge, pairs: [merge.pairs[0]] }))
+      .mockResolvedValue(queueOf())
+    post.mockRejectedValueOnce(failure)
+    show()
+    await screen.findByText('Recording a')
+    fireEvent.click(button('dismiss'))
+    await screen.findByText(/Wert für 1 von 4 Paaren/)
+    expect(addToast.mock.calls[0][0]).toMatchObject({ type: 'error', message: expect.stringContaining('1 von 4') })
+    expect(post).toHaveBeenCalledTimes(4)
+    fireEvent.click(button('dismiss'))
+    await screen.findByText(label('noGpsPairs'))
+    expect(post.mock.calls.slice(4)).toEqual([['/fusion-candidates/dismiss', answers[0]]])
+    expect(overview).toHaveBeenCalledOnce()
+  })
+  it('uses the largest gap across sides only, with each start in its own time zone', async () => {
+    const item = decision(
+      side(null, recording('single', { started_at: '2026-05-31T08:30:00Z', timezone: 'Europe/Berlin' })),
+      side('team', recording('first'), recording('last', { started_at: '2026-05-31T09:00:00Z' })),
+    )
+    cases.mockResolvedValue(queueOf(item))
+    show()
+    await screen.findByText(/30 min Zeitdifferenz/)
+    expect(screen.getByText(/10:30/)).toBeInTheDocument()
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+  it('shows partial group coverage, fused results and missing values independently of tracks', async () => {
+    cases.mockResolvedValue(queueOf())
+    const g = group(
+      'g',
+      recording('first', { is_primary: true, is_fused: true }),
+      recording('second', { track_geojson: multi }),
+      recording('third'),
+    )
+    overview.mockResolvedValue({
+      total: 1,
+      groups: [{ ...g, overlap: { min_percent: 91.8, max_percent: 99.6, compared_pairs: 2, possible_pairs: 3 } }],
+    })
+    show()
+    await screen.findByText(/92–100 % Überlappung/)
+    expect(screen.getByText(/Wert für 2 von 3 Paaren/)).toBeInTheDocument()
+    expect(screen.getByText(/unter 1 min/)).toBeInTheDocument()
+    const primary = within(screen.getAllByRole('listitem')[0])
+    expect(primary.getByText('Primär')).toBeInTheDocument()
+    expect(primary.getByText('Fusioniert')).toBeInTheDocument()
+    expect(primary.getByText('—')).toBeInTheDocument()
+    expect(screen.getByRole('img').querySelectorAll('path')).toHaveLength(1)
   })
 })

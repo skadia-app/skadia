@@ -12107,7 +12107,7 @@
     },
     "fusionQueue": {
       "title": "Recording groups",
-      "description": "A recording group combines the same trip recorded by several devices; the primary recording counts. With a fusion you can build a new recording from it if you like.",
+      "description": "Group recordings of the same trip. You keep them all, and only the primary recording counts. You can fuse them into a new recording later.",
       "groupBadge": "Group",
       "candidateMeta": "{{overlap}}% overlap · {{minutes}} min time difference",
       "merge": "Fuse",
@@ -13350,7 +13350,23 @@
   },
   "recordingCards": {
     "tooltip_one": "Recording groups · {{count}} open case",
-    "tooltip_other": "Recording groups · {{count}} open cases"
+    "tooltip_other": "Recording groups · {{count}} open cases",
+    "question": "Same trip?",
+    "primary": "Primary",
+    "fused": "Fused",
+    "overlap": "{{percent}}% overlap",
+    "unknown": "Overlap unknown",
+    "coverage": "(value for {{count}} of {{total}} pairs)",
+    "underMinute": "under 1 min",
+    "difference": "{{time}} start time difference",
+    "double": "Each group has a primary recording. The same trip may count twice.",
+    "tracks_one": "Route of one recording",
+    "tracks_other": "Routes of {{count}} recordings overlaid. The dots next to the devices identify the routes.",
+    "blocked": "One recording is part of another activity and cannot be grouped.",
+    "changed": "This case has changed. Check the list again.",
+    "remaining": "These are the first {{count}} cases. More appear as you decide.",
+    "partial": "The change failed for {{count}} of {{total}} pairs. Check the list and try again.",
+    "more": "Load more"
   },
   "groupMerge": {
     "question": "Merge recording groups?",
@@ -13358,6 +13374,7 @@
     "group": "Group {{number}}",
     "loadFailed": "Could not load all recordings from both groups.",
     "changed": "The recordings have changed. Check the updated list and confirm again.",
+    "noPrimary": "One group has no primary recording. Choose a primary recording on the group page before merging.",
     "hidden": "The primary recording would be hidden as a fusion source. Choose a different primary recording on the group page.",
     "busy": "The groups are busy. Try again in a moment.",
     "gone": "One group is no longer available.",
@@ -13380,7 +13397,7 @@
     "otherActivity": "other activity",
     "toasts": {
       "alreadyInOtherGroupTitle": "Activity already in another group",
-      "alreadyInOtherGroupMessage": "This activity already belongs to another recording group. You can fuse it separately.",
+      "alreadyInOtherGroupMessage": "This activity already belongs to another recording group. Check the updated list.",
       "fusionInProgressTitle": "Another fusion is still running",
       "fusionInProgressMessage": "Try again once it has finished.",
       "grouped": "Recordings grouped",

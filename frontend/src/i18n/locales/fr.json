@@ -12107,7 +12107,7 @@
     },
     "fusionQueue": {
       "title": "Groupes d’enregistrements",
-      "description": "Un groupe d’enregistrements réunit la même sortie enregistrée par plusieurs appareils ; l’enregistrement primaire compte. Une fusion te permet d’en tirer un nouvel enregistrement, si tu le souhaites.",
+      "description": "Regroupe les enregistrements d’une même sortie. Tu les gardes tous, mais seul l’enregistrement primaire compte. Tu peux ensuite les fusionner pour en créer un nouveau.",
       "groupBadge": "Groupe",
       "candidateMeta": "{{overlap}} % de chevauchement · {{minutes}} min de différence",
       "merge": "Fusionner",
@@ -13350,7 +13350,23 @@
   },
   "recordingCards": {
     "tooltip_one": "Groupes d’enregistrements · {{count}} cas à trancher",
-    "tooltip_other": "Groupes d’enregistrements · {{count}} cas à trancher"
+    "tooltip_other": "Groupes d’enregistrements · {{count}} cas à trancher",
+    "question": "Même sortie ?",
+    "primary": "Primaire",
+    "fused": "Fusionné",
+    "overlap": "{{percent}} % de chevauchement",
+    "unknown": "Chevauchement inconnu",
+    "coverage": "(valeur disponible pour {{count}} sur {{total}} paires)",
+    "underMinute": "moins de 1 min",
+    "difference": "Écart au départ de {{time}}",
+    "double": "Chaque groupe a un enregistrement primaire. La même sortie peut donc compter deux fois.",
+    "tracks_one": "Tracé d’un enregistrement",
+    "tracks_other": "Tracés superposés de {{count}} enregistrements. Les points de couleur près des appareils indiquent les tracés.",
+    "blocked": "Un enregistrement fait partie d’une autre activité et ne peut pas être regroupé.",
+    "changed": "Ce cas a changé. Vérifie à nouveau la liste.",
+    "remaining": "Voici les {{count}} premiers cas. D’autres apparaîtront à mesure que tu décideras.",
+    "partial": "La modification a échoué pour {{count}} sur {{total}} paires. Vérifie la liste et réessaie.",
+    "more": "Charger la suite"
   },
   "groupMerge": {
     "question": "Réunir les groupes d’enregistrements ?",
@@ -13358,6 +13374,7 @@
     "group": "Groupe {{number}}",
     "loadFailed": "Impossible de charger tous les enregistrements des deux groupes.",
     "changed": "Les enregistrements ont changé. Vérifie la nouvelle liste et confirme à nouveau.",
+    "noPrimary": "Un groupe n’a pas d’enregistrement primaire. Choisis-en un sur la page du groupe avant de réunir les groupes.",
     "hidden": "L’enregistrement primaire serait masqué car il est la source d’une fusion. Choisis un autre enregistrement primaire sur la page du groupe.",
     "busy": "Les groupes ne peuvent pas être modifiés pour le moment. Réessaie dans un instant.",
     "gone": "Un groupe n’est plus disponible.",
@@ -13380,7 +13397,7 @@
     "otherActivity": "autre activité",
     "toasts": {
       "alreadyInOtherGroupTitle": "Activité déjà dans un autre groupe",
-      "alreadyInOtherGroupMessage": "Cette activité appartient déjà à un autre groupe d’enregistrements. Tu peux la fusionner séparément.",
+      "alreadyInOtherGroupMessage": "Cette activité appartient déjà à un autre groupe d’enregistrements. Vérifie la liste mise à jour.",
       "fusionInProgressTitle": "Une autre fusion est en cours",
       "fusionInProgressMessage": "Réessaie quand elle sera terminée.",
       "grouped": "Enregistrements groupés",

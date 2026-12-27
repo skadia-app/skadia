@@ -12107,7 +12107,7 @@
     },
     "fusionQueue": {
       "title": "Aufnahmegruppen",
-      "description": "Eine Aufnahmegruppe fasst dieselbe Tour aus mehreren Geräten zusammen; die Primär-Aufnahme zählt. Mit einer Fusion baust du auf Wunsch eine neue Aufnahme daraus.",
+      "description": "Gruppiere Aufnahmen derselben Tour. Alle bleiben erhalten, nur die Primär-Aufnahme zählt. Aus einer Gruppe kannst du später eine neue Aufnahme fusionieren.",
       "groupBadge": "Gruppe",
       "candidateMeta": "{{overlap}}% Überlappung · {{minutes}} min Zeitdifferenz",
       "merge": "Fusionieren",
@@ -13350,7 +13350,23 @@
   },
   "recordingCards": {
     "tooltip_one": "Aufnahmegruppen · {{count}} offener Fall",
-    "tooltip_other": "Aufnahmegruppen · {{count}} offene Fälle"
+    "tooltip_other": "Aufnahmegruppen · {{count}} offene Fälle",
+    "question": "Dieselbe Tour?",
+    "primary": "Primär",
+    "fused": "Fusioniert",
+    "overlap": "{{percent}} % Überlappung",
+    "unknown": "Überlappung nicht bekannt",
+    "coverage": "(Wert für {{count}} von {{total}} Paaren)",
+    "underMinute": "unter 1 min",
+    "difference": "{{time}} Zeitdifferenz",
+    "double": "Zwei Gruppen mit je einer Primär-Aufnahme. Dieselbe Tour kann so doppelt zählen.",
+    "tracks_one": "Streckenverlauf einer Aufnahme",
+    "tracks_other": "Streckenverläufe von {{count}} Aufnahmen im Vergleich. Die Farbpunkte bei den Geräten kennzeichnen die Strecken.",
+    "blocked": "Eine Aufnahme ist Teil einer anderen Aktivität und lässt sich nicht gruppieren.",
+    "changed": "Dieser Fall hat sich geändert. Bitte prüfe die Liste.",
+    "remaining": "Hier siehst du die ersten {{count}} Fälle. Sobald du entscheidest, rücken weitere nach.",
+    "partial": "Für {{count}} von {{total}} Paaren ist die Änderung fehlgeschlagen. Prüfe die Liste und versuche es erneut.",
+    "more": "Weitere laden"
   },
   "groupMerge": {
     "question": "Aufnahmegruppen zusammenlegen?",
@@ -13358,6 +13374,7 @@
     "group": "Gruppe {{number}}",
     "loadFailed": "Die Aufnahmen beider Gruppen konnten nicht vollständig geladen werden.",
     "changed": "Die Aufnahmen haben sich geändert. Prüfe die neue Liste und bestätige noch einmal.",
+    "noPrimary": "Einer Gruppe fehlt die primäre Aufnahme. Wähle auf der Gruppenseite eine primäre Aufnahme, bevor du die Gruppen zusammenlegst.",
     "hidden": "Die primäre Aufnahme wäre als Quelle einer Fusion verborgen. Wähle auf der Gruppenseite eine andere primäre Aufnahme.",
     "busy": "Die Gruppen können gerade nicht geändert werden. Versuche es gleich noch einmal.",
     "gone": "Eine Gruppe ist nicht mehr verfügbar.",
@@ -13380,7 +13397,7 @@
     "otherActivity": "andere Aktivität",
     "toasts": {
       "alreadyInOtherGroupTitle": "Aktivität bereits in anderer Gruppe",
-      "alreadyInOtherGroupMessage": "Diese Aktivität gehört bereits einer anderen Aufnahmegruppe an. Du kannst sie einzeln fusionieren.",
+      "alreadyInOtherGroupMessage": "Diese Aktivität gehört bereits einer anderen Aufnahmegruppe an. Prüfe die aktualisierte Liste.",
       "fusionInProgressTitle": "Andere Fusion läuft noch",
       "fusionInProgressMessage": "Versuche es noch einmal, sobald sie fertig ist.",
       "grouped": "Aufnahmen gruppiert",

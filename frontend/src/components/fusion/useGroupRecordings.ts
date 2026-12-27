@@ -1,45 +1,79 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
+import { ApiError } from '@/api/client'
 import { addGroupMember, createRecordingGroup, mergeRecordingGroups } from '@/api/recordingGroups'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { recordingGroupErrorText } from '@/lib/recordingGroupError'
 import { useToast } from '@/lib/toast'
 
-/**
- * Keep every answer locked until the visible queue has reloaded. Grouping
- * one pair can settle others, including pairs between two entire groups.
- */
+const GROUP_LINK = 'recording-group-link'
+
+/** Keep the latest link accessible after the card itself disappears. */
+export function useGroupLink() {
+  const { t } = useTranslation()
+  const { addToast, clearGroup } = useToast()
+  const navigate = useNavigate()
+  return (id: string, title: string, message?: string) => {
+    clearGroup(GROUP_LINK)
+    addToast({
+      type: 'success',
+      group: GROUP_LINK,
+      title,
+      message,
+      duration: 0,
+      action: {
+        label: t('workshopOperations.duplicateReview.viewGroup'),
+        onClick: () => navigate(`/activities/group/${id}`),
+      },
+    })
+  }
+}
+
 export function useGroupRecordings() {
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const { addToast } = useToast()
+  const showGroup = useGroupLink()
   const [isGrouping, setIsGrouping] = useState(false)
 
-  async function run<T extends { id: string }>(action: () => Promise<T>, activityIds: string[]): Promise<T> {
+  async function run<T extends { id: string }>(
+    action: () => Promise<T>,
+    activityIds: string[],
+    onChanged?: () => Promise<void>,
+  ): Promise<T> {
     setIsGrouping(true)
     let recordingGroupId: string | undefined
+    let changed = false
     try {
       const group = await action()
       recordingGroupId = group.id
       return group
+    } catch (error) {
+      changed = error instanceof ApiError && error.json?.code === 'groups_changed'
+      throw error
     } finally {
-      // A failure can mean that the groups have already changed in another tab.
+      // The dialog joins the same request and checks its response directly.
       invalidateAfterFusion(queryClient, { recordingGroupId, regroupedIds: activityIds })
-      await queryClient.refetchQueries({ queryKey: ['fusion-queue'], type: 'active' }, { cancelRefetch: false })
+      if (changed && onChanged) await onChanged()
+      else await queryClient.refetchQueries({ queryKey: ['fusion-queue'], type: 'active' }, { cancelRefetch: false })
       setIsGrouping(false)
     }
   }
 
   async function group(action: () => Promise<{ id: string }>, activityIds: string[]): Promise<boolean> {
     try {
-      await run(action, activityIds)
+      const saved = await run(action, activityIds)
+      showGroup(saved.id, t('fusionGroupContext.toasts.grouped'))
       return true
     } catch (err) {
-      const text = recordingGroupErrorText(err, t, {
-        title: t('fusionGroupContext.toasts.groupFailedTitle'),
-        message: err instanceof Error ? err.message : t('common.unknownError'),
-      })
+      const text = recordingGroupErrorText(
+        err,
+        t,
+        { title: t('fusionGroupContext.toasts.groupFailedTitle') },
+        { title: t('groupMerge.busy') },
+      )
       addToast({ type: 'error', ...text, duration: 0 })
       return false
     }
@@ -47,15 +81,13 @@ export function useGroupRecordings() {
 
   return {
     isGrouping,
-    /** Creates a group; the automatic rule chooses its primary recording. */
     createGroup: (activityIds: string[]) => group(() => createRecordingGroup(activityIds), activityIds),
-    joinGroup: (groupId: string, activityId: string) =>
+    joinGroup: (groupId: string, activityId: string, confirmed?: string[]) =>
       group(async () => {
-        await addGroupMember(groupId, activityId)
+        await addGroupMember(groupId, activityId, confirmed)
         return { id: groupId }
-      }, [activityId]),
-    // The confirmation dialog handles conflicts that require another decision.
-    mergeGroups: (target: string, source: string, activityIds: string[]) =>
-      run(() => mergeRecordingGroups(target, source, activityIds), activityIds),
+      }, [activityId, ...(confirmed ?? [])]),
+    mergeGroups: (target: string, source: string, activityIds: string[], onChanged: () => Promise<void>) =>
+      run(() => mergeRecordingGroups(target, source, activityIds), activityIds, onChanged),
   }
 }
