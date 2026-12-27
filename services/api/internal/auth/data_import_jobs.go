@@ -149,9 +149,10 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 	}
 
 	result, err := engine.RunImport(ctx, dataimport.ImportInput{
-		Source:       src,
-		TargetUserID: userID,
-		OnProgress:   onProgress,
+		ActivityImported: h.DB.ActivityImported,
+		Source:           src,
+		TargetUserID:     userID,
+		OnProgress:       onProgress,
 	})
 	if err != nil {
 		slog.Error("data import job failed", "job_id", jobID, "error", err)

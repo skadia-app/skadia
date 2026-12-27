@@ -53,6 +53,7 @@ func (db *DB) replaceActivityMetrics(ctx context.Context, userID, id string, dat
 	if err != nil {
 		return err
 	}
+	db.ActivityImported()
 	data.MovingTimeS, data.TotalsOrigins = snapshot.MovingTimeS, snapshot.TotalsOrigins
 	data.ImportPendingHash = snapshot.ImportPendingHash
 	if !opt.postProcess {

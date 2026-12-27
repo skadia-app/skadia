@@ -749,6 +749,8 @@ func restoreOne(
 			return "", "", txErr
 		}
 
+		db.ActivityImported()
+
 		unlock, err := db.AcquireActivityPostProcessLock(ctx, activityID)
 		if err != nil {
 			return "", activityID, err

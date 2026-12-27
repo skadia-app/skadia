@@ -514,14 +514,19 @@ func TestExportImportRoundtrip(t *testing.T) {
 	src := openZipSource(t, zipPath)
 
 	eng := newEngine(pool)
+	notifications := 0
 	result, err := eng.RunImport(context.Background(), ImportInput{
-		Source:       src,
-		TargetUserID: userID,
+		Source:           src,
+		ActivityImported: func() { notifications++; assertRowCount(t, pool, "activities", userID, 1) },
+		TargetUserID:     userID,
 	})
 	if err != nil {
 		t.Fatalf("RunImport: %v", err)
 	}
 	_ = result
+	if notifications != 1 {
+		t.Fatalf("got %d committed activity notifications, want 1", notifications)
+	}
 
 	// Verify row counts.
 	assertNamedRowCount(t, pool, "tags", userID, "Roundtrip Tag", 1)

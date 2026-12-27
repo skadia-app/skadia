@@ -80,8 +80,9 @@ func runImportCLI(args []string) int {
 
 	result, err := runMarkedImport(ctx, db, *targetUser, func() (*dataimport.ImportResult, error) {
 		return engine.RunImport(ctx, dataimport.ImportInput{
-			Source:       source,
-			TargetUserID: *targetUser,
+			ActivityImported: db.ActivityImported,
+			Source:           source,
+			TargetUserID:     *targetUser,
 			OnProgress: func(ev dataimport.ProgressEvent) {
 				fmt.Fprintf(os.Stderr, "\r[Phase %d/%d] %s", ev.Phase, ev.PhasesTotal, ev.Message)
 			},

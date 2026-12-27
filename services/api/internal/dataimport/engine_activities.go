@@ -174,6 +174,9 @@ func (e *Engine) runPhase5Activities(
 		case inserted:
 			result.EntitiesImported++
 			activityCount++
+			if input.ActivityImported != nil {
+				input.ActivityImported()
+			}
 			result.gear.recordActivity(prepared, idMap)
 			if exportMigration <= legacyTagMembershipsMaxMigration {
 				if id, ok := stringVal(prepared["id"]); ok && id != "" {
