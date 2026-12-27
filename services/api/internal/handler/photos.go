@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -216,7 +215,7 @@ func groupPhotoFeedRows(rows []database.PhotoFeedRow, sort string) []model.Photo
 			}
 			if sort == "date" && row.ActID != nil {
 				current.GroupType = "activity"
-				current.Activity = buildPhotoFeedActivity(row)
+				current.Activity = row.ActivitySummary()
 			}
 		}
 		current.Photos = append(current.Photos, row.Photo)
@@ -225,31 +224,4 @@ func groupPhotoFeedRows(rows []database.PhotoFeedRow, sort string) []model.Photo
 		groups = append(groups, *current)
 	}
 	return groups
-}
-
-func buildPhotoFeedActivity(row database.PhotoFeedRow) *model.PhotoFeedActivitySummary {
-	if row.ActID == nil {
-		return nil
-	}
-	s := &model.PhotoFeedActivitySummary{
-		ID:             *row.ActID,
-		TrackGeoJSON:   row.ActTrackGeoJSON,
-		Lat:            row.ActLat,
-		Lng:            row.ActLng,
-		DistanceM:      row.ActDistanceM,
-		MovingTimeS:    row.ActMovingTimeS,
-		ElevationGainM: row.ActElevationGainM,
-		Timezone:       row.ActTimezone,
-	}
-	if row.ActTitle != nil {
-		s.Title = *row.ActTitle
-	}
-	if row.ActSportType != nil {
-		s.SportType = *row.ActSportType
-	}
-	if row.ActStartedAt != nil {
-		t := row.ActStartedAt.Format(time.RFC3339)
-		s.StartedAt = &t
-	}
-	return s
 }
