@@ -78,7 +78,11 @@ func (h *Handler) GetRecordingGroupOverview(w http.ResponseWriter, r *http.Reque
 	offset := recordingQueryInt(r, "offset", 0, 0, math.MaxInt)
 	h.MaybeTriggerFusionQueueCompute(r.Context(), userID)
 
-	page, err := h.DB.GetRecordingGroupOverview(r.Context(), userID, limit, offset)
+	overview := h.DB.GetRecordingGroupOverview
+	if r.URL.Query().Get("sport_question") == "true" {
+		overview = h.DB.GetRecordingGroupsWithSportQuestions
+	}
+	page, err := overview(r.Context(), userID, limit, offset)
 	if err != nil {
 		slog.Error("get recording group overview", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get recording group overview", r.URL.Path)
