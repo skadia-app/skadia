@@ -1527,7 +1527,7 @@
       "recalcBestEffortsAll": "Recalcular mejores marcas (global)",
       "bestEffortsRecalc": "Calcular mejores marcas",
       "recomputeAllTss": "Recalcular TSS",
-      "fusionQueueCompute": "Calcular candidatos de fusión",
+      "fusionQueueCompute": "Comparar grabaciones",
       "countingRefresh": "Actualizar las estadísticas",
       "shadowfsReconcile": "Comprobar coherencia del almacenamiento de archivos",
       "shadowfsRename": "Renombrar almacenamiento de archivos",
@@ -1684,8 +1684,8 @@
     },
     "fusion": {
       "candidatesFound": {
-        "title_one": "{{count}} posible candidato de fusión encontrado",
-        "title_other": "{{count}} posibles candidatos de fusión encontrados",
+        "title_one": "Se han encontrado nuevos posibles grupos de grabaciones",
+        "title_other": "Se han encontrado nuevos posibles grupos de grabaciones",
         "body": "Revisa tus actividades para detectar grabaciones duplicadas."
       }
     },
@@ -6005,13 +6005,13 @@
         "skipAlways": "Saltar siempre"
       },
       "gpsDuplicateThreshold": "Umbral de duplicado GPS",
-      "gpsThresholdMin": "60 % (más candidatos)",
-      "gpsThresholdMax": "95 % (menos candidatos)",
-      "gpsDuplicateDescription": "Las actividades se proponen como candidatas de fusión si están dentro de la ventana temporal configurada y sus tracks GPS son al menos así de similares. Las mismas rutas en otros días no se detectan.",
-      "fusionTimeWindow": "Ventana temporal de fusión",
+      "gpsThresholdMin": "60 % (más coincidencias)",
+      "gpsThresholdMax": "95 % (menos coincidencias)",
+      "gpsDuplicateDescription": "Skadia propone dos grabaciones como la misma salida si al menos esta parte de una de las dos trazas GPS está sobre la otra. Solo las agrupa automáticamente si ambas trazas se cubren mutuamente en esa medida y tienen distancias similares.",
+      "fusionTimeWindow": "Intervalo de tiempo para comparar grabaciones",
       "fusionWindowMin": "5 min (más estricto)",
       "fusionWindowMax": "120 min (más amplio)",
-      "fusionTimeDescription": "Distancia temporal máxima entre dos actividades para detectarlas como candidatas de fusión. Se recomiendan 30 minutos, p. ej. para una caminata grabada con ciclocomputador + dispositivo GPS iniciados con poco desfase.",
+      "fusionTimeDescription": "Normalmente, Skadia compara grabaciones que se solapan en el tiempo. Si no se conoce el final de una grabación, entre las horas de inicio puede haber como máximo este intervalo. Recomendamos 30 minutos.",
       "routeDuplicateTitle": "Detección de rutas duplicadas (Komoot / Garmin / Strava)",
       "routeDuplicateDescription": "Al importar rutas planificadas, los duplicados se detectan mediante similitud GPS. Dos rutas son duplicadas si su desviación máxima y diferencia de longitud están bajo los umbrales.",
       "maxGpsDeviation": "Desviación GPS máx. (Hausdorff)",

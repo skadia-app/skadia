@@ -20,7 +20,7 @@ function row(overrides: Partial<ActiveJob>) {
   render(<JobRow job={job} viewer={{ userId: 'user-1', isAdmin: false }} />)
 }
 
-describe('fusion candidate job row', () => {
+describe('recording comparison job row', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
   })
@@ -35,6 +35,7 @@ describe('fusion candidate job row', () => {
 
   it('drops the phase when the job has ended', () => {
     row({ phase: 'fusion_change_check', status: 'completed' })
+    expect(screen.getByText('Compare recordings')).toBeInTheDocument()
     expect(screen.queryByText('Comparing new and changed recordings')).not.toBeInTheDocument()
   })
 })

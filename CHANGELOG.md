@@ -83,6 +83,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The import settings now explain when Skadia suggests two recordings as the same trip and when it groups them automatically. Notifications and background jobs use the same terms as the Recording groups page, and the notification no longer shows a count.
 - Before you change a tag location in chat, the confirmation shows how many recordings are directly linked, the proposed changes and what an external weather service may receive. Removing the location is shown separately.
 - Setting a tag location in chat now refreshes daylight and weather for eligible linked activities, just as editing the tag in the app does. Saving the same location again also refreshes them.
 - The chat assistant asks you to confirm a location change or removal for a tag linked to activities, even when automatic confirmation is on. If the first activity is linked while the request is open, ask again to review the change.

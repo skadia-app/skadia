@@ -1527,7 +1527,7 @@
       "recalcBestEffortsAll": "Recompute best efforts (global)",
       "bestEffortsRecalc": "Compute best efforts",
       "recomputeAllTss": "Recompute TSS",
-      "fusionQueueCompute": "Compute fusion candidates",
+      "fusionQueueCompute": "Compare recordings",
       "countingRefresh": "Update statistics",
       "shadowfsReconcile": "File storage consistency check",
       "shadowfsRename": "File storage rename",
@@ -1684,8 +1684,8 @@
     },
     "fusion": {
       "candidatesFound": {
-        "title_one": "{{count}} possible fusion candidate found",
-        "title_other": "{{count}} possible fusion candidates found",
+        "title_one": "New possible recording groups found",
+        "title_other": "New possible recording groups found",
         "body": "Review your activities for duplicate multi-device recordings."
       }
     },
@@ -6005,13 +6005,13 @@
         "skipAlways": "Always skip"
       },
       "gpsDuplicateThreshold": "GPS duplicate threshold",
-      "gpsThresholdMin": "60% (more candidates)",
-      "gpsThresholdMax": "95% (fewer candidates)",
-      "gpsDuplicateDescription": "Activities are suggested as fusion candidates when they are within the configured time window and their GPS tracks are at least this similar. Same routes on different days are not detected.",
-      "fusionTimeWindow": "Fusion detection time window",
+      "gpsThresholdMin": "60% (more matches)",
+      "gpsThresholdMax": "95% (fewer matches)",
+      "gpsDuplicateDescription": "Skadia suggests two recordings as the same trip if at least this share of one GPS track lies on the other. It groups them automatically only if both tracks cover each other to this extent and have similar distances.",
+      "fusionTimeWindow": "Time window for comparing recordings",
       "fusionWindowMin": "5 min (stricter)",
       "fusionWindowMax": "120 min (more generous)",
-      "fusionTimeDescription": "Maximum time gap between two activities for fusion candidate detection. 30 minutes recommended, e.g. for a hike recorded with a bike computer + GPS device started with a short offset.",
+      "fusionTimeDescription": "Skadia normally compares recordings that overlap in time. If the end of a recording is unknown, the start times can be at most this far apart. We recommend 30 minutes.",
       "routeDuplicateTitle": "Route duplicate detection (Komoot / Garmin / Strava)",
       "routeDuplicateDescription": "When importing planned routes, duplicates are detected via GPS similarity. Two routes count as duplicates when their maximum deviation and length difference are below the thresholds.",
       "maxGpsDeviation": "Max. GPS deviation (Hausdorff)",

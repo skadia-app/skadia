@@ -188,10 +188,13 @@ describe('jobLabels', () => {
     expect(getJobRowPhaseLabel({ status: 'running', phase: undefined })).toBeNull()
   })
 
-  it('names the kind of a fusion candidate pass while it runs, in all locales', async () => {
+  it('distinguishes the recording comparison job from its running phases in all locales', async () => {
     const labels = new Set<string>()
     for (const locale of ['de', 'en', 'fr', 'it', 'es']) {
       await i18n.changeLanguage(locale)
+      const job = getJobTypeLabel('fusion_queue_compute')
+      expect(job, locale).not.toBe(i18n.t('jobs.type.unknownCode'))
+      labels.add(job)
       for (const phase of ['fusion_full_check', 'fusion_change_check'] as const) {
         const label = getJobRowPhaseLabel({ status: 'running', phase })
         expect(label, locale).not.toBe(i18n.t('jobs.phase.unknownCode'))
@@ -199,6 +202,6 @@ describe('jobLabels', () => {
         expect(getJobRowPhaseLabel({ status: 'completed', phase })).toBeNull()
       }
     }
-    expect(labels.size).toBe(10)
+    expect(labels.size).toBe(15)
   })
 })
