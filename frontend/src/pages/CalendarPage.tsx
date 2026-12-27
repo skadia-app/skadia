@@ -900,7 +900,7 @@ interface ActivityCardProps {
 function ActivityCard({ activity, onClick }: ActivityCardProps) {
   const sportColor = useSportColor()
   const { formatDistance } = useUnitFormatters()
-  const color = sportColor(activity.sport_type)
+  const color = sportColor(activity)
   const label = sportLabel(activity.sport_type, activity.sub_type)
   const title = displayActivityTitle(activity, label)
   const [showTooltip, setShowTooltip] = useState(false)
@@ -1131,7 +1131,7 @@ function MonthDayCell({
   const isFrozen = frozenDate === key
 
   // For single activity: use that sport's color for faint bg tint
-  const singleColor = hasActivities && activities.length === 1 ? sportColor(activities[0].sport_type) : null
+  const singleColor = hasActivities && activities.length === 1 ? sportColor(activities[0]) : null
 
   // Dots — max 3 visible, then "+N"
   const MAX_DOTS = 3
@@ -1179,7 +1179,7 @@ function MonthDayCell({
             <div
               key={a.id}
               className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-              style={{ backgroundColor: sportColor(a.sport_type) }}
+              style={{ backgroundColor: sportColor(a) }}
             />
           ))}
           {extraDots > 0 && (
@@ -1220,7 +1220,7 @@ function MonthDayCell({
             </div>
             <MaintenanceOverlay entries={maintenance} text={maintenanceText} />
             {activities.map(a => {
-              const color = sportColor(a.sport_type)
+              const color = sportColor(a)
               const label = sportLabel(a.sport_type, a.sub_type)
               const title = displayActivityTitle(a, label)
               return (

@@ -5,27 +5,19 @@ import { apiClient } from '@/api/client'
 import { SPORT_COLORS_KEY } from './queryKeys'
 import { authSession } from './authSession'
 import { useToast } from './toast'
-import { categoryColorKey, colorsForSports, resolveSportColor, type SportColors } from './sportColors'
+import {
+  applySportColorPatch,
+  resolveSportColor,
+  type SportColorPatch,
+  type SportColors,
+  type SportRef,
+} from './sportColors'
 
 const HIDE_UNUSED_KEY = 'skadia-hide-unused-sports'
 const ENDPOINT = '/settings/sport-colors'
 const EMPTY: SportColors = {}
 
-interface ColorPatch {
-  colors: Record<string, string | null>
-  reset?: boolean
-}
-
-function applyPatch(previous: SportColors, patch: ColorPatch): SportColors {
-  const next = patch.reset ? {} : { ...previous }
-  for (const [sport, color] of Object.entries(patch.colors)) {
-    if (color === null) delete next[sport]
-    else next[sport] = color
-  }
-  return next
-}
-
-const ColorContext = createContext<{ colors: SportColors; save: (patch: ColorPatch) => void } | null>(null)
+const ColorContext = createContext<{ colors: SportColors; save: (patch: SportColorPatch) => void } | null>(null)
 
 /** Mounted inside the keyed account boundary. Old browser palettes have no known owner. */
 export function AccountSportColorsProvider({ userId, children }: { userId?: string; children: ReactNode }) {
@@ -53,7 +45,7 @@ export function AccountSportColorsProvider({ userId, children }: { userId?: stri
     // leaving a choice queued in memory until the tab closes.
     networkMode: 'always',
     scope: { id: key.join(':') },
-    mutationFn: (patch: ColorPatch) => {
+    mutationFn: (patch: SportColorPatch) => {
       if (!userId || session !== authSession) throw new Error('No active account')
       return apiClient<SportColors>(ENDPOINT, { method: 'PATCH', body: patch, retryAfterRefresh: true })
     },
@@ -69,9 +61,9 @@ export function AccountSportColorsProvider({ userId, children }: { userId?: stri
   })
   const pending = useMutationState({
     filters: { mutationKey: key, status: 'pending' },
-    select: mutation => mutation.state.variables as ColorPatch,
+    select: mutation => mutation.state.variables as SportColorPatch,
   })
-  const colors = useMemo(() => pending.reduce(applyPatch, data), [pending, data])
+  const colors = useMemo(() => pending.reduce(applySportColorPatch, data), [pending, data])
   const value = useMemo(() => ({ colors, save: mutate }), [colors, mutate])
   return <ColorContext.Provider value={value}>{children}</ColorContext.Provider>
 }
@@ -82,7 +74,7 @@ export function useSportPalette() {
 
 export function useSportColor() {
   const colors = useSportPalette()
-  return useCallback((sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
+  return useCallback((sport: SportRef, fallback?: string) => resolveSportColor(colors, sport, fallback), [colors])
 }
 
 function loadHideUnused(): boolean {
@@ -116,14 +108,7 @@ export function useGlobalSportSettings() {
     ...visibility,
     getSportColor,
     customColors: account?.colors ?? EMPTY,
-    setSportColors(sports: string[], color: string | null, category?: string) {
-      // Apply a category to the displayed sports in the same write. Hidden
-      // exceptions survive, and future sports inherit without a backfill.
-      const colors = category
-        ? { ...colorsForSports(sports, null), [categoryColorKey(category)]: color }
-        : colorsForSports(sports, color)
-      account?.save({ colors })
-    },
+    saveColors: (colors: SportColorPatch['colors']) => account?.save({ colors }),
     resetAllColors: () => account?.save({ colors: {}, reset: true }),
   }
 }

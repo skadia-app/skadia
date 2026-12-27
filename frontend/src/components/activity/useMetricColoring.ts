@@ -375,7 +375,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   }, [activity.sport_type, activity.sub_type])
 
   // Scale computed on FULL streams (not visible subset) — see spec §Scale-auf-Full-Streams
-  const sportColor = metric === 'sport' ? getSportColor(activity.sport_type) : undefined
+  const sportColor = metric === 'sport' ? getSportColor(activity) : undefined
   const scale = useMemo<ScaleDefinition | null>(() => {
     if (!hasGps) return null
     return resolveScale(metric, motionProfile, streams, sportZones, effectiveMode, { sportColor })

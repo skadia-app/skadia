@@ -9,13 +9,14 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { activityFacts, activityPlaceText } from '@/lib/activityFacts'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateTime } from '@/lib/format'
-import { sportColor, sportDetailLabel } from '@/lib/sportTaxonomy'
+import { defaultSportColor, type SportRef } from '@/lib/sportColors'
+import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 export interface TrackPreviewCardProps {
   item: TrackPreviewItem
-  getSportColor?: (sportType: string) => string
+  getSportColor?: (sport: SportRef) => string
   standalone?: boolean
   onDragStart?: (e: React.PointerEvent<HTMLElement>) => void
   onClose?: () => void
@@ -32,7 +33,7 @@ const MAX_VISIBLE_TAGS = 5
  */
 export function TrackPreviewCard({
   item,
-  getSportColor = sportColor,
+  getSportColor = defaultSportColor,
   standalone = false,
   onDragStart,
   onClose,
@@ -43,7 +44,7 @@ export function TrackPreviewCard({
   const unitFormatters = useUnitFormatters()
 
   const language = supportedLanguageFrom(i18n.language)
-  const color = getSportColor(item.sport_type)
+  const color = getSportColor(item)
   const title = displayActivityTitle(item, t('activities.row.noTitle'))
   const sportLabel = sportDetailLabel(item.sport_type, item.sub_type, language)
   const dateTimeLabel = fmtDateTime(item.started_at, item.timezone, unitFormatters.options.locale)

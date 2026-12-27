@@ -224,6 +224,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- You can give a sub-sport such as road cycling or trail running its own color. Before, choosing it recolored the whole sport. Without its own color, a sub-sport follows its sport. Sub-sport colors are on the map filters and, below each sport, in the sport color settings. `PATCH /api/v1/settings/sport-colors` accepts keys such as `cycling:road`, and multisport tracks and photo activity summaries include `sub_type`.
 - The English fallback notification for possible recording groups no longer contains the number of matching pairs.
 - Undoing “Keep separate” leaves newer decisions in place and no longer brings back a match ruled out by a later comparison. If there is no current comparison, the match returns once a new one confirms it. A new dismissal returns its `dismissed_at` timestamp. Send it unchanged to `POST /api/v1/fusion-candidates/restore` to detect a newer decision (409).
 - After a failed comparison, recording groups wait before they try again on their own, at first one minute and at most 16. You can still start a new comparison immediately.

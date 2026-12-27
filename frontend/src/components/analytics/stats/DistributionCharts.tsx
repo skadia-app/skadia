@@ -128,7 +128,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
       const topData = data.slice(0, 10)
       function itemColor(label: string, index: number) {
         const fallback = CHART_COLORS[index % CHART_COLORS.length]
-        return type === 'sport' ? sportColor(label, fallback) : fallback
+        return type === 'sport' ? sportColor({ sport_type: label }, fallback) : fallback
       }
 
       if (chartType === 'pie') {

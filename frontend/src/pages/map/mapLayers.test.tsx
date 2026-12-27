@@ -589,7 +589,7 @@ describe('map page layers', () => {
       map.addSource.mockClear()
       map.on.mockClear()
       map.setPaintProperty.mockClear()
-      palette.mockReturnValue((sport, fallback) => (sport === 'cycling' ? '#123456' : (fallback ?? '')))
+      palette.mockReturnValue((sport, fallback) => (sport.sport_type === 'cycling' ? '#123456' : (fallback ?? '')))
       rerender()
       expect(map.setPaintProperty).toHaveBeenCalledWith(
         'segments-lines',

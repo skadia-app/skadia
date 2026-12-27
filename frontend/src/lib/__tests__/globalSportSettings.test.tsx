@@ -6,6 +6,7 @@ import { apiClient } from '@/api/client'
 import { resetAuthSession } from '../authSession'
 import { ToastProvider, useToast } from '../toast'
 import { AccountSportColorsProvider, GlobalSportSettingsProvider, useGlobalSportSettings } from '../globalSportSettings'
+import { groupColorPatch } from '../sportColors'
 import { sportColor } from '../sportTaxonomy'
 
 vi.mock('@/api/client', () => ({ apiClient: vi.fn() }))
@@ -50,10 +51,10 @@ describe('account sport colors', () => {
     localStorage.setItem('skadia-sport-colors-global', JSON.stringify({ running: '#123456' }))
     api.mockResolvedValueOnce({ cycling: '#ABCDEF' })
     const { result } = openAccount()
-    await waitFor(() => expect(result.current.getSportColor('cycling')).toBe('#ABCDEF'))
-    expect(result.current.getSportColor('mountain_biking', '#112233')).toBe('#ABCDEF')
-    expect(result.current.getSportColor('running')).toBe(sportColor('running'))
-    expect(result.current.getSportColor('running', '#112233')).toBe(sportColor('running'))
+    await waitFor(() => expect(result.current.getSportColor({ sport_type: 'cycling' })).toBe('#ABCDEF'))
+    expect(result.current.getSportColor({ sport_type: 'mountain_biking' }, '#112233')).toBe('#ABCDEF')
+    expect(result.current.getSportColor({ sport_type: 'running' })).toBe(sportColor('running'))
+    expect(result.current.getSportColor({ sport_type: 'running' }, '#112233')).toBe(sportColor('running'))
     expect(api).toHaveBeenCalledTimes(1)
   })
 
@@ -63,13 +64,13 @@ describe('account sport colors', () => {
     api.mockResolvedValueOnce(original).mockResolvedValueOnce(saved)
     const { result } = openAccount()
     await waitFor(() => expect(result.current.customColors).toEqual(original))
-    act(() => result.current.setSportColors(['running'], '#AABBCC', 'run'))
+    act(() => result.current.saveColors(groupColorPatch(['running'], '#AABBCC', 'run')))
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
     expect(api.mock.calls[1][1]?.body).toEqual({ colors: { 'category:run': '#AABBCC', running: null } })
     await waitFor(() => expect(result.current.customColors).toEqual(saved))
-    expect(result.current.getSportColor('running')).toBe('#AABBCC')
-    expect(result.current.getSportColor('walking')).toBe(original.walking)
-    expect(result.current.getSportColor('hiking')).toBe('#AABBCC')
+    expect(result.current.getSportColor({ sport_type: 'running' })).toBe('#AABBCC')
+    expect(result.current.getSportColor({ sport_type: 'walking' })).toBe(original.walking)
+    expect(result.current.getSportColor({ sport_type: 'hiking' })).toBe('#AABBCC')
   })
 
   it('restores inheritance on a sport reset and preserves exceptions on a category reset', async () => {
@@ -80,12 +81,12 @@ describe('account sport colors', () => {
       .mockResolvedValueOnce({ ...group, ...exception })
       .mockResolvedValueOnce(exception)
     const { result } = openAccount()
-    await waitFor(() => expect(result.current.getSportColor('running')).toBe('#222222'))
-    act(() => result.current.setSportColors(['running'], null))
-    await waitFor(() => expect(result.current.getSportColor('running')).toBe(group['category:run']))
-    act(() => result.current.setSportColors(['category:run'], null))
-    await waitFor(() => expect(result.current.getSportColor('running')).toBe(sportColor('running')))
-    expect(result.current.getSportColor('hiking')).toBe(exception.hiking)
+    await waitFor(() => expect(result.current.getSportColor({ sport_type: 'running' })).toBe('#222222'))
+    act(() => result.current.saveColors({ running: null }))
+    await waitFor(() => expect(result.current.getSportColor({ sport_type: 'running' })).toBe(group['category:run']))
+    act(() => result.current.saveColors({ 'category:run': null }))
+    await waitFor(() => expect(result.current.getSportColor({ sport_type: 'running' })).toBe(sportColor('running')))
+    expect(result.current.getSportColor({ sport_type: 'hiking' })).toBe(exception.hiking)
     expect(api.mock.calls[2][1]?.body).toEqual({ colors: { 'category:run': null } })
   })
 
@@ -97,9 +98,9 @@ describe('account sport colors', () => {
       .mockResolvedValueOnce({ walking: group.walking })
       .mockResolvedValueOnce({})
     const { result } = openAccount()
-    act(() => result.current.setSportColors(Object.keys(group), group.hiking))
+    act(() => result.current.saveColors(group))
     await waitFor(() => expect(result.current.customColors).toEqual(group))
-    act(() => result.current.setSportColors(['hiking'], null))
+    act(() => result.current.saveColors({ hiking: null }))
     await waitFor(() => expect(result.current.customColors).toEqual({ walking: group.walking }))
     act(() => result.current.resetAllColors())
     await waitFor(() => expect(api).toHaveBeenCalledTimes(4))
@@ -120,8 +121,8 @@ describe('account sport colors', () => {
       .mockImplementation(async (_, options) => (options?.method === 'PATCH' ? { cycling: '#AABBCC' } : {}))
     const { result } = openAccount()
     act(() => {
-      result.current.setSportColors(['running'], '#ABCDEF')
-      result.current.setSportColors(['cycling'], '#AABBCC')
+      result.current.saveColors({ running: '#ABCDEF' })
+      result.current.saveColors({ cycling: '#AABBCC' })
     })
     await waitFor(() => expect(result.current.customColors).toEqual({ running: '#ABCDEF', cycling: '#AABBCC' }))
     expect(api).toHaveBeenCalledTimes(2)
@@ -133,11 +134,11 @@ describe('account sport colors', () => {
   it('reports an offline save instead of keeping a temporary choice until reconnect', async () => {
     api.mockResolvedValueOnce({ hiking: '#123456' }).mockRejectedValueOnce(new TypeError('offline'))
     const { result } = openAccount()
-    await waitFor(() => expect(result.current.getSportColor('hiking')).toBe('#123456'))
+    await waitFor(() => expect(result.current.getSportColor({ sport_type: 'hiking' })).toBe('#123456'))
     onlineManager.setOnline(false)
-    act(() => result.current.setSportColors(['hiking'], '#abcdef'))
+    act(() => result.current.saveColors({ hiking: '#abcdef' }))
     await waitFor(() => expect(result.current.toasts).toHaveLength(1))
-    expect(result.current.getSportColor('hiking')).toBe('#123456')
+    expect(result.current.getSportColor({ sport_type: 'hiking' })).toBe('#123456')
     expect(api.mock.calls[1][1]?.method).toBe('PATCH')
   })
 
@@ -146,7 +147,7 @@ describe('account sport colors', () => {
     api.mockResolvedValueOnce({}).mockReturnValueOnce(first.promise).mockResolvedValueOnce({ hiking: '#555555' })
     const account = openAccount()
     act(() => {
-      account.result.current.setSportColors(['running'], '#ABCDEF')
+      account.result.current.saveColors({ running: '#ABCDEF' })
       account.result.current.resetAllColors()
     })
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2))

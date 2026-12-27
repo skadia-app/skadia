@@ -7,7 +7,7 @@ import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { SportOption } from '@/lib/sportOptions'
-import { categoryColorKey } from '@/lib/sportColors'
+import { groupColorPatch, type SportColorPatch } from '@/lib/sportColors'
 import { sportsInCategory } from '@/lib/sportTaxonomy'
 import { filterToExistingSports, getAllSportKeys, getOptionKey } from '@/lib/sportOptions'
 import { useSportColorEditor } from '@/components/useSportColorEditor'
@@ -29,8 +29,13 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 // Some map groups split a category (e.g. swimming) or combine several.
 // Only a complete, selected taxonomy category may set an inheritable color.
 function colorTarget(group: SportOption, used: SportOption[], full: SportOption[]) {
-  const sports = [...new Set((group.children ?? [group]).map(leaf => leaf.value))]
+  const shown = group.children ?? [group]
+  const keys = shown.map(getOptionKey)
   const usedGroup = used.find(option => option.value === group.value)
+  // Sports of which the selection hides no used entry.
+  const wholeSports = [...new Set(shown.map(leaf => leaf.value))].filter(sport =>
+    (usedGroup?.children ?? [group]).every(leaf => leaf.value !== sport || keys.includes(getOptionKey(leaf))),
+  )
   const members = sportsInCategory(group.value)
   const leaves = full.find(option => option.value === group.value)?.children ?? []
   const projected = new Set(leaves.map(leaf => leaf.value))
@@ -39,7 +44,7 @@ function colorTarget(group: SportOption, used: SportOption[], full: SportOption[
     members.length > 0 &&
     members.length === projected.size &&
     members.every(member => projected.has(member.sportType))
-  return { group, sports, category: complete ? group.value : undefined }
+  return { group, keys, wholeSports, category: complete ? group.value : undefined }
 }
 
 function parseCountryCodes(value: string): string[] {
@@ -56,8 +61,8 @@ function parseCountryCodes(value: string): string[] {
 interface Props {
   filters: MapFilterState
   panelVisible?: boolean
-  previewColors: Record<string, string> | null
-  onColorPreview: (colors: Record<string, string> | null) => void
+  previewColors: SportColorPatch['colors'] | null
+  onColorPreview: (colors: SportColorPatch['colors'] | null) => void
   onChange: (filters: MapFilterState) => void
   forceDark?: boolean
   viewMode?: ViewMode
@@ -97,7 +102,10 @@ function MapFilters({
   const [countryInput, setCountryInput] = useState(countryCodesValue)
   const previousCountryCodesValue = useRef(countryCodesValue)
   const datePickerRef = useRef<HTMLDivElement>(null)
-  const { colorPicker, setSportColors, stats, statsHint } = useSportColorEditor(previewColors, onColorPreview)
+  const { colorPicker, groupColorPicker, saveColors, stats, statsHint } = useSportColorEditor(
+    previewColors,
+    onColorPreview,
+  )
   const colorTargets = useMemo(() => {
     const usedOptions = filterBySportStats(mapFilterOptions, stats)
     const selected = filters.sportTypes
@@ -443,12 +451,12 @@ function MapFilters({
                         )}
                         {panelVisible && filters.colorConfig.mode === 'per-type' && colorTargets.length > 0 && (
                           <div className="space-y-1">
-                            {colorTargets.map(({ group: opt, sports, category }) => {
+                            {colorTargets.map(({ group: opt, keys, wholeSports, category }) => {
                               const isExpanded = expandedColorGroups.has(opt.value)
                               return (
                                 <div key={opt.value}>
                                   <div className="flex items-center gap-1.5">
-                                    {colorPicker(sports, category)}
+                                    {groupColorPicker(keys, category, wholeSports)}
                                     <span className="flex-1 text-xs text-neutral-700 dark:text-neutral-300 truncate">
                                       {opt.label}
                                     </span>
@@ -489,7 +497,7 @@ function MapFilters({
                                         const childKey = getOptionKey(child)
                                         return (
                                           <div key={childKey} className="flex items-center gap-1.5">
-                                            {colorPicker([child.value])}
+                                            {colorPicker(childKey)}
                                             <span className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                                               {child.label}
                                             </span>
@@ -504,11 +512,13 @@ function MapFilters({
                             <div className="flex gap-2 mt-1">
                               <button
                                 onClick={() =>
-                                  setSportColors(
-                                    colorTargets.flatMap(({ sports, category }) =>
-                                      category ? [...sports, categoryColorKey(category)] : sports,
+                                  saveColors(
+                                    Object.assign(
+                                      {},
+                                      ...colorTargets.map(({ keys, category, wholeSports }) =>
+                                        groupColorPatch(keys, null, category, wholeSports),
+                                      ),
                                     ),
-                                    null,
                                   )
                                 }
                                 className="flex-1 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"

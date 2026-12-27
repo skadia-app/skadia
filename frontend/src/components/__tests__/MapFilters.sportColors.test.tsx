@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchSportTypeStats } from '@/api/stats'
@@ -9,13 +9,16 @@ import { useMapFilters } from '@/pages/map/useMapFilters'
 import { SportSettingsSection } from '@/pages/settings/SportSettingsSection'
 import MapFilters from '../MapFilters'
 
-const { setSportColors, resetAllColors } = vi.hoisted(() => ({ setSportColors: vi.fn(), resetAllColors: vi.fn() }))
+const { saveColors, resetAllColors, customColors } = vi.hoisted(() => ({
+  saveColors: vi.fn(),
+  resetAllColors: vi.fn(),
+  customColors: {} as Record<string, string>,
+}))
 vi.mock('@/lib/globalSportSettings', () => ({
   useGlobalSportSettings: () => ({
-    getSportColor: (sport: string) => (sport === 'running' ? '#123456' : '#654321'),
-    setSportColors,
+    saveColors,
     resetAllColors,
-    customColors: { running: '#123456', walking: '#654321' },
+    customColors,
     hideUnused: true,
   }),
 }))
@@ -36,7 +39,7 @@ function renderEditor(selection: string[] | null, existing: string[] | null, set
   const preview = vi.fn()
   function MapPanel() {
     const { filters, handleFilterChange } = useMapFilters()
-    const [colors, setColors] = useState<Record<string, string> | null>(null)
+    const [colors, setColors] = useState<Record<string, string | null> | null>(null)
     return (
       <MapFilters
         filters={{
@@ -68,7 +71,11 @@ async function startPreview(swatch: HTMLElement) {
   return user
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  for (const key of Object.keys(customColors)) delete customColors[key]
+  Object.assign(customColors, { running: '#123456', walking: '#654321', swimming: '#654321', cycling: '#654321' })
+})
 
 describe('sport color editors', () => {
   it.each([false, true])(
@@ -101,12 +108,13 @@ describe('sport color editors', () => {
       ['running', 'running:trail', 'walking', 'cycling'],
     )
     const user = await startPreview(screen.getByTitle('#123456'))
-    expect(preview).toHaveBeenLastCalledWith({ running: '#ABCDEF' })
+    const patch = { running: '#ABCDEF', 'running:trail': null }
+    expect(preview).toHaveBeenLastCalledWith(patch)
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF', undefined)
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith(patch)
     expect(preview).toHaveBeenLastCalledWith(null)
     await user.click(screen.getByRole('button', { name: i18n.t('map.filters.reset') }))
-    expect(setSportColors).toHaveBeenLastCalledWith(['running'], null)
+    expect(saveColors).toHaveBeenLastCalledWith({ running: null, 'running:trail': null })
   })
 
   it.each([
@@ -118,19 +126,30 @@ describe('sport color editors', () => {
     expect(screen.queryByRole('button', { name: i18n.t('map.filters.reset') })).toBeNull()
   })
 
+  it('colors one subtype without touching its sport or its siblings', async () => {
+    const { preview } = renderEditor(null, ['cycling', 'cycling:road', 'cycling:mountain'])
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    const row = screen.getByText('Rennrad').parentElement!
+    await startPreview(within(row).getByTitle('#654321'))
+    expect(preview).toHaveBeenLastCalledWith({ 'cycling:road': '#ABCDEF' })
+    expect(screen.getAllByTitle('#ABCDEF')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith({ 'cycling:road': '#ABCDEF' })
+  })
+
   it.each([{ selection: null }, { selection: ['running', 'walking', 'running:trail'] }])(
     'saves and resets a fully selected category independently of other map filters (%j)',
     async ({ selection }) => {
       renderEditor(selection, ['running', 'running:trail', 'walking', 'cycling'])
       const user = await startPreview(screen.getByTitle('#888888'))
       await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-      expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running', 'walking'], '#ABCDEF', 'run')
+      const cleared = { running: null, 'running:trail': null, walking: null }
+      expect(saveColors).toHaveBeenCalledExactlyOnceWith({ ...cleared, 'category:run': '#ABCDEF' })
       await user.click(screen.getByRole('button', { name: i18n.t('map.filters.reset') }))
-      expect(setSportColors).toHaveBeenLastCalledWith(
-        selection
-          ? ['running', 'walking', 'category:run']
-          : ['running', 'walking', 'category:run', 'cycling', 'category:bike'],
-        null,
+      const reset = { ...cleared, 'category:run': null }
+      expect(saveColors).toHaveBeenLastCalledWith(
+        selection ? reset : { ...reset, cycling: null, 'category:bike': null },
       )
     },
   )
@@ -139,7 +158,7 @@ describe('sport color editors', () => {
     renderEditor(null, ['swimming'])
     const user = await startPreview(screen.getByTitle('#654321'))
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['swimming'], '#ABCDEF', undefined)
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith({ swimming: '#ABCDEF' })
   })
 
   it('keeps mixed sport choices intact when a hex color is incomplete', async () => {
@@ -149,13 +168,12 @@ describe('sport color editors', () => {
     const input = screen.getByPlaceholderText('#RRGGBB')
     expect(screen.getByRole('button', { name: i18n.t('common.save') })).toBeDisabled()
     await user.type(input, '#abcd{Enter}')
-    expect(setSportColors).not.toHaveBeenCalled()
+    expect(saveColors).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).not.toHaveBeenCalled()
+    expect(saveColors).not.toHaveBeenCalled()
     expect(input).toHaveValue('#abcd')
     await user.type(input, 'ef{Enter}')
-    expect(setSportColors).toHaveBeenCalledTimes(1)
-    expect(setSportColors.mock.calls[0][1]).toBe('#ABCDEF')
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith({ running: null, walking: null, 'category:run': '#ABCDEF' })
   })
 
   it('discards the preview when the filter section collapses without an outside mouse event', async () => {
@@ -166,7 +184,7 @@ describe('sport color editors', () => {
     await user.keyboard('{Enter}')
     expect(screen.queryByPlaceholderText('#RRGGBB')).toBeNull()
     expect(preview).toHaveBeenLastCalledWith(null)
-    expect(setSportColors).not.toHaveBeenCalled()
+    expect(saveColors).not.toHaveBeenCalled()
   })
 
   it('cancels a group edit when refreshed statistics change the group membership', async () => {
@@ -175,7 +193,19 @@ describe('sport color editors', () => {
     client.setQueriesData({ queryKey: ['sport-type-stats'] }, statistics(['running']))
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(null))
     expect(screen.queryByPlaceholderText('#RRGGBB')).toBeNull()
-    expect(setSportColors).not.toHaveBeenCalled()
+    expect(saveColors).not.toHaveBeenCalled()
+  })
+
+  it('cancels a group edit when refreshed statistics change which sports it covers', async () => {
+    const { client, preview } = renderEditor(['swimming:lap_swimming'], ['swimming:lap_swimming'])
+    await startPreview(screen.getByTitle('#654321'))
+    client.setQueriesData(
+      { queryKey: ['sport-type-stats'] },
+      statistics(['swimming:lap_swimming', 'swimming:open_water']),
+    )
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(null))
+    expect(screen.queryByPlaceholderText('#RRGGBB')).toBeNull()
+    expect(saveColors).not.toHaveBeenCalled()
   })
 
   it('saves a settings category even when only one member has activities', async () => {
@@ -184,8 +214,71 @@ describe('sport color editors', () => {
     const user = await startPreview(screen.getAllByTitle('#123456')[0])
     expect(screen.getAllByTitle('#ABCDEF')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
-    expect(setSportColors).toHaveBeenCalledExactlyOnceWith(['running'], '#ABCDEF', 'run')
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith({
+      running: null,
+      'running:trail': null,
+      'category:run': '#ABCDEF',
+    })
     await user.click(screen.getByRole('button', { name: i18n.t('settingsPage.sports.resetAll') }))
     expect(resetAllColors).toHaveBeenCalledOnce()
+  })
+
+  it('lists the used subtypes of a sport in the settings and colors one of them', async () => {
+    renderEditor(null, ['cycling', 'cycling:road'], true)
+    fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
+    expect(screen.queryByText('Rennrad')).toBeNull()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    expect(screen.queryByText('MTB')).toBeNull()
+    await startPreview(within(screen.getByText('Rennrad').parentElement!).getByTitle('#654321'))
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith({ 'cycling:road': '#ABCDEF' })
+  })
+
+  it.each([
+    {
+      name: 'only a subtype of a sport',
+      selection: ['cycling:road'],
+      existing: ['cycling', 'cycling:road', 'cycling:mountain'],
+      saved: { 'cycling:road': '#ABCDEF' },
+      reset: { 'cycling:road': null },
+    },
+    {
+      name: 'some of the used subtypes',
+      selection: ['swimming:lap_swimming'],
+      existing: ['swimming:lap_swimming', 'swimming:open_water'],
+      saved: { 'swimming:lap_swimming': '#ABCDEF' },
+      reset: { 'swimming:lap_swimming': null },
+    },
+    {
+      name: 'every used subtype of a sport',
+      selection: null,
+      existing: ['swimming:lap_swimming'],
+      saved: { swimming: '#ABCDEF', 'swimming:lap_swimming': null },
+      reset: { swimming: null, 'swimming:lap_swimming': null },
+    },
+  ])('keeps the hidden entries of a sport when a group shows $name', async ({ selection, existing, saved, reset }) => {
+    renderEditor(selection, existing)
+    const user = await startPreview(screen.getByTitle('#654321'))
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
+    expect(saveColors).toHaveBeenCalledExactlyOnceWith(saved)
+    await user.click(screen.getByRole('button', { name: i18n.t('map.filters.reset') }))
+    expect(saveColors).toHaveBeenLastCalledWith(reset)
+  })
+
+  it('marks the settings rows that a category color previews', async () => {
+    renderEditor(null, ['running', 'walking'], true)
+    fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
+    await startPreview(screen.getByTitle('#888888'))
+    expect(screen.getAllByText(i18n.t('settingsPage.sports.previewSuffix'))).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: i18n.t('settingsPage.sports.reset') })).toBeNull()
+  })
+
+  it('keeps an unused subtype with a color of its own listed so that it can be reset', async () => {
+    customColors['cycling:mountain'] = '#00FF00'
+    renderEditor(null, ['cycling', 'cycling:road'], true)
+    fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
+    await userEvent.setup().click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    expect(screen.getByText('MTB')).toBeInTheDocument()
   })
 })

@@ -5,6 +5,7 @@ export interface PhotoFeedActivitySummary {
   id: string
   title: string
   sport_type: string
+  sub_type?: string
   started_at?: string
   distance_m?: number
   moving_time_s?: number
