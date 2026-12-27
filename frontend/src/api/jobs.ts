@@ -81,6 +81,7 @@ export interface ActiveJob {
     | 'value_check'
     | 'stream_recompute'
     | 'activity_sport_changes'
+    | 'recording_group_sports'
     | 'value_transition'
     | 'value_bulk'
     | string

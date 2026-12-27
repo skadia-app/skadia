@@ -722,6 +722,34 @@ describe('useActiveJobs job transitions', () => {
     },
   )
 
+  it.each([
+    ['running', 'completed'],
+    ['running', 'failed'],
+    ['unseen', 'completed'],
+    ['unseen', 'failed'],
+  ] as const)(
+    'silently refreshes groups and questions after comparing group sports that was %s and %s',
+    async (before, status) => {
+      const job = makeJob({ job_type: 'recording_group_sports', status: 'running' })
+      const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
+      invalidateSpy.mockClear()
+      await push([{ ...job, status }])
+      for (const key of [
+        'activity',
+        'activities',
+        'gear',
+        'recording-group',
+        'recording-groups',
+        'recording-group-members',
+        'fusion-queue',
+        'import-queue-count',
+      ]) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+      expect(notification).not.toHaveBeenCalled()
+    },
+  )
+
   it('refreshes statistics once more after several counting refreshes in a row', () => {
     vi.useFakeTimers()
     try {

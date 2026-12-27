@@ -60,6 +60,7 @@ describe('jobLabels', () => {
     expect(getJobTypeLabel('value_check')).toBe('Wertprüfung')
     expect(getJobTypeLabel('stream_recompute')).toBe('Verlaufsdaten neu berechnen')
     expect(getJobTypeLabel('activity_sport_changes')).toBe('Werte nach Sportwechsel aktualisieren')
+    expect(getJobTypeLabel('recording_group_sports')).toBe('Sportarten in Aufnahmegruppen abgleichen')
     expect(getJobTypeLabel('value_transition')).toBe('Wert umstellen')
     expect(getJobTypeLabel('value_bulk')).toBe('Werte gesammelt bearbeiten')
     expect(getJobTypeLabel('segment_effort_zones')).toBe('Segmentzeiten mit privaten Zonen abgleichen')

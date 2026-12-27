@@ -72,6 +72,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   value_check: 'valueCheck',
   stream_recompute: 'streamRecompute',
   activity_sport_changes: 'activitySportChanges',
+  recording_group_sports: 'recordingGroupSports',
   value_transition: 'valueTransition',
   value_bulk: 'valueBulk',
   segment_effort_zones: 'segmentEffortZones',
