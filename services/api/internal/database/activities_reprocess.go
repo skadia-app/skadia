@@ -101,6 +101,8 @@ func lockOriginalTx(ctx context.Context, tx pgx.Tx, userID, id string) (*Reproce
 	return getActivityReprocessInfo(ctx, tx, id)
 }
 
+const totalsUnavailableSQL = `'totals'=ANY(a.rule_unavailable_sources)`
+
 func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string) (*ReprocessInfo, error) {
 	var info ReprocessInfo
 	err := q.QueryRow(ctx,
@@ -108,7 +110,7 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
 		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),
 		        a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL,
-                'totals'=ANY(a.rule_unavailable_sources), 'processing'=ANY(a.rule_unavailable_sources),
+		        `+totalsUnavailableSQL+`, 'processing'=ANY(a.rule_unavailable_sources),
 		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
 		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),

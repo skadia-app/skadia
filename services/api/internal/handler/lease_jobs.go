@@ -112,6 +112,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeSegmentEffortZones: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runSegmentEffortZonesJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypeSportChanges: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runSportChangeJob(ctx, job, workerID, ttl)
+	},
 	database.JobTypePrivacyTracks: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runPrivacyTracksJob(ctx, job, workerID, ttl)
 	},
@@ -371,6 +374,7 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	r.ensureJobsOf(ctx, database.JobTypeCountingRefresh, r.db.EnsureCountingRefreshJobs)
 	r.ensureJobsOf(ctx, database.JobTypeValueTransition, r.db.EnsureValueTransitionJobs)
 	r.ensureJobsOf(ctx, database.JobTypeSegmentEffortZones, r.db.EnsureEffortZoneJobs)
+	r.ensureJobsOf(ctx, database.JobTypeSportChanges, r.db.EnsureSportChangeJobs)
 	r.ensureJobsOf(ctx, database.JobTypePrivacyTracks, r.db.EnsurePrivacyTrackJobs)
 	r.ensureWorkshopTakeoverJobs(ctx)
 }
