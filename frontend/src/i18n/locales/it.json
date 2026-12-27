@@ -12133,7 +12133,7 @@
       "dismiss": "No, tieni separate",
       "gpsSimilarityPairs": "Da decidere",
       "computing": "Calcolo...",
-      "noGpsPairs": "Niente da decidere.",
+      "noGpsPairs": "Nessun raggruppamento da decidere.",
       "loadFailed": "Impossibile caricare l’elenco.",
       "rescan": "Confronta di nuovo tutte le registrazioni",
       "toasts": {
@@ -13375,7 +13375,8 @@
     "keep": "Lascia così",
     "kept": "Ogni registrazione mantiene il proprio sport.",
     "newQuestion": "Il gruppo è cambiato. La modifica non è stata salvata. Controlla la nuova domanda sullo sport.",
-    "edit": "Cambia sport"
+    "edit": "Cambia sport",
+    "heading": "Verifica gli sport"
   },
   "recordingCards": {
     "tooltip_one": "Gruppi di registrazioni · {{count}} caso aperto",

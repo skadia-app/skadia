@@ -1,4 +1,15 @@
-import { type Ref, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
@@ -32,18 +43,31 @@ import { secondaryButton } from './RecordingCard'
 
 type Answer = { sport: RecordingSport } | { choices: RecordingSport[] }
 
+function useSportPicks() {
+  const [picks, setPicks] = useState<Record<string, string | null>>({})
+  const update = useCallback((id: string, pick: string | null) => {
+    setPicks(previous => ({ ...previous, [id]: pick }))
+  }, [])
+  return { picks, update }
+}
+
+const PickContext = createContext<ReturnType<typeof useSportPicks> | null>(null)
+
+/** Both lists share unsaved choices, scoped to this visit to the queue. */
+export function GroupSportPicks({ children }: { children: ReactNode }) {
+  const value = useSportPicks()
+  return <PickContext.Provider value={value}>{children}</PickContext.Provider>
+}
+
 export function useGroupSport(groupId: string, question?: RecordingSportQuestion | null) {
   const client = useQueryClient()
   const { t } = useTranslation()
   const { addToast } = useToast()
-  const [pick, setPick] = useState<{ choices: string; key: string } | null>(null)
-  // Reordering a page or changing the primary recording may change the
-  // suggestion, but does not change the set of options the user saw.
-  const choices = question && JSON.stringify([groupId, question.choices.map(sportKey).sort()])
-  const selected = pick && pick.choices === choices ? question?.choices.find(s => sportKey(s) === pick.key) : null
-  useEffect(() => {
-    if (pick && pick.choices !== choices) setPick(null)
-  }, [pick, choices])
+  const local = useSportPicks()
+  const { picks, update } = useContext(PickContext) ?? local
+  // A refresh may add, drop or reorder options. The choice stands for as long
+  // as the sport itself is still on offer.
+  const selected = question?.choices.find(choice => sportKey(choice) === picks[groupId])
   // Both lists can show this group. Lock both copies through the refresh.
   const mutationKey = ['recording-group-sport', groupId]
   const pending = useIsMutating({ mutationKey }) > 0
@@ -69,7 +93,7 @@ export function useGroupSport(groupId: string, question?: RecordingSportQuestion
     onSettled: async (_, error) => {
       if (error instanceof ApiError && error.json?.code === 'fusion_busy') return
       if (!error || (error instanceof ApiError && (error.status === 404 || error.json?.code === 'groups_changed'))) {
-        setPick(null)
+        update(groupId, null)
       }
       invalidateAfterFusion(client, { recordingGroupId: groupId })
       invalidateAfterSportAnswer(client)
@@ -83,15 +107,16 @@ export function useGroupSport(groupId: string, question?: RecordingSportQuestion
   })
 
   // Disabling the focused button drops keyboard focus. A retry should be
-  // one keystroke away. The list handles removal of the entire card.
+  // one keystroke away. If the question is gone, focus moves to a button that
+  // stays. The list handles removal of the entire card.
   const saving = pending || mutation.isPending
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
-  const editButton = useRef<HTMLButtonElement>(null)
+  const focusFallback = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (saving || !trigger) return
     setTrigger(null)
     if (document.activeElement !== document.body) return
-    const target = trigger.isConnected ? trigger : editButton.current
+    const target = trigger.isConnected ? trigger : focusFallback.current
     target?.focus({ preventScroll: true })
   }, [saving, trigger])
 
@@ -111,12 +136,12 @@ export function useGroupSport(groupId: string, question?: RecordingSportQuestion
     selected,
     editorUrl,
     saving,
-    editButton,
+    focusFallback,
     respond: (button: HTMLButtonElement, answer: Answer, onSuccess?: () => void) => {
       const focused = button === document.activeElement
       mutation.mutate(answer, { onSuccess, onSettled: () => focused && setTrigger(button) })
     },
-    select: (sport: RecordingSport) => choices && setPick({ choices, key: sportKey(sport) }),
+    select: (sport: RecordingSport) => update(groupId, sportKey(sport)),
   }
 }
 
@@ -265,7 +290,7 @@ export function GroupSportControls({
   return (
     <div className="mb-5">
       <button
-        ref={state.editButton}
+        ref={state.focusFallback}
         type="button"
         className={secondaryButton}
         disabled={disabled || saving}

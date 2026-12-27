@@ -20,6 +20,7 @@ const GroupItem = memo(function GroupItem({ group, unavailable }: { group: Group
         <GroupSportQuestion state={sport} disabled={!!unavailable} />
         <div className="flex flex-wrap gap-2">
           <button
+            ref={sport.focusFallback}
             type="button"
             disabled={sport.saving}
             onClick={() => navigate(`/activities/group/${group.id}`)}

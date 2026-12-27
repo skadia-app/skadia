@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiClient } from '@/api/client'
 import type { RecordingCases } from '@/api/importWizard'
 import type { GroupPage } from '@/api/recordingGroups'
+import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 import { i18n } from '@/i18n/i18n'
 import { decision, group, queueEntry, queueOf, recording, side } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
@@ -20,6 +21,7 @@ vi.mock('@/api/client', async importOriginal => ({
 }))
 
 const cases = vi.fn<() => Promise<RecordingCases>>()
+const questions = vi.fn<(offset: number) => Promise<GroupPage>>()
 const overview = vi.fn<(offset: number) => Promise<GroupPage>>()
 const post = vi.fn<(path: string, body: unknown) => Promise<unknown>>()
 const failure = new Error('offline')
@@ -86,7 +88,11 @@ beforeEach(async () => {
   overview.mockResolvedValue({ groups: [], total: 0 })
   post.mockResolvedValue({ id: 'one', primary_activity_id: 'a' })
   vi.mocked(apiClient).mockImplementation(async (path, options) => {
-    if (path === '/fusion-queue/cases?limit=100') return cases()
+    if (path === '/fusion-queue/cases?limit=100' || path === '/fusion-queue/cases?limit=0&trigger=debounced')
+      return cases()
+    if (path.startsWith('/recording-groups/overview?') && path.endsWith('&sport_question=true')) {
+      return questions(Number(new URLSearchParams(path.split('?')[1]).get('offset')))
+    }
     if (path.startsWith('/recording-groups/overview?limit=50&offset='))
       return overview(Number(path.split('offset=')[1]))
     if (options?.method === 'POST' || options?.method === 'PATCH') return post(path, options.body)
@@ -185,6 +191,25 @@ describe('group sport answers', () => {
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
   })
 
+  it('keeps an unsaved choice that is still offered when the options change', async () => {
+    const client = show()
+    fireEvent.click(await screen.findByRole('radio', { name: /Rennrad/ }))
+    const reload = async (offered: typeof choices) => {
+      overview.mockResolvedValue({
+        total: 1,
+        groups: [{ ...questionedGroup(), sport_question: { choices: offered, suggested: mountain } }],
+      })
+      await act(() => client.invalidateQueries({ queryKey: ['recording-groups'] }))
+      await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(offered.length))
+    }
+    await reload([mountain, road])
+    expect(screen.getByRole('radio', { name: /Rennrad/ })).toBeChecked()
+    expect(screen.getByText(i18n.t('groupSport.unsaved'))).toBeInTheDocument()
+    await reload([mountain, cycling, { ...cycling, sub_type: 'gravel' }])
+    expect(screen.getAllByRole('radio')[0]).toBeChecked()
+    expect(screen.getByText(i18n.t('groupSport.suggested'))).toBeInTheDocument()
+  })
+
   it('sends exactly the displayed choices and reloads a changed question', async () => {
     post.mockRejectedValueOnce(conflict())
     show()
@@ -198,6 +223,158 @@ describe('group sport answers', () => {
     expect(screen.getAllByRole('radio')[0]).toBeChecked()
     expect(post).toHaveBeenCalledExactlyOnceWith('/recording-groups/team/keep-sports', { choices })
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') }))
+  })
+})
+
+describe('sport question list', () => {
+  const section = () => screen.getByRole('region', { name: /Sportart klären/ })
+  const keep = () => within(section()).getAllByRole('button', { name: i18n.t('groupSport.keep') })[0]
+  it('only counts cases in the activity and import badge', async () => {
+    cases.mockResolvedValue({ ...queueOf(merge), sport_question_count: 7 })
+    const client = new QueryClient()
+    const { result } = renderHook(useOpenCaseCount, {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    await waitFor(() => expect(result.current.data).toBe(1))
+  })
+
+  it('loads older questions independently of all groups and keeps the separate totals', async () => {
+    cases.mockResolvedValue({ ...queueOf(merge), sport_question_count: 51 })
+    overview.mockResolvedValue({ total: 120, groups: [group('other', recording('newest'))] })
+    questions.mockImplementation(async offset => ({ total: 51, groups: [questionedGroup('old' + offset)] }))
+    show()
+    await screen.findByText('Recording old0b')
+    expect(heading()).toHaveTextContent('Zu entscheiden 1')
+    expect(section()).toHaveAccessibleName('Sportart klären 51')
+    expect(screen.getByRole('heading', { name: /Zusammengefasst/ })).toHaveTextContent('120')
+    fireEvent.click(within(section()).getByRole('button', { name: i18n.t('recordingCards.more') }))
+    await screen.findByText('Recording old50b')
+    expect(questions.mock.calls.flat()).toEqual([0, 50])
+    expect(overview.mock.calls.flat()).toEqual([0])
+  })
+
+  it('locks both copies of a group until the answer returns and restores focus after the last question', async () => {
+    let finish!: () => void
+    const team = questionedGroup()
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockResolvedValue({ total: 1, groups: [team] })
+    overview.mockResolvedValue({ total: 1, groups: [team] })
+    post.mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finish = resolve
+      }),
+    )
+    show()
+    await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(6))
+    keep().focus()
+    fireEvent.click(keep())
+    await waitFor(() => expect(post).toHaveBeenCalledOnce())
+    for (const action of screen.getAllByRole('button', { name: label('merge') })) expect(action).toBeDisabled()
+    questions.mockResolvedValue({ total: 0, groups: [] })
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 0 })
+    overview.mockResolvedValue({ total: 1, groups: [{ ...team, sport_question: null }] })
+    finish()
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Sportart klären/ })).toBeNull())
+    expect(screen.getByRole('heading', { name: /Zusammengefasst/ })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('radio')).toBeNull())
+    expect(screen.getByText('Recording teamb')).toBeInTheDocument()
+  })
+
+  it('shares choices across both views and keeps them when a preceding card is removed', async () => {
+    const one = questionedGroup('one')
+    const two = questionedGroup('two')
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 2 })
+    questions.mockResolvedValue({ total: 2, groups: [one, two] })
+    overview.mockResolvedValue({ total: 1, groups: [two] })
+    show()
+    await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(9))
+    const roads = () => screen.getAllByRole('radio', { name: /Rennrad/ })
+    fireEvent.click(roads()[1])
+    expect(roads()[2]).toBeChecked()
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockResolvedValue({ total: 1, groups: [questionedGroup('two')] })
+    keep().focus()
+    fireEvent.click(keep())
+    await waitFor(() => expect(roads()).toHaveLength(2))
+    expect(roads()[0]).toBeChecked()
+    expect(roads()[0]).toHaveFocus()
+    expect(roads()[1]).toBeChecked()
+    fireEvent.click(screen.getAllByRole('button', { name: label('merge') })[1])
+    expect(
+      screen.getByText('/fusion?group=two&sport_type=cycling&sub_type=road&is_electric=true&is_indoor=true'),
+    ).toBeInTheDocument()
+  })
+
+  it('focuses the next question in place, or the preceding one at the end', async () => {
+    const groups = ['one', 'two', 'three'].map(questionedGroup)
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 3 })
+    questions.mockResolvedValue({ total: 3, groups })
+    show()
+    await screen.findByText('Recording threeb')
+    for (const index of [2, 0]) {
+      const current = within(section()).getAllByRole('button', { name: i18n.t('groupSport.keep') })[1]
+      const target = within(section()).getAllByRole('article')[index]
+      const expected = within(target).getByRole('radio', { checked: true })
+      const remaining = index === 2 ? [groups[0], groups[2]] : [groups[0]]
+      cases.mockResolvedValue({ ...queueOf(), sport_question_count: remaining.length })
+      questions.mockResolvedValue({ total: remaining.length, groups: remaining })
+      current.focus()
+      fireEvent.click(current)
+      await waitFor(() => expect(expected).toHaveFocus())
+    }
+  })
+
+  it('keeps focus on a card that stays while other lists are still loading', async () => {
+    const groups = [questionedGroup('one'), questionedGroup('two')]
+    overview.mockResolvedValue({ total: 2, groups })
+    show()
+    await screen.findByText('Recording twob')
+    const card = within(screen.getByRole('region', { name: /Zusammengefasst/ })).getAllByRole('article')[1]
+    let finish!: () => void
+    const loading = new Promise<RecordingCases>(resolve => {
+      finish = () => resolve(queueOf())
+    })
+    cases.mockReturnValue(loading)
+    overview.mockResolvedValue({ total: 2, groups: [groups[0], { ...groups[1], sport_question: null }] })
+    const answer = within(card).getByRole('button', { name: i18n.t('groupSport.keep') })
+    answer.focus()
+    fireEvent.click(answer)
+    await waitFor(() => expect(within(card).queryByRole('radio')).toBeNull())
+    expect(document.body).toHaveFocus()
+    finish()
+    const stays = within(card).getByRole('button', { name: i18n.t('workshopOperations.duplicateReview.viewGroup') })
+    await waitFor(() => expect(stays).toHaveFocus())
+  })
+
+  it('follows the next question when an earlier card has already gone', async () => {
+    const groups = ['one', 'two', 'three', 'four'].map(id => questionedGroup(id))
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 4 })
+    questions.mockResolvedValue({ total: 4, groups })
+    const client = show()
+    await screen.findByText('Recording fourb')
+    const cards = within(section()).getAllByRole('article')
+    const answer = within(cards[1]).getByRole('button', { name: i18n.t('groupSport.keep') })
+    answer.focus()
+    questions.mockResolvedValue({ total: 3, groups: groups.slice(1) })
+    await act(() => client.invalidateQueries({ queryKey: ['recording-groups'] }))
+    await waitFor(() => expect(cards[0]).not.toBeInTheDocument())
+    expect(answer).toHaveFocus()
+    questions.mockResolvedValue({ total: 2, groups: groups.slice(2) })
+    fireEvent.click(answer)
+    await waitFor(() => expect(within(cards[2]).getByRole('radio', { checked: true })).toHaveFocus())
+  })
+
+  it('keeps focus in the question section while other questions remain', async () => {
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 2 })
+    questions.mockResolvedValue({ total: 2, groups: [questionedGroup('one'), questionedGroup('two')] })
+    show()
+    await screen.findByText('Recording oneb')
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockResolvedValue({ total: 1, groups: [questionedGroup('two')] })
+    keep().focus()
+    fireEvent.click(keep())
+    await waitFor(() => expect(within(section()).getByRole('radio', { checked: true })).toHaveFocus())
+    expect(screen.queryByText('Recording oneb')).toBeNull()
   })
 })
 

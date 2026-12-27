@@ -48,8 +48,11 @@ export interface GroupPage {
 
 export const GROUP_PAGE_SIZE = 50
 
-export function fetchGroupOverview(offset: number, signal: AbortSignal) {
-  return apiClient<GroupPage>(`/recording-groups/overview?limit=${GROUP_PAGE_SIZE}&offset=${offset}`, { signal })
+export function fetchGroupOverview(offset: number, signal: AbortSignal, questionsOnly = false) {
+  const filter = questionsOnly ? '&sport_question=true' : ''
+  return apiClient<GroupPage>(`/recording-groups/overview?limit=${GROUP_PAGE_SIZE}&offset=${offset}${filter}`, {
+    signal,
+  })
 }
 
 export function fetchRecordingGroup(id: string) {

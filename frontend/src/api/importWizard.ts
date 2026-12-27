@@ -111,6 +111,7 @@ export interface RecordingCase {
 }
 
 export interface RecordingCases {
+  sport_question_count?: number
   cases: RecordingCase[]
   total: number
   computing: boolean

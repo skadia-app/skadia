@@ -12133,7 +12133,7 @@
       "dismiss": "Nein, getrennt lassen",
       "gpsSimilarityPairs": "Zu entscheiden",
       "computing": "Berechne...",
-      "noGpsPairs": "Nichts zu entscheiden.",
+      "noGpsPairs": "Keine offenen Fälle zur Gruppierung.",
       "loadFailed": "Die Liste ließ sich nicht laden.",
       "rescan": "Alle Aufnahmen neu vergleichen",
       "toasts": {
@@ -13375,7 +13375,8 @@
     "keep": "So lassen",
     "kept": "Die Aufnahmen behalten ihre Sportarten.",
     "newQuestion": "Die Gruppe hat sich geändert. Deine Änderung wurde nicht gespeichert. Bitte prüfe die neue Sportfrage.",
-    "edit": "Sportart ändern"
+    "edit": "Sportart ändern",
+    "heading": "Sportart klären"
   },
   "recordingCards": {
     "tooltip_one": "Aufnahmegruppen · {{count}} offener Fall",
