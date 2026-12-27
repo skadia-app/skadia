@@ -305,10 +305,13 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 	}
 }
 
-func recordingMemberActivityColumns() string {
+func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	return `a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
-		CASE WHEN a.user_id = rg.user_id THEN a.timezone END, a.sport_type, a.sub_type,
+	return `rgm.activity_id, rgm.is_fused,
+		(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = rg.user_id) AS fusion_source_count,
+		(rg.primary_activity_id = rgm.activity_id) AS is_primary,
+		a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
+		a.timezone, a.sport_type, a.sub_type,
 		a.is_electric, a.is_indoor, a.is_virtual,
 		a.source_device, a.source, ` + deviceNameSelect + `,
 		a.original_file_format, a.distance_m, a.elapsed_time_s, a.timer_time_s,
@@ -316,51 +319,30 @@ func recordingMemberActivityColumns() string {
 		a.has_gps, a.elevation_gain_m, a.elevation_loss_m`
 }
 
-// GetRecordingGroupsForUser returns all recording groups for a user with member details.
-// Uses a CTE to limit groups first, then JOINs members — prevents LIMIT applying to joined rows.
-// When limit <= 0, all groups are returned (GDPR export). offset is ignored when limit <= 0.
-func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limit, offset int) ([]RecordingGroupWithMembers, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
+const recordingMemberJoin = `
+		JOIN recording_group_members rgm ON rgm.group_id = rg.id
+		JOIN activities a ON a.id = rgm.activity_id AND a.user_id = rg.user_id
+		` + deviceNameJoin + ` AND rd.user_id = rg.user_id`
 
+// GetRecordingGroupsForUser limits groups before joining their members.
+// A nonpositive limit returns all groups, ignoring offset.
+func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	var pageSize *int
 	if limit > 0 {
-		rows, err = db.Pool.Query(ctx, `
-			WITH limited_groups AS (
-				SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
-				FROM recording_groups
-				WHERE user_id = $1
-				ORDER BY created_at DESC
-				LIMIT $2 OFFSET $3
-			)
-			SELECT
-				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
-				rgm.activity_id, rgm.is_fused,
-				(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-						`+recordingMemberActivityColumns()+`
-			FROM limited_groups rg
-			JOIN recording_group_members rgm ON rgm.group_id = rg.id
-			JOIN activities a ON a.id = rgm.activity_id
-			`+deviceNameJoin+`
-			ORDER BY rg.created_at DESC, rgm.activity_id`,
-			userID, limit, offset)
+		pageSize = &limit
 	} else {
-		rows, err = db.Pool.Query(ctx, `
-			SELECT
-				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
-				rgm.activity_id, rgm.is_fused, (SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-						`+recordingMemberActivityColumns()+`
-			FROM recording_groups rg
-			JOIN recording_group_members rgm ON rgm.group_id = rg.id
-			JOIN activities a ON a.id = rgm.activity_id
-			`+deviceNameJoin+`
-			WHERE rg.user_id = $1
-			ORDER BY rg.created_at DESC, rgm.activity_id`,
-			userID)
+		offset = 0
 	}
+	rows, err := db.Pool.Query(ctx, `
+		WITH limited_groups AS (
+			SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
+			FROM recording_groups WHERE user_id = $1
+			ORDER BY created_at DESC, id LIMIT $2 OFFSET $3
+		)
+		SELECT rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual,
+			rg.created_at, rg.confirmed, rg.primary_choice, `+recordingMemberColumns()+`
+		FROM limited_groups rg `+recordingMemberJoin+`
+		ORDER BY rg.created_at DESC, rg.id, rgm.activity_id`, userID, pageSize, offset)
 	if err != nil {
 		return nil, fmt.Errorf("query recording groups: %w", err)
 	}
@@ -861,17 +843,9 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 // GetRecordingGroupMembers returns the member details for a recording group.
 func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]RecordingGroupMemberDetail, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			rgm.activity_id, rgm.is_fused,
-			(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
-			(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-			`+recordingMemberActivityColumns()+`
-		FROM recording_group_members rgm
-		JOIN recording_groups rg ON rg.id = rgm.group_id
-		JOIN activities a ON a.id = rgm.activity_id
-		`+deviceNameJoin+`
-		WHERE rgm.group_id = $1
-		ORDER BY a.started_at`, groupID)
+		SELECT `+recordingMemberColumns()+`
+		FROM recording_groups rg `+recordingMemberJoin+`
+		WHERE rg.id = $1 ORDER BY a.started_at`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("query recording group members: %w", err)
 	}
