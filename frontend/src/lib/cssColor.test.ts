@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  contrastingText,
-  luminance,
-  customMarkerColor,
-  DEFAULT_CUSTOM_MAP_COLOR,
-  isHexColor,
-  safeCssColor,
-} from './cssColor'
+import { accentForeground, customMarkerColor, DEFAULT_CUSTOM_MAP_COLOR, isHexColor, safeCssColor } from './cssColor'
 
 describe('safeCssColor', () => {
   it('keeps hex colors', () => {
@@ -54,14 +47,23 @@ describe('customMarkerColor', () => {
   })
 })
 
-describe('contrastingText', () => {
-  it('chooses a legible foreground across saturated colors and the midtone crossover', () => {
-    for (const background of ['#FFFF00', '#0000FF', '#F97316', '#EA580C', '#767676', '#777777', '#fff', '#000']) {
-      const l = luminance(background)
-      const fg = luminance(contrastingText(background))
-      expect((Math.max(l, fg) + 0.05) / (Math.min(l, fg) + 0.05)).toBeGreaterThanOrEqual(4.5)
+describe('accentForeground', () => {
+  it('keeps white on the standard orange and similar fills', () => {
+    for (const background of ['#F97316', '#FB923C', '#EA580C', '#22C55E', '#3B82F6', '#0000FF', '#000']) {
+      expect(accentForeground(background)).toBe('#ffffff')
     }
-    expect(contrastingText('#FFFF00')).toBe('#000000')
-    expect(contrastingText('#0000FF')).toBe('#ffffff')
+  })
+
+  it('takes black on fills too bright for white', () => {
+    for (const background of ['#FFFF00', '#FCD34D', '#F59E0B', '#4ADE80', '#fff']) {
+      expect(accentForeground(background)).toBe('#000000')
+    }
+  })
+
+  it('keeps black on a hover fill while it stays clearly readable', () => {
+    expect(accentForeground('#D97706', '#000000')).toBe('#000000')
+    expect(accentForeground('#757575', '#000000')).toBe('#000000')
+    expect(accentForeground('#707070', '#000000')).toBe('#ffffff')
+    expect(accentForeground('#FFFF00', '#ffffff')).toBe('#000000')
   })
 })

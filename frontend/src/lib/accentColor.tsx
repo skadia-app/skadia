@@ -1,4 +1,4 @@
-import { contrastingText } from './cssColor'
+import { accentForeground } from './cssColor'
 import { createContext, useContext, useLayoutEffect, useState } from 'react'
 import { buildSkadiaFaviconDataUrl } from '@/components/SkadiaLogo'
 import { i18n } from '@/i18n/i18n'
@@ -161,8 +161,8 @@ const filledButton =
   ':is([class~="bg-accent-DEFAULT"][class~="hover:bg-accent-600"], [class~="bg-orange-500"][class~="hover:bg-orange-600"])'
 
 function accentTheme(selector: string, fill: string, hover: string) {
-  const foreground = contrastingText(fill)
-  const hoverForeground = contrastingText(hover)
+  const foreground = accentForeground(fill)
+  const hoverForeground = accentForeground(hover, foreground)
   // Interpolating from black to white text crosses the background luminance.
   const instant =
     foreground !== hoverForeground
