@@ -190,7 +190,7 @@ func resolveDeferredFKsTx(ctx context.Context, tx pgx.Tx, idMap *IDMap, deferred
 // runPhase5b resolves deferred FK columns collected during earlier phases.
 // All updates are wrapped in a single transaction for atomicity.
 func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, deferredFKs []deferredFK, result *ImportResult) error {
-	if len(deferredFKs) == 0 {
+	if len(deferredFKs) == 0 && len(result.legacySportGroupIDs) == 0 {
 		return nil
 	}
 
@@ -232,6 +232,12 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return fmt.Errorf("phase5b: %w", err)
 	}
 
+	// Classify after restoring all members and removing any multisport legs.
+	if len(result.legacySportGroupIDs) > 0 {
+		if _, err := tx.Exec(ctx, "SELECT public.classify_recording_group_sports($1, $2)", userID, result.legacySportGroupIDs); err != nil {
+			return fmt.Errorf("restore recording group sport choices: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("phase5b commit: %w", err)
 	}

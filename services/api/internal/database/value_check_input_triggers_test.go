@@ -30,6 +30,15 @@ var checkInputDBFunctions = map[string]struct {
 		[]string{"activity_fusion_memberships:trg_fusion_source_removes_group_member"},
 		"a new fusion source leaves its recording group; the fusion merge queues the group peers of the sources before it inserts the memberships",
 	},
+	"classify_recording_group_sports": {
+		nil, "marks existing memberships as compared during migration and archive restore without changing any activity or group membership",
+	},
+	"remember_legacy_recording_sport": {
+		[]string{"recording_groups:trg_remember_legacy_recording_sport"}, "only remembers a manual group sport write, without changing membership",
+	},
+	"reopen_recording_group_sports": {
+		[]string{"recording_group_members:trg_group_sports_reopen", "recording_group_members:trg_group_sports_reopen_on_move"}, "only marks existing memberships for sport comparison, the membership writer already queues the changed peers",
+	},
 	"fn_sync_group_secondary": {
 		[]string{"recording_group_members:trg_group_members_sync", "recording_groups:trg_group_primary_sync"},
 		"dissolves a group with fewer than two members after a member write; the member writes queue the group's (former) members",

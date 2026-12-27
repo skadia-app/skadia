@@ -31,6 +31,17 @@ const (
 	failed
 )
 
+// Classify only inserted groups whose archive predates sport decisions.
+// At this point the row contains its new ID in the destination account.
+func (r *ImportResult) recordLegacySportGroup(table string, columns []string, target []targetColumn, row map[string]any) {
+	if table != "recording_groups" || slices.Contains(columns, "sport_choice") || !targetHasColumn(target, "sport_choice") {
+		return
+	}
+	if id, ok := stringVal(row["id"]); ok {
+		r.legacySportGroupIDs = append(r.legacySportGroupIDs, id)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // importTable — main entry point for one table
 // ---------------------------------------------------------------------------
@@ -373,6 +384,7 @@ func (e *Engine) importTable(
 			if res == insertedInactiveRule {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("table automation_rules row %d: restored inactive, check rule settings and references", rowIndex))
 			}
+			result.recordLegacySportGroup(spec.Name, insertCols, targetCols, prepared)
 			result.EntitiesImported++
 			result.recordClearedRefs(spec.Name, localCleared)
 			for _, w := range rowWarnings {

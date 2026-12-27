@@ -25,6 +25,8 @@ type ImportResult struct {
 	// the archive's workshop records were not restored; "" otherwise.
 	WorkshopNotice  string
 	importedFileIDs []string
+	// Newly inserted groups from archives predating explicit sport choices.
+	legacySportGroupIDs []string
 	// Only committed activity IDs from archives predating UUID tag conditions.
 	legacyTagActivityIDs []string
 	legacyIntervalTagID  string

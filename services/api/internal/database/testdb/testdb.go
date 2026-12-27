@@ -362,7 +362,7 @@ $$`); err != nil {
 // Each suite first undoes any grants specific to its starting schema.
 func UndoRoleDependencies(t testing.TB, tx pgx.Tx, dir string, prerequisites ...string) {
 	t.Helper()
-	topics := append(prerequisites, "sql_agent_data_areas",
+	topics := append(prerequisites, "recording_group_sports", "sql_agent_data_areas",
 		"activity_zone_profile", "activity_measurement_reads", "contribution_outings",
 		"segments_of_counting_activities", "workshop_receipt_times_reader", "workshop_maintenance_reader")
 	for _, topic := range topics {
