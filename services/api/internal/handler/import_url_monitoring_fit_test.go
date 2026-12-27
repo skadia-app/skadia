@@ -64,11 +64,11 @@ func TestImportFileBytes_MonitoringFITRoutedToHealthTables(t *testing.T) {
 
 	h := &Handler{DB: db, ShadowFS: fs}
 
-	result, importErr := h.importFileBytes(ctx, userID, fileBytes, "monitoring.fit")
+	result, importErr := h.importSingleFile(ctx, userID, fileURL, "monitoring.fit", fileBytes, maxImportDownload)
 	if importErr != nil {
-		t.Fatalf("importFileBytes: %v", importErr)
+		t.Fatalf("importSingleFile: %v", importErr)
 	}
-	if result == nil || result.FIT == nil {
+	if result.nonActivityFIT == nil {
 		t.Fatalf("want a handled FIT file, got %+v", result)
 	}
 

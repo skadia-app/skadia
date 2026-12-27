@@ -4498,7 +4498,7 @@
       "title": "Para actividades que ya existen:",
       "enrichMissing": {
         "label": "Completar y usar la mejor grabación",
-        "desc": "Completa los datos que faltan. El nuevo archivo sustituye la grabación si contiene todas las mediciones y vueltas guardadas y añade otras mediciones."
+        "desc": "Completa los datos que faltan. El nuevo archivo solo sustituye la grabación si conserva todos los datos guardados (mediciones, intervalo de tiempo, vueltas y otros datos registrados) y añade nuevas mediciones."
       },
       "replaceAll": {
         "label": "Reemplazar todo",

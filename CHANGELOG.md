@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- URL imports now accept gzip-compressed FIT, GPX and TCX files. The unpacked file can be at most ten times the size of the compressed file.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.
 - Segment pages now include a Versions section showing all versions newest first with their period, surface, difficulty, direction changes, comparability, gaps without a valid version and private notes for owners and administrators. Owners can record that the path changed without editing settings and adjust the start date or note of a version; moving the start adjusts the previous version and recalculates affected rides.
 - When editing a segment, you can correct a mistake or choose when a change took effect, whether times stay on one leaderboard and an optional note. A correction keeps the current version. Changing its rules also rechecks rides during that version. For a new version, only rides starting on or after the chosen day are evaluated again. If someone else saves first, the editor reloads the segment, keeps your edits and names those that no longer fit its type. The leaderboard and history include the time of day when the date alone would be ambiguous.
@@ -221,6 +222,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Import history shows the final outcome even if the connection closes during import.
+- The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.
+- Recordings imported from a gzip-compressed file keep the original file name without the `.gz` suffix.
+- Import history now includes unreadable files from uploads and URL imports.
 - Imports count a replacement recording as updated. When replacing a multisport recording, each leg counts once. The Komoot import also shows the results by category. Its job response includes `module_results` for new imports.
 - Filling missing details keeps your recording unless the new file adds a measurement and preserves the existing measurements, time span, laps and other recorded details. A file with cadence and temperature alone can no longer displace one with heart rate.
 - When you replace a recording by importing a file, Skadia saves that file so you can read it again or split the activity. If saving fails, the existing activity stays unchanged. A Strava entry without a readable file no longer replaces an existing recording.

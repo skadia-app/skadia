@@ -3,21 +3,13 @@ package handler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 
-	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
-	"github.com/skadia-app/skadia/services/api/internal/importer"
-	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
 // UploadFromFile imports a single activity file from disk on behalf of userID.
@@ -38,7 +30,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 	filename := filepath.Base(filePath)
 
-	// 1. File size check via os.Stat before reading
+	// Reject symlinks before opening the input.
 	info, err := os.Lstat(filePath)
 	if err != nil {
 		return fmt.Errorf("stat file: %w", err)
@@ -46,207 +38,63 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("hotfolder input must be a regular file")
 	}
-	fileSize := info.Size()
-
-	// 2. Insert import_log entry (status=pending) + transition to processing
-	tracker := h.DB.NewImportTracker(ctx, userID, "hotfolder", filename, &fileSize, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
-
-	if fileSize == 0 {
-		tracker.Error(ctx, io.ErrUnexpectedEOF)
-		return io.ErrUnexpectedEOF
-	}
-	maxSize, _ := strconv.ParseInt(h.Settings.Get("limits.max_upload_bytes").Value, 10, 64)
-	if maxSize <= 0 {
-		maxSize = 52428800 // default 50 MB
-	}
-	if fileSize > maxSize {
-		tracker.Error(ctx, importdiag.ErrFileTooLarge)
-		return importdiag.ErrFileTooLarge
-	}
-
-	// 3. Read file
-	f, err := os.Open(filePath)
+	maxSize := h.effectiveMaxUploadBytes(defaultActivityUploadLimit)
+	fileBytes, err := readHotfolderInput(filePath, info, maxSize)
 	if err != nil {
-		tracker.Error(ctx, err)
+		// The folder has no HTTP response to report a failed read.
+		write := fileHistoryWriter(ctx)
+		tracker := h.startFileImport(write, userID, fileHotfolder, filename, info.Size())
+		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return err
 	}
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		f.Close()
-		if err == nil {
-			err = fmt.Errorf("file access failed")
-		}
-		tracker.Error(ctx, err)
-		return err
+	result, importErr := h.importSingleFile(ctx, userID, fileHotfolder, filename, fileBytes, maxSize)
+	if importErr != nil {
+		return importErr.cause
 	}
-	fileBytes, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	f.Close()
-	if int64(len(fileBytes)) > maxSize {
-		err = importdiag.ErrFileTooLarge
+	if result.nonActivityFIT == nil && (!result.accepted || !h.hasStoredInput(ctx, userID, result)) {
+		return nil
 	}
-	if err != nil {
-		tracker.Error(ctx, fmt.Errorf("read file: %w", err))
-		return fmt.Errorf("read file: %w", err)
+	if err := removeImportedInput(filePath, info, fileBytes); err != nil {
+		slog.Warn("hotfolder: failed to delete source file after import", "reason", importdiag.LogReason(err))
 	}
-
-	// 4. Detect format + decompress .gz if needed
-	decompressed, format, err := detectFormatAndDecompress(fileBytes, filename, maxSize*10)
-	if err != nil {
-		tracker.Error(ctx, err)
-		return err
-	}
-
-	// 5. SHA256 hash (of decompressed bytes)
-	hashArr := sha256.Sum256(decompressed)
-	hashStr := hex.EncodeToString(hashArr[:])
-	tracker.SetFileHash(ctx, hashStr)
-
-	// 6. FIT file type routing — non-activity FITs go to health tables, not activity import
-	if format == "fit" {
-		result, routeErr := h.routeFIT(ctx, userID, decompressed)
-		if result.Handled {
-			result.Record(ctx, tracker, routeErr)
-		}
-		if routeErr != nil {
-			return routeErr
-		}
-		if result.Handled {
-			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-				slog.Warn("hotfolder: failed to delete FIT after import", "reason", importdiag.LogReason(removeErr))
-			}
-			slog.Info("hotfolder: non-activity FIT processed")
-			return nil
-		}
-		// Not handled → continue to activity import
-	}
-
-	// 7. Get user's conflict strategy
-	var conflictStrategy importer.ConflictStrategy
-	if importSettings, settErr := h.DB.GetImportSettings(ctx, userID); settErr == nil && importSettings != nil {
-		conflictStrategy = importer.ConflictStrategy(importSettings.ConflictStrategy)
-	}
-
-	// 8. For FIT files: try multi-session parsing
-	var data *model.ActivityData
-	if format == "fit" {
-		sessions, multiErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
-		if multiErr != nil {
-			tracker.Error(ctx, multiErr)
-			return fmt.Errorf("parse fit: %w", multiErr)
-		}
-		if len(sessions) == 1 {
-			data = sessions[0]
-		}
-		if len(sessions) >= 2 {
-			// A file that stays in the folder is read again with every scan, so
-			// it is stored only once the import is known to need it.
-			storeOriginal := importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, decompressed, importer.MultisportActivitySchemaTagsInput(format, "hotfolder", sessions))
-			msResult, msErr := h.ImportService.ProcessMultisport(
-				ctx, userID, sessions, decompressed, hashStr,
-				format, filename,
-				importer.ImportMetadata{
-					SourcePlatform:   "hotfolder",
-					ConflictStrategy: conflictStrategy,
-					SaveOriginal:     storeOriginal,
-				},
-			)
-			if msErr != nil {
-				importErr := fmt.Errorf("process multisport: %w", msErr)
-				tracker.Error(ctx, importErr)
-				return importErr
-			}
-			tracker.KeptEdits(msResult.EditsKept)
-			if msResult.Status == "skipped" || msResult.EditsKept {
-				// Keep the file in place: its recording was not stored.
-				tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
-				return nil
-			}
-			slog.Info("hotfolder: multisport activity processed",
-				"parent_id", msResult.ParentID,
-				"children", len(msResult.Children),
-			)
-			tracker.Completed(ctx, msResult.ParentID)
-			if !h.hasStoredInput(ctx, userID, msResult.ParentID, hashStr) {
-				return nil
-			}
-			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-				slog.Warn("hotfolder: failed to delete source file after multisport import", "reason", importdiag.LogReason(removeErr))
-			} else {
-				slog.Info("hotfolder: source file deleted after multisport import")
-			}
-			return nil
-		}
-	}
-
-	// 9. Single-session parsing
-
-	switch format {
-	case "gpx":
-		data, err = gpximport.ParseGPX(bytes.NewReader(decompressed), filename)
-	case "tcx":
-		data, err = tcximport.ParseTCX(bytes.NewReader(decompressed), filename)
-	}
-	if err != nil {
-		importErr := fmt.Errorf("parse %s: %w", format, err)
-		tracker.Error(ctx, importErr)
-		return importErr
-	}
-
-	data.FileHash = hashStr
-
-	result, err := h.ImportService.FinishActivity(ctx, userID, data, decompressed, format, filename, importer.ImportMetadata{
-		SourcePlatform: "hotfolder", ConflictStrategy: conflictStrategy,
-		SaveOriginal: importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, decompressed, importer.ActivitySchemaTagsInputFromData(format, "hotfolder", data)),
-	})
-	if putErr := importer.OriginalStorageError(err); putErr != nil {
-		importErr := fmt.Errorf("ShadowFS upload: %w", putErr)
-		tracker.Error(ctx, importErr)
-		return importErr
-	}
-	if importer.PendingProcessing(err) {
-		tracker.Error(ctx, err)
-		return fmt.Errorf("post-process activity: %w", err)
-	}
-	if err != nil {
-		importErr := fmt.Errorf("process activity: %w", err)
-		tracker.Error(ctx, importErr)
-		slog.Error("hotfolder: ProcessActivity failed", "reason", importdiag.LogReason(err))
-		return importErr
-	}
-
-	tracker.KeptEdits(result.EditsKept)
-	slog.Info("hotfolder: activity processed", "id", result.ActivityID, "format", importdiag.FileFormat(format))
-
-	processed := result.Status == "created" || result.ShouldPostProcess()
-	if processed || !result.EditsKept && (result.Status == "enriched" || result.Status == "replaced") {
-		tracker.Completed(ctx, result.ActivityID)
-		if !h.hasStoredInput(ctx, userID, result.ActivityID, hashStr) {
-			return nil
-		}
-		success, failure := "hotfolder: source file deleted after import", "hotfolder: failed to delete source file after import"
-		if !processed {
-			success, failure = "hotfolder: source file deleted after duplicate enrichment", "hotfolder: failed to delete source file after duplicate enrichment"
-		}
-		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-			slog.Warn(failure, "reason", importdiag.LogReason(removeErr))
-		} else {
-			slog.Info(success)
-		}
-	} else if result.Status == "skipped" || result.EditsKept {
-		// Duplicate, or a recording that was not stored — keep file in place so user notices
-		var existingID *string
-		if result.ActivityID != "" {
-			existingID = &result.ActivityID
-		}
-		tracker.Skipped(ctx, "duplicate", existingID)
-	}
-
 	return nil
 }
 
-func (h *Handler) hasStoredInput(ctx context.Context, userID, id, hash string) bool {
-	ok, err := h.DB.HasRecordingOriginal(ctx, userID, id, hash)
+func readHotfolderInput(filePath string, info os.FileInfo, maxSize int64) ([]byte, error) {
+	if info.Size() == 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	if info.Size() > maxSize {
+		return nil, importdiag.ErrFileTooLarge
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	current, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, current) {
+		return nil, fmt.Errorf("file access failed")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if int64(len(raw)) > maxSize {
+		return nil, importdiag.ErrFileTooLarge
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	return raw, nil
+}
+
+func (h *Handler) hasStoredInput(ctx context.Context, userID string, result singleFileResult) bool {
+	if !result.recordingStored {
+		return false
+	}
+	// The active original may have changed since the import completed.
+	ok, err := h.DB.HasRecordingOriginal(ctx, userID, result.id, result.hash)
 	if err != nil {
 		slog.Warn("hotfolder: could not confirm stored original", "reason", importdiag.LogReason(err))
 	}

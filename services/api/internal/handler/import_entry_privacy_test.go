@@ -11,20 +11,20 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func TestImportEntryDiagnostics(t *testing.T) {
 	const filename = "SyntheticPrivateLabel.unknown"
-	h := &Handler{}
+	f := newEditWindowFixture(t)
+	h := f.h
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/activities/upload", nil)
-	h.processUploadBytes(rec, req, "", filename, []byte("unknown"), 1024)
+	h.processUploadBytes(rec, req, f.userID, filename, []byte("unknown"), 1024)
 	if rec.Code != 400 || strings.Contains(rec.Body.String(), filename) || !strings.Contains(rec.Body.String(), "unsupported format") {
 		t.Errorf("upload diagnostic: %s", rec.Body)
 	}
-	if _, err := h.importFileBytes(t.Context(), "", []byte("unknown"), filename); err == nil || err.Error() != "unsupported format" {
+	if _, err := h.importSingleFile(t.Context(), f.userID, fileURL, filename, []byte("unknown"), maxImportDownload); err == nil || err.Error() != "unsupported format" {
 		t.Errorf("URL import diagnostic: %v", err)
 	}
 }
@@ -112,10 +112,8 @@ func TestMediaUploadErrorsDoNotEchoFilenames(t *testing.T) {
 }
 
 func TestImportEntryParseReasonsMatch(t *testing.T) {
-	// Both entry points read conflict settings before parsing. No user or
-	// activity needs to exist for a file that cannot be parsed.
-	h := &Handler{DB: &database.DB{Pool: testdb.Open(t)}}
-	const userID = "00000000-0000-0000-0000-0000000000ab"
+	f := newEditWindowFixture(t)
+	h, userID := f.h, f.userID
 	for _, tc := range []struct{ filename, body, reason string }{
 		{"synthetic.gpx", "<gpx/>", "missing track data"},
 		{"synthetic.gpx", "<gpx><trk/></gpx>", "missing track data"},
@@ -129,7 +127,7 @@ func TestImportEntryParseReasonsMatch(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusUnprocessableEntity || problem.Detail != tc.reason || strings.Contains(rec.Body.String(), "synthetic") {
 			t.Fatalf("upload: %d %s", rec.Code, rec.Body)
 		}
-		if _, err := h.importFileBytes(t.Context(), userID, []byte(tc.body), tc.filename); err == nil || err.kind != importErrParse || err.Error() != tc.reason {
+		if _, err := h.importSingleFile(t.Context(), userID, fileURL, tc.filename, []byte(tc.body), maxImportDownload); err == nil || err.kind != importErrParse || err.Error() != tc.reason {
 			t.Fatalf("URL import: %v, want %s", err, tc.reason)
 		}
 	}

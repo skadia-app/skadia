@@ -6,14 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/proto"
 
-	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -80,7 +78,6 @@ func storeHealthFIT(ctx context.Context, fs shadowfs.ShadowFS, data []byte, user
 		OncePerContent: true,
 	}, bytes.NewReader(data))
 	if err != nil {
-		slog.Warn("storeHealthFIT: ShadowFS.Put failed", "type", fileType, "reason", importutil.LogReason(err))
 		return notArchivedError{err}
 	}
 	return nil

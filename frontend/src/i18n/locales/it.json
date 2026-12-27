@@ -4498,7 +4498,7 @@
       "title": "Per attività già esistenti:",
       "enrichMissing": {
         "label": "Completa e usa la registrazione migliore",
-        "desc": "Completa i dati mancanti. Il nuovo file sostituisce la registrazione se contiene tutte le misurazioni e tutti i giri già salvati e aggiunge altre misurazioni."
+        "desc": "Completa i dati mancanti. Il nuovo file sostituisce la registrazione solo se conserva tutti i dati salvati (misurazioni, intervallo di tempo, giri e altri dati registrati) e aggiunge nuove misurazioni."
       },
       "replaceAll": {
         "label": "Sostituisci tutto",

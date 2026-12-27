@@ -64,11 +64,7 @@ func TestHealthImportStorageQuotaResponse(t *testing.T) {
 					f.h.Upload(rec, req)
 				} else {
 					// Exercise the URL import after download, without an external HTTP service.
-					result, importErr := f.h.importFileBytes(t.Context(), f.userID, data, "monitoring.fit")
-					if result != nil || importErr == nil {
-						t.Fatalf("result=%+v error=%v", result, importErr)
-					}
-					writeImportFileError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/import/from-url", nil), importErr)
+					f.h.processDownloadedBytes(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/from-url", nil), f.userID, "monitoring.fit", data)
 					status = http.StatusInternalServerError
 				}
 				if tc.quota {
@@ -96,7 +92,7 @@ func TestImportFileErrorPreservesNonQuotaResponses(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(tc.kind), func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeImportFileError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/import/from-url", nil), &importError{tc.kind, "invalid format"})
+			fileURL.writeImportFileError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/import/from-url", nil), &importError{tc.kind, errors.New("invalid format")})
 			assertHealthImportProblem(t, rec, tc.status, "")
 		})
 	}

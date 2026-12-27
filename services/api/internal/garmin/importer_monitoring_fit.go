@@ -429,21 +429,6 @@ func ReadFITFileType(data []byte) uint8 {
 	return readFITFileType(data)
 }
 
-// ProcessMonitoringFIT parses a monitoring FIT file and upserts the health data
-// into the database. Returns nil if the file was processed successfully, or an
-// error if the file type is not a supported type.
-func ProcessMonitoringFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	ftype := readFITFileType(data)
-	result, err := RouteFITByType(ctx, db, fs, data, userID, ftype)
-	if err != nil {
-		return err
-	}
-	if !result.Handled {
-		return fmt.Errorf("unsupported monitoring FIT file type: %d", ftype)
-	}
-	return nil
-}
-
 func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {

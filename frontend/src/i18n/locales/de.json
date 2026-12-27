@@ -4498,7 +4498,7 @@
       "title": "Bei bereits vorhandenen Aktivitäten:",
       "enrichMissing": {
         "label": "Ergänzen, bessere Aufnahme übernehmen",
-        "desc": "Füllt leere Angaben. Hat die neue Datei alle gespeicherten Messwerte und Runden und dazu weitere, ersetzt sie die Aufnahme."
+        "desc": "Füllt leere Angaben. Die neue Datei ersetzt die Aufnahme nur, wenn sie alles Gespeicherte enthält (Messwerte, Zeitspanne, Runden und weitere aufgezeichnete Daten) und neue Messwerte mitbringt."
       },
       "replaceAll": {
         "label": "Alles ersetzen",

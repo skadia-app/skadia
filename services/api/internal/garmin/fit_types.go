@@ -36,10 +36,15 @@ type FITResult struct {
 // was canceled.
 func (r FITResult) Record(ctx context.Context, tracker *database.ImportTracker, err error) {
 	ctx = context.WithoutCancel(ctx)
-	tracker.SetImportType(ctx, r.ImportType)
+	r.RecordWith(tracker, err, func(write func(context.Context)) { write(ctx) })
+}
+
+// RecordWith lets the caller bound each history write independently.
+func (r FITResult) RecordWith(tracker *database.ImportTracker, err error, write func(func(context.Context))) {
+	write(func(ctx context.Context) { tracker.SetImportType(ctx, r.ImportType) })
 	meta, _ := json.Marshal(map[string]any{"fit_file_type": r.Type, "data_type": "non_activity"})
-	tracker.SetMetadata(ctx, meta)
-	tracker.Finish(ctx, r.Skipped, err)
+	write(func(ctx context.Context) { tracker.SetMetadata(ctx, meta) })
+	write(func(ctx context.Context) { tracker.Finish(ctx, r.Skipped, err) })
 }
 
 type fitProcessor func(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error)

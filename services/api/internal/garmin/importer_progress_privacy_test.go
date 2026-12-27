@@ -264,8 +264,9 @@ func TestGarminImportersOmitPersonalDataAndAlignProgressTotals(t *testing.T) {
 	if available, count, err := (&MonitoringFITImporter{}).Detect(src); err != nil || !available || count != 1 {
 		t.Fatalf("monitoring detection: %v %d %v", available, count, err)
 	}
-	if err := ProcessMonitoringFIT(ctx, db, failingHealthStorage{}, monitoring, userID); !errors.Is(err, shadowfs.ErrQuotaExceeded) {
-		t.Fatalf("monitoring storage failure = %v", err)
+	stored, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: src, UserID: userID, DB: db, ShadowFS: failingHealthStorage{}})
+	if err != nil || stored.Imported != 0 || !slices.Equal(stored.Errors, []string{"monitoring file 1 row 1 (fit): storage quota exceeded", "monitoring file 1 row 2 (fit): invalid format"}) {
+		t.Fatalf("monitoring storage failure = %+v, %v", stored, err)
 	}
 	// Profile
 	if _, err := (&ProfileImporter{}).Import(ctx, ImportParams{Source: src, UserID: userID, DB: db}); err != nil {
@@ -376,8 +377,8 @@ func TestGarminImportersOmitPersonalDataAndAlignProgressTotals(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if historyErrors != 3 {
-		t.Errorf("expected gear and both activity failures in history, got %d", historyErrors)
+	if historyErrors != 4 {
+		t.Errorf("expected gear, monitoring and both activity failures in history, got %d", historyErrors)
 	}
 
 	// Check all structured server logs deterministically.

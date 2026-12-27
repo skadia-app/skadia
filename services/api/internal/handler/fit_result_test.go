@@ -51,15 +51,9 @@ func TestSkippedFITIsRecorded(t *testing.T) {
 			checkResponse(t, rec.Body.Bytes())
 		},
 		"url": func(t *testing.T, h *Handler, userID string) {
-			result, importErr := h.importFileBytes(t.Context(), userID, file.Bytes(), "segment.fit")
-			if importErr != nil || result.FIT == nil {
-				t.Fatalf("result %+v, %v", result, importErr)
-			}
-			body, err := json.Marshal(fitImportResponse(*result.FIT))
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkResponse(t, body)
+			rec := httptest.NewRecorder()
+			h.processDownloadedBytes(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), userID, "segment.fit", file.Bytes())
+			checkResponse(t, rec.Body.Bytes())
 		},
 		"hotfolder": func(t *testing.T, h *Handler, userID string) {
 			t.Setenv("HOTFOLDER_MODE", "self-service")

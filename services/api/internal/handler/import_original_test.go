@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -121,8 +122,8 @@ func TestURLImportProfile(t *testing.T) {
 			f.h.ImportService = importer.NewService(f.db, f.h.ShadowFS, nil)
 			defer f.h.ImportService.Close()
 			f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
-			run := func() (*importBytesResult, *importError) {
-				return f.h.importFileBytes(ctx, f.user, raw.Bytes(), "ride.fit")
+			run := func() (singleFileResult, *importError) {
+				return f.h.importSingleFile(ctx, f.user, fileURL, "ride.fit", raw.Bytes(), maxImportDownload)
 			}
 			var logs bytes.Buffer
 			switch scenario {
@@ -154,8 +155,12 @@ func TestURLImportProfile(t *testing.T) {
 				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			}
 			result, importErr := run()
-			if importErr != nil || result.Activity == nil || result.Activity.ImportPendingHash != nil || result.Activity.FileID == nil {
-				t.Fatalf("import: %+v %v", result, importErr)
+			if importErr != nil {
+				t.Fatal(importErr)
+			}
+			activity := f.h.importedActivity(ctx, f.user, result)
+			if activity == nil || activity.ImportPendingHash != nil || activity.FileID == nil {
+				t.Fatalf("import: %+v", activity)
 			}
 			var height int
 			if err := f.pool.QueryRow(ctx, "SELECT COALESCE(height_cm,0) FROM users WHERE id=$1", f.user).Scan(&height); err != nil {
@@ -197,15 +202,10 @@ func checkCompletedResponse(t *testing.T, way string) {
 		}
 	}()
 	w := httptest.NewRecorder()
-	var urlResult *importBytesResult
 	if way == "upload" {
 		f.h.processUploadBytes(w, httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.user, "ride.gpx", recordingGPX(false), 1<<20)
 	} else {
-		var importErr *importError
-		urlResult, importErr = f.h.importFileBytes(ctx, f.user, recordingGPX(false), "ride.gpx")
-		if importErr != nil {
-			t.Errorf("URL import: %v", importErr)
-		}
+		f.h.processDownloadedBytes(w, httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.user, "ride.gpx", recordingGPX(false))
 	}
 	var id, status string
 	if err := f.pool.QueryRow(ctx, `SELECT a.id,l.status FROM activities a JOIN import_log l ON l.user_id=a.user_id WHERE a.user_id=$1 AND a.import_pending_hash IS NULL`, f.user).Scan(&id, &status); err != nil {
@@ -215,7 +215,11 @@ func checkCompletedResponse(t *testing.T, way string) {
 		t.Fatal("expected read failure")
 	}
 	if way == "url" {
-		if status != "completed" || urlResult == nil || urlResult.Activity == nil || urlResult.Activity.ID != id || urlResult.Activity.UserID != f.user || urlResult.Activity.StartedAt.IsZero() || urlResult.Activity.SportType != "cycling" {
+		var urlResult activityUploadResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &urlResult); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 201 || status != "completed" || urlResult.Activity == nil || urlResult.Activity.ID != id || urlResult.Activity.UserID != f.user || urlResult.Activity.StartedAt.IsZero() || urlResult.Activity.SportType != "cycling" {
 			t.Fatalf("status=%s response=%+v", status, urlResult)
 		}
 		return
@@ -290,9 +294,10 @@ func TestImportReplacementOriginal(t *testing.T) {
 								t.Fatalf("source not removed: %v", err)
 							}
 						case "url":
-							result, err := f.h.importFileBytes(ctx, f.user, raw, name)
-							if err != nil || result.Duplicate != (i > 0) {
-								t.Fatalf("import %d: %+v %v", i, result, err)
+							w := httptest.NewRecorder()
+							f.h.processDownloadedBytes(w, httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.user, name, raw)
+							if i == 0 && w.Code != 201 || i > 0 && (w.Code != 200 || !strings.Contains(w.Body.String(), "duplicate_handled")) {
+								t.Fatalf("import %d: %d %s", i, w.Code, w.Body)
 							}
 						case "upload":
 							w := httptest.NewRecorder()
