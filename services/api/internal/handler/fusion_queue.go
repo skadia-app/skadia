@@ -888,36 +888,44 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 // {"activity_id_a": "<uuid>", "activity_id_b": "<uuid>"}, in any order. The
 // result has the canonical spelling: uuid.Parse accepts more than the database.
 // It answers a broken request itself and then returns false.
-func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, *time.Time, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 
 	var body struct {
-		A string `json:"activity_id_a"`
-		B string `json:"activity_id_b"`
+		A           string          `json:"activity_id_a"`
+		B           string          `json:"activity_id_b"`
+		DismissedAt json.RawMessage `json:"dismissed_at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit", r.URL.Path)
-			return nil, false
+			return nil, nil, false
 		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	if body.A == "" || body.B == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a and activity_id_b required", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	a, err := uuid.Parse(body.A)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_a not a valid UUID", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
 	b, err := uuid.Parse(body.B)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id_b not a valid UUID", r.URL.Path)
-		return nil, false
+		return nil, nil, false
 	}
-	return []string{a.String(), b.String()}, true
+	var stamp *time.Time
+	if body.DismissedAt != nil {
+		if err := json.Unmarshal(body.DismissedAt, &stamp); err != nil || stamp == nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid dismissed_at", r.URL.Path)
+			return nil, nil, false
+		}
+	}
+	return []string{a.String(), b.String()}, stamp, true
 }
 
 // DismissFusionCandidate keeps the two recordings of a pair separate: the queue
@@ -925,26 +933,32 @@ func decodeFusionPair(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 //
 // POST /api/v1/fusion-candidates/dismiss
 //
-// Answers 204 also when the pair is already dismissed or does not exist.
+// Answers 200 with dismissed_at for a new decision, 204 if the pair is
+// already dismissed or does not exist.
 func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	pair, ok := decodeFusionPair(w, r)
+	pair, _, ok := decodeFusionPair(w, r)
 	if !ok {
 		return
 	}
-	if err := database.DismissFusionCandidates(r.Context(), h.DB.Pool, userID, pair); err != nil {
+	stamp, err := h.DB.DismissFusionPair(r.Context(), userID, pair)
+	if err != nil {
 		slog.Error("dismiss fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if stamp == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]time.Time{"dismissed_at": stamp.UTC()})
 }
 
-// RestoreFusionCandidate takes back DismissFusionCandidate: the pair is open
-// again.
+// RestoreFusionCandidate takes back a dismissal. A newer decision than
+// the optional dismissed_at survives and returns 409.
 //
 // POST /api/v1/fusion-candidates/restore
 //
@@ -955,19 +969,20 @@ func (h *Handler) RestoreFusionCandidate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	pair, ok := decodeFusionPair(w, r)
+	pair, stamp, ok := decodeFusionPair(w, r)
 	if !ok {
 		return
 	}
-	found, err := database.RestoreFusionCandidates(r.Context(), h.DB.Pool, userID, pair)
-	if err != nil {
+	err := h.DB.RestoreFusionPair(r.Context(), userID, pair, stamp)
+	switch {
+	case errors.Is(err, database.ErrNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "fusion candidate not found", r.URL.Path)
+	case errors.Is(err, database.ErrFusionDismissalChanged):
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "fusion dismissal changed", r.URL.Path)
+	case err != nil:
 		slog.Error("restore fusion candidate: DB error", "user_id", userID, "pair", pair, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if !found {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "fusion candidate not found", r.URL.Path)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

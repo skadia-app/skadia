@@ -1,11 +1,17 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -14,7 +20,7 @@ func dismissedFusionPair(t *testing.T, h *Handler, userID string) (string, strin
 	t.Helper()
 	a, b := insertMinimalActivity(t, h.DB, userID), insertMinimalActivity(t, h.DB, userID)
 	insertFusionPair(t, h.DB, userID, a, b)
-	if code := dismissRequest(t, h, userID, a, b); code != http.StatusNoContent {
+	if code := dismissRequest(t, h, userID, a, b); code != http.StatusOK {
 		t.Fatalf("dismiss: status = %d", code)
 	}
 	assertFusionPairDismissed(t, h.DB, userID, a, b, true)
@@ -86,7 +92,7 @@ func TestRestoreFusionCandidate_AnySpelling(t *testing.T) {
 		{"larger in upper case first", strings.ToUpper(larger), smaller},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if code := dismissRequest(t, h, userID, tc.first, tc.second); code != http.StatusNoContent {
+			if code := dismissRequest(t, h, userID, tc.first, tc.second); code != http.StatusOK {
 				t.Fatalf("dismiss: status = %d", code)
 			}
 			assertFusionPairDismissed(t, h.DB, userID, smaller, larger, true)
@@ -109,7 +115,7 @@ func TestFusionPairRequest_UUIDSpellings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, b := insertMinimalActivity(t, h.DB, userID), insertMinimalActivity(t, h.DB, userID)
 			insertFusionPair(t, h.DB, userID, a, b)
-			if code := dismissRequest(t, h, userID, spell(a), spell(b)); code != http.StatusNoContent {
+			if code := dismissRequest(t, h, userID, spell(a), spell(b)); code != http.StatusOK {
 				t.Fatalf("dismiss: status = %d", code)
 			}
 			assertFusionPairDismissed(t, h.DB, userID, a, b, true)
@@ -188,4 +194,181 @@ func TestRestoreFusionCandidate_CrossUser(t *testing.T) {
 		t.Fatalf("dismiss by another user: status = %d", code)
 	}
 	assertFusionPairDismissed(t, h.DB, owner, a, b, false)
+}
+
+func TestRestoreFusionCandidate_NewerDecision(t *testing.T) {
+	for _, action := range []string{"another dismissal", "dissolve group"} {
+		t.Run(action, func(t *testing.T) {
+			pool := fusionTestPool(t)
+			t.Cleanup(shutdown.Reset)
+			h := newTestHandler(t, pool)
+			user := insertTestUser(t, pool)
+			a, b, stamp := dismissWithStamp(t, h, user)
+			if action == "another dismissal" {
+				restoreRequest(t, h, user, a, b, http.StatusNoContent)
+				dismissRequest(t, h, user, a, b)
+			} else {
+				group, err := h.DB.CreateRecordingGroup(t.Context(), user, []string{a, b}, "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := h.DB.DissolveRecordingGroup(t.Context(), user, group.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := restoreBody(a, b, stamp)
+			if rr := postFusionPair(h.RestoreFusionCandidate, user, body); rr.Code != http.StatusConflict {
+				t.Errorf("stale restore: %d %s", rr.Code, rr.Body)
+			}
+			assertFusionPairDismissed(t, h.DB, user, a, b, true)
+		})
+	}
+}
+
+func TestRestoreFusionCandidate_NegativeComparison(t *testing.T) {
+	h, db, user := fusionIncrementalSetup(t)
+	pair := fusionDays(t, db, user, 1)[0]
+	runFusionJob(t, h, user)
+	a, b := pair[0], pair[1]
+	dismissRequest(t, h, user, a, b)
+	assertFusionPairDismissed(t, db, user, a, b, true)
+	if err := db.RequestFusionRescan(t.Context(), user); err != nil {
+		t.Fatal(err)
+	}
+	h.fusionCompare = func(context.Context, string, string) (*importer.FusionCandidate, error) { return nil, nil }
+	runFusionJob(t, h, user)
+	assertFusionPairDismissed(t, db, user, a, b, true)
+	restoreRequest(t, h, user, a, b, http.StatusNoContent)
+	if len(openFusionPairs(t, db, user)) != 0 {
+		t.Fatal("undo reopened a disproved match")
+	}
+}
+
+// Without a stored comparison nobody knows whether the pair still matches. It
+// must not be open meanwhile, because automatic grouping reads open pairs.
+func TestRestoreFusionCandidate_WithoutComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		matches bool
+		err     error
+		open    int
+	}{
+		{"still matches", true, nil, 1},
+		{"no longer matches", false, nil, 0},
+		{"cannot be compared", false, &pgconn.PgError{Code: "22003"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, db, user := fusionIncrementalSetup(t)
+			pair := fusionDays(t, db, user, 1)[0]
+			runFusionJob(t, h, user)
+			stale := func() bool {
+				t.Helper()
+				state, err := db.GetFusionCacheState(t.Context(), user)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return state.Stale
+			}
+			dismissRequest(t, h, user, pair[0], pair[1])
+			restoreRequest(t, h, user, pair[0], pair[1], http.StatusNoContent)
+			if stale() || len(openFusionPairs(t, db, user)) != 1 {
+				t.Fatal("a confirmed pair was not simply reopened")
+			}
+			dismissRequest(t, h, user, pair[0], pair[1])
+			execFusionTestSQL(t, db, `DELETE FROM fusion_pair_checks WHERE user_id = $1`, user)
+			restoreRequest(t, h, user, pair[0], pair[1], http.StatusNoContent)
+			if !stale() || len(openFusionPairs(t, db, user)) != 0 {
+				t.Fatal("the pair is open without a comparison, or none was requested")
+			}
+			if !tc.matches {
+				h.fusionCompare = func(context.Context, string, string) (*importer.FusionCandidate, error) { return nil, tc.err }
+			}
+			runFusionJob(t, h, user)
+			if got := len(openFusionPairs(t, db, user)); got != tc.open {
+				t.Fatalf("open pairs = %d, want %d", got, tc.open)
+			}
+		})
+	}
+}
+
+// An undo that meets a locked users row changes nothing and can be repeated.
+func TestRestoreFusionCandidate_RetryAfterLockTimeout(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	user := insertTestUser(t, pool)
+	a, b, stamp := dismissWithStamp(t, h, user)
+	execFusionTestSQL(t, h.DB, `DELETE FROM fusion_pair_checks WHERE user_id = $1`, user)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT FROM users WHERE id = $1 FOR UPDATE`, user); err != nil {
+		t.Fatal(err)
+	}
+	body := restoreBody(a, b, stamp)
+	if rr := postFusionPair(h.RestoreFusionCandidate, user, body); rr.Code != http.StatusInternalServerError {
+		t.Fatalf("restore under a lock: %d %s", rr.Code, rr.Body)
+	}
+	assertFusionPairDismissed(t, h.DB, user, a, b, true)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rr := postFusionPair(h.RestoreFusionCandidate, user, body); rr.Code != http.StatusNoContent {
+		t.Fatalf("repeated restore: %d %s", rr.Code, rr.Body)
+	}
+	if state, err := h.DB.GetFusionCacheState(t.Context(), user); err != nil || !state.Stale {
+		t.Fatalf("stale = %v, error = %v, want a requested comparison", state.Stale, err)
+	}
+}
+
+func dismissWithStamp(t *testing.T, h *Handler, user string) (string, string, string) {
+	t.Helper()
+	a, b := insertMinimalActivity(t, h.DB, user), insertMinimalActivity(t, h.DB, user)
+	insertFusionPair(t, h.DB, user, a, b)
+	rr := postFusionPair(h.DismissFusionCandidate, user, fusionPairBody(a, b))
+	var result struct {
+		Stamp string `json:"dismissed_at"`
+	}
+	if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &result) != nil || result.Stamp == "" {
+		t.Fatalf("dismiss: %d %s", rr.Code, rr.Body)
+	}
+	return a, b, result.Stamp
+}
+
+func restoreBody(a, b, stamp string) string {
+	return strings.TrimSuffix(fusionPairBody(a, b), "}") + `,"dismissed_at":"` + stamp + `"}`
+}
+
+func TestRestoreFusionCandidate_ExactDecision(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	user, other := insertTestUser(t, pool), insertTestUser(t, pool)
+	a, b, stamp := dismissWithStamp(t, h, user)
+	if rr := postFusionPair(h.DismissFusionCandidate, user, fusionPairBody(b, a)); rr.Code != http.StatusNoContent || rr.Body.Len() != 0 {
+		t.Fatal("a repeated dismissal returned an undo token")
+	}
+	body := restoreBody(b, a, stamp)
+	if rr := postFusionPair(h.RestoreFusionCandidate, other, body); rr.Code != http.StatusNotFound {
+		t.Fatalf("other account: %d", rr.Code)
+	}
+	when, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := postFusionPair(h.RestoreFusionCandidate, user, restoreBody(a, b, when.Add(time.Microsecond).Format(time.RFC3339Nano))); rr.Code != http.StatusConflict {
+		t.Fatalf("different microsecond: %d", rr.Code)
+	}
+	for _, invalid := range []string{`null`, `""`, `"broken"`, `123`} {
+		if rr := postFusionPair(h.RestoreFusionCandidate, user, strings.Replace(body, `"`+stamp+`"`, invalid, 1)); rr.Code != http.StatusBadRequest {
+			t.Errorf("invalid timestamp %s: %d", invalid, rr.Code)
+		}
+	}
+	assertFusionPairDismissed(t, h.DB, user, a, b, true)
+	for range 2 {
+		if rr := postFusionPair(h.RestoreFusionCandidate, user, body); rr.Code != http.StatusNoContent {
+			t.Fatalf("original decision: %d %s", rr.Code, rr.Body)
+		}
+	}
+	assertFusionPairDismissed(t, h.DB, user, a, b, false)
 }

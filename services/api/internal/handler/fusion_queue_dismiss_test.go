@@ -46,6 +46,8 @@ func insertFusionPair(t *testing.T, db *database.DB, userID, a, b string) {
 	t.Helper()
 	execFusionTestSQL(t, db, `INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent)
 		VALUES ($1, $2, $3, 85)`, userID, min(a, b), max(a, b))
+	execFusionTestSQL(t, db, `INSERT INTO fusion_pair_checks (user_id, activity_id_a, activity_id_b, fingerprint, is_candidate)
+		VALUES ($1, $2, $3, 'test', true)`, userID, min(a, b), max(a, b))
 }
 
 // dismissRequest calls DismissFusionCandidate with the given IDs and returns the response code.
@@ -54,7 +56,7 @@ func dismissRequest(t *testing.T, h *Handler, userID, a, b string) int {
 	return postFusionPair(h.DismissFusionCandidate, userID, fusionPairBody(a, b)).Code
 }
 
-// TestDismissFusionCandidate verifies the happy path: POST with A,B → 204
+// TestDismissFusionCandidate verifies the happy path: POST with A,B → 200
 // and dismissed_at is set in the DB.
 func TestDismissFusionCandidate(t *testing.T) {
 	pool := fusionTestPool(t)
@@ -82,8 +84,8 @@ func TestDismissFusionCandidate(t *testing.T) {
 
 	h := &Handler{DB: db}
 	code := dismissRequest(t, h, userID, cA, cB)
-	if code != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", code)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", code)
 	}
 
 	// Verify dismissed_at is non-NULL.
@@ -127,8 +129,8 @@ func TestDismissFusionCandidate_CanonicalOrdering(t *testing.T) {
 	h := &Handler{DB: db}
 	// Send in reversed order: B, A — handler must normalise to canonical A, B.
 	code := dismissRequest(t, h, userID, cB, cA)
-	if code != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", code)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", code)
 	}
 
 	var dismissedAt *time.Time
@@ -145,7 +147,7 @@ func TestDismissFusionCandidate_CanonicalOrdering(t *testing.T) {
 }
 
 // TestDismissFusionCandidate_Idempotent verifies that calling dismiss twice
-// returns 204 both times and keeps the time of the first dismissal.
+// returns 204 on the second request and keeps the time of the first dismissal.
 func TestDismissFusionCandidate_Idempotent(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
@@ -172,8 +174,8 @@ func TestDismissFusionCandidate_Idempotent(t *testing.T) {
 
 	// First dismiss.
 	code1 := dismissRequest(t, h, userID, cA, cB)
-	if code1 != http.StatusNoContent {
-		t.Fatalf("first dismiss: expected 204, got %d", code1)
+	if code1 != http.StatusOK {
+		t.Fatalf("first dismiss: expected 200, got %d", code1)
 	}
 
 	// Record dismissed_at after first dismiss.
@@ -186,7 +188,7 @@ func TestDismissFusionCandidate_Idempotent(t *testing.T) {
 		t.Fatalf("query dismissed_at after first dismiss: %v", err)
 	}
 
-	// Second dismiss — must still return 204 (idempotent).
+	// Second dismiss — returns 204 (idempotent).
 	code2 := dismissRequest(t, h, userID, cA, cB)
 	if code2 != http.StatusNoContent {
 		t.Fatalf("second dismiss (idempotent): expected 204, got %d", code2)
@@ -247,8 +249,8 @@ func TestDismissFusionCandidate_FilteredFromQueue(t *testing.T) {
 
 	h := &Handler{DB: db}
 	code := dismissRequest(t, h, userID, cA, cB)
-	if code != http.StatusNoContent {
-		t.Fatalf("dismiss: expected 204, got %d", code)
+	if code != http.StatusOK {
+		t.Fatalf("dismiss: expected 200, got %d", code)
 	}
 
 	// After dismiss: pair must NOT appear in the queue.

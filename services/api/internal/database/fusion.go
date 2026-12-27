@@ -646,27 +646,75 @@ func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID 
 // boundary between accounts.
 const fusionPairsAmongSQL = `user_id = $1 AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])`
 
-// DismissFusionCandidates keeps the given recordings of a user separate from
-// each other: the queue no longer offers a pair of two of them, and they are
-// not grouped automatically. A pair that is already dismissed keeps its time.
+const dismissFusionSQL = `UPDATE fusion_candidates SET dismissed_at = clock_timestamp() WHERE ` + fusionPairsAmongSQL
+
+// DismissFusionCandidates records a new decision for every pair in a
+// dissolved group, superseding any earlier individual dismissal.
 func DismissFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) error {
-	if _, err := q.Exec(ctx, `
-		UPDATE fusion_candidates SET dismissed_at = NOW()
-		 WHERE `+fusionPairsAmongSQL+` AND dismissed_at IS NULL`, userID, activityIDs); err != nil {
-		return fmt.Errorf("dismiss fusion candidates: %w", err)
-	}
-	return nil
+	_, err := q.Exec(ctx, dismissFusionSQL, userID, activityIDs)
+	return err
 }
 
-// RestoreFusionCandidates takes back DismissFusionCandidates and reports
-// whether the user has such a pair at all; one that was open stays open.
-func RestoreFusionCandidates(ctx context.Context, q Querier, userID string, activityIDs []string) (bool, error) {
-	tag, err := q.Exec(ctx,
-		`UPDATE fusion_candidates SET dismissed_at = NULL WHERE `+fusionPairsAmongSQL, userID, activityIDs)
-	if err != nil {
-		return false, fmt.Errorf("restore fusion candidates: %w", err)
+// DismissFusionPair gives the caller an undo token only for its own change.
+// A repeated request leaves the original decision and its time alone.
+func (db *DB) DismissFusionPair(ctx context.Context, userID string, pair []string) (*time.Time, error) {
+	var stamp time.Time
+	err := db.Pool.QueryRow(ctx, dismissFusionSQL+` AND dismissed_at IS NULL RETURNING dismissed_at`, userID, pair).Scan(&stamp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	return &stamp, err
+}
+
+var ErrFusionDismissalChanged = errors.New("fusion dismissal changed")
+
+// RestoreFusionPair takes back a dismissal. Only a pair that the last
+// comparison confirmed is open again at once. Any other row was kept just to
+// remember the dismissal, and automatic grouping must not see it: it goes, and
+// without a stored comparison the next pass decides whether the pair returns.
+//
+// It serializes with passes so a negative check cannot be missed while the pass
+// is storing it or deciding which candidates to prune. The statement after the
+// lock needs a new snapshot, hence READ COMMITTED. The users row comes last, as
+// in a cascade. A writer with the opposite order ends in a lock timeout here,
+// before the server looks for a deadlock.
+//
+// Older clients omit the timestamp. An already open pair stays open.
+func (db *DB) RestoreFusionPair(ctx context.Context, userID string, pair []string, expected *time.Time) error {
+	return pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := lockFusionPassesTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := boundSportLockWaitTx(ctx, tx); err != nil {
+			return err
+		}
+		var current *time.Time
+		var match *bool // the stored comparison, nil without one
+		err := tx.QueryRow(ctx, `
+			SELECT dismissed_at, (
+				SELECT c.is_candidate FROM fusion_pair_checks c
+				WHERE c.user_id = fc.user_id::uuid AND c.activity_id_a = fc.activity_id_a
+				  AND c.activity_id_b = fc.activity_id_b
+			)
+			FROM fusion_candidates fc WHERE `+fusionPairsAmongSQL+` FOR UPDATE`, userID, pair).Scan(&current, &match)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil || current == nil {
+			return err
+		}
+		if expected != nil && !current.Equal(*expected) {
+			return ErrFusionDismissalChanged
+		}
+		if match != nil && *match {
+			_, err = tx.Exec(ctx, `UPDATE fusion_candidates SET dismissed_at = NULL WHERE `+fusionPairsAmongSQL, userID, pair)
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM fusion_candidates WHERE `+fusionPairsAmongSQL, userID, pair); err != nil || match != nil {
+			return err
+		}
+		return invalidateFusionCacheOn(ctx, tx, userID)
+	})
 }
 
 // FusionSourceIDs includes physical multisport streams, but never expands an

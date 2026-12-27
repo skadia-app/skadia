@@ -83,11 +83,7 @@ func TestFusionCasesMergeAndDismiss(t *testing.T) {
 	if empty := f.cases(0); empty.Total != 0 || empty.Cases == nil || len(empty.Cases) != 0 {
 		t.Fatalf("count after dismissal = %+v", empty)
 	}
-	for _, pair := range got.Pairs {
-		if restored, err := RestoreFusionCandidates(t.Context(), f.db.Pool, f.user, []string{pair.ActivityIDA, pair.ActivityIDB}); err != nil || !restored {
-			t.Fatalf("restore = %v, %v", restored, err)
-		}
-	}
+	f.exec(`UPDATE fusion_candidates SET dismissed_at = NULL WHERE user_id = $1`, f.user)
 	if restored := f.cases(20); len(restored.Cases) != 1 || !slices.Equal(restored.Cases[0].Pairs, got.Pairs) {
 		t.Fatalf("restored = %+v", restored)
 	}
