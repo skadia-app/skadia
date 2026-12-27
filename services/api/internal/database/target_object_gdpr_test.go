@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -258,6 +259,40 @@ func TestGDPRRemovesGovernanceRolesAndBindings(t *testing.T) {
 	}
 }
 
+// Rights that rest on a role or a binding of the purged account end with it,
+// also in scopes of other accounts.
+func TestGDPRDerivesGovernanceRightsAnewInOtherScopes(t *testing.T) {
+	ctx := context.Background()
+	f := newGovernanceAuthorityFixture(t)
+	helper := insertObjectAccessTestUser(t, f.db)
+	if _, err := f.db.AddGovernanceActorRole(ctx, f.manager, f.ownerScope, model.GovernanceActorRoleCreate{
+		ActorType:   "user",
+		ActorUserID: &helper,
+		Role:        "maintainer",
+		Permissions: []string{"edit_metadata"},
+	}); err != nil {
+		t.Fatalf("the manager grants a role in the owner's scope: %v", err)
+	}
+	memberScope := createGovernanceScopeFixture(t, f.db, f.member, "place", f.placeID)
+	addGovernanceRoleFixture(t, f.db, f.member, memberScope.ID, f.manager, []string{"manage_roles"})
+	addGovernanceBindingFixture(t, f.db, f.manager, memberScope.ID, "place", f.placeID, "full")
+	f.assertRights(t, "the helper before", helper, "edit_metadata")
+	f.assertRights(t, "the member before", f.member, "edit_metadata")
+
+	if _, err := f.db.Pool.Exec(ctx, `UPDATE users SET deleted_at = NOW() WHERE id = $1`, f.manager); err != nil {
+		t.Fatalf("mark user deleted: %v", err)
+	}
+	if err := f.db.DeleteUserData(ctx, f.manager, nil); err != nil {
+		t.Fatalf("DeleteUserData: %v", err)
+	}
+
+	f.assertRights(t, "the helper", helper)
+	f.assertRights(t, "the member", f.member)
+	if !f.can(t, f.owner, "publish") {
+		t.Error("the owner lost a right on their own place")
+	}
+}
+
 func insertTargetPlaceWithScopeFixture(t *testing.T, db *DB, ownerID, scopeID string) string {
 	t.Helper()
 	placeID := uuid.NewString()
@@ -310,5 +345,58 @@ func assertTargetObjectGDPRCount(t *testing.T, db *DB, name, query string, args 
 	}
 	if count != 0 {
 		t.Fatalf("%s count = %d, want 0", name, count)
+	}
+}
+
+// A change that grants the account a role holds the governance lock and then
+// needs the row of the account. The purge waits for that lock before it holds
+// the row, so the two never wait for each other.
+func TestGDPRTakesTheGovernanceLockBeforeTheAccountRow(t *testing.T) {
+	ctx := context.Background()
+	f := newGovernanceAuthorityFixture(t)
+	if _, err := f.db.Pool.Exec(ctx, `UPDATE users SET deleted_at = NOW() WHERE id = $1`, f.manager); err != nil {
+		t.Fatalf("mark user deleted: %v", err)
+	}
+	tx, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockGovernanceDerivationTx(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.db.DeleteUserData(ctx, f.manager, nil) }()
+
+	deadline := time.Now().Add(30 * time.Second)
+	for waiting := 0; waiting == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the purge never waited for the governance lock")
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the purge did not wait for the governance lock (%v)", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := f.db.Pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND (classid::bigint << 32) | objid::bigint = $1`, LockGovernanceDerivation).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE NOWAIT`, f.manager); err != nil {
+		t.Fatalf("the purge holds the row of the account while it waits for the governance lock: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("DeleteUserData after the lock was free: %v", err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the purge still waits although the lock is free")
 	}
 }
