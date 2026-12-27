@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -129,12 +128,8 @@ func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, database.ErrSegmentValidation):
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
 	default:
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-			switch pgErr.Code {
-			case "55P03", "40001":
-				httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "lock conflict, please try again", r.URL.Path)
-				return
-			}
+		if writeSegmentLockConflictError(w, r, err) {
+			return
 		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "segment version workflow failed", r.URL.Path)
 	}

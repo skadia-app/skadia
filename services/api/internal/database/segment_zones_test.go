@@ -291,6 +291,50 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 		t.Fatalf("change a private course: %v", err)
 	}
 	steps := map[string]func() error{
+		"date": func() error {
+			// Two versions with the same line: moving the second version's start does not ask.
+			_, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{
+				VersionChange: changedSinceDaysAgo(2, false),
+				Bidirectional: new(true),
+			})
+			if err != nil {
+				return err
+			}
+			versionID := latestSegmentVersionID(t, f.db, segmentID)
+			day := time.Now().UTC().AddDate(0, 0, -4).Format(time.DateOnly)
+			state, err := f.db.GetSegmentWithOptions(t.Context(), segmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			_, err = f.db.UpdateSegmentVersion(t.Context(), segmentID, versionID, f.ownerID, &model.SegmentVersionUpdate{
+				State:        state.State,
+				ValidFromDay: model.OptionalValue(day),
+				TimeZone:     model.OptionalValue("UTC"),
+			})
+			return err
+		},
+		"reversed date": func() error {
+			// Reversing the segment and then moving that version's start does not ask.
+			state, err := f.db.GetSegmentWithOptions(t.Context(), segmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			if err := f.db.ReverseSegment(t.Context(), segmentID, f.ownerID, state.State); err != nil {
+				return err
+			}
+			versionID := latestSegmentVersionID(t, f.db, segmentID)
+			day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+			state, err = f.db.GetSegmentWithOptions(t.Context(), segmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			_, err = f.db.UpdateSegmentVersion(t.Context(), segmentID, versionID, f.ownerID, &model.SegmentVersionUpdate{
+				State:        state.State,
+				ValidFromDay: model.OptionalValue(day),
+				TimeZone:     model.OptionalValue("UTC"),
+			})
+			return err
+		},
 		"surface": func() error {
 			_, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false), Bidirectional: new(true)})
 			return err
@@ -304,7 +348,7 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 			return err
 		},
 	}
-	for _, name := range []string{"surface", "description", "withdraw"} {
+	for _, name := range []string{"date", "reversed date", "surface", "description", "withdraw"} {
 		if err := steps[name](); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -324,6 +368,17 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			private := f.create(t, "private", track)
 			public := f.create(t, "public", track)
+			if _, err := updateSegmentWithState(t, db, public, f.ownerID, false, model.SegmentUpdate{
+				VersionChange: changedSinceDaysAgo(2, false),
+				Bidirectional: new(true),
+			}); err != nil {
+				t.Fatalf("create second version: %v", err)
+			}
+			versionID := latestSegmentVersionID(t, db, public)
+			publicState, err := db.GetSegmentWithOptions(t.Context(), public, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				t.Fatalf("read public state: %v", err)
+			}
 			steps := map[string]func() error{
 				"publish": func() error {
 					_, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), private, adminID, true, uuid.NewString(), true, nil)
@@ -332,6 +387,15 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 				"share": func() error {
 					_, err := db.UpdateSegment(t.Context(), private, adminID, true, &model.SegmentUpdate{
 						Visibility: new("shared"), AccessScopeID: &f.scopeID, PrivacyZoneConfirmed: true,
+					})
+					return err
+				},
+				"validity": func() error {
+					_, err := db.UpdateSegmentVersion(t.Context(), public, versionID, adminID, &model.SegmentVersionUpdate{
+						State:                publicState.State,
+						ValidFromDay:         model.OptionalValue(time.Now().UTC().AddDate(0, 0, -4).Format(time.DateOnly)),
+						TimeZone:             model.OptionalValue("UTC"),
+						PrivacyZoneConfirmed: true,
 					})
 					return err
 				},
@@ -1191,4 +1255,198 @@ func TestExistingSegmentsAreCheckedOnce(t *testing.T) {
 	if visibility, _ := f.visibility(t, outside); visibility != "public" || left != 0 {
 		t.Errorf("without a zone: segment %s, %d checks left; want public and none", visibility, left)
 	}
+}
+
+// Moving the start of a version whose line differs from the predecessor asks
+// for zone confirmation on public and shared segments when the visible course
+// touches an active zone. Earlier and expired courses becoming visible again
+// also ask through confirmSegmentCourseChangeTx.
+func TestConfirmSegmentCourseChangeInPrivacyZone(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	db := f.db
+
+	for _, visibility := range []string{"public", "shared"} {
+		t.Run("start move with different line ("+visibility+")", func(t *testing.T) {
+			f.setZone(t, true)
+			first := f.firstRoute(t, segmentZoneOutside, "public")
+			// Second version from route runs through the zone.
+			next, err := f.publishRoute(t, first, "public", true)
+			if err != nil {
+				t.Fatalf("publish second route version: %v", err)
+			}
+			if visibility == "shared" {
+				if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility = 'shared', access_scope_id = $2 WHERE id = $1`, first.CourseSegmentID, f.scopeID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Give v2 a start two days ago so we can move it to four days ago.
+			twoDaysAgo := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -2)
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first.CourseSegmentVersionID, twoDaysAgo); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET valid_from_at = $2, valid_from = ($2 AT TIME ZONE 'UTC')::date WHERE id = $1`, next.CourseSegmentVersionID, twoDaysAgo); err != nil {
+				t.Fatal(err)
+			}
+			dropSegmentZoneConfirmation(t, db, first.CourseSegmentID)
+
+			segState, err := db.GetSegmentWithOptions(t.Context(), first.CourseSegmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			day := twoDaysAgo.AddDate(0, 0, -2).Format(time.DateOnly)
+			before := f.state(t)
+			if _, err := db.UpdateSegmentVersion(t.Context(), first.CourseSegmentID, next.CourseSegmentVersionID, f.ownerID, &model.SegmentVersionUpdate{
+				State:        segState.State,
+				ValidFromDay: model.OptionalValue(day),
+				TimeZone:     model.OptionalValue("UTC"),
+			}); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+				t.Fatalf("without confirmation: %v, want ErrPrivacyZoneConfirmationRequired", err)
+			}
+			if after := f.state(t); after != before {
+				t.Fatalf("refused start move changed state: %s vs %s", after, before)
+			}
+			if _, err := db.UpdateSegmentVersion(t.Context(), first.CourseSegmentID, next.CourseSegmentVersionID, f.ownerID, &model.SegmentVersionUpdate{
+				State:                segState.State,
+				ValidFromDay:         model.OptionalValue(day),
+				TimeZone:             model.OptionalValue("UTC"),
+				PrivacyZoneConfirmed: true,
+			}); err != nil {
+				t.Fatalf("with confirmation: %v", err)
+			}
+			if f.confirmedVersion(t, first.CourseSegmentID) == nil {
+				t.Fatal("confirmation was not stored")
+			}
+		})
+	}
+
+	t.Run("earlier course applies again", func(t *testing.T) {
+		f.setZone(t, true)
+		first := f.firstRoute(t, segmentZoneInside, "public")
+		next, err := f.publishRoute(t, first, "public", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Move v2 outside the zone, then let v1 apply again past `at`.
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET track = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) WHERE id = $1`, next.CourseSegmentVersionID, segmentZoneOutside); err != nil {
+			t.Fatal(err)
+		}
+		dropSegmentZoneConfirmation(t, db, first.CourseSegmentID)
+
+		err = pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+			now, err := currentDBTimeTx(t.Context(), tx)
+			if err != nil {
+				return err
+			}
+			before, err := LoadSegmentVersionSnapshotTx(t.Context(), tx, first.CourseSegmentID)
+			if err != nil {
+				return err
+			}
+			later := now.Add(48 * time.Hour)
+			if _, err := tx.Exec(t.Context(), `UPDATE segment_versions SET valid_from_at = $2 WHERE id = $1`, next.CourseSegmentVersionID, later); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(t.Context(), `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first.CourseSegmentVersionID, later); err != nil {
+				return err
+			}
+			after, err := LoadSegmentVersionSnapshotTx(t.Context(), tx, first.CourseSegmentID)
+			if err != nil {
+				return err
+			}
+			return confirmSegmentCourseChangeTx(t.Context(), tx, before, after, now, f.ownerID, false)
+		})
+		if !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+			t.Fatalf("earlier course applying again: %v, want ErrPrivacyZoneConfirmationRequired", err)
+		}
+	})
+
+	t.Run("expired course applies again", func(t *testing.T) {
+		f.setZone(t, true)
+		segmentID := f.create(t, "public", segmentZoneInside)
+		versionID := latestSegmentVersionID(t, db, segmentID)
+		dropSegmentZoneConfirmation(t, db, segmentID)
+		pastFrom := time.Now().UTC().Add(-72 * time.Hour)
+		pastUntil := time.Now().UTC().Add(-48 * time.Hour)
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET valid_from_at = $2, valid_until_at = $3 WHERE id = $1`, versionID, pastFrom, pastUntil); err != nil {
+			t.Fatal(err)
+		}
+		err := pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+			now, err := currentDBTimeTx(t.Context(), tx)
+			if err != nil {
+				return err
+			}
+			before, err := LoadSegmentVersionSnapshotTx(t.Context(), tx, segmentID)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(t.Context(), `UPDATE segment_versions SET valid_until_at = NULL WHERE id = $1`, versionID); err != nil {
+				return err
+			}
+			after, err := LoadSegmentVersionSnapshotTx(t.Context(), tx, segmentID)
+			if err != nil {
+				return err
+			}
+			return confirmSegmentCourseChangeTx(t.Context(), tx, before, after, now, f.ownerID, false)
+		})
+		if !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+			t.Fatalf("expired course applying again: %v, want ErrPrivacyZoneConfirmationRequired", err)
+		}
+	})
+
+	t.Run("untouched current version in zone does not ask when moved versions share line", func(t *testing.T) {
+		f.setZone(t, true)
+		first := f.firstRoute(t, segmentZoneOutside, "public")
+		// v2 has the same outside line as v1; v3 (current) runs through the privacy zone.
+		d10 := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -10)
+		d5 := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -5)
+		d2 := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -2)
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first.CourseSegmentVersionID, d10); err != nil {
+			t.Fatal(err)
+		}
+		var v2ID string
+		if err := db.Pool.QueryRow(t.Context(), `
+			INSERT INTO segment_versions (segment_id, version_number, track, valid_from, valid_from_at, valid_until_at, created_by)
+			SELECT segment_id, 2, ST_SetSRID(ST_GeomFromGeoJSON($2), 4326), ($3 AT TIME ZONE 'UTC')::date, $3, $4, created_by
+			FROM segment_versions WHERE id = $1
+			RETURNING id
+		`, first.CourseSegmentVersionID, segmentZoneOutside, d10, d2).Scan(&v2ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(t.Context(), `
+			INSERT INTO segment_versions (segment_id, version_number, track, valid_from, valid_from_at, created_by)
+			SELECT segment_id, 3, ST_SetSRID(ST_GeomFromGeoJSON($2), 4326), ($3 AT TIME ZONE 'UTC')::date, $3, created_by
+			FROM segment_versions WHERE id = $1
+		`, first.CourseSegmentVersionID, segmentZoneInside, d2); err != nil {
+			t.Fatal(err)
+		}
+		dropSegmentZoneConfirmation(t, db, first.CourseSegmentID)
+
+		segState, err := db.GetSegmentWithOptions(t.Context(), first.CourseSegmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Moving v2's start only touches v1 and v2 (both line A); untouched v3 (line B in zone) must not trigger a prompt.
+		if _, err := db.UpdateSegmentVersion(t.Context(), first.CourseSegmentID, v2ID, f.ownerID, &model.SegmentVersionUpdate{
+			State:        segState.State,
+			ValidFromDay: model.OptionalValue(d5.Format(time.DateOnly)),
+			TimeZone:     model.OptionalValue("UTC"),
+		}); err != nil {
+			t.Fatalf("moving v2 start with identical v1/v2 lines and untouched v3 in zone: %v", err)
+		}
+
+		// Now give v2 line B (different from v1's line A) and move v2's start again -> must ask.
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET track = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) WHERE id = $1`, v2ID, segmentZoneInside); err != nil {
+			t.Fatal(err)
+		}
+		segState, err = db.GetSegmentWithOptions(t.Context(), first.CourseSegmentID, f.ownerID, false, GetSegmentOptions{IncludeState: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.UpdateSegmentVersion(t.Context(), first.CourseSegmentID, v2ID, f.ownerID, &model.SegmentVersionUpdate{
+			State:        segState.State,
+			ValidFromDay: model.OptionalValue(d10.Format(time.DateOnly)),
+			TimeZone:     model.OptionalValue("UTC"),
+		}); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+			t.Fatalf("moving v2 start when v1 (line A) and v2 (line B) differ: %v, want ErrPrivacyZoneConfirmationRequired", err)
+		}
+	})
 }

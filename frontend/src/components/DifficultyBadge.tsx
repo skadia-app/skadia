@@ -43,6 +43,8 @@ export function DifficultyBadge({ sac, mtb, color }: DifficultyBadgeProps) {
         <span
           className={`inline-block w-2 h-2 rounded-full ${style.bg} border border-current ${style.text}`}
           title={style.label}
+          role="img"
+          aria-label={style.label}
         />
       )}
 

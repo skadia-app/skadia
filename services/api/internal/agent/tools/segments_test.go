@@ -488,3 +488,36 @@ func TestQuerySegmentsReturnsCountingEfforts(t *testing.T) {
 		t.Errorf("record %v, %v efforts, recent %v; want 280, 2 and two", seg["pr_seconds"], seg["effort_count"], seg["recent_efforts"])
 	}
 }
+
+func TestQuerySegmentsDoesNotExposeVersionNotes(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	if err := db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	defer db.ReadonlyPool.Close()
+	ownerID, otherID := insertActivityToolUser(t, pool), insertActivityToolUser(t, pool)
+	ids := insertToolTestSegmentFixture(t, pool, ownerID, otherID)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segment_efforts WHERE segment_id = $1::uuid`, ids.segmentID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1::uuid`, ids.segmentID)
+	})
+	const secretNote = "private-owner-version-note-xyz"
+	if _, err := pool.Exec(ctx, `UPDATE segment_versions SET change_note = $2 WHERE segment_id = $1`, ids.segmentID, secretNote); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []string{ownerID, otherID} {
+		got, err := querySegments(ctx, db.ReadonlyPool, viewer, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: false, Limit: 5})
+		if err != nil {
+			t.Fatalf("querySegments for %s: %v", viewer, err)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), secretNote) || strings.Contains(string(raw), "change_note") {
+			t.Errorf("querySegments leaked version note to %s: %s", viewer, raw)
+		}
+	}
+}

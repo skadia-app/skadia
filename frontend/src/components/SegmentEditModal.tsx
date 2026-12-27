@@ -1,21 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
-import { AlertTriangle } from 'lucide-react'
 import {
   fetchSegment,
   isImportedLift,
-  updateSegment,
   reverseSegment,
   type Segment,
-  type SegmentVersionChange,
   type SegmentVisibility,
   type UpdateSegmentPayload,
 } from '@/api/segments'
 import { getMe } from '@/api/auth'
-import { ApiError, refusalDetail } from '@/api/client'
-import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
 import { Spinner } from '@/components/ui/Spinner'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
@@ -24,10 +18,8 @@ import { useToast } from '@/lib/toast'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
-import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { formatList } from '@/lib/format'
-import { formatVersionInstant, versionDayLimits } from '@/lib/segmentVersionPeriod'
+import { versionDayLimits } from '@/lib/segmentVersionPeriod'
 import { cn } from '@/lib/utils'
 
 // Shared Components
@@ -37,16 +29,13 @@ import { DifficultyColorPicker } from './segment-editor/DifficultyColorPicker'
 import { ClimbTypePills } from './segment-editor/ClimbTypePills'
 import { MapPreview } from './segment-editor/MapPreview'
 import { SportCategoryChips } from './segment-editor/SportCategoryChips'
+import { SegmentChangeQuestion } from './segment-editor/SegmentChangeQuestion'
+import { ConflictNoticeBanner } from './segment-editor/ConflictNoticeBanner'
 import {
-  FIELD_LABELS,
-  nextSegmentChangeDraft,
-  SegmentChangeQuestion,
-  segmentChangeRefusal,
-  segmentVersionStartError,
-  type SegmentChangeDraft,
-  type SegmentChangeRefusal,
-  type SegmentVersionStartErrorReason,
-} from './segment-editor/SegmentChangeQuestion'
+  isSegmentChangedError,
+  useSegmentChangeMutation,
+  useSegmentConflictReload,
+} from './segment-editor/useSegmentChangeMutation'
 import {
   acceptsClimb,
   describeManualChanges,
@@ -72,25 +61,11 @@ import {
 } from './segment-editor/segmentSave'
 import VisibilityAccessField from './target-objects/VisibilityAccessField'
 
-interface SaveRequest {
-  payload: UpdateSegmentPayload
-  publish: boolean
-}
-
-interface QuestionState extends SaveRequest {
-  refusal: SegmentChangeRefusal
-  manualOnly: boolean
-}
-
 interface Props {
   segment: Segment
   onClose: () => void
   /** Starts at the question who may see the segment. */
   focusVisibility?: boolean
-}
-
-function isSegmentChangedError(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409 && error.json?.code === 'segment_changed'
 }
 
 function swappedClimbTypeOnReverse(
@@ -105,88 +80,6 @@ function swappedClimbTypeOnReverse(
 /** An admin may only withdraw the segment of someone else. */
 function withdrawOptions(current: SegmentVisibility): SegmentVisibility[] {
   return current === 'private' ? ['private'] : ['private', current]
-}
-
-/** null when the server only asks something or reports a handled conflict: that is no generic error. */
-function saveErrorText(error: Error, t: TFunction): string | null {
-  if (isPublishPrivacyConfirmationError(error) || segmentChangeRefusal(error) || isSegmentChangedError(error)) {
-    return null
-  }
-  if (error instanceof ApiError) {
-    if (error.json?.code === 'segment_settings_owner_only') return t('segmentEdit.settingsLocked')
-    if (error.status === 403) return t('segmentEdit.errors.forbidden')
-    if (error.status === 404) return t('segmentDetail.notFound')
-  }
-  const detail = refusalDetail(error)
-  return detail ? t('segmentEdit.errors.saveWithDetail', { detail }) : t('segmentEdit.errors.save')
-}
-
-function ConflictNoticeBanner({
-  details,
-  reloading,
-  reloadError,
-  onRetry,
-}: {
-  details: ConflictDetails
-  reloading: boolean
-  reloadError: boolean
-  onRetry: () => void
-}) {
-  const { t } = useTranslation()
-  const notice = useRef<HTMLDivElement>(null)
-  useEffect(() => notice.current?.focus(), [])
-  return (
-    <div
-      ref={notice}
-      tabIndex={-1}
-      role="alert"
-      className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-    >
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className="font-medium">{t('segmentEdit.conflict.title')}</p>
-        {reloading ? (
-          <p className="flex items-center gap-1.5 text-xs">
-            <Spinner />
-            {t('common.loading')}
-          </p>
-        ) : reloadError ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span>{t('segmentEdit.conflict.reloadFailed')}</span>
-            <button
-              type="button"
-              onClick={onRetry}
-              className="cursor-pointer font-medium text-accent-DEFAULT hover:underline"
-            >
-              {t('common.retry')}
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-1 text-xs">
-            {details.start && (
-              <p>
-                {t('segmentEdit.conflict.newStart', {
-                  date: formatVersionInstant(details.start, [], { alwaysShowTime: true }),
-                })}
-              </p>
-            )}
-            {details.start === null && <p>{t('segmentEdit.conflict.fromBeginning')}</p>}
-            {details.resetVersion && (
-              <p>{t('segmentEdit.conflict.resetVersion', { field: t('segmentEdit.fields.newVersion') })}</p>
-            )}
-            <p>{t('segmentEdit.conflict.keptEdits')}</p>
-            {details.dropped?.length ? (
-              <p>
-                {t('segmentEdit.conflict.dropped', {
-                  fields: formatList(details.dropped.map(key => t(FIELD_LABELS[key]))),
-                })}
-              </p>
-            ) : null}
-          </div>
-        )}
-      </div>
-    </div>
-  )
 }
 
 function NewVersionCheckbox({
@@ -328,14 +221,7 @@ function SegmentEditForm({
   const [mtbScale, setMtbScale] = useState(initialDetails.mtbScale)
   const [surface, setSurface] = useState(initialDetails.surface)
   const [newVersion, setNewVersion] = useState(false)
-
-  const [question, setQuestion] = useState<QuestionState | null>(null)
-  const [questionDraft, setQuestionDraft] = useState<SegmentChangeDraft | null>(null)
-  const [serverDateError, setServerDateError] = useState<SegmentVersionStartErrorReason | null>(null)
-
   const [conflictNotice, setConflictNotice] = useState<ConflictDetails | null>(null)
-  const [reloadingConflict, setReloadingConflict] = useState(false)
-  const [conflictReloadError, setConflictReloadError] = useState(false)
 
   const rawInitialClimbType = baseline.climb_type
   const initialClimbTypeSupported = isClimbType(rawInitialClimbType)
@@ -368,7 +254,6 @@ function SegmentEditForm({
   const { openModal } = useModal()
   const { addToast, clearGroup } = useToast()
   const { askToPublish, canPublish } = usePublishSegment()
-  const askAboutZone = useZoneConfirmation()
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
@@ -411,22 +296,15 @@ function SegmentEditForm({
     setBaseline(next)
   }
 
-  async function reloadAfterSaveConflict() {
-    setQuestion(null)
-    setQuestionDraft(null)
-    setServerDateError(null)
+  const conflictReload = useSegmentConflictReload(
+    () => fetchSegment(baseline.id, { includeGeoJSON: true }),
+    mergeFreshSegment,
+  )
+
+  function reloadAfterSaveConflict() {
+    changeMut.clearForConflict()
     setConflictNotice({})
-    setConflictReloadError(false)
-    invalidateSegmentResults(qc)
-    setReloadingConflict(true)
-    try {
-      const fresh = await fetchSegment(baseline.id, { includeGeoJSON: true })
-      mergeFreshSegment(fresh)
-    } catch {
-      setConflictReloadError(true)
-    } finally {
-      setReloadingConflict(false)
-    }
+    void conflictReload.reload()
   }
 
   /** Contains only what the user changed: the server asks what a change of the settings means. */
@@ -474,80 +352,26 @@ function SegmentEditForm({
 
   /** Publishing starts when the other changes are saved and the dialog is closed. */
   function finish(publish: boolean) {
-    setQuestion(null)
     onClose()
     if (publish) askToPublish(baseline)
   }
 
-  const saveMut = useMutation({
-    mutationFn: ({ payload }: SaveRequest) => updateSegment(baseline.id, payload),
-    onSuccess: (updated, { publish }) => {
-      addToast({
-        type: 'success',
-        title: t('segmentEdit.toasts.updated'),
-        ...(updated.recalculation_run_id ? { message: t('segmentEdit.toasts.recalculating') } : {}),
-      })
-      invalidateSegmentResults(qc)
-      finish(publish)
-    },
-    onError: (error, { payload, publish }) => {
-      if (isSegmentChangedError(error)) {
-        void reloadAfterSaveConflict()
-        return
-      }
-      const startError = segmentVersionStartError(error)
-      if (startError && question) {
-        setServerDateError(startError)
-        return
-      }
-      const refusal = segmentChangeRefusal(error)
-      if (refusal) {
-        setServerDateError(null)
-        setQuestion({ refusal, payload, publish, manualOnly: false })
-        setQuestionDraft(prev => nextSegmentChangeDraft(prev, refusal.comparableDefault, false))
-        return
-      }
-      if (isPublishPrivacyConfirmationError(error)) {
-        setQuestion(null)
-        askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
-      }
-    },
+  const changeMut = useSegmentChangeMutation({
+    segmentId: baseline.id,
+    getState: () => baseline.state,
+    onSuccess: (_updated, { publish }) => finish(publish),
+    onConflict: reloadAfterSaveConflict,
   })
-
-  function withState(payload: UpdateSegmentPayload, stateOverride?: string): UpdateSegmentPayload {
-    const state = stateOverride ?? baseline.state
-    const needsState = Object.keys(payload).some(key => key !== 'name' && key !== 'description')
-    return needsState && state ? { ...payload, state } : payload
-  }
 
   function handleSave() {
     setConflictNotice(null)
-    setServerDateError(null)
     const payload = buildPayload()
     if (newVersion && !startedToday && canVersion) {
-      const refusal: SegmentChangeRefusal = {
-        changed: describeManualChanges(baseline, payload),
-        versions: 1,
-        state: baseline.state,
-        comparableDefault: false,
-        currentVersionValidFromAt: baseline.current_version_valid_from_at ?? null,
-        versionsReadOnly: baseline.versions_read_only,
-      }
-      setQuestion({ refusal, payload, publish: publishes, manualOnly: true })
-      setQuestionDraft(prev => nextSegmentChangeDraft(prev, false, true))
+      changeMut.openManualQuestion(baseline, payload, publishes, describeManualChanges(baseline, payload))
       return
     }
     if (Object.keys(payload).length === 0) finish(publishes)
-    else saveMut.mutate({ payload: withState(payload), publish: publishes })
-  }
-
-  function answerQuestion(change: SegmentVersionChange) {
-    if (!question) return
-    setServerDateError(null)
-    saveMut.mutate({
-      payload: withState({ ...question.payload, version_change: change }, question.refusal.state),
-      publish: question.publish,
-    })
+    else changeMut.submit(payload, publishes)
   }
 
   const conflictGroup = `segment-reverse-${baseline.id}`
@@ -584,10 +408,8 @@ function SegmentEditForm({
     if (focusVisibility) visibilityRef.current?.querySelector('select')?.focus()
   }, [focusVisibility])
 
-  const errorText = saveMut.error ? saveErrorText(saveMut.error, t) : null
-
   // A request that runs cannot be taken back, so the dialog stays until it ends.
-  const isSaving = saveMut.isPending || reverseMutation.isPending || reloadingConflict
+  const isSaving = changeMut.isPending || reverseMutation.isPending || conflictReload.reloading
   function handleClose() {
     if (!isSaving) onClose()
   }
@@ -629,9 +451,9 @@ function SegmentEditForm({
         {conflictNotice && (
           <ConflictNoticeBanner
             details={conflictNotice}
-            reloading={reloadingConflict}
-            reloadError={conflictReloadError}
-            onRetry={() => void reloadAfterSaveConflict()}
+            reloading={conflictReload.reloading}
+            reloadError={conflictReload.reloadError}
+            onRetry={() => void conflictReload.reload()}
           />
         )}
 
@@ -789,9 +611,9 @@ function SegmentEditForm({
           )}
         </fieldset>
 
-        {!question && errorText && (
+        {!changeMut.question && changeMut.errorText && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {errorText}
+            {changeMut.errorText}
           </p>
         )}
 
@@ -813,33 +635,28 @@ function SegmentEditForm({
             <button
               type="button"
               onClick={handleSave}
-              disabled={!name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving || conflictReloadError}
+              disabled={
+                !name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving || conflictReload.reloadError
+              }
               className={PRIMARY_BUTTON}
             >
-              {saveMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
+              {changeMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
             </button>
           </div>
         </div>
       </SegmentEditShell>
-      {question && questionDraft && (
+      {changeMut.question && changeMut.questionDraft && (
         <SegmentChangeQuestion
-          refusal={question.refusal}
-          manualOnly={question.manualOnly}
+          refusal={changeMut.question.refusal}
+          manualOnly={changeMut.question.manualOnly}
           segmentType={initialSegType}
-          draft={questionDraft}
-          onDraftChange={next => {
-            if (next.validFromDay !== questionDraft.validFromDay) setServerDateError(null)
-            setQuestionDraft(next)
-          }}
-          serverDateError={serverDateError}
-          saveError={segmentVersionStartError(saveMut.error) ? null : errorText}
-          isPending={saveMut.isPending}
-          onAnswer={answerQuestion}
-          onBack={() => {
-            saveMut.reset()
-            setServerDateError(null)
-            setQuestion(null)
-          }}
+          draft={changeMut.questionDraft}
+          onDraftChange={changeMut.updateDraft}
+          serverDateError={changeMut.serverDateError}
+          saveError={changeMut.questionSaveError}
+          isPending={changeMut.isPending}
+          onAnswer={changeMut.answerQuestion}
+          onBack={changeMut.closeQuestion}
         />
       )}
     </>

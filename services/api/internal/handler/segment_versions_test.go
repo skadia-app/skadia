@@ -195,7 +195,8 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	group, _ := row["leaderboard_group_id"].(string)
 	_, from := row["valid_from_at"]
 	_, until := row["valid_until_at"]
-	if len(row) != 6 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) || group == "" || !from || !until {
+	if len(row) != 8 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) ||
+		row["comparable_with_previous"] != false || row["reversed"] != false || group == "" || !from || !until {
 		t.Fatalf("unexpected public fields: %v", row)
 	}
 	effort := insertTestEffort(t, pool, id, viewer, true)

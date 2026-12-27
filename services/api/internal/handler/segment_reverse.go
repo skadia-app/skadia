@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -50,6 +49,8 @@ func (h *Handler) ReverseSegment(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, database.ErrSegmentNotFound):
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		case errors.Is(err, database.ErrSegmentNotAuthorized):
+			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not owner", r.URL.Path)
 		case errors.Is(err, database.ErrSegmentChanged):
 			httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "segment_changed", r.URL.Path)
 		case errors.Is(err, database.ErrSegmentVersionsReadOnly):
@@ -59,12 +60,8 @@ func (h *Handler) ReverseSegment(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, database.ErrLapSegmentCannotBeReversed):
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		default:
-			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-				switch pgErr.Code {
-				case "55P03", "40001":
-					httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "lock conflict, please try again", r.URL.Path)
-					return
-				}
+			if writeSegmentLockConflictError(w, r, err) {
+				return
 			}
 			slog.Error("reverse segment failed", "segment_id", segID, "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "reverse failed", r.URL.Path)

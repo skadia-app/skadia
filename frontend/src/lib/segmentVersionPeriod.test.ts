@@ -3,10 +3,13 @@ import { i18n } from '@/i18n/i18n'
 import {
   formatVersionEnd,
   formatVersionInstant,
+  formatVersionListPeriod,
   formatVersionRange,
   isVersionDayStart,
+  maxVersionStartDay,
   minNewVersionDay,
   sameDayVersionStartDays,
+  versionEditDayLimits,
 } from './segmentVersionPeriod'
 
 describe('segmentVersionPeriod', () => {
@@ -74,5 +77,26 @@ describe('segmentVersionPeriod', () => {
     expect(minNewVersionDay('2026-10-15T23:59:59+02:00', 'Europe/Berlin')).toBe('2026-10-16')
     // 2026-10-15T20:00:00Z is already 2026-10-16 in Tokyo, so next day there is 2026-10-17
     expect(minNewVersionDay('2026-10-15T20:00:00Z', 'Asia/Tokyo')).toBe('2026-10-17')
+  })
+
+  it('computes the latest allowed start day strictly before a version end', () => {
+    expect(maxVersionStartDay(null, 'Europe/Berlin')).toBeUndefined()
+    // Midnight end: that day itself starts at the end instant, so the previous day is the latest allowed.
+    expect(maxVersionStartDay('2026-12-01T00:00:00+01:00', 'Europe/Berlin')).toBe('2026-11-30')
+    // Mid-day end: midnight of that day is still before the end instant.
+    expect(maxVersionStartDay('2026-12-01T14:30:00+01:00', 'Europe/Berlin')).toBe('2026-12-01')
+
+    const limits = versionEditDayLimits('2026-10-10T00:00:00+02:00', '2026-10-25T00:00:00+02:00', 'Europe/Berlin')
+    expect(limits.minDay).toBe('2026-10-11')
+    expect(limits.maxBeforeEnd).toBe('2026-10-24')
+  })
+
+  it('formats version list periods with from-beginning, until, since and range', async () => {
+    await i18n.changeLanguage('de')
+    const opts = { timeZone: 'Europe/Berlin', locale: 'de-DE' }
+    const starts = ['2026-12-01T00:00:00+01:00']
+    expect(formatVersionListPeriod({ from: null, until: null }, [], i18n.t, opts)).toBe('von Anfang an')
+    expect(formatVersionListPeriod({ from: null, until: starts[0] }, starts, i18n.t, opts)).toBe('bis 30.11.2026')
+    expect(formatVersionListPeriod({ from: starts[0], until: null }, starts, i18n.t, opts)).toBe('seit 01.12.2026')
   })
 })

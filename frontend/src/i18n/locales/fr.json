@@ -6416,6 +6416,36 @@
     "performanceFilters": {
       "sport": "Sport",
       "direction": "Sens"
+    },
+    "versions": {
+      "title": "Versions",
+      "versionNumber": "Version {{position}}",
+      "fromBeginning": "depuis le début",
+      "since": "depuis le {{date}}",
+      "reversed": "Sens inversé",
+      "comparableWithPrevious": "Temps comparables avec la version précédente",
+      "notComparableWithPrevious": "Temps non comparables avec la version précédente",
+      "noValidVersion": "Aucune version valide",
+      "loadError": "Impossible de charger les versions.",
+      "editAria": "Modifier la version {{position}}",
+      "edit": {
+        "title": "Modifier la version {{position}}",
+        "titleGeneric": "Modifier la version",
+        "startLabel": "Valable à partir du",
+        "startHint": "La fin de la version précédente se déplace avec elle. Les activités concernées sont réévaluées.",
+        "startHintFirst": "Les activités concernées sont réévaluées.",
+        "missingVersion": "Cette version n’existe plus.",
+        "readOnlyAfterConflict": "Cet historique des versions est actuellement en lecture seule.",
+        "errors": {
+          "notAfterPrevious": "La date doit être postérieure au début de la version précédente ({{date}}).",
+          "notAfterPreviousGeneric": "La date doit être postérieure au début de la version précédente.",
+          "notBeforeEnd": "La date doit être au plus tard le {{date}}, cette version ne s’applique plus après.",
+          "notBeforeEndGeneric": "La date ne peut pas dépasser la fin de cette version."
+        }
+      },
+      "toasts": {
+        "saved": "Enregistré"
+      }
     }
   },
   "segmentEdit": {

@@ -408,7 +408,11 @@ describe('SegmentDetailPage publish privacy gate', () => {
       cleanup()
       mocks.jobs.mockReturnValue([own])
       renderPage()
-      expect(await screen.findByRole('status')).toHaveTextContent('Zeiten werden gerade neu ausgewertet')
+      await waitFor(() => {
+        const notices = screen.getAllByText('Zeiten werden gerade neu ausgewertet')
+        expect(notices.length).toBeGreaterThanOrEqual(1)
+        for (const notice of notices) expect(notice).toHaveAttribute('role', 'status')
+      })
     },
   )
 

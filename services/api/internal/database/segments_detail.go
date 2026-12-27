@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -177,6 +178,42 @@ func segmentTimelineFilterSQL() string {
 		  AND sv.validity_basis <> 'rollback_retired'`
 }
 
+func applySegmentVersionDetails(v *model.SegmentVersionPeriod, rawMeta []byte) error {
+	details, err := segmentWayDetailValues(rawMeta)
+	if err != nil {
+		return fmt.Errorf("decode segment version details: %w", err)
+	}
+	v.Surface, _ = details["surface"].(string)
+	v.SACScale, _ = details["sac_scale"].(string)
+	v.MTBScale, _ = details["mtb_scale"].(string)
+	v.DifficultyColor, _ = details["difficulty_color"].(string)
+	return nil
+}
+
+func scanSegmentVersionRow(rows pgx.Rows, canSeeNote bool, prev *model.SegmentVersionPeriod, position int) (string, model.SegmentVersionPeriod, error) {
+	var refID string
+	var v model.SegmentVersionPeriod
+	var rawMeta []byte
+	var rawNote *string
+	if err := rows.Scan(&refID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
+		&v.IsCurrent, &v.LeaderboardGroupID, &rawMeta, &v.Reversed, &rawNote); err != nil {
+		return "", v, fmt.Errorf("scan segment version: %w", err)
+	}
+	if err := applySegmentVersionDetails(&v, rawMeta); err != nil {
+		return "", v, err
+	}
+	if canSeeNote && rawNote != nil {
+		if trimmed := strings.TrimSpace(*rawNote); trimmed != "" {
+			v.Note = &trimmed
+		}
+	}
+	if prev != nil {
+		v.ComparableWithPrevious = v.LeaderboardGroupID != "" && v.LeaderboardGroupID == prev.LeaderboardGroupID
+	}
+	v.Position = position
+	return refID, v, nil
+}
+
 // GetSegmentVersions reads periods and leaderboard choices in one snapshot.
 // The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
 func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string, isAdmin bool) (model.SegmentVersions, error) {
@@ -187,10 +224,14 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 			return err
 		}
 		result.State = state.token
+		canSeeNote := state.token != ""
 		rows, err := tx.Query(ctx, `
 		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
 		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
-		       COALESCE(current_gv.group_id::text, '')
+		       COALESCE(current_gv.group_id::text, ''),
+		       COALESCE(sv.segment_type_meta, '{}'::jsonb),
+		       sv.reversed,
+		       sv.change_note
 		FROM segments s
 		`+referenceSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id")+`
 		JOIN segment_versions sv ON sv.segment_id = s.id
@@ -203,12 +244,15 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var v model.SegmentVersionPeriod
-			if err := rows.Scan(&result.ReferenceVersionID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
-				&v.IsCurrent, &v.LeaderboardGroupID); err != nil {
-				return fmt.Errorf("scan segment version: %w", err)
+			var prev *model.SegmentVersionPeriod
+			if len(result.Versions) > 0 {
+				prev = &result.Versions[len(result.Versions)-1]
 			}
-			v.Position = len(result.Versions) + 1
+			refID, v, err := scanSegmentVersionRow(rows, canSeeNote, prev, len(result.Versions)+1)
+			if err != nil {
+				return err
+			}
+			result.ReferenceVersionID = refID
 			result.Versions = append(result.Versions, v)
 		}
 		if err := rows.Err(); err != nil || len(result.Versions) == 0 {

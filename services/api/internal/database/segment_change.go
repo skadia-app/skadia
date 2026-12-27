@@ -87,6 +87,7 @@ func (c *segmentChange) addRule(field string, before, after any) {
 const (
 	SegmentVersionStartFuture           = "future"
 	SegmentVersionStartNotAfterPrevious = "not_after_previous"
+	SegmentVersionStartNotBeforeEnd     = "not_before_end"
 )
 
 // SegmentVersionStartInvalidError reports that a requested version start date
@@ -100,7 +101,9 @@ func (e *SegmentVersionStartInvalidError) Error() string {
 	case SegmentVersionStartFuture:
 		return "version start date cannot be in the future"
 	case SegmentVersionStartNotAfterPrevious:
-		return "version start date must be after the start of the current version"
+		return "version start date must be after the start of the previous version"
+	case SegmentVersionStartNotBeforeEnd:
+		return "version start date must be before the end of the version"
 	default:
 		return "invalid version start date"
 	}

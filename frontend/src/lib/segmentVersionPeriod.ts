@@ -95,9 +95,26 @@ export function formatVersionRange(
   return t('segmentsList.leaderboard.range', { start, end })
 }
 
+/** Formats a version or gap period in the Versions section ("von Anfang an", "bis …", "seit …", "… – …"). */
+export function formatVersionListPeriod(
+  range: { from: string | null; until: string | null },
+  allStarts: readonly (string | number | null | undefined)[],
+  t: TFunction,
+  opts: VersionPeriodFormatOptions = {},
+): string {
+  if (!range.from && !range.until) return t('segmentDetail.versions.fromBeginning')
+  if (range.from && !range.until) {
+    const ms = toTimestamp(range.from)
+    const start = formatVersionInstant(range.from, allStarts, opts)
+    if (ms !== null && ms > Date.now()) return t('segmentsList.leaderboard.from', { date: start })
+    return t('segmentDetail.versions.since', { date: start })
+  }
+  return formatVersionRange(range, allStarts, t, opts)
+}
+
 /**
- * Earliest calendar day (YYYY-MM-DD) in `timeZone` strictly after the current
- * version's start, or undefined when the current version has no start.
+ * Earliest calendar day (YYYY-MM-DD) in `timeZone` strictly after the given
+ * version start, or undefined when the version has no start.
  */
 export function minNewVersionDay(
   currentVersionValidFromAt: string | null | undefined,
@@ -108,6 +125,17 @@ export function minNewVersionDay(
   return addDays(zonedDate(new Date(ms), timeZone), 1)
 }
 
+/**
+ * Latest calendar day (YYYY-MM-DD) in `timeZone` whose first instant is
+ * strictly before `validUntilAt`, or undefined when open-ended.
+ */
+export function maxVersionStartDay(validUntilAt: string | null | undefined, timeZone: string): string | undefined {
+  const ms = toTimestamp(validUntilAt)
+  if (ms === null) return undefined
+  const day = zonedDate(new Date(ms), timeZone)
+  return isVersionDayStart(ms, timeZone) ? addDays(day, -1) : day
+}
+
 export const EARLIEST_VERSION_DAY = '1900-01-01'
 
 export function versionDayLimits(currentStart: string | null | undefined) {
@@ -116,4 +144,19 @@ export function versionDayLimits(currentStart: string | null | undefined) {
   const nextDay = minNewVersionDay(currentStart, zone)
   const minDay = nextDay && nextDay > EARLIEST_VERSION_DAY ? nextDay : EARLIEST_VERSION_DAY
   return { zone, today, minDay, startedToday: minDay > today }
+}
+
+/** Calendar-day bounds for moving an existing version's start date. */
+export function versionEditDayLimits(
+  prevValidFromAt: string | null | undefined,
+  validUntilAt: string | null | undefined,
+  timeZone?: string,
+) {
+  const zone = timeZone ?? browserTimeZone()
+  const today = zonedDate(new Date(), zone)
+  const nextDay = minNewVersionDay(prevValidFromAt, zone)
+  const minDay = nextDay && nextDay > EARLIEST_VERSION_DAY ? nextDay : EARLIEST_VERSION_DAY
+  const maxBeforeEnd = maxVersionStartDay(validUntilAt, zone)
+  const maxDay = maxBeforeEnd && maxBeforeEnd < today ? maxBeforeEnd : today
+  return { zone, today, minDay, maxBeforeEnd, maxDay }
 }

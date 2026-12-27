@@ -1,10 +1,11 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import type { SegmentFieldChange, SegmentVersionChange } from '@/api/segments'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { SURFACE_DROPDOWN_OPTIONS, type SegType } from './constants'
+import type { SegType } from './constants'
+import { formatSurfaceLabel } from './segmentEdits'
 import { segmentSportsText } from './segmentSportsText'
 import type { SportPredicate } from '@/lib/sportSelection'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -12,8 +13,8 @@ import { localeForLanguage } from '@/i18n/languages'
 import { EARLIEST_VERSION_DAY, formatVersionInstant, versionDayLimits } from '@/lib/segmentVersionPeriod'
 import { cn } from '@/lib/utils'
 
-const MAX_NOTE_CHARS = 500
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+export const MAX_VERSION_NOTE_CHARS = 500
+export const VERSION_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /** What the server wants to know before it stores the changes. */
 export interface SegmentChangeRefusal {
@@ -26,7 +27,8 @@ export interface SegmentChangeRefusal {
   versionsReadOnly?: boolean
 }
 
-export type SegmentVersionStartErrorReason = 'future' | 'not_after_previous' | 'read_only'
+export type NewVersionStartErrorReason = 'future' | 'not_after_previous' | 'read_only'
+export type SegmentVersionStartErrorReason = NewVersionStartErrorReason | 'not_before_end'
 
 export interface SegmentChangeDraft {
   choice: 'changed_since' | 'correction' | null
@@ -73,7 +75,7 @@ export function segmentVersionStartError(error: unknown): SegmentVersionStartErr
   if (error.json?.code === 'segment_versions_read_only') return 'read_only'
   if (error.json?.code !== 'segment_version_start_invalid') return null
   const reason = error.json.reason
-  if (reason === 'future' || reason === 'not_after_previous') return reason
+  if (reason === 'future' || reason === 'not_after_previous' || reason === 'not_before_end') return reason
   return null
 }
 
@@ -86,7 +88,11 @@ interface Props {
   draft: SegmentChangeDraft
   onDraftChange: (next: SegmentChangeDraft) => void
   saveError: string | null
-  serverDateError?: SegmentVersionStartErrorReason | null
+  serverDateError?: NewVersionStartErrorReason | null
+  /** Optional notice rendered above the question options (e.g. conflict reload banner). */
+  banner?: ReactNode
+  /** Disables saving (e.g. when a conflict reload failed) while keeping Back usable. */
+  submitDisabled?: boolean
   isPending?: boolean
   onAnswer: (change: SegmentVersionChange) => void
   onBack: () => void
@@ -111,7 +117,7 @@ function formatChangeValue(field: string, value: unknown, t: ReturnType<typeof u
   const text = String(value)
   if (field === 'segment_type') return t(`segmentDetail.types.${text}`)
   if (field === 'difficulty_color') return t(`segmentEditor.difficultyColors.${text}`, { defaultValue: text })
-  if (field === 'surface' && SURFACE_DROPDOWN_OPTIONS.includes(text)) return t(`segmentsList.surfaces.${text}`)
+  if (field === 'surface') return formatSurfaceLabel(text, t) ?? text
   return text
 }
 
@@ -142,7 +148,7 @@ function formatChangeValues(
 }
 
 function versionStartErrorText(
-  reason: SegmentVersionStartErrorReason,
+  reason: NewVersionStartErrorReason,
   currentStartLabel: string | null,
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
@@ -162,7 +168,7 @@ function versionDateFeedback(
   day: string,
   limits: ReturnType<typeof versionDayLimits>,
   readOnly: boolean,
-  serverError: SegmentVersionStartErrorReason | null | undefined,
+  serverError: NewVersionStartErrorReason | null | undefined,
   startLabel: string | null,
   t: ReturnType<typeof useTranslation>['t'],
 ) {
@@ -171,13 +177,13 @@ function versionDateFeedback(
     const blockedMessage = readOnly ? t('segmentEdit.change.errors.readOnly') : t('segmentEdit.change.startedToday')
     return { blockedMessage, dateError: null }
   }
-  if (DATE_RE.test(day) && day < EARLIEST_VERSION_DAY) {
+  if (VERSION_DATE_RE.test(day) && day < EARLIEST_VERSION_DAY) {
     return { blockedMessage: null, dateError: t('segmentEdit.change.errors.beforeMinimum') }
   }
   let reason = serverError
   if (day > today) reason = 'future'
   if (day < minDay) reason = 'not_after_previous'
-  const dateError = !DATE_RE.test(day)
+  const dateError = !VERSION_DATE_RE.test(day)
     ? t('segmentEdit.change.errors.dateRequired')
     : reason
       ? versionStartErrorText(reason, startLabel, t)
@@ -442,6 +448,8 @@ export function SegmentChangeQuestion({
   onDraftChange,
   serverDateError,
   saveError,
+  banner,
+  submitDisabled = false,
   isPending = false,
   onAnswer,
   onBack,
@@ -463,7 +471,7 @@ export function SegmentChangeQuestion({
   const newType = (changed.find(change => change.field === 'segment_type')?.new ?? segmentType) as SegType
   const { choice } = draft
   const trimmedNote = draft.note.trim()
-  const noteTooLong = Array.from(trimmedNote).length > MAX_NOTE_CHARS
+  const noteTooLong = Array.from(trimmedNote).length > MAX_VERSION_NOTE_CHARS
 
   const { blockedMessage, dateError } = versionDateFeedback(
     draft.validFromDay,
@@ -475,6 +483,7 @@ export function SegmentChangeQuestion({
   )
   const canSubmit =
     !isPending &&
+    !submitDisabled &&
     (choice === 'correction' || (choice === 'changed_since' && !blockedMessage && !dateError && !noteTooLong))
   const updateDraft = (patch: Partial<SegmentChangeDraft>) => onDraftChange({ ...draft, ...patch })
 
@@ -525,6 +534,8 @@ export function SegmentChangeQuestion({
       <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
         {t(`segmentEdit.change.${topic}.title`)}
       </h2>
+
+      {banner}
 
       <ChangedFieldsList id={listId} items={visibleChanges} />
 
