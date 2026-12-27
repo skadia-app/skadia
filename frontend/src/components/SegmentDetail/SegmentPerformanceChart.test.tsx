@@ -143,7 +143,7 @@ describe('SegmentPerformanceChart formatting', () => {
     expect(points.data[1].itemStyle).toEqual({ color: '#aaa' })
     expect(points.data[3].symbolSize).toBeGreaterThan(points.data[0].symbolSize)
     expect(points.markLine.data).toEqual([{ xAxis: change }])
-    expect(screen.getByText(/^Neue Version ab \d{2}\.\d{2}\.2026$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Neue Version ab \d{2}\.\d{2}\.2026, \d{2}:\d{2}$/)).toBeInTheDocument()
     expect(screen.getByText('Andere Version')).toBeInTheDocument()
     expect(points.markLine.lineStyle.color).toBe('#aaa')
     const tooltip = (dataIndex: number) => state.option.tooltip.formatter({ seriesIndex: 0, dataIndex })
@@ -191,6 +191,32 @@ describe('SegmentPerformanceChart formatting', () => {
     render(<SegmentPerformanceChart dateFiltered versionChanges={[0]} performances={[]} />)
     expect(screen.getByText('Leistungsverlauf')).toBeInTheDocument()
     expect(screen.getByText('Keine vergleichbaren Zeiten im gewählten Zeitraum')).toBeInTheDocument()
+  })
+
+  it('shows date only for a unique local midnight change and adds time when another version starts the same day', async () => {
+    await i18n.changeLanguage('de')
+    const localMidnight = new Date(2026, 5, 1, 0, 0, 0, 0).getTime()
+    const sameDayLater = new Date(2026, 5, 1, 14, 30, 0, 0).getTime()
+
+    const { rerender } = render(
+      <SegmentPerformanceChart
+        dateFiltered={false}
+        versionChanges={[localMidnight]}
+        versionStarts={[localMidnight]}
+        performances={basePerformances}
+      />,
+    )
+    expect(screen.getByText('Neue Version ab 01.06.2026')).toBeInTheDocument()
+
+    rerender(
+      <SegmentPerformanceChart
+        dateFiltered={false}
+        versionChanges={[localMidnight]}
+        versionStarts={[localMidnight, sameDayLater]}
+        performances={basePerformances}
+      />,
+    )
+    expect(screen.getByText('Neue Version ab 01.06.2026, 00:00')).toBeInTheDocument()
   })
 })
 

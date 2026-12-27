@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as taskSchedule from '@/lib/taskSchedule'
 import { ApiError } from '@/api/client'
 import SegmentEditModal from './SegmentEditModal'
 import type { Segment } from '@/api/segments'
@@ -335,14 +336,24 @@ describe('SegmentEditModal', () => {
 
   const wayOnly = [{ field: 'surface', concerns: 'way', old: 'Asphalt', new: 'Naturweg' }]
   const rulesOnly = [{ field: 'bidirectional', concerns: 'rules', old: true, new: false }]
-  const changeConflict = (changed: unknown[], versions = 1, comparable_default = false) =>
+  const changeConflict = (
+    changed: unknown[],
+    opts: {
+      versions?: number
+      comparable_default?: boolean
+      current_version_valid_from_at?: string | null
+      state?: string
+      versions_read_only?: boolean
+    } = {},
+  ) =>
     new ApiError(409, '', {
       code: 'segment_change_kind_required',
       changed,
-      versions,
-      state: 'initial-state',
-      comparable_default,
-      current_version_valid_from_at: null,
+      versions: opts.versions ?? 1,
+      state: opts.state ?? 'initial-state',
+      comparable_default: opts.comparable_default ?? false,
+      current_version_valid_from_at: opts.current_version_valid_from_at ?? null,
+      versions_read_only: opts.versions_read_only ?? false,
     })
   const save = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
   const direction = () => screen.getByRole('checkbox', { name: 'In beide Richtungen matchen' })
@@ -351,38 +362,76 @@ describe('SegmentEditModal', () => {
     fireEvent.click(direction())
   }
 
-  it.each([
-    { answer: /Angabe war falsch/, kind: 'correction' },
-    { answer: /Der Weg hat sich verändert/, kind: 'changed_since' },
-  ])('asks what a change means and sends the answer $kind', async ({ answer, kind }) => {
+  it('asks whether the path changed with nothing preselected, supports date/comparable/note, and submits correction or changed_since', async () => {
+    // 1. Correction path
     mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly)).mockResolvedValueOnce(segmentFixture())
-    const onClose = renderModal()
+    const onClose1 = renderModal()
     fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
     save()
 
-    const question = await screen.findByRole('dialog', { name: /War die Angabe falsch/ })
-    expect(question).toHaveTextContent('OberflächeAsphalt → wird zuNaturweg')
-    expect(question).not.toHaveTextContent('heutige Version')
-    expect(within(question).getByRole('button', { name: 'Zurück' })).toHaveFocus()
-    fireEvent.click(within(question).getByRole('button', { name: answer }))
+    const q1 = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    expect(q1).toHaveTextContent('BelagAsphalt → wird zuNaturweg')
+    expect(within(q1).getByRole('button', { name: 'Zurück' })).toHaveFocus()
+    const saveBtn1 = within(q1).getByRole('button', { name: 'Speichern' })
+    within(q1).getByLabelText('Gültig ab').focus()
+    within(q1).getByLabelText('Notiz (freiwillig)').focus()
+    expect(within(q1).queryByRole('radio', { checked: true })).toBeNull()
+    expect(saveBtn1).toBeDisabled()
+    expect(within(q1).getByRole('checkbox', { name: /Zeiten bleiben vergleichbar/ })).not.toBeChecked()
+    expect(q1).toHaveTextContent('Belag wird berichtigt. Zeiten und Bestenliste bleiben, wie sie sind.')
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    fireEvent.click(within(q1).getByRole('radio', { name: /Nein, die Angabe war falsch/ }))
+    expect(saveBtn1).toBeEnabled()
+    fireEvent.click(saveBtn1)
+
+    await waitFor(() => expect(onClose1).toHaveBeenCalled())
     expect(mocks.updateSegment.mock.calls[0]).toEqual(['seg-1', { name: 'Neuer Name' }])
-    expect(mocks.updateSegment.mock.calls[1][0]).toBe('seg-1')
-    expect(mocks.updateSegment.mock.calls[1][1]).toMatchObject({
-      state: 'initial-state',
-      name: 'Neuer Name',
-      version_change: { kind },
-    })
+    expect(mocks.updateSegment.mock.calls[1]).toEqual([
+      'seg-1',
+      { state: 'initial-state', name: 'Neuer Name', version_change: { kind: 'correction' } },
+    ])
+    cleanup()
+
+    // 2. Changed-since path with date, comparable checked, and trimmed note
+    mocks.updateSegment.mockReset()
+    mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly)).mockResolvedValueOnce(segmentFixture())
+    const onClose2 = renderModal()
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    save()
+
+    const q2 = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    fireEvent.change(within(q2).getByLabelText('Gültig ab'), { target: { value: '2026-10-15' } })
+    fireEvent.click(within(q2).getByRole('checkbox', { name: /Zeiten bleiben vergleichbar/ }))
+    fireEvent.change(within(q2).getByLabelText('Notiz (freiwillig)'), { target: { value: '  Neu asphaltiert  ' } })
+    fireEvent.click(within(q2).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(onClose2).toHaveBeenCalled())
+    expect(mocks.updateSegment.mock.calls[1]).toEqual([
+      'seg-1',
+      {
+        state: 'initial-state',
+        name: 'Neuer Name',
+        version_change: {
+          kind: 'changed_since',
+          valid_from_day: '2026-10-15',
+          time_zone: expect.any(String),
+          comparable: true,
+          note: 'Neu asphaltiert',
+        },
+      },
+    ])
   })
 
   it('does not list the sports when all of them count for the old and the new type', async () => {
     const all = (type: 'standard' | 'wintersport') => segmentPredicatesForSelection(type, null)
     mocks.updateSegment.mockRejectedValueOnce(
-      changeConflict([
-        { field: 'segment_type', concerns: 'rules', old: 'wintersport', new: 'standard' },
-        { field: 'allowed_predicates', concerns: 'rules', old: all('wintersport'), new: all('standard') },
-      ]),
+      changeConflict(
+        [
+          { field: 'segment_type', concerns: 'rules', old: 'wintersport', new: 'standard' },
+          { field: 'allowed_predicates', concerns: 'rules', old: all('wintersport'), new: all('standard') },
+        ],
+        { comparable_default: true },
+      ),
     )
     renderModal(segmentFixture({ segment_type: 'wintersport' }))
     await toggleDirection()
@@ -390,24 +439,48 @@ describe('SegmentEditModal', () => {
     const question = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
     expect(question).toHaveTextContent('Wintersport → wird zuStandard')
     expect(question).not.toHaveTextContent('Erlaubte Sportarten')
+    expect(within(question).getByRole('checkbox', { name: /Zeiten bleiben vergleichbar/ })).toBeChecked()
   })
 
-  it('keeps the input and shows no error after going back', async () => {
-    mocks.updateSegment.mockRejectedValueOnce(changeConflict(rulesOnly, 2))
+  it('names the current version start on multi-version corrections and keeps form and question inputs across Back', async () => {
+    const startMidnight = new Date(2026, 11, 1, 0, 0, 0, 0).toISOString()
+    mocks.updateSegment
+      .mockRejectedValueOnce(
+        changeConflict(rulesOnly, {
+          versions: 2,
+          comparable_default: true,
+          current_version_valid_from_at: startMidnight,
+        }),
+      )
+      .mockRejectedValueOnce(
+        changeConflict(rulesOnly, {
+          versions: 2,
+          comparable_default: true,
+          current_version_valid_from_at: null,
+        }),
+      )
     const onClose = renderModal()
     await toggleDirection()
     save()
 
     const question = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
     expect(question).toHaveTextContent('Ja → wird zuNein')
-    expect(question).toHaveTextContent('nur für die heutige Version')
+    expect(question).toHaveTextContent('In der Version seit 01.12.2026 war es falsch eingestellt')
+    fireEvent.change(within(question).getByLabelText('Gültig ab'), { target: { value: '2026-12-05' } })
+    fireEvent.change(within(question).getByLabelText('Notiz (freiwillig)'), { target: { value: 'Meine Notiz' } })
     fireEvent.click(within(question).getByRole('button', { name: 'Zurück' }))
 
     expect(screen.queryByRole('dialog', { name: 'Ab wann gilt das?' })).not.toBeInTheDocument()
     expect(direction()).not.toBeChecked()
     expect(screen.queryByText(/Fehler beim Speichern/)).not.toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
-    expect(mocks.updateSegment).toHaveBeenCalledOnce()
+
+    // Re-opening preserves the question inputs and shows "von Anfang an" when current version has no start
+    save()
+    const question2 = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
+    expect(question2).toHaveTextContent('In der Version von Anfang an war es falsch eingestellt')
+    expect(within(question2).getByLabelText('Gültig ab')).toHaveValue('2026-12-05')
+    expect(within(question2).getByLabelText('Notiz (freiwillig)')).toHaveValue('Meine Notiz')
   })
 
   it('says how to answer differently for the way and the rules', async () => {
@@ -422,23 +495,27 @@ describe('SegmentEditModal', () => {
     await toggleDirection()
     save()
 
-    const question = await screen.findByRole('dialog', { name: /Waren die Angaben falsch/ })
+    const question = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
     expect(question).toHaveTextContent('Segment-TypStandard → wird zuTrail')
     expect(question).toHaveTextContent('Erlaubte Sportartenohne Einschränkung → ')
     expect(question).toHaveTextContent('MTB-Skalakeine Angabe → wird zuS2')
-    expect(question).toHaveTextContent('speichere zuerst nur die Berichtigung')
+    expect(question).toHaveTextContent(
+      'Wenn beides Verschiedenes bedeutet, geh zurück und speichere es nacheinander, die Berichtigung zuerst.',
+    )
   })
 
   it('asks about the change and then about the zone, and the last request carries both answers', async () => {
     mocks.updateSegment
-      .mockRejectedValueOnce(changeConflict(rulesOnly))
+      .mockRejectedValueOnce(changeConflict(rulesOnly, { comparable_default: true }))
       .mockRejectedValueOnce(privacyConflict())
       .mockResolvedValueOnce({ ...segmentFixture(), recalculation_run_id: 'run-1' })
     renderModal()
     await toggleDirection()
     fireEvent.click(screen.getByRole('button', { name: 'Geteilt wählen' }))
     save()
-    fireEvent.click(await screen.findByRole('button', { name: /War falsch eingestellt/ }))
+    const question = await screen.findByRole('dialog', { name: 'Ab wann gilt das?' })
+    fireEvent.click(within(question).getByRole('radio', { name: /War falsch eingestellt/ }))
+    fireEvent.click(within(question).getByRole('button', { name: 'Speichern' }))
     press(await latestModal('In einer privaten Zone'), 'Trotzdem freigeben')
 
     await waitFor(() =>
@@ -456,21 +533,455 @@ describe('SegmentEditModal', () => {
     })
   })
 
-  it('creates a new version on request without a question', async () => {
+  it('opens the date question without correction option when "Der Weg hat sich verändert" is checked', async () => {
     mocks.updateSegment.mockResolvedValue(segmentFixture())
+    const onClose = renderModal()
+    await waitFor(() => expect(direction()).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
+    save()
+
+    expect(mocks.updateSegment).not.toHaveBeenCalled()
+    const question = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    expect(within(question).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(question).getByRole('checkbox', { name: /Zeiten bleiben vergleichbar/ })).not.toBeChecked()
+    fireEvent.change(within(question).getByLabelText('Gültig ab'), { target: { value: '2026-10-12' } })
+    fireEvent.click(within(question).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+      state: 'initial-state',
+      version_change: {
+        kind: 'changed_since',
+        valid_from_day: '2026-10-12',
+        time_zone: expect.any(String),
+        comparable: false,
+      },
+    })
+  })
+
+  it('blocks new versions before saving when the current version started today, or on future/too-early dates and long notes', async () => {
+    const todayIso = new Date().toISOString()
+    mocks.updateSegment.mockRejectedValueOnce(
+      changeConflict(wayOnly, { versions: 2, current_version_valid_from_at: todayIso }),
+    )
+    renderModal(segmentFixture({ current_version_valid_from_at: todayIso }))
+    await waitFor(() => expect(direction()).toBeEnabled())
+
+    // Checkbox in edit modal is disabled with explanation when current version started today
+    const newVersionBox = screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ })
+    expect(newVersionBox).toBeDisabled()
+    expect(screen.getByText(/Die aktuelle Version hat heute begonnen/)).toBeInTheDocument()
+
+    // Trigger question via save: Option 1 is disabled, Option 2 (correction) stays enabled
+    fireEvent.change(screen.getByDisplayValue('Privates Segment'), { target: { value: 'Geändert' } })
+    save()
+    const qToday = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    expect(within(qToday).getByLabelText('Gültig ab')).toBeDisabled()
+    expect(within(qToday).getByText(/Eine weitere Version ab heute ist nicht möglich/)).toBeInTheDocument()
+    expect(within(qToday).getByRole('radio', { name: /Nein, in der Version seit/ })).toBeEnabled()
+    cleanup()
+
+    // Too-early date, future date, and >500 char note are rejected before saving
+    mocks.updateSegment.mockReset()
+    const prevStart = new Date(2026, 9, 10, 0, 0, 0, 0).toISOString()
+    mocks.updateSegment.mockRejectedValueOnce(
+      changeConflict(wayOnly, { versions: 2, current_version_valid_from_at: prevStart }),
+    )
+    renderModal(segmentFixture({ current_version_valid_from_at: prevStart }))
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Geändert' } })
+    save()
+
+    const q = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    const dateInput = within(q).getByLabelText('Gültig ab')
+    const saveBtn = within(q).getByRole('button', { name: 'Speichern' })
+
+    // Too early (same day as previous start)
+    fireEvent.change(dateInput, { target: { value: '2026-10-10' } })
+    expect(within(q).getByRole('alert')).toHaveTextContent(/Zwischen zwei ältere Versionen lässt sich keine einfügen/)
+    expect(saveBtn).toBeDisabled()
+
+    // Future date
+    fireEvent.change(dateInput, { target: { value: '2099-01-01' } })
+    expect(within(q).getByRole('alert')).toHaveTextContent('Der Tag darf nicht in der Zukunft liegen.')
+    expect(saveBtn).toBeDisabled()
+
+    // Valid date + overly long note (>500 chars)
+    fireEvent.change(dateInput, { target: { value: '2026-10-15' } })
+    expect(saveBtn).toBeEnabled()
+    fireEvent.change(within(q).getByLabelText('Notiz (freiwillig)'), { target: { value: 'a'.repeat(501) } })
+    expect(within(q).getByRole('alert')).toHaveTextContent('Die Notiz darf höchstens 500 Zeichen lang sein.')
+    expect(saveBtn).toBeDisabled()
+  })
+
+  it('keeps the question open with all inputs when the server rejects the start date with 422', async () => {
+    mocks.updateSegment
+      .mockRejectedValueOnce(changeConflict(wayOnly))
+      .mockRejectedValueOnce(
+        new ApiError(422, '', { code: 'segment_version_start_invalid', reason: 'not_after_previous' }),
+      )
+    renderModal()
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Geändert' } })
+    save()
+
+    const q = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    fireEvent.change(within(q).getByLabelText('Gültig ab'), { target: { value: '2026-10-15' } })
+    fireEvent.change(within(q).getByLabelText('Notiz (freiwillig)'), { target: { value: 'Wichtige Notiz' } })
+    fireEvent.click(within(q).getByRole('button', { name: 'Speichern' }))
+
+    expect(await within(q).findByRole('alert')).toHaveTextContent(/nach dem Beginn der aktuellen Version/)
+    expect(within(q).getByLabelText('Gültig ab')).toHaveAttribute('aria-invalid', 'true')
+    expect(within(q).getByLabelText('Gültig ab')).toHaveValue('2026-10-15')
+    expect(within(q).getByLabelText('Notiz (freiwillig)')).toHaveValue('Wichtige Notiz')
+    expect(within(q).getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    fireEvent.change(within(q).getByLabelText('Gültig ab'), { target: { value: '2026-10-16' } })
+    expect(within(q).getByRole('button', { name: 'Speichern' })).toBeEnabled()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+  })
+
+  it('reloads fresh values on 409 segment_changed, keeps user-edited fields including name, discards question/zone answers, and never shows saved toast', async () => {
+    // 1. Conflict on direct save: user edits name & bidirectional, remote edited description & mtb_scale
+    const initial = segmentFixture({
+      state: 'state-1',
+      name: 'Alt',
+      description: 'Alt-Text',
+      segment_type: 'trail',
+      segment_type_meta: { surface: 'Schotter' },
+    })
+    const fresh = segmentFixture({
+      state: 'state-2',
+      name: 'Alt',
+      description: 'Remote-Text',
+      segment_type: 'trail',
+      segment_type_meta: { surface: 'Schotter', mtb_scale: 'S2' },
+    })
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce(fresh)
+
+    const onClose = vi.fn()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <SegmentEditModal segment={initial} onClose={onClose} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByDisplayValue('Alt'), { target: { value: 'Mein Name' } })
+    await toggleDirection()
+    save()
+
+    expect(await screen.findByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+    // User's own edits survive, untouched remote edits are adopted, no "saved" toast shown
+    await waitFor(() => expect(screen.getByDisplayValue('Remote-Text')).toBeInTheDocument())
+    expect(screen.getByDisplayValue('Mein Name')).toBeInTheDocument()
+    expect(direction()).not.toBeChecked()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Saving again sends user's edits with the reloaded state (preserving remote description & mtb_scale)
+    save()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      state: 'state-2',
+      name: 'Mein Name',
+      bidirectional: false,
+    })
+    view.unmount()
+
+    // 2. Conflict while answering the question: closes question, discards answer, keeps name
+    mocks.fetchSegment.mockReset()
+    mocks.updateSegment.mockReset()
+    mocks.addToast.mockReset()
+    const fresh2 = {
+      ...initial,
+      state: 'state-3',
+      name: 'Von anderem Fenster',
+      description: 'Neu geladen',
+      segment_type_meta: { surface: 'Naturweg' },
+    }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh2)
+    mocks.updateSegment
+      .mockRejectedValueOnce(
+        changeConflict([{ field: 'surface', concerns: 'way', old: 'Schotter', new: 'Asphalt' }], { state: 'state-1' }),
+      )
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockRejectedValueOnce(
+        changeConflict([{ field: 'surface', concerns: 'way', old: 'Naturweg', new: 'Asphalt' }], { state: 'state-3' }),
+      )
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SegmentEditModal segment={initial} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.change(await screen.findByDisplayValue('Alt'), { target: { value: 'Lokal geändert' } })
+    await chooseAsphalt()
+    save()
+    const q = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    fireEvent.click(within(q).getByRole('radio', { name: /Nein, die Angabe war falsch/ }))
+    fireEvent.click(within(q).getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Hat sich der Weg verändert?' })).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('Lokal geändert')).toBeInTheDocument()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    await screen.findByDisplayValue('Neu geladen')
+    save()
+    const next = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+    expect(next).toHaveTextContent('BelagNaturweg → wird zuAsphalt')
+    expect(within(next).queryByRole('radio', { checked: true })).toBeNull()
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      state: 'state-3',
+      name: 'Lokal geändert',
+      segment_type_meta: { surface: 'Asphalt' },
+    })
+  })
+
+  async function chooseAsphalt() {
+    const select = (await screen.findByRole('option', { name: 'Asphalt' })).closest('select')!
+    await waitFor(() => expect(select).toBeEnabled())
+    fireEvent.change(select, { target: { value: 'Asphalt' } })
+    return select
+  }
+
+  it('uses the opening snapshot and merges the local surface with newly loaded difficulty', async () => {
+    const initial = segmentFixture({ segment_type: 'trail' })
+    const fresh = { ...initial, state: 'fresh', segment_type_meta: { mtb_scale: 'S2' } }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce(fresh)
+    const close = renderModal(segmentFixture({ state: 'stale-list' }))
+    const surface = await chooseAsphalt()
+    save()
+    await screen.findByText('Das Segment wurde inzwischen geändert')
+    expect(mocks.updateSegment).toHaveBeenNthCalledWith(1, 'seg-1', {
+      state: 'initial-state',
+      segment_type_meta: { surface: 'Asphalt' },
+    })
+    expect(surface).toHaveValue('Asphalt')
+    await waitFor(() => expect(surface).toBeEnabled())
+    save()
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      state: 'fresh',
+      segment_type_meta: { surface: 'Asphalt', mtb_scale: 'S2' },
+    })
+  })
+
+  it.each(['2026-10-15', '2026-10-18'])(
+    'retries a lost answer unchanged and reloads the actual start %s without claiming success',
+    async day => {
+      const initial = segmentFixture({ segment_type_meta: { surface: 'Naturweg' } })
+      const fresh = segmentFixture({
+        state: 'new-state',
+        description: 'Neu geladen',
+        segment_type_meta: { surface: 'Asphalt' },
+        current_version_valid_from_at: new Date(day + 'T00:00:00').toISOString(),
+      })
+      mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+      mocks.updateSegment
+        .mockRejectedValueOnce(changeConflict([{ field: 'surface', concerns: 'way', old: 'Naturweg', new: 'Asphalt' }]))
+        .mockRejectedValueOnce(new Error('response lost'))
+        .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      const close = renderModal(initial)
+      await chooseAsphalt()
+      save()
+      const question = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+      fireEvent.change(question.getByLabelText('Gültig ab'), { target: { value: '2026-10-15' } })
+      fireEvent.change(question.getByLabelText('Notiz (freiwillig)'), { target: { value: 'Meine Notiz' } })
+      fireEvent.click(question.getByRole('button', { name: 'Speichern' }))
+      await question.findByRole('alert')
+      fireEvent.click(question.getByRole('button', { name: 'Speichern' }))
+      await screen.findByDisplayValue('Neu geladen')
+      expect(mocks.updateSegment.mock.calls[2]).toEqual(mocks.updateSegment.mock.calls[1])
+      expect(mocks.updateSegment.mock.calls[2][1].version_change).toMatchObject({
+        valid_from_day: '2026-10-15',
+        note: 'Meine Notiz',
+      })
+      expect(screen.getByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+      expect(mocks.addToast).not.toHaveBeenCalled()
+      expect(close).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
+      save()
+      const next = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+      expect(next.getByLabelText('Notiz (freiwillig)')).toHaveValue('')
+      expect(next.getByLabelText('Gültig ab')).toHaveAttribute(
+        'min',
+        day === '2026-10-15' ? '2026-10-16' : '2026-10-19',
+      )
+    },
+  )
+
+  it('clears the manual version after a lost response and reports its actual start', async () => {
+    const initial = segmentFixture()
+    const fresh = { ...initial, state: 'fresh', current_version_valid_from_at: new Date(2026, 9, 15).toISOString() }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    const close = renderModal(initial)
+    await waitFor(() => expect(direction()).toBeEnabled())
+    const manual = screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ })
+    fireEvent.click(manual)
+    save()
+    const q = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+    fireEvent.change(q.getByLabelText('Gültig ab'), { target: { value: '2026-10-15' } })
+    fireEvent.click(q.getByRole('button', { name: 'Speichern' }))
+    await q.findByRole('alert')
+    fireEvent.click(q.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/Seit dem 15.10.2026, 00:00 gilt eine neue Version/)).toBeInTheDocument()
+    expect(screen.getByText(/nicht mehr angekreuzt/)).toBeInTheDocument()
+    expect(manual).not.toBeChecked()
+    save()
+    expect(close).toHaveBeenCalledOnce()
+    expect(mocks.updateSegment).toHaveBeenCalledTimes(2)
+    expect(mocks.addToast).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pending version for the same start and names the dropped surface after a type change', async () => {
+    const initial = segmentFixture({ segment_type: 'trail', segment_type_meta: { mtb_scale: 'S2' } })
+    const fresh = { ...initial, state: 'fresh', segment_type: 'wintersport', segment_type_meta: {} }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment.mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    renderModal(initial)
+    await chooseAsphalt()
+    await toggleDirection()
+    const manual = screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ })
+    fireEvent.click(manual)
+    save()
+    const q = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+    expect(q.getByText(/Wenn beides Verschiedenes bedeutet/)).toBeInTheDocument()
+    fireEvent.click(q.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/entfallen: Belag\./)).toBeInTheDocument()
+    expect(manual).toBeChecked()
+    expect(screen.queryByText(/nicht mehr angekreuzt/)).toBeNull()
+  })
+
+  it('does not send reverted sport choices or overwrite newer sports on conflict', async () => {
+    const initial = segmentFixture({ segment_type: 'trail', allowed_predicates: [{ sport: 'cycling' }] })
+    const fresh = { ...initial, state: 'fresh', description: 'Neu geladen', allowed_predicates: [{ sport: 'running' }] }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce(fresh)
+    const close = renderModal(initial)
+    await chooseAsphalt()
+    const running = screen.getByRole('checkbox', { name: 'Laufen & Wandern' })
+    fireEvent.click(running)
+    fireEvent.click(running)
+    save()
+    await screen.findByDisplayValue('Neu geladen')
+    save()
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    for (const [, payload] of mocks.updateSegment.mock.calls) expect(payload).not.toHaveProperty('allowed_predicates')
+  })
+
+  it('rejects mistyped years before the first dated version', async () => {
     renderModal()
     await waitFor(() => expect(direction()).toBeEnabled())
     fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
     save()
-    await waitFor(() =>
-      expect(mocks.updateSegment).toHaveBeenCalledWith(
-        'seg-1',
-        expect.objectContaining({
-          state: 'initial-state',
-          version_change: expect.objectContaining({ kind: 'changed_since', comparable: false }),
-        }),
-      ),
+    const q = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+    const date = q.getByLabelText('Gültig ab')
+    expect(date).toHaveAttribute('min', '1900-01-01')
+    for (const value of ['0026-10-15', '1899-12-31']) {
+      fireEvent.change(date, { target: { value } })
+      expect(q.getByRole('alert')).toHaveTextContent('Prüfe das Jahr')
+      expect(q.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    }
+    fireEvent.change(date, { target: { value: '1900-01-01' } })
+    expect(q.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+    expect(mocks.updateSegment).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['2026-10-15T06:59:59Z', '2026-10-14'],
+    ['2026-10-15T07:00:01Z', '2026-10-15'],
+  ])('uses the submitted zone for today at %s', async (now, day) => {
+    const zone = vi.spyOn(taskSchedule, 'browserTimeZone').mockReturnValue('America/Los_Angeles')
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(now) })
+    try {
+      mocks.updateSegment.mockResolvedValueOnce(segmentFixture())
+      const close = renderModal()
+      await waitFor(() => expect(direction()).toBeEnabled())
+      fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
+      save()
+      const q = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+      expect(q.getByLabelText('Gültig ab')).toHaveValue(day)
+      expect(q.getByLabelText('Gültig ab')).toHaveAttribute('max', day)
+      fireEvent.click(q.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(close).toHaveBeenCalledOnce())
+      expect(mocks.updateSegment.mock.calls[0][1].version_change).toMatchObject({
+        time_zone: 'America/Los_Angeles',
+        valid_from_day: day,
+      })
+    } finally {
+      vi.useRealTimers()
+      zone.mockRestore()
+    }
+  })
+
+  it('can date the first surface entry explicitly', async () => {
+    mocks.updateSegment.mockResolvedValueOnce(segmentFixture())
+    const close = renderModal()
+    await chooseAsphalt()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
+    save()
+    const question = within(await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' }))
+    fireEvent.change(question.getByLabelText('Gültig ab'), { target: { value: '2026-10-15' } })
+    fireEvent.click(question.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+      state: 'initial-state',
+      segment_type_meta: { surface: 'Asphalt' },
+      version_change: {
+        kind: 'changed_since',
+        valid_from_day: '2026-10-15',
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        comparable: false,
+      },
+    })
+  })
+
+  it('discards a privacy zone confirmation when a concurrent edit causes 409 segment_changed', async () => {
+    const initial = segmentFixture({ state: 'state-1', visibility: 'private' })
+    const fresh = segmentFixture({ state: 'state-2', visibility: 'private', description: 'Remote' })
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(privacyConflict())
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce(fresh)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SegmentEditModal segment={initial} onClose={vi.fn()} />
+      </QueryClientProvider>,
     )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Geteilt wählen' }))
+    save()
+    press(await latestModal('In einer privaten Zone'), 'Trotzdem freigeben')
+
+    expect(await screen.findByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByDisplayValue('Remote')).toBeInTheDocument())
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    // Re-saving must NOT reuse privacy_zone_confirmed from before the conflict
+    save()
+    await waitFor(() => expect(mocks.updateSegment).toHaveBeenCalledTimes(3))
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      state: 'state-2',
+      visibility: 'shared',
+      access_scope_id: 'scope-1',
+    })
   })
 
   it('changes nothing when the type is changed and set back', async () => {
@@ -503,6 +1014,29 @@ describe('SegmentEditModal', () => {
     await waitFor(() => expect(mocks.updateSegment).toHaveBeenCalled())
     return mocks.updateSegment.mock.calls[0][1].allowed_predicates.map((p: { sport: string }) => p.sport)
   }
+
+  it('retains compatible sports when another editor changes the type', async () => {
+    const initial = segmentFixture({ segment_type: 'trail', allowed_predicates: [{ sport: 'cycling' }] })
+    const fresh = { ...initial, state: 'fresh', segment_type: 'standard', description: 'Neu geladen' }
+    mocks.fetchSegment.mockResolvedValueOnce(initial).mockResolvedValueOnce(fresh)
+    mocks.updateSegment
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce(fresh)
+    const close = renderModal(initial)
+    const running = await screen.findByRole('checkbox', { name: 'Laufen & Wandern' })
+    await waitFor(() => expect(running).toBeEnabled())
+    fireEvent.click(running)
+    save()
+    await screen.findByDisplayValue('Neu geladen')
+    save()
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    const request = mocks.updateSegment.mock.calls[1][1]
+    expect(request.state).toBe('fresh')
+    expect(request.segment_type).toBeUndefined()
+    expect(request.allowed_predicates.map((p: { sport: string }) => p.sport)).toEqual(
+      expect.arrayContaining(['cycling', 'running']),
+    )
+  })
 
   it('brings back the sports of the first type, also after a choice for another one', async () => {
     mocks.updateSegment.mockResolvedValue(segmentFixture())
@@ -594,10 +1128,11 @@ describe('SegmentEditModal', () => {
     expect(screen.getByRole('dialog', { name: 'Segment bearbeiten' }).contains(document.activeElement)).toBe(true)
   })
 
-  it('offers no reversal for a read-only timeline', async () => {
+  it('offers no reversal or new version checkbox for a read-only timeline', async () => {
     renderModal(segmentFixture({ versions_read_only: true }))
     await screen.findByDisplayValue('Privates Segment')
     expect(screen.queryByRole('button', { name: /Richtung umkehren/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Der Weg hat sich verändert/ })).not.toBeInTheDocument()
   })
 
   it('reverses the loaded snapshot and requires confirmation again after a conflict', async () => {

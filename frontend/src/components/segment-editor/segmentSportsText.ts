@@ -3,6 +3,7 @@ import type { SportPredicate } from '@/lib/sportSelection'
 import { segmentEligibleSelectionKeys } from '@/lib/segmentProjection'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import type { SupportedLanguage } from '@/i18n/languages'
+import { predicatesToKeys } from './segmentEdits'
 import type { SegType } from './constants'
 
 /**
@@ -21,7 +22,7 @@ export function segmentSportsText(
   const covered = new Set<string>()
   if (grouped) {
     const eligible = segmentEligibleSelectionKeys(segType)
-    const keys = predicates.map(p => (p.sub_type ? `${p.sport}:${p.sub_type}` : p.sport))
+    const keys = predicatesToKeys(predicates) ?? []
     if (eligible.every(key => keys.includes(key))) return texts.all
     const complete = getVisibleCategories(segType, language).filter(category =>
       isCategoryFullyActive(category.key, keys, eligible),

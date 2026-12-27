@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { AlertTriangle } from 'lucide-react'
 import {
   fetchSegment,
   isImportedLift,
@@ -25,7 +26,8 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { browserTimeZone, zonedDate } from '@/lib/taskSchedule'
+import { formatList } from '@/lib/format'
+import { formatVersionInstant, versionDayLimits } from '@/lib/segmentVersionPeriod'
 import { cn } from '@/lib/utils'
 
 // Shared Components
@@ -36,11 +38,28 @@ import { ClimbTypePills } from './segment-editor/ClimbTypePills'
 import { MapPreview } from './segment-editor/MapPreview'
 import { SportCategoryChips } from './segment-editor/SportCategoryChips'
 import {
+  FIELD_LABELS,
+  nextSegmentChangeDraft,
   SegmentChangeQuestion,
   segmentChangeRefusal,
+  segmentVersionStartError,
+  type SegmentChangeDraft,
   type SegmentChangeRefusal,
+  type SegmentVersionStartErrorReason,
 } from './segment-editor/SegmentChangeQuestion'
-import { SEGMENT_TYPES, selectableSegmentTypes, type ClimbType, type SegType } from './segment-editor/constants'
+import {
+  acceptsClimb,
+  describeManualChanges,
+  editDefaults,
+  editDetailValues,
+  keepOrAdopt,
+  isClimbType,
+  isSegType,
+  mergeSegmentEdits,
+  predicatesToKeys,
+  type ConflictDetails,
+} from './segment-editor/segmentEdits'
+import { selectableSegmentTypes, type ClimbType, type SegType } from './segment-editor/constants'
 import { Pill } from './ui/Pill'
 import { useSportSelectionByType } from './segment-editor/useSportSelectionByType'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
@@ -53,11 +72,14 @@ import {
 } from './segment-editor/segmentSave'
 import VisibilityAccessField from './target-objects/VisibilityAccessField'
 
-const CLIMB_TYPES: readonly ClimbType[] = ['standard', 'bergauf', 'bergab']
-
 interface SaveRequest {
   payload: UpdateSegmentPayload
   publish: boolean
+}
+
+interface QuestionState extends SaveRequest {
+  refusal: SegmentChangeRefusal
+  manualOnly: boolean
 }
 
 interface Props {
@@ -67,12 +89,8 @@ interface Props {
   focusVisibility?: boolean
 }
 
-function isSegType(value: unknown): value is SegType {
-  return typeof value === 'string' && SEGMENT_TYPES.includes(value as SegType)
-}
-
-function isClimbType(value: unknown): value is ClimbType {
-  return typeof value === 'string' && CLIMB_TYPES.includes(value as ClimbType)
+function isSegmentChangedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.json?.code === 'segment_changed'
 }
 
 function swappedClimbTypeOnReverse(
@@ -89,9 +107,11 @@ function withdrawOptions(current: SegmentVisibility): SegmentVisibility[] {
   return current === 'private' ? ['private'] : ['private', current]
 }
 
-/** null when the server only asks something: that is no error for the user. */
+/** null when the server only asks something or reports a handled conflict: that is no generic error. */
 function saveErrorText(error: Error, t: TFunction): string | null {
-  if (isPublishPrivacyConfirmationError(error) || segmentChangeRefusal(error)) return null
+  if (isPublishPrivacyConfirmationError(error) || segmentChangeRefusal(error) || isSegmentChangedError(error)) {
+    return null
+  }
   if (error instanceof ApiError) {
     if (error.json?.code === 'segment_settings_owner_only') return t('segmentEdit.settingsLocked')
     if (error.status === 403) return t('segmentEdit.errors.forbidden')
@@ -99,6 +119,105 @@ function saveErrorText(error: Error, t: TFunction): string | null {
   }
   const detail = refusalDetail(error)
   return detail ? t('segmentEdit.errors.saveWithDetail', { detail }) : t('segmentEdit.errors.save')
+}
+
+function ConflictNoticeBanner({
+  details,
+  reloading,
+  reloadError,
+  onRetry,
+}: {
+  details: ConflictDetails
+  reloading: boolean
+  reloadError: boolean
+  onRetry: () => void
+}) {
+  const { t } = useTranslation()
+  const notice = useRef<HTMLDivElement>(null)
+  useEffect(() => notice.current?.focus(), [])
+  return (
+    <div
+      ref={notice}
+      tabIndex={-1}
+      role="alert"
+      className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+    >
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="font-medium">{t('segmentEdit.conflict.title')}</p>
+        {reloading ? (
+          <p className="flex items-center gap-1.5 text-xs">
+            <Spinner />
+            {t('common.loading')}
+          </p>
+        ) : reloadError ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span>{t('segmentEdit.conflict.reloadFailed')}</span>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="cursor-pointer font-medium text-accent-DEFAULT hover:underline"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-1 text-xs">
+            {details.start && (
+              <p>
+                {t('segmentEdit.conflict.newStart', {
+                  date: formatVersionInstant(details.start, [], { alwaysShowTime: true }),
+                })}
+              </p>
+            )}
+            {details.start === null && <p>{t('segmentEdit.conflict.fromBeginning')}</p>}
+            {details.resetVersion && (
+              <p>{t('segmentEdit.conflict.resetVersion', { field: t('segmentEdit.fields.newVersion') })}</p>
+            )}
+            <p>{t('segmentEdit.conflict.keptEdits')}</p>
+            {details.dropped?.length ? (
+              <p>
+                {t('segmentEdit.conflict.dropped', {
+                  fields: formatList(details.dropped.map(key => t(FIELD_LABELS[key]))),
+                })}
+              </p>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function NewVersionCheckbox({
+  checked,
+  disabled,
+  startedToday,
+  onChange,
+}: {
+  checked: boolean
+  disabled: boolean
+  startedToday: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <label className={cn('flex items-start gap-3', disabled ? 'opacity-50' : 'cursor-pointer')}>
+      <input
+        type="checkbox"
+        checked={checked && !startedToday}
+        onChange={e => onChange(e.target.checked)}
+        disabled={disabled}
+        className="mt-0.5 rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+      />
+      <span className="text-sm text-neutral-700 dark:text-neutral-300">
+        {t('segmentEdit.fields.newVersion')}
+        <span className="block text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+          {startedToday ? t('segmentEdit.fields.newVersionStartedToday') : t('segmentEdit.fields.newVersionHint')}
+        </span>
+      </span>
+    </label>
+  )
 }
 
 const CANCEL_BUTTON =
@@ -170,17 +289,26 @@ export default function SegmentEditModal(props: Props) {
       key={id + ':' + revision}
       {...props}
       segment={snapshot.data}
-      onConflict={() => setRevision(n => n + 1)}
+      onReverseConflict={() => setRevision(n => n + 1)}
     />
   )
 }
 
-function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Props & { onConflict: () => void }) {
+function SegmentEditForm({
+  segment: initialSegment,
+  onClose,
+  focusVisibility,
+  onReverseConflict,
+}: Props & { onReverseConflict: () => void }) {
   const visibilityRef = useRef<HTMLDivElement>(null)
   const qc = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
-  const isCheckpointCourse = segment.course_kind === 'checkpoint_sequence'
+
+  // Baseline snapshot of the open form; updated in place on save conflicts so
+  // user edits survive alongside freshly loaded values and edit state.
+  const [baseline, setBaseline] = useState<Segment>(initialSegment)
+  const isCheckpointCourse = baseline.course_kind === 'checkpoint_sequence'
   const allSportTypes = useMemo(
     () =>
       SPORT_DEFS.map(s => ({
@@ -191,34 +319,41 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
     [language],
   )
 
-  const [name, setName] = useState(segment.name)
-  const [description, setDescription] = useState(segment.description ?? '')
-  const initialDiffColor = (segment.segment_type_meta?.difficulty_color as 'blue' | 'red' | 'black' | null) ?? null
-  const [diffColor, setDiffColor] = useState(initialDiffColor)
-  const [sacScale, setSacScale] = useState((segment.segment_type_meta?.sac_scale as string | null) ?? null)
-  const [mtbScale, setMtbScale] = useState((segment.segment_type_meta?.mtb_scale as string | null) ?? null)
-  const [surface, setSurface] = useState((segment.segment_type_meta?.surface as string | null) ?? null)
+  const initial = editDefaults(baseline)
+  const [name, setName] = useState(initialSegment.name)
+  const [description, setDescription] = useState(initial.description)
+  const initialDetails = editDetailValues(baseline.segment_type_meta)
+  const [diffColor, setDiffColor] = useState(initialDetails.diffColor)
+  const [sacScale, setSacScale] = useState(initialDetails.sacScale)
+  const [mtbScale, setMtbScale] = useState(initialDetails.mtbScale)
+  const [surface, setSurface] = useState(initialDetails.surface)
   const [newVersion, setNewVersion] = useState(false)
-  const [question, setQuestion] = useState<(SaveRequest & { refusal: SegmentChangeRefusal }) | null>(null)
 
-  const rawInitialClimbType = segment.climb_type
+  const [question, setQuestion] = useState<QuestionState | null>(null)
+  const [questionDraft, setQuestionDraft] = useState<SegmentChangeDraft | null>(null)
+  const [serverDateError, setServerDateError] = useState<SegmentVersionStartErrorReason | null>(null)
+
+  const [conflictNotice, setConflictNotice] = useState<ConflictDetails | null>(null)
+  const [reloadingConflict, setReloadingConflict] = useState(false)
+  const [conflictReloadError, setConflictReloadError] = useState(false)
+
+  const rawInitialClimbType = baseline.climb_type
   const initialClimbTypeSupported = isClimbType(rawInitialClimbType)
-  const initialClimbType: ClimbType = initialClimbTypeSupported ? rawInitialClimbType : 'standard'
-  const [climbType, setClimbType] = useState<ClimbType>(initialClimbType)
+  const [climbType, setClimbType] = useState<ClimbType>(initial.climbType)
   const [climbTypeTouched, setClimbTypeTouched] = useState(false)
 
-  const [visibility, setVisibility] = useState<SegmentVisibility>(segment.visibility)
-  const [accessScopeId, setAccessScopeId] = useState<string | null>(segment.access_scope_id ?? null)
-  const [bidirectional, setBidirectional] = useState<boolean>(segment.bidirectional ?? true)
-  const rawInitialSegType = segment.segment_type
+  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility)
+  const [accessScopeId, setAccessScopeId] = useState<string | null>(initial.accessScopeId)
+  const [bidirectional, setBidirectional] = useState(initial.bidirectional)
+  const rawInitialSegType = baseline.segment_type
   const initialSegTypeSupported = isSegType(rawInitialSegType)
-  const initialSegType: SegType = initialSegTypeSupported ? rawInitialSegType : 'standard'
+  const initialSegType = initial.segType
   const [segType, setSegType] = useState<SegType>(initialSegType)
   const [segmentTypeTouched, setSegmentTypeTouched] = useState(false)
-  const [storedSportTypes] = useState(
-    () => segment.allowed_predicates?.map(p => (p.sub_type ? `${p.sport}:${p.sub_type}` : p.sport)) ?? null,
-  )
+  const storedSportTypes = predicatesToKeys(baseline.allowed_predicates)
   const sports = useSportSelectionByType(storedSportTypes, initialSegType, segType)
+  const { startedToday } = versionDayLimits(baseline.current_version_valid_from_at)
+  const canVersion = !isCheckpointCourse && !isImportedLift(baseline) && !baseline.versions_read_only
 
   /**
    * Leaves the direction alone: a correction would take efforts away. Details and sports that do not apply to the new
@@ -227,7 +362,7 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
   function handleSegTypeChange(newType: SegType) {
     setSegmentTypeTouched(true)
     setSegType(newType)
-    setDiffColor(newType === initialSegType ? initialDiffColor : null)
+    setDiffColor(newType === initialSegType ? initialDetails.diffColor : null)
   }
 
   const { openModal } = useModal()
@@ -238,20 +373,70 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
   // Only the publish endpoint makes a segment public.
-  const publishes = segmentPublishAvailable && segment.visibility !== 'public' && visibility === 'public'
+  const publishes = segmentPublishAvailable && baseline.visibility !== 'public' && visibility === 'public'
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
   // An admin may correct the details of someone else's segment, but not what decides about efforts.
-  const settingsLocked = segment.created_by !== me?.user_id
+  const settingsLocked = baseline.created_by !== me?.user_id
+
+  /** Merges a freshly fetched segment snapshot onto the open form, preserving every field the user edited. */
+  function mergeFreshSegment(next: Segment) {
+    const local = buildPayload()
+    const { fresh, meta, retained, conflict } = mergeSegmentEdits(baseline, next, local, newVersion)
+    setConflictNotice(conflict)
+    setName(keepOrAdopt(name, baseline.name, next.name))
+    setDescription(keepOrAdopt(description, initial.description, fresh.description))
+    const details = editDetailValues(meta)
+    setSurface(details.surface)
+    setSacScale(details.sacScale)
+    setMtbScale(details.mtbScale)
+    setDiffColor(details.diffColor)
+    setBidirectional(local.bidirectional ?? fresh.bidirectional)
+    if (local.climb_type === undefined || conflict.dropped.includes('climb_type')) {
+      setClimbType(fresh.climbType)
+      setClimbTypeTouched(false)
+    }
+    if (local.segment_type === undefined) {
+      sports.rebase(fresh.segType, retained)
+      setSegType(fresh.segType)
+      setSegmentTypeTouched(false)
+    }
+    if (!publishes && local.visibility === undefined) {
+      setVisibility(next.visibility)
+      setAccessScopeId(fresh.accessScopeId)
+    }
+    if (conflict.resetVersion) {
+      setNewVersion(false)
+    }
+    setBaseline(next)
+  }
+
+  async function reloadAfterSaveConflict() {
+    setQuestion(null)
+    setQuestionDraft(null)
+    setServerDateError(null)
+    setConflictNotice({})
+    setConflictReloadError(false)
+    invalidateSegmentResults(qc)
+    setReloadingConflict(true)
+    try {
+      const fresh = await fetchSegment(baseline.id, { includeGeoJSON: true })
+      mergeFreshSegment(fresh)
+    } catch {
+      setConflictReloadError(true)
+    } finally {
+      setReloadingConflict(false)
+    }
+  }
 
   /** Contains only what the user changed: the server asks what a change of the settings means. */
   function buildPayload(): UpdateSegmentPayload {
     const payload: UpdateSegmentPayload = {
       ...changedFields(
-        { name: segment.name, description: segment.description ?? '' },
+        { name: baseline.name, description: initial.description },
         { name: name.trim(), description: description.trim() },
       ),
-      ...(publishes ? {} : segmentAccessPatch(segment, visibility, accessScopeId)),
+      ...(publishes ? {} : segmentAccessPatch(baseline, visibility, accessScopeId)),
     }
     if (isCheckpointCourse) return payload
 
@@ -263,10 +448,10 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
         segType,
         initialSegType,
         selection: sports.selection,
-        initialAllowedPredicates: segment.allowed_predicates,
+        initialAllowedPredicates: baseline.allowed_predicates,
         touched: sports.touched,
       }),
-      ...segmentMetaPatch(segType, initialSegType, segment.segment_type_meta, {
+      ...segmentMetaPatch(segType, initialSegType, baseline.segment_type_meta, {
         sac_scale: sacScale,
         mtb_scale: mtbScale,
         surface,
@@ -276,7 +461,7 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
         {
           segment_type: rawInitialSegType,
           climb_type: rawInitialClimbType,
-          bidirectional: segment.bidirectional ?? true,
+          bidirectional: initial.bidirectional,
         },
         {
           segment_type: typeKnown ? segType : rawInitialSegType,
@@ -289,12 +474,13 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
 
   /** Publishing starts when the other changes are saved and the dialog is closed. */
   function finish(publish: boolean) {
+    setQuestion(null)
     onClose()
-    if (publish) askToPublish(segment)
+    if (publish) askToPublish(baseline)
   }
 
   const saveMut = useMutation({
-    mutationFn: ({ payload }: SaveRequest) => updateSegment(segment.id, payload),
+    mutationFn: ({ payload }: SaveRequest) => updateSegment(baseline.id, payload),
     onSuccess: (updated, { publish }) => {
       addToast({
         type: 'success',
@@ -305,41 +491,51 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
       finish(publish)
     },
     onError: (error, { payload, publish }) => {
-      const refusal = segmentChangeRefusal(error)
-      if (refusal) {
-        setQuestion({ refusal, payload, publish })
+      if (isSegmentChangedError(error)) {
+        void reloadAfterSaveConflict()
         return
       }
-      askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
+      const startError = segmentVersionStartError(error)
+      if (startError && question) {
+        setServerDateError(startError)
+        return
+      }
+      const refusal = segmentChangeRefusal(error)
+      if (refusal) {
+        setServerDateError(null)
+        setQuestion({ refusal, payload, publish, manualOnly: false })
+        setQuestionDraft(prev => nextSegmentChangeDraft(prev, refusal.comparableDefault, false))
+        return
+      }
+      if (isPublishPrivacyConfirmationError(error)) {
+        setQuestion(null)
+        askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
+      }
     },
   })
 
   function withState(payload: UpdateSegmentPayload, stateOverride?: string): UpdateSegmentPayload {
-    const needsState =
-      payload.version_change !== undefined ||
-      payload.climb_type !== undefined ||
-      payload.terrain_type !== undefined ||
-      payload.elevation_kind !== undefined ||
-      payload.segment_type !== undefined ||
-      payload.segment_type_meta !== undefined ||
-      payload.allowed_predicates !== undefined ||
-      payload.bidirectional !== undefined ||
-      payload.visibility !== undefined ||
-      payload.access_scope_id !== undefined
-    const state = stateOverride ?? segment.state
+    const state = stateOverride ?? baseline.state
+    const needsState = Object.keys(payload).some(key => key !== 'name' && key !== 'description')
     return needsState && state ? { ...payload, state } : payload
   }
 
   function handleSave() {
+    setConflictNotice(null)
+    setServerDateError(null)
     const payload = buildPayload()
-    if (newVersion) {
-      const zone = browserTimeZone()
-      payload.version_change = {
-        kind: 'changed_since',
-        valid_from_day: zonedDate(new Date(), zone),
-        time_zone: zone,
-        comparable: false,
+    if (newVersion && !startedToday && canVersion) {
+      const refusal: SegmentChangeRefusal = {
+        changed: describeManualChanges(baseline, payload),
+        versions: 1,
+        state: baseline.state,
+        comparableDefault: false,
+        currentVersionValidFromAt: baseline.current_version_valid_from_at ?? null,
+        versionsReadOnly: baseline.versions_read_only,
       }
+      setQuestion({ refusal, payload, publish: publishes, manualOnly: true })
+      setQuestionDraft(prev => nextSegmentChangeDraft(prev, false, true))
+      return
     }
     if (Object.keys(payload).length === 0) finish(publishes)
     else saveMut.mutate({ payload: withState(payload), publish: publishes })
@@ -347,17 +543,17 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
 
   function answerQuestion(change: SegmentVersionChange) {
     if (!question) return
-    setQuestion(null)
+    setServerDateError(null)
     saveMut.mutate({
       payload: withState({ ...question.payload, version_change: change }, question.refusal.state),
       publish: question.publish,
     })
   }
 
-  const conflictGroup = `segment-reverse-${segment.id}`
+  const conflictGroup = `segment-reverse-${baseline.id}`
   const reverseMutation = useMutation({
     onMutate: () => clearGroup(conflictGroup),
-    mutationFn: (state: string) => reverseSegment(segment.id, state),
+    mutationFn: (state: string) => reverseSegment(baseline.id, state),
     onSuccess: () => {
       addToast({
         type: 'success',
@@ -368,7 +564,7 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
       onClose()
     },
     onError: error => {
-      if (error instanceof ApiError && error.status === 409 && error.json?.code === 'segment_changed') {
+      if (isSegmentChangedError(error)) {
         addToast({
           type: 'error',
           title: t('segmentEdit.toasts.changed'),
@@ -377,7 +573,7 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
           duration: 0,
         })
         invalidateSegmentResults(qc)
-        onConflict()
+        onReverseConflict()
         return
       }
       addToast({ type: 'error', title: t('segmentEdit.toasts.reverseFailed'), duration: 0 })
@@ -391,18 +587,18 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
   const errorText = saveMut.error ? saveErrorText(saveMut.error, t) : null
 
   // A request that runs cannot be taken back, so the dialog stays until it ends.
-  const isSaving = saveMut.isPending || reverseMutation.isPending
+  const isSaving = saveMut.isPending || reverseMutation.isPending || reloadingConflict
   function handleClose() {
     if (!isSaving) onClose()
   }
 
   function handleReverse() {
-    const state = segment.state
+    const state = baseline.state
     if (!state) return
-    const swap = swappedClimbTypeOnReverse(segment)
+    const swap = swappedClimbTypeOnReverse(baseline)
     const effortMsg = swap
       ? t(
-          segment.effort_count > 0
+          baseline.effort_count > 0
             ? 'segmentEdit.modals.reverseWithEffortsAndSwap'
             : 'segmentEdit.modals.reverseMessageAndSwap',
           {
@@ -410,7 +606,7 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
             to: t(`segmentDetail.climbTypes.${swap.to}`),
           },
         )
-      : segment.effort_count > 0
+      : baseline.effort_count > 0
         ? t('segmentEdit.modals.reverseWithEfforts')
         : t('segmentEdit.modals.reverseMessage')
     openModal({
@@ -430,181 +626,194 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
   return (
     <>
       <SegmentEditShell onClose={handleClose}>
+        {conflictNotice && (
+          <ConflictNoticeBanner
+            details={conflictNotice}
+            reloading={reloadingConflict}
+            reloadError={conflictReloadError}
+            onRetry={() => void reloadAfterSaveConflict()}
+          />
+        )}
+
         {/* Map Preview */}
         <MapPreview
-          geojsonTrack={segment.track_geojson || ''}
+          geojsonTrack={baseline.track_geojson || ''}
           height="160px"
           className="mb-2 rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-800"
         />
 
-        <input
-          value={name}
-          onChange={e => setName(e.target.value)}
-          placeholder={t('segmentEdit.fields.name')}
-          className={AUTH_INPUT_CLASS}
-        />
+        <fieldset disabled={isSaving} className="min-w-0 space-y-4">
+          <input
+            aria-label={t('segmentEdit.fields.name')}
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder={t('segmentEdit.fields.name')}
+            className={AUTH_INPUT_CLASS}
+          />
 
-        <textarea
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-          placeholder={t('segmentEdit.fields.description')}
-          rows={2}
-          className={`${AUTH_INPUT_CLASS} resize-none`}
-        />
+          <textarea
+            aria-label={t('segmentEdit.fields.description')}
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            placeholder={t('segmentEdit.fields.description')}
+            rows={2}
+            className={`${AUTH_INPUT_CLASS} resize-none`}
+          />
 
-        {isCheckpointCourse && (
-          <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {t('segmentEdit.checkpointGeometryLocked')}
-          </p>
-        )}
+          {isCheckpointCourse && (
+            <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+              {t('segmentEdit.checkpointGeometryLocked')}
+            </p>
+          )}
 
-        {!isCheckpointCourse && me && settingsLocked && (
-          <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {t('segmentEdit.settingsLocked')}
-          </p>
-        )}
+          {!isCheckpointCourse && me && settingsLocked && (
+            <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+              {t('segmentEdit.settingsLocked')}
+            </p>
+          )}
 
-        {/* Segment type picker */}
-        {!isCheckpointCourse && (
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-              {t('segmentEdit.fields.segmentType')}
-            </label>
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('segmentEdit.fields.segmentType')}>
-              {selectableSegmentTypes(initialSegType === 'lap').map(type => (
-                <Pill
-                  key={type}
-                  active={segType === type}
-                  onClick={() => handleSegTypeChange(type)}
-                  role="radio"
-                  ariaChecked={segType === type}
-                  disabled={settingsLocked}
-                >
-                  {t(`segmentDetail.types.${type}`)}
-                </Pill>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {!isCheckpointCourse && (
-          <div className="space-y-4">
-            <DifficultySelects
-              segType={segType}
-              sacScale={sacScale}
-              mtbScale={mtbScale}
-              onChange={(f, v) => (f === 'sac' ? setSacScale(v) : setMtbScale(v))}
-            />
-
-            <SurfaceDropdown segType={segType} value={surface} onChange={setSurface} />
-
-            <DifficultyColorPicker segType={segType} value={diffColor} onChange={setDiffColor} />
-          </div>
-        )}
-
-        <div className="space-y-3">
-          {!isCheckpointCourse && (segType === 'standard' || segType === 'trail') && (
+          {/* Segment type picker */}
+          {!isCheckpointCourse && (
             <div className="space-y-1.5">
               <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-                {t('segmentEdit.fields.climbType')}
+                {t('segmentEdit.fields.segmentType')}
               </label>
-              <ClimbTypePills
-                segType={segType}
-                value={climbType}
-                onChange={value => {
-                  setClimbTypeTouched(true)
-                  setClimbType(value)
-                }}
-              />
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="radiogroup"
+                aria-label={t('segmentEdit.fields.segmentType')}
+              >
+                {selectableSegmentTypes(initialSegType === 'lap').map(type => (
+                  <Pill
+                    key={type}
+                    active={segType === type}
+                    onClick={() => handleSegTypeChange(type)}
+                    role="radio"
+                    ariaChecked={segType === type}
+                    disabled={settingsLocked}
+                  >
+                    {t(`segmentDetail.types.${type}`)}
+                  </Pill>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* Bidirectional toggle — only shown for non-lap segments (lap = closed loop) */}
-          {!isCheckpointCourse && segType !== 'lap' && (
-            <label className={cn('flex items-center gap-2', settingsLocked ? 'opacity-50' : 'cursor-pointer')}>
-              <input
-                type="checkbox"
-                checked={bidirectional}
-                onChange={e => setBidirectional(e.target.checked)}
-                disabled={settingsLocked}
-                className="rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+          {!isCheckpointCourse && (
+            <div className="space-y-4">
+              <DifficultySelects
+                segType={segType}
+                sacScale={sacScale}
+                mtbScale={mtbScale}
+                onChange={(f, v) => (f === 'sac' ? setSacScale(v) : setMtbScale(v))}
               />
-              <span className="text-sm text-neutral-700 dark:text-neutral-300">
-                {t('segmentEdit.fields.bidirectional')}
-              </span>
-            </label>
+
+              <SurfaceDropdown segType={segType} value={surface} onChange={setSurface} />
+
+              <DifficultyColorPicker segType={segType} value={diffColor} onChange={setDiffColor} />
+            </div>
           )}
-        </div>
 
-        {/* This dialog cannot create a new version of a checkpoint course. */}
-        {!isCheckpointCourse && (
-          <fieldset disabled={settingsLocked} className={cn('min-w-0 space-y-1.5', settingsLocked && 'opacity-50')}>
-            <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-              {t('segmentEdit.fields.allowedSports')}
-            </label>
-            <SportCategoryChips
-              segType={segType}
-              activeTypes={sports.selection}
-              onToggleCategory={sports.toggleCategory}
-              onSetAll={sports.chooseAll}
-              availableSportTypes={allSportTypes}
-              showDetailPicker
-              onToggleSportType={sports.toggleSport}
+          <div className="space-y-3">
+            {!isCheckpointCourse && acceptsClimb(segType) && (
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+                  {t('segmentEdit.fields.climbType')}
+                </label>
+                <ClimbTypePills
+                  segType={segType}
+                  value={climbType}
+                  onChange={value => {
+                    setClimbTypeTouched(true)
+                    setClimbType(value)
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Bidirectional toggle — only shown for non-lap segments (lap = closed loop) */}
+            {!isCheckpointCourse && segType !== 'lap' && (
+              <label className={cn('flex items-center gap-2', settingsLocked ? 'opacity-50' : 'cursor-pointer')}>
+                <input
+                  type="checkbox"
+                  checked={bidirectional}
+                  onChange={e => setBidirectional(e.target.checked)}
+                  disabled={settingsLocked}
+                  className="rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+                />
+                <span className="text-sm text-neutral-700 dark:text-neutral-300">
+                  {t('segmentEdit.fields.bidirectional')}
+                </span>
+              </label>
+            )}
+          </div>
+
+          {/* This dialog cannot create a new version of a checkpoint course. */}
+          {!isCheckpointCourse && (
+            <fieldset disabled={settingsLocked} className={cn('min-w-0 space-y-1.5', settingsLocked && 'opacity-50')}>
+              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+                {t('segmentEdit.fields.allowedSports')}
+              </label>
+              <SportCategoryChips
+                segType={segType}
+                activeTypes={sports.selection}
+                onToggleCategory={sports.toggleCategory}
+                onSetAll={sports.chooseAll}
+                availableSportTypes={allSportTypes}
+                showDetailPicker
+                onToggleSportType={sports.toggleSport}
+              />
+            </fieldset>
+          )}
+
+          <div ref={visibilityRef} className="space-y-2">
+            <VisibilityAccessField
+              visibility={visibility}
+              accessScopeId={accessScopeId}
+              options={canPublish(baseline) ? undefined : withdrawOptions(baseline.visibility)}
+              onChange={next => {
+                setVisibility(next.visibility as SegmentVisibility)
+                setAccessScopeId(next.access_scope_id ?? null)
+              }}
             />
-          </fieldset>
-        )}
+            {publishes && <p className="text-xs text-amber-600 dark:text-amber-400">{t('segmentEdit.publishHint')}</p>}
+          </div>
 
-        <div ref={visibilityRef} className="space-y-2">
-          <VisibilityAccessField
-            visibility={visibility}
-            accessScopeId={accessScopeId}
-            options={canPublish(segment) ? undefined : withdrawOptions(segment.visibility)}
-            onChange={next => {
-              setVisibility(next.visibility as SegmentVisibility)
-              setAccessScopeId(next.access_scope_id ?? null)
-            }}
-          />
-          {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
-        </div>
-
-        {!isCheckpointCourse && (
-          <label className={cn('flex items-start gap-3', settingsLocked ? 'opacity-50' : 'cursor-pointer')}>
-            <input
-              type="checkbox"
+          {canVersion && (
+            <NewVersionCheckbox
               checked={newVersion}
-              onChange={e => setNewVersion(e.target.checked)}
-              disabled={settingsLocked}
-              className="mt-0.5 rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+              disabled={settingsLocked || startedToday}
+              startedToday={startedToday}
+              onChange={setNewVersion}
             />
-            <span className="text-sm text-neutral-700 dark:text-neutral-300">
-              {t('segmentEdit.fields.newVersion')}
-              <span className="block text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                {t('segmentEdit.fields.newVersionHint')}
-              </span>
-            </span>
-          </label>
+          )}
+        </fieldset>
+
+        {!question && errorText && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {errorText}
+          </p>
         )}
 
-        {errorText && <p className="text-sm text-red-600 dark:text-red-400">{errorText}</p>}
-
-        <div className="flex gap-2 items-center justify-between pt-2">
-          {!isCheckpointCourse && segType !== 'lap' && !isImportedLift(segment) && !segment.versions_read_only && (
+        <div className="flex flex-wrap gap-2 items-center justify-between pt-2">
+          {canVersion && segType !== 'lap' && (
             <button
               type="button"
               onClick={handleReverse}
-              disabled={isSaving || settingsLocked || !segment.state}
+              disabled={isSaving || settingsLocked || !baseline.state}
               className="cursor-pointer rounded-lg border border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-1.5 text-sm text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               ⇄ {t('segmentEdit.actions.reverseDirection')}
             </button>
           )}
-          <div className="flex gap-2">
-            <button onClick={onClose} disabled={isSaving} className={CANCEL_BUTTON}>
+          <div className="flex gap-2 ml-auto">
+            <button type="button" onClick={onClose} disabled={isSaving} className={CANCEL_BUTTON}>
               {t('common.cancel')}
             </button>
             <button
+              type="button"
               onClick={handleSave}
-              disabled={!name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving}
+              disabled={!name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving || conflictReloadError}
               className={PRIMARY_BUTTON}
             >
               {saveMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
@@ -612,12 +821,25 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
           </div>
         </div>
       </SegmentEditShell>
-      {question && (
+      {question && questionDraft && (
         <SegmentChangeQuestion
           refusal={question.refusal}
+          manualOnly={question.manualOnly}
           segmentType={initialSegType}
+          draft={questionDraft}
+          onDraftChange={next => {
+            if (next.validFromDay !== questionDraft.validFromDay) setServerDateError(null)
+            setQuestionDraft(next)
+          }}
+          serverDateError={serverDateError}
+          saveError={segmentVersionStartError(saveMut.error) ? null : errorText}
+          isPending={saveMut.isPending}
           onAnswer={answerQuestion}
-          onBack={() => setQuestion(null)}
+          onBack={() => {
+            saveMut.reset()
+            setServerDateError(null)
+            setQuestion(null)
+          }}
         />
       )}
     </>

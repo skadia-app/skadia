@@ -1,5 +1,6 @@
 import type { Segment, SegmentVisibility, UpdateSegmentPayload } from '@/api/segments'
-import { SURFACE_SEGMENT_TYPES, type SegType } from './constants'
+import type { SegType } from './constants'
+import { acceptsDetail, sameSportPredicates, WAY_DETAIL_KEYS, type SegmentMetaKey } from './segmentEdits'
 import type { SportPredicate } from '@/lib/sportSelection'
 import { segmentPredicatesForSelection, segmentSportGroupForSelection } from '@/lib/segmentProjection'
 
@@ -35,12 +36,10 @@ export function buildExistingSegmentSportPatch(args: {
   if (!eligibilityTouched) {
     return {}
   }
-  if (args.segType === 'lift') {
-    return { allowed_predicates: null }
-  }
-  return {
-    allowed_predicates: segmentPredicatesForSelection(args.segType, args.selection),
-  }
+  // Explicit null on a type change also clears the legacy sport group.
+  if (args.segType === 'lift') return { allowed_predicates: null }
+  const next = segmentPredicatesForSelection(args.segType, args.selection)
+  return sameSportPredicates(args.initialAllowedPredicates, next) ? {} : { allowed_predicates: next }
 }
 
 /** The entries of next that differ from initial. */
@@ -60,15 +59,6 @@ export function segmentAccessPatch(
   return { visibility, access_scope_id: nextScopeId }
 }
 
-type SegmentMetaKey = 'sac_scale' | 'mtb_scale' | 'surface' | 'difficulty_color'
-
-const META_SEGMENT_TYPES: Record<SegmentMetaKey, readonly SegType[]> = {
-  sac_scale: ['trail'],
-  mtb_scale: ['trail'],
-  surface: SURFACE_SEGMENT_TYPES,
-  difficulty_color: ['trail', 'wintersport'],
-}
-
 /**
  * Contains the details only when one was edited or the segment type changed.
  * A new type drops the details that do not apply to it. Unknown keys stay.
@@ -81,8 +71,8 @@ export function segmentMetaPatch(
 ): Pick<UpdateSegmentPayload, 'segment_type_meta'> {
   const meta: Record<string, unknown> = { ...initialMeta }
   let changed = false
-  for (const key of Object.keys(META_SEGMENT_TYPES) as SegmentMetaKey[]) {
-    const applies = META_SEGMENT_TYPES[key].includes(segType)
+  for (const key of WAY_DETAIL_KEYS) {
+    const applies = acceptsDetail(segType, key)
     if (!applies && segType === initialSegType) continue
     const value = applies ? edited[key] : null
     if (value === (meta[key] ?? null)) continue

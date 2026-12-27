@@ -6436,7 +6436,17 @@
       "bidirectional": "Emparejar en ambas direcciones",
       "allowedSports": "Tipos de deporte permitidos",
       "newVersion": "El camino ha cambiado",
-      "newVersionHint": "Desde ahora se aplica una nueva versión del segmento. Los tiempos existentes se quedan en la anterior."
+      "newVersionHint": "Al guardar eliges el día a partir del cual se aplica la nueva versión. Los tiempos anteriores se quedan en la antigua.",
+      "newVersionStartedToday": "La versión actual empezó hoy. Hoy no se puede crear otra."
+    },
+    "conflict": {
+      "title": "El segmento ha cambiado mientras tanto",
+      "newStart": "Desde el {{date}} se aplica una nueva versión.",
+      "fromBeginning": "La versión actual se aplica ahora desde el principio.",
+      "resetVersion": "Por eso se ha desmarcado la casilla «{{field}}».",
+      "dropped": "Estos cambios no se aplican al nuevo tipo de segmento y se han descartado: {{fields}}.",
+      "keptEdits": "Se han cargado los nuevos valores. Tus campos modificados se mantienen — revísalos y vuelve a guardar.",
+      "reloadFailed": "No se pudo cargar el estado actual."
     },
     "toasts": {
       "updated": "Segmento actualizado",
@@ -6460,28 +6470,44 @@
       "allSports": "todos los deportes",
       "noSports": "ninguno",
       "becomes": "pasa a ser",
-      "onlyToday": "Solo afecta a la versión actual. Las versiones anteriores se quedan como están.",
+      "yesSince": "Sí, desde el",
+      "appliesSince": "Se aplica desde el",
+      "dateLabel": "Válido desde",
+      "newVersionEffect": "Las actividades desde este día cuentan para la nueva versión. Los tiempos anteriores se quedan en la antigua.",
+      "comparable": "Los tiempos siguen siendo comparables (una clasificación común)",
+      "noteLabel": "Nota (opcional)",
+      "noteTooLong": "La nota puede tener como máximo 500 caracteres.",
+      "startedToday": "La versión actual empezó hoy. No es posible crear otra a partir de hoy — solo puedes corregirla.",
+      "errors": {
+        "beforeMinimum": "Comprueba el año. La primera fecha posible es el 1 de enero de 1900.",
+        "dateRequired": "Elige una fecha válida.",
+        "future": "La fecha no puede estar en el futuro.",
+        "notAfterPrevious": "La fecha debe ser posterior al inicio de la versión actual ({{date}}). No se puede insertar una versión entre dos anteriores.",
+        "notAfterPreviousGeneric": "La fecha debe ser posterior al inicio de la versión actual. No se puede insertar una versión entre dos anteriores.",
+        "readOnly": "No se pueden crear nuevas versiones para este historial."
+      },
       "way": {
-        "title": "¿El dato era incorrecto o ha cambiado el camino?",
-        "wrong": "El dato era incorrecto",
-        "wrongEffect": "Se corrige el dato. Los tiempos y la clasificación se quedan como están.",
-        "new": "El camino ha cambiado",
-        "newEffect": "Desde ahora se aplica una nueva versión con su propia clasificación. Los tiempos existentes se quedan en la anterior."
+        "title": "¿Ha cambiado el camino?",
+        "wrong": "No, el dato era incorrecto",
+        "wrongFieldEffect": "Se corrige el campo «{{field}}». Los tiempos y la clasificación se quedan como están.",
+        "wrongEffect": "Se corrigen los datos. Los tiempos y la clasificación se quedan como están.",
+        "wrongMultiSince": "No, en la versión desde el {{date}} el dato era incorrecto",
+        "wrongMultiFromStart": "No, en la versión desde el principio el dato era incorrecto"
       },
       "rules": {
         "title": "¿Desde cuándo se aplica?",
         "wrong": "Estaba mal configurado",
         "wrongEffect": "El ajuste se corrige también para las actividades pasadas. Se evalúan de nuevo, así que pueden desaparecer o añadirse tiempos. La clasificación sigue siendo la misma.",
-        "new": "Se aplica desde ahora",
-        "newEffect": "Desde ahora se aplica una nueva versión. Los tiempos existentes se quedan y la clasificación continúa."
+        "wrongMultiSince": "En la versión desde el {{date}} estaba mal configurado",
+        "wrongMultiFromStart": "En la versión desde el principio estaba mal configurado"
       },
       "both": {
-        "title": "¿Los datos eran incorrectos o ha cambiado el camino?",
-        "wrong": "Los datos eran incorrectos",
+        "title": "¿Ha cambiado el camino?",
+        "wrong": "No, los datos eran incorrectos",
         "wrongEffect": "Todo se corrige también para las actividades pasadas. Se evalúan de nuevo, así que pueden desaparecer o añadirse tiempos. La clasificación sigue siendo la misma.",
-        "new": "El camino ha cambiado",
-        "newEffect": "Desde ahora se aplica una nueva versión con su propia clasificación. Los tiempos existentes se quedan en la anterior.",
-        "hint": "La respuesta vale para todos los cambios. Si se dan ambos casos, vuelve atrás, guarda primero solo la corrección y después el resto."
+        "wrongMultiSince": "No, en la versión desde el {{date}} los datos eran incorrectos",
+        "wrongMultiFromStart": "No, en la versión desde el principio los datos eran incorrectos",
+        "hint": "Si ambas cosas significan algo distinto, vuelve atrás y guárdalas una tras otra, primero la corrección."
       }
     },
     "errors": {

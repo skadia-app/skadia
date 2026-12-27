@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -7,7 +8,12 @@ import { SURFACE_DROPDOWN_OPTIONS, type SegType } from './constants'
 import { segmentSportsText } from './segmentSportsText'
 import type { SportPredicate } from '@/lib/sportSelection'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { browserTimeZone, zonedDate } from '@/lib/taskSchedule'
+import { localeForLanguage } from '@/i18n/languages'
+import { EARLIEST_VERSION_DAY, formatVersionInstant, versionDayLimits } from '@/lib/segmentVersionPeriod'
+import { cn } from '@/lib/utils'
+
+const MAX_NOTE_CHARS = 500
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /** What the server wants to know before it stores the changes. */
 export interface SegmentChangeRefusal {
@@ -18,6 +24,33 @@ export interface SegmentChangeRefusal {
   comparableDefault: boolean
   currentVersionValidFromAt: string | null
   versionsReadOnly?: boolean
+}
+
+export type SegmentVersionStartErrorReason = 'future' | 'not_after_previous' | 'read_only'
+
+export interface SegmentChangeDraft {
+  choice: 'changed_since' | 'correction' | null
+  validFromDay: string
+  comparable: boolean
+  comparableTouched: boolean
+  fromManualOnly: boolean
+  note: string
+}
+
+/** Going back keeps the answers, but a new question can have a different default. */
+export function nextSegmentChangeDraft(
+  prev: SegmentChangeDraft | null,
+  comparableDefault: boolean,
+  manualOnly: boolean,
+): SegmentChangeDraft {
+  return {
+    choice: manualOnly ? 'changed_since' : prev?.fromManualOnly ? null : (prev?.choice ?? null),
+    validFromDay: prev?.validFromDay ?? versionDayLimits(null).today,
+    comparable: prev?.comparableTouched ? prev.comparable : !manualOnly && comparableDefault,
+    comparableTouched: prev?.comparableTouched ?? false,
+    fromManualOnly: manualOnly,
+    note: prev?.note ?? '',
+  }
 }
 
 /** The refusal in a failed request that needs an answer about its changes, otherwise null. */
@@ -34,150 +67,512 @@ export function segmentChangeRefusal(error: unknown): SegmentChangeRefusal | nul
   }
 }
 
+/** Extracts the date-boundary refusal reason returned by the server for a version start date, or null. */
+export function segmentVersionStartError(error: unknown): SegmentVersionStartErrorReason | null {
+  if (!(error instanceof ApiError)) return null
+  if (error.json?.code === 'segment_versions_read_only') return 'read_only'
+  if (error.json?.code !== 'segment_version_start_invalid') return null
+  const reason = error.json.reason
+  if (reason === 'future' || reason === 'not_after_previous') return reason
+  return null
+}
+
 interface Props {
   refusal: SegmentChangeRefusal
+  /** When true, shows only the first part ("Ja, seit [Datum]") without the correction choice. */
+  manualOnly?: boolean
   /** Type of the segment before the change. */
   segmentType: SegType
+  draft: SegmentChangeDraft
+  onDraftChange: (next: SegmentChangeDraft) => void
+  saveError: string | null
+  serverDateError?: SegmentVersionStartErrorReason | null
+  isPending?: boolean
   onAnswer: (change: SegmentVersionChange) => void
   onBack: () => void
 }
 
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
   segment_type: 'segmentEdit.fields.segmentType',
   allowed_predicates: 'segmentEdit.fields.allowedSports',
   bidirectional: 'segmentEdit.fields.bidirectional',
   surface: 'segmentEditor.sidebar.surface',
+  climb_type: 'segmentEdit.fields.climbType',
   sac_scale: 'segmentEditor.sidebar.sacScale',
   mtb_scale: 'segmentEditor.sidebar.mtbScale',
   difficulty_color: 'segmentEditor.sidebar.difficulty',
 }
 
-/** Asks whether the stored values were wrong or whether the new ones apply from now on. Nothing is preselected. */
-export function SegmentChangeQuestion({ refusal, segmentType, onAnswer, onBack }: Props) {
-  const { t, i18n } = useTranslation()
-  const language = supportedLanguageFrom(i18n.language)
-  const { changed, versions } = refusal
+type QuestionTopic = 'way' | 'rules' | 'both'
 
+function formatChangeValue(field: string, value: unknown, t: ReturnType<typeof useTranslation>['t']): string {
+  if (value == null || value === '') return t('segmentEdit.change.noValue')
+  if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no')
+  const text = String(value)
+  if (field === 'segment_type') return t(`segmentDetail.types.${text}`)
+  if (field === 'difficulty_color') return t(`segmentEditor.difficultyColors.${text}`, { defaultValue: text })
+  if (field === 'surface' && SURFACE_DROPDOWN_OPTIONS.includes(text)) return t(`segmentsList.surfaces.${text}`)
+  return text
+}
+
+/** null when the change follows from the new type: all sports before and after. */
+function formatChangeValues(
+  change: SegmentFieldChange,
+  segmentType: SegType,
+  newType: SegType,
+  language: ReturnType<typeof supportedLanguageFrom>,
+  t: ReturnType<typeof useTranslation>['t'],
+): [string, string] | null {
+  if (change.field !== 'allowed_predicates') {
+    return [formatChangeValue(change.field, change.old, t), formatChangeValue(change.field, change.new, t)]
+  }
+  const texts = { all: t('segmentEdit.change.allSports'), none: t('segmentEdit.change.noSports') }
+  const describe = (value: unknown, type: SegType, grouped: boolean) =>
+    value == null
+      ? t('segmentEdit.change.anySport')
+      : segmentSportsText(value as SportPredicate[], type, language, texts, grouped)
+  const both = (grouped: boolean): [string, string] => [
+    describe(change.old, segmentType, grouped),
+    describe(change.new, newType, grouped),
+  ]
+  // Groups can hide a difference in a subtype.
+  const [before, after] = both(true)
+  if (before !== after) return [before, after]
+  return before === texts.all ? null : both(false)
+}
+
+function versionStartErrorText(
+  reason: SegmentVersionStartErrorReason,
+  currentStartLabel: string | null,
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
+  switch (reason) {
+    case 'future':
+      return t('segmentEdit.change.errors.future')
+    case 'not_after_previous':
+      return currentStartLabel
+        ? t('segmentEdit.change.errors.notAfterPrevious', { date: currentStartLabel })
+        : t('segmentEdit.change.errors.notAfterPreviousGeneric')
+    case 'read_only':
+      return t('segmentEdit.change.errors.readOnly')
+  }
+}
+
+function versionDateFeedback(
+  day: string,
+  limits: ReturnType<typeof versionDayLimits>,
+  readOnly: boolean,
+  serverError: SegmentVersionStartErrorReason | null | undefined,
+  startLabel: string | null,
+  t: ReturnType<typeof useTranslation>['t'],
+) {
+  const { minDay, today, startedToday } = limits
+  if (readOnly || startedToday) {
+    const blockedMessage = readOnly ? t('segmentEdit.change.errors.readOnly') : t('segmentEdit.change.startedToday')
+    return { blockedMessage, dateError: null }
+  }
+  if (DATE_RE.test(day) && day < EARLIEST_VERSION_DAY) {
+    return { blockedMessage: null, dateError: t('segmentEdit.change.errors.beforeMinimum') }
+  }
+  let reason = serverError
+  if (day > today) reason = 'future'
+  if (day < minDay) reason = 'not_after_previous'
+  const dateError = !DATE_RE.test(day)
+    ? t('segmentEdit.change.errors.dateRequired')
+    : reason
+      ? versionStartErrorText(reason, startLabel, t)
+      : null
+  return { blockedMessage: null, dateError }
+}
+
+function resolveQuestionTopic(changed: SegmentFieldChange[]): QuestionTopic {
   const changesWay = changed.some(change => change.concerns === 'way')
   const changesRules = changed.some(change => change.concerns === 'rules')
-  const topic = changesWay ? (changesRules ? 'both' : 'way') : 'rules'
-  const newType = changed.find(change => change.field === 'segment_type')?.new ?? segmentType
+  if (changesWay && changesRules) return 'both'
+  return changesWay ? 'way' : 'rules'
+}
 
-  function valueText(field: string, value: unknown): string {
-    if (value == null || value === '') return t('segmentEdit.change.noValue')
-    if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no')
-    const text = String(value)
-    if (field === 'segment_type') return t(`segmentDetail.types.${text}`)
-    if (field === 'difficulty_color') return t(`segmentEditor.difficultyColors.${text}`, { defaultValue: text })
-    if (field === 'surface' && SURFACE_DROPDOWN_OPTIONS.includes(text)) return t(`segmentsList.surfaces.${text}`)
-    return text
-  }
+function resolveCorrectionCopy(
+  topic: QuestionTopic,
+  changed: SegmentFieldChange[],
+  versions: number,
+  currentStartLabel: string | null,
+  t: ReturnType<typeof useTranslation>['t'],
+): { label: string; effect: string } {
+  const wayFields = changed.filter(c => c.concerns === 'way')
+  const singleWayLabel =
+    topic === 'way' && wayFields.length === 1
+      ? FIELD_LABELS[wayFields[0].field]
+        ? t(FIELD_LABELS[wayFields[0].field])
+        : wayFields[0].field
+      : null
+  const label =
+    versions > 1
+      ? currentStartLabel
+        ? t(`segmentEdit.change.${topic}.wrongMultiSince`, { date: currentStartLabel })
+        : t(`segmentEdit.change.${topic}.wrongMultiFromStart`)
+      : t(`segmentEdit.change.${topic}.wrong`)
+  const effect = singleWayLabel
+    ? t('segmentEdit.change.way.wrongFieldEffect', { field: singleWayLabel })
+    : t(`segmentEdit.change.${topic}.wrongEffect`)
+  return { label, effect }
+}
 
-  /** null when the change follows from the new type: all sports before and after. */
-  function valueTexts(change: SegmentFieldChange): [string, string] | null {
-    if (change.field !== 'allowed_predicates') {
-      return [valueText(change.field, change.old), valueText(change.field, change.new)]
-    }
-    const texts = { all: t('segmentEdit.change.allSports'), none: t('segmentEdit.change.noSports') }
-    const describe = (value: unknown, type: SegType, grouped: boolean) =>
-      value == null
-        ? t('segmentEdit.change.anySport')
-        : segmentSportsText(value as SportPredicate[], type, language, texts, grouped)
-    const both = (grouped: boolean): [string, string] => [
-      describe(change.old, segmentType, grouped),
-      describe(change.new, newType as SegType, grouped),
-    ]
-    // Groups can hide a difference in a subtype.
-    const [before, after] = both(true)
-    if (before !== after) return [before, after]
-    return before === texts.all ? null : both(false)
-  }
+interface VisibleChange {
+  change: SegmentFieldChange
+  before: string
+  after: string
+}
 
-  const answers = [
-    {
-      kind: 'correction',
-      label: t(`segmentEdit.change.${topic}.wrong`),
-      effect: t(`segmentEdit.change.${topic}.wrongEffect`),
-    },
-    {
-      kind: 'changed_since',
-      label: t(`segmentEdit.change.${topic}.new`),
-      effect: t(`segmentEdit.change.${topic}.newEffect`),
-    },
-  ] as const
+function ChangedFieldsList({ id, items }: { id: string; items: VisibleChange[] }) {
+  const { t } = useTranslation()
+  if (items.length === 0) return null
+  return (
+    <dl id={id} className="space-y-2 text-sm">
+      {items.map(({ change, before, after }) => {
+        const label = FIELD_LABELS[change.field]
+        return (
+          <div key={change.field}>
+            <dt className="text-xs text-neutral-500 dark:text-neutral-400">{label ? t(label) : change.field}</dt>
+            <dd className="break-words">
+              <span className="text-neutral-500 dark:text-neutral-400">{before}</span>
+              <span aria-hidden> → </span>
+              <span className="sr-only">{t('segmentEdit.change.becomes')}</span>
+              <span className="font-medium">{after}</span>
+            </dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
 
-  function choose(kind: 'correction' | 'changed_since') {
-    if (kind === 'correction') {
+function NewVersionOptionCard({
+  radioName,
+  manualOnly,
+  sincePrefix,
+  draft,
+  limits,
+  blockedMessage,
+  dateError,
+  noteTooLong,
+  isPending,
+  onUpdateDraft,
+}: {
+  radioName: string
+  manualOnly: boolean
+  sincePrefix: string
+  draft: SegmentChangeDraft
+  limits: ReturnType<typeof versionDayLimits>
+  blockedMessage: string | null
+  dateError: string | null
+  noteTooLong: boolean
+  isPending: boolean
+  onUpdateDraft: (patch: Partial<SegmentChangeDraft>) => void
+}) {
+  const idPrefix = useId()
+  const noteId = `${idPrefix}-note`
+  const noteErrorId = `${idPrefix}-note-error`
+  const { today, minDay } = limits
+  const newVersionBlocked = Boolean(blockedMessage)
+  const { t } = useTranslation()
+  const dateInputId = `${idPrefix}-date`
+  const dateErrorId = `${idPrefix}-date-error`
+  const comparableId = `${idPrefix}-comparable`
+  const disabled = newVersionBlocked || isPending
+  const isSelected = draft.choice === 'changed_since' && !newVersionBlocked
+
+  return (
+    <div
+      className={cn(
+        'rounded-lg border p-3 transition-colors space-y-3 min-w-0',
+        isSelected
+          ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
+          : 'border-neutral-300 dark:border-neutral-600',
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {!manualOnly && (
+          <input
+            id={`${idPrefix}-opt-since`}
+            type="radio"
+            name={radioName}
+            value="changed_since"
+            checked={isSelected}
+            disabled={disabled}
+            onChange={() => onUpdateDraft({ choice: 'changed_since' })}
+            className="accent-accent-DEFAULT cursor-pointer disabled:cursor-not-allowed"
+          />
+        )}
+        <label
+          htmlFor={manualOnly ? dateInputId : `${idPrefix}-opt-since`}
+          className={cn('text-sm font-medium', !newVersionBlocked && 'cursor-pointer')}
+        >
+          {sincePrefix}
+        </label>
+        <input
+          id={dateInputId}
+          type="date"
+          aria-label={t('segmentEdit.change.dateLabel')}
+          value={draft.validFromDay}
+          min={minDay}
+          max={today}
+          disabled={disabled}
+          aria-invalid={Boolean(dateError)}
+          aria-describedby={blockedMessage || dateError ? dateErrorId : undefined}
+          onChange={e => onUpdateDraft({ choice: 'changed_since', validFromDay: e.target.value })}
+          className={cn(
+            'min-w-0 max-w-full rounded-md border bg-white px-2 py-1 text-sm text-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50 dark:bg-neutral-800 dark:text-neutral-100',
+            dateError ? 'border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600',
+          )}
+        />
+      </div>
+
+      {blockedMessage && (
+        <p id={dateErrorId} role="status" className="text-xs text-amber-800 dark:text-amber-300">
+          {blockedMessage}
+        </p>
+      )}
+
+      {dateError && !newVersionBlocked && (
+        <p id={dateErrorId} role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {dateError}
+        </p>
+      )}
+
+      <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('segmentEdit.change.newVersionEffect')}</p>
+
+      <label
+        htmlFor={comparableId}
+        className={cn(
+          'flex items-start gap-2 text-xs text-neutral-800 dark:text-neutral-200',
+          newVersionBlocked ? 'cursor-not-allowed' : 'cursor-pointer',
+        )}
+      >
+        <input
+          id={comparableId}
+          type="checkbox"
+          checked={draft.comparable}
+          disabled={disabled}
+          onChange={e =>
+            onUpdateDraft({
+              choice: 'changed_since',
+              comparable: e.target.checked,
+              comparableTouched: true,
+            })
+          }
+          className="mt-0.5 rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+        />
+        <span>{t('segmentEdit.change.comparable')}</span>
+      </label>
+
+      <div className="space-y-1">
+        <label htmlFor={noteId} className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+          {t('segmentEdit.change.noteLabel')}
+        </label>
+        <textarea
+          id={noteId}
+          rows={2}
+          value={draft.note}
+          disabled={disabled}
+          aria-invalid={noteTooLong}
+          aria-describedby={noteTooLong ? noteErrorId : undefined}
+          onChange={e => onUpdateDraft({ choice: 'changed_since', note: e.target.value })}
+          className={cn(
+            'w-full min-w-0 resize-none rounded-md border bg-white px-2.5 py-1.5 text-sm text-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50 dark:bg-neutral-800 dark:text-neutral-100',
+            noteTooLong ? 'border-red-500 dark:border-red-500' : 'border-neutral-300 dark:border-neutral-600',
+          )}
+        />
+        {noteTooLong && (
+          <p id={noteErrorId} role="alert" className="text-xs text-red-600 dark:text-red-400">
+            {t('segmentEdit.change.noteTooLong')}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CorrectionOptionCard({
+  radioName,
+  checked,
+  disabled,
+  label,
+  effect,
+  onSelect,
+}: {
+  radioName: string
+  checked: boolean
+  disabled: boolean
+  label: string
+  effect: string
+  onSelect: () => void
+}) {
+  return (
+    <label
+      className={cn(
+        'flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors',
+        checked
+          ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
+          : 'border-neutral-300 hover:border-neutral-400 dark:border-neutral-600 dark:hover:border-neutral-500',
+      )}
+    >
+      <input
+        type="radio"
+        name={radioName}
+        value="correction"
+        checked={checked}
+        disabled={disabled}
+        onChange={onSelect}
+        className="mt-0.5 accent-accent-DEFAULT cursor-pointer"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-neutral-900 dark:text-neutral-100">{label}</span>
+        <span className="mt-0.5 block text-xs text-neutral-600 dark:text-neutral-400">{effect}</span>
+      </span>
+    </label>
+  )
+}
+
+export function SegmentChangeQuestion({
+  refusal,
+  manualOnly = false,
+  segmentType,
+  draft,
+  onDraftChange,
+  serverDateError,
+  saveError,
+  isPending = false,
+  onAnswer,
+  onBack,
+}: Props) {
+  const { t, i18n } = useTranslation()
+  const language = supportedLanguageFrom(i18n.language)
+  const locale = localeForLanguage(language)
+  const idPrefix = useId()
+  const { changed, versions, currentVersionValidFromAt, versionsReadOnly } = refusal
+
+  const limits = versionDayLimits(currentVersionValidFromAt)
+  const { zone } = limits
+  const currentStartLabel = currentVersionValidFromAt
+    ? formatVersionInstant(currentVersionValidFromAt, [currentVersionValidFromAt], { timeZone: zone, locale })
+    : null
+
+  const changes = resolveQuestionTopic(changed)
+  const topic = manualOnly ? 'way' : changes
+  const newType = (changed.find(change => change.field === 'segment_type')?.new ?? segmentType) as SegType
+  const { choice } = draft
+  const trimmedNote = draft.note.trim()
+  const noteTooLong = Array.from(trimmedNote).length > MAX_NOTE_CHARS
+
+  const { blockedMessage, dateError } = versionDateFeedback(
+    draft.validFromDay,
+    limits,
+    Boolean(versionsReadOnly),
+    serverDateError,
+    currentStartLabel,
+    t,
+  )
+  const canSubmit =
+    !isPending &&
+    (choice === 'correction' || (choice === 'changed_since' && !blockedMessage && !dateError && !noteTooLong))
+  const updateDraft = (patch: Partial<SegmentChangeDraft>) => onDraftChange({ ...draft, ...patch })
+
+  function handleSubmit() {
+    if (!canSubmit || !choice) return
+    if (choice === 'correction') {
       onAnswer({ kind: 'correction' })
       return
     }
-    const zone = browserTimeZone()
     onAnswer({
       kind: 'changed_since',
-      valid_from_day: zonedDate(new Date(), zone),
+      valid_from_day: draft.validFromDay,
       time_zone: zone,
-      comparable: refusal.comparableDefault,
+      comparable: draft.comparable,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
     })
   }
 
+  const titleId = `${idPrefix}-title`
+  const listId = `${idPrefix}-list`
+  const radioName = `${idPrefix}-choice`
+  const correction = resolveCorrectionCopy(topic, changed, versions, currentStartLabel, t)
+  const visibleChanges: VisibleChange[] = changed.flatMap(change => {
+    const values = formatChangeValues(change, segmentType, newType, language, t)
+    return values ? [{ change, before: values[0], after: values[1] }] : []
+  })
+  const sincePrefix = topic === 'rules' ? t('segmentEdit.change.appliesSince') : t('segmentEdit.change.yesSince')
+
   return (
     <ModalShell
-      onClose={onBack}
+      onClose={isPending ? () => {} : onBack}
       maxWidth="max-w-md"
-      className="mx-3 max-h-[90dvh] space-y-4 overflow-y-auto"
-      ariaLabelledBy="segment-change-title"
-      ariaDescribedBy="segment-change-list"
+      className="mx-3 w-full min-w-0 max-h-[90dvh] space-y-4 overflow-y-auto"
+      ariaLabelledBy={titleId}
+      ariaDescribedBy={visibleChanges.length > 0 ? listId : undefined}
     >
-      {/* First in the dialog, so that Enter right after saving answers nothing. */}
+      {/* First in the dialog, so that Enter right after saving triggers nothing. */}
       <button
         type="button"
         onClick={onBack}
-        className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-sm text-accent-DEFAULT hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+        disabled={isPending}
+        className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-sm text-accent-DEFAULT hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50"
       >
         <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden />
         {t('common.back')}
       </button>
-      <h2 id="segment-change-title" className="text-lg font-semibold">
+
+      <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
         {t(`segmentEdit.change.${topic}.title`)}
       </h2>
-      <dl id="segment-change-list" className="space-y-2 text-sm">
-        {changed.map(change => {
-          const values = valueTexts(change)
-          if (!values) return null
-          const [before, after] = values
-          const label = FIELD_LABELS[change.field]
-          return (
-            <div key={change.field}>
-              <dt className="text-xs text-neutral-500 dark:text-neutral-400">{label ? t(label) : change.field}</dt>
-              <dd className="break-words">
-                <span className="text-neutral-500 dark:text-neutral-400">{before}</span>
-                <span aria-hidden> → </span>
-                <span className="sr-only">{t('segmentEdit.change.becomes')}</span>
-                <span className="font-medium">{after}</span>
-              </dd>
-            </div>
-          )
-        })}
-      </dl>
-      <div className="space-y-2">
-        {answers.map(answer => (
-          <button
-            key={answer.kind}
-            type="button"
-            onClick={() => choose(answer.kind)}
-            className="block w-full cursor-pointer rounded-lg border border-neutral-300 px-3 py-2.5 text-left transition-colors hover:border-accent-DEFAULT hover:bg-accent-DEFAULT/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:border-neutral-600"
-          >
-            <span className="block text-sm font-medium">{answer.label}</span>
-            <span className="mt-0.5 block text-xs text-neutral-600 dark:text-neutral-400">
-              {answer.effect}
-              {answer.kind === 'correction' && versions > 1 && ` ${t('segmentEdit.change.onlyToday')}`}
-            </span>
-          </button>
-        ))}
+
+      <ChangedFieldsList id={listId} items={visibleChanges} />
+
+      <div className="space-y-3" role={manualOnly ? undefined : 'radiogroup'} aria-labelledby={titleId}>
+        <NewVersionOptionCard
+          radioName={radioName}
+          manualOnly={manualOnly}
+          sincePrefix={sincePrefix}
+          draft={draft}
+          limits={limits}
+          blockedMessage={blockedMessage}
+          dateError={dateError}
+          noteTooLong={noteTooLong}
+          isPending={isPending}
+          onUpdateDraft={updateDraft}
+        />
+
+        {!manualOnly && (
+          <CorrectionOptionCard
+            radioName={radioName}
+            checked={draft.choice === 'correction'}
+            disabled={isPending}
+            label={correction.label}
+            effect={correction.effect}
+            onSelect={() => updateDraft({ choice: 'correction' })}
+          />
+        )}
       </div>
-      {topic === 'both' && (
+
+      {changes === 'both' && (
         <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('segmentEdit.change.both.hint')}</p>
       )}
+
+      {saveError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {saveError}
+        </p>
+      )}
+      <div className="flex justify-end pt-1">
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={!canSubmit}
+          className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
+        </button>
+      </div>
     </ModalShell>
   )
 }

@@ -53,7 +53,7 @@ describe('SegmentSidebar checkpoint mode', () => {
     renderSidebar('checkpoint')
 
     expect(screen.queryByText('Typ')).not.toBeInTheDocument()
-    expect(screen.queryByText('Schwierigkeit & Oberfläche')).not.toBeInTheDocument()
+    expect(screen.queryByText('Schwierigkeit & Belag')).not.toBeInTheDocument()
     expect(screen.queryByText('Höhenprofil')).not.toBeInTheDocument()
     expect(screen.queryByText('Richtung')).not.toBeInTheDocument()
 

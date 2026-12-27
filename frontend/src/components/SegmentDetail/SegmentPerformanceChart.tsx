@@ -10,6 +10,7 @@ import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
 
 echarts.use([ScatterChart, LineChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
 import { fmtDuration, fmtDate, fmtDateCompact } from '@/lib/format'
+import { formatVersionInstant } from '@/lib/segmentVersionPeriod'
 import { escapeHtml } from '@/lib/html'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useECharts } from '@/hooks/useECharts'
@@ -19,6 +20,8 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 interface SegmentPerformanceChartProps {
   performances: ComparedPerformance[]
   versionChanges: number[]
+  /** All version start timestamps of the segment, used to detect same-day version starts. */
+  versionStarts?: number[]
   dateFiltered: boolean
 }
 
@@ -58,7 +61,12 @@ function performancePoint(p: ComparedPerformance, bestTime: number | null, textC
   }
 }
 
-export function SegmentPerformanceChart({ performances, versionChanges, dateFiltered }: SegmentPerformanceChartProps) {
+export function SegmentPerformanceChart({
+  performances,
+  versionChanges,
+  versionStarts,
+  dateFiltered,
+}: SegmentPerformanceChartProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -218,7 +226,9 @@ export function SegmentPerformanceChart({ performances, versionChanges, dateFilt
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden className="h-3 border-l border-dashed border-current" />
               {t('segmentDetail.comparison.change', {
-                date: changes.map(ts => fmtDateCompact(ts, undefined, locale)).join(', '),
+                date: changes
+                  .map(ts => formatVersionInstant(ts, versionStarts ?? versionChanges, { locale }))
+                  .join(', '),
               })}
             </span>
           )}

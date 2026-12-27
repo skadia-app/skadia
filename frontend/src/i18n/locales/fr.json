@@ -6436,7 +6436,17 @@
       "bidirectional": "Correspondance dans les deux sens",
       "allowedSports": "Types de sport autorisés",
       "newVersion": "Le chemin a changé",
-      "newVersionHint": "Une nouvelle version du segment s’applique dès maintenant. Les temps existants restent liés à l’ancienne."
+      "newVersionHint": "Lors de l’enregistrement, tu choisis le jour à partir duquel la nouvelle version s’applique. Les temps antérieurs restent liés à l’ancienne.",
+      "newVersionStartedToday": "La version actuelle a commencé aujourd’hui. Impossible d’en créer une autre aujourd’hui."
+    },
+    "conflict": {
+      "title": "Le segment a été modifié entre-temps",
+      "newStart": "Une nouvelle version s’applique depuis le {{date}}.",
+      "fromBeginning": "La version actuelle s’applique désormais depuis le début.",
+      "resetVersion": "La case « {{field}} » a donc été décochée.",
+      "dropped": "Ces modifications ne sont plus compatibles avec le nouveau type de segment et ont été écartées : {{fields}}.",
+      "keptEdits": "Les nouvelles valeurs ont été chargées. Tes champs modifiés sont conservés — vérifie-les et enregistre à nouveau.",
+      "reloadFailed": "Impossible de charger l’état actuel."
     },
     "toasts": {
       "updated": "Segment mis à jour",
@@ -6460,28 +6470,44 @@
       "allSports": "tous les sports",
       "noSports": "aucun",
       "becomes": "devient",
-      "onlyToday": "Cela ne concerne que la version actuelle. Les versions plus anciennes restent telles quelles.",
+      "yesSince": "Oui, depuis le",
+      "appliesSince": "S’applique depuis le",
+      "dateLabel": "Valable à partir du",
+      "newVersionEffect": "Les activités à partir de ce jour comptent pour la nouvelle version. Les temps antérieurs restent liés à l’ancienne.",
+      "comparable": "Les temps restent comparables (un classement commun)",
+      "noteLabel": "Note (facultative)",
+      "noteTooLong": "La note ne peut pas dépasser 500 caractères.",
+      "startedToday": "La version actuelle a commencé aujourd’hui. Il n’est pas possible d’en créer une autre aujourd’hui — tu peux seulement la corriger.",
+      "errors": {
+        "beforeMinimum": "Vérifie l’année. La première date possible est le 1er janvier 1900.",
+        "dateRequired": "Choisis une date valide.",
+        "future": "La date ne peut pas être dans le futur.",
+        "notAfterPrevious": "La date doit être postérieure au début de la version actuelle ({{date}}). Impossible d’insérer une version entre deux versions plus anciennes.",
+        "notAfterPreviousGeneric": "La date doit être postérieure au début de la version actuelle. Impossible d’insérer une version entre deux versions plus anciennes.",
+        "readOnly": "Impossible de créer de nouvelles versions pour cet historique."
+      },
       "way": {
-        "title": "La valeur était-elle fausse ou le chemin a-t-il changé ?",
-        "wrong": "La valeur était fausse",
-        "wrongEffect": "La valeur est corrigée. Les temps et le classement restent tels quels.",
-        "new": "Le chemin a changé",
-        "newEffect": "Une nouvelle version avec son propre classement s’applique dès maintenant. Les temps existants restent liés à l’ancienne."
+        "title": "Le chemin a-t-il changé ?",
+        "wrong": "Non, l’information était fausse",
+        "wrongFieldEffect": "Correction de la valeur du champ « {{field}} ». Les temps et le classement restent tels quels.",
+        "wrongEffect": "Les informations sont corrigées. Les temps et le classement restent tels quels.",
+        "wrongMultiSince": "Non, dans la version depuis le {{date}}, l’information était fausse",
+        "wrongMultiFromStart": "Non, dans la version depuis le début, l’information était fausse"
       },
       "rules": {
         "title": "À partir de quand cela s’applique-t-il ?",
-        "wrong": "Le réglage était faux",
+        "wrong": "C’était mal réglé",
         "wrongEffect": "Le réglage est aussi corrigé pour les activités passées. Elles sont réévaluées : des temps peuvent disparaître ou s’ajouter. Le classement reste le même.",
-        "new": "Dès maintenant",
-        "newEffect": "Une nouvelle version s’applique dès maintenant. Les temps existants restent et le classement continue."
+        "wrongMultiSince": "Dans la version depuis le {{date}}, c’était mal réglé",
+        "wrongMultiFromStart": "Dans la version depuis le début, c’était mal réglé"
       },
       "both": {
-        "title": "Les valeurs étaient-elles fausses ou le chemin a-t-il changé ?",
-        "wrong": "Les valeurs étaient fausses",
+        "title": "Le chemin a-t-il changé ?",
+        "wrong": "Non, les informations étaient fausses",
         "wrongEffect": "Tout est aussi corrigé pour les activités passées. Elles sont réévaluées : des temps peuvent disparaître ou s’ajouter. Le classement reste le même.",
-        "new": "Le chemin a changé",
-        "newEffect": "Une nouvelle version avec son propre classement s’applique dès maintenant. Les temps existants restent liés à l’ancienne.",
-        "hint": "La réponse vaut pour toutes les modifications. Si les deux sont vrais, reviens en arrière, enregistre d’abord la correction seule, puis le reste."
+        "wrongMultiSince": "Non, dans la version depuis le {{date}}, les informations étaient fausses",
+        "wrongMultiFromStart": "Non, dans la version depuis le début, les informations étaient fausses",
+        "hint": "Si les deux signifient des choses différentes, reviens en arrière et enregistre-les l’une après l’autre, la correction d’abord."
       }
     },
     "errors": {

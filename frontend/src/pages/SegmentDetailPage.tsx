@@ -422,6 +422,7 @@ function SegmentResults({
         <SegmentPerformanceChart
           performances={perfState.visiblePerformances}
           versionChanges={perfState.versionChanges}
+          versionStarts={perfState.versionStarts}
           dateFiltered={dateFiltered}
         />
       )}

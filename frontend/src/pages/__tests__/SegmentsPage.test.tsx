@@ -418,7 +418,7 @@ describe('SegmentsPage filters', () => {
 
     expect(screen.queryByText('SAC-Skala')).not.toBeInTheDocument()
     expect(screen.queryByText('MTB-Skala')).not.toBeInTheDocument()
-    expect(screen.queryByText('Oberfläche')).not.toBeInTheDocument()
+    expect(screen.queryByText('Belag')).not.toBeInTheDocument()
     expect(screen.getByText('Sichtbarkeit')).toBeInTheDocument()
   })
 
