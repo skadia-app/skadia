@@ -150,6 +150,14 @@ async function readValueCheck(qc: QueryClient, id: string): Promise<ValueCheck |
   return fetchValueCheck(id)
 }
 
+// Older, partial responses must not reach polling, notices or the correction form.
+function usableCheck(check: ValueCheck | null | undefined) {
+  if (!check) return check
+  if (!Array.isArray(check.derived_fields) || !VALUE_METRICS.every(metric => Array.isArray(check[metric]?.candidates)))
+    return null
+  return check
+}
+
 /**
  * The value check of one activity (`null` for a multisport parent,
  * `undefined` while not loaded yet). Seeded from a cached detail that carries
@@ -175,7 +183,7 @@ export function useActivityValueCheck(id: string | undefined): ValueCheck | null
     initialData: () => seedFromDetail(qc, id)?.data,
     initialDataUpdatedAt: () => seedFromDetail(qc, id)?.at,
   })
-  const valueCheck = full.data
+  const valueCheck = usableCheck(full.data)
 
   const expectUntil = useLocalCacheState<number>(expectQueryKey(id))
   const poll = useLocalCacheState<PollState>(pollQueryKey(id))
@@ -487,13 +495,7 @@ export function useValueDecision(
     [mutate],
   )
 
-  // Every request of this activity still in flight, not only the latest one.
-  const pending = useMutationState({
-    filters: { mutationKey: decisionMutationKey(id), status: 'pending' },
-    select: m => (m.state.variables as DecisionRequest | undefined)?.metric,
-  })
-  const pendingMetrics = new Set<ValueMetricName>()
-  for (const m of pending) if (m) pendingMetrics.add(m)
+  const pendingMetrics = usePendingValueMetrics(id)
 
   return {
     put,
@@ -503,8 +505,20 @@ export function useValueDecision(
     /** Removes the metric's failed change; the decision stays. */
     dismiss,
     /** Metrics with a request in flight. */
-    pendingMetrics: pendingMetrics as ReadonlySet<ValueMetricName>,
+    pendingMetrics,
   }
+}
+
+export function usePendingValueMetrics(id: string): ReadonlySet<ValueMetricName> {
+  // Every request of this activity still in flight, not only the latest one.
+  const pending = useMutationState({
+    filters: { mutationKey: decisionMutationKey(id), status: 'pending' },
+    select: m => (m.state.variables as DecisionRequest | undefined)?.metric,
+  })
+  const pendingMetrics = new Set<ValueMetricName>()
+  for (const m of pending) if (m) pendingMetrics.add(m)
+
+  return pendingMetrics
 }
 
 /**

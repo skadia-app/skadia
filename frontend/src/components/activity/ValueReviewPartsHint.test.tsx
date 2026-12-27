@@ -7,6 +7,7 @@ import { apiClient } from '@/api/client'
 import type { RecordingGroup } from '@/api/types'
 import type { ValueReviewOpenPart } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
+import { recordingLabels } from '@/lib/recordingLabels'
 import { invalidateAfterValueDecision } from '@/lib/valueCheckInvalidation'
 import { ValueReviewPartsHint } from './ValueReviewPartsHint'
 
@@ -53,7 +54,12 @@ function renderHint(
   const view = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <ValueReviewPartsHint activityId={ACTIVITY} recordingGroup={props.group} onActiveActivityChange={props.onTab} />
+        <ValueReviewPartsHint
+          labels={recordingLabels(i18n.t, props.group?.members ?? [])}
+          activityId={ACTIVITY}
+          recordingGroup={props.group}
+          onActiveActivityChange={props.onTab}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -102,12 +108,30 @@ describe('ValueReviewPartsHint', () => {
       group,
       onTab,
     })
-    const button = await screen.findByRole('button', { name: 'Synthetic Bike Computer · FIT' })
+    const button = await screen.findByRole('button', { name: 'Synthetic Bike Computer' })
     expect(screen.getByTestId('value-review-parts')).toHaveTextContent(
       '1 part of this activity has an open value check',
     )
     fireEvent.click(button)
     expect(onTab).toHaveBeenCalledWith('aaaaaaaa-0000-4000-8000-000000000013')
+  })
+
+  it('uses the same numbered and merged names as the tabs and opens the corresponding recording', async () => {
+    const onTab = vi.fn()
+    const sibling = group.members[1]
+    const members = [
+      ...group.members,
+      { ...sibling, activity_id: 'aaaaaaaa-0000-4000-8000-000000000014' },
+      { ...sibling, activity_id: 'aaaaaaaa-0000-4000-8000-000000000015', is_fused: true },
+    ]
+    renderHint(
+      members.slice(1).map(m => part({ activity_id: m.activity_id.toUpperCase(), kind: 'group_secondary' })),
+      { group: { ...group, members }, onTab },
+    )
+    for (const name of ['Synthetic Bike Computer (2)', 'Synthetic Bike Computer (3)', 'Combined']) {
+      fireEvent.click(await screen.findByRole('button', { name }))
+    }
+    expect(onTab.mock.calls).toEqual(members.slice(1).map(m => [m.activity_id]))
   })
 
   it('links another device outside the shown group to its page', async () => {

@@ -4828,7 +4828,19 @@
     "overview": {
       "metrics": "Metrics",
       "singleActivity": "Single activity",
-      "groupedSources": "Primary activity with {{count}} grouped sources"
+      "opened": "Open recording · {{name}}",
+      "numbered": "Recording {{number}}",
+      "duplicate": "{{name}} ({{number}})",
+      "compare": "Compare recordings",
+      "combined": "Combined",
+      "siblingGps": "Cleaned GPS track · {{name}}",
+      "siblingGain": "Confirmed file value · {{name}}",
+      "siblingLoss": "{{name}} · Imported descent, possibly supplemented, or calculated if missing",
+      "missing": "Value missing",
+      "withoutLift": "Excluding lift rides",
+      "selectedAtMerge": "Selected at merge",
+      "savedGps": "Saved GPS source",
+      "otherTotals": "The individual source of the other metrics is unknown"
     },
     "chartTabs": {
       "all": "All",

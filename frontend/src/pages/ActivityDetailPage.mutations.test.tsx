@@ -5,8 +5,9 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Activity, GroupTag } from '@/api/types'
+import type { Activity } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
+import { valueCheckQueryKey } from '@/lib/valueCheckQueryKeys'
 import { ToastProvider } from '@/lib/toast'
 
 const activityDetailMocks = vi.hoisted(() => ({
@@ -138,16 +139,7 @@ vi.mock('@/components/activity/RadarSummary', () => ({ RadarSummary: () => null 
 vi.mock('@/components/activity/RadarDensityChart', () => ({ RadarDensityChart: () => null }))
 vi.mock('@/components/activity/SensorList', () => ({ SensorList: () => null }))
 vi.mock('@/components/activity/TrackMap', () => ({ default: () => null }))
-vi.mock('@/components/activity/TagsBadges', async () => {
-  const { default: GroupTagBadges } = await vi.importActual<typeof import('@/components/activity/GroupTagBadges')>(
-    '@/components/activity/GroupTagBadges',
-  )
-  return {
-    default: ({ groupTags }: { groupTags?: GroupTag[] }) => (
-      <GroupTagBadges groupTags={groupTags} allTags={undefined} linked />
-    ),
-  }
-})
+vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
 vi.mock('@/components/activity/ZoneDistributionChart', () => ({ default: () => null }))
 vi.mock('@/components/activity/HealthContextCards', () => ({ HealthContextCards: () => null }))
 vi.mock('@/components/track-summary/StatsRow', () => ({ default: () => null }))
@@ -178,6 +170,7 @@ import {
 import { fetchWorkout } from '@/api/workouts'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { getWeatherSettings } from '@/api/settings'
+import { fetchGear } from '@/api/gear'
 import { fetchTags } from '@/api/tags'
 import { fetchGeoTags, fetchStops } from '@/api/enrichment'
 import { fetchActivityBestEfforts } from '@/api/bestEfforts'
@@ -245,11 +238,11 @@ function Address() {
   return <output data-testid="address">{useLocation().pathname}</output>
 }
 
-function wrapper(queryClient: QueryClient) {
+function wrapper(queryClient: QueryClient, id = 'act-1') {
   return ({ children }: { children: ReactNode }) => (
     <ToastProvider>
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/activities/act-1']}>
+        <MemoryRouter initialEntries={[`/activities/${id}`]}>
           <Address />
           <Routes>
             <Route path="/activities/:id" element={children} />
@@ -319,11 +312,59 @@ describe('ActivityDetailPage', () => {
     })
   })
 
+  it.each([{ id: 'different' }, { user_id: 'another' }])('rejects mismatched recording details %o', async mismatch => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], { ...makeActivity(), ...mismatch, recording_group_id: 'group-1' })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    expect(screen.queryByText(i18n.t('activityDetail.overview.metrics'))).toBeNull()
+    expect(mockFetchRecordingGroup).not.toHaveBeenCalled()
+  })
+
+  it.each([{ id: 'different' }, { user_id: 'another' }, { members: [{ activity_id: 'act-2' }] }])(
+    'rejects unrelated groups before sibling prefetch %o',
+    mismatch => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+      client.setQueryData(['activity', 'act-1'], { ...makeActivity(), recording_group_id: 'group-1' })
+      client.setQueryData(['recording-group', 'group-1'], {
+        id: 'group-1',
+        user_id: 'user-1',
+        members: [{ activity_id: 'act-1' }, { activity_id: 'act-2', source_device: 'Other' }],
+        ...mismatch,
+      })
+      render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+      expect(screen.queryByRole('button', { name: 'Other' })).toBeNull()
+      expect(mockFetchActivity).not.toHaveBeenCalledWith('act-2')
+      expect(mockFetchActivityStreams).not.toHaveBeenCalledWith('act-2')
+    },
+  )
+
+  it('observes the canonical correction keys and only prefetches siblings on an uppercase route', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const id = 'abcdef00-0000-4000-8000-000000000001'
+    const sibling = 'abcdef00-0000-4000-8000-000000000002'
+    client.setQueryData(['activity', id], { ...makeActivity(), id, recording_group_id: 'pair' })
+    client.setQueryData(['activity-streams', id], [])
+    client.setQueryData(['recording-group', 'pair'], {
+      id: 'pair',
+      user_id: 'user-1',
+      members: [{ activity_id: id, source_device: 'Watch' }, { activity_id: sibling }],
+    })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client, id.toUpperCase()) })
+    expect(screen.getByRole('button', { name: 'Watch' })).toHaveAttribute('aria-current', 'page')
+    for (const key of [['activity', id], valueCheckQueryKey(id)]) {
+      expect(client.getQueryCache().find({ queryKey: key })?.isActive()).toBe(true)
+      expect(client.getQueryState([key[0], id.toUpperCase()])).toBeUndefined()
+    }
+    expect(mockFetchActivity.mock.calls).toEqual([[sibling]])
+    expect(mockFetchActivityStreams.mock.calls).toEqual([[sibling]])
+  })
+
   it('follows the tag of another recording back to the one it was opened with', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const others = { 'act-1': 'act-2', 'act-2': 'act-1' }
     queryClient.setQueryData(['recording-group', 'group-1'], {
       id: 'group-1',
+      user_id: 'user-1',
       members: Object.keys(others).map(activity_id => ({ activity_id, source_device: activity_id })),
     })
     for (const [id, other] of Object.entries(others)) {
@@ -342,11 +383,45 @@ describe('ActivityDetailPage', () => {
     expect(screen.queryByRole('link', { name: /only at act-1/ })).not.toBeInTheDocument()
   })
 
+  it('keeps stale account lists mounted but discards the recording editors on a cached tab switch', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const ids = ['act-1', 'act-2']
+    client.setQueryData(['recording-group', 'pair'], {
+      id: 'pair',
+      user_id: 'user-1',
+      members: ids.map(activity_id => ({ activity_id, source_device: activity_id })),
+    })
+    for (const id of ids) {
+      client.setQueryData(['activity', id], { ...makeActivity(), id, recording_group_id: 'pair' })
+      client.setQueryData(['activity-streams', id], [])
+    }
+    client.setQueryData(['tags'], [])
+    client.setQueryData(['gear-list'], [])
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    fireEvent.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    fireEvent.click(screen.getByTitle(i18n.t('tagsBadges.add')))
+    const search = screen.getByPlaceholderText(i18n.t('tagsBadges.searchPlaceholder'))
+    fireEvent.change(search, { target: { value: 'Draft' } })
+    expect(screen.getByRole('combobox', { name: 'Ausrüstung wählen' })).toBeInTheDocument()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
+      expect(screen.queryByRole('combobox', { name: 'Ausrüstung wählen' })).toBeNull()
+      fireEvent.click(screen.getByTitle(i18n.t('tagsBadges.add')))
+      expect(screen.getByPlaceholderText(i18n.t('tagsBadges.searchPlaceholder'))).toHaveValue('')
+      expect(fetchGear).not.toHaveBeenCalled()
+      expect(mockFetchTags).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('clears the pinned climb when switching between cached recordings', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const ids = ['act-1', 'act-2']
     queryClient.setQueryData(['recording-group', 'group-1'], {
       id: 'group-1',
+      user_id: 'user-1',
       members: ids.map(activity_id => ({ activity_id, source_device: activity_id })),
     })
     for (const id of ids) {

@@ -43,3 +43,4 @@
 - Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text). Merge groups, primary recording.
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
 - Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.
+- Metric origins — open recording, combined, selected at merge, saved GPS source.

@@ -5,17 +5,38 @@ import type { ValueMetricName, ValueMetricState } from '@/api/valueCheck'
 import { reviewDot } from '@/components/activity/valueCheckStyles'
 import { Spinner } from '@/components/ui/Spinner'
 import { cn } from '@/lib/utils'
-import { correctionKind, valueReviewItem, valueReviewLabel, valueReviewTone } from '@/lib/valueReview'
+import {
+  type ValueReviewKind,
+  correctionKind,
+  valueReviewItem,
+  valueReviewLabel,
+  valueReviewTone,
+} from '@/lib/valueReview'
 
 interface ValueTileMarkerProps {
   metric: ValueMetricName
   state: ValueMetricState
+  /** Grouped and merged totals already name the source when it can be verified. */
+  reviewOnly?: boolean
   /** Opens the value corrections dialog at the metric; without it the marker is a plain image. */
   onOpen?: (metric: ValueMetricName) => void
 }
 
 const buttonClass =
   'inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 -m-1 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
+
+function isCorrection(state: ValueMetricState) {
+  return state.decision?.origin === 'auto' || state.decision?.origin === 'device_rule'
+}
+
+function ReviewGlyph({ kind }: { kind: ValueReviewKind }) {
+  const tone = valueReviewTone(kind)
+  return tone === 'running' ? (
+    <Spinner className="h-3 w-3 text-accent-DEFAULT" />
+  ) : (
+    <span className={cn('h-2 w-2 rounded-full', reviewDot[tone])} />
+  )
+}
 
 /** Whether the metric has something to mark: an open item or a value from another source. */
 export function hasValueTileMarker(metric: ValueMetricName, state: ValueMetricState): boolean {
@@ -30,7 +51,7 @@ export function hasValueTileMarker(metric: ValueMetricName, state: ValueMetricSt
  * imported file gets a quiet icon naming its source. Clicking opens the
  * value corrections dialog at this metric.
  */
-export function ValueTileMarker({ metric, state, onOpen }: ValueTileMarkerProps) {
+export function ValueTileMarker({ metric, state, onOpen, reviewOnly }: ValueTileMarkerProps) {
   const { t } = useTranslation()
   const item = valueReviewItem(metric, state)
 
@@ -40,16 +61,14 @@ export function ValueTileMarker({ metric, state, onOpen }: ValueTileMarkerProps)
   if (item && item.kind !== 'correction') {
     label = valueReviewLabel(t, item)
     kind = item.kind
-    const tone = valueReviewTone(item.kind)
-    glyph =
-      tone === 'running' ? (
-        <Spinner className="h-3 w-3 text-accent-DEFAULT" />
-      ) : (
-        <span className={cn('h-2 w-2 rounded-full', reviewDot[tone])} />
-      )
-  } else if (state.effective_source !== 'file') {
+    glyph = <ReviewGlyph kind={item.kind} />
+  } else if (item && reviewOnly) {
+    label = valueReviewLabel(t, item)
+    kind = item.kind
+    glyph = <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+  } else if (!reviewOnly && state.effective_source !== 'file') {
     const source = t(`valueCheck.tile.source.${state.effective_source}`)
-    const corrected = state.decision?.origin === 'auto' || state.decision?.origin === 'device_rule'
+    const corrected = isCorrection(state)
     label = corrected
       ? t('valueCheck.tile.corrected', { state: t(`valueCheck.marker.${correctionKind(state)}`), source })
       : source

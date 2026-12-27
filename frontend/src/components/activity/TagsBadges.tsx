@@ -7,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { useClickOutside } from '@/hooks/useClickOutside'
-import { fetchTags, createTag, unassignActivitiesFromTag, assignActivitiesToTag } from '@/api/tags'
+import { type Tag, fetchTags, createTag, unassignActivitiesFromTag, assignActivitiesToTag } from '@/api/tags'
 import { updateActivity } from '@/api/activities'
 import {
   getTagBadgeStyle,
@@ -38,7 +38,23 @@ interface TagsBadgesProps {
   commuteContext?: CommuteContext
 }
 
-export default function TagsBadges({ tags, groupTags, activityId, isVirtual, commuteContext }: TagsBadgesProps) {
+export default function TagsBadges(props: TagsBadgesProps) {
+  const { data: allTags } = useQuery({
+    queryKey: ['tags'],
+    queryFn: fetchTags,
+    staleTime: 60_000, // 1 min — avoids redundant refetches while staying on the page
+  })
+  return <RecordingTags key={props.activityId} {...props} allTags={allTags} />
+}
+
+function RecordingTags({
+  allTags,
+  tags,
+  groupTags,
+  activityId,
+  isVirtual,
+  commuteContext,
+}: TagsBadgesProps & { allTags?: Tag[] }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [addOpen, setAddOpen] = useState(false)
@@ -47,12 +63,6 @@ export default function TagsBadges({ tags, groupTags, activityId, isVirtual, com
   const [commuteRoundTrip, setCommuteRoundTrip] = useState(false)
   const popoverRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-
-  const { data: allTags } = useQuery({
-    queryKey: ['tags'],
-    queryFn: fetchTags,
-    staleTime: 60_000, // 1 min — avoids redundant refetches while staying on the page
-  })
 
   const fallbackColors = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5E', '#06B6D4']
 

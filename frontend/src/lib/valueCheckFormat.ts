@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Activity, RecordingGroupMember } from '@/api/types'
+import type { Activity } from '@/api/types'
 import type {
   ValueCandidate,
   ValueMetricName,
@@ -115,16 +115,6 @@ export function findingHeading(
   const metric = t(metricKey(m))
   if (candidate) return t(`valueCheck.notice.title.${item.kind}`, { metric, from, to: fmt.value(m, candidate.value) })
   return t(`valueCheck.notice.title.${item.kind}NoSuggestion`, { metric, from })
-}
-
-/** Display name of a recording-group member, for group candidates. */
-export function groupMemberName(
-  members: readonly RecordingGroupMember[] | undefined,
-  activityId: string | undefined,
-): string | null {
-  const m = members?.find(x => x.activity_id === activityId)
-  if (!m) return null
-  return m.recording_device_name ?? m.source_device ?? m.display_title ?? m.title ?? null
 }
 
 // ── Device-rule offer ──────────────────────────────────────────────────────

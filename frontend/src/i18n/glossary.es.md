@@ -43,3 +43,4 @@
 - Grupos de grabaciones (pares por decidir): keep separate = dejar separadas, kept separate = quedan separadas, undo (una decisión) = deshacer. merge groups = unir grupos, primary recording = grabación primaria.
 - Sentido en los segmentos: course direction = sentido del recorrido (tal como discurre hoy el segmento), opposite direction = sentido contrario; con perfil de elevación y en remontes subida / bajada. own rides = salidas propias.
 - Análisis — totals = Totales y gráficos, load = Carga de entrenamiento, records = Récords personales y frecuencia cardíaca máxima, segments = Clasificaciones de segmentos, places = Cumbres y lugares, heatmap = Heatmap, gear = Distancia del equipamiento.
+- Origen de las métricas — open recording = Grabación abierta, combined = Combinada, selected at merge = Selección al fusionar, saved GPS source = Fuente GPS guardada.

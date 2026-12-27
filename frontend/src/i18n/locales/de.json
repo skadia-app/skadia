@@ -4828,7 +4828,19 @@
     "overview": {
       "metrics": "Messwerte",
       "singleActivity": "Einzelne Aktivität",
-      "groupedSources": "Primäre Aktivität mit {{count}} gruppierten Quellen"
+      "opened": "Geöffnete Aufzeichnung · {{name}}",
+      "numbered": "Aufzeichnung {{number}}",
+      "duplicate": "{{name}} ({{number}})",
+      "compare": "Vergleichsansicht",
+      "combined": "Kombiniert",
+      "siblingGps": "Bereinigte GPS-Aufzeichnung · {{name}}",
+      "siblingGain": "Bestätigter Dateiwert · {{name}}",
+      "siblingLoss": "{{name}} · Importwert, ggf. ergänzt, sonst berechneter Abstieg",
+      "missing": "Wert fehlt",
+      "withoutLift": "Ohne Liftanteil",
+      "selectedAtMerge": "Bei der Fusion ausgewählt",
+      "savedGps": "Gespeicherte GPS-Quelle",
+      "otherTotals": "Einzelquelle der übrigen Kennzahlen unbekannt"
     },
     "chartTabs": {
       "all": "Alles",

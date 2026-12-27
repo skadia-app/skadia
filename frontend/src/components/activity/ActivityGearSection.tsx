@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
-import type { ActivityGearAssignment } from '@/api/types'
+import type { ActivityGearAssignment, Gear } from '@/api/types'
 import { addActivityGearAssignment, fetchActivity, removeActivityGearAssignment } from '@/api/activities'
 import { fetchGear } from '@/api/gear'
 import { gearAssignmentBlock } from '@/api/workshopGuard'
@@ -38,24 +38,28 @@ function gearTypeLabel(type: string, language: SupportedLanguage): string {
   return schemaGearTypeLabel(getActiveSchema(), type, language)
 }
 
-export default function ActivityGearSection({
+export default function ActivityGearSection(props: ActivityGearSectionProps) {
+  const { data: gearList } = useQuery({
+    queryKey: ['gear-list'],
+    queryFn: () => fetchGear(false),
+    staleTime: 60_000,
+  })
+  return <RecordingGear key={props.activityId} {...props} gearList={gearList} />
+}
+
+function RecordingGear({
+  gearList,
   activityId,
   assignments = [],
   sportType,
   subType,
-}: ActivityGearSectionProps) {
+}: ActivityGearSectionProps & { gearList?: Gear[] }) {
   const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
   const locale = localeForLanguage(language)
   const [adding, setAdding] = useState(false)
   const [errorMessage, setErrorMessage] = useState<ReactNode>(null)
-
-  const { data: gearList } = useQuery({
-    queryKey: ['gear-list'],
-    queryFn: () => fetchGear(false),
-    staleTime: 60_000,
-  })
 
   function activitySportLabel(): string {
     const tuple = normalizeSportTuple(sportType ?? '', subType ?? null)

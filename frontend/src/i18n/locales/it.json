@@ -4828,7 +4828,19 @@
     "overview": {
       "metrics": "Metriche",
       "singleActivity": "Attività singola",
-      "groupedSources": "Attività primaria con {{count}} fonti raggruppate"
+      "opened": "Registrazione aperta · {{name}}",
+      "numbered": "Registrazione {{number}}",
+      "duplicate": "{{name}} ({{number}})",
+      "compare": "Confronta le registrazioni",
+      "combined": "Combinata",
+      "siblingGps": "Traccia GPS ripulita · {{name}}",
+      "siblingGain": "Valore confermato del file · {{name}}",
+      "siblingLoss": "{{name}} · Discesa importata, talvolta integrata, o calcolata se assente",
+      "missing": "Valore mancante",
+      "withoutLift": "Senza impianti di risalita",
+      "selectedAtMerge": "Scelta al momento della fusione",
+      "savedGps": "Fonte GPS salvata",
+      "otherTotals": "La singola fonte delle altre metriche è sconosciuta"
     },
     "chartTabs": {
       "all": "Tutto",
