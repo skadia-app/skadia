@@ -1,0 +1,167 @@
+package dbaccount
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Check explicit session changes in SQL literals. Computed SQL and calls
+// through wrappers require separate review.
+var sqlComment = regexp.MustCompile(`(?s)/\*.*?\*/|--[^\n]*`)
+var sessionSQL = regexp.MustCompile(`(?i)(?:\bset_config\s*\(\s*'|(?:^|;|\bbegin\b)\s*(?:set|reset)\s+(?:(?:local|session)\s+)?"?)(role|search_path|session\s+authorization|app\.(?:current_user_id|admin|link_token_hash))\b`)
+var sessionSchema = regexp.MustCompile(`(?i)\bset\s+(?:(?:local|session)\s+)?schema\s+'`)
+var chunkSQL = regexp.MustCompile(`(?i)\b(?:_timescaledb_internal|_hyper_|_compressed_hypertable_|compress_hyper_)`)
+
+func sourceUses(path string, src []byte) (string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", err
+	}
+	packages := map[string]string{}
+	for _, imp := range file.Imports {
+		name, _ := strconv.Unquote(imp.Path.Value)
+		switch name {
+		case "database/sql", "github.com/jackc/pgx/v5/stdlib", "github.com/skadia-app/skadia/services/api/internal/database", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn":
+			name = filepath.Base(name)
+		case "github.com/jackc/pgx/v5":
+			name = "pgx"
+		default:
+			continue
+		}
+		alias := name
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		}
+		if alias == "." {
+			return "", fmt.Errorf("%s: qualify imports of %s", path, name)
+		}
+		packages[alias] = name
+	}
+	var uses []string
+	for _, decl := range file.Decls {
+		owner := "global"
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			owner = fn.Name.Name
+			if fn.Recv != nil {
+				owner = types.ExprString(fn.Recv.List[0].Type) + "." + owner
+			}
+		}
+		add := func(op string) { uses = append(uses, owner+":"+op) }
+		for n := range ast.Preorder(decl) {
+			switch e := n.(type) {
+			case *ast.SelectorExpr:
+				if x, ok := e.X.(*ast.Ident); ok {
+					op := packages[x.Name] + "." + e.Sel.Name
+					switch op {
+					case "pgxpool.New", "pgxpool.NewWithConfig", "stdlib.OpenDB", "stdlib.OpenDBFromPool",
+						"pgx.Connect", "pgx.ConnectConfig", "pgx.ConnectWithOptions",
+						"pgconn.Connect", "pgconn.ConnectConfig", "pgconn.ConnectWithOptions", "sql.Open", "sql.OpenDB",
+						"database.New", "database.NewForWorker":
+						add(op)
+					}
+				}
+			case *ast.BasicLit:
+				if e.Kind == token.STRING {
+					sql, _ := strconv.Unquote(e.Value)
+					sql = sqlComment.ReplaceAllString(sql, " ")
+					for _, m := range sessionSQL.FindAllStringSubmatch(sql, -1) {
+						add(strings.ToLower(m[1]))
+					}
+					if sessionSchema.MatchString(sql) {
+						add("schema")
+					}
+					if chunkSQL.MatchString(sql) {
+						add("chunk")
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(uses)
+	return strings.Join(slices.Compact(uses), "\n"), nil
+}
+
+func TestSessionBoundaries(t *testing.T) {
+	root := os.DirFS("../../..")
+	listed, err := os.ReadFile("testdata/session-uses.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(listed)), "\n") {
+		allowed[line] = true
+	}
+	err = fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == "internal/database/dbaccount" || path == "internal/database/testdb" || path == "internal/osm/osmtest" || d.Name() == "vendor" || d.Name() == "testdata" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := fs.ReadFile(root, path)
+		if err != nil {
+			return err
+		}
+		uses, err := sourceUses(path, src)
+		if err != nil {
+			return err
+		}
+		if uses != "" {
+			for op := range strings.SplitSeq(uses, "\n") {
+				site := path + " " + op
+				if !allowed[site] {
+					t.Errorf("%s: use the shared database pool and dbaccount helpers. Review any necessary exception in testdata/session-uses.txt", site)
+				}
+				delete(allowed, site)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for site := range allowed {
+		t.Errorf("%s: remove obsolete exception from testdata/session-uses.txt", site)
+	}
+}
+
+func TestSourceUses(t *testing.T) {
+	src := []byte(`package sample
+ import p "github.com/jackc/pgx/v5/pgxpool"
+ import "github.com/jackc/pgx/v5/stdlib"
+ func (a A) f(){ _=p.NewWithConfig; _=x.PgConn()
+ _="/* setup */ SET LOCAL ROLE example; reset search_path; select set_config ('app.current_user_id','value',true)"
+ _="SELECT 1 FROM _timescaledb_internal._hyper_1_2_chunk" }
+ func (b B) f(){_=stdlib.OpenDB; _="UPDATE t SET role = $1"; _="SET "+fields; _="RESET "+name
+ _="DO $$ BEGIN SET ROLE example; END $$"; _="-- setup\nSET SCHEMA 'abc'" }
+ func move(){_="ALTER TABLE "+table+" SET SCHEMA public"}
+ func ordinary(){_=x.PgConn(); _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
+	got, err := sourceUses("sample.go", src)
+	if err != nil || got != `A.f:app.current_user_id
+A.f:chunk
+A.f:pgxpool.NewWithConfig
+A.f:role
+A.f:search_path
+B.f:role
+B.f:schema
+B.f:stdlib.OpenDB` {
+		t.Fatalf("got %q: %v", got, err)
+	}
+}

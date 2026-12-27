@@ -121,6 +121,7 @@ func runServer() {
 		slog.Error("invalid task worker configuration", "error", err)
 		os.Exit(1)
 	}
+	taskCfg.Accounts = db.Accounts
 	taskEngine, err := tasks.New(db.Pool, taskCfg, resumeHooks.hooks())
 	if err != nil {
 		slog.Error("failed to create the task engine", "error", err)

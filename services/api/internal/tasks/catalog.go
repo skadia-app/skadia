@@ -54,6 +54,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Locality says where a task runs.
@@ -297,10 +298,10 @@ func PermanentError(err error) error {
 	return &permanentError{err: err}
 }
 
-// IsPermanent reports whether err carries the mark of PermanentError.
+// IsPermanent recognizes permanent task failures and database identity refusals.
 func IsPermanent(err error) bool {
 	_, ok := errors.AsType[*permanentError](err)
-	return ok
+	return ok || dbaccount.Refused(err)
 }
 
 type permanentError struct{ err error }

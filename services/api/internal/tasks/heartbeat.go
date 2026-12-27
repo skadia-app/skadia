@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 var errHeartbeatFault = errors.New("tasks: heartbeat connection fault injected")
@@ -23,7 +25,7 @@ func (e *Engine) hbConnect(ctx context.Context) (*pgx.Conn, error) {
 		cfg.RuntimeParams = map[string]string{}
 	}
 	cfg.RuntimeParams["application_name"] = e.ApplicationName()
-	conn, err := pgx.ConnectConfig(ctx, cfg)
+	conn, err := e.cfg.Accounts.Connect(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +68,7 @@ func (e *Engine) withHB(ctx context.Context, fn func(conn *pgx.Conn) error) erro
 // reaper lock is a session lock and stays on the heartbeat connection.
 func (e *Engine) hbDo(ctx context.Context, fn func(conn *pgx.Conn) error) error {
 	err := e.withHB(ctx, fn)
-	if err == nil || ctx.Err() != nil || errors.Is(err, errHeartbeatFault) {
+	if err == nil || ctx.Err() != nil || dbaccount.Refused(err) || errors.Is(err, errHeartbeatFault) {
 		return err
 	}
 	pc, aerr := e.pool.Acquire(ctx)

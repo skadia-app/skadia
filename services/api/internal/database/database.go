@@ -12,10 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 type DB struct {
+	Accounts *dbaccount.Switch
 	// PublishHealthAnalytics is installed at startup for committed health entries.
 	PublishHealthAnalytics func(userID string) error
 	// GearWebhook is installed at startup and invoked only after commit.
@@ -55,7 +57,7 @@ func (db *DB) WorkerID() string {
 // other short-lived callers. Its sessions carry no worker identity, so job
 // rows they set running have worker_id NULL and are never reaped.
 func New(ctx context.Context, databaseURL string) (*DB, error) {
-	return newDB(ctx, databaseURL, "")
+	return newDB(ctx, databaseURL, "", dbaccount.Off)
 }
 
 // workerAppNamePrefix prefixes application_name of every session opened by a
@@ -89,10 +91,10 @@ func NewForWorker(ctx context.Context, databaseURL, workerID string) (*DB, error
 	if len(workerID) > maxWorkerIDLen {
 		return nil, fmt.Errorf("worker id longer than %d bytes", maxWorkerIDLen)
 	}
-	return newDB(ctx, databaseURL, workerID)
+	return newDB(ctx, databaseURL, workerID, dbaccount.Off)
 }
 
-func newDB(ctx context.Context, databaseURL, workerID string) (*DB, error) {
+func newDB(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mode) (*DB, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
@@ -111,6 +113,10 @@ func newDB(ctx context.Context, databaseURL, workerID string) (*DB, error) {
 			return nil
 		}
 	}
+	accounts := dbaccount.NewSwitch(mode)
+	if err := accounts.Install(config); err != nil {
+		return nil, err
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
@@ -124,7 +130,7 @@ func newDB(ctx context.Context, databaseURL, workerID string) (*DB, error) {
 	} else {
 		slog.Info("database connected")
 	}
-	return &DB{Pool: pool, workerID: workerID}, nil
+	return &DB{Pool: pool, workerID: workerID, Accounts: accounts}, nil
 }
 
 func (db *DB) Close() {
@@ -167,6 +173,9 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 			return fmt.Errorf("expected readonly role %q in database %q", expected, owner.Database)
 		}
 		return nil
+	}
+	if err := db.Accounts.Install(config); err != nil {
+		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

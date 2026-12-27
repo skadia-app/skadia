@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -644,6 +645,10 @@ func TestRescanFusionQueue(t *testing.T) {
 }
 
 func TestIsTransientFusionError(t *testing.T) {
+	refusal := fmt.Errorf("query: %w", dbaccount.ErrIdentity)
+	if isTransientFusionError(refusal) || isFusionPairError(refusal) {
+		t.Error("identity refusal scheduled for retry")
+	}
 	for _, tc := range []struct {
 		err             error
 		transient, pair bool

@@ -5,6 +5,10 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // When the dedicated heartbeat connection cannot be opened while the
@@ -44,5 +48,27 @@ func TestEngine_HeartbeatFallsBackToThePool(t *testing.T) {
 	a.cancelLocal(jobID, ErrCauseCancelled)
 	if cause := <-causeCh; !errors.Is(cause, ErrCauseCancelled) {
 		t.Fatalf("cause = %v", cause)
+	}
+}
+
+func TestHeartbeatIdentity(t *testing.T) {
+	env := newEngineTestEnv(t)
+	ctx := t.Context()
+	s := dbaccount.NewSwitch(dbaccount.Report)
+	e := &Engine{pool: env.pool, cfg: Config{WorkerID: env.key("heartbeat"), DatabaseURL: env.dsn, Accounts: s}}
+	defer e.dropHBLocked()
+	var worker string
+	err := e.hbDo(ctx, func(c *pgx.Conn) error {
+		return c.QueryRow(ctx, "SELECT current_setting('skadia.worker_id')").Scan(&worker)
+	})
+	if err != nil || worker != e.WorkerID() || s.Reports() != 1 {
+		t.Fatalf("heartbeat: %v, reports %v", err, s.ReportCounts())
+	}
+	err = e.hbDo(ctx, func(c *pgx.Conn) error {
+		_, err := c.Exec(dbaccount.AsGuest(ctx), "SELECT 1")
+		return err
+	})
+	if !errors.Is(err, dbaccount.ErrIdentity) || s.Reports() != 2 {
+		t.Fatalf("refusal: %v, reports %v", err, s.ReportCounts())
 	}
 }

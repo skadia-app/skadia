@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 func intervalSchedule(sec int) scheduleRow {
@@ -437,6 +439,9 @@ func TestSkippedErrorText(t *testing.T) {
 }
 
 func TestPermanentFailureIsNotRetried(t *testing.T) {
+	if !classify(fmt.Errorf("task: %w", dbaccount.ErrMissing), false, t.Context()).permanent {
+		t.Error("identity refusal scheduled for retry")
+	}
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	bg := context.Background()
 	if PermanentError(nil) != nil {

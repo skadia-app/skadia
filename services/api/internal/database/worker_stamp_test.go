@@ -2,11 +2,13 @@ package database
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -134,5 +136,57 @@ func TestNewForWorker_RejectsInvalidWorkerID(t *testing.T) {
 	}
 	if _, err := NewForWorker(ctx, "postgres://unused", strings.Repeat("w", maxWorkerIDLen+1)); err == nil {
 		t.Fatal("over-long worker id accepted")
+	}
+}
+
+func TestNewDBIdentityPolicy(t *testing.T) {
+	ctx, dsn := t.Context(), testdb.RequireSafeDSN(t)
+	if db, err := newDB(ctx, dsn, "sample", dbaccount.Strict); !errors.Is(err, dbaccount.ErrMissing) {
+		if db != nil {
+			db.Close()
+		}
+		t.Fatalf("unmarked ping: %v", err)
+	}
+	db, err := newDB(ctx, dsn, "sample", dbaccount.Report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(dbaccount.AsGuest(ctx), "SELECT 1")
+	if !dbaccount.Refused(err) || IsTransientDBError(err) {
+		t.Fatalf("expected permanent refusal: %v", err)
+	}
+	if db.Accounts.Reports() != 3 {
+		t.Fatal(db.Accounts.ReportCounts())
+	}
+	release, err := db.AcquireActivityPostProcessLocks(ctx, []string{"sample"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if db.Accounts.ReportCounts()["missing identity"] != 3 {
+		t.Fatal(db.Accounts.ReportCounts())
+	}
+	release, err = db.AcquireActivityPostProcessLocks(dbaccount.As(ctx, "invalid"), []string{"sample"})
+	if release != nil {
+		release()
+	}
+	if !errors.Is(err, dbaccount.ErrInvalid) {
+		t.Fatalf("lock connection: %v", err)
+	}
+	before := db.Accounts.Reports()
+	if err = db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	if db.Accounts.Reports() != before+1 {
+		t.Error("readonly pool did not report its initial ping")
+	}
+	if _, err = db.ReadonlyPool.Exec(dbaccount.As(ctx, "invalid"), "SELECT 1"); !errors.Is(err, dbaccount.ErrInvalid) {
+		t.Fatalf("readonly checkout: %v", err)
 	}
 }

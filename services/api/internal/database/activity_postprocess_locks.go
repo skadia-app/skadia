@@ -7,8 +7,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // AcquireActivityPostProcessLocks takes the same advisory locks as the singular
@@ -26,7 +24,7 @@ func (db *DB) AcquireActivityPostProcessLocks(ctx context.Context, ids []string)
 	}
 	cfg := db.Pool.Config().ConnConfig
 	for {
-		conn, err := pgx.ConnectConfig(ctx, cfg)
+		conn, err := db.Accounts.Connect(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("connect for activity postprocess locks: %w", err)
 		}

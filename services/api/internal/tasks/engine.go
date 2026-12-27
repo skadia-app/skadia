@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -157,6 +158,7 @@ type Config struct {
 	VolumeDirs map[string]string
 	// DatabaseURL is used for the dedicated heartbeat connection.
 	DatabaseURL string
+	Accounts    *dbaccount.Switch
 	// Catalog nil = the default catalogue (Register).
 	Catalog *Catalog
 	// Settings reads the tasks.* settings; *settings.SettingsStore. It must

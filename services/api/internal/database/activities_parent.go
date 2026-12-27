@@ -61,7 +61,7 @@ func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (f
 	if cfg.MaxConns >= 40 {
 		return db.AcquireActivityPostProcessLock(ctx, key)
 	}
-	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
+	conn, err := db.Accounts.Connect(ctx, cfg.ConnConfig)
 	if err != nil {
 		return nil, err
 	}
