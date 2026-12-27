@@ -6442,6 +6442,8 @@
       "recalculating": "Les activités sont réévaluées. Les temps et le classement peuvent encore changer.",
       "reversedTitle": "Segment inversé",
       "reversedMessage": "Les efforts existants restent liés à leur version d'origine.",
+      "changed": "Le segment a été modifié depuis son ouverture",
+      "changedMessage": "La fenêtre affiche maintenant les nouvelles valeurs. Les modifications non enregistrées ont été perdues.",
       "reverseFailed": "Inversion échouée"
     },
     "modals": {

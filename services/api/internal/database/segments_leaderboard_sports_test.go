@@ -10,7 +10,7 @@ import (
 
 func (f *outingFixture) sports(viewer string) []model.SegmentLeaderboardSport {
 	f.t.Helper()
-	periods, err := f.db.GetSegmentVersions(f.t.Context(), f.segmentID, viewer)
+	periods, err := f.db.GetSegmentVersions(f.t.Context(), f.segmentID, viewer, false)
 	if err != nil {
 		f.t.Fatal(err)
 	}

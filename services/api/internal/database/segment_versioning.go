@@ -209,231 +209,149 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 	return snapshot, nil
 }
 
-// beginSegmentCourseChangeTx locks the segment for a change of its course and
-// returns its versions before the change, with their hash.
-func beginSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, isAdmin bool) (SegmentVersionSnapshot, string, error) {
-	if err := authorizeSegmentExposureTx(ctx, tx, segmentID, actorUserID, isAdmin); err != nil {
-		return SegmentVersionSnapshot{}, "", err
+// currentDBTimeTx reads PostgreSQL's live wall clock inside an already-locked
+// transaction so concurrent writers order their version boundaries by lock
+// acquisition rather than transaction start (NOW()).
+func currentDBTimeTx(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("read database clock: %w", err)
 	}
-	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return SegmentVersionSnapshot{}, "", err
-	}
-	hash, err := segmentVersionSnapshotHash(before)
-	return before, hash, err
+	return now.UTC(), nil
 }
 
-// finishSegmentCourseChangeTx returns the versions after the change, unless a
-// privacy zone needs a confirmation for them.
-func finishSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, before SegmentVersionSnapshot, segmentID, actorUserID string, confirmed bool) (SegmentVersionSnapshot, error) {
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return after, err
-	}
-	return after, confirmSegmentCourseChangeTx(ctx, tx, before, after, actorUserID, confirmed)
+type segmentFollowUpVersionInput struct {
+	SegmentID             string
+	ActorUserID           string
+	Operation             string
+	Reason                string
+	At                    time.Time
+	Before                SegmentVersionSnapshot
+	TrackGeoJSON          string
+	ReverseTrack          bool
+	EquivalenceDecision   string
+	ContinueFromVersionID string
+	Recalculate           bool
 }
 
-func (db *DB) UpdateSegmentVersionValidity(ctx context.Context, segmentID, versionID, actorUserID string, isAdmin bool, update model.SegmentVersionValidityUpdate) (*model.SegmentVersionRevision, error) {
-	if strings.TrimSpace(update.OperationID) == "" {
-		return nil, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin segment validity update: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	before, beforeHash, err := beginSegmentCourseChangeTx(ctx, tx, segmentID, actorUserID, isAdmin)
-	if err != nil {
-		return nil, err
-	}
-	oldVersion, ok := findSnapshotVersion(before, versionID)
-	if !ok {
-		return nil, ErrSegmentNotFound
-	}
-	inputHash, err := segmentVersionOperationInputHash("validity_update", map[string]any{
-		"version_id":           versionID,
-		"valid_from_at":        update.ValidFromAt,
-		"valid_until_at":       update.ValidUntilAt,
-		"recalculate":          update.Recalculate,
-		"equivalence_decision": update.EquivalenceDecision,
-		"reason":               update.Reason,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if existing, err := loadExistingSegmentVersionRevisionTx(ctx, tx, segmentID, "validity_update", update.OperationID, inputHash, beforeHash, &versionID); err != nil {
-		return nil, err
-	} else if existing != nil {
-		if err := tx.Commit(ctx); err != nil {
-			return nil, fmt.Errorf("commit existing segment validity revision: %w", err)
-		}
-		return existing, nil
-	}
-	affectedFrom, affectedUntil := affectedInterval(oldVersion.ValidFromAt, oldVersion.ValidUntilAt, update.ValidFromAt, update.ValidUntilAt)
-	if !update.Recalculate && intervalTouchesNowOrPast(affectedFrom) {
-		return nil, fmt.Errorf("%w: recalculation is required for current or historical validity changes", ErrSegmentValidation)
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE segment_versions
-		SET valid_from_at = $3,
-		    valid_until_at = $4,
-		    validity_basis = 'editor_asserted'
-		WHERE segment_id = $1 AND id = $2
-	`, segmentID, versionID, update.ValidFromAt, update.ValidUntilAt); err != nil {
-		return nil, segmentVersioningPgError("update segment version validity", err)
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return nil, err
-	}
-	isCheckpoint, err := segmentIsCheckpointCourseTx(ctx, tx, segmentID)
-	if err != nil {
-		return nil, err
-	}
-	if isCheckpoint {
-		if err := rebuildCheckpointCourseProjectionTx(ctx, tx, segmentID); err != nil {
-			return nil, err
-		}
-	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, "", actorUserID, update.OperationID, update.EquivalenceDecision, update.Reason, nil); err != nil {
-		return nil, err
-	}
-	recalcRunID, err := createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, update.OperationID, update.Reason, affectedFrom, affectedUntil, update.Recalculate || intervalTouchesNowOrPast(affectedFrom))
-	if err != nil {
-		return nil, err
-	}
-	after, err := finishSegmentCourseChangeTx(ctx, tx, before, segmentID, actorUserID, update.PrivacyZoneConfirmed)
-	if err != nil {
-		return nil, err
-	}
-	revision, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, "validity_update", update.Reason, before, after, affectedFrom, affectedUntil, recalcRunID, update.OperationID, inputHash, &versionID, beforeHash)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit segment validity update: %w", err)
-	}
-	return revision, nil
+type segmentFollowUpVersionResult struct {
+	VersionID             string
+	CompatibilityEvidence map[string]any
 }
 
-func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versionID, actorUserID string, isAdmin bool, update model.SegmentGeometryUpdate) (*model.SegmentVersionRevision, error) {
-	if strings.TrimSpace(update.OperationID) == "" {
-		return nil, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
+// createSegmentFollowUpVersionTx is the single write path for follow-up
+// versions of a line segment (settings, reverse, route republication).
+// The caller must hold a FOR UPDATE lock on the segment row and must have
+// captured Before before the first modification to segments or segment_versions.
+func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, input segmentFollowUpVersionInput) (segmentFollowUpVersionResult, error) {
+	var res segmentFollowUpVersionResult
+	before, at := input.Before, input.At
+	if before.Segment.CourseKind == string(model.CourseKindCheckpointSequence) {
+		return res, fmt.Errorf("%w: checkpoint course controls require a checkpoint version operation", ErrSegmentValidation)
 	}
-	if len(update.TrackGeoJSON) == 0 {
-		return nil, fmt.Errorf("%w: track_geojson is required", ErrSegmentValidation)
-	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin segment geometry update: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	before, beforeHash, err := beginSegmentCourseChangeTx(ctx, tx, segmentID, actorUserID, isAdmin)
-	if err != nil {
-		return nil, err
-	}
-	oldVersion, ok := findSnapshotVersion(before, versionID)
-	if !ok {
-		return nil, ErrSegmentNotFound
-	}
-	if oldVersion.MatchingContractKey == CheckpointSequenceV1Key {
-		return nil, fmt.Errorf("%w: checkpoint course controls require a checkpoint version operation", ErrSegmentValidation)
-	}
-	inputHash, err := segmentVersionOperationInputHash("geometry_update", map[string]any{
-		"version_id":           versionID,
-		"track_geojson":        update.TrackGeoJSON,
-		"start_point_geojson":  update.StartPointGeoJSON,
-		"end_point_geojson":    update.EndPointGeoJSON,
-		"equivalence_decision": update.EquivalenceDecision,
-		"equivalence_evidence": update.EquivalenceEvidence,
-		"recalculate":          update.Recalculate,
-		"reason":               update.Reason,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if existing, err := loadExistingSegmentVersionRevisionTx(ctx, tx, segmentID, "geometry_update", update.OperationID, inputHash, beforeHash, &versionID); err != nil {
-		return nil, err
-	} else if existing != nil {
-		if err := tx.Commit(ctx); err != nil {
-			return nil, fmt.Errorf("commit existing segment geometry revision: %w", err)
-		}
-		return existing, nil
-	}
-	boundary := time.Now().UTC()
-	affectedFrom := &boundary
-	affectedUntil := oldVersion.ValidUntilAt
-	if err := validateSegmentGeometryUpdateTx(ctx, tx, update); err != nil {
-		return nil, err
-	}
-	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, before.Segment.SegmentType, string(update.TrackGeoJSON))
-	if err != nil {
-		return nil, err
-	}
-
-	var newVersionID string
-	if err := tx.QueryRow(ctx, `
-		WITH next_version AS (
+	operationID := uuid.NewString()
+	var (
+		versionID         string
+		previousVersionID string
+		nextFutureAt      *time.Time
+	)
+	// The insert triggers take the eligibility and path attributes from the
+	// updated segment. A second lookup using transaction time could hit its predecessor.
+	err := tx.QueryRow(ctx, `
+		WITH boundary AS (
+			SELECT $3::timestamptz AS at
+		),
+		next_version AS (
 			SELECT COALESCE(MAX(version_number), 0) + 1 AS number
 			FROM segment_versions
 			WHERE segment_id = $1
 		),
-		closed AS (
-			UPDATE segment_versions
-			SET valid_until_at = $4
-			WHERE id = $2
-			  AND segment_id = $1
-			  AND (valid_until_at IS NULL OR valid_until_at > $4)
-			RETURNING id
+		active AS (
+			SELECT sv.*, ST_SetSRID(ST_GeomFromGeoJSON(NULLIF($4::text, '')), 4326) AS replacement
+			FROM boundary
+			`+activeCourseGPSV1VersionLateral("JOIN", "$1", "boundary.at", "id, segment_id, track, start_point, end_point")+`
 		),
-		g AS (
-			SELECT ST_SetSRID(ST_GeomFromGeoJSON($3), 4326) AS geom
+		next_future AS (
+			SELECT MIN(valid_from_at) AS at
+			FROM segment_versions, boundary
+			WHERE segment_id = $1
+			  AND matching_contract_key = 'course_gps_v1'
+			  AND matching_contract_version = 1
+			  AND validity_basis <> 'rollback_retired'
+			  AND valid_from_at > boundary.at
+		),
+		closed AS (
+			UPDATE segment_versions sv
+			SET valid_until_at = boundary.at
+			FROM active, boundary
+			WHERE sv.id = active.id
+			  AND (sv.valid_until_at IS NULL OR sv.valid_until_at > boundary.at)
+			RETURNING sv.id
 		)
 		INSERT INTO segment_versions (
 			segment_id, version_number, track, start_point, end_point,
 			valid_from, created_by, valid_from_at, valid_until_at, validity_basis,
 			matching_contract_key, matching_contract_version, published_at
 		)
-		SELECT $1, next_version.number, g.geom, ST_StartPoint(g.geom), ST_EndPoint(g.geom),
-		       CURRENT_DATE, $5, $4, $6, 'editor_asserted',
-		       'course_gps_v1', 1, $4
-		FROM next_version, g, closed
-		RETURNING id
-	`, segmentID, versionID, trackGeoJSON, boundary, actorUserID, affectedUntil).Scan(&newVersionID); err != nil {
-		return nil, segmentVersioningPgError("insert segment geometry version", err)
+		SELECT active.segment_id,
+		       next_version.number,
+		       CASE WHEN $5 THEN ST_Reverse(active.track) ELSE COALESCE(replacement, active.track) END,
+		       CASE WHEN $5 THEN active.end_point ELSE COALESCE(ST_StartPoint(replacement), active.start_point) END,
+		       CASE WHEN $5 THEN active.start_point ELSE COALESCE(ST_EndPoint(replacement), active.end_point) END,
+		       (boundary.at AT TIME ZONE 'UTC')::date,
+		       $2,
+		       boundary.at,
+		       next_future.at,
+		       'editor_asserted',
+		       'course_gps_v1',
+		       1,
+		       boundary.at
+		FROM active, next_version, next_future, boundary, closed
+		RETURNING id, (SELECT id FROM active), (SELECT at FROM next_future)
+	`, input.SegmentID, before.Segment.CreatedBy, at, input.TrackGeoJSON, input.ReverseTrack).Scan(&versionID, &previousVersionID, &nextFutureAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return res, errNoSegmentVersionToday
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return nil, err
+	if err != nil {
+		return res, segmentVersioningPgError("create follow-up segment version", err)
 	}
-	trustedEvidence := map[string]any(nil)
-	equivalenceDecision := strings.TrimSpace(update.EquivalenceDecision)
-	if equivalenceDecision == "" || equivalenceDecision == "continue_group" {
-		trustedEvidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, segmentID, versionID, newVersionID, actorUserID)
+
+	decision := strings.TrimSpace(input.EquivalenceDecision)
+	continueFrom := strings.TrimSpace(input.ContinueFromVersionID)
+	var evidence map[string]any
+	if decision == "continue_group" {
+		if continueFrom == "" {
+			continueFrom = previousVersionID
+		}
+		evidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, input.SegmentID, continueFrom, versionID, input.ActorUserID)
 		if err != nil {
-			return nil, err
+			return res, err
 		}
 	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, newVersionID, versionID, actorUserID, update.OperationID, update.EquivalenceDecision, update.Reason, trustedEvidence); err != nil {
-		return nil, err
+	if err := applyEquivalenceDecisionTx(ctx, tx, input.SegmentID, versionID, continueFrom, input.ActorUserID, operationID, decision, input.Reason, evidence); err != nil {
+		return res, err
 	}
-	recalcRunID, err := createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, update.OperationID, update.Reason, affectedFrom, affectedUntil, true)
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, input.SegmentID); err != nil {
+		return res, fmt.Errorf("rebuild course eligibility projection: %w", err)
+	}
+	var recalcRunID *string
+	if input.Recalculate {
+		recalcRunID, err = createSegmentRecalculationRunTx(ctx, tx, input.SegmentID, input.ActorUserID, operationID, input.Reason, &at, nextFutureAt)
+		if err != nil {
+			return res, err
+		}
+	}
+	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, input.SegmentID)
 	if err != nil {
-		return nil, err
+		return res, err
 	}
-	after, err := finishSegmentCourseChangeTx(ctx, tx, before, segmentID, actorUserID, update.PrivacyZoneConfirmed)
-	if err != nil {
-		return nil, err
+	if err := insertSegmentVersionRevisionTx(ctx, tx, input.SegmentID, input.ActorUserID, input.Operation, input.Reason, before, after, &at, nextFutureAt, recalcRunID, operationID); err != nil {
+		return res, err
 	}
-	revision, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, "geometry_update", update.Reason, before, after, affectedFrom, affectedUntil, recalcRunID, update.OperationID, inputHash, &versionID, beforeHash)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit segment geometry update: %w", err)
-	}
-	return revision, nil
+	return segmentFollowUpVersionResult{
+		VersionID:             versionID,
+		CompatibilityEvidence: evidence,
+	}, nil
 }
 
 func (db *DB) ListSegmentVersionRevisions(ctx context.Context, segmentID, actorUserID string, isAdmin bool, limit, offset int) ([]model.SegmentVersionRevision, error) {
@@ -541,10 +459,52 @@ func scanSegmentVersionRevisions(rows pgx.Rows) ([]model.SegmentVersionRevision,
 	return revisions, nil
 }
 
-func (db *DB) ReverseActiveSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operationID string) (string, string, error) {
+// ReverseSegment compares the editor's state only once the row lock is held.
+// A waiting request sees any version committed by the previous writer.
+func (db *DB) ReverseSegment(ctx context.Context, segmentID, actorUserID, expected string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		current, err := lockSegmentForUpdateTx(ctx, tx, segmentID, actorUserID, false)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return ErrSegmentNotFound
+		}
+		if expected == "" {
+			return ErrSegmentStateRequired
+		}
+		at, err := currentDBTimeTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		state, err := readSegmentEditState(ctx, tx, segmentID, actorUserID, false, &at)
+		if err != nil {
+			return err
+		}
+		if expected != state.token {
+			return ErrSegmentChanged
+		}
+		switch {
+		case current.mapLift:
+			return ErrSegmentOSMLift
+		case current.segmentType == SegmentTypeLap:
+			return ErrLapSegmentCannotBeReversed
+		case current.checkpoint:
+			return fmt.Errorf("%w: checkpoint courses cannot be reversed", ErrSegmentValidation)
+		case state.readOnly:
+			return ErrSegmentVersionsReadOnly
+		}
+		if _, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorUserID, at); err != nil {
+			return err
+		}
+		return UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
+	})
+}
+
+func (db *DB) reverseActiveSegmentVersionAtTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, at time.Time) (string, error) {
 	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	// Swap uphill and downhill after capturing the before-snapshot and before
 	// inserting the reversed version, so both the revision log and the new
@@ -560,102 +520,23 @@ func (db *DB) ReverseActiveSegmentVersionTx(ctx context.Context, tx pgx.Tx, segm
 		  AND segment_type <> 'lift'
 		  AND climb_type IN ('bergauf', 'bergab')
 	`, segmentID); err != nil {
-		return "", "", fmt.Errorf("swap segment climb type on reverse: %w", err)
+		return "", fmt.Errorf("swap segment climb type on reverse: %w", err)
 	}
-	boundary := time.Now().UTC()
-	var versionID string
-	if err := tx.QueryRow(ctx, `
-		WITH boundary AS (
-			SELECT $3::timestamptz AS at
-		),
-		next_version AS (
-			SELECT COALESCE(MAX(version_number), 0) + 1 AS number
-			FROM segment_versions
-			WHERE segment_id = $1
-		),
-		active AS (
-			SELECT id, segment_id, version_number, track, start_point, end_point
-			FROM segment_versions, boundary
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= boundary.at)
-			  AND (valid_until_at IS NULL OR boundary.at < valid_until_at)
-			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-			         version_number DESC
-			LIMIT 1
-		),
-		next_future AS (
-			SELECT MIN(valid_from_at) AS at
-			FROM segment_versions, boundary
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND valid_from_at > boundary.at
-		),
-		closed AS (
-			UPDATE segment_versions sv
-			SET valid_until_at = boundary.at
-			FROM active, boundary
-			WHERE sv.id = active.id
-			  AND (sv.valid_until_at IS NULL OR sv.valid_until_at > boundary.at)
-			RETURNING sv.id
-		)
-		INSERT INTO segment_versions (
-			segment_id, version_number, track, start_point, end_point,
-			valid_from, created_by, valid_from_at, valid_until_at, validity_basis,
-			matching_contract_key, matching_contract_version, published_at
-		)
-		SELECT active.segment_id,
-		       next_version.number,
-		       ST_Reverse(active.track),
-		       active.end_point,
-		       active.start_point,
-		       CURRENT_DATE,
-		       $2,
-		       boundary.at,
-		       next_future.at,
-		       'editor_asserted',
-		       'course_gps_v1',
-		       1,
-		       boundary.at
-		FROM active, next_version, next_future, boundary, closed
-		RETURNING id
-	`, segmentID, actorUserID, boundary).Scan(&versionID); err != nil {
-		return "", "", fmt.Errorf("insert reversed segment version: %w", err)
-	}
-	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, "", actorUserID, operationID, "new_group", "reverse", nil); err != nil {
-		return "", "", err
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return "", "", fmt.Errorf("rebuild course eligibility projection: %w", err)
-	}
-	recalcRunID, err := createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, operationID, "reverse", &boundary, nil, true)
+	res, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+		SegmentID:           segmentID,
+		ActorUserID:         actorUserID,
+		Operation:           "reverse",
+		Reason:              "reverse",
+		At:                  at,
+		Before:              before,
+		ReverseTrack:        true,
+		EquivalenceDecision: "new_group",
+		Recalculate:         true,
+	})
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return "", "", err
-	}
-	beforeHash, err := segmentVersionSnapshotHash(before)
-	if err != nil {
-		return "", "", err
-	}
-	inputHash, err := segmentVersionOperationInputHash("reverse", map[string]any{"operation": "reverse"})
-	if err != nil {
-		return "", "", err
-	}
-	if _, err := insertSegmentVersionRevisionTx(ctx, tx, segmentID, actorUserID, "reverse", "reverse", before, after, &boundary, nil, recalcRunID, operationID, inputHash, nil, beforeHash); err != nil {
-		return "", "", err
-	}
-	groupID, err := activeLeaderboardEquivalenceGroupTx(ctx, tx, segmentID, versionID)
-	if err != nil {
-		return "", "", err
-	}
-	return versionID, groupID, nil
+	return res.VersionID, nil
 }
 
 func authorizeSegmentOwnerTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, isAdmin bool) error {
@@ -910,26 +791,7 @@ func equivalenceRetireVersionIDs(versionID, sourceVersionID string) []string {
 	return []string{versionID, sourceVersionID}
 }
 
-func activeLeaderboardEquivalenceGroupTx(ctx context.Context, tx pgx.Tx, segmentID, versionID string) (string, error) {
-	var groupID string
-	if err := tx.QueryRow(ctx, `
-		SELECT gv.group_id
-		FROM segment_leaderboard_equivalence_group_versions gv
-		JOIN segment_leaderboard_equivalence_groups g ON g.id = gv.group_id
-		WHERE gv.segment_version_id = $1
-		  AND gv.leaderboard_surface = 'default'
-		  AND gv.retired_at IS NULL
-		  AND g.segment_id = $2
-	`, versionID, segmentID).Scan(&groupID); err != nil {
-		return "", fmt.Errorf("load active leaderboard equivalence group: %w", err)
-	}
-	return groupID, nil
-}
-
-func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operationID, reason string, fromAt, untilAt *time.Time, required bool) (*string, error) {
-	if !required {
-		return nil, nil
-	}
+func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operationID, reason string, fromAt, untilAt *time.Time) (*string, error) {
 	if strings.TrimSpace(reason) == "" {
 		reason = "segment version changed"
 	}
@@ -965,213 +827,35 @@ func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	return &runID, nil
 }
 
-func insertSegmentVersionRevisionTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operation, reason string, before, after SegmentVersionSnapshot, affectedFrom, affectedUntil *time.Time, recalcRunID *string, operationID, operationInputHash string, targetVersionID *string, expectedBeforeSnapshotSHA256 string) (*model.SegmentVersionRevision, error) {
+func insertSegmentVersionRevisionTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID, operation, reason string, before, after SegmentVersionSnapshot, affectedFrom, affectedUntil *time.Time, recalcRunID *string, operationID string) error {
 	beforeRaw, beforeHash, err := canonicalSnapshotJSON(before)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	afterRaw, afterHash, err := canonicalSnapshotJSON(after)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	revisionID := stableUUID("segment-version-revision", segmentID, operation, operationID).String()
-	var revision model.SegmentVersionRevision
-	err = tx.QueryRow(ctx, `
+	_, err = tx.Exec(ctx, `
 		INSERT INTO segment_version_revisions (
 			id, segment_id, actor_user_id, operation, reason,
 			snapshot_schema_key, snapshot_schema_version,
 			before_snapshot, after_snapshot, before_snapshot_sha256, after_snapshot_sha256,
-			affected_from_at, affected_until_at, recalculation_run_id,
-			operation_input_hash, target_version_id, expected_before_snapshot_sha256
+			affected_from_at, affected_until_at, recalculation_run_id
 		)
 		VALUES (
 			$1, $2, $3, $4, NULLIF($5, ''),
 			$6, 1,
 			$7, $8, $9, $10,
-			$11, $12, $13,
-			NULLIF($14, ''), $15, NULLIF($16, '')
+			$11, $12, $13
 		)
-		ON CONFLICT (id) DO UPDATE
-			SET reason = COALESCE(EXCLUDED.reason, segment_version_revisions.reason)
-		RETURNING id, segment_id, operation, reason, snapshot_schema_key,
-		          snapshot_schema_version, affected_from_at, affected_until_at,
-		          recalculation_run_id, rollback_of_revision_id,
-		          before_snapshot, after_snapshot, before_snapshot_sha256,
-		          after_snapshot_sha256, created_at
 	`, revisionID, segmentID, actorUserID, operation, reason, segmentVersionRevisionSchemaKey,
-		beforeRaw, afterRaw, beforeHash, afterHash, affectedFrom, affectedUntil, recalcRunID,
-		operationInputHash, targetVersionID, expectedBeforeSnapshotSHA256).Scan(
-		&revision.ID,
-		&revision.SegmentID,
-		&revision.Operation,
-		&revision.Reason,
-		&revision.SnapshotSchemaKey,
-		&revision.SnapshotSchemaVersion,
-		&revision.AffectedFromAt,
-		&revision.AffectedUntilAt,
-		&revision.RecalculationRunID,
-		&revision.RollbackOfRevisionID,
-		&revision.BeforeSnapshot,
-		&revision.AfterSnapshot,
-		&revision.BeforeSnapshotSHA256,
-		&revision.AfterSnapshotSHA256,
-		&revision.CreatedAt,
-	)
+		beforeRaw, afterRaw, beforeHash, afterHash, affectedFrom, affectedUntil, recalcRunID)
 	if err != nil {
-		return nil, fmt.Errorf("insert segment version revision: %w", err)
-	}
-	return &revision, nil
-}
-
-func loadExistingSegmentVersionRevisionTx(ctx context.Context, tx pgx.Tx, segmentID, operation, operationID, expectedOperationInputHash, expectedBeforeSnapshotSHA256 string, targetVersionID *string) (*model.SegmentVersionRevision, error) {
-	revisionID := stableUUID("segment-version-revision", segmentID, operation, operationID).String()
-	rows, err := tx.Query(ctx, `
-		SELECT id, segment_id, operation, reason,
-		       snapshot_schema_key, snapshot_schema_version,
-		       affected_from_at, affected_until_at,
-		       recalculation_run_id, rollback_of_revision_id,
-		       before_snapshot, after_snapshot,
-		       before_snapshot_sha256, after_snapshot_sha256, created_at,
-		       COALESCE(operation_input_hash, ''),
-		       COALESCE(target_version_id::text, ''),
-		       COALESCE(expected_before_snapshot_sha256, '')
-		FROM segment_version_revisions
-		WHERE id = $1 AND segment_id = $2
-	`, revisionID, segmentID)
-	if err != nil {
-		return nil, fmt.Errorf("load existing segment version revision: %w", err)
-	}
-	defer rows.Close()
-	var revision model.SegmentVersionRevision
-	var beforeRaw, afterRaw []byte
-	var existingOperationInputHash, existingTargetVersionID, existingExpectedBeforeHash string
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("load existing segment version revision: %w", err)
-		}
-		return nil, nil
-	}
-	if err := rows.Scan(
-		&revision.ID, &revision.SegmentID, &revision.Operation, &revision.Reason,
-		&revision.SnapshotSchemaKey, &revision.SnapshotSchemaVersion,
-		&revision.AffectedFromAt, &revision.AffectedUntilAt,
-		&revision.RecalculationRunID, &revision.RollbackOfRevisionID,
-		&beforeRaw, &afterRaw,
-		&revision.BeforeSnapshotSHA256, &revision.AfterSnapshotSHA256, &revision.CreatedAt,
-		&existingOperationInputHash, &existingTargetVersionID, &existingExpectedBeforeHash,
-	); err != nil {
-		return nil, fmt.Errorf("scan existing segment revision: %w", err)
-	}
-	if rows.Next() {
-		return nil, fmt.Errorf("%w: duplicate segment revision operation id", ErrSegmentValidation)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load existing segment version revision: %w", err)
-	}
-	revision.BeforeSnapshot = cloneRawMessage(beforeRaw)
-	revision.AfterSnapshot = cloneRawMessage(afterRaw)
-	if expectedOperationInputHash != "" && existingOperationInputHash != "" && existingOperationInputHash != expectedOperationInputHash {
-		return nil, fmt.Errorf("%w: operation_id was already used with different input", ErrSegmentValidation)
-	}
-	if targetVersionID != nil && existingTargetVersionID != "" && existingTargetVersionID != *targetVersionID {
-		return nil, fmt.Errorf("%w: operation_id was already used for a different target version", ErrSegmentValidation)
-	}
-	if expectedBeforeSnapshotSHA256 != "" && existingExpectedBeforeHash != "" && existingExpectedBeforeHash != expectedBeforeSnapshotSHA256 {
-		return nil, fmt.Errorf("%w: operation_id replay no longer matches current segment state", ErrSegmentValidation)
-	}
-	return &revision, nil
-}
-
-func validateSegmentGeometryUpdateTx(ctx context.Context, tx pgx.Tx, update model.SegmentGeometryUpdate) error {
-	var valid bool
-	err := tx.QueryRow(ctx, `
-		WITH g AS (
-			SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS track
-		)
-		SELECT ST_GeometryType(track) = 'ST_LineString'
-		   AND ST_NPoints(track) >= 2
-		FROM g
-	`, string(update.TrackGeoJSON)).Scan(&valid)
-	if err != nil {
-		return segmentVersioningPgError("validate segment geometry", err)
-	}
-	if !valid {
-		return fmt.Errorf("%w: track_geojson must be a LineString with at least two points", ErrSegmentValidation)
-	}
-	if len(update.StartPointGeoJSON) > 0 {
-		if err := validateGeometryEndpointTx(ctx, tx, update.TrackGeoJSON, update.StartPointGeoJSON, true); err != nil {
-			return err
-		}
-	}
-	if len(update.EndPointGeoJSON) > 0 {
-		if err := validateGeometryEndpointTx(ctx, tx, update.TrackGeoJSON, update.EndPointGeoJSON, false); err != nil {
-			return err
-		}
+		return fmt.Errorf("insert segment version revision: %w", err)
 	}
 	return nil
-}
-
-func validateGeometryEndpointTx(ctx context.Context, tx pgx.Tx, trackRaw, pointRaw json.RawMessage, start bool) error {
-	endpointSQL := "ST_EndPoint(track)"
-	label := "end_point_geojson"
-	if start {
-		endpointSQL = "ST_StartPoint(track)"
-		label = "start_point_geojson"
-	}
-	var matches bool
-	err := tx.QueryRow(ctx, fmt.Sprintf(`
-		WITH g AS (
-			SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS track,
-			       ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) AS point
-		)
-		SELECT ST_GeometryType(point) = 'ST_Point'
-		   AND ST_DWithin(%s::geography, point::geography, 0.01)
-		FROM g
-	`, endpointSQL), string(trackRaw), string(pointRaw)).Scan(&matches)
-	if err != nil {
-		return segmentVersioningPgError("validate segment geometry endpoint", err)
-	}
-	if !matches {
-		return fmt.Errorf("%w: %s must match the track endpoint", ErrSegmentValidation, label)
-	}
-	return nil
-}
-
-func findSnapshotVersion(snapshot SegmentVersionSnapshot, versionID string) (SegmentVersionSnapshotRow, bool) {
-	for _, version := range snapshot.Versions {
-		if version.ID == versionID {
-			return version, true
-		}
-	}
-	return SegmentVersionSnapshotRow{}, false
-}
-
-func affectedInterval(oldFrom, oldUntil, newFrom, newUntil *time.Time) (*time.Time, *time.Time) {
-	return minLowerBound(oldFrom, newFrom), maxUpperBound(oldUntil, newUntil)
-}
-
-func minLowerBound(a, b *time.Time) *time.Time {
-	if a == nil || b == nil {
-		return nil
-	}
-	if a.Before(*b) {
-		return a
-	}
-	return b
-}
-
-func maxUpperBound(a, b *time.Time) *time.Time {
-	if a == nil || b == nil {
-		return nil
-	}
-	if a.After(*b) {
-		return a
-	}
-	return b
-}
-
-func intervalTouchesNowOrPast(from *time.Time) bool {
-	return from == nil || !from.After(time.Now().UTC())
 }
 
 func canonicalSnapshotJSON(snapshot SegmentVersionSnapshot) ([]byte, string, error) {
@@ -1181,19 +865,6 @@ func canonicalSnapshotJSON(snapshot SegmentVersionSnapshot) ([]byte, string, err
 	}
 	sum := sha256.Sum256(raw)
 	return raw, hex.EncodeToString(sum[:]), nil
-}
-
-func segmentVersionSnapshotHash(snapshot SegmentVersionSnapshot) (string, error) {
-	_, hash, err := canonicalSnapshotJSON(snapshot)
-	return hash, err
-}
-
-func segmentVersionOperationInputHash(operation string, payload any) (string, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal segment version operation input: %w", err)
-	}
-	return stableOperationHash(operation, string(raw)), nil
 }
 
 func stableUUID(parts ...string) uuid.UUID {

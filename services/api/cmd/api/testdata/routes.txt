@@ -393,8 +393,6 @@ required      PATCH  /api/v1/me
 required      PATCH  /api/v1/recording-groups/{id}/primary
 required      PATCH  /api/v1/recording-groups/{id}/sport-type
 required      PATCH  /api/v1/routes/{id}
-required      PATCH  /api/v1/segments/{id}/versions/{version_id}/geometry
-required      PATCH  /api/v1/segments/{id}/versions/{version_id}/validity
 required      PATCH  /api/v1/settings/profile
 session       PATCH  /api/v1/settings/sport-colors
 required      PATCH  /api/v1/settings/weather

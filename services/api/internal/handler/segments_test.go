@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -44,6 +43,7 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 	r.Post("/api/v1/segments", h.CreateSegment)
 	r.Get("/api/v1/segments", h.ListSegments)
 	r.Get("/api/v1/segments/{id}", h.GetSegment)
+	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
 
 	userID := insertTestUser(t, pool)
 	body := `{
@@ -86,6 +86,10 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 		t.Fatalf("checkpoint list did not include %s: %#v", seg.ID, list.Segments)
 	}
 
+	if strings.Contains(rec.Body.String(), `"state":`) {
+		t.Fatal("segment list includes edit state")
+	}
+
 	rec = performSegmentRequest(t, r, http.MethodGet, "/api/v1/segments/"+seg.ID+"?include_geojson=true&include_controls=true", "", userID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status = %d, want 200; body: %s", rec.Code, rec.Body.String())
@@ -105,6 +109,11 @@ func TestCreateCheckpointCourseAPI_DB(t *testing.T) {
 	}
 	if detail.Controls[0].Role != model.CheckpointControlStart || detail.Controls[1].Role != model.CheckpointControlFinish {
 		t.Fatalf("detail control roles = %#v", detail.Controls)
+	}
+
+	rec = performSegmentRequest(t, r, http.MethodPost, "/api/v1/segments/"+seg.ID+"/reverse", reverseBody(t, h, seg.ID, userID), userID)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "checkpoint") {
+		t.Fatalf("reverse checkpoint status = %d, body: %s", rec.Code, rec.Body)
 	}
 
 	rec = performSegmentRequest(t, r, http.MethodGet, "/api/v1/segments?include_controls=true", "", userID)
@@ -437,21 +446,20 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 	}
 }
 
-// The steps on existing versions answer like publishing and sharing do.
-func TestSegmentCourseStepsAskInPrivacyZone_DB(t *testing.T) {
+// Sharing a segment that lies in a privacy zone asks for confirmation and is
+// refused for admins on someone else's segment.
+func TestSharingSegmentInPrivacyZoneRequiresOwnerAndConfirmation_DB(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
 	r := chi.NewRouter()
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
-	r.Patch("/api/v1/segments/{id}/versions/{version_id}/validity", h.UpdateSegmentVersionValidity)
-	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
 	shutdown.Shutdown(time.Millisecond)
 	t.Cleanup(shutdown.Reset)
 
 	ownerID, adminID := insertTestUser(t, pool), insertTestUser(t, pool)
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID) })
 	insertActivePrivacyZone(t, pool, ownerID, "POINT(8 49)", 100)
-	segmentID := insertTestSegment(t, pool, ownerID, TestSegmentOpts{Track: "LINESTRING(8.1 49.1, 8.101 49.101)"})
+	segmentID := insertTestSegment(t, pool, ownerID, TestSegmentOpts{Track: "LINESTRING(8 49, 8.001 49.001)"})
 	path := "/api/v1/segments/" + segmentID
 
 	request := func(step, method, target, body, userID string, isAdmin bool, wantStatus int) map[string]any {
@@ -478,23 +486,6 @@ func TestSegmentCourseStepsAskInPrivacyZone_DB(t *testing.T) {
 		confirmed := strings.TrimSuffix(body, "}") + `,"privacy_zone_confirmed":true}`
 		return request(step+" confirmed", method, target, confirmed, ownerID, false, wantStatus)
 	}
-	validity := func(from, until string) string {
-		return `{"operation_id":"` + uuid.NewString() + `","valid_from_at":` + from + `,"valid_until_at":` + until + `}`
-	}
-	geometry := func(track string) string {
-		return `{"operation_id":"` + uuid.NewString() + `","equivalence_decision":"new_group","recalculate":true,"track_geojson":{"type":"LineString","coordinates":` + track + `}}`
-	}
-	first := segmentCurrentVersionID(t, pool, segmentID)
-	ask("course", http.MethodPatch, path+"/versions/"+first+"/geometry", geometry(`[[8,49],[8.001,49.001]]`), http.StatusOK)
-	second := segmentCurrentVersionID(t, pool, segmentID)
-	request("course outside", http.MethodPatch, path+"/versions/"+second+"/geometry", geometry(`[[8.1,49.1],[8.102,49.102]]`), ownerID, false, http.StatusOK)
-	later := `"` + time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339) + `"`
-	request("start later", http.MethodPatch, path+"/versions/"+segmentCurrentVersionID(t, pool, segmentID)+"/validity", validity(later, "null"), ownerID, false, http.StatusOK)
-	var from time.Time
-	if err := pool.QueryRow(t.Context(), `SELECT valid_from_at FROM segment_versions WHERE id = $1`, second).Scan(&from); err != nil {
-		t.Fatalf("load start of the version: %v", err)
-	}
-	ask("validity", http.MethodPatch, path+"/versions/"+second+"/validity", validity(`"`+from.Format(time.RFC3339Nano)+`"`, later), http.StatusOK)
 
 	request("withdraw", http.MethodPut, path, `{"visibility":"private"}`, ownerID, false, http.StatusOK)
 	scope, err := h.DB.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{

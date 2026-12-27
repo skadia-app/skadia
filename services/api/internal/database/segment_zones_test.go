@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -65,59 +64,38 @@ func (f *segmentZoneFixture) create(t *testing.T, visibility, track string) stri
 	return segment.ID
 }
 
-func (f *segmentZoneFixture) changeCourse(t *testing.T, segmentID, actorID string, isAdmin bool, track string, confirmed bool) (*model.SegmentVersionRevision, error) {
-	t.Helper()
-	return f.db.UpdateSegmentVersionGeometry(t.Context(), segmentID, latestSegmentVersionID(t, f.db, segmentID), actorID, isAdmin, model.SegmentGeometryUpdate{
-		OperationID: uuid.NewString(), TrackGeoJSON: json.RawMessage(track), EquivalenceDecision: "new_group",
-		Recalculate: true, PrivacyZoneConfirmed: confirmed,
-	})
-}
-
-// movedCourse is a visible segment that led through the zone until its course
-// was changed.
-func (f *segmentZoneFixture) movedCourse(t *testing.T) (segmentID, firstVersionID string) {
-	t.Helper()
-	segmentID = f.create(t, "public", segmentZoneInside)
-	firstVersionID = latestSegmentVersionID(t, f.db, segmentID)
-	if _, err := f.changeCourse(t, segmentID, f.ownerID, false, segmentZoneOutside, false); err != nil {
-		t.Fatalf("move the course out of the zone: %v", err)
-	}
-	return segmentID, firstVersionID
-}
-
-// expiredCourse is a public segment in the zone whose only version has ended.
-// A zone does not hide it: nobody sees a course.
-func (f *segmentZoneFixture) expiredCourse(t *testing.T) (segmentID, versionID string) {
-	t.Helper()
-	segmentID = f.create(t, "public", segmentZoneInside)
-	dropSegmentZoneConfirmation(t, f.db, segmentID)
-	versionID = latestSegmentVersionID(t, f.db, segmentID)
-	from, until := time.Now().Add(-72*time.Hour), time.Now().Add(-48*time.Hour)
-	if err := f.setValidity(t, segmentID, versionID, f.ownerID, false, &from, &until, false); err != nil {
-		t.Fatalf("end the only version: %v", err)
-	}
-	return segmentID, versionID
-}
-
-func (f *segmentZoneFixture) setValidity(t *testing.T, segmentID, versionID, actorID string, isAdmin bool, from, until *time.Time, confirmed bool) error {
-	t.Helper()
-	_, err := f.db.UpdateSegmentVersionValidity(t.Context(), segmentID, versionID, actorID, isAdmin, model.SegmentVersionValidityUpdate{
-		OperationID: uuid.NewString(), ValidFromAt: from, ValidUntilAt: until, Recalculate: true, PrivacyZoneConfirmed: confirmed,
-	})
-	return err
-}
-
 func (f *segmentZoneFixture) publishRoute(t *testing.T, target *model.RouteCoursePublication, visibility string, confirmed bool) (*model.RouteCoursePublication, error) {
 	t.Helper()
-	input := f.routeCourse(t, visibility)
+	input := f.routeVersion(t, target, visibility)
 	input.PrivacyZoneConfirmed = confirmed
+	return f.db.PublishRouteSnapshotAsCourse(t.Context(), input)
+}
+
+func (f *segmentZoneFixture) routeVersion(t *testing.T, target *model.RouteCoursePublication, visibility string) model.PublishRouteSnapshotInput {
+	t.Helper()
+	input := f.routeCourse(t, visibility)
+
 	if target != nil {
 		input.PublishPolicy = "new_version_same_course"
 		input.TargetPublicationID = &target.ID
 		input.TargetCourseSegmentID = &target.CourseSegmentID
 		input.TargetCourseSegmentVersionID = &target.CourseSegmentVersionID
 	}
-	return f.db.PublishRouteSnapshotAsCourse(t.Context(), input)
+	return input
+}
+
+func (f *segmentZoneFixture) firstRoute(t *testing.T, track, visibility string) *model.RouteCoursePublication {
+	t.Helper()
+	input := f.routeCourse(t, visibility)
+	if _, err := f.db.Pool.Exec(t.Context(), `UPDATE planned_route_snapshots SET geometry = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) WHERE id = $1`, input.RouteSnapshotID, track); err != nil {
+		t.Fatal(err)
+	}
+	input.PrivacyZoneConfirmed = true
+	first, err := f.db.PublishRouteSnapshotAsCourse(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return first
 }
 
 // routeCourse is a reviewed route, ready to be published as a new course.
@@ -181,6 +159,16 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			return err
 		})
 	}
+	changedCourse := func(track string) func(*testing.T) func(bool) (string, error) {
+		return func(t *testing.T) func(bool) (string, error) {
+			first := f.firstRoute(t, track, "public")
+			dropSegmentZoneConfirmation(t, db, first.CourseSegmentID)
+			return existing(first.CourseSegmentID, func(confirmed bool) error {
+				_, err := f.publishRoute(t, first, "public", confirmed)
+				return err
+			})
+		}
+	}
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T) func(confirmed bool) (string, error)
@@ -229,39 +217,8 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 			dropSegmentZoneConfirmation(t, db, segmentID)
 			return publish(segmentID)
 		}},
-		{"new course", func(t *testing.T) func(bool) (string, error) {
-			segmentID := f.create(t, "public", segmentZoneOutside)
-			return existing(segmentID, func(confirmed bool) error {
-				_, err := f.changeCourse(t, segmentID, ownerID, false, segmentZoneInside, confirmed)
-				return err
-			})
-		}},
-		{"one point moved", func(t *testing.T) func(bool) (string, error) {
-			segmentID := f.create(t, "public", `{"type":"LineString","coordinates":[[7,47],[7.001,47.0011]]}`)
-			dropSegmentZoneConfirmation(t, db, segmentID)
-			return existing(segmentID, func(confirmed bool) error {
-				_, err := f.changeCourse(t, segmentID, ownerID, false, segmentZoneInside, confirmed)
-				return err
-			})
-		}},
-		{"earlier course applies again", func(t *testing.T) func(bool) (string, error) {
-			segmentID, firstVersionID := f.movedCourse(t)
-			dropSegmentZoneConfirmation(t, db, segmentID)
-			later := time.Now().Add(48 * time.Hour)
-			if err := f.setValidity(t, segmentID, latestSegmentVersionID(t, db, segmentID), ownerID, false, &later, nil, false); err != nil {
-				t.Fatalf("start the new course later: %v", err)
-			}
-			return existing(segmentID, func(confirmed bool) error {
-				return f.setValidity(t, segmentID, firstVersionID, ownerID, false, nil, &later, confirmed)
-			})
-		}},
-		{"expired course applies again", func(t *testing.T) func(bool) (string, error) {
-			segmentID, versionID := f.expiredCourse(t)
-			return existing(segmentID, func(confirmed bool) error {
-				from := time.Now().Add(-72 * time.Hour)
-				return f.setValidity(t, segmentID, versionID, ownerID, false, &from, nil, confirmed)
-			})
-		}},
+		{"new course", changedCourse(segmentZoneOutside)},
+		{"one point moved", changedCourse(`{"type":"LineString","coordinates":[[7,47],[7.001,47.0011],[7.002,47.002]]}`)},
 		{"course from a route", func(t *testing.T) func(bool) (string, error) {
 			return func(confirmed bool) (string, error) {
 				publication, err := f.publishRoute(t, nil, "public", confirmed)
@@ -329,11 +286,11 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 	if confirmed == nil {
 		t.Fatal("confirmation is not stored")
 	}
-	from := time.Now().Add(-48 * time.Hour)
+	first := f.firstRoute(t, segmentZoneOutside, "private")
+	if _, err := f.publishRoute(t, first, "private", false); err != nil {
+		t.Fatalf("change a private course: %v", err)
+	}
 	steps := map[string]func() error{
-		"date": func() error {
-			return f.setValidity(t, segmentID, *confirmed, f.ownerID, false, &from, nil, false)
-		},
 		"surface": func() error {
 			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion, Bidirectional: new(true)})
 			return err
@@ -346,12 +303,8 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{Visibility: new("private")})
 			return err
 		},
-		"course of a private segment": func() error {
-			_, err := f.changeCourse(t, segmentID, f.ownerID, false, `{"type":"LineString","coordinates":[[7,47],[7.002,47.002]]}`, false)
-			return err
-		},
 	}
-	for _, name := range []string{"date", "surface", "description", "withdraw", "course of a private segment"} {
+	for _, name := range []string{"surface", "description", "withdraw"} {
 		if err := steps[name](); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -371,11 +324,6 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			private := f.create(t, "private", track)
 			public := f.create(t, "public", track)
-			versionID := latestSegmentVersionID(t, db, public)
-			from := time.Now().Add(-48 * time.Hour)
-			if err := f.setValidity(t, public, versionID, f.ownerID, false, &from, nil, false); err != nil {
-				t.Fatalf("set the start: %v", err)
-			}
 			steps := map[string]func() error{
 				"publish": func() error {
 					_, _, err := db.PublishSegmentAndSeedRecalculationRun(t.Context(), private, adminID, true, uuid.NewString(), true, nil)
@@ -387,11 +335,6 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 					})
 					return err
 				},
-				"course": func() error {
-					_, err := f.changeCourse(t, public, adminID, true, `{"type":"LineString","coordinates":[[7,47],[7.002,47.002]]}`, true)
-					return err
-				},
-				"validity": func() error { return f.setValidity(t, public, versionID, adminID, true, nil, nil, true) },
 			}
 			before := f.state(t)
 			for step, run := range steps {
@@ -966,19 +909,18 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 		})
 	})
 	t.Run("new course waits for the zone", func(t *testing.T) {
-		segmentID := f.create(t, "public", segmentZoneOutside)
-		versionID := latestSegmentVersionID(t, db, segmentID)
+		first := f.firstRoute(t, segmentZoneOutside, "public")
+		input := f.routeVersion(t, first, "public")
 		waitsForZone(t, func(ctx context.Context) error {
-			_, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, f.ownerID, false, model.SegmentGeometryUpdate{
-				OperationID: uuid.NewString(), TrackGeoJSON: json.RawMessage(segmentZoneInside), EquivalenceDecision: "new_group", Recalculate: true,
-			})
+			_, err := db.PublishRouteSnapshotAsCourse(ctx, input)
 			return err
 		})
 	})
 	t.Run("zone waits for new course", func(t *testing.T) {
 		f.clearZones(t)
-		segmentID := f.create(t, "public", segmentZoneOutside)
-		versionID := latestSegmentVersionID(t, db, segmentID)
+		first := f.firstRoute(t, segmentZoneOutside, "public")
+		segmentID := first.CourseSegmentID
+		nextInput := f.routeVersion(t, first, "public")
 		// Rows that a new course needs halfway hold it up until the zone waits.
 		holder, err := db.Pool.Begin(t.Context())
 		if err != nil {
@@ -990,9 +932,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 		}
 		changed := make(chan error, 1)
 		go func() {
-			_, err := db.UpdateSegmentVersionGeometry(t.Context(), segmentID, versionID, f.ownerID, false, model.SegmentGeometryUpdate{
-				OperationID: uuid.NewString(), TrackGeoJSON: json.RawMessage(segmentZoneInside), EquivalenceDecision: "new_group", Recalculate: true,
-			})
+			_, err := db.PublishRouteSnapshotAsCourse(t.Context(), nextInput)
 			changed <- err
 		}()
 		change := waitForBlockedBackend(t, db, holder.Conn().PgConn().PID())

@@ -10,6 +10,8 @@ import (
 )
 
 type Segment struct {
+	State             string            `json:"state,omitempty"`
+	VersionsReadOnly  bool              `json:"versions_read_only,omitempty"`
 	ID                string            `json:"id" db:"id"`
 	CreatedBy         string            `json:"created_by" db:"created_by"`
 	Name              string            `json:"name" db:"name"`
@@ -160,30 +162,6 @@ type SegmentVersion struct {
 	ChangeNote    *string    `json:"change_note,omitempty" db:"change_note"`
 	CreatedBy     *string    `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
-}
-
-type SegmentVersionValidityUpdate struct {
-	OperationID         string     `json:"operation_id"`
-	ValidFromAt         *time.Time `json:"valid_from_at"`
-	ValidUntilAt        *time.Time `json:"valid_until_at"`
-	Reason              string     `json:"reason,omitempty"`
-	Recalculate         bool       `json:"recalculate"`
-	EquivalenceDecision string     `json:"equivalence_decision,omitempty"`
-	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
-	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
-}
-
-type SegmentGeometryUpdate struct {
-	OperationID         string          `json:"operation_id"`
-	TrackGeoJSON        json.RawMessage `json:"track_geojson"`
-	StartPointGeoJSON   json.RawMessage `json:"start_point_geojson"`
-	EndPointGeoJSON     json.RawMessage `json:"end_point_geojson"`
-	Reason              string          `json:"reason,omitempty"`
-	Recalculate         bool            `json:"recalculate"`
-	EquivalenceDecision string          `json:"equivalence_decision,omitempty"`
-	EquivalenceEvidence map[string]any  `json:"equivalence_evidence,omitempty"`
-	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
-	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentVersionRevision struct {
@@ -409,6 +387,7 @@ type SegmentLeaderboardSport struct {
 }
 
 type SegmentVersions struct {
+	State              string                    `json:"state,omitempty"`
 	ReferenceVersionID string                    `json:"reference_version_id,omitempty"`
 	Versions           []SegmentVersionPeriod    `json:"versions"`
 	Sports             []SegmentLeaderboardSport `json:"sports"`

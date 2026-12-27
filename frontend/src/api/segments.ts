@@ -43,6 +43,8 @@ export interface CheckpointControlMapFeature {
 }
 
 export interface Segment {
+  state?: string
+  versions_read_only?: boolean
   id: string
   name: string
   segment_version_id?: string
@@ -123,6 +125,7 @@ export interface SegmentLeaderboardSport {
 }
 
 export interface SegmentVersions {
+  state?: string
   sports: SegmentLeaderboardSport[]
   reference_version_id?: string
   versions: {
@@ -187,28 +190,6 @@ export type SegmentLeaderboardQuery = {
   only_mine?: boolean
   version_id?: string
   leaderboard_equivalence_group_id?: string
-}
-
-export type SegmentVersionValidityUpdate = {
-  operation_id: string
-  valid_from_at: string | null
-  valid_until_at: string | null
-  reason?: string
-  recalculate: boolean
-  equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
-  privacy_zone_confirmed?: boolean
-}
-
-export type SegmentGeometryUpdate = {
-  operation_id: string
-  track_geojson: unknown
-  start_point_geojson: unknown
-  end_point_geojson: unknown
-  reason?: string
-  recalculate: boolean
-  equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
-  equivalence_evidence?: Record<string, unknown>
-  privacy_zone_confirmed?: boolean
 }
 
 export type SegmentVersionRevision = {
@@ -531,28 +512,6 @@ export async function publishSegment(
   })
 }
 
-export async function updateSegmentVersionValidity(
-  segmentId: string,
-  versionId: string,
-  payload: SegmentVersionValidityUpdate,
-): Promise<SegmentVersionRevision> {
-  return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/${versionId}/validity`, {
-    method: 'PATCH',
-    body: payload,
-  })
-}
-
-export async function updateSegmentVersionGeometry(
-  segmentId: string,
-  versionId: string,
-  payload: SegmentGeometryUpdate,
-): Promise<SegmentVersionRevision> {
-  return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/${versionId}/geometry`, {
-    method: 'PATCH',
-    body: payload,
-  })
-}
-
 export async function fetchSegmentVersionRevisions(
   segmentId: string,
   opts: { limit?: number; offset?: number } = {},
@@ -645,8 +604,9 @@ export interface ReverseSegmentResponse {
   efforts_updated: number
 }
 
-export async function reverseSegment(segmentID: string): Promise<ReverseSegmentResponse> {
+export async function reverseSegment(segmentID: string, state: string): Promise<ReverseSegmentResponse> {
   return apiClient<ReverseSegmentResponse>(`/segments/${encodeURIComponent(segmentID)}/reverse`, {
     method: 'POST',
+    body: { state },
   })
 }

@@ -22,8 +22,8 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `ALTER TABLE segment_versions ENABLE TRIGGER trg_segment_versions_validity_defaults`)
 	})
 
-	if err := db.createNewSegmentVersion(ctx, segmentID); err != nil {
-		t.Fatalf("createNewSegmentVersion: %v", err)
+	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+		t.Fatal(err)
 	}
 
 	rows, err := db.Pool.Query(ctx, `

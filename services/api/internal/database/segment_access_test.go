@@ -173,8 +173,8 @@ func TestSegmentAccessReachesEveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSegment: %v", err)
 	}
-	if err := db.createNewSegmentVersion(ctx, line.ID); err != nil {
-		t.Fatalf("createNewSegmentVersion: %v", err)
+	if _, err := db.UpdateSegment(ctx, line.ID, ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+		t.Fatal(err)
 	}
 	checkpoints, err := db.CreateCheckpointCourse(ctx, ownerID, &model.CheckpointCourseCreate{
 		Name: "access checkpoints", SportGroup: "bike", Visibility: "shared", AccessScopeID: &scope.ID,

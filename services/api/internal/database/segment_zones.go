@@ -3,14 +3,11 @@ package database
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"reflect"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -367,62 +364,4 @@ func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, acto
 		return fmt.Errorf("store segment privacy zone confirmation: %w", err)
 	}
 	return nil
-}
-
-// confirmSegmentCourseChangeTx is confirmSegmentZoneOverlapTx for a change of
-// the versions. It asks nothing if others could see a course before and all
-// versions that applied then or apply now or later share it: then nothing new
-// becomes visible. A segment without a valid version showed no course, and no
-// zone has checked it.
-func confirmSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, before, after SegmentVersionSnapshot, actorID string, confirmed bool) error {
-	if visible := visibleSegmentVersions(before); len(visible) > 0 {
-		unchanged, err := sameSegmentCourse(append(visible, visibleSegmentVersions(after)...))
-		if err != nil || unchanged {
-			return err
-		}
-	}
-	return confirmSegmentZoneOverlapTx(ctx, tx, after.SegmentID, actorID, confirmed)
-}
-
-func visibleSegmentVersions(snapshot SegmentVersionSnapshot) []SegmentVersionSnapshotRow {
-	now := time.Now()
-	var visible []SegmentVersionSnapshotRow
-	for _, version := range snapshot.Versions {
-		if version.ValidityBasis != "rollback_retired" && (version.ValidUntilAt == nil || version.ValidUntilAt.After(now)) {
-			visible = append(visible, version)
-		}
-	}
-	return visible
-}
-
-// sameSegmentCourse reports whether all versions have the same line, forwards
-// or backwards, and the same controls.
-func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
-	var first [][]float64
-	for i, version := range versions {
-		var line struct {
-			Coordinates [][]float64 `json:"coordinates"`
-		}
-		if err := json.Unmarshal([]byte(version.TrackGeoJSON), &line); err != nil {
-			return false, fmt.Errorf("decode segment version track: %w", err)
-		}
-		if i == 0 {
-			first = line.Coordinates
-			continue
-		}
-		reversed := slices.Clone(line.Coordinates)
-		slices.Reverse(reversed)
-		if !reflect.DeepEqual(line.Coordinates, first) && !reflect.DeepEqual(reversed, first) {
-			return false, nil
-		}
-		if !slices.EqualFunc(version.Controls, versions[0].Controls, sameCheckpointArea) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-func sameCheckpointArea(a, b model.CheckpointControl) bool {
-	return a.GeometryShape == b.GeometryShape && string(a.Geometry) == string(b.Geometry) &&
-		reflect.DeepEqual(a.HitRadiusM, b.HitRadiusM) && reflect.DeepEqual(a.AreaRadiusM, b.AreaRadiusM)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,7 +162,7 @@ func TestPurgeAccountLog(t *testing.T) {
 }
 
 func TestPurgeRouteLog(t *testing.T) {
-	for _, table := range []string{"segment_versions", "route_photos", "planned_routes"} {
+	for _, table := range []string{"route_photos", "planned_routes"} {
 		t.Run(table, func(t *testing.T) {
 			pool := testdb.OpenFailing(t, "DELETE FROM "+table+" WHERE")
 			tx, err := pool.Begin(t.Context())
@@ -179,5 +180,21 @@ func TestPurgeRouteLog(t *testing.T) {
 				t.Fatal(log.String())
 			}
 		})
+	}
+}
+
+func TestPurgeStopsWhenSegmentVersionsCannotBeTransferred(t *testing.T) {
+	pool := testdb.OpenFailing(t, "UPDATE segment_versions")
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var phases []string
+	err = deleteUserRouteDependentsTx(t.Context(), tx, "00000000-0000-4000-8000-000000000123", func(phase, _ string) {
+		phases = append(phases, phase)
+	})
+	if err == nil || !slices.Equal(phases, []string{"phase2_segment_versions"}) {
+		t.Fatalf("err=%v, recorded phases=%v", err, phases)
 	}
 }

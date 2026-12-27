@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -172,17 +171,27 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			return store(ctx, e, db, scope, &claim)
 		},
 	}
-	others := map[string]segmentLockStep{
-		"change of the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
-			var versionID string
-			if err := e.h.DB.Pool.QueryRow(ctx, `SELECT id FROM segment_versions WHERE segment_id = $1`, e.drawn).Scan(&versionID); err != nil {
-				return err
-			}
-			from := e.startedAt.Add(-time.Hour)
-			_, err := db.UpdateSegmentVersionValidity(ctx, e.drawn, versionID, e.userID, false, model.SegmentVersionValidityUpdate{
-				OperationID: uuid.NewString(), ValidFromAt: &from, Recalculate: true,
+	changeSegment := func(kind string) segmentLockStep {
+		return func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+			_, err := db.UpdateSegment(ctx, e.drawn, e.userID, false, &model.SegmentUpdate{
+				Bidirectional: new(false),
+				VersionChange: &model.SegmentVersionChange{Kind: kind},
 			})
 			return err
+		}
+	}
+	others := map[string]segmentLockStep{
+		"change of the segment": changeSegment(model.SegmentVersionChangeCorrection),
+		"new segment version":   changeSegment(model.SegmentVersionChangeNew),
+		"reverse the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+			segment, err := db.GetSegmentWithOptions(ctx, e.drawn, e.userID, false, database.GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			if segment == nil {
+				return database.ErrSegmentNotFound
+			}
+			return db.ReverseSegment(ctx, e.drawn, e.userID, segment.State)
 		},
 		"deletion of the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			return db.DeleteSegment(ctx, e.userID, e.drawn, false)

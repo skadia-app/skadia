@@ -34,7 +34,6 @@ func newLapTestServer(t *testing.T) *lapTestServer {
 	r.Post("/api/v1/segments/lap-preview", h.PreviewLapCourse)
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
 	r.Post("/api/v1/segments/{id}/reverse", h.ReverseSegment)
-	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
 	shutdown.Shutdown(time.Millisecond) // the tests run the backfill themselves
 	t.Cleanup(shutdown.Reset)
 	userID := insertTestUser(t, pool)
@@ -176,34 +175,6 @@ func TestCreateLapCourseTooShort_DB(t *testing.T) {
 			`"{\"type\":\"LineString\",\"coordinates\":[[0,0],[` + tc.eastDeg + `,0],[` + tc.eastDeg + `,0.00027],[0,0.00027]` + tc.end + `]}"}`
 		if got := string(s.request(t, http.MethodPost, "/api/v1/segments", s.userID, body, tc.wantStatus)); tc.wantStatus != http.StatusCreated && !strings.Contains(got, "at least 150 m") {
 			t.Errorf("%s: %s", name, got)
-		}
-	}
-}
-
-func TestUpdateLapCourseGeometry_DB(t *testing.T) {
-	s := newLapTestServer(t)
-	lapID := s.create(t, s.ride(t, lapRide(lapSquare400, lapSquare400)), `{"type":"LineString","coordinates":[[0,0],[0.0009,0],[0.0009,0.0009],[0,0.0009],[0,0]]}`)
-	version := func() (id string, closed bool) {
-		if err := s.pool.QueryRow(t.Context(), `
-			SELECT id, ST_IsClosed(track) FROM segment_versions
-			WHERE segment_id = $1 ORDER BY version_number DESC LIMIT 1`, lapID).Scan(&id, &closed); err != nil {
-			t.Fatal(err)
-		}
-		return id, closed
-	}
-	first, _ := version()
-	for _, tc := range []struct {
-		name, coordinates string
-		wantStatus        int
-	}{
-		{"short", "[[0,0],[0.00036,0],[0.00036,0.00027],[0,0.00027],[0,0]]", http.StatusUnprocessableEntity},
-		{"ends far apart", "[[0,0],[0.0009,0],[0.0009,0.0009]]", http.StatusUnprocessableEntity},
-		{"ends near each other", "[[0,0],[0.001,0],[0.001,0.001],[0,0.001],[0,0.0002]]", http.StatusOK},
-	} {
-		s.request(t, http.MethodPatch, "/api/v1/segments/"+lapID+"/versions/"+first+"/geometry", s.userID,
-			`{"operation_id":"`+tc.name+`","reason":"test","track_geojson":{"type":"LineString","coordinates":`+tc.coordinates+`}}`, tc.wantStatus)
-		if id, closed := version(); !closed || (id != first) != (tc.wantStatus == http.StatusOK) {
-			t.Errorf("%s: new version %v, closed %v", tc.name, id != first, closed)
 		}
 	}
 }

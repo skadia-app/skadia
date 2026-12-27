@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
   fetchSegment,
+  isImportedLift,
   updateSegment,
   reverseSegment,
   type Segment,
@@ -14,6 +15,7 @@ import {
 import { getMe } from '@/api/auth'
 import { ApiError, refusalDetail } from '@/api/client'
 import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
+import { Spinner } from '@/components/ui/Spinner'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { useModal } from '@/lib/modal'
@@ -98,12 +100,86 @@ function saveErrorText(error: Error, t: TFunction): string | null {
   return detail ? t('segmentEdit.errors.saveWithDetail', { detail }) : t('segmentEdit.errors.save')
 }
 
-export default function SegmentEditModal({ segment: initialSegment, onClose, focusVisibility }: Props) {
+const CANCEL_BUTTON =
+  'cursor-pointer px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed'
+const PRIMARY_BUTTON =
+  'cursor-pointer px-4 py-1.5 text-sm bg-accent-DEFAULT rounded-lg text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed'
+
+function SegmentEditShell({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const { t } = useTranslation()
+  const title = useId()
+  return (
+    <ModalShell
+      onClose={onClose}
+      maxWidth="max-w-md"
+      className="mx-3 w-full min-w-0 max-h-[90dvh] overflow-y-auto space-y-4"
+      ariaLabelledBy={title}
+    >
+      <h2 id={title} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('segmentEdit.title')}
+      </h2>
+      {children}
+    </ModalShell>
+  )
+}
+
+export default function SegmentEditModal(props: Props) {
+  const { t } = useTranslation()
+  const opening = useId()
+  const [revision, setRevision] = useState(0)
+  const id = props.segment.id
+  // Each opening gets its own snapshot. Background refreshes of the detail
+  // page must never give an already open form a newer token.
+  const snapshot = useQuery({
+    queryKey: ['segment', id, 'edit', opening, revision],
+    queryFn: () => fetchSegment(id, { includeGeoJSON: true }),
+    staleTime: 'static',
+    gcTime: 0,
+    retry: false,
+  })
+
+  if (!snapshot.data) {
+    return (
+      <SegmentEditShell onClose={props.onClose}>
+        {snapshot.isError ? (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {t('common.viewLoadError')}
+          </p>
+        ) : (
+          <p role="status" className="flex items-center gap-2 text-sm">
+            <Spinner />
+            {t('common.loading')}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2 whitespace-nowrap">
+          <button type="button" className={CANCEL_BUTTON} onClick={props.onClose}>
+            {t('common.cancel')}
+          </button>
+          {snapshot.isError && (
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => snapshot.refetch()}>
+              {t('common.retry')}
+            </button>
+          )}
+        </div>
+      </SegmentEditShell>
+    )
+  }
+  return (
+    <SegmentEditForm
+      key={id + ':' + revision}
+      {...props}
+      segment={snapshot.data}
+      onConflict={() => setRevision(n => n + 1)}
+    />
+  )
+}
+
+function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Props & { onConflict: () => void }) {
   const visibilityRef = useRef<HTMLDivElement>(null)
   const qc = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
-  const isCheckpointCourse = initialSegment.course_kind === 'checkpoint_sequence'
+  const isCheckpointCourse = segment.course_kind === 'checkpoint_sequence'
   const allSportTypes = useMemo(
     () =>
       SPORT_DEFS.map(s => ({
@@ -114,40 +190,32 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
     [language],
   )
 
-  // Load full segment data, including GeoJSON for MapPreview.
-  const { data: segment = initialSegment, isLoading: isLoadingFull } = useQuery({
-    queryKey: ['segment', initialSegment.id, 'full'],
-    queryFn: () => fetchSegment(initialSegment.id, { includeGeoJSON: true }),
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const [name, setName] = useState(initialSegment.name)
-  const [description, setDescription] = useState(initialSegment.description ?? '')
-  const initialDiffColor =
-    (initialSegment.segment_type_meta?.difficulty_color as 'blue' | 'red' | 'black' | null) ?? null
+  const [name, setName] = useState(segment.name)
+  const [description, setDescription] = useState(segment.description ?? '')
+  const initialDiffColor = (segment.segment_type_meta?.difficulty_color as 'blue' | 'red' | 'black' | null) ?? null
   const [diffColor, setDiffColor] = useState(initialDiffColor)
-  const [sacScale, setSacScale] = useState((initialSegment.segment_type_meta?.sac_scale as string | null) ?? null)
-  const [mtbScale, setMtbScale] = useState((initialSegment.segment_type_meta?.mtb_scale as string | null) ?? null)
-  const [surface, setSurface] = useState((initialSegment.segment_type_meta?.surface as string | null) ?? null)
+  const [sacScale, setSacScale] = useState((segment.segment_type_meta?.sac_scale as string | null) ?? null)
+  const [mtbScale, setMtbScale] = useState((segment.segment_type_meta?.mtb_scale as string | null) ?? null)
+  const [surface, setSurface] = useState((segment.segment_type_meta?.surface as string | null) ?? null)
   const [newVersion, setNewVersion] = useState(false)
   const [question, setQuestion] = useState<(SaveRequest & { refusal: SegmentChangeRefusal }) | null>(null)
 
-  const rawInitialClimbType = initialSegment.climb_type
+  const rawInitialClimbType = segment.climb_type
   const initialClimbTypeSupported = isClimbType(rawInitialClimbType)
   const initialClimbType: ClimbType = initialClimbTypeSupported ? rawInitialClimbType : 'standard'
   const [climbType, setClimbType] = useState<ClimbType>(initialClimbType)
   const [climbTypeTouched, setClimbTypeTouched] = useState(false)
 
-  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility)
-  const [accessScopeId, setAccessScopeId] = useState<string | null>(initialSegment.access_scope_id ?? null)
-  const [bidirectional, setBidirectional] = useState<boolean>(initialSegment.bidirectional ?? true)
-  const rawInitialSegType = initialSegment.segment_type
+  const [visibility, setVisibility] = useState<SegmentVisibility>(segment.visibility)
+  const [accessScopeId, setAccessScopeId] = useState<string | null>(segment.access_scope_id ?? null)
+  const [bidirectional, setBidirectional] = useState<boolean>(segment.bidirectional ?? true)
+  const rawInitialSegType = segment.segment_type
   const initialSegTypeSupported = isSegType(rawInitialSegType)
   const initialSegType: SegType = initialSegTypeSupported ? rawInitialSegType : 'standard'
   const [segType, setSegType] = useState<SegType>(initialSegType)
   const [segmentTypeTouched, setSegmentTypeTouched] = useState(false)
   const [storedSportTypes] = useState(
-    () => initialSegment.allowed_predicates?.map(p => (p.sub_type ? `${p.sport}:${p.sub_type}` : p.sport)) ?? null,
+    () => segment.allowed_predicates?.map(p => (p.sub_type ? `${p.sport}:${p.sub_type}` : p.sport)) ?? null,
   )
   const sports = useSportSelectionByType(storedSportTypes, initialSegType, segType)
 
@@ -162,27 +230,27 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
   }
 
   const { openModal } = useModal()
-  const { addToast } = useToast()
+  const { addToast, clearGroup } = useToast()
   const { askToPublish, canPublish } = usePublishSegment()
   const askAboutZone = useZoneConfirmation()
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
   // Only the publish endpoint makes a segment public.
-  const publishes = segmentPublishAvailable && initialSegment.visibility !== 'public' && visibility === 'public'
+  const publishes = segmentPublishAvailable && segment.visibility !== 'public' && visibility === 'public'
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
   // An admin may correct the details of someone else's segment, but not what decides about efforts.
-  const settingsLocked = initialSegment.created_by !== me?.user_id
+  const settingsLocked = segment.created_by !== me?.user_id
 
   /** Contains only what the user changed: the server asks what a change of the settings means. */
   function buildPayload(): UpdateSegmentPayload {
     const payload: UpdateSegmentPayload = {
       ...changedFields(
-        { name: initialSegment.name, description: initialSegment.description ?? '' },
+        { name: segment.name, description: segment.description ?? '' },
         { name: name.trim(), description: description.trim() },
       ),
-      ...(publishes ? {} : segmentAccessPatch(initialSegment, visibility, accessScopeId)),
+      ...(publishes ? {} : segmentAccessPatch(segment, visibility, accessScopeId)),
     }
     if (isCheckpointCourse) return payload
 
@@ -194,10 +262,10 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
         segType,
         initialSegType,
         selection: sports.selection,
-        initialAllowedPredicates: initialSegment.allowed_predicates,
+        initialAllowedPredicates: segment.allowed_predicates,
         touched: sports.touched,
       }),
-      ...segmentMetaPatch(segType, initialSegType, initialSegment.segment_type_meta, {
+      ...segmentMetaPatch(segType, initialSegType, segment.segment_type_meta, {
         sac_scale: sacScale,
         mtb_scale: mtbScale,
         surface,
@@ -207,7 +275,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
         {
           segment_type: rawInitialSegType,
           climb_type: rawInitialClimbType,
-          bidirectional: initialSegment.bidirectional ?? true,
+          bidirectional: segment.bidirectional ?? true,
         },
         {
           segment_type: typeKnown ? segType : rawInitialSegType,
@@ -221,11 +289,11 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
   /** Publishing starts when the other changes are saved and the dialog is closed. */
   function finish(publish: boolean) {
     onClose()
-    if (publish) askToPublish(initialSegment)
+    if (publish) askToPublish(segment)
   }
 
   const saveMut = useMutation({
-    mutationFn: ({ payload }: SaveRequest) => updateSegment(initialSegment.id, payload),
+    mutationFn: ({ payload }: SaveRequest) => updateSegment(segment.id, payload),
     onSuccess: (updated, { publish }) => {
       addToast({
         type: 'success',
@@ -258,8 +326,10 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
     saveMut.mutate({ payload: { ...question.payload, version_change: { kind } }, publish: question.publish })
   }
 
+  const conflictGroup = `segment-reverse-${segment.id}`
   const reverseMutation = useMutation({
-    mutationFn: () => reverseSegment(initialSegment.id),
+    onMutate: () => clearGroup(conflictGroup),
+    mutationFn: (state: string) => reverseSegment(segment.id, state),
     onSuccess: () => {
       addToast({
         type: 'success',
@@ -269,7 +339,19 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
       invalidateSegmentResults(qc)
       onClose()
     },
-    onError: () => {
+    onError: error => {
+      if (error instanceof ApiError && error.status === 409 && error.json?.code === 'segment_changed') {
+        addToast({
+          type: 'error',
+          title: t('segmentEdit.toasts.changed'),
+          message: t('segmentEdit.toasts.changedMessage'),
+          group: conflictGroup,
+          duration: 0,
+        })
+        invalidateSegmentResults(qc)
+        onConflict()
+        return
+      }
       addToast({ type: 'error', title: t('segmentEdit.toasts.reverseFailed'), duration: 0 })
     },
   })
@@ -287,6 +369,8 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
   }
 
   function handleReverse() {
+    const state = segment.state
+    if (!state) return
     const swap = swappedClimbTypeOnReverse(segment)
     const effortMsg = swap
       ? t(
@@ -306,20 +390,18 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
       message: effortMsg,
       buttons: [
         { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-        { label: t('segmentEdit.actions.reverse'), variant: 'destructive', onClick: () => reverseMutation.mutate() },
+        {
+          label: t('segmentEdit.actions.reverse'),
+          variant: 'destructive',
+          onClick: () => reverseMutation.mutate(state),
+        },
       ],
     })
   }
 
   return (
     <>
-      <ModalShell
-        onClose={handleClose}
-        maxWidth="max-w-md"
-        className="mx-3 max-h-[90dvh] overflow-y-auto bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
-      >
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('segmentEdit.title')}</h2>
-
+      <SegmentEditShell onClose={handleClose}>
         {/* Map Preview */}
         <MapPreview
           geojsonTrack={segment.track_geojson || ''}
@@ -368,7 +450,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
                   onClick={() => handleSegTypeChange(type)}
                   role="radio"
                   ariaChecked={segType === type}
-                  disabled={isLoadingFull || settingsLocked}
+                  disabled={settingsLocked}
                 >
                   {t(`segmentDetail.types.${type}`)}
                 </Pill>
@@ -384,17 +466,11 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
               sacScale={sacScale}
               mtbScale={mtbScale}
               onChange={(f, v) => (f === 'sac' ? setSacScale(v) : setMtbScale(v))}
-              disabled={isLoadingFull}
             />
 
-            <SurfaceDropdown segType={segType} value={surface} onChange={setSurface} disabled={isLoadingFull} />
+            <SurfaceDropdown segType={segType} value={surface} onChange={setSurface} />
 
-            <DifficultyColorPicker
-              segType={segType}
-              value={diffColor}
-              onChange={setDiffColor}
-              disabled={isLoadingFull}
-            />
+            <DifficultyColorPicker segType={segType} value={diffColor} onChange={setDiffColor} />
           </div>
         )}
 
@@ -411,7 +487,6 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
                   setClimbTypeTouched(true)
                   setClimbType(value)
                 }}
-                disabled={isLoadingFull}
               />
             </div>
           )}
@@ -455,7 +530,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
           <VisibilityAccessField
             visibility={visibility}
             accessScopeId={accessScopeId}
-            options={canPublish(initialSegment) ? undefined : withdrawOptions(initialSegment.visibility)}
+            options={canPublish(segment) ? undefined : withdrawOptions(segment.visibility)}
             onChange={next => {
               setVisibility(next.visibility as SegmentVisibility)
               setAccessScopeId(next.access_scope_id ?? null)
@@ -485,34 +560,30 @@ export default function SegmentEditModal({ segment: initialSegment, onClose, foc
         {errorText && <p className="text-sm text-red-600 dark:text-red-400">{errorText}</p>}
 
         <div className="flex gap-2 items-center justify-between pt-2">
-          {!isCheckpointCourse && segType !== 'lap' && (
+          {!isCheckpointCourse && segType !== 'lap' && !isImportedLift(segment) && !segment.versions_read_only && (
             <button
               type="button"
               onClick={handleReverse}
-              disabled={isSaving || settingsLocked}
+              disabled={isSaving || settingsLocked || !segment.state}
               className="cursor-pointer rounded-lg border border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-1.5 text-sm text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               ⇄ {t('segmentEdit.actions.reverseDirection')}
             </button>
           )}
           <div className="flex gap-2">
-            <button
-              onClick={onClose}
-              disabled={isSaving}
-              className="cursor-pointer px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
+            <button onClick={onClose} disabled={isSaving} className={CANCEL_BUTTON}>
               {t('common.cancel')}
             </button>
             <button
               onClick={handleSave}
               disabled={!name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving}
-              className="cursor-pointer px-4 py-1.5 text-sm bg-accent-DEFAULT rounded-lg text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed"
+              className={PRIMARY_BUTTON}
             >
               {saveMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
             </button>
           </div>
         </div>
-      </ModalShell>
+      </SegmentEditShell>
       {question && (
         <SegmentChangeQuestion
           refusal={question.refusal}

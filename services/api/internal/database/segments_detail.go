@@ -11,6 +11,7 @@ import (
 )
 
 type GetSegmentOptions struct {
+	IncludeState          bool
 	IncludeGeoJSON        bool
 	IncludeControls       bool
 	IncludeOverlaySummary bool
@@ -24,6 +25,19 @@ func (db *DB) GetSegment(ctx context.Context, segmentID, userID string, isAdmin 
 }
 
 func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID string, isAdmin bool, opts GetSegmentOptions) (*model.Segment, error) {
+	if !opts.IncludeState {
+		return readSegment(ctx, db.Pool, segmentID, userID, isAdmin, opts)
+	}
+	var segment *model.Segment
+	err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+		var err error
+		segment, err = readSegment(ctx, tx, segmentID, userID, isAdmin, opts)
+		return err
+	})
+	return segment, err
+}
+
+func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isAdmin bool, opts GetSegmentOptions) (*model.Segment, error) {
 	trackSelect := "NULL::text"
 	if opts.IncludeGeoJSON {
 		trackSelect = "ST_AsGeoJSON(sv.track)"
@@ -69,19 +83,26 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 	)
 
 	var activeSegmentVersionID *string
-	s, err := scanReadSegment(db.Pool.QueryRow(ctx, query, args...), &activeSegmentVersionID)
+	s, err := scanReadSegment(q.QueryRow(ctx, query, args...), &activeSegmentVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get segment: %w", err)
 	}
+	if opts.IncludeState && (s.CreatedBy == userID || isAdmin) {
+		state, err := readSegmentEditState(ctx, q, segmentID, userID, isAdmin, nil)
+		if err != nil {
+			return nil, err
+		}
+		s.State, s.VersionsReadOnly = state.token, state.readOnly
+	}
 	if opts.IncludeControls {
 		// Without a version valid today there are no controls to show.
 		if s.CourseKind != string(model.CourseKindCheckpointSequence) || activeSegmentVersionID == nil {
 			s.Controls = []model.CheckpointControl{}
 		} else {
-			controls, err := db.GetCheckpointControls(ctx, *activeSegmentVersionID)
+			controls, err := getCheckpointControlsTx(ctx, q, *activeSegmentVersionID)
 			if err != nil {
 				return nil, err
 			}
@@ -89,7 +110,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 		}
 	}
 	if opts.IncludeOverlaySummary {
-		summary, err := db.GetTargetOverlaySummary(ctx, "course", s.ID, nil)
+		summary, err := getTargetOverlaySummary(ctx, q, "course", s.ID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -149,11 +170,23 @@ func (db *DB) GetSegmentsForExportWithAccess(ctx context.Context, ids []string, 
 	return result, nil
 }
 
+// The edit state and the version list must cover the same timeline.
+func segmentTimelineFilterSQL() string {
+	return `sv.matching_contract_key = ` + segmentCourseContractSQL("s.course_kind") + `
+		  AND sv.matching_contract_version = 1
+		  AND sv.validity_basis <> 'rollback_retired'`
+}
+
 // GetSegmentVersions reads periods and leaderboard choices in one snapshot.
 // The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
-func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string) (model.SegmentVersions, error) {
+func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string, isAdmin bool) (model.SegmentVersions, error) {
 	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}, Sports: []model.SegmentLeaderboardSport{}}
 	err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+		state, err := readSegmentEditState(ctx, tx, segmentID, viewerID, isAdmin, nil)
+		if err != nil {
+			return err
+		}
+		result.State = state.token
 		rows, err := tx.Query(ctx, `
 		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
 		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
@@ -163,9 +196,7 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 		JOIN segment_versions sv ON sv.segment_id = s.id
 		`+currentLeaderboardGroupJoin("sv.id", "current_gv")+`
 		WHERE s.id = $1
-		  AND sv.matching_contract_key = `+segmentCourseContractSQL("s.course_kind")+`
-		  AND sv.matching_contract_version = 1
-		  AND sv.validity_basis <> 'rollback_retired'
+		  AND `+segmentTimelineFilterSQL()+`
 		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID)
 		if err != nil {
 			return fmt.Errorf("get segment versions: %w", err)

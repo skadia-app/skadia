@@ -6442,6 +6442,8 @@
       "recalculating": "Aktivitäten werden neu ausgewertet. Zeiten und Bestenliste können sich noch ändern.",
       "reversedTitle": "Segment umgekehrt",
       "reversedMessage": "Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet.",
+      "changed": "Das Segment wurde inzwischen geändert",
+      "changedMessage": "Der Dialog zeigt jetzt die neuen Werte. Nicht gespeicherte Eingaben wurden verworfen.",
       "reverseFailed": "Umkehren fehlgeschlagen"
     },
     "modals": {

@@ -324,8 +324,6 @@ func TestImportedLiftRequests(t *testing.T) {
 	r.Post("/segments/{id}/recompute", e.h.RecomputeSegment)
 	r.Post("/segments/{id}/reverse", e.h.ReverseSegment)
 	r.Post("/segments/{id}/publish", e.h.PublishSegment)
-	r.Patch("/segments/{id}/versions/{version_id}/validity", e.h.UpdateSegmentVersionValidity)
-	r.Patch("/segments/{id}/versions/{version_id}/geometry", e.h.UpdateSegmentVersionGeometry)
 	requestAs := func(userID string, isAdmin bool, method, path, body string) (int, map[string]any) {
 		t.Helper()
 		req := httptest.NewRequest(method, "/segments/"+e.imported+path, strings.NewReader(body))
@@ -343,13 +341,9 @@ func TestImportedLiftRequests(t *testing.T) {
 		return requestAs(e.userID, true, method, path, body)
 	}
 	runID := e.queueRun(t, e.imported)
-	version := "/versions/" + segmentCurrentVersionID(t, pool, e.imported)
-	from := time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/recompute", `{"operation_id":"` + uuid.NewString() + `"}`},
-		{http.MethodPost, "/reverse", `{}`},
-		{http.MethodPatch, version + "/validity", `{"operation_id":"` + uuid.NewString() + `","valid_from_at":"` + from + `","valid_until_at":null}`},
-		{http.MethodPatch, version + "/geometry", `{"operation_id":"` + uuid.NewString() + `","equivalence_decision":"new_group","recalculate":true,"track_geojson":{"type":"LineString","coordinates":[[20,10],[20.002,10.002]]}}`},
+		{http.MethodPost, "/reverse", reverseBody(t, e.h, e.imported, e.userID)},
 	} {
 		if status, answer := request(tc.method, tc.path, tc.body); status != http.StatusUnprocessableEntity || answer["code"] != "segment_lift_managed" {
 			t.Errorf("%s = %d %v, want 422 segment_lift_managed", tc.path, status, answer)

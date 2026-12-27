@@ -174,6 +174,7 @@ func (h *Handler) GetSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	segment, err := h.DB.GetSegmentWithOptions(r.Context(), id, userID, isAdmin, database.GetSegmentOptions{
+		IncludeState:          userID != "",
 		IncludeGeoJSON:        includeGeoJSON,
 		IncludeControls:       includeControls,
 		IncludeOverlaySummary: includeOverlaySummary,

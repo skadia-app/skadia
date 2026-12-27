@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -405,22 +404,9 @@ func TestCheckpointCourseRejectsLineVersionWorkflows(t *testing.T) {
 		t.Fatalf("UpdateSegment error = %v, want checkpoint guard", err)
 	}
 
-	versionID := latestSegmentVersionID(t, db, course.ID)
-	update := model.SegmentGeometryUpdate{
-		OperationID:       "checkpoint-line-guard-geometry",
-		TrackGeoJSON:      json.RawMessage(`{"type":"LineString","coordinates":[[8,49],[8.03,49.03]]}`),
-		StartPointGeoJSON: json.RawMessage(`{"type":"Point","coordinates":[8,49]}`),
-		EndPointGeoJSON:   json.RawMessage(`{"type":"Point","coordinates":[8.03,49.03]}`),
-		Recalculate:       true,
-	}
-	if _, err := db.UpdateSegmentVersionGeometry(ctx, course.ID, versionID, userID, false, update); err == nil {
-		t.Fatal("UpdateSegmentVersionGeometry returned nil error for checkpoint course")
-	} else if !strings.Contains(err.Error(), "checkpoint") {
-		t.Fatalf("UpdateSegmentVersionGeometry error = %v, want checkpoint guard", err)
-	}
 }
 
-func TestCheckpointCourseValidityRebuildsProjections(t *testing.T) {
+func TestCheckpointCourseSnapshotAndProjectionRebuild(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
 	ctx := t.Context()
 	course, err := db.CreateCheckpointCourse(ctx, userID, &model.CheckpointCourseCreate{
@@ -448,16 +434,23 @@ func TestCheckpointCourseValidityRebuildsProjections(t *testing.T) {
 	}
 
 	versionID := latestSegmentVersionID(t, db, course.ID)
-	until := time.Now().Add(24 * time.Hour)
-	revision, err := db.UpdateSegmentVersionValidity(ctx, course.ID, versionID, userID, false, model.SegmentVersionValidityUpdate{
-		OperationID: "checkpoint-validity-" + course.ID, ValidUntilAt: &until, Recalculate: true,
-	})
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+		t.Fatal(err)
 	}
-	var after SegmentVersionSnapshot
-	if err := json.Unmarshal(revision.AfterSnapshot, &after); err != nil {
-		t.Fatalf("decode snapshot: %v", err)
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := rebuildCheckpointCourseProjectionTx(ctx, tx, course.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, course.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, course.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if len(after.Versions) != 1 || len(after.Versions[0].Controls) != 2 {
 		t.Fatalf("snapshot versions = %+v, want one with two controls", after.Versions)

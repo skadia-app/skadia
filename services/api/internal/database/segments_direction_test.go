@@ -94,19 +94,8 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 	}
 
 	// Reverse the segment into v2 (reversed = true).
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v2ID, _, err := db.ReverseActiveSegmentVersionTx(ctx, tx, segID, userID, "op-reverse-1")
-	if err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("ReverseActiveSegmentVersionTx: %v", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-
+	reverseTestSegment(t, db, segID, userID)
+	v2ID := latestSegmentVersionID(t, db, segID)
 	var v1Rev, v2Rev bool
 	if err := db.Pool.QueryRow(ctx, `SELECT reversed FROM segment_versions WHERE id = $1`, v1ID).Scan(&v1Rev); err != nil {
 		t.Fatal(err)
@@ -203,7 +192,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		t.Fatalf("leaderboard(is_reverse=false) len = %d, want 0", len(lbFwd))
 	}
 
-	periods, err := db.GetSegmentVersions(ctx, segID, userID)
+	periods, err := db.GetSegmentVersions(ctx, segID, userID, false)
 	if err != nil || len(periods.Sports) != 1 || len(periods.Sports[0].Groups) != 2 {
 		t.Fatalf("sports after reverse: %+v, %v", periods.Sports, err)
 	}
@@ -499,7 +488,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 		id                       string
 		count, referencePosition int
 	}{{segPast, 3, 2}, {segFuture, 2, 1}, {segRetired, 0, 0}} {
-		periods, err := db.GetSegmentVersions(ctx, tc.id, "")
+		periods, err := db.GetSegmentVersions(ctx, tc.id, "", false)
 		if err != nil || periods.Versions == nil || len(periods.Versions) != tc.count {
 			t.Fatalf("versions: %+v, %v", periods, err)
 		}
@@ -515,8 +504,17 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 
 }
 
-// Verify reverse + double reverse + unchanged new version + geometry shapes
-// through ReverseActiveSegmentVersionTx and createNewSegmentVersionTx.
+func reverseTestSegment(t *testing.T, db *DB, id, owner string) {
+	t.Helper()
+	segment, err := db.GetSegmentWithOptions(t.Context(), id, owner, false, GetSegmentOptions{IncludeState: true})
+	if err != nil || segment == nil {
+		t.Fatalf("get segment: %v", err)
+	}
+	if err := db.ReverseSegment(t.Context(), id, owner, segment.State); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSegmentVersionReversedLifecycleThroughTx(t *testing.T) {
 	db, userID := directionTestDB(t)
 	ctx := context.Background()
@@ -564,53 +562,16 @@ func TestSegmentVersionReversedLifecycleThroughTx(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			for i := range 2 {
-				tx, err := db.Pool.Begin(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, _, err := db.ReverseActiveSegmentVersionTx(ctx, tx, segID, userID, "rev-"+tc.name+string(rune('1'+i))); err != nil {
-					_ = tx.Rollback(ctx)
-					t.Fatalf("reverse %d: %v", i+1, err)
-				}
-				if err := tx.Commit(ctx); err != nil {
-					t.Fatal(err)
-				}
+			for range 2 {
+				reverseTestSegment(t, db, segID, userID)
 			}
-
-			tx, err := db.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.createNewSegmentVersionTx(ctx, tx, segID, "version_specific"); err != nil {
-				_ = tx.Rollback(ctx)
-				t.Fatalf("createNewSegmentVersionTx: %v", err)
-			}
-			if err := tx.Commit(ctx); err != nil {
+			if _, err := db.UpdateSegment(ctx, segID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
 				t.Fatal(err)
 			}
 
 			// Reverse once more and keep reversed=true across a subsequent new version and a strongly extended line.
-			tx, err = db.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := db.ReverseActiveSegmentVersionTx(ctx, tx, segID, userID, "rev-"+tc.name+"3"); err != nil {
-				_ = tx.Rollback(ctx)
-				t.Fatalf("reverse 3: %v", err)
-			}
-			if err := tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			tx, err = db.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.createNewSegmentVersionTx(ctx, tx, segID, "version_specific"); err != nil {
-				_ = tx.Rollback(ctx)
-				t.Fatalf("createNewSegmentVersionTx after 3rd reverse: %v", err)
-			}
-			if err := tx.Commit(ctx); err != nil {
+			reverseTestSegment(t, db, segID, userID)
+			if _, err := db.UpdateSegment(ctx, segID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
 				t.Fatal(err)
 			}
 			// Insert a strongly extended line as v7 -> must keep the previous reversed flag.

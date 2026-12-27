@@ -208,13 +208,16 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
 - The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
 - `GET /api/v1/health/monitoring` no longer returns `body_battery_delta`. Garmin sensor files do not contain the change of the Body Battery; the import had stored a different value under this name. The upgrade deletes the stored values, and account exports no longer contain them.
-- `POST /api/v1/segments/{id}/versions/revisions/{revision_id}/rollback` is gone. It reset a segment and all its versions to an earlier state, and no page of Skadia used it. Period and course of a version can still be changed through the API.
+- `POST /api/v1/segments/{id}/versions/revisions/{revision_id}/rollback` is gone. It reset a segment and all its versions to an earlier state, and no page of Skadia used it.
+- `PATCH /api/v1/segments/{id}/versions/{version_id}/validity` and `PATCH /api/v1/segments/{id}/versions/{version_id}/geometry` are gone. No page of Skadia used them.
 - `GET /api/v1/target-collections` no longer takes `bbox`, and collections no longer contain `bounds`. No page of Skadia used either. Stop all older API processes before the upgrade: they still need the stored values.
 
 ### Fixed
 
 - Newly restored activities now include segment laps, lap zones, events, sets, jumps, heart rate samples, dive details and developer apps from the original recording.
 - Activity imports keep recorded time in zones for laps and segment laps. Imports that pair an activity list with recording files also keep the files’ segment laps, sets, jumps, heart rate and beat intervals, dive details, developer apps and recorder. Duplicate numbering no longer drops recording details. If one group contains invalid data, the other groups are still saved. A temporary failure keeps the previous details so importing the file again can finish the import.
+- When an account is deleted, segments of other owners keep all their versions and recorded times.
+- Reversing a segment twice from the same open dialog now changes its direction only once. If the segment has changed, the dialog reloads it and asks you to confirm again. Only the owner can reverse a segment. Owners and admins receive `state` from the segment and versions endpoints. Segment details also include `versions_read_only: true` when no version applies today or a future version exists. `POST /api/v1/segments/{id}/reverse` requires `state`. Reload older pages before reversing.
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
 - When you start recalculating a segment from the list, the button follows your own job and results refresh even if the run finishes in a few seconds. If it cannot start, you now see an error.
