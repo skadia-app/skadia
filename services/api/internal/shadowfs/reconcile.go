@@ -451,6 +451,7 @@ func (j *ReconcileJob) checkArchivedVersionCleanup(ctx context.Context, r *Recon
 				PARTITION BY user_id, file_type, parent_id ORDER BY created_at DESC, id DESC
 			) AS version
 			FROM user_files WHERE status='archived' AND storage_backend='local'
+				AND file_type <> 'activity'
 				AND parent_id IS NOT NULL AND NOT is_renaming AND `+database.AvailableFileSQL+`
 		) AS archives WHERE version > $1`, j.keepVersions)
 	if err != nil {
@@ -493,6 +494,7 @@ func (j *ReconcileJob) removeArchive(ctx context.Context, root *os.Root, f archi
 		var one int
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM user_files WHERE id=$1 AND user_id=$2
 			AND storage_backend='local' AND storage_path=$3 AND status='archived'
+			AND file_type <> 'activity'
 			AND NOT is_renaming AND `+database.AvailableFileSQL+` FOR UPDATE`, f.ID, f.UserID, f.Path).Scan(&one); err != nil {
 			return err
 		}
@@ -502,7 +504,7 @@ func (j *ReconcileJob) removeArchive(ctx context.Context, root *os.Root, f archi
 		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return tx.QueryRow(ctx, `DELETE FROM user_files WHERE id=$1 AND user_id=$2 AND `+database.AvailableFileSQL+` RETURNING 1`, f.ID, f.UserID).Scan(&one)
+		return tx.QueryRow(ctx, `DELETE FROM user_files WHERE id=$1 AND user_id=$2 AND file_type <> 'activity' AND `+database.AvailableFileSQL+` RETURNING 1`, f.ID, f.UserID).Scan(&one)
 	})
 	if err == nil {
 		cleanEmptyDirs(filepath.Dir(filepath.Join(j.basePath, rel)), j.basePath)

@@ -322,6 +322,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if err := e.runPhase5b(ctx, input.TargetUserID, idMap, deferredFKs, result); err != nil {
 		return result, fmt.Errorf("RunImport phase 8 (deferred FKs): %w", err)
 	}
+	if err := e.restoreActivityOriginalOwners(ctx, input.TargetUserID, fileIndex, idMap); err != nil {
+		return result, fmt.Errorf("RunImport phase 8 (activity original owners): %w", err)
+	}
 	result.PhasesCompleted++
 
 	// Phase 9: Remap and validate rule JSON before writing imported rules.

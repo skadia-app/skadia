@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -178,29 +180,234 @@ func (db *DB) UpdateActivityFileInfoWithoutStoredFile(ctx context.Context, id, f
 	return nil
 }
 
+// ActivityOriginalLink describes how to attach a stored original file to an
+// activity and record the owning activity of original files.
+type ActivityOriginalLink struct {
+	UserID                string
+	ActivityID            string
+	FileID                string
+	Format                string
+	Filename              string
+	OverwriteFileIdentity bool
+	FileHash              *string
+	HasEdits              *bool
+	OnlyIfUnlinked        bool
+	RequireFileHash       *string
+	RequireMultisport     bool
+	RequireStreamsRev     *int64
+	RequireStartedAt      *time.Time
+	RequireEndedAt        *time.Time
+	CheckTimerTime        bool
+	RequireTimerTimeS     *int
+	RequireUneditedWindow bool
+}
+
 // LinkActivityOriginalFile points an activity at its stored original file and
-// records that file's format and filename in the same statement, so the three
-// columns are written together. An empty format or filename keeps the stored
-// value. The activities that were split off the recording follow, as they name
-// its file.
+// records that file's format, filename and owning activity in one transaction.
+// An empty format or filename keeps the stored value. Split activities that
+// reference the recording follow its file.
 func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, filename string) error {
-	_, err := db.Pool.Exec(ctx, `
-		WITH linked AS (
-			UPDATE activities SET
-				file_id = $2::uuid,
-				original_file_format = COALESCE(NULLIF($3, ''), original_file_format),
-				original_filename = COALESCE(NULLIF($4, ''), original_filename)
-			WHERE id = $1
-			RETURNING id, user_id
-		)
-		UPDATE activity_edits e SET edit_data = jsonb_set(e.edit_data, '{source_file_id}', to_jsonb($2::uuid::text))
-		FROM linked l JOIN activities source ON source.user_id = l.user_id AND (source.id = l.id OR source.parent_id = l.id)
-		WHERE e.user_id = l.user_id AND e.edit_type = '`+editor.AuditEditSplit+`'
-		  AND e.edit_data->>'source_activity_id' = source.id::text AND e.edit_data->>'source_hash' = source.file_hash`,
-		id, fileID, format, filename,
+	_, err := db.LinkActivityOriginalFileWithOptions(ctx, ActivityOriginalLink{
+		ActivityID: id,
+		FileID:     fileID,
+		Format:     format,
+		Filename:   filename,
+	})
+	return err
+}
+
+// LinkActivityOriginalFileWithOptions runs LinkActivityOriginalFileTx in its
+// own transaction and reports whether the activity matched all guards.
+func (db *DB) LinkActivityOriginalFileWithOptions(ctx context.Context, link ActivityOriginalLink) (bool, error) {
+	var linked bool
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var err error
+		linked, err = LinkActivityOriginalFileTx(ctx, tx, link)
+		return err
+	})
+	return linked, err
+}
+
+// LinkActivityOriginalFileTx links an activity's original file within tx.
+// Lock order: activity row first, then user_files rows in UUID order.
+// It records parent_type='activity' and parent_id=activity_id on both the new
+// and any replaced original (file_type='activity') of the same account without
+// overwriting another still-existing owner, and sets the newly linked original
+// active with replaced_by cleared.
+func LinkActivityOriginalFileTx(ctx context.Context, tx pgx.Tx, link ActivityOriginalLink) (bool, error) {
+	actUserID, oldFileID, ok, err := lockActivityForOriginalLinkTx(ctx, tx, link)
+	if err != nil || !ok {
+		return ok, err
+	}
+
+	if err := updateActivityOriginalColumnsTx(ctx, tx, actUserID, link); err != nil {
+		return false, err
+	}
+
+	if link.FileID != "" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE activity_edits e SET edit_data = jsonb_set(e.edit_data, '{source_file_id}', to_jsonb($2::uuid::text))
+			FROM activities source
+			WHERE source.user_id = $1 AND (source.id = $3::uuid OR source.parent_id = $3::uuid)
+			  AND e.user_id = source.user_id AND e.edit_type = '`+editor.AuditEditSplit+`'
+			  AND e.edit_data->>'source_activity_id' = source.id::text AND e.edit_data->>'source_hash' = source.file_hash`,
+			actUserID, link.FileID, link.ActivityID,
+		); err != nil {
+			return false, fmt.Errorf("link original file: update split edits: %w", err)
+		}
+	}
+
+	if err := updateActivityOriginalFileOwnersTx(ctx, tx, actUserID, link.ActivityID, link.FileID, oldFileID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func lockActivityForOriginalLinkTx(ctx context.Context, tx pgx.Tx, link ActivityOriginalLink) (actUserID, oldFileID string, ok bool, err error) {
+	var where strings.Builder
+	where.WriteString(`SELECT user_id::text, COALESCE(file_id::text, '') FROM activities WHERE id = $1`)
+	args := []any{link.ActivityID}
+	addArg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if link.UserID != "" {
+		where.WriteString(" AND user_id = " + addArg(link.UserID))
+	}
+	if link.OnlyIfUnlinked {
+		where.WriteString(" AND file_id IS NULL")
+	}
+	if link.RequireFileHash != nil {
+		where.WriteString(" AND file_hash = " + addArg(*link.RequireFileHash))
+	}
+	if link.RequireMultisport {
+		where.WriteString(" AND sport_type = 'multisport'")
+	}
+	if link.RequireStreamsRev != nil {
+		where.WriteString(" AND streams_rev = " + addArg(*link.RequireStreamsRev))
+	}
+	if link.RequireStartedAt != nil {
+		where.WriteString(" AND started_at = " + addArg(*link.RequireStartedAt))
+	}
+	if link.RequireEndedAt != nil {
+		where.WriteString(" AND ended_at = " + addArg(*link.RequireEndedAt))
+	}
+	if link.CheckTimerTime {
+		where.WriteString(" AND timer_time_s IS NOT DISTINCT FROM " + addArg(link.RequireTimerTimeS))
+	}
+	if link.RequireUneditedWindow {
+		where.WriteString(" AND NOT " + WindowEditedSQL("activities.id"))
+	}
+	where.WriteString(" FOR NO KEY UPDATE")
+
+	err = tx.QueryRow(ctx, where.String(), args...).Scan(&actUserID, &oldFileID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("link original file: lock activity: %w", err)
+	}
+	return actUserID, oldFileID, true, nil
+}
+
+func updateActivityOriginalColumnsTx(ctx context.Context, tx pgx.Tx, actUserID string, link ActivityOriginalLink) error {
+	var update strings.Builder
+	if link.OverwriteFileIdentity {
+		update.WriteString(`UPDATE activities SET
+		file_id = NULLIF($1, '')::uuid,
+		original_file_format = $2,
+		original_filename = $3`)
+	} else {
+		update.WriteString(`UPDATE activities SET
+		file_id = NULLIF($1, '')::uuid,
+		original_file_format = COALESCE(NULLIF($2, ''), original_file_format),
+		original_filename = COALESCE(NULLIF($3, ''), original_filename)`)
+	}
+	updArgs := []any{link.FileID, link.Format, link.Filename}
+	addUpdArg := func(v any) string {
+		updArgs = append(updArgs, v)
+		return "$" + strconv.Itoa(len(updArgs))
+	}
+	if link.FileHash != nil {
+		update.WriteString(", file_hash = " + addUpdArg(*link.FileHash))
+	}
+	if link.HasEdits != nil {
+		update.WriteString(", has_edits = " + addUpdArg(*link.HasEdits))
+	}
+	update.WriteString(" WHERE id = " + addUpdArg(link.ActivityID) + " AND user_id = " + addUpdArg(actUserID))
+
+	if _, err := tx.Exec(ctx, update.String(), updArgs...); err != nil {
+		return fmt.Errorf("link original file: %w", err)
+	}
+	return nil
+}
+
+func updateActivityOriginalFileOwnersTx(ctx context.Context, tx pgx.Tx, actUserID, activityID, newFileID, oldFileID string) error {
+	fileIDs := make([]string, 0, 2)
+	if newFileID != "" {
+		fileIDs = append(fileIDs, newFileID)
+	}
+	if oldFileID != "" && oldFileID != newFileID {
+		fileIDs = append(fileIDs, oldFileID)
+	}
+	if len(fileIDs) == 0 {
+		return nil
+	}
+
+	// Lock file records in UUID order using FOR NO KEY UPDATE so concurrent
+	// activity FK checks (FOR KEY SHARE) on the same file do not deadlock.
+	rows, err := tx.Query(ctx, `
+		SELECT id::text FROM user_files
+		WHERE user_id = $1 AND file_type = 'activity' AND id = ANY($2::uuid[])
+		ORDER BY id
+		FOR NO KEY UPDATE`,
+		actUserID, fileIDs,
 	)
 	if err != nil {
-		return fmt.Errorf("link original file: %w", err)
+		return fmt.Errorf("link original file: lock files: %w", err)
+	}
+	if _, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return fmt.Errorf("link original file: lock files: %w", err)
+	}
+
+	unowned := ActivityOriginalUnownedSQL("f")
+	displacedOwner := `COALESCE(
+		(SELECT a.id FROM activities a
+		 WHERE a.user_id = f.user_id AND a.file_id = f.id
+		 ORDER BY (a.parent_id IS NOT NULL) ASC, a.created_at ASC NULLS LAST, a.id ASC
+		 LIMIT 1),
+		$2::uuid
+	)`
+	isDisplaced := `($3::uuid IS NULL OR f.id <> $3::uuid)`
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_files f
+		SET parent_type = CASE
+				WHEN `+unowned+` THEN 'activity'
+				WHEN `+isDisplaced+` AND f.parent_type = 'activity' AND f.parent_id = $2::uuid THEN 'activity'
+				ELSE f.parent_type
+			END,
+			parent_id = CASE
+				WHEN `+isDisplaced+` AND (`+unowned+` OR (f.parent_type = 'activity' AND f.parent_id = $2::uuid))
+				THEN `+displacedOwner+`
+				WHEN `+unowned+` THEN $2::uuid
+				ELSE f.parent_id
+			END,
+			status = CASE
+				WHEN $3::uuid IS NOT NULL AND f.id = $3::uuid AND f.status <> 'purging' THEN 'active'
+				ELSE f.status
+			END,
+			replaced_by = CASE
+				WHEN $3::uuid IS NOT NULL AND f.id = $3::uuid THEN NULL
+				ELSE f.replaced_by
+			END,
+			updated_at = NOW()
+		WHERE f.user_id = $1
+		  AND f.file_type = 'activity'
+		  AND f.id = ANY($4::uuid[])`,
+		actUserID, activityID, nilIfEmpty(newFileID), fileIDs,
+	); err != nil {
+		return fmt.Errorf("link original file: update file owners: %w", err)
 	}
 	return nil
 }

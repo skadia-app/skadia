@@ -132,3 +132,75 @@ func TestRestoreOneReplacement(t *testing.T) {
 		t.Fatalf("trim after restore: %v", err)
 	}
 }
+
+func TestRestoreOneRecordsOriginalOwnerInPopulatedAccount(t *testing.T) {
+	ctx, db, user := restoreEnv(t)
+
+	// Populate the account with an existing activity and original file first.
+	existingID, _ := newWalk(t, ctx, db, user)
+	var existingFileID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO user_files (user_id, file_type, storage_backend, storage_path, content_type, file_name, size_bytes, status)
+		VALUES ($1, 'activity', 'local', $2, 'application/octet-stream', 'prior.fit', 32, 'active')
+		RETURNING id`, user, user+"/prior.fit").Scan(&existingFileID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.LinkActivityOriginalFile(ctx, existingID, existingFileID, "fit", "prior.fit"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Insert path: restore a new activity into the populated account.
+	const gpxNew = `<gpx version="1.1"><trk><type>cycling</type><trkseg>
+		<trkpt lat="48.10" lon="11.50"><time>2033-04-05T08:00:00Z</time></trkpt>
+		<trkpt lat="48.12" lon="11.52"><time>2033-04-05T08:30:00Z</time></trkpt>
+	</trkseg></trk></gpx>`
+	newHash := fmt.Sprintf("%x", sha256.Sum256([]byte(gpxNew)))
+	newPath := filepath.Join(t.TempDir(), "ride.gpx")
+	if err := os.WriteFile(newPath, []byte(gpxNew), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, newActID, err := restoreOne(ctx, db, user, sidecar.MetaFile{}, newPath, user+"/ride.gpx",
+		int64(len(gpxNew)), newHash, "application/gpx+xml", importer.StrategyReplaceAll, nil)
+	if err != nil || status != "OK" || newActID == "" {
+		t.Fatalf("restore new activity = (%q, %q, %v)", status, newActID, err)
+	}
+
+	assertOwner := func(label, actID string) {
+		t.Helper()
+		var pType, pID, st string
+		var rep *string
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT COALESCE(f.parent_type, ''), COALESCE(f.parent_id::text, ''), f.status, f.replaced_by::text
+			FROM activities a JOIN user_files f ON f.id = a.file_id
+			WHERE a.id = $1 AND a.user_id = $2`, actID, user).Scan(&pType, &pID, &st, &rep); err != nil {
+			t.Fatalf("%s: read file owner: %v", label, err)
+		}
+		if pType != "activity" || pID != actID || st != "active" || rep != nil {
+			t.Fatalf("%s: owner = (%q, %q, %q, %v), want (activity, %s, active, nil)", label, pType, pID, st, rep, actID)
+		}
+	}
+	assertOwner("new activity", newActID)
+	assertOwner("pre-existing activity", existingID)
+
+	// 2. Replace/enrich path: an unlinked activity gets its file linked and owned.
+	unlinkedID, _ := newWalk(t, ctx, db, user)
+	const gpxMatch = `<gpx version="1.1"><trk><type>hiking</type><trkseg>
+		<trkpt lat="-51.7" lon="-141.3"><time>2033-03-04T08:00:00Z</time></trkpt>
+		<trkpt lat="-51.66" lon="-141.3"><time>2033-03-04T09:00:00Z</time></trkpt>
+	</trkseg></trk></gpx>`
+	matchHash := fmt.Sprintf("%x", sha256.Sum256([]byte(gpxMatch)))
+	matchPath := filepath.Join(t.TempDir(), "walk-restore.gpx")
+	if err := os.WriteFile(matchPath, []byte(gpxMatch), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET file_hash = $2, file_id = NULL WHERE id = $1`, unlinkedID, matchHash); err != nil {
+		t.Fatal(err)
+	}
+	status, gotID, err := restoreOne(ctx, db, user, sidecar.MetaFile{}, matchPath, user+"/walk-restore.gpx",
+		int64(len(gpxMatch)), matchHash, "application/gpx+xml", importer.StrategyReplaceAll, nil)
+	if err != nil || status != "OK" || gotID != unlinkedID {
+		t.Fatalf("restore matched activity = (%q, %q, %v)", status, gotID, err)
+	}
+	assertOwner("matched activity", unlinkedID)
+	assertOwner("pre-existing activity after match", existingID)
+}

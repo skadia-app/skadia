@@ -7,17 +7,19 @@ import (
 )
 
 // UnreferencedFileIDs filters owned file IDs against their live references.
+// Originals are matched by their owner, other files by replaced_by.
 func UnreferencedFileIDs(ctx context.Context, q Querier, userID string, fileIDs []string) ([]string, error) {
 	rows, err := q.Query(ctx, `SELECT f.id::text FROM user_files f
 		WHERE f.user_id = $1 AND f.id = ANY($2::uuid[])
-		AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.file_id = f.id OR a.sidecar_file_id = f.id)
+		AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.file_id = f.id)
+		AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.sidecar_file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM route_photos p WHERE p.file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM gear_documents d WHERE d.file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.cover_file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM custom_map_markers m WHERE m.image_file_id = f.id)
 		AND NOT EXISTS (SELECT 1 FROM file_attachments a WHERE a.file_id = f.id)
-		AND NOT EXISTS (SELECT 1 FROM user_files r WHERE r.replaced_by = f.id)
+		AND (f.file_type = 'activity' OR NOT EXISTS (SELECT 1 FROM user_files r WHERE r.replaced_by = f.id))
 		ORDER BY f.id`, userID, fileIDs)
 	if err != nil {
 		return nil, err

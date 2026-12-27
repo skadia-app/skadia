@@ -214,6 +214,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- If two activities use the same original file and one of them gets a new file, the other keeps its original.
 - Newly restored activities now include segment laps, lap zones, events, sets, jumps, heart rate samples, dive details and developer apps from the original recording.
 - Activity imports keep recorded time in zones for laps and segment laps. Imports that pair an activity list with recording files also keep the files’ segment laps, sets, jumps, heart rate and beat intervals, dive details, developer apps and recorder. Duplicate numbering no longer drops recording details. If one group contains invalid data, the other groups are still saved. A temporary failure keeps the previous details so importing the file again can finish the import.
 - When an account is deleted, segments of other owners keep all their versions and recorded times.
@@ -705,6 +706,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If the primary recording of an activity is private, others no longer see segment times of its other recordings: not on leaderboards, not in ranks and counts and not among the rides recorded on a segment. You still see them yourself.
 - Deleting an account now finishes only when all of its library files are removed. An interrupted deletion resumes in the next run, and the task reports what is still pending. Update all API and worker processes together and keep the original storage reachable until deletion finishes. After permanent storage loss, `SKADIA_ALLOW_STORAGE_MISMATCH=true` lets the deletion continue; if it stays enabled, files of deleted accounts can remain on other storage with only a warning in the log.
 - Library folder names are compared regardless of case and Unicode form and cannot use folders reserved for other data. Existing names stay valid.
+- Deleting an activity now also deletes earlier versions of its original file.
 
 ---
 

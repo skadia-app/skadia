@@ -259,11 +259,13 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// Link file_id on the activity.
-	if _, execErr := h.DB.Pool.Exec(r.Context(),
-		`UPDATE activities SET file_id = $1 WHERE id = $2 AND file_id IS NULL`,
-		manualFileID, activity.ID,
-	); execErr != nil {
+	// Link file_id on the activity and record ownership on the original file.
+	if _, execErr := h.DB.LinkActivityOriginalFileWithOptions(r.Context(), database.ActivityOriginalLink{
+		UserID:         userID,
+		ActivityID:     activity.ID,
+		FileID:         manualFileID,
+		OnlyIfUnlinked: true,
+	}); execErr != nil {
 		slog.Warn("manual activity: set file_id failed", "id", activity.ID, "error", execErr)
 	}
 

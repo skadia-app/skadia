@@ -18,6 +18,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -216,17 +217,28 @@ func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]
 	if err != nil {
 		return nil, fmt.Errorf("store fused FIT: %w", err)
 	}
-	tag, err := h.DB.Pool.Exec(ctx, `UPDATE activities SET file_hash=$3,file_id=$4,original_file_format='fit',has_edits=true
-  WHERE id=$1 AND user_id=$2 AND file_id IS NULL AND streams_rev=$5
-    AND started_at=$6 AND ended_at=$7 AND timer_time_s IS NOT DISTINCT FROM $8`,
-		id, user, hash, rec.ID, rev, act.StartedAt, *act.EndedAt, act.TimerTimeS)
+	hasEdits := true
+	linked, err := h.DB.LinkActivityOriginalFileWithOptions(ctx, database.ActivityOriginalLink{
+		UserID:            user,
+		ActivityID:        id,
+		FileID:            rec.ID,
+		Format:            "fit",
+		FileHash:          &hash,
+		HasEdits:          &hasEdits,
+		OnlyIfUnlinked:    true,
+		RequireStreamsRev: &rev,
+		RequireStartedAt:  &act.StartedAt,
+		RequireEndedAt:    act.EndedAt,
+		CheckTimerTime:    true,
+		RequireTimerTimeS: act.TimerTimeS,
+	})
 	// An ambiguous transport error can follow a committed update. Never
 	// delete a potentially attached file on that path.
 	var serverError *pgconn.PgError
 	if err != nil && !errors.As(err, &serverError) {
 		return nil, fmt.Errorf("attach fused FIT: %w", err)
 	}
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil || !linked {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if delErr := h.ShadowFS.Delete(cleanup, user, rec.ID); delErr != nil {

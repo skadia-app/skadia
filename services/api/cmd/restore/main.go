@@ -734,10 +734,12 @@ func restoreOne(
 				return fmt.Errorf("user_files registrieren: %w", regErr)
 			}
 			if fileID != "" {
-				if _, err := tx.Exec(ctx,
-					`UPDATE activities SET file_id = $1 WHERE id = $2 AND file_id IS NULL`,
-					fileID, activityID,
-				); err != nil {
+				if _, err := database.LinkActivityOriginalFileTx(ctx, tx, database.ActivityOriginalLink{
+					UserID:         userID,
+					ActivityID:     activityID,
+					FileID:         fileID,
+					OnlyIfUnlinked: true,
+				}); err != nil {
 					return fmt.Errorf("activities.file_id verknüpfen: %w", err)
 				}
 			}
@@ -808,13 +810,13 @@ func restoreOne(
 				return nil // nicht fatal
 			}
 			if fileID != "" {
-				if _, err := tx.Exec(ctx,
-					// A trimmed or split activity keeps its recording, so another
-					// file is not its original.
-					`UPDATE activities SET file_id = $1 WHERE id = $2 AND file_id IS NULL
-						AND ($3 OR NOT `+database.WindowEditedSQL(`activities.id`)+`)`,
-					fileID, activityID, match.Confidence == "hash",
-				); err != nil {
+				if _, err := database.LinkActivityOriginalFileTx(ctx, tx, database.ActivityOriginalLink{
+					UserID:                userID,
+					ActivityID:            activityID,
+					FileID:                fileID,
+					OnlyIfUnlinked:        true,
+					RequireUneditedWindow: match.Confidence != "hash",
+				}); err != nil {
 					slog.Warn("activities.file_id verknüpfen fehlgeschlagen",
 						"activity_id", activityID, "file_id", fileID, "error", err)
 				}

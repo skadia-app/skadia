@@ -786,14 +786,13 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 	}
 }
 
+var errArchiveFileStillLinked = errors.New("shadowfs: original file is still linked by an activity")
+
 // Archive marks a file as archived, optionally moving it physically (local) or metadata-only (S3).
+// Activity originals still linked by an activity are left active and unchanged.
 func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedByID string) error {
 	if err := u.ensureWritableStorage(ctx); err != nil {
 		return err
-	}
-
-	if u.keepVersions == 0 {
-		return u.Delete(ctx, userID, fileID)
 	}
 
 	var storagePath, fileType, backend string
@@ -805,9 +804,21 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 		return fmt.Errorf("shadowfs: file not found: %w", err)
 	}
 
+	if u.keepVersions == 0 {
+		if fileType == "activity" {
+			_, err := u.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
+			return err
+		}
+		return u.Delete(ctx, userID, fileID)
+	}
+
 	be, err := u.backendFor(backend)
 	if err != nil {
 		return fmt.Errorf("shadowfs: archive backend: %w", err)
+	}
+
+	if fileType == "activity" {
+		return u.archiveActivityOriginal(ctx, be, userID, fileID, replacedByID, storagePath, backend, hasSidecar)
 	}
 
 	switch backend {
@@ -850,6 +861,97 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 		return fmt.Errorf("shadowfs: unknown backend: %q", backend)
 	}
 
+	return nil
+}
+
+func activityLinksFile(ctx context.Context, q database.Querier, fileID string) (bool, error) {
+	var linked bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activities WHERE file_id = $1)`, fileID).Scan(&linked)
+	return linked, err
+}
+
+func (u *UnifiedShadowFS) archiveActivityOriginal(ctx context.Context, be StorageBackend, userID, fileID, replacedByID, storagePath, backend string, hasSidecar bool) error {
+	switch backend {
+	case "local":
+		return u.archiveLocalActivityOriginal(ctx, be, userID, fileID, replacedByID, storagePath, hasSidecar)
+	case "s3":
+		return u.archiveS3ActivityOriginal(ctx, be, userID, fileID, replacedByID, storagePath, hasSidecar)
+	default:
+		return fmt.Errorf("shadowfs: unknown backend: %q", backend)
+	}
+}
+
+func (u *UnifiedShadowFS) archiveLocalActivityOriginal(ctx context.Context, be StorageBackend, userID, fileID, replacedByID, storagePath string, hasSidecar bool) error {
+	linked, err := activityLinksFile(ctx, u.pool, fileID)
+	if err != nil {
+		return fmt.Errorf("shadowfs: archive: %w", err)
+	}
+	if linked {
+		return nil
+	}
+	base := filepath.Base(storagePath)
+	ext := filepath.Ext(base)
+	wanted := filepath.Join(filepath.Dir(storagePath), "_archive", strings.TrimSuffix(base, ext)+"_v1"+ext)
+	file := LocalFile{BasePath: u.basePath, ID: fileID, UserID: userID, Path: storagePath}
+	guard := func(ctx context.Context, tx pgx.Tx) error {
+		stillLinked, err := activityLinksFile(ctx, tx, fileID)
+		if err != nil {
+			return err
+		}
+		if stillLinked {
+			return errArchiveFileStillLinked
+		}
+		return nil
+	}
+	archived, err := file.relocateChecked(ctx, u.pool, wanted,
+		`, status = 'archived', replaced_by = $5, has_sidecar = false`, guard, replacedByID)
+	if errors.Is(err, errArchiveFileStillLinked) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("shadowfs: archive: %w", err)
+	}
+	if hasSidecar {
+		_ = deleteInlineCompanions(ctx, be, archived, "activity", u.bucketOpts("activity"))
+	}
+	return nil
+}
+
+func (u *UnifiedShadowFS) archiveS3ActivityOriginal(ctx context.Context, be StorageBackend, userID, fileID, replacedByID, storagePath string, hasSidecar bool) error {
+	var archived bool
+	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+		var status string
+		if err := tx.QueryRow(ctx,
+			`SELECT status FROM user_files WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+			fileID, userID,
+		).Scan(&status); err != nil {
+			return err
+		}
+		stillLinked, err := activityLinksFile(ctx, tx, fileID)
+		if err != nil || stillLinked {
+			return err
+		}
+		if status != "active" {
+			return pgx.ErrNoRows
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE user_files SET status = 'archived', replaced_by = $1,
+			 has_sidecar = false, updated_at = NOW()
+			 WHERE id = $2 AND user_id = $3 AND status = 'active'`,
+			replacedByID, fileID, userID,
+		)
+		archived = err == nil
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("shadowfs: file not found or already archived")
+	}
+	if err != nil {
+		return fmt.Errorf("shadowfs: archive: %w", err)
+	}
+	if archived && hasSidecar {
+		_ = deleteInlineCompanions(ctx, be, storagePath, "activity", u.bucketOpts("activity"))
+	}
 	return nil
 }
 

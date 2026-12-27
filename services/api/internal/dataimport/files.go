@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -33,6 +34,7 @@ type userFileRecord struct {
 	ParentID       *string `json:"parent_id"`
 	HasSidecar     bool    `json:"has_sidecar"`
 	Status         string  `json:"status"`
+	ReplacedBy     *string `json:"replaced_by"`
 }
 
 type shadowFSPutStreamer interface {
@@ -422,7 +424,100 @@ func (e *Engine) importAllFiles(
 		}
 	}
 
+	if err := restoreFileReplacements(ctx, e.DB, userID, fileIndex, idMap); err != nil {
+		return fileIndex, fmt.Errorf("restore file replacement links: %w", err)
+	}
+
 	return fileIndex, nil
+}
+
+// restoreFileReplacements restores user_files.replaced_by pointers for
+// activity original files once Phase 0 files have been assigned new IDs.
+func restoreFileReplacements(ctx context.Context, pool *pgxpool.Pool, userID string, fileIndex map[string]userFileRecord, idMap *IDMap) error {
+	type replacementLink struct {
+		fileID     string
+		replacedBy string
+	}
+	var links []replacementLink
+	for oldFileID, rec := range fileIndex {
+		if rec.FileType != "activity" || rec.ReplacedBy == nil || *rec.ReplacedBy == "" {
+			continue
+		}
+		targetRec, ok := fileIndex[*rec.ReplacedBy]
+		if !ok || targetRec.FileType != "activity" {
+			continue
+		}
+		newFileID, ok1 := idMap.GetIfExists(oldFileID)
+		newReplacedBy, ok2 := idMap.GetIfExists(*rec.ReplacedBy)
+		if !ok1 || !ok2 || newFileID == newReplacedBy {
+			continue
+		}
+		links = append(links, replacementLink{fileID: newFileID, replacedBy: newReplacedBy})
+	}
+	if len(links) == 0 {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := setImportUserRLS(ctx, tx, userID); err != nil {
+			return err
+		}
+		for _, link := range links {
+			if _, err := tx.Exec(ctx, `
+				UPDATE user_files f
+				SET replaced_by = $3, updated_at = NOW()
+				WHERE f.user_id = $1 AND f.id = $2 AND f.file_type = 'activity'
+				  AND EXISTS (
+					SELECT 1 FROM user_files target
+					WHERE target.user_id = $1 AND target.id = $3 AND target.file_type = 'activity'
+				  )`,
+				userID, link.fileID, link.replacedBy); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// restoreActivityOriginalOwners records the owning activity of original files
+// once activities and deferred parent_id links are present.
+func (e *Engine) restoreActivityOriginalOwners(ctx context.Context, userID string, fileIndex map[string]userFileRecord, idMap *IDMap) error {
+	if len(fileIndex) == 0 {
+		return nil
+	}
+	type exportedOwner struct {
+		fileID     string
+		activityID string
+	}
+	var owners []exportedOwner
+	for oldFileID, rec := range fileIndex {
+		if rec.FileType != "activity" || rec.ParentType == nil || *rec.ParentType != "activity" || rec.ParentID == nil || *rec.ParentID == "" {
+			continue
+		}
+		newFileID, ok1 := idMap.GetIfExists(oldFileID)
+		newActID, ok2 := idMap.GetIfExists(*rec.ParentID)
+		if !ok1 || !ok2 {
+			continue
+		}
+		owners = append(owners, exportedOwner{fileID: newFileID, activityID: newActID})
+	}
+	unownedF := database.ActivityOriginalUnownedSQL("f")
+	return pgx.BeginFunc(ctx, e.DB, func(tx pgx.Tx) error {
+		if err := setImportUserRLS(ctx, tx, userID); err != nil {
+			return err
+		}
+		for _, o := range owners {
+			if _, err := tx.Exec(ctx, `
+				UPDATE user_files f
+				SET parent_type = 'activity', parent_id = $3, updated_at = NOW()
+				WHERE f.user_id = $1 AND f.id = $2 AND f.file_type = 'activity'
+				  AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $3 AND a.user_id = $1)
+				  AND `+unownedF,
+				userID, o.fileID, o.activityID); err != nil {
+				return fmt.Errorf("restore exported activity original owner: %w", err)
+			}
+		}
+		return database.BackfillActivityOriginalOwnersTx(ctx, tx, userID)
+	})
 }
 
 // importEditSidecars imports edit-sidecar files (file_type="edit") that were
