@@ -292,8 +292,19 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 
 	overlapID := h.uploadOverlapID(ctx, userID, actData)
 
-	// Delegate duplicate detection + insert to ImportService
-	result, processErr := h.ImportService.ProcessActivity(ctx, userID, actData, fileBytes, importer.ImportMetadata{SourcePlatform: "url", ConflictStrategy: conflictStrategy})
+	result, processErr := h.ImportService.FinishActivity(ctx, userID, actData, fileBytes, format, filename, importer.ImportMetadata{
+		SourcePlatform: "url", ConflictStrategy: conflictStrategy,
+		SaveOriginal: importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, fileBytes, importer.ActivitySchemaTagsInputFromData(format, "url_import", actData)),
+		PrepareFirstImport: func(ctx context.Context, _ string) error {
+			h.importProfile(ctx, userID, format, actData, "import_url: set user profile fields failed")
+			return nil
+		},
+	})
+	if putErr := importer.OriginalStorageError(processErr); putErr != nil {
+		slog.Error("import_url: ShadowFS.Put failed", "reason", importdiag.LogReason(putErr))
+		tracker.Error(ctx, putErr)
+		return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
+	}
 	if processErr != nil {
 		slog.Error("import_url: process activity failed", "reason", importdiag.LogReason(processErr))
 		tracker.Error(ctx, processErr)
@@ -304,12 +315,6 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	// enriched/replaced are successful operations — mark as completed
 	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
 		slog.Info("import_url: activity enriched/replaced", "id", result.ActivityID, "status", result.Status)
-		if result.ShouldPostProcess() {
-			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename, result.Origin()); postErr != nil {
-				tracker.Error(ctx, postErr)
-				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(postErr)}
-			}
-		}
 		tracker.Completed(ctx, result.ActivityID)
 		return &importBytesResult{Duplicate: true}, nil
 	}
@@ -321,69 +326,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		return &importBytesResult{Duplicate: true}, nil
 	}
 
-	// New activity created: store file via ShadowFS (preferred) or legacy S3, then PostProcess
-	contentType := "application/octet-stream"
-	if format == "gpx" || format == "tcx" {
-		contentType = "application/xml"
-	}
-	var fileID string
-	{
-		rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "activity",
-			ContentType: contentType,
-			FileName:    filename,
-			SizeBytes:   int64(len(fileBytes)),
-			FileHash:    hashStr,
-			Tags: shadowfs.ActivitySchemaTags(shadowfs.ActivitySchemaTagsInput{
-				Format:         format,
-				Source:         "url_import",
-				StartedAt:      actData.StartedAt,
-				SportType:      actData.SportType,
-				SubType:        actData.SubType,
-				Title:          actData.Title,
-				DistanceM:      actData.DistanceM,
-				ElapsedTimeS:   actData.ElapsedTimeS,
-				ElevationGainM: actData.ElevationGainM,
-				IsElectric:     actData.IsElectric,
-				IsIndoor:       actData.IsIndoor,
-				IsVirtual:      actData.IsVirtual,
-			}),
-		}, bytes.NewReader(fileBytes))
-		if putErr != nil {
-			slog.Error("import_url: ShadowFS.Put failed", "reason", importdiag.LogReason(putErr))
-			tracker.Error(ctx, putErr)
-			return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
-		}
-		fileID = rec.ID
-	}
-
-	if format == "fit" && actData.UserProfileImport != nil {
-		if profErr := h.DB.SetUserProfileFieldsIfNull(ctx, userID, actData.UserProfileImport); profErr != nil {
-			slog.Warn("import_url: set user profile fields failed", "reason", importdiag.LogReason(profErr))
-		}
-	}
-
-	activity, getErr := h.DB.GetActivity(ctx, result.ActivityID)
-	if getErr != nil || activity == nil {
-		slog.Error("import_url: failed to fetch inserted activity", "id", result.ActivityID, "reason", importdiag.LogReason(getErr))
-		tracker.Error(ctx, fmt.Errorf("database error"))
-		return nil, &importError{importErrGeneral, "database error"}
-	}
-
-	if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, fileID, format, filename, result.Origin()); postErr != nil {
-		tracker.Error(ctx, postErr)
-		return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(postErr)}
-	}
-
-	tracker.Completed(ctx, result.ActivityID)
-
-	// Re-fetch full activity for response
-	full, err := h.DB.GetActivity(ctx, result.ActivityID)
-	if err != nil || full == nil {
-		full = activity
-	}
-
+	full := h.completedImportActivity(ctx, tracker, userID, result.ActivityID, actData, "import_url")
 	slog.Info("import_url: activity imported", "id", result.ActivityID, "format", importdiag.FileFormat(format))
 	return &importBytesResult{Activity: full, OverlapActivityID: overlapID}, nil
 }

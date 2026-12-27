@@ -266,53 +266,39 @@ func TestRetryStandaloneMultisportPreservesContainers(t *testing.T) {
 	}
 }
 
-type retryArchiveStore struct {
-	shadowfs.ShadowFS
-	archived [][2]string
-}
-
-func (s *retryArchiveStore) Archive(_ context.Context, _, previous, next string) error {
-	s.archived = append(s.archived, [2]string{previous, next})
-	return nil
-}
-
 func TestUploadRetryArchivesOnlyDisplacedOriginal(t *testing.T) {
-	e := newIVEnv(t)
-	e.setSwitch(false)
-	fs := &retryArchiveStore{}
-	e.svc.ShadowFS = fs
-	e.svc.metaCompanionWriter = func(context.Context, string, string, string, *model.ActivityData, *model.Activity) {}
-	store := func() string {
-		id := uuid.NewString()
-		e.exec(`INSERT INTO user_files(id,user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes)
-			VALUES ($1,$2,'activity','s3',$3,'application/octet-stream','ride.fit',64)`, id, e.user, e.user+"/"+id+".fit")
-		return id
-	}
-	process := func() (*ActivityResult, *model.ActivityData) {
-		data := postProcessFileInfoData(ivStart)
-		data.FileHash = "incoming"
-		got, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{ConflictStrategy: StrategySkip})
-		if err != nil || !got.ShouldPostProcess() {
-			t.Fatalf("pending worker = %+v, %v", got, err)
-		}
-		return got, data
-	}
-	first, data := process()
-	old, active, late := store(), store(), store()
-	if err := e.db.LinkActivityOriginalFile(e.ctx, first.ActivityID, old, "fit", "ride.fit"); err != nil {
+	e := finishEnv(t, "local", 0)
+	first, err := e.finish(e.ctx, "A", ImportMetadata{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	second, stale := process()
-	for _, attempt := range []struct {
-		id, fileID string
-		data       *model.ActivityData
-	}{{first.ActivityID, active, data}, {second.ActivityID, late, stale}} {
-		if err := e.svc.PostProcess(e.ctx, e.user, attempt.id, attempt.data, attempt.fileID, "fit", "ride.fit", ArchivePreviousOriginal); err != nil {
-			t.Fatal(err)
-		}
+	a, err := e.db.GetActivity(e.ctx, first.ActivityID)
+	if err != nil || a.FileID == nil {
+		t.Fatalf("original: %v", err)
 	}
-	got, err := e.db.GetActivity(e.ctx, first.ActivityID)
-	if err != nil || got == nil || got.FileID == nil || *got.FileID != active || len(fs.archived) != 1 || fs.archived[0] != [2]string{old, active} {
-		t.Fatalf("wrong original linked or archived: %v, %v", fs.archived, err)
+	old := *a.FileID
+	e.exec("UPDATE activities SET import_pending_hash=$2,file_hash=$2 WHERE id=$1", a.ID, finishHash("B"))
+	// A second worker finishes while the first is still returning from
+	// storage. Neither may archive the file both workers found.
+	var active string
+	late, err := e.finish(e.ctx, "B", ImportMetadata{ConflictStrategy: StrategySkip, SaveOriginal: func(ctx context.Context, id, credit string) (shadowfs.FileRecord, error) {
+		file, err := e.original("B")(ctx, id, credit)
+		if err != nil {
+			return file, err
+		}
+		active = file.ID
+		_, err = e.finish(ctx, "B", ImportMetadata{ConflictStrategy: StrategySkip})
+		return file, err
+	}})
+	if err != nil || late.Status != "skipped" {
+		t.Fatalf("late retry: %+v %v", late, err)
+	}
+	if e.assertOriginal("B") != a.ID {
+		t.Fatal("wrong activity")
+	}
+	var archived int
+	err = e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM user_files WHERE user_id=$1 AND id=$2 AND replaced_by=$3 AND status='archived'`, e.user, old, active).Scan(&archived)
+	if err != nil || archived != 1 {
+		t.Fatalf("wrong original linked or archived: %d %v", archived, err)
 	}
 }

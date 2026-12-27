@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
@@ -128,6 +129,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		// Not handled → activity or unknown → continue to activity import below
 	}
 
+	var data *model.ActivityData
 	// For FIT files try multi-session parsing to detect multisport activities.
 	// GPX and TCX always produce a single activity.
 	if format == "fit" {
@@ -183,114 +185,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 
-		// Single-session FIT — fall through with the parsed data
-		data := activities[0]
-
-		data.FileHash = hashStr
-		if data.SportType == "unknown" {
-			slog.Warn("sport type unknown", "format", importdiag.FileFormat(format))
-		}
-
-		overlapID := h.uploadOverlapID(r.Context(), userID, data)
-
-		// Import log for single-session FIT activity
-		sz := int64(len(decompressed))
-		tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, model.ImportTypeActivity)
-		tracker.Processing(r.Context())
-		tracker.SetFileHash(r.Context(), hashStr)
-
-		fitResult, processErr := h.ImportService.ProcessActivity(r.Context(), userID, data, decompressed, importer.ImportMetadata{SourcePlatform: "webui", ConflictStrategy: conflictStrategy})
-		if processErr != nil {
-			slog.Error("process activity failed", "reason", importdiag.LogReason(processErr))
-			tracker.Error(r.Context(), processErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(processErr), "")
-			return
-		}
-
-		tracker.KeptEdits(fitResult.EditsKept)
-		if fitResult.Status == "skipped" {
-			tracker.Skipped(r.Context(), "duplicate", &fitResult.ActivityID)
-			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", fitResult.ActivityID, fitResult.EditsKept))
-			return
-		}
-		if fitResult.Status != "created" && !fitResult.ShouldPostProcess() {
-			tracker.Completed(r.Context(), fitResult.ActivityID)
-			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(fitResult.Status, fitResult.ActivityID, fitResult.EditsKept))
-			return
-		}
-
-		// For created/replaced: upload to ShadowFS.
-		var fitFileID string
-		{
-			rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "activity",
-				ContentType: "application/octet-stream",
-				FileName:    filename,
-				SizeBytes:   int64(len(decompressed)),
-				FileHash:    hashStr,
-				Tags: shadowfs.ActivitySchemaTags(shadowfs.ActivitySchemaTagsInput{
-					Format:         format,
-					Source:         "upload",
-					StartedAt:      data.StartedAt,
-					SportType:      data.SportType,
-					SubType:        data.SubType,
-					Title:          data.Title,
-					DistanceM:      data.DistanceM,
-					ElapsedTimeS:   data.ElapsedTimeS,
-					ElevationGainM: data.ElevationGainM,
-					IsElectric:     data.IsElectric,
-					IsIndoor:       data.IsIndoor,
-					IsVirtual:      data.IsVirtual,
-				}),
-			}, bytes.NewReader(decompressed))
-			if putErr != nil {
-				slog.Error("shadowfs upload failed", "reason", importdiag.LogReason(putErr))
-				tracker.Error(r.Context(), fmt.Errorf("ShadowFS upload: %w", putErr))
-				httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(putErr), "")
-				return
-			}
-			fitFileID = rec.ID
-		}
-
-		fitActivity, _ := h.DB.GetActivity(r.Context(), fitResult.ActivityID)
-		if fitActivity == nil {
-			tracker.Error(r.Context(), fmt.Errorf("database error"))
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", "")
-			return
-		}
-
-		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename, importer.ArchivePreviousOriginal, fitResult.Origin()); err != nil {
-			tracker.Error(r.Context(), err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", importdiag.SafeErrorReason(err), "")
-			return
-		}
-
-		tracker.Completed(r.Context(), fitResult.ActivityID)
-
-		switch fitResult.Status {
-		case "enriched", "replaced":
-			httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(fitResult.Status, fitResult.ActivityID, fitResult.EditsKept))
-			return
-		}
-
-		// "created": physiological profile + full response
-		if data.UserProfileImport != nil {
-			if profErr := h.DB.SetUserProfileFieldsIfNull(r.Context(), userID, data.UserProfileImport); profErr != nil {
-				slog.Warn("set user profile fields failed", "reason", importdiag.LogReason(profErr))
-			}
-		}
-
-		full, _ := h.DB.GetActivity(r.Context(), fitResult.ActivityID)
-		if full == nil {
-			full = fitActivity
-		}
-		httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(full, overlapID))
-		return
+		data = activities[0]
 	}
 
-	// GPX / TCX path
-	var data *model.ActivityData
 	var err error
 	switch format {
 	case "gpx":
@@ -308,101 +205,75 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 	data.FileHash = hashStr
 
 	// Warn if sport type could not be determined
-	if data.SportType == "unknown" {
+	if data.SportType == "unknown" && format == "fit" {
+		slog.Warn("sport type unknown", "format", importdiag.FileFormat(format))
+	} else if data.SportType == "unknown" {
 		slog.Warn("sport type unknown, manual classification required", "format", importdiag.FileFormat(format))
 	}
 
 	overlapID := h.uploadOverlapID(r.Context(), userID, data)
 
-	// Import log for GPX/TCX activity
+	// Import log for a single recording
 	sz := int64(len(decompressed))
 	tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, model.ImportTypeActivity)
 	tracker.Processing(r.Context())
 	tracker.SetFileHash(r.Context(), hashStr)
 
-	gpxResult, processErr := h.ImportService.ProcessActivity(r.Context(), userID, data, decompressed, importer.ImportMetadata{SourcePlatform: "webui", ConflictStrategy: conflictStrategy})
+	ctx := r.Context()
+	result, processErr := h.ImportService.FinishActivity(ctx, userID, data, decompressed, format, filename, importer.ImportMetadata{
+		SourcePlatform: "webui", ConflictStrategy: conflictStrategy,
+		SaveOriginal: importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, decompressed, importer.ActivitySchemaTagsInputFromData(format, "upload", data)),
+	})
+	if putErr := importer.OriginalStorageError(processErr); putErr != nil {
+		slog.Error("shadowfs upload failed", "reason", importdiag.LogReason(putErr))
+		tracker.Error(ctx, fmt.Errorf("ShadowFS upload: %w", putErr))
+		httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(putErr), "")
+		return
+	}
 	if processErr != nil {
-		slog.Error("process activity failed", "reason", importdiag.LogReason(processErr))
-		tracker.Error(r.Context(), processErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(processErr), "")
-		return
-	}
-
-	tracker.KeptEdits(gpxResult.EditsKept)
-	if gpxResult.Status == "skipped" {
-		tracker.Skipped(r.Context(), "duplicate", &gpxResult.ActivityID)
-		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", gpxResult.ActivityID, gpxResult.EditsKept))
-		return
-	}
-	if gpxResult.Status != "created" && !gpxResult.ShouldPostProcess() {
-		tracker.Completed(r.Context(), gpxResult.ActivityID)
-		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(gpxResult.Status, gpxResult.ActivityID, gpxResult.EditsKept))
-		return
-	}
-
-	// For created/replaced: upload to ShadowFS.
-	contentType := "application/xml"
-
-	var gpxFileID string
-	{
-		rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "activity",
-			ContentType: contentType,
-			FileName:    filename,
-			SizeBytes:   int64(len(decompressed)),
-			FileHash:    hashStr,
-			Tags: shadowfs.ActivitySchemaTags(shadowfs.ActivitySchemaTagsInput{
-				Format:         format,
-				Source:         "upload",
-				StartedAt:      data.StartedAt,
-				SportType:      data.SportType,
-				SubType:        data.SubType,
-				Title:          data.Title,
-				DistanceM:      data.DistanceM,
-				ElapsedTimeS:   data.ElapsedTimeS,
-				ElevationGainM: data.ElevationGainM,
-				IsElectric:     data.IsElectric,
-				IsIndoor:       data.IsIndoor,
-				IsVirtual:      data.IsVirtual,
-			}),
-		}, bytes.NewReader(decompressed))
-		if putErr != nil {
-			slog.Error("shadowfs upload failed", "reason", importdiag.LogReason(putErr))
-			tracker.Error(r.Context(), fmt.Errorf("ShadowFS upload: %w", putErr))
-			httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(putErr), "")
-			return
+		title := "Internal Error"
+		if importer.PendingProcessing(processErr) {
+			title = "Import Error"
+		} else {
+			slog.Error("process activity failed", "reason", importdiag.LogReason(processErr))
 		}
-		gpxFileID = rec.ID
-	}
-
-	gpxActivity, _ := h.DB.GetActivity(r.Context(), gpxResult.ActivityID)
-	if gpxActivity == nil {
-		tracker.Error(r.Context(), fmt.Errorf("database error"))
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", "")
+		tracker.Error(ctx, processErr)
+		httputil.WriteError(w, http.StatusInternalServerError, title, importdiag.SafeErrorReason(processErr), "")
 		return
 	}
-
-	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename, importer.ArchivePreviousOriginal, gpxResult.Origin()); err != nil {
-		tracker.Error(r.Context(), err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", importdiag.SafeErrorReason(err), "")
+	tracker.KeptEdits(result.EditsKept)
+	if result.Status == "skipped" {
+		tracker.Skipped(ctx, "duplicate", &result.ActivityID)
+		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse("duplicate", result.ActivityID, result.EditsKept))
 		return
 	}
-
-	tracker.Completed(r.Context(), gpxResult.ActivityID)
-
-	if gpxResult.Status == "enriched" || gpxResult.Status == "replaced" {
-		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(gpxResult.Status, gpxResult.ActivityID, gpxResult.EditsKept))
+	if result.Status != "created" {
+		tracker.Completed(ctx, result.ActivityID)
+		httputil.WriteJSON(w, http.StatusOK, existingUploadResponse(result.Status, result.ActivityID, result.EditsKept))
 		return
 	}
-
-	// "created": re-fetch full activity for response
-	full, err := h.DB.GetActivity(r.Context(), gpxResult.ActivityID)
-	if err != nil || full == nil {
-		full = gpxActivity
-	}
-
+	h.importProfile(ctx, userID, format, data, "set user profile fields failed")
+	full := h.completedImportActivity(ctx, tracker, userID, result.ActivityID, data, "upload")
 	httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(full, overlapID))
+}
+
+func (h *Handler) importProfile(ctx context.Context, userID, format string, data *model.ActivityData, warning string) {
+	if format == "fit" && data.UserProfileImport != nil {
+		if err := h.DB.SetUserProfileFieldsIfNull(ctx, userID, data.UserProfileImport); err != nil {
+			slog.Warn(warning, "reason", importdiag.LogReason(err))
+		}
+	}
+}
+
+// A response lookup failure cannot undo an already completed import.
+func (h *Handler) completedImportActivity(ctx context.Context, tracker *database.ImportTracker, userID, id string, data *model.ActivityData, source string) *model.Activity {
+	tracker.Completed(ctx, id)
+	full, err := h.DB.GetActivity(ctx, id)
+	if err != nil || full == nil {
+		slog.Warn(source+": failed to fetch inserted activity", "id", id, "reason", importdiag.LogReason(err))
+		return &model.Activity{ID: id, UserID: userID, SportType: data.SportType, StartedAt: data.StartedAt}
+	}
+	return full
 }
 
 func detectFormat(data []byte, filename string) string {

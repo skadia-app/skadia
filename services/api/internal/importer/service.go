@@ -340,11 +340,8 @@ func (s *Service) applyImportedTotals(ctx context.Context, activityID string, da
 
 type PostProcessOption int
 
-// ArchivePreviousOriginal archives only the original displaced by this
-// successful upload, while the activity lock is still held.
 const (
-	ArchivePreviousOriginal PostProcessOption = iota
-	newImport
+	newImport PostProcessOption = iota
 	repeatImport
 	originalLinked
 )
@@ -468,13 +465,9 @@ func (s *Service) postProcess(
 	}
 
 	// Link the original before updating the activity and its referencing rows.
-	var replacedFileID string
 	if !slices.Contains(options, originalLinked) && s.ShadowFS != nil && fileID != "" && activity.ParentID == nil {
 		if err := s.DB.LinkActivityOriginalFile(ctx, activityID, fileID, format, filename); err != nil {
 			return fmt.Errorf("link activity original: %w", err)
-		}
-		if activity.FileID != nil && *activity.FileID != fileID && slices.Contains(options, ArchivePreviousOriginal) {
-			replacedFileID = *activity.FileID
 		}
 	} else if fileID == "" && !slices.Contains(options, originalLinked) {
 		// An enrichment without a new file must preserve the identity of
@@ -680,11 +673,6 @@ func (s *Service) postProcess(
 		return fmt.Errorf("complete gear import: %w", err)
 	}
 	gearFinished = true
-	if replacedFileID != "" {
-		if err := s.ShadowFS.Archive(ctx, userID, replacedFileID, fileID); err != nil {
-			slog.Warn("archive old activity file failed", "reason", importdiag.LogReason(err))
-		}
-	}
 	s.schedulePostImportHook(ctx, userID)
 	return nil
 }

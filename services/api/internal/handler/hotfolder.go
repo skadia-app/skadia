@@ -17,7 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
@@ -122,20 +121,13 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		// Not handled → continue to activity import
 	}
 
-	// 7. Prepare activity file metadata. Single-session files are stored only
-	// after duplicate detection so skipped duplicates do not create ShadowFS files.
-	contentType := "application/octet-stream"
-	if format == "gpx" || format == "tcx" {
-		contentType = "application/xml"
-	}
-
-	// 8. Get user's conflict strategy
+	// 7. Get user's conflict strategy
 	var conflictStrategy importer.ConflictStrategy
 	if importSettings, settErr := h.DB.GetImportSettings(ctx, userID); settErr == nil && importSettings != nil {
 		conflictStrategy = importer.ConflictStrategy(importSettings.ConflictStrategy)
 	}
 
-	// 9. For FIT files: try multi-session parsing
+	// 8. For FIT files: try multi-session parsing
 	var data *model.ActivityData
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
@@ -175,7 +167,9 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				"children", len(msResult.Children),
 			)
 			tracker.Completed(ctx, msResult.ParentID)
-			// Delete source file
+			if !h.hasStoredInput(ctx, userID, msResult.ParentID, hashStr) {
+				return nil
+			}
 			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 				slog.Warn("hotfolder: failed to delete source file after multisport import", "reason", importdiag.LogReason(removeErr))
 			} else {
@@ -185,7 +179,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		}
 	}
 
-	// 10. Single-session parsing
+	// 9. Single-session parsing
 
 	switch format {
 	case "gpx":
@@ -201,11 +195,19 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 
 	data.FileHash = hashStr
 
-	// 11. Run duplicate detection + DB insert via ImportService
-	result, err := h.ImportService.ProcessActivity(ctx, userID, data, decompressed, importer.ImportMetadata{
-		SourcePlatform:   "hotfolder",
-		ConflictStrategy: conflictStrategy,
+	result, err := h.ImportService.FinishActivity(ctx, userID, data, decompressed, format, filename, importer.ImportMetadata{
+		SourcePlatform: "hotfolder", ConflictStrategy: conflictStrategy,
+		SaveOriginal: importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, decompressed, importer.ActivitySchemaTagsInputFromData(format, "hotfolder", data)),
 	})
+	if putErr := importer.OriginalStorageError(err); putErr != nil {
+		importErr := fmt.Errorf("ShadowFS upload: %w", putErr)
+		tracker.Error(ctx, importErr)
+		return importErr
+	}
+	if importer.PendingProcessing(err) {
+		tracker.Error(ctx, err)
+		return fmt.Errorf("post-process activity: %w", err)
+	}
 	if err != nil {
 		importErr := fmt.Errorf("process activity: %w", err)
 		tracker.Error(ctx, importErr)
@@ -216,53 +218,21 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	tracker.KeptEdits(result.EditsKept)
 	slog.Info("hotfolder: activity processed", "id", result.ActivityID, "format", importdiag.FileFormat(format))
 
-	// 12. Store and PostProcess only when child data must be written.
-	if result.Status == "created" || result.ShouldPostProcess() {
-		rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "activity",
-			ContentType: contentType,
-			FileName:    filename,
-			SizeBytes:   int64(len(decompressed)),
-			FileHash:    hashStr,
-			Tags: shadowfs.ActivitySchemaTags(shadowfs.ActivitySchemaTagsInput{
-				Format:         format,
-				Source:         "hotfolder",
-				StartedAt:      data.StartedAt,
-				SportType:      data.SportType,
-				SubType:        data.SubType,
-				Title:          data.Title,
-				DistanceM:      data.DistanceM,
-				ElapsedTimeS:   data.ElapsedTimeS,
-				ElevationGainM: data.ElevationGainM,
-				IsElectric:     data.IsElectric,
-				IsIndoor:       data.IsIndoor,
-				IsVirtual:      data.IsVirtual,
-			}),
-		}, bytes.NewReader(decompressed))
-		if putErr != nil {
-			importErr := fmt.Errorf("ShadowFS upload: %w", putErr)
-			tracker.Error(ctx, importErr)
-			return importErr
-		}
-		if err := h.ImportService.PostProcess(ctx, userID, result.ActivityID, data, rec.ID, format, filename, result.Origin()); err != nil {
-			tracker.Error(ctx, err)
-			return fmt.Errorf("post-process activity: %w", err)
-		}
-		// Delete source file after successful import
-		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-			slog.Warn("hotfolder: failed to delete source file after import", "reason", importdiag.LogReason(removeErr))
-		} else {
-			slog.Info("hotfolder: source file deleted after import")
-		}
+	processed := result.Status == "created" || result.ShouldPostProcess()
+	if processed || !result.EditsKept && (result.Status == "enriched" || result.Status == "replaced") {
 		tracker.Completed(ctx, result.ActivityID)
-	} else if !result.EditsKept && (result.Status == "enriched" || result.Status == "replaced") {
-		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "reason", importdiag.LogReason(removeErr))
-		} else {
-			slog.Info("hotfolder: source file deleted after duplicate enrichment")
+		if !h.hasStoredInput(ctx, userID, result.ActivityID, hashStr) {
+			return nil
 		}
-		tracker.Completed(ctx, result.ActivityID)
+		success, failure := "hotfolder: source file deleted after import", "hotfolder: failed to delete source file after import"
+		if !processed {
+			success, failure = "hotfolder: source file deleted after duplicate enrichment", "hotfolder: failed to delete source file after duplicate enrichment"
+		}
+		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
+			slog.Warn(failure, "reason", importdiag.LogReason(removeErr))
+		} else {
+			slog.Info(success)
+		}
 	} else if result.Status == "skipped" || result.EditsKept {
 		// Duplicate, or a recording that was not stored — keep file in place so user notices
 		var existingID *string
@@ -273,6 +243,14 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	return nil
+}
+
+func (h *Handler) hasStoredInput(ctx context.Context, userID, id, hash string) bool {
+	ok, err := h.DB.HasRecordingOriginal(ctx, userID, id, hash)
+	if err != nil {
+		slog.Warn("hotfolder: could not confirm stored original", "reason", importdiag.LogReason(err))
+	}
+	return err == nil && ok
 }
 
 // Remove only the exact file that was read. A producer can publish a new
