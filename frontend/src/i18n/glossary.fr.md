@@ -43,6 +43,7 @@
 - Circuit (éditeur de segments) : lap course = circuit (segment du type « Tour »), lap = tour, finish = arrivée, create lap = créer un tour, laps detected = tours détectés.
 - Groupes d’enregistrements (paires à décider) : keep separate = laisser séparés, kept separate = laissés séparés, undo (une décision) = annuler. merge groups = réunir les groupes, primary recording = enregistrement primaire. open case = cas à trancher (une décision, même pour plusieurs paires). overlap = chevauchement, start time difference = écart au départ, fused = fusionné.
 - Quel sport as-tu pratiqué ? — review sports = Vérifier les sports, keep as is = Laisser tel quel, change sport = Changer de sport.
+- Doublons à l’import — enrich_missing = Compléter, garder le meilleur fichier, replace_all = Tout remplacer, skip = Ignorer.
 - Sens sur les segments : course direction = sens du parcours (tel que le segment est tracé aujourd’hui), opposite direction = sens inverse ; avec un profil d’altitude et sur les remontées montée / descente.
 - Analyses — totals = Totaux et graphiques, load = Charge d’entraînement, records = Records personnels et fréquence cardiaque maximale, segments = Classements des segments, places = Sommets et lieux, heatmap = Heatmap, gear = Distance de l’équipement.
 - Origine des mesures — open recording = Enregistrement ouvert, combined = Combiné, selected at merge = Sélection lors de la fusion, saved GPS source = Source GPS enregistrée.

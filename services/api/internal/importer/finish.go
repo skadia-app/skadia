@@ -127,7 +127,6 @@ func (d recordingDecision) shouldResume(hash string, strategy ConflictStrategy, 
 	return created || d.later || strategy != StrategyReplaceAll, nil
 }
 
-// Use the existing channel comparison only for automatic replacement.
 // A summary alone cannot displace a readable recording.
 func shouldReplaceRecording(ctx context.Context, q database.Querier, a *model.Activity, data *model.ActivityData, meta ImportMetadata, same bool) (bool, error) {
 	if meta.ConflictStrategy == StrategySkip || same && meta.ConflictStrategy != StrategyReplaceAll {
@@ -139,16 +138,10 @@ func shouldReplaceRecording(ctx context.Context, q database.Querier, a *model.Ac
 			return false, nil
 		}
 	}
-	if meta.ConflictStrategy != StrategyReplaceAll {
-		richness, err := compareStreamRichness(ctx, q, data, a.ID)
-		if err != nil {
-			return false, fmt.Errorf("compare stream richness: %w", err)
-		}
-		if richness <= 0 {
-			return false, nil
-		}
+	if meta.ConflictStrategy == StrategyReplaceAll {
+		return true, nil
 	}
-	return true, nil
+	return database.ImprovesRecording(ctx, q, a, data)
 }
 
 func (d recordingDecision) checkReplacement(ctx context.Context, q database.Querier, a *model.Activity, data *model.ActivityData, same bool) (recordingDecision, error) {

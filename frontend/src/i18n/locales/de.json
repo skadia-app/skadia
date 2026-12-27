@@ -4497,8 +4497,8 @@
     "conflict": {
       "title": "Bei bereits vorhandenen Aktivitäten:",
       "enrichMissing": {
-        "label": "Fehlende Felder ergänzen",
-        "desc": "Leere Werte (HR, Power, etc.) aus neuer Quelle auffüllen"
+        "label": "Ergänzen, bessere Aufnahme übernehmen",
+        "desc": "Füllt leere Angaben. Hat die neue Datei alle gespeicherten Messwerte und Runden und dazu weitere, ersetzt sie die Aufnahme."
       },
       "replaceAll": {
         "label": "Alles ersetzen",
@@ -4579,6 +4579,8 @@
       },
       "failures": {
         "title": "Nicht oder nicht vollständig importiert",
+        "file_download_failed_one": "{{count}} Datei konnte nicht heruntergeladen werden. Starte den Import später noch einmal.",
+        "file_download_failed_other": "{{count}} Dateien konnten nicht heruntergeladen werden. Starte den Import später noch einmal.",
         "file_unreadable_one": "{{count}} Datei des Exports konnte nicht gelesen werden.",
         "file_unreadable_other": "{{count}} Dateien des Exports konnten nicht gelesen werden.",
         "file_not_stored_one": "{{count}} Originaldatei konnte nicht gespeichert werden. Starte den Import später noch einmal.",
@@ -4671,7 +4673,6 @@
       "tourCount_one": "1 Tour",
       "tourCount_other": "{{count}} Touren",
       "photoCountHint": "Anzahl erst nach Import bekannt — erfordert Abruf aller Tourdetails",
-      "conflictKomootDesc": "Leere Werte aus Komoot auffüllen",
       "loginAgain": "← Neu anmelden",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}} %)",
       "alreadyRunning": "Ein Import läuft bereits. Den Fortschritt findest du bei den laufenden Jobs.",
@@ -5999,7 +6000,7 @@
       "defaultDuplicateBehavior": "Standard-Verhalten bei Duplikaten",
       "defaultDuplicateDescription": "Gilt für Einzelupload und Hotfolder. Beim Bulk-Import kann pro Import gewählt werden.",
       "conflict": {
-        "enrichMissingRecommended": "Fehlende Felder ergänzen (empfohlen)",
+        "enrichMissingRecommended": "Ergänzen, bessere Aufnahme übernehmen",
         "replaceAlways": "Immer ersetzen",
         "skipAlways": "Immer überspringen"
       },

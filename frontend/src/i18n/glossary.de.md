@@ -43,6 +43,7 @@
 - Rundkurs (Segment-Editor): lap course = Rundkurs (Segment vom Typ „Rundkurs“), lap = Runde (einmal um den Kurs), finish = Ziel, create lap = Runde anlegen, preview of the laps = erkannte Runden.
 - Aufnahmegruppen (offene Paare): keep separate = getrennt lassen, kept separate = Getrennt gelassen, undo (eine Entscheidung) = Rückgängig (Knopf), zurücknehmen (Fließtext). merge groups = Gruppen zusammenlegen, primary recording = primäre Aufnahme. open case = offener Fall (eine Entscheidung, auch bei mehreren Paaren). overlap = Überlappung, start time difference = Zeitdifferenz, fused = fusioniert.
 - Welche Sportart war es? — review sports = Sportart klären, keep as is = So lassen, change sport = Sportart ändern.
+- Doppelte Aktivitäten beim Import — enrich_missing = Ergänzen, bessere Aufnahme übernehmen, replace_all = Alles ersetzen, skip = Überspringen.
 - Richtung an Segmenten: course direction = Streckenrichtung (wie das Segment heute verläuft), opposite direction = Gegenrichtung (nie „Reverse“ oder „Umgekehrt“); mit Höhenprofil Bergauf / Bergab, an Liften Bergfahrt / Talfahrt.
 - Auswertungen — totals = Summen und Diagramme, load = Trainingsbelastung, records = Bestleistungen und Maximalpuls, segments = Segment-Ranglisten, places = Gipfel und Orte, heatmap = Heatmap, gear = Ausrüstungs-Kilometer.
 - Herkunft der Messwerte — open recording = Geöffnete Aufzeichnung, combined = Kombiniert, selected at merge = Bei der Fusion ausgewählt, saved GPS source = Gespeicherte GPS-Quelle.

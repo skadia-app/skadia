@@ -4497,8 +4497,8 @@
     "conflict": {
       "title": "Per attività già esistenti:",
       "enrichMissing": {
-        "label": "Completa campi mancanti",
-        "desc": "Riempie valori vuoti (HR, Power, ecc.) dalla nuova fonte"
+        "label": "Completa e usa la registrazione migliore",
+        "desc": "Completa i dati mancanti. Il nuovo file sostituisce la registrazione se contiene tutte le misurazioni e tutti i giri già salvati e aggiunge altre misurazioni."
       },
       "replaceAll": {
         "label": "Sostituisci tutto",
@@ -4579,6 +4579,8 @@
       },
       "failures": {
         "title": "Non importato o importato solo in parte",
+        "file_download_failed_one": "Non è stato possibile scaricare {{count}} file. Ripeti l'import più tardi.",
+        "file_download_failed_other": "Non è stato possibile scaricare {{count}} file. Ripeti l'import più tardi.",
         "file_unreadable_one": "{{count}} file dell'esportazione non è leggibile.",
         "file_unreadable_other": "{{count}} file dell'esportazione non sono leggibili.",
         "file_not_stored_one": "{{count}} file originale non è stato salvato. Ripeti l'import più tardi.",
@@ -4671,7 +4673,6 @@
       "tourCount_one": "1 tour",
       "tourCount_other": "{{count}} tour",
       "photoCountHint": "Il conteggio è noto solo dopo l'import — richiede di recuperare tutti i dettagli dei tour",
-      "conflictKomootDesc": "Riempie valori vuoti da Komoot",
       "loginAgain": "← Accedi di nuovo",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}}%)",
       "alreadyRunning": "Un import è già in corso. Puoi seguirne l’avanzamento nei job in esecuzione.",
@@ -5999,7 +6000,7 @@
       "defaultDuplicateBehavior": "Comportamento predefinito per duplicati",
       "defaultDuplicateDescription": "Si applica a upload singolo e Hotfolder. Nel bulk import ogni import può scegliere la propria impostazione.",
       "conflict": {
-        "enrichMissingRecommended": "Completa campi mancanti (consigliato)",
+        "enrichMissingRecommended": "Completa e usa la registrazione migliore",
         "replaceAlways": "Sostituisci sempre",
         "skipAlways": "Salta sempre"
       },

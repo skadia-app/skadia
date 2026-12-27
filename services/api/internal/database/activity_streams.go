@@ -55,43 +55,39 @@ func (db *DB) InsertStreamsTx(ctx context.Context, tx pgx.Tx, activityID string,
 	return bumpStreamsRevWidenTx(ctx, tx, activityID, lo, hi)
 }
 
+// streamsForStorage preserves conflicts and clock resets. The import
+// comparison must count the same points as COPY, including complementary rows.
+func streamsForStorage(streams []model.StreamPoint) activityutil.ConsolidateResult {
+	if activityutil.IsStrictlyMonotonicUnique(streams) {
+		return activityutil.ConsolidateResult{Points: streams}
+	}
+	if activityutil.HasNonMonotonicTimestamps(streams) {
+		return activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictSkip)
+	}
+	return activityutil.ConsolidateStreamsByTime(streams, activityutil.ConflictSkip)
+}
+
 func copyStreams(ctx context.Context, q streamCopier, activityID string, streams []model.StreamPoint) error {
 	if len(streams) == 0 {
 		return nil
 	}
 
-	// Fast-path: when input is already strictly monotonic with zero duplicate
-	// timestamps, skip consolidation completely to avoid transient allocations
-	// on clean streams.
-	if !activityutil.IsStrictlyMonotonicUnique(streams) {
-		// Defensive lossless-only consolidation guard: normalize exact duplicates
-		// and complementary NULL/non-NULL splits, while NEVER silently resolving
-		// genuine non-nil timestamp conflicts (so DB-to-DB rewriters like DEM
-		// correction preserve conflicting rows untouched). When the input contains
-		// a backward clock jump, consolidate per monotonic run so samples separated
-		// by a device clock reset are never fused across runs.
-		var res activityutil.ConsolidateResult
-		if activityutil.HasNonMonotonicTimestamps(streams) {
-			res = activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictSkip)
-		} else {
-			res = activityutil.ConsolidateStreamsByTime(streams, activityutil.ConflictSkip)
-		}
-		if dropped := res.Report.ExactDuplicates + res.Report.LosslessMerged; dropped > 0 {
-			defaultStreamCopyMetrics().losslessConsolidatedTotal.Add(float64(dropped))
-			slog.Debug("copyStreams: consolidated lossless duplicate stream points",
-				"activity_id", activityID,
-				"exact_duplicates", res.Report.ExactDuplicates,
-				"lossless_merged", res.Report.LosslessMerged)
-		}
-		if res.Report.ConflictGroups > 0 {
-			defaultStreamCopyMetrics().conflictsPreservedTotal.Add(float64(res.Report.ConflictGroups))
-			slog.Warn("copyStreams: timestamp conflicts preserved",
-				"activity_id", activityID,
-				"conflict_groups", res.Report.ConflictGroups,
-				"conflict_rows", res.Report.ConflictRows)
-		}
-		streams = res.Points
+	res := streamsForStorage(streams)
+	if dropped := res.Report.ExactDuplicates + res.Report.LosslessMerged; dropped > 0 {
+		defaultStreamCopyMetrics().losslessConsolidatedTotal.Add(float64(dropped))
+		slog.Debug("copyStreams: consolidated lossless duplicate stream points",
+			"activity_id", activityID,
+			"exact_duplicates", res.Report.ExactDuplicates,
+			"lossless_merged", res.Report.LosslessMerged)
 	}
+	if res.Report.ConflictGroups > 0 {
+		defaultStreamCopyMetrics().conflictsPreservedTotal.Add(float64(res.Report.ConflictGroups))
+		slog.Warn("copyStreams: timestamp conflicts preserved",
+			"activity_id", activityID,
+			"conflict_groups", res.Report.ConflictGroups,
+			"conflict_rows", res.Report.ConflictRows)
+	}
+	streams = res.Points
 
 	// Each row is encoded before the next one is requested, so one point and its
 	// destinations serve all rows.
@@ -253,29 +249,6 @@ func getStreamPointsLightweight(ctx context.Context, q Querier, activityID strin
 		points = []model.StreamPointLight{}
 	}
 	return points, nil
-}
-
-// countStreamChannels returns the number of distinct non-NULL sensor channels
-// present in the activity_streams for the given activity (0–6). Power and
-// cadence count from the first value above 0, see activityutil.FillPower and
-// activityutil.ClearIdleCadence.
-func countStreamChannels(ctx context.Context, q Querier, activityID string) (int, error) {
-	var count int
-	err := loadActivityStreamRows(ctx, q, activityID, `
-		SELECT
-			(CASE WHEN COUNT(*) FILTER (WHERE heart_rate IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE cadence > 0) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE power_w > 0 OR `+DeveloperPowerSQL+` > 0) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE temperature_c IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE altitude_m IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE speed_ms IS NOT NULL) > 0 THEN 1 ELSE 0 END)
-		FROM activity_streams WHERE activity_id = $1`, ``,
-		nil, nil, func() { count = 0 },
-		func(rows pgx.Rows) error { return rows.Scan(&count) })
-	if err != nil {
-		return 0, fmt.Errorf("count stream channels: %w", err)
-	}
-	return count, nil
 }
 
 // DeleteStreams removes all stream points for an activity under the activity's

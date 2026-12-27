@@ -22,7 +22,7 @@ import (
 type remainingStreamLoads struct {
 	streams       []model.StreamResponse
 	light         []model.StreamPointLight
-	channels      int
+	coverage      streamCoverage
 	nearFar       *model.StreamPoint
 	nearMid       *model.StreamPoint
 	devFields     []DeveloperFieldInfo
@@ -102,7 +102,7 @@ func loadRemainingStreamLoads(t *testing.T, db *DB, q Querier, userID, id string
 	if out.light, err = getStreamPointsLightweight(ctx, q, id); err != nil {
 		t.Fatal(err)
 	}
-	if out.channels, err = countStreamChannels(ctx, q, id); err != nil {
+	if out.coverage, err = storedStreamCoverage(ctx, q, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out.nearFar, err = getStreamPointNearTime(ctx, q, id, far); err != nil {
@@ -137,8 +137,8 @@ func assertRemainingStreamLoadsEqual(t *testing.T, stage string, got, want remai
 	if !reflect.DeepEqual(got.light, want.light) {
 		t.Errorf("%s: lightweight points differ (%d vs %d rows)", stage, len(got.light), len(want.light))
 	}
-	if got.channels != want.channels {
-		t.Errorf("%s: channels %d, want %d", stage, got.channels, want.channels)
+	if !reflect.DeepEqual(got.coverage, want.coverage) {
+		t.Errorf("%s: coverage %+v, want %+v", stage, got.coverage, want.coverage)
 	}
 	if !reflect.DeepEqual(got.nearFar, want.nearFar) || !reflect.DeepEqual(got.nearMid, want.nearMid) {
 		t.Errorf("%s: nearest points %+v / %+v, want %+v / %+v", stage, got.nearFar, got.nearMid, want.nearFar, want.nearMid)
@@ -187,8 +187,8 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 			len(bounded.streams), len(bounded.light), len(bounded.gps), len(bounded.effective),
 			bounded.effUnwindowed, bounded.has, len(pts))
 	}
-	if bounded.channels != 3 {
-		t.Fatalf("bounded: %d channels, want 3 (heart rate, altitude, speed)", bounded.channels)
+	if bounded.coverage.points != int64(len(pts)) || bounded.coverage.counts["heart_rate"] != 120 || bounded.coverage.counts["position"] != int64(len(pts)) {
+		t.Fatalf("bounded: unexpected recording coverage %+v", bounded.coverage)
 	}
 	if bounded.nearFar == nil || !bounded.nearFar.Time.Equal(pts[len(pts)-1].Time) {
 		t.Fatalf("bounded: nearest point to the far time %+v, want the row at %v", bounded.nearFar, pts[len(pts)-1].Time)
@@ -230,7 +230,7 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	assertRemainingStreamLoadsEqual(t, "empty: valid vs invalid range", emptyBounded, emptyUnbounded)
 	if emptyBounded.streams == nil || len(emptyBounded.streams) != 0 || emptyBounded.light == nil || emptyBounded.has ||
 		emptyBounded.devFields == nil || len(emptyBounded.devFields) != 0 || emptyBounded.nearFar != nil ||
-		emptyBounded.po2 != nil || emptyBounded.channels != 0 {
+		emptyBounded.po2 != nil || emptyBounded.coverage.points != 0 {
 		t.Fatalf("empty range: %+v", emptyBounded)
 	}
 }
@@ -260,11 +260,11 @@ func TestStreamTimeRange_RemainingLoadsFallBackOnConcurrentChange(t *testing.T) 
 			return len(s) == len(pts)+1 && s[len(s)-1].Time.Equal(outside), len(s)
 		}},
 		{"channels", func(q Querier, id string) (bool, any) {
-			n, err := countStreamChannels(ctx, q, id)
+			c, err := storedStreamCoverage(ctx, q, id, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return n == 4, n // heart rate, altitude, speed + the new row's temperature
+			return c.counts["temperature_c"] == 1, c
 		}},
 		{"nearest point", func(q Querier, id string) (bool, any) {
 			p, err := getStreamPointNearTime(ctx, q, id, outside.Add(time.Minute))

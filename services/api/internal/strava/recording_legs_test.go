@@ -182,7 +182,7 @@ running 503 Third About Third 1840+260 trimmed Racer run`
 	}
 	i.check("first import", want)
 	for _, strategy := range []importer.ConflictStrategy{importer.StrategySkip, importer.StrategyEnrichMissing, importer.StrategyReplaceAll} {
-		if result := i.run(strategy, rows...); result.Imported != 0 || result.Skipped != 3 || len(result.Review) != 0 {
+		if result := i.run(strategy, rows...); result.Imported != 0 || result.Updated != 0 || result.Skipped != 3 || len(result.Review) != 0 {
 			t.Errorf("import with %s = %+v, want nothing new", strategy, result)
 		}
 		i.check(string(strategy), want)
@@ -391,4 +391,15 @@ func photo(t *testing.T, n int) string {
 		t.Fatal(err)
 	}
 	return buf.String()
+}
+
+func TestReplacedRecordingCountsLegsOnce(t *testing.T) {
+	i := newLegsImport(t)
+	// The export has rows for the recording and just one of its three legs.
+	rows := []string{legRow(600, "All", "Triathlon", "false", "", 0, 2400, ""), legRow(502, "Second", "Ride", "false", "", 630, 1830, "")}
+	i.run(importer.StrategyEnrichMissing, rows...)
+	i.serial = 2
+	if got := i.run(importer.StrategyReplaceAll, rows...); got.Updated != 3 || got.Skipped != 0 || got.Imported != 0 {
+		t.Errorf("replacement = %+v, want only three updated legs", got)
+	}
 }

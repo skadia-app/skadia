@@ -231,10 +231,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
 				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "fit", ref.fileName, meta)
 				if msErr != nil {
-					failure := importutil.FailedEntryNotSaved
-					if importer.OriginalStorageError(msErr) != nil {
-						failure = importutil.FailedFileNotStored
-					}
+					failure := importutil.ActivitySaveFailure(msErr)
 					reason := importutil.SafeErrorReason(msErr)
 					slog.Warn("garmin activities: multisport import failed", "module", "activities", "index", current, "format", format, "sessions", len(sessions), "reason", importutil.LogReason(msErr))
 					result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
@@ -246,20 +243,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				tracker.KeptEdits(msResult.EditsKept)
 				importutil.AddEditsReview(&result.Review, day, msResult.EditsKept)
 				importutil.AddGearReview(&result.Review, day, msResult.Status, gearOpen, msResult.Gear)
-				if msResult.Status == "skipped" {
-					result.Skipped++
-					tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
-				} else {
-					for _, child := range msResult.Children {
-						if child.Status == "created" {
-							result.Imported++
-						} else {
-							result.Skipped++
-						}
-					}
-					slog.Info("garmin activities: multisport imported", "sessions", len(sessions))
-					tracker.Completed(ctx, msResult.ParentID)
-				}
+				result.ReportMultisport(ctx, tracker, msResult)
 				continue
 			}
 
@@ -302,10 +286,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		actResult, processErr := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, ref.fileName, meta)
 		if processErr != nil && !importer.PendingProcessing(processErr) {
 			reason := importutil.SafeErrorReason(processErr)
-			failure := importutil.FailedEntryNotSaved
-			if importer.OriginalStorageError(processErr) != nil {
-				failure = importutil.FailedFileNotStored
-			} else {
+			failure := importutil.ActivitySaveFailure(processErr)
+			if failure != importutil.FailedFileNotStored {
 				slog.Error("garmin activities: ProcessActivity failed", "module", "activities", "index", current, "format", format, "reason", importutil.LogReason(processErr))
 			}
 			result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
@@ -329,24 +311,14 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			result.Fail(importutil.FailedProcessing, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(processErr)))
 			continue
 		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			continue
-		}
-		tracker.Completed(ctx, actResult.ActivityID)
-		if actResult.ResumeStorage || actResult.Status == "created" {
-			result.Imported++
-		} else {
-			result.Skipped++
-		}
+		result.ReportActivity(ctx, tracker, actResult, nil)
 	}
 
 	if err := links.store(ctx, params); err != nil {
 		slog.Warn("garmin activities: cannot link activity IDs", "module", "activities", "reason", importutil.LogReason(err))
 		result.Fail(importutil.FailedProcessing, "", importutil.SafeErrorReason(err))
 	}
-	slog.Info("garmin activities import done", "imported", result.Imported, "skipped", result.Skipped, "errors", len(result.Errors))
+	slog.Info("garmin activities import done", "imported", result.Imported, "updated", result.Updated, "skipped", result.Skipped, "errors", len(result.Errors))
 	return result, nil
 }
 

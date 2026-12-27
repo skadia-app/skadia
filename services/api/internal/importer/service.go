@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityedit"
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -1127,53 +1126,6 @@ func nilIfNaN(f float64) *float64 {
 		return nil
 	}
 	return &f
-}
-
-// compareStreamRichness returns a positive value if newData has more filled
-// stream sensor columns than the existing activity's stored streams.
-// It counts the distinct sensor channels present in newData.Streams and
-// compares against the same count from the existing activity in the DB.
-// A positive result means the new data is richer and child tables should be replaced.
-func compareStreamRichness(ctx context.Context, q database.Querier, newData *model.ActivityData, existingActivityID string) (int, error) {
-	if newData == nil {
-		return 0, nil
-	}
-	// Count distinct non-nil sensor channels in new data
-	var hasHR, hasCadence, hasPower, hasTemp, hasAlt, hasSpeed bool
-	for _, sp := range newData.Streams {
-		if sp.HeartRate != nil {
-			hasHR = true
-		}
-		if sp.Cadence != nil {
-			hasCadence = true
-		}
-		if sp.PowerW != nil || activityutil.DeveloperPower(sp.DeveloperFields) != nil {
-			hasPower = true
-		}
-		if sp.TemperatureC != nil {
-			hasTemp = true
-		}
-		if sp.AltitudeM != nil {
-			hasAlt = true
-		}
-		if sp.SpeedMS != nil {
-			hasSpeed = true
-		}
-	}
-	newCount := 0
-	for _, present := range [...]bool{hasHR, hasCadence, hasPower, hasTemp, hasAlt, hasSpeed} {
-		if present {
-			newCount++
-		}
-	}
-
-	// Fetch existing channel count from DB
-	existingCount, err := database.ImportStreamChannels(ctx, q, existingActivityID)
-	if err != nil {
-		return 0, err
-	}
-
-	return newCount - existingCount, nil
 }
 
 // graphReader returns the current tile graph, nil when none is loaded.

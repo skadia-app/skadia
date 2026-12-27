@@ -256,6 +256,38 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
   })
 
   if (source === 'komoot') {
+    it('shows replaced activities and reads rows without update counts', async () => {
+      const completed = {
+        ...importJob('completed'),
+        module_results: [
+          { kind: 'activities', created: 1, updated: 3, skipped: 2, open: 0, failed: 0 },
+          { kind: 'routes', created: 4, skipped: 1, open: 0, failed: 0 },
+        ],
+      }
+      readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(completed)
+      mountImportSource(source)
+      await advance(2000)
+      expect(screen.getByRole('columnheader', { name: 'Aktualisiert' })).toBeInTheDocument()
+      expect(screen.getByRole('row', { name: /Aktivitäten 1 3 2 0 0/ })).toBeInTheDocument()
+      expect(screen.getByRole('row', { name: /Routen 4 0 1 0 0/ })).toBeInTheDocument()
+    })
+
+    it.each([
+      [1, '1 Datei konnte nicht heruntergeladen werden. Starte den Import später noch einmal.'],
+      [2, '2 Dateien konnten nicht heruntergeladen werden. Starte den Import später noch einmal.'],
+    ] as const)('shows the affected tour for %i failed downloads', async (count, message) => {
+      const failures = [{ reason: 'file_download_failed', count, names: ['Morgenrunde'] }]
+      const failed = {
+        ...importJob('failed'),
+        module_results: [{ kind: 'activities', created: 0, skipped: 0, open: 0, failed: count, failures }],
+      }
+      readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(failed)
+      mountImportSource(source)
+      await advance(2000)
+      expect(screen.getByText(message)).toBeInTheDocument()
+      expect(screen.getByText(/Morgenrunde/)).toBeInTheDocument()
+    })
+
     it.each(['completed', 'failed'] as const)(
       'keeps current options when a delayed reconnect reports %s',
       async status => {

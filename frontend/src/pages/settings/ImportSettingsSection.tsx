@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
+import { importConflictStrategyOptions } from '../import/importLabels'
 import { useUser } from '@/providers/UserProvider'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
@@ -9,14 +9,6 @@ import { backfillPhash } from '@/api/activityPhotos'
 import { useToast } from '@/lib/toast'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-
-function settingsConflictStrategyOptions(t: TFunction): Array<{ value: ConflictStrategy; label: string }> {
-  return [
-    { value: 'enrich_missing', label: t('settingsPage.import.conflict.enrichMissingRecommended') },
-    { value: 'replace_all', label: t('settingsPage.import.conflict.replaceAlways') },
-    { value: 'skip', label: t('settingsPage.import.conflict.skipAlways') },
-  ]
-}
 
 export function ImportSettingsSection() {
   const { t } = useTranslation()
@@ -98,14 +90,17 @@ export function ImportSettingsSection() {
         <select
           value={s.conflict_strategy}
           onChange={e => mut.mutate({ ...s, conflict_strategy: e.target.value as ConflictStrategy })}
-          className="block w-full max-w-xs border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          className="block w-full max-w-md border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
         >
-          {settingsConflictStrategyOptions(t).map(option => (
+          {importConflictStrategyOptions(t, 'settings').map(option => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
           ))}
         </select>
+        {s.conflict_strategy === 'enrich_missing' && (
+          <p className="mt-1 text-xs text-neutral-500">{t('importsPage.conflict.enrichMissing.desc')}</p>
+        )}
         <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.defaultDuplicateDescription')}</p>
       </div>
 

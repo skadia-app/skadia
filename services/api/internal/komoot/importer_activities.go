@@ -46,10 +46,17 @@ type KomootImportParams struct {
 
 // KomootImportResult summarises the outcome of an import run.
 type KomootImportResult struct {
-	Imported        int
-	Skipped         int
-	Errors          []string
+	importutil.ImportResult
 	TourActivityMap map[int64]string // komoot_tour_id → activity.ID (for photo importer)
+}
+
+// Keep item names, identifiers and download addresses out of diagnostics.
+func (r *KomootImportResult) fail(ctx context.Context, tracker *database.ImportTracker, reason, name string, err error) {
+	r.Fail(reason, name, importutil.SafeErrorReason(err))
+	slog.Warn("komoot import: item failed", "failure", reason, "reason", importutil.LogReason(err))
+	if tracker != nil {
+		tracker.Error(ctx, err)
+	}
 }
 
 // Import fetches all tour_recorded tours from Komoot and imports them as activities.
@@ -83,7 +90,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			return result, err
 		}
 		if p.OnProgress != nil {
-			p.OnProgress(idx+1, total, fmt.Sprintf("activities: %d/%d %s", idx+1, total, tour.Name))
+			p.OnProgress(idx+1, total, fmt.Sprintf("activities: %d/%d", idx+1, total))
 		}
 
 		// --- Import log tracking ---
@@ -105,9 +112,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		// Download FIT (preferred) or GPX
 		fileBytes, format, err := i.Client.DownloadFIT(ctx, tour.ID)
 		if err != nil {
-			slog.Warn("komoot activities: download failed", "tour_id", tour.ID, "error", err)
-			result.Errors = append(result.Errors, fmt.Sprintf("download tour %d: %s", tour.ID, err))
-			tracker.Error(ctx, err)
+			result.fail(ctx, tracker, importutil.FailedFileDownload, tour.Name, err)
 			continue
 		}
 
@@ -127,8 +132,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			filename := fmt.Sprintf("%d.%s", tour.ID, format)
 			sessions, err = fitimport.ParseMultiSessionFIT(fileBytes, filename)
 			if errors.Is(err, fitimport.ErrInvalidMultisport) {
-				tracker.Error(ctx, err)
-				result.Errors = append(result.Errors, err.Error())
+				result.fail(ctx, tracker, importutil.FailedFileUnreadable, tour.Name, err)
 				continue
 			}
 			if err != nil {
@@ -145,24 +149,11 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 					result.TourActivityMap[tour.ID] = ms.ParentID
 				}
 				if msErr != nil {
-					tracker.Error(ctx, msErr)
-					result.Errors = append(result.Errors, msErr.Error())
+					result.fail(ctx, tracker, importutil.ActivitySaveFailure(msErr), tour.Name, msErr)
 					continue
 				}
 				tracker.KeptEdits(ms.EditsKept)
-				if ms.Status == "skipped" {
-					tracker.Skipped(ctx, "duplicate", &ms.ParentID)
-					result.Skipped++
-				} else {
-					tracker.Completed(ctx, ms.ParentID)
-					for _, child := range ms.Children {
-						if child.Status == "created" {
-							result.Imported++
-						} else {
-							result.Skipped++
-						}
-					}
-				}
+				result.ReportMultisport(ctx, tracker, ms)
 				continue
 			}
 		}
@@ -171,7 +162,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		var platformMapped, summaryOnly bool
 		if len(sessions) == 1 {
 			data = sessions[0]
-			platformMapping, platformMapped = normalizedKomootSportMappingWithRecorder(tour.Sport, importmetrics.RecordUnmappedSport, "user_id", p.UserID, "tour_id", tour.ID)
+			platformMapping, platformMapped = normalizedKomootSportMappingWithRecorder(tour.Sport, importmetrics.RecordUnmappedSport, "user_id", p.UserID)
 		} else {
 			data, platformMapping, platformMapped, summaryOnly = activityDataFromKomootTourWithRecorder(tour, fileBytes, format, p.UserID, importmetrics.RecordUnmappedSport)
 		}
@@ -200,33 +191,18 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			tracker.KeptEdits(actResult.EditsKept)
 		}
 		if processErr != nil {
-			switch {
-			case importer.OriginalStorageError(processErr) != nil:
-				result.Errors = append(result.Errors, fmt.Sprintf("store original %v: %s", tour.ID, processErr))
-			case importer.PendingProcessing(processErr):
-				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, processErr))
-			default:
-				slog.Warn("komoot activities: process failed", "tour_id", tour.ID, "error", processErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("process tour %d: %s", tour.ID, processErr))
+			failure := importutil.ActivitySaveFailure(processErr)
+			if importer.PendingProcessing(processErr) {
+				failure = importutil.FailedProcessing
 			}
-			tracker.Error(ctx, processErr)
+			result.fail(ctx, tracker, failure, tour.Name, processErr)
 			continue
 		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			continue
-		}
-		tracker.Completed(ctx, actResult.ActivityID)
-		if actResult.ResumeStorage || actResult.Status == "created" {
-			result.Imported++
-		} else {
-			result.Skipped++
-		}
+		result.ReportActivity(ctx, tracker, actResult, nil)
 	}
 
 	slog.Info("komoot activities import done",
-		"imported", result.Imported,
+		"imported", result.Imported, "updated", result.Updated,
 		"skipped", result.Skipped,
 		"errors", len(result.Errors),
 	)
@@ -251,10 +227,10 @@ func activityDataFromKomootTourWithRecorder(tour Tour, fileBytes []byte, format,
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), fmt.Sprintf("%d.gpx", tour.ID))
 	}
-	platformMapping, platformMapped := normalizedKomootSportMappingWithRecorder(tour.Sport, recordUnmappedSport, "user_id", userID, "tour_id", tour.ID)
+	platformMapping, platformMapped := normalizedKomootSportMappingWithRecorder(tour.Sport, recordUnmappedSport, "user_id", userID)
 	summaryOnly := err != nil || data == nil
 	if summaryOnly {
-		slog.Warn("komoot activities: parse failed", "tour_id", tour.ID, "format", format, "error", err)
+		slog.Warn("komoot activities: parse failed", "format", format, "reason", importutil.LogReason(err))
 		data = tourToActivityDataFromMapping(tour, platformMapping, platformMapped)
 	}
 	return data, platformMapping, platformMapped, summaryOnly
@@ -263,7 +239,7 @@ func activityDataFromKomootTourWithRecorder(tour Tour, fileBytes []byte, format,
 // tourToActivityData converts Komoot tour metadata to a minimal ActivityData.
 // Used as fallback when FIT/GPX parsing fails.
 func tourToActivityData(tour Tour) *model.ActivityData {
-	mapping, ok := normalizedKomootSportMapping(tour.Sport, "tour_id", tour.ID)
+	mapping, ok := normalizedKomootSportMapping(tour.Sport)
 	return tourToActivityDataFromMapping(tour, mapping, ok)
 }
 
@@ -344,7 +320,7 @@ func (i *ActivitiesImporter) listActivityTours(ctx context.Context, p KomootImpo
 	}
 	knownIDs, err := buildKnownKomootIDs(ctx, p.DB, p.UserID)
 	if err != nil {
-		slog.Warn("komoot activities: cannot build known IDs set", "error", err)
+		slog.Warn("komoot activities: cannot build known IDs set", "reason", importutil.LogReason(err))
 		knownIDs = nil
 	}
 	return i.Client.ListTours(ctx, knownIDs)

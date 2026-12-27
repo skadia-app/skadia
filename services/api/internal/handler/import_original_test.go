@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
@@ -243,6 +244,7 @@ func TestImportReplacementOriginal(t *testing.T) {
 						files = append(files, files[0])
 					}
 					for i, raw := range files {
+						replaced := i > 0 && !bytes.Equal(raw, files[i-1])
 						name := fmt.Sprintf("activity-%d.gpx", i)
 						start := time.Now()
 						switch way {
@@ -271,11 +273,9 @@ func TestImportReplacementOriginal(t *testing.T) {
 								Source: garmin.NewDirSource(dir), DB: f.db, UserID: f.user, ShadowFS: f.h.ShadowFS, ImportService: f.h.ImportService,
 								Options: importer.ImportOptions{ConflictStrategy: strategy},
 							})
-							if err != nil || len(result.Errors) > 0 || result.Imported+result.Skipped != 1 {
-								t.Fatalf("import %d: %+v %v", i, result, err)
-							}
+							checkRecordingCounts(t, result, err, 0, replaced)
 						case "strava":
-							f.importRecordingRow(t, strategy, name, raw, 0)
+							f.importRecordingRow(t, strategy, name, raw, 0, replaced)
 						case "hotfolder":
 							t.Setenv("HOTFOLDER_MODE", "self-service")
 							f.h.Settings = settings.NewSettingsStore(f.db, nil, "local")
@@ -318,8 +318,8 @@ func TestImportReplacementOriginal(t *testing.T) {
 							t.Fatalf("import %d: same activity %t, activity hash %s, linked hash %s, active %d, archived %d", i, first == id, hash, fileHash, active, archived)
 						}
 						if way == "strava" && i == 1 && strategy == importer.StrategyReplaceAll {
-							f.importRecordingRow(t, strategy, "", nil, 0)
-							f.importRecordingRow(t, strategy, "unreadable.gpx", []byte("invalid"), 1)
+							f.importRecordingRow(t, strategy, "", nil, 0, false)
+							f.importRecordingRow(t, strategy, "unreadable.gpx", []byte("invalid"), 1, false)
 						}
 						if _, got, err := f.h.loadOriginalActivityFile(ctx, id); err != nil || !bytes.Equal(raw, got) {
 							t.Fatalf("read original %d: %v", i, err)
@@ -334,7 +334,7 @@ func TestImportReplacementOriginal(t *testing.T) {
 	}
 }
 
-func (f originalDeleteFixture) importRecordingRow(t *testing.T, strategy importer.ConflictStrategy, name string, raw []byte, failures int) {
+func (f originalDeleteFixture) importRecordingRow(t *testing.T, strategy importer.ConflictStrategy, name string, raw []byte, failures int, replaced bool) {
 	t.Helper()
 	dir := t.TempDir()
 	if name != "" {
@@ -351,7 +351,16 @@ func (f originalDeleteFixture) importRecordingRow(t *testing.T, strategy importe
 		Source: strava.NewDirSource(dir), DB: f.db, UserID: f.user, ShadowFS: f.h.ShadowFS, ImportService: f.h.ImportService,
 		Options: importer.ImportOptions{ConflictStrategy: strategy},
 	})
-	if err != nil || len(result.Errors) != failures || result.Imported+result.Skipped != 1 {
-		t.Fatalf("row: %+v %v", result, err)
+	checkRecordingCounts(t, result, err, failures, replaced)
+}
+
+func checkRecordingCounts(t *testing.T, result *importutil.ImportResult, err error, failures int, replaced bool) {
+	t.Helper()
+	updates := 0
+	if replaced {
+		updates = 1
+	}
+	if err != nil || result == nil || len(result.Errors) != failures || result.Updated != updates || result.Imported+result.Skipped != 1-updates {
+		t.Fatalf("expected %d updates and %d errors, got %+v %v", updates, failures, result, err)
 	}
 }

@@ -2,8 +2,8 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
@@ -312,7 +313,13 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 
-		var importErrors []string
+		var report importutil.RunReport
+		add := func(kind string, result *komoot.KomootImportResult, err error) {
+			if result == nil {
+				result = &komoot.KomootImportResult{}
+			}
+			report.AddModule(kind, &result.ImportResult, err)
+		}
 		tourActivityMap := make(map[int64]string)
 
 		// Import recorded activities
@@ -320,11 +327,10 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			actImporter := &komoot.ActivitiesImporter{Client: client}
 			actResult, err := actImporter.Import(bgCtx, params)
 			if err != nil {
-				slog.Error("komoot import: activities failed", "job_id", jobID, "error", err)
-				importErrors = append(importErrors, fmt.Sprintf("activities: %s", err))
+				slog.Error("komoot import: activities failed", "job_id", jobID, "reason", importutil.LogReason(err))
 			}
+			add("activities", actResult, err)
 			if actResult != nil {
-				importErrors = append(importErrors, actResult.Errors...)
 				maps.Copy(tourActivityMap, actResult.TourActivityMap)
 			}
 		}
@@ -334,12 +340,9 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			routeImporter := &komoot.RoutesImporter{Client: client}
 			routeResult, err := routeImporter.Import(bgCtx, params)
 			if err != nil {
-				slog.Error("komoot import: routes failed", "job_id", jobID, "error", err)
-				importErrors = append(importErrors, fmt.Sprintf("routes: %s", err))
+				slog.Error("komoot import: routes failed", "job_id", jobID, "reason", importutil.LogReason(err))
 			}
-			if routeResult != nil {
-				importErrors = append(importErrors, routeResult.Errors...)
-			}
+			add("routes", routeResult, err)
 		}
 
 		// Import photos (after activities — needs tourActivityMap)
@@ -350,12 +353,9 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			}
 			photoResult, err := photoImporter.Import(bgCtx, params)
 			if err != nil {
-				slog.Error("komoot import: photos failed", "job_id", jobID, "error", err)
-				importErrors = append(importErrors, fmt.Sprintf("photos: %s", err))
+				slog.Error("komoot import: photos failed", "job_id", jobID, "reason", importutil.LogReason(err))
 			}
-			if photoResult != nil {
-				importErrors = append(importErrors, photoResult.Errors...)
-			}
+			add("media", photoResult, err)
 		}
 
 		// Update last sync
@@ -370,17 +370,28 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		failed := len(importErrors) > 0
-		_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, failed, "")
+		if err := h.finishKomootImport(bgCtx, userID, jobID, report); err != nil {
+			slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
+		}
 
 		slog.Info("komoot import completed",
 			"job_id", jobID,
-			"errors", len(importErrors),
+			"errors", len(report.Errors),
 			"tour_activity_map_size", len(tourActivityMap),
 		)
 	}()
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+}
+
+// Keep only the public result rows in job metadata. The tour assignment
+// and per-file diagnostics belong to the running import.
+func (h *Handler) finishKomootImport(ctx context.Context, userID, jobID string, report importutil.RunReport) error {
+	metadata, err := json.Marshal(map[string]any{"module_results": report.Kinds})
+	if err != nil {
+		return err
+	}
+	return h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "komoot_import", len(report.Errors) > 0, "", metadata, database.CompleteJobOptions{})
 }
 
 func shouldDeleteKomootCredentialsAfterImport(req KomootStartRequest, creds *database.KomootCredentials) bool {

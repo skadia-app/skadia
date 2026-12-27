@@ -85,6 +85,65 @@ type ImportResult struct {
 	Kinds []KindResult
 }
 
+// ActivitySaveFailure distinguishes the original file from the activity
+// entry. An error after saving is reported separately as FailedProcessing.
+func ActivitySaveFailure(err error) string {
+	if importer.OriginalStorageError(err) != nil {
+		return FailedFileNotStored
+	}
+	return FailedEntryNotSaved
+}
+
+// ReportActivity records a successful single-file import in the activity
+// counts and the import history. An enrichment can complete without adding
+// an activity.
+func (r *ImportResult) ReportActivity(ctx context.Context, tracker *database.ImportTracker, a *importer.ActivityResult, warning error) {
+	if a.Status == "skipped" {
+		r.Skipped++
+		tracker.Skipped(ctx, "duplicate", &a.ActivityID)
+		return
+	}
+	tracker.CompletedWithWarning(ctx, a.ActivityID, warning)
+	switch {
+	case a.RecordingReplaced:
+		r.Updated++
+	case a.ResumeStorage || a.Status == "created":
+		r.Imported++
+	default:
+		r.Skipped++
+	}
+}
+
+// CountReplacedLegs runs once per file, even if several source rows
+// describe it. An older recording stored unsplit has just one activity.
+func (r *ImportResult) CountReplacedLegs(m *importer.MultisportResult) {
+	if m.RecordingReplaced {
+		r.Updated += max(1, len(m.Children))
+	}
+}
+
+// ReportMultisport counts activities for a source with one entry per file.
+// The history keeps its one entry for the whole recording.
+func (r *ImportResult) ReportMultisport(ctx context.Context, tracker *database.ImportTracker, m *importer.MultisportResult) {
+	if m.Status == "skipped" {
+		r.Skipped++
+		tracker.Skipped(ctx, "duplicate", &m.ParentID)
+		return
+	}
+	tracker.Completed(ctx, m.ParentID)
+	if m.RecordingReplaced {
+		r.CountReplacedLegs(m)
+		return
+	}
+	for _, child := range m.Children {
+		if child.Status == "created" {
+			r.Imported++
+		} else {
+			r.Skipped++
+		}
+	}
+}
+
 // KindResult counts the items of one kind by what became of them.
 type KindResult struct {
 	Kind    string `json:"kind"`
@@ -145,6 +204,7 @@ const (
 
 // Reasons why items were not imported.
 const (
+	FailedFileDownload   = "file_download_failed"  // a file could not be downloaded
 	FailedFileUnreadable = "file_unreadable"       // a file of the export cannot be read
 	FailedFileNotStored  = "file_not_stored"       // the original file could not be stored
 	FailedEntryInvalid   = "entry_invalid"         // the entry holds an unreadable value
@@ -251,7 +311,8 @@ func (r RunReport) Failed() bool {
 	})
 }
 
-func (r *RunReport) add(module string, result *ImportResult, err error) {
+// AddModule includes the counts and any failure of one import module.
+func (r *RunReport) AddModule(module string, result *ImportResult, err error) {
 	if result == nil {
 		result = &ImportResult{}
 	}
@@ -315,7 +376,7 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 	// something.
 	if module, err := r.CheckSource(params.Source, modules); err != nil {
 		module = importdiag.Module(module)
-		report.add(module, nil, err)
+		report.AddModule(module, nil, err)
 		return report, fmt.Errorf("%s: %w", module, FatalError(err))
 	}
 
@@ -331,7 +392,7 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			available, err = guard.DetectForRun(params.Source, modules)
 			if err != nil {
 				module := importdiag.Module(imp.Name())
-				report.add(module, nil, err)
+				report.AddModule(module, nil, err)
 				return report, fmt.Errorf("%s: %w", module, FatalError(err))
 			}
 		} else {
@@ -360,10 +421,10 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 		}
 		result, err := runModule(ctx, imp, params)
 		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ErrFatalImport) {
-			report.add(module, result, ctxErr)
+			report.AddModule(module, result, ctxErr)
 			return report, ctxErr
 		}
-		report.add(module, result, err)
+		report.AddModule(module, result, err)
 		if errors.Is(err, ErrFatalImport) {
 			return report, fmt.Errorf("%s: %w", module, FatalError(err))
 		}

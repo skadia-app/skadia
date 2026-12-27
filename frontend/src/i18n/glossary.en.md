@@ -43,6 +43,7 @@
 - Lap course (segment editor): lap course (segment of the type “Lap”), lap (once around the course), finish, create lap, laps detected.
 - Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text). Merge groups, primary recording. Open case = one decision, even for several pairs. Overlap and start time difference compare recordings. Fused marks the result of a fusion.
 - Sport in recording groups — Review sports, Keep as is, Change sport.
+- Duplicate activities on import — enrich_missing = Fill gaps, use the better recording, replace_all = Replace everything, skip = Skip.
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
 - Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.
 - Metric origins — open recording, combined, selected at merge, saved GPS source.

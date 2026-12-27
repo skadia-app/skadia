@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -25,7 +26,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 	// Build knownIDs for incremental sync: skip API pages where all routes are already known.
 	knownIDs, err := p.DB.GetKnownKomootRouteIDs(ctx, p.UserID)
 	if err != nil {
-		slog.Warn("komoot routes: cannot build known route IDs set", "error", err)
+		slog.Warn("komoot routes: cannot build known route IDs set", "reason", importutil.LogReason(err))
 		knownIDs = map[int64]bool{}
 	}
 
@@ -47,7 +48,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 	lengthDiffKm := 2.0
 	settings, err := p.DB.GetEnrichmentSettings(ctx, p.UserID)
 	if err != nil {
-		slog.Warn("komoot routes: cannot get enrichment settings, using defaults", "error", err)
+		slog.Warn("komoot routes: cannot get enrichment settings, using defaults", "reason", importutil.LogReason(err))
 	} else {
 		hausdorffM = settings.RouteDuplicateHausdorffM
 		lengthDiffKm = settings.RouteDuplicateLengthDiffKm
@@ -63,7 +64,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 
 	for idx, tour := range planned {
 		if p.OnProgress != nil {
-			p.OnProgress(idx+1, total, fmt.Sprintf("routes: %d/%d %s", idx+1, total, tour.Name))
+			p.OnProgress(idx+1, total, fmt.Sprintf("routes: %d/%d", idx+1, total))
 		}
 
 		logFilename := fmt.Sprintf("%d.gpx", tour.ID)
@@ -73,22 +74,21 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 		// Download GPX
 		gpxBytes, err := i.Client.DownloadGPX(ctx, tour.ID)
 		if err != nil {
-			slog.Warn("komoot routes: GPX download failed", "tour_id", tour.ID, "error", err)
-			result.Errors = append(result.Errors, fmt.Sprintf("gpx download tour %d: %s", tour.ID, err))
-			tracker.Error(ctx, err)
+			result.fail(ctx, tracker, importutil.FailedFileDownload, tour.Name, err)
 			continue
 		}
 
 		// Parse GPX → GeoJSON + metrics
 		geojson, distanceM, elevGain, elevLoss, err := importer.GPXToGeoJSON(gpxBytes)
-		if err != nil || geojson == "" {
-			slog.Warn("komoot routes: GPX parse failed", "tour_id", tour.ID, "error", err)
-			result.Errors = append(result.Errors, fmt.Sprintf("gpx parse tour %d: %s", tour.ID, err))
-			tracker.Error(ctx, err)
+		if err == nil && geojson == "" {
+			err = fmt.Errorf("empty GPX route")
+		}
+		if err != nil {
+			result.fail(ctx, tracker, importutil.FailedFileUnreadable, tour.Name, err)
 			continue
 		}
 
-		sportType, subType, isElectric := komootRouteSportTuple(tour.Sport, "user_id", p.UserID, "tour_id", tour.ID)
+		sportType, subType, isElectric := komootRouteSportTuple(tour.Sport, "user_id", p.UserID)
 		var subTypePtr *string
 		if subType != "" {
 			subTypePtr = &subType
@@ -118,10 +118,10 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 			lengthDiffKm,
 		)
 		if err != nil {
-			slog.Warn("komoot routes: duplicate check failed", "tour_id", tour.ID, "error", err)
+			slog.Warn("komoot routes: duplicate check failed", "reason", importutil.LogReason(err))
 		}
 		if dup != nil {
-			slog.Debug("komoot routes: duplicate found", "tour_id", tour.ID, "existing_id", dup.ExistingRouteID, "confidence", dup.Confidence)
+			slog.Debug("komoot routes: duplicate found", "existing_id", dup.ExistingRouteID, "confidence", dup.Confidence)
 			result.Skipped++
 			tracker.Skipped(ctx, "duplicate", nil)
 			continue
@@ -149,13 +149,11 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 
 		routeID, err := p.DB.CreateRouteFromImport(ctx, p.UserID, routeData)
 		if err != nil {
-			slog.Warn("komoot routes: create route failed", "tour_id", tour.ID, "error", err)
-			result.Errors = append(result.Errors, fmt.Sprintf("create route tour %d: %s", tour.ID, err))
-			tracker.Error(ctx, err)
+			result.fail(ctx, tracker, importutil.FailedEntryNotSaved, tour.Name, err)
 			continue
 		}
 
-		slog.Debug("komoot routes: route created", "tour_id", tour.ID, "route_id", routeID)
+		slog.Debug("komoot routes: route created", "route_id", routeID)
 		tracker.Completed(ctx, "")
 		result.Imported++
 	}

@@ -519,7 +519,12 @@ func TestGarminImportPreservesFusionResults(t *testing.T) {
 			svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
 			t.Cleanup(svc.Close)
 			result, err := (&ActivitiesImporter{}).Import(ctx, ImportParams{Source: src, DB: db, UserID: user, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategyReplaceAll}})
-			if err != nil || len(result.Errors) != 0 || result.Imported != 0 || result.Skipped != 1 {
+			// Only the matching source can be replaced. The combined recording stays untouched.
+			wantUpdates := 1
+			if exactResultFile {
+				wantUpdates = 0
+			}
+			if err != nil || len(result.Errors) != 0 || result.Imported != 0 || result.Updated != wantUpdates || result.Skipped != 1-wantUpdates {
 				t.Fatalf("fusion import=%+v err=%v", result, err)
 			}
 			if after := snapshot(); after != before {
@@ -532,11 +537,7 @@ func TestGarminImportPreservesFusionResults(t *testing.T) {
 			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM import_queue WHERE user_id=$1 AND metadata->>'activity_id'=$2`, user, merged).Scan(&queued); err != nil {
 				t.Fatal(err)
 			}
-			wantClaims := 1
-			if exactResultFile {
-				wantClaims = 0
-			}
-			if rows != 3 || claimed != wantClaims || queued != 0 {
+			if rows != 3 || claimed != wantUpdates || queued != 0 {
 				t.Fatalf("rows/claims/merged queue=%d/%d/%d", rows, claimed, queued)
 			}
 		})
