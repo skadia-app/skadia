@@ -13373,7 +13373,9 @@
     "unsaved": "Tu selección aún no se ha guardado.",
     "save": "Guardar deporte",
     "keep": "Dejar así",
-    "kept": "Cada grabación conserva su deporte."
+    "kept": "Cada grabación conserva su deporte.",
+    "newQuestion": "El grupo ha cambiado. Tu cambio no se ha guardado. Revisa la nueva pregunta sobre el deporte.",
+    "edit": "Cambiar deporte"
   },
   "recordingCards": {
     "tooltip_one": "Grupos de grabaciones · {{count}} caso abierto",

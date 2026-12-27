@@ -13373,7 +13373,9 @@
     "unsaved": "La tua scelta non è ancora stata salvata.",
     "save": "Salva sport",
     "keep": "Lascia così",
-    "kept": "Ogni registrazione mantiene il proprio sport."
+    "kept": "Ogni registrazione mantiene il proprio sport.",
+    "newQuestion": "Il gruppo è cambiato. La modifica non è stata salvata. Controlla la nuova domanda sullo sport.",
+    "edit": "Cambia sport"
   },
   "recordingCards": {
     "tooltip_one": "Gruppi di registrazioni · {{count}} caso aperto",

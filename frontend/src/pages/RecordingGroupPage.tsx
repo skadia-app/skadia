@@ -23,7 +23,7 @@ import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
-import { GroupSportQuestion, useGroupSport } from '@/components/fusion/RecordingGroupSport'
+import { GroupSportControls, useGroupSport } from '@/components/fusion/RecordingGroupSport'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDateMedium } from '@/lib/format'
 
@@ -361,7 +361,7 @@ export default function RecordingGroupPage() {
           </span>
         </div>
 
-        <GroupSportQuestion state={sport} disabled={setPrimaryMutation.isPending} />
+        <GroupSportControls key={group.id} group={group} state={sport} disabled={setPrimaryMutation.isPending} />
 
         {/* Source cards grid */}
         <div

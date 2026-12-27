@@ -13373,7 +13373,9 @@
     "unsaved": "Ton choix n’est pas encore enregistré.",
     "save": "Enregistrer le sport",
     "keep": "Laisser tel quel",
-    "kept": "Chaque enregistrement conserve son sport."
+    "kept": "Chaque enregistrement conserve son sport.",
+    "newQuestion": "Le groupe a changé. Ta modification n’a pas été enregistrée. Vérifie la nouvelle question sur le sport.",
+    "edit": "Changer de sport"
   },
   "recordingCards": {
     "tooltip_one": "Groupes d’enregistrements · {{count}} cas à trancher",

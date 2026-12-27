@@ -13373,7 +13373,9 @@
     "unsaved": "Your choice hasn’t been saved yet.",
     "save": "Save sport",
     "keep": "Keep as is",
-    "kept": "Each recording keeps its sport."
+    "kept": "Each recording keeps its sport.",
+    "newQuestion": "The group has changed. Your edit wasn’t saved. Please review the new sport question.",
+    "edit": "Change sport"
   },
   "recordingCards": {
     "tooltip_one": "Recording groups · {{count}} open case",

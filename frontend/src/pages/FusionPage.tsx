@@ -6,7 +6,7 @@ import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import { fetchRecordingGroup, fetchRecordingGroupMembers } from '@/api/recordingGroups'
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
-import { selectableSportTupleOptions, sportLabel } from '@/lib/sportTaxonomy'
+import { type SportOption, sportLabel } from '@/lib/sportTaxonomy'
 import { activitySportTuple, sportConflictTupleLabel } from '@/lib/sportConflict'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { deviceLabel } from '@/lib/deviceUtils'
@@ -16,6 +16,7 @@ import type { RecordingGroup } from '@/api/types'
 import { SourcesProvider, type SourceInfo } from '@/components/comparison/SourcesContext'
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
+import { FusionSportSelect } from '@/components/fusion/RecordingGroupSport'
 import FusionFieldTable, { FUSION_FIELDS } from '@/components/fusion/FusionFieldTable'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
@@ -96,7 +97,7 @@ export default function FusionPage() {
   const idsParam = searchParams.get('ids') ?? null
   const sportTypeParam = searchParams.get('sport_type')?.trim().toLowerCase() ?? ''
   const subTypeParam = searchParams.get('sub_type') ?? ''
-  const [pickedSport, setPickedSport] = useState('')
+  const [pickedSport, setPickedSport] = useState<SportOption>()
   const requestedSport =
     sportTypeParam && sportTypeParam !== 'multisport'
       ? {
@@ -255,11 +256,7 @@ export default function FusionPage() {
       const member = groupMembers.find(m => m.activity_id === id)
       return (member?.sport_type ?? activityQueries[i]?.data?.sport_type) === 'multisport'
     })
-  const sportOptions = useMemo(
-    () => selectableSportTupleOptions(language).filter(option => option.value !== 'multisport'),
-    [language],
-  )
-  const choice = needsSport && sportOptions.find(option => `${option.value}:${option.subType ?? ''}` === pickedSport)
+  const choice = needsSport && pickedSport
   const sportSelection = choice ? { sport_type: choice.value, sub_type: choice.subType } : requestedSport
 
   // ── Build SourceInfo + FusionActivityInfo in a single pass ───────────────────
@@ -610,26 +607,7 @@ export default function FusionPage() {
       </div>
 
       {groupId && selectedSources.length >= 2 && <GroupSportNotice needsSport={needsSport} chosen={requestedSport} />}
-      {needsSport && (
-        <label className="flex flex-wrap items-center gap-3 text-sm">
-          {t('sportFilter.sportType')}
-          <select
-            value={pickedSport}
-            onChange={event => setPickedSport(event.target.value)}
-            className="max-w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5"
-          >
-            <option value="">{t('ruleEditor.actionParams.chooseSport')}</option>
-            {sportOptions.map(option => {
-              const key = `${option.value}:${option.subType ?? ''}`
-              return (
-                <option key={key} value={key}>
-                  {option.label}
-                </option>
-              )
-            })}
-          </select>
-        </label>
-      )}
+      {needsSport && <FusionSportSelect sport={pickedSport} onChange={setPickedSport} />}
 
       {/* Map + Chart — only when 2+ sources selected */}
       {selectedSources.length >= 2 && (

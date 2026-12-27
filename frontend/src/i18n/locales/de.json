@@ -13373,7 +13373,9 @@
     "unsaved": "Deine Auswahl ist noch nicht gespeichert.",
     "save": "Sportart speichern",
     "keep": "So lassen",
-    "kept": "Die Aufnahmen behalten ihre Sportarten."
+    "kept": "Die Aufnahmen behalten ihre Sportarten.",
+    "newQuestion": "Die Gruppe hat sich geändert. Deine Änderung wurde nicht gespeichert. Bitte prüfe die neue Sportfrage.",
+    "edit": "Sportart ändern"
   },
   "recordingCards": {
     "tooltip_one": "Aufnahmegruppen · {{count}} offener Fall",
