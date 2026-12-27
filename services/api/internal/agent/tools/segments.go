@@ -147,7 +147,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 	var effortConditions []string
 	params := []any{userID}
 	if strings.TrimSpace(args.Query) != "" {
-		params = append(params, "%"+args.Query+"%")
+		params = append(params, "%"+database.EscapeLike(args.Query)+"%")
 		segmentConditions = append(segmentConditions, fmt.Sprintf("s.name ILIKE $%d", len(params)))
 	}
 	effortConditions, params = applySegmentEffortFilters(effortConditions, params, filters)

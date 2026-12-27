@@ -225,6 +225,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.
 - You can give a sub-sport such as road cycling or trail running its own color. Before, choosing it recolored the whole sport. Without its own color, a sub-sport follows its sport. Sub-sport colors are on the map filters and, below each sport, in the sport color settings. `PATCH /api/v1/settings/sport-colors` accepts keys such as `cycling:road`, and multisport tracks and photo activity summaries include `sub_type`.
 - The English fallback notification for possible recording groups no longer contains the number of matching pairs.
 - Updating a map area keeps neighbouring areas’ hiking and cycling routes intact. Paths pick up or lose route markings when an area is imported or removed, even if a different area supplies the paths. The assistant shows each matching route once.

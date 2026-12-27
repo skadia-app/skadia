@@ -406,7 +406,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
 	params := []any{userID, sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500))}
 	if strings.TrimSpace(args.LocationName) != "" {
-		params = append(params, "%"+args.LocationName+"%")
+		params = append(params, "%"+database.EscapeLike(args.LocationName)+"%")
 		conditions = append(conditions, fmt.Sprintf("(a.start_city ILIKE $%d OR a.start_state ILIKE $%d)", len(params), len(params)))
 	}
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{

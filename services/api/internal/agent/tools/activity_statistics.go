@@ -107,7 +107,7 @@ func outingFilterForPeriod(area database.CountingArea, criteria activitySelectio
 		filter.DistanceBetween(criteria.MinDistanceKM, criteria.MaxDistanceKM)
 	}
 	if criteria.TitleSearch != "" {
-		filter.Any("a.title ILIKE " + filter.Arg("%"+criteria.TitleSearch+"%"))
+		filter.Any("a.title ILIKE " + filter.Arg("%"+database.EscapeLike(criteria.TitleSearch)+"%"))
 	}
 	if criteria.GearID != "" {
 		filter.Gear([]uuid.UUID{criteria.gear})

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var searchDocumentsInputSchema = json.RawMessage(`{
@@ -120,7 +121,7 @@ func queryDocumentSearchRows(ctx context.Context, deps *Deps, userID string, arg
 		params = append(params, strings.TrimSpace(args.ServiceEventID))
 		conditions = append(conditions, fmt.Sprintf("service_event_id = $%d::uuid", len(params)))
 	}
-	params = append(params, "%"+escapeLikeContains(query)+"%")
+	params = append(params, "%"+database.EscapeLike(query)+"%")
 	queryParam := len(params)
 	conditions = append(conditions, fmt.Sprintf(`(
 		COALESCE(extracted_markdown, '') ILIKE $%d ESCAPE '\'
@@ -204,13 +205,6 @@ func scanDocumentSearchRows(rows pgx.Rows, query string) ([]map[string]any, erro
 		return nil, fmt.Errorf("scan document search: %w", err)
 	}
 	return out, nil
-}
-
-func escapeLikeContains(value string) string {
-	escaped := strings.ReplaceAll(value, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `%`, `\%`)
-	escaped = strings.ReplaceAll(escaped, `_`, `\_`)
-	return escaped
 }
 
 func documentSearchSnippet(query string, sources ...string) string {

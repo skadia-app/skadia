@@ -401,7 +401,7 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		conditions = append(conditions, fmt.Sprintf("a.distance_m <= $%d", len(params)))
 	}
 	if normalized.TitleSearch != "" {
-		params = append(params, "%"+normalized.TitleSearch+"%")
+		params = append(params, "%"+database.EscapeLike(normalized.TitleSearch)+"%")
 		conditions = append(conditions, fmt.Sprintf("a.title ILIKE $%d", len(params)))
 	}
 	if normalized.GearID != "" {

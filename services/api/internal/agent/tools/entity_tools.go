@@ -80,7 +80,7 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		return nil, fmt.Errorf("decode resolve_entity args: %w", err)
 	}
 	limit := boundedLimit(args.Limit, 10, 20)
-	query := "%" + strings.TrimSpace(args.Query) + "%"
+	query := "%" + database.EscapeLike(strings.TrimSpace(args.Query)) + "%"
 	var sql string
 	var params []any
 	switch args.EntityType {
@@ -159,11 +159,11 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		FROM gear
 		WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + `
 		  AND name ILIKE $2
-		  AND ($3 = '' OR type = $3 OR type LIKE ($3 || '.%'))
+		  AND ($3 = '' OR type = $3 OR starts_with(type, $3 || '.'))
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)
 		ORDER BY is_retired ASC, name ASC
 		LIMIT $5`
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+strings.TrimSpace(args.Query)+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
 	if err != nil {
 		return nil, err
 	}

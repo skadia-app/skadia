@@ -251,7 +251,7 @@ func buildResolveUserLocationSQL(userID, query, category string, limit int) (str
 	params := []any{userID, category}
 	where := []string{"user_id = $1", "category = $2", "lat IS NOT NULL", "lng IS NOT NULL"}
 	if strings.TrimSpace(query) != "" {
-		params = append(params, "%"+query+"%")
+		params = append(params, "%"+database.EscapeLike(query)+"%")
 		where = append(where, fmt.Sprintf("name ILIKE $%d", len(params)))
 	}
 	params = append(params, limit)
@@ -268,7 +268,7 @@ func countUserLocationMatchesMissingCoordinates(ctx context.Context, deps *Deps,
 	params := []any{userID, category}
 	where := []string{"user_id = $1", "category = $2", "(lat IS NULL OR lng IS NULL)"}
 	if strings.TrimSpace(query) != "" {
-		params = append(params, "%"+query+"%")
+		params = append(params, "%"+database.EscapeLike(query)+"%")
 		where = append(where, fmt.Sprintf("name ILIKE $%d", len(params)))
 	}
 	rows, err := queryRowsForUser(ctx, deps, userID, "SELECT count(*) AS count FROM tags WHERE "+strings.Join(where, " AND "), params...)
