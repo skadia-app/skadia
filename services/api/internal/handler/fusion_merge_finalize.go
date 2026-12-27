@@ -35,6 +35,7 @@ type fusionFinalizeParams struct {
 	tagsSource       *string
 	gearSource       *string
 	tagsMerge        bool
+	groupMode        bool
 	auditData        []byte
 	fitLevel         bool
 	originals        []fusionOriginal
@@ -71,6 +72,7 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 		tagsSource:       override(req.TagsSource),
 		gearSource:       req.GearSource,
 		tagsMerge:        req.TagsMerge,
+		groupMode:        req.hasGroup(),
 		auditData:        auditData,
 		fitLevel:         req.FitLevel,
 	}

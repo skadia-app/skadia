@@ -108,9 +108,9 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		writeFusionTxError(w, r, err, "failed to apply metadata overrides")
 		return
 	}
-	sportChanged, err := applyFusionSportSelection(ctx, tx, h.DB, merged.ID, req.Sport, req.GroupID)
+	sportChanged, err := input.applySport(ctx, tx, h.DB, merged.ID)
 	if err != nil {
-		if database.IsRecordingGroupBusy(err) {
+		if req.Sport == nil || database.IsRecordingGroupBusy(err) {
 			writeFusionTxError(w, r, err, "failed to apply sport choice")
 		} else {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
@@ -118,7 +118,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// After the sport selection: it may lift an exclusion.
-	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.Sport != nil); err != nil {
+	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.appliesSport()); err != nil {
 		writeFusionTxError(w, r, err, "failed to apply display settings")
 		return
 	}
@@ -178,11 +178,10 @@ func writeFusionTxError(w http.ResponseWriter, r *http.Request, err error, messa
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", message, r.URL.Path)
 }
 
-// Lock in writer order before re-reading the sources. A sport choice
-// additionally serializes changes to sport tags and checks for a restore.
+// Pin sport tags before the fusion lock for a group or an explicit choice.
 func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Request, tx pgx.Tx, ids []string) (*fusionMergeInput, bool) {
 	ctx, req, userID := r.Context(), input.req, input.userID
-	if req.Sport != nil {
+	if req.appliesSport() {
 		if err := database.LockSportChoiceTx(ctx, tx, userID); err != nil {
 			writeFusionTxError(w, r, err, "failed to lock sport choice")
 			return nil, false
@@ -223,7 +222,16 @@ func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Requ
 		writeFusionConflict(w, r, fusionCodeBusy, "recordings changed during merge")
 		return nil, false
 	}
-	return selectFusionSources(w, r, userID, req, acts)
+	locked, ok := selectFusionSources(w, r, userID, req, acts)
+	if !ok || !req.hasGroup() || req.Sport != nil {
+		return locked, ok
+	}
+	locked.inheritedSport, err = database.PrimaryRecordingSportTx(ctx, tx, userID, *req.GroupID)
+	if err != nil {
+		writeFusionTxError(w, r, err, "failed to read the primary recording sport")
+		return nil, false
+	}
+	return locked, true
 }
 
 // The sport, any new moving time and both refresh requests must all be
@@ -236,7 +244,7 @@ func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx 
 	if gpsSourceID == "fuse" {
 		gpsSourceID = ""
 	}
-	if req.Sport != nil {
+	if req.appliesSport() {
 		queued, err := database.ApplyFusionSportTx(ctx, tx, input.metadataSource, merged.ID, mergedTotals)
 		if err != nil {
 			writeFusionTxError(w, r, err, "failed to apply sport to merged recording")
@@ -257,11 +265,14 @@ func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx 
 		writeFusionTxError(w, r, err, "failed to queue the recompute")
 		return database.TotalsChange{}, false
 	}
-	if req.Sport != nil {
-		if err := database.CheckGroupRestoreTx(ctx, tx, userID); err != nil {
-			writeFusionTxError(w, r, err, "failed to check restore before sport choice")
-			return database.TotalsChange{}, false
-		}
+	if req.hasGroup() {
+		err = database.FinishGroupSportTx(ctx, tx, userID)
+	} else if req.Sport != nil {
+		err = database.CheckGroupRestoreTx(ctx, tx, userID)
+	}
+	if err != nil {
+		writeFusionTxError(w, r, err, "failed to check restore before sport choice")
+		return database.TotalsChange{}, false
 	}
 	if err := tx.Commit(ctx); err != nil {
 		writeFusionTxError(w, r, err, "failed to commit transaction")

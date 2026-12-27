@@ -308,7 +308,7 @@ func TestSportChangeRollbackAndLockedRequest(t *testing.T) {
 	if err := requireFusionLockTx(ctx, tx, user); err != nil {
 		t.Fatal(err)
 	}
-	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, user, group.ID, false); err != nil {
+	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, user, group.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := db.SetRecordingGroupSportTypeTx(ctx, tx, group.ID, choice); err != nil || len(ids) != 2 {

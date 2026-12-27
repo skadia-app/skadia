@@ -128,7 +128,7 @@ func lockRecordingGroupJoinTx(ctx context.Context, tx pgx.Tx, userID, groupID st
 			}
 			return err
 		}
-	} else if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false, activityIDs...); err != nil {
+	} else if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, activityIDs...); err != nil {
 		return err
 	}
 	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
@@ -252,7 +252,7 @@ func (db *DB) JoinGroupOfSecondaryTx(ctx context.Context, tx pgx.Tx, activityID,
 	err := tx.QueryRow(ctx, `SELECT g.id::text, g.primary_choice
 		FROM recording_group_members m
 		JOIN activities a ON a.id = m.activity_id
-		JOIN recording_groups g ON g.id = m.group_id
+		JOIN recording_groups g ON g.id = m.group_id AND g.user_id = a.user_id
 		WHERE a.id = $1 AND a.is_group_secondary
 		FOR NO KEY UPDATE OF g`, activityID).Scan(&groupID, &choice)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -268,7 +268,7 @@ func (db *DB) JoinGroupOfSecondaryTx(ctx context.Context, tx pgx.Tx, activityID,
 	if err := setChoice("legacy"); err != nil {
 		return fmt.Errorf("keep primary of recording group: %w", err)
 	}
-	if err := insertMemberTx(ctx, tx, groupID, newID, false); err != nil {
+	if err := insertMemberTx(ctx, tx, groupID, newID, recordingMemberOrigin{sourceID: &activityID}); err != nil {
 		return err
 	}
 	// The trigger that updates the members runs now, while the choice is held,

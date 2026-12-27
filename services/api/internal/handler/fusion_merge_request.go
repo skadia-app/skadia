@@ -22,10 +22,16 @@ type fusionMergeInput struct {
 	req            FusionMergeRequest
 	activities     map[string]*model.Activity
 	metadataSource *model.Activity
+	inheritedSport *database.FusionGroupSport
 }
 
 func (req FusionMergeRequest) hasGroup() bool {
 	return req.GroupID != nil && *req.GroupID != ""
+}
+
+// A group always supplies a sport, either explicitly or via its primary.
+func (req FusionMergeRequest) appliesSport() bool {
+	return req.Sport != nil || req.hasGroup()
 }
 
 func (req FusionMergeRequest) validateShape() error {
@@ -100,6 +106,11 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 		if group.UserID != userID {
 			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not your recording group", r.URL.Path)
 			return nil, false
+		}
+		req.GroupID = &group.ID
+		if req.Sport != nil {
+			// A legacy client can still send this. It is not part of the choice or audit.
+			req.Sport.IsVirtual = nil
 		}
 	}
 

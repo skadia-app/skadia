@@ -483,30 +483,44 @@ func ReleaseMultisportLegsFromGroupsTx(ctx context.Context, tx pgx.Tx, activityI
 // and is responsible for Commit/Rollback, and calls StartQueuedRecompute
 // for the user after the commit.
 func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
-	return db.addMemberTx(ctx, tx, groupID, activityID, false)
+	return db.addMemberTx(ctx, tx, groupID, activityID, recordingMemberOrigin{})
+}
+
+// A split keeps the source's comparison and sport origin. An implicit
+// fusion also inherits the comparison, but marks the result manual for
+// reprocessing and therefore supplies its own refinement eligibility.
+type recordingMemberOrigin struct {
+	fused    bool
+	sourceID *string
+	fromRule *bool
 }
 
 // addMemberTx inserts a member, marked as fused or not. Group
 // membership is a check input of the members' totals, so it queues a
 // re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
-func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
-	if err := insertMemberTx(ctx, tx, groupID, activityID, isFused); err != nil {
+func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, origin recordingMemberOrigin) error {
+	if err := insertMemberTx(ctx, tx, groupID, activityID, origin); err != nil {
 		return err
 	}
 	_, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
 	return err
 }
 
-func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
+func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, origin recordingMemberOrigin) error {
 	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
 		return err
 	}
-	// A fusion result already has the selected sport. Adding it must not
-	// settle or reopen a question among its sources.
-	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused, sport_sync)
-		VALUES ($1, $2, $3, CASE WHEN $3 THEN 'matched' ELSE 'new' END)`
-	tag, err := tx.Exec(ctx, query, groupID, activityID, isFused)
+	// Copy even a missing or superseded snapshot. An explicit fusion
+	// choice was applied before this member was inserted.
+	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused, sport_sync, sport_from_rule, sport_baseline)
+		SELECT $1, a.id, $3, COALESCE(p.sport_sync, CASE WHEN $3 THEN 'matched' ELSE 'new' END),
+			COALESCE($5,p.sport_from_rule,false),
+			CASE WHEN p.activity_id IS NOT NULL THEN p.sport_baseline WHEN $3 THEN ` + recordingSportSnapshot + ` END
+		FROM activities a JOIN recording_groups g ON g.id=$1 AND g.user_id=a.user_id
+		LEFT JOIN recording_group_members p ON p.group_id=g.id AND p.activity_id=$4
+		WHERE a.id=$2 AND ($4 IS NULL OR p.activity_id IS NOT NULL)`
+	tag, err := tx.Exec(ctx, query, groupID, activityID, origin.fused, origin.sourceID, origin.fromRule)
 	if err != nil {
 		return fmt.Errorf("add recording group member (tx): %w", err)
 	}
@@ -520,8 +534,12 @@ func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, 
 // and queues a re-check of the group's members in it. The caller owns the TX
 // and is responsible for Commit/Rollback, and calls StartQueuedRecompute
 // for the user after the commit.
-func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
-	return db.addMemberTx(ctx, tx, groupID, activityID, true)
+func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, inherited *FusionGroupSport) error {
+	origin := recordingMemberOrigin{fused: true}
+	if inherited != nil {
+		origin.sourceID, origin.fromRule = &inherited.primaryID, &inherited.fromRule
+	}
+	return db.addMemberTx(ctx, tx, groupID, activityID, origin)
 }
 
 // SetRecordingGroupPrimaryTx validates membership and updates primary_activity_id
@@ -678,7 +696,7 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false)
+	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID)
 }
 
 // LockRecordingGroupForFusionTx takes the owned group row before any member
@@ -686,7 +704,12 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 // not wait on a member while holding the group: multisport ungroup can hold
 // that activity first and need the group when its memberships are removed.
 func LockRecordingGroupForFusionTx(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
-	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, true)
+	groups := []string{groupID}
+	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
+		return err
+	}
+	_, err := lockCurrentMembersTx(ctx, tx, userID, groups, nil)
+	return err
 }
 
 // LockAdHocFusionSourcesTx takes every affected group lock before any source
@@ -748,15 +771,12 @@ func LockAdHocFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sou
 	return nil
 }
 
-func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, forFusion bool, joining ...string) error {
-	groupLock, memberLock := "FOR UPDATE", "FOR UPDATE OF a"
-	if forFusion {
-		groupLock, memberLock = "FOR NO KEY UPDATE", "FOR UPDATE OF a NOWAIT"
-	}
-	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, []string{groupID}, groupLock); err != nil {
+func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, joining ...string) error {
+	groups := []string{groupID}
+	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE"); err != nil {
 		return err
 	}
-	return lockRecordingGroupActivitiesTx(ctx, tx, userID, []string{groupID}, joining, memberLock)
+	return lockRecordingGroupActivitiesTx(ctx, tx, userID, groups, joining, "FOR UPDATE OF a")
 }
 
 // Lock groups before reading their members. FOR UPDATE also excludes a
@@ -922,7 +942,7 @@ func (db *DB) changeGroupSport(ctx context.Context, userID, groupID string, chan
 		if err := change(tx); err != nil {
 			return err
 		}
-		return finishGroupSportTx(ctx, tx, userID)
+		return FinishGroupSportTx(ctx, tx, userID)
 	})
 	if IsRecordingGroupBusy(err) {
 		return ErrFusionOperationInProgress
@@ -937,15 +957,10 @@ func lockGroupSportTx(ctx context.Context, tx pgx.Tx, userID, groupID string) er
 	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	groups := []string{groupID}
-	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
-		return err
-	}
-	_, err := lockCurrentMembersTx(ctx, tx, userID, groups, nil)
-	return err
+	return LockRecordingGroupForFusionTx(ctx, tx, userID, groupID)
 }
 
-func finishGroupSportTx(ctx context.Context, tx pgx.Tx, userID string) error {
+func FinishGroupSportTx(ctx context.Context, tx pgx.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		return err
 	}

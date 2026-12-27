@@ -100,6 +100,39 @@ func (g *recordingSports) primaryRecording() recordingSport {
 	return recordingSport{}
 }
 
+// FusionGroupSport identifies the recording whose comparison the fused
+// result inherits. A pending sport is not a decision.
+type FusionGroupSport struct {
+	RecordingGroupSportTuple
+	primaryID string
+	fromRule  bool
+}
+
+// PrimaryRecordingSportTx reads the actual primary after locking all
+// members, even when the primary is not one of the selected sources.
+func PrimaryRecordingSportTx(ctx context.Context, tx pgx.Tx, userID, groupID string) (*FusionGroupSport, error) {
+	groups, err := loadRecordingSports(ctx, tx, userID, []string{groupID})
+	if err != nil {
+		return nil, err
+	}
+	group := groups[groupID]
+	if group == nil {
+		return nil, ErrNotFound
+	}
+	primary := group.primaryRecording()
+	if !primary.comparable {
+		return nil, ErrRecordingGroupsChanged
+	}
+	return &FusionGroupSport{
+		RecordingGroupSportTuple: memberSportTuple(primary.Snapshot),
+		primaryID:                primary.id,
+		// The fused activity is always marked manual for reprocessing.
+		// Preserve automatic eligibility separately from later edits, which
+		// remain detectable through the inherited comparison snapshot.
+		fromRule: !primary.fixed,
+	}, nil
+}
+
 // Only pending members and one reference participate. After a decision to
 // keep different sports, every previously accepted sport is a reference.
 func (g *recordingSports) compare() sport.RecordingSports {
@@ -199,7 +232,7 @@ func (db *DB) ReconcileRecordingSports(ctx context.Context, userID, groupID stri
 			WHERE user_id=$1 AND id=$2 AND (sport_attempts<>0 OR sport_retry_at IS NOT NULL)`, userID, groupID); err != nil {
 			return err
 		}
-		return finishGroupSportTx(ctx, tx, userID)
+		return FinishGroupSportTx(ctx, tx, userID)
 	})
 }
 

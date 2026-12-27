@@ -74,6 +74,6 @@ func (db *DB) DelayRecordingSportGroup(ctx context.Context, userID, groupID stri
 			WHERE user_id=$1 AND id=$2`, userID, groupID, attempts+1, leaseJobBackoff(attempts+1)); err != nil {
 			return err
 		}
-		return finishGroupSportTx(ctx, tx, userID)
+		return FinishGroupSportTx(ctx, tx, userID)
 	})
 }

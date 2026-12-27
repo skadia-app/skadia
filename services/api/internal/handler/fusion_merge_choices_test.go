@@ -447,7 +447,7 @@ type fusionGearEditBarrierTx struct {
 }
 
 func (tx *fusionGearEditBarrierTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "FROM recording_groups") && strings.HasSuffix(sql, "FOR NO KEY UPDATE") {
+	if strings.Contains(sql, "FROM recording_groups") && strings.HasSuffix(sql, "FOR UPDATE NOWAIT") {
 		tx.groupLockIssued = true
 	}
 	return tx.Tx.Exec(ctx, sql, args...)
