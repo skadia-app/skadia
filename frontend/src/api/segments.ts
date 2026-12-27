@@ -45,6 +45,7 @@ export interface CheckpointControlMapFeature {
 export interface Segment {
   state?: string
   versions_read_only?: boolean
+  current_version_valid_from_at?: string | null
   id: string
   name: string
   segment_version_id?: string
@@ -325,10 +326,16 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   return apiClient<SegmentsResponse>(`/segments${q ? `?${q}` : ''}`)
 }
 
-/** correction: the stored values were wrong. new_version: the new values apply from now on. */
-export interface SegmentVersionChange {
-  kind: 'correction' | 'new_version'
-}
+/** correction: the stored values were wrong. changed_since: the new values apply from the chosen calendar day on. */
+export type SegmentVersionChange =
+  | { kind: 'correction' }
+  | {
+      kind: 'changed_since'
+      valid_from_day: string
+      time_zone: string
+      comparable: boolean
+      note?: string
+    }
 
 export interface SegmentFieldChange {
   field: string
@@ -345,11 +352,12 @@ export interface UpdatedSegment extends Segment {
 }
 
 export interface UpdateSegmentPayload {
+  state?: string
   name?: string
   description?: string
   segment_type?: string
   segment_type_meta?: Record<string, unknown>
-  /** answers the 409 that a change of the settings can return; new_version alone adds a version without a changed setting */
+  /** answers the 409 that a change of the settings can return; changed_since alone adds a version without a changed setting */
   version_change?: SegmentVersionChange
   terrain_type?: string
   climb_type?: string

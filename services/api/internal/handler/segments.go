@@ -89,7 +89,7 @@ func (h *Handler) ListSegments(w http.ResponseWriter, r *http.Request) {
 	// Input-Validation (§5.3 Spec N2-6) — verhindert DoS via malformed Query
 	if params.SegmentTypes != "" {
 		for t := range strings.SplitSeq(params.SegmentTypes, ",") {
-			if !isValidSegmentType(strings.TrimSpace(t)) {
+			if !database.IsValidSegmentType(strings.TrimSpace(t)) {
 				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid segment_types parameter", r.URL.Path)
 				return
 			}
@@ -109,7 +109,7 @@ func (h *Handler) ListSegments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if params.ElevationKind != "" {
-		if err := validateRequestedSegmentElevationKind(&params.ElevationKind); err != nil {
+		if err := database.ValidateRequestedSegmentElevationKind(&params.ElevationKind); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid elevation_kind parameter", r.URL.Path)
 			return
 		}

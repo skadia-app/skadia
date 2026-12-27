@@ -34,9 +34,10 @@ func IsManualSource(source string) bool {
 	return source == ManualSource(false) || source == ManualSource(true)
 }
 
-// earliestMeasurement allows every real measurement and refuses mistyped years
-// such as 0026.
-var earliestMeasurement = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+// EarliestMeasurementYear excludes mistyped years such as 0026 from measurements and segment changes.
+const EarliestMeasurementYear = 1900
+
+var earliestMeasurement = time.Date(EarliestMeasurementYear, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // ValidMeasurementTime reports whether a person can have measured something at
 // this time. The clock of the device may be up to an hour ahead.

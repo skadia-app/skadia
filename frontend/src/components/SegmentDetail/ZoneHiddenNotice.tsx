@@ -6,24 +6,34 @@ import { updateSegment } from '@/api/segments'
 import { useToast } from '@/lib/toast'
 
 /** Tells the owner that a private zone made the segment private, and lets them decide. */
-export function ZoneHiddenNotice({ segmentId, onShare }: { segmentId: string; onShare: () => void }) {
+export function ZoneHiddenNotice({
+  segmentId,
+  state,
+  onShare,
+}: {
+  segmentId: string
+  state?: string
+  onShare: () => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { addToast } = useToast()
 
   const keepPrivateMut = useMutation({
-    mutationFn: () => updateSegment(segmentId, { visibility: 'private' }),
+    mutationFn: () => updateSegment(segmentId, { visibility: 'private', ...(state ? { state } : {}) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['segment', segmentId] })
       queryClient.invalidateQueries({ queryKey: ['segments'] })
     },
-    onError: error =>
+    onError: error => {
+      queryClient.invalidateQueries({ queryKey: ['segment', segmentId] })
       addToast({
         type: 'error',
         title: t('segmentDetail.zoneHidden.keepPrivateFailed'),
         message: refusalDetail(error),
         duration: 0,
-      }),
+      })
+    },
   })
 
   return (

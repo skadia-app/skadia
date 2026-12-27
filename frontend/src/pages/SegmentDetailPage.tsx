@@ -245,7 +245,9 @@ export default function SegmentDetailPage() {
           onClose={() => setShowLeaderboard(false)}
         />
       )}
-      {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} onShare={() => setShowEdit('visibility')} />}
+      {segment.zone_hidden_at && (
+        <ZoneHiddenNotice segmentId={segment.id} state={segment.state} onShare={() => setShowEdit('visibility')} />
+      )}
 
       {/* Title + Metadata */}
       <div>

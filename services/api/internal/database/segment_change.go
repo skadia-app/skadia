@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -82,21 +83,54 @@ func (c *segmentChange) addRule(field string, before, after any) {
 	c.rules, c.ambiguous = true, true
 }
 
+// Reasons why a chosen version start day is rejected.
+const (
+	SegmentVersionStartFuture           = "future"
+	SegmentVersionStartNotAfterPrevious = "not_after_previous"
+)
+
+// SegmentVersionStartInvalidError reports that a requested version start date
+// violates the timeline boundaries.
+type SegmentVersionStartInvalidError struct {
+	Reason string
+}
+
+func (e *SegmentVersionStartInvalidError) Error() string {
+	switch e.Reason {
+	case SegmentVersionStartFuture:
+		return "version start date cannot be in the future"
+	case SegmentVersionStartNotAfterPrevious:
+		return "version start date must be after the start of the current version"
+	default:
+		return "invalid version start date"
+	}
+}
+
 // SegmentChangeKindRequiredError refuses an update until the user has said
-// whether the stored values were wrong or the new ones apply from now on.
+// whether the stored values were wrong or the new ones apply from a chosen day.
 type SegmentChangeKindRequiredError struct {
 	Changed []model.SegmentFieldChange
 	// Versions is the number of versions, of which only the one of today can be
 	// corrected.
-	Versions int
+	Versions                  int
+	State                     string
+	ComparableDefault         bool
+	CurrentVersionValidFromAt *time.Time
+	VersionsReadOnly          bool
 }
 
 func (e *SegmentChangeKindRequiredError) Error() string {
 	return "the kind of the segment change is required"
 }
 
-func segmentChangeKindRequiredTx(ctx context.Context, tx pgx.Tx, segmentID string, change segmentChange) error {
-	required := &SegmentChangeKindRequiredError{Changed: change.fields}
+func segmentChangeKindRequiredTx(ctx context.Context, tx pgx.Tx, segmentID string, editState segmentEditState, change segmentChange) error {
+	required := &SegmentChangeKindRequiredError{
+		Changed:                   change.fields,
+		State:                     editState.token,
+		ComparableDefault:         change.comparableDefault(),
+		CurrentVersionValidFromAt: editState.currentValidFromAt,
+		VersionsReadOnly:          editState.readOnly,
+	}
 	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM segment_versions
 		WHERE segment_id = $1 AND validity_basis <> 'rollback_retired'`, segmentID).Scan(&required.Versions); err != nil {
@@ -105,13 +139,10 @@ func segmentChangeKindRequiredTx(ctx context.Context, tx pgx.Tx, segmentID strin
 	return required
 }
 
-// equivalenceDecision says whether a new version for this change shares the
-// leaderboard of the version before it: other rules on the same way do.
-func (c *segmentChange) equivalenceDecision() string {
-	if c.rules && !c.way {
-		return "continue_group"
-	}
-	return "version_specific"
+// comparableDefault says whether the follow-up question preselects "comparable"
+// for this change: rule-only changes on the same way do; way changes do not.
+func (c *segmentChange) comparableDefault() bool {
+	return c.rules && !c.way
 }
 
 // sameSegmentPredicates ignores the order. No restriction (nil) is something

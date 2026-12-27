@@ -40,7 +40,8 @@ func (s *lapTestServer) directions(t *testing.T, segmentID, activityID string) s
 func (s *lapTestServer) newVersionFrom(t *testing.T, segmentID, changes string, from time.Time) {
 	t.Helper()
 	first := segmentCurrentVersionID(t, s.pool, segmentID)
-	s.request(t, http.MethodPut, "/api/v1/segments/"+segmentID, s.userID, `{`+changes+`,"version_change":{"kind":"new_version"}}`, http.StatusOK)
+	body := withSegmentStateJSON(t, s.h, segmentID, s.userID, false, `{`+changes+`,"version_change":`+changedSinceJSON(0, false)+`}`)
+	s.request(t, http.MethodPut, "/api/v1/segments/"+segmentID, s.userID, body, http.StatusOK)
 	second := segmentCurrentVersionID(t, s.pool, segmentID)
 	for _, step := range []struct{ sql, id string }{
 		{`UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first},
@@ -87,18 +88,22 @@ func TestCorrectSegmentDirection_DB(t *testing.T) {
 	expect("before the correction", "[1 out 1 back]", "[2 out 2 back]")
 
 	var question struct {
-		Code     string `json:"code"`
-		Versions int    `json:"versions"`
-		Changed  []struct {
+		Code              string `json:"code"`
+		Versions          int    `json:"versions"`
+		State             string `json:"state"`
+		ComparableDefault bool   `json:"comparable_default"`
+		Changed           []struct {
 			Field, Concerns string
 			Old, New        any
 		} `json:"changed"`
 	}
-	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, `{"name":"Not stored","bidirectional":false}`, http.StatusConflict), &question); err != nil {
+	state := segmentStateForTest(t, s.h, segment.ID, s.userID)
+	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, `{"state":"`+state+`","name":"Not stored","bidirectional":false}`, http.StatusConflict), &question); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(question); got != "{segment_change_kind_required 2 [{bidirectional rules true false}]}" {
-		t.Errorf("question = %s", got)
+	if question.Code != "segment_change_kind_required" || question.Versions != 2 || question.State != state || !question.ComparableDefault ||
+		fmt.Sprint(question.Changed) != "[{bidirectional rules true false}]" {
+		t.Errorf("question = %+v", question)
 	}
 	if name, _, _, bidirectional := s.stored(t, segment.ID); name != "Out and back" || !bidirectional {
 		t.Errorf("stored without an answer: %q, bidirectional %v", name, bidirectional)
@@ -106,11 +111,11 @@ func TestCorrectSegmentDirection_DB(t *testing.T) {
 	var refused struct {
 		Code string `json:"code"`
 	}
-	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, `{"bidirectional":false,"new_version":true}`, http.StatusUnprocessableEntity), &refused); err != nil || refused.Code != "unsupported_field" {
+	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, `{"state":"`+state+`","bidirectional":false,"new_version":true}`, http.StatusUnprocessableEntity), &refused); err != nil || refused.Code != "unsupported_field" {
 		t.Errorf("former field: %+v, %v", refused, err)
 	}
 
-	const correction = `{"bidirectional":false,"version_change":{"kind":"correction"}}`
+	correction := `{"state":"` + state + `","bidirectional":false,"version_change":{"kind":"correction"}}`
 	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, correction, http.StatusOK), &segment); err != nil || segment.RecalculationRunID == nil {
 		t.Fatalf("correction: %+v, %v, want a run", segment, err)
 	}
@@ -118,7 +123,9 @@ func TestCorrectSegmentDirection_DB(t *testing.T) {
 	expect("after the correction", "[1 out 1 back]", "[2 out]")
 
 	segment.RecalculationRunID = nil
-	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, correction, http.StatusOK), &segment); err != nil || segment.RecalculationRunID != nil {
+	nextState := segmentStateForTest(t, s.h, segment.ID, s.userID)
+	repeatCorrection := `{"state":"` + nextState + `","bidirectional":false,"version_change":{"kind":"correction"}}`
+	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, repeatCorrection, http.StatusOK), &segment); err != nil || segment.RecalculationRunID != nil {
 		t.Errorf("repeated correction: %+v, %v, want no run", segment, err)
 	}
 }
@@ -149,7 +156,7 @@ func TestRefusedSegmentSettings_DB(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `UPDATE segments SET segment_type = 'lift', osm_lift_id = $2 WHERE id = $1`, segment.ID, time.Now().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
-	refused(s.userID, false, `{"bidirectional":false}`, http.StatusUnprocessableEntity, "segment_lift_managed")
+	refused(s.userID, false, withSegmentStateJSON(t, s.h, segment.ID, s.userID, false, `{"bidirectional":false}`), http.StatusUnprocessableEntity, "segment_lift_managed")
 	// Stored values are no change, also when a client sends all of them.
 	if err := json.Unmarshal(s.request(t, http.MethodPut, path, s.userID, `{"name":"Renamed","segment_type":"lift"}`, http.StatusOK), &segment); err != nil || segment.ClimbType == nil {
 		t.Fatalf("rename: %+v, %v", segment, err)

@@ -47,7 +47,7 @@ func TestPublishAgainSchedulesNewRun(t *testing.T) {
 	withdraw := func() {
 		t.Helper()
 		private := "private"
-		if _, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &model.SegmentUpdate{Visibility: &private}); err != nil {
+		if _, err := updateSegmentWithState(t, db, segment.ID, ownerID, false, model.SegmentUpdate{Visibility: &private}); err != nil {
 			t.Fatalf("withdraw: %v", err)
 		}
 	}

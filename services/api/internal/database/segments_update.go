@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,13 +9,17 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
+
+const maxSegmentVersionNoteRunes = 500
 
 // UpdateSegment changes settings and access of a segment. Fields that already
 // have the requested value are no change. Name, description, terrain and access
@@ -25,10 +30,6 @@ import (
 // PrivacyZoneConfirmed. The result is nil when the segment does not exist or may
 // not be edited.
 func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (*model.UpdatedSegment, error) {
-	newVersion, answered, err := segmentVersionChangeKind(update.VersionChange)
-	if err != nil {
-		return nil, err
-	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin segment update tx: %w", err)
@@ -43,89 +44,329 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if err != nil {
 		return nil, err
 	}
-	if update.SegmentType != nil {
-		if err := checkSegmentTypeChange(current.segmentType, *update.SegmentType); err != nil {
-			return nil, err
-		}
-	}
+
+	// Derive defaults from the locked row, not the handler's earlier read.
+	normalized := *update
+	update = &normalized
+	statedSettings := update.State != "" && submitsGuardedFields(update)
+	fieldErr := current.normalizeUpdate(update)
 	changes := segmentMetadataChanges(update)
 	if current.segmentType == SegmentTypeLap {
 		update = changes.fixLapFields(current, update)
 	}
 	unversioned := len(changes.set)
-	next, err := changes.addVersionedFields(current, update)
+
+	access := current.plannedAccessUpdate(update)
+	next, changeErr := changes.addVersionedFields(current, update)
+	var change segmentChange
+	if changeErr == nil {
+		change, changeErr = classifySegmentChange(current.segmentSettings, next)
+	}
+	touched := len(changes.set) > unversioned
+	if err := current.authorizeUpdate(userID, update, access, change, changeErr); err != nil {
+		return nil, err
+	}
+
+	// Guarded edits and every version_change require the current edit state
+	// read after locking the segment. A supplied state is also checked when the
+	// submitted fields change nothing: another edit may have saved the same value
+	// or a type that drops the submitted detail. Pure name/description edits skip
+	// the check even if a stale state was supplied.
+	needsState := statedSettings || update.VersionChange != nil || touched || access.changed || current.profileChanged(update) || changeErr != nil
+	editState, err := verifySegmentEditStateTx(ctx, tx, segmentID, userID, isAdmin, now, needsState, update.State)
 	if err != nil {
 		return nil, err
 	}
-	change, err := classifySegmentChange(current.segmentSettings, next)
+
+	if err := cmp.Or(fieldErr, changeErr); err != nil {
+		return nil, err
+	}
+	vc, err := current.validateUpdate(update, touched, editState, now)
 	if err != nil {
 		return nil, err
 	}
-	if err := current.checkSettingsUpdate(userID, update, change, newVersion || len(changes.set) > unversioned, newVersion); err != nil {
-		return nil, err
+	if change.ambiguous && !vc.answered && current.ownerID == userID {
+		return nil, segmentChangeKindRequiredTx(ctx, tx, segmentID, editState, change)
 	}
-	if change.ambiguous && !answered && current.ownerID == userID {
-		return nil, segmentChangeKindRequiredTx(ctx, tx, segmentID, change)
-	}
-	var before SegmentVersionSnapshot
-	if newVersion {
-		before, err = LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	widened, err := current.applyAccessUpdateTx(ctx, tx, segmentID, userID, update)
+
+	runID, err := db.applySegmentUpdateTx(ctx, tx, segmentID, userID, now, segmentEdit{
+		current: current, update: update, access: access, changes: changes, change: change, version: vc,
+	})
 	if err != nil {
 		return nil, err
-	}
-	if len(changes.set) > 0 {
-		if err := changes.updateTx(ctx, tx, segmentID); err != nil {
-			return nil, err
-		}
-	}
-	var runID *string
-	if newVersion {
-		_, err = db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
-			SegmentID:           segmentID,
-			ActorUserID:         userID,
-			Operation:           "manual_new_version",
-			Reason:              "manual_new_version",
-			At:                  now,
-			Before:              before,
-			EquivalenceDecision: change.equivalenceDecision(),
-		})
-	} else if len(changes.set) > 0 {
-		runID, err = db.updateVersionOfTodayTx(ctx, tx, segmentID, userID, now, change)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if widened {
-		if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, userID, update.PrivacyZoneConfirmed); err != nil {
-			return nil, err
-		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit segment update tx: %w", err)
 	}
 
-	segment, err := db.GetSegment(ctx, segmentID, userID, isAdmin, false)
+	segment, err := db.GetSegmentWithOptions(ctx, segmentID, userID, isAdmin, GetSegmentOptions{IncludeState: true})
 	if err != nil || segment == nil {
 		return nil, err
 	}
 	return &model.UpdatedSegment{Segment: *segment, RecalculationRunID: runID}, nil
 }
 
-func segmentVersionChangeKind(change *model.SegmentVersionChange) (newVersion, answered bool, err error) {
-	switch {
-	case change == nil:
-		return false, false, nil
-	case change.Kind == model.SegmentVersionChangeCorrection:
-		return false, true, nil
-	case change.Kind == model.SegmentVersionChangeNew:
-		return true, true, nil
+// InvalidSegmentField identifies malformed input independently of timeline rules.
+type InvalidSegmentField string
+
+func (e InvalidSegmentField) Unwrap() error { return ErrSegmentValidation }
+
+func (e InvalidSegmentField) Error() string { return string(e) }
+
+var ErrUnsupportedNewVersion = errors.New("new_version is no longer supported; use version_change")
+
+func (s *segmentUpdateState) normalizeUpdate(update *model.SegmentUpdate) error {
+	kind := s.segmentType
+	if update.SegmentType != nil {
+		kind = *update.SegmentType
+	}
+	climb := s.climbType
+	if update.ClimbType != nil {
+		climb = *update.ClimbType
+	}
+	if update.ElevationKind != nil || climb != s.climbType || kind != s.segmentType || kind == SegmentTypeLap {
+		elevation, err := SegmentElevationKind(kind, climb, update.ElevationKind)
+		if err != nil {
+			return InvalidSegmentField(err.Error())
+		}
+		update.ElevationKind = &elevation
+	}
+	if kind == SegmentTypeLap {
+		update.ClimbType = new("standard")
+	}
+	// Managed lifts reject submitted details, including fields that a
+	// normal lift would silently discard as inapplicable.
+	if !s.mapLift && update.SegmentTypeMeta != nil {
+		meta, err := SegmentTypeMetaForType(*update.SegmentTypeMeta, kind)
+		if err != nil {
+			return InvalidSegmentField("segment_type_meta: invalid JSON")
+		}
+		update.SegmentTypeMeta = &meta
+	}
+	return nil
+}
+
+// submitsGuardedFields reports whether the request contains more than a name and
+// a description, before defaults are derived from the stored segment.
+func submitsGuardedFields(update *model.SegmentUpdate) bool {
+	return update.SegmentType != nil || update.SegmentTypeMeta != nil || update.TerrainType != nil ||
+		update.ClimbType != nil || update.ElevationKind != nil || update.Visibility != nil ||
+		update.AccessScopeID != nil || len(update.AllowedPredicates) > 0 || update.Bidirectional != nil
+}
+
+func (s *segmentUpdateState) profileChanged(update *model.SegmentUpdate) bool {
+	return differs(update.TerrainType, s.terrainType) || differs(update.ClimbType, s.climbType) || differs(update.ElevationKind, s.elevationKind)
+}
+
+func (s *segmentUpdateState) authorizeUpdate(userID string, update *model.SegmentUpdate, access segmentAccessUpdate, change segmentChange, changeErr error) error {
+	if s.ownerID == userID {
+		return nil
+	}
+	if access.changed && access.visibility != "private" && s.visibility != "public" && !s.mapLift {
+		return ErrSegmentNotAuthorized
+	}
+	if update.VersionChange != nil && update.VersionChange.Kind == model.SegmentVersionChangeChangedSince {
+		return ErrSegmentSettingsOwnerOnly
+	}
+	rules := change.rules
+	if changeErr != nil {
+		rules = differs(update.SegmentType, s.segmentType) || len(update.AllowedPredicates) > 0 ||
+			update.Bidirectional != nil && *update.Bidirectional != s.bidirectional
+	}
+	if !s.mapLift && rules {
+		return ErrSegmentSettingsOwnerOnly
+	}
+	return nil
+}
+
+func verifySegmentEditStateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, now time.Time, needsState bool, requestedState string) (segmentEditState, error) {
+	if !needsState {
+		return segmentEditState{}, nil
+	}
+	if strings.TrimSpace(requestedState) == "" {
+		return segmentEditState{}, ErrSegmentStateRequired
+	}
+	editState, err := readSegmentEditState(ctx, tx, segmentID, userID, isAdmin, &now)
+	if err != nil {
+		return segmentEditState{}, err
+	}
+	if requestedState != editState.token {
+		return segmentEditState{}, ErrSegmentChanged
+	}
+	return editState, nil
+}
+
+func (s *segmentUpdateState) validateUpdate(update *model.SegmentUpdate, touched bool, editState segmentEditState, now time.Time) (parsedSegmentVersionChange, error) {
+	if len(update.NewVersion) > 0 {
+		return parsedSegmentVersionChange{}, ErrUnsupportedNewVersion
+	}
+	if update.Visibility != nil {
+		switch *update.Visibility {
+		case "private", "shared":
+		case "public":
+			if s.visibility != "public" {
+				return parsedSegmentVersionChange{}, InvalidSegmentField("use POST /segments/{id}/publish to publish a non-public segment")
+			}
+		default:
+			return parsedSegmentVersionChange{}, InvalidSegmentField("visibility must be 'public', 'private', or 'shared'")
+		}
+	}
+	if update.SegmentType != nil {
+		if !IsValidSegmentType(*update.SegmentType) {
+			return parsedSegmentVersionChange{}, InvalidSegmentField("invalid segment_type")
+		}
+		if err := checkSegmentTypeChange(s.segmentType, *update.SegmentType); err != nil {
+			return parsedSegmentVersionChange{}, err
+		}
+	}
+	vc, err := parseSegmentVersionChange(update.VersionChange)
+	if err != nil {
+		return parsedSegmentVersionChange{}, err
+	}
+	if err := s.checkSettingsUpdate(update, vc.newVersion || touched); err != nil {
+		return parsedSegmentVersionChange{}, err
+	}
+	if err := validateNewSegmentVersionStart(editState, vc, now); err != nil {
+		return parsedSegmentVersionChange{}, err
+	}
+	return vc, nil
+}
+
+func validateNewSegmentVersionStart(editState segmentEditState, vc parsedSegmentVersionChange, now time.Time) error {
+	if !vc.newVersion {
+		return nil
+	}
+	if editState.readOnly {
+		return ErrSegmentVersionsReadOnly
+	}
+	if vc.validFromAt.After(now) {
+		return &SegmentVersionStartInvalidError{Reason: SegmentVersionStartFuture}
+	}
+	if editState.currentValidFromAt != nil && !vc.validFromAt.After(*editState.currentValidFromAt) {
+		return &SegmentVersionStartInvalidError{Reason: SegmentVersionStartNotAfterPrevious}
+	}
+	return nil
+}
+
+type segmentEdit struct {
+	current *segmentUpdateState
+	update  *model.SegmentUpdate
+	access  segmentAccessUpdate
+	changes segmentChanges
+	change  segmentChange
+	version parsedSegmentVersionChange
+}
+
+func (db *DB) applySegmentUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, now time.Time, edit segmentEdit) (*string, error) {
+	vc := edit.version
+	var before SegmentVersionSnapshot
+	if vc.newVersion {
+		var err error
+		before, err = LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	widened, err := edit.current.applyAccessUpdateTx(ctx, tx, segmentID, userID, edit.update, edit.access)
+	if err != nil {
+		return nil, err
+	}
+	if len(edit.changes.set) > 0 {
+		if err := edit.changes.updateTx(ctx, tx, segmentID); err != nil {
+			return nil, err
+		}
+	}
+	var runID *string
+	if vc.newVersion {
+		var res segmentFollowUpVersionResult
+		res, err = db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+			SegmentID:           segmentID,
+			ActorUserID:         userID,
+			Operation:           "manual_new_version",
+			Reason:              "manual_new_version",
+			Now:                 now,
+			ValidFromAt:         vc.validFromAt,
+			ChangeNote:          vc.note,
+			Before:              before,
+			EquivalenceDecision: vc.equivalenceDecision,
+			Recalculate:         true,
+		})
+		runID = res.RecalculationRunID
+	} else if len(edit.changes.set) > 0 {
+		runID, err = db.updateVersionOfTodayTx(ctx, tx, segmentID, userID, now, edit.change)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if widened {
+		if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, userID, edit.update.PrivacyZoneConfirmed); err != nil {
+			return nil, err
+		}
+	}
+	return runID, nil
+}
+
+type parsedSegmentVersionChange struct {
+	newVersion          bool
+	answered            bool
+	validFromAt         time.Time
+	equivalenceDecision string
+	note                *string
+}
+
+func parseSegmentVersionDay(day, zone string) (time.Time, error) {
+	start, err := timezone.DayStart(day, zone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	// Local midnight can still be in the previous UTC year.
+	if start.Year() < model.EarliestMeasurementYear {
+		return time.Time{}, fmt.Errorf("invalid calendar day %q", day)
+	}
+	return start, nil
+}
+
+func parseSegmentVersionChange(change *model.SegmentVersionChange) (parsedSegmentVersionChange, error) {
+	if change == nil {
+		return parsedSegmentVersionChange{}, nil
+	}
+	switch change.Kind {
+	case model.SegmentVersionChangeCorrection:
+		if change.ValidFromDay != "" || change.TimeZone != "" || change.Comparable != nil || (change.Note != nil && strings.TrimSpace(*change.Note) != "") {
+			return parsedSegmentVersionChange{}, fmt.Errorf("%w: correction does not accept valid_from_day, time_zone, comparable or note", ErrSegmentValidation)
+		}
+		return parsedSegmentVersionChange{answered: true}, nil
+	case model.SegmentVersionChangeChangedSince:
+		if change.Comparable == nil {
+			return parsedSegmentVersionChange{}, fmt.Errorf("%w: version_change.comparable is required", ErrSegmentValidation)
+		}
+		startAt, err := parseSegmentVersionDay(change.ValidFromDay, change.TimeZone)
+		if err != nil {
+			return parsedSegmentVersionChange{}, fmt.Errorf("%w: %w", ErrSegmentValidation, err)
+		}
+		var note *string
+		if change.Note != nil {
+			trimmed := strings.TrimSpace(*change.Note)
+			if utf8.RuneCountInString(trimmed) > maxSegmentVersionNoteRunes {
+				return parsedSegmentVersionChange{}, fmt.Errorf("%w: version_change.note must be at most %d characters", ErrSegmentValidation, maxSegmentVersionNoteRunes)
+			}
+			if trimmed != "" {
+				note = &trimmed
+			}
+		}
+		decision := "version_specific"
+		if *change.Comparable {
+			decision = "continue_group"
+		}
+		return parsedSegmentVersionChange{
+			newVersion:          true,
+			answered:            true,
+			validFromAt:         startAt,
+			equivalenceDecision: decision,
+			note:                note,
+		}, nil
 	default:
-		return false, false, fmt.Errorf("%w: version_change.kind must be %q or %q", ErrSegmentValidation, model.SegmentVersionChangeCorrection, model.SegmentVersionChangeNew)
+		return parsedSegmentVersionChange{}, fmt.Errorf("%w: version_change.kind must be %q or %q", ErrSegmentValidation, model.SegmentVersionChangeCorrection, model.SegmentVersionChangeChangedSince)
 	}
 }
 
@@ -163,15 +404,12 @@ type segmentUpdateState struct {
 // checkSettingsUpdate refuses changes that this segment or this user does not
 // allow. touched is true when a setting other than name, description, terrain
 // and access changes, also one without an effect.
-func (s *segmentUpdateState) checkSettingsUpdate(userID string, update *model.SegmentUpdate, change segmentChange, touched, newVersion bool) error {
-	if s.mapLift && (touched || differs(update.TerrainType, s.terrainType) || differs(update.ClimbType, s.climbType) || differs(update.ElevationKind, s.elevationKind)) {
+func (s *segmentUpdateState) checkSettingsUpdate(update *model.SegmentUpdate, touched bool) error {
+	if s.mapLift && (touched || s.profileChanged(update)) {
 		return ErrSegmentOSMLift
 	}
 	if s.checkpoint && touched {
 		return fmt.Errorf("%w: type, details, sports, direction and versions of a checkpoint course cannot be changed", ErrSegmentValidation)
-	}
-	if s.ownerID != userID && (newVersion || change.rules) {
-		return ErrSegmentSettingsOwnerOnly
 	}
 	return nil
 }
@@ -207,9 +445,13 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	return &state, nil
 }
 
-// applyAccessUpdateTx changes who may see the segment and tells whether that
-// may now be more people than before.
-func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, update *model.SegmentUpdate) (bool, error) {
+type segmentAccessUpdate struct {
+	visibility    string
+	accessScopeID *string
+	changed       bool
+}
+
+func (s *segmentUpdateState) plannedAccessUpdate(update *model.SegmentUpdate) segmentAccessUpdate {
 	visibility, accessScopeID := s.visibility, s.accessScopeID
 	if update.Visibility != nil {
 		visibility = strings.TrimSpace(*update.Visibility)
@@ -221,21 +463,23 @@ func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx,
 		// supplied value is validated, including an empty string.
 		accessScopeID = nil
 	}
-	if visibility == s.visibility && equalStringPtr(accessScopeID, s.accessScopeID) {
+	changed := visibility != s.visibility || !equalStringPtr(accessScopeID, s.accessScopeID)
+	return segmentAccessUpdate{visibility, accessScopeID, changed}
+}
+
+// applyAccessUpdateTx changes who may see the segment and tells whether that
+// may now be more people than before.
+func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, update *model.SegmentUpdate, access segmentAccessUpdate) (bool, error) {
+	visibility, accessScopeID := access.visibility, access.accessScopeID
+	if !access.changed {
 		// The owner keeps a segment private that a privacy zone made private.
 		if s.zoneHidden && update.Visibility != nil && s.ownerID == actorID {
 			return false, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
 		}
 		return false, nil
 	}
-	if visibility != "private" && s.visibility != "public" && s.ownerID != actorID && !s.mapLift {
-		return false, ErrSegmentNotAuthorized
-	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, accessScopeID, s.ownerID); err != nil {
 		return false, err
-	}
-	if visibility == "public" {
-		return false, fmt.Errorf("%w: publish the segment to make it public", ErrSegmentValidation)
 	}
 	widened := visibility == "shared" && s.visibility != "public"
 	return widened, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)

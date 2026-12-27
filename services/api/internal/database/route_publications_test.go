@@ -391,7 +391,7 @@ func TestWithdrawnRouteCourseCanBePublishedAgain(t *testing.T) {
 		t.Fatalf("publishRoute: %v", err)
 	}
 	segmentID := publication.CourseSegmentID
-	if _, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{Visibility: new("private")}); err != nil {
+	if _, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{Visibility: new("private")}); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	publish := func(confirmed bool) error {

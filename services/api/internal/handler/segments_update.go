@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -47,86 +48,23 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(update.NewVersion) > 0 {
-		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", "new_version is no longer supported; use version_change", "unsupported_field", r.URL.Path)
-		return
-	}
-
-	// Validate visibility value (clean 400 instead of DB CHECK constraint 500).
-	if update.Visibility != nil && *update.Visibility != "public" && *update.Visibility != "private" && *update.Visibility != "shared" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "visibility must be 'public', 'private', or 'shared'", r.URL.Path)
-		return
-	}
-
-	// Block private→public via UpdateSegment — must use POST /segments/{id}/publish endpoint
-	// which triggers a full recompute for all users' activities.
-	if update.Visibility != nil && *update.Visibility == "public" && (existing.Visibility == "private" || existing.Visibility == "shared") {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "use POST /segments/{id}/publish to publish a non-public segment", r.URL.Path)
-		return
-	}
-
-	// Validate segment_type if set — restrict to canonical enum values.
-	// (The frontend segment-type picker sends this; without validation the DB
-	// CHECK constraint would yield a 500 instead of a clean 400.)
-	if update.SegmentType != nil {
-		if !isValidSegmentType(*update.SegmentType) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid segment_type", r.URL.Path)
-			return
-		}
-	}
-
-	// Effective segment_type after this update — used to strip incompatible meta.
-	effectiveSegType := existing.SegmentType
-	if update.SegmentType != nil {
-		effectiveSegType = *update.SegmentType
-	}
-	segmentTypeChanged := effectiveSegType != existing.SegmentType
-	effectiveClimbType := "standard"
-	if existing.ClimbType != nil && *existing.ClimbType != "" {
-		effectiveClimbType = *existing.ClimbType
-	}
-	climbTypeChanged := update.ClimbType != nil && *update.ClimbType != effectiveClimbType
-	if climbTypeChanged {
-		effectiveClimbType = *update.ClimbType
-	}
-	elevationKind, err := normalizeSegmentElevationKindForUpdate(
-		existing.ElevationKind,
-		effectiveSegType,
-		effectiveClimbType,
-		update.ElevationKind,
-		climbTypeChanged,
-		segmentTypeChanged,
-	)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid elevation_kind", r.URL.Path)
-		return
-	}
-	if update.ElevationKind != nil || climbTypeChanged || segmentTypeChanged || effectiveSegType == database.SegmentTypeLap {
-		update.ElevationKind = &elevationKind
-	}
-	if effectiveSegType == database.SegmentTypeLap {
-		standardClimb := "standard"
-		update.ClimbType = &standardClimb
-	}
-
-	if update.SegmentTypeMeta != nil && len(*update.SegmentTypeMeta) > 0 {
-		meta, err := normalizeSegmentTypeMeta(*update.SegmentTypeMeta, effectiveSegType)
-		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "segment_type_meta: invalid JSON", r.URL.Path)
-			return
-		}
-		update.SegmentTypeMeta = &meta
-	}
-
 	segment, err := h.DB.UpdateSegment(r.Context(), id, userID, isAdmin, &update)
 	if writeSegmentExposureError(w, r, err) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, database.ErrUnsupportedNewVersion) {
+			httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), "unsupported_field", r.URL.Path)
+			return
+		}
+		if invalid, ok := errors.AsType[database.InvalidSegmentField](err); ok {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", invalid.Error(), r.URL.Path)
+			return
+		}
 		if writeSegmentTypeChangeError(w, r, err) || writeSegmentSettingsError(w, r, err) {
 			return
 		}
-		if errors.Is(err, database.ErrSegmentValidation) {
+		if errors.Is(err, database.ErrSegmentStateRequired) || errors.Is(err, database.ErrSegmentValidation) {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
 			return
 		}
@@ -242,21 +180,52 @@ func writeSegmentTypeChangeError(w http.ResponseWriter, r *http.Request, err err
 // segmentChangeKindProblem asks for version_change and lists what it is about.
 type segmentChangeKindProblem struct {
 	model.ProblemDetail
-	Changed  []model.SegmentFieldChange `json:"changed"`
-	Versions int                        `json:"versions"`
+	Changed                   []model.SegmentFieldChange `json:"changed"`
+	Versions                  int                        `json:"versions"`
+	State                     string                     `json:"state"`
+	ComparableDefault         bool                       `json:"comparable_default"`
+	CurrentVersionValidFromAt *time.Time                 `json:"current_version_valid_from_at"`
+	VersionsReadOnly          bool                       `json:"versions_read_only,omitempty"`
+}
+
+type segmentVersionStartProblem struct {
+	model.ProblemDetail
+	Reason string `json:"reason"`
 }
 
 // writeSegmentSettingsError answers a change of the settings of a segment that
 // was refused or needs an answer first. It reports whether it did.
 func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if errors.Is(err, database.ErrSegmentChanged) {
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "segment_changed", r.URL.Path)
+		return true
+	}
+	if errors.Is(err, database.ErrSegmentVersionsReadOnly) {
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), "segment_versions_read_only", r.URL.Path)
+		return true
+	}
+	if startErr, ok := errors.AsType[*database.SegmentVersionStartInvalidError](err); ok {
+		const code = "segment_version_start_invalid"
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionStartProblem{
+			Type: "https://skadia.io/errors/" + code, Title: "Invalid Version Start Date", Status: http.StatusUnprocessableEntity,
+			Detail: startErr.Error(), Code: code, Instance: r.URL.Path,
+			Reason: startErr.Reason,
+		})
+		return true
+	}
 	if required, ok := errors.AsType[*database.SegmentChangeKindRequiredError](err); ok {
 		const code = "segment_change_kind_required"
 		httputil.WriteProblemBody(w, http.StatusConflict, segmentChangeKindProblem{
 			Type: "https://skadia.io/errors/" + code, Title: "Kind Of Change Required", Status: http.StatusConflict,
-			Detail: "say with version_change whether the stored values were wrong or whether the new ones apply from now on",
-			Code:   code, Instance: r.URL.Path,
-			Changed:  required.Changed,
-			Versions: required.Versions,
+			Detail:                    "say with version_change whether the stored values were wrong or whether the new ones apply from a chosen day",
+			Code:                      code,
+			Instance:                  r.URL.Path,
+			Changed:                   required.Changed,
+			Versions:                  required.Versions,
+			State:                     required.State,
+			ComparableDefault:         required.ComparableDefault,
+			CurrentVersionValidFromAt: required.CurrentVersionValidFromAt,
+			VersionsReadOnly:          required.VersionsReadOnly,
 		})
 		return true
 	}

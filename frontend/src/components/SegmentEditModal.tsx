@@ -25,6 +25,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { browserTimeZone, zonedDate } from '@/lib/taskSchedule'
 import { cn } from '@/lib/utils'
 
 // Shared Components
@@ -313,17 +314,44 @@ function SegmentEditForm({ segment, onClose, focusVisibility, onConflict }: Prop
     },
   })
 
-  function handleSave() {
-    const payload = buildPayload()
-    if (newVersion) payload.version_change = { kind: 'new_version' }
-    if (Object.keys(payload).length === 0) finish(publishes)
-    else saveMut.mutate({ payload, publish: publishes })
+  function withState(payload: UpdateSegmentPayload, stateOverride?: string): UpdateSegmentPayload {
+    const needsState =
+      payload.version_change !== undefined ||
+      payload.climb_type !== undefined ||
+      payload.terrain_type !== undefined ||
+      payload.elevation_kind !== undefined ||
+      payload.segment_type !== undefined ||
+      payload.segment_type_meta !== undefined ||
+      payload.allowed_predicates !== undefined ||
+      payload.bidirectional !== undefined ||
+      payload.visibility !== undefined ||
+      payload.access_scope_id !== undefined
+    const state = stateOverride ?? segment.state
+    return needsState && state ? { ...payload, state } : payload
   }
 
-  function answerQuestion(kind: SegmentVersionChange['kind']) {
+  function handleSave() {
+    const payload = buildPayload()
+    if (newVersion) {
+      const zone = browserTimeZone()
+      payload.version_change = {
+        kind: 'changed_since',
+        valid_from_day: zonedDate(new Date(), zone),
+        time_zone: zone,
+        comparable: false,
+      }
+    }
+    if (Object.keys(payload).length === 0) finish(publishes)
+    else saveMut.mutate({ payload: withState(payload), publish: publishes })
+  }
+
+  function answerQuestion(change: SegmentVersionChange) {
     if (!question) return
     setQuestion(null)
-    saveMut.mutate({ payload: { ...question.payload, version_change: { kind } }, publish: question.publish })
+    saveMut.mutate({
+      payload: withState({ ...question.payload, version_change: change }, question.refusal.state),
+      publish: question.publish,
+    })
   }
 
   const conflictGroup = `segment-reverse-${segment.id}`

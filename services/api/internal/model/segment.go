@@ -10,26 +10,27 @@ import (
 )
 
 type Segment struct {
-	State             string            `json:"state,omitempty"`
-	VersionsReadOnly  bool              `json:"versions_read_only,omitempty"`
-	ID                string            `json:"id" db:"id"`
-	CreatedBy         string            `json:"created_by" db:"created_by"`
-	Name              string            `json:"name" db:"name"`
-	Description       *string           `json:"description,omitempty" db:"description"`
-	SportGroup        string            `json:"sport_group" db:"sport_group"`
-	AllowedPredicates []sport.Predicate `json:"allowed_predicates" db:"allowed_predicates"`
-	SegmentType       string            `json:"segment_type" db:"segment_type"`
-	SegmentTypeMeta   json.RawMessage   `json:"segment_type_meta" db:"segment_type_meta"`
-	SourceActivityID  *string           `json:"source_activity_id,omitempty" db:"source_activity_id"`
-	OsmLiftID         *int64            `json:"osm_lift_id,omitempty" db:"osm_lift_id"`
-	DistanceM         *float64          `json:"distance_m,omitempty" db:"distance_m"`
-	ElevationGainM    *float64          `json:"elevation_gain_m,omitempty" db:"elevation_gain_m"`
-	EffortCount       int               `json:"effort_count" db:"effort_count"`
-	AthleteCount      int               `json:"athlete_count" db:"athlete_count"`
-	RiddenCount       int               `json:"ridden_count" db:"ridden_count"`
-	IsFavorite        bool              `json:"is_favorite" db:"is_favorite"`
-	Visibility        string            `json:"visibility" db:"visibility"`
-	AccessScopeID     *string           `json:"access_scope_id,omitempty" db:"access_scope_id"`
+	State                     string            `json:"state,omitempty"`
+	VersionsReadOnly          bool              `json:"versions_read_only,omitempty"`
+	CurrentVersionValidFromAt *time.Time        `json:"current_version_valid_from_at,omitempty"`
+	ID                        string            `json:"id" db:"id"`
+	CreatedBy                 string            `json:"created_by" db:"created_by"`
+	Name                      string            `json:"name" db:"name"`
+	Description               *string           `json:"description,omitempty" db:"description"`
+	SportGroup                string            `json:"sport_group" db:"sport_group"`
+	AllowedPredicates         []sport.Predicate `json:"allowed_predicates" db:"allowed_predicates"`
+	SegmentType               string            `json:"segment_type" db:"segment_type"`
+	SegmentTypeMeta           json.RawMessage   `json:"segment_type_meta" db:"segment_type_meta"`
+	SourceActivityID          *string           `json:"source_activity_id,omitempty" db:"source_activity_id"`
+	OsmLiftID                 *int64            `json:"osm_lift_id,omitempty" db:"osm_lift_id"`
+	DistanceM                 *float64          `json:"distance_m,omitempty" db:"distance_m"`
+	ElevationGainM            *float64          `json:"elevation_gain_m,omitempty" db:"elevation_gain_m"`
+	EffortCount               int               `json:"effort_count" db:"effort_count"`
+	AthleteCount              int               `json:"athlete_count" db:"athlete_count"`
+	RiddenCount               int               `json:"ridden_count" db:"ridden_count"`
+	IsFavorite                bool              `json:"is_favorite" db:"is_favorite"`
+	Visibility                string            `json:"visibility" db:"visibility"`
+	AccessScopeID             *string           `json:"access_scope_id,omitempty" db:"access_scope_id"`
 	// ZoneHiddenAt is set for the owner only, while the segment is private
 	// because it lies in one of the owner's privacy zones.
 	ZoneHiddenAt         *time.Time                    `json:"zone_hidden_at,omitempty" db:"zone_hidden_at"`
@@ -93,7 +94,7 @@ type SegmentCreate struct {
 type SegmentUpdate struct {
 	Name              *string          `json:"name,omitempty"`
 	Description       *string          `json:"description,omitempty"`
-	SegmentType       *string          `json:"segment_type,omitempty"` // nil = unchanged; handler whitelists
+	SegmentType       *string          `json:"segment_type,omitempty"` // nil = unchanged
 	SegmentTypeMeta   *json.RawMessage `json:"segment_type_meta,omitempty"`
 	TerrainType       *string          `json:"terrain_type,omitempty"`
 	ClimbType         *string          `json:"climb_type,omitempty"`
@@ -102,6 +103,11 @@ type SegmentUpdate struct {
 	AccessScopeID     *string          `json:"access_scope_id,omitempty"`    // required for shared, forbidden for public/private
 	AllowedPredicates json.RawMessage  `json:"allowed_predicates,omitempty"` // absent = unchanged; null = all sports, unless there was no list before: then the stored sport_group stays; [] = no sports; entries = tuple predicates
 	Bidirectional     *bool            `json:"bidirectional,omitempty"`      // nil = unchanged
+
+	// State is the edit state digest returned by GET /segments/{id} or
+	// GET /segments/{id}/versions. Required whenever rules, way details, the elevation profile,
+	// visibility/access scope change or version_change is sent.
+	State string `json:"state,omitempty"`
 
 	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
 	// sharing a segment with more people can return. It holds for this request.
@@ -119,13 +125,17 @@ const (
 	// SegmentVersionChangeCorrection says that the stored values were wrong. The
 	// version of today gets the new ones.
 	SegmentVersionChangeCorrection = "correction"
-	// SegmentVersionChangeNew says that the new values apply from now on, in a
-	// version of their own.
-	SegmentVersionChangeNew = "new_version"
+	// SegmentVersionChangeChangedSince says that the new values apply from the
+	// given local calendar day on, in a version of their own.
+	SegmentVersionChangeChangedSince = "changed_since"
 )
 
 type SegmentVersionChange struct {
-	Kind string `json:"kind"`
+	Kind         string  `json:"kind"`
+	ValidFromDay string  `json:"valid_from_day,omitempty"`
+	TimeZone     string  `json:"time_zone,omitempty"`
+	Comparable   *bool   `json:"comparable,omitempty"`
+	Note         *string `json:"note,omitempty"`
 }
 
 // What a SegmentFieldChange is about.

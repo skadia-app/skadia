@@ -173,7 +173,7 @@ func TestSegmentAccessReachesEveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSegment: %v", err)
 	}
-	if _, err := db.UpdateSegment(ctx, line.ID, ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, line.ID, ownerID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
 		t.Fatal(err)
 	}
 	checkpoints, err := db.CreateCheckpointCourse(ctx, ownerID, &model.CheckpointCourseCreate{
@@ -254,7 +254,7 @@ func TestUpdateSegmentAccessKeepsVersion(t *testing.T) {
 			group := activeTestLeaderboardEquivalenceGroup(t, db, segment.ID, versionID)
 			update := func(change model.SegmentUpdate) *model.UpdatedSegment {
 				t.Helper()
-				got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change)
+				got, err := updateSegmentWithState(t, db, segment.ID, ownerID, false, change)
 				if err != nil || got == nil {
 					t.Fatalf("update %+v: segment %v, error %v", change, got, err)
 				}
@@ -274,7 +274,7 @@ func TestUpdateSegmentAccessKeepsVersion(t *testing.T) {
 			if got := activeTestLeaderboardEquivalenceGroup(t, db, segment.ID, versionID); got != group {
 				t.Errorf("leaderboard group = %s, want unchanged %s", got, group)
 			}
-			if _, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &model.SegmentUpdate{Visibility: new("public")}); !errors.Is(err, ErrSegmentValidation) {
+			if _, err := updateSegmentWithState(t, db, segment.ID, ownerID, false, model.SegmentUpdate{Visibility: new("public")}); !errors.Is(err, ErrSegmentValidation) {
 				t.Errorf("public through an update: error %v, want ErrSegmentValidation", err)
 			}
 		})
@@ -311,7 +311,7 @@ func TestUpdateSegmentIgnoresUnchangedVersionedFields(t *testing.T) {
 		"sports":    {AllowedPredicates: json.RawMessage(`[]`)},
 	} {
 		change.Name = new("not stored")
-		if got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change); got != nil || changeKindRequired(err) == nil {
+		if got, err := updateSegmentWithState(t, db, segment.ID, ownerID, false, change); got != nil || changeKindRequired(err) == nil {
 			t.Errorf("%s without an answer: segment %v, error %v, want a question", name, got, err)
 		}
 	}
@@ -452,7 +452,7 @@ func TestCollectionCountsFollowSegmentAccess(t *testing.T) {
 	assertPublic("course published", 1)
 	setAccess(publication.CourseSegmentID, "public")
 	assertPublic("route publication published", 2)
-	if _, err := db.UpdateSegment(ctx, line.ID, ownerID, false, &model.SegmentUpdate{Visibility: new("shared"), AccessScopeID: &scope.ID}); err != nil {
+	if _, err := updateSegmentWithState(t, db, line.ID, ownerID, false, model.SegmentUpdate{Visibility: new("shared"), AccessScopeID: &scope.ID}); err != nil {
 		t.Fatalf("UpdateSegment: %v", err)
 	}
 	assertPublic("course shared", 1)

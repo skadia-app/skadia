@@ -197,6 +197,7 @@ describe('SegmentEditModal', () => {
 
     await waitFor(() => {
       expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+        state: 'initial-state',
         visibility: 'private',
         access_scope_id: null,
       })
@@ -242,7 +243,7 @@ describe('SegmentEditModal', () => {
     press(modal, 'Trotzdem freigeben')
 
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    const access = { visibility: 'shared', access_scope_id: 'scope-1' }
+    const access = { state: 'initial-state', visibility: 'shared', access_scope_id: 'scope-1' }
     expect(mocks.updateSegment.mock.calls).toEqual([
       ['seg-1', access],
       ['seg-1', { ...access, privacy_zone_confirmed: true }],
@@ -334,8 +335,15 @@ describe('SegmentEditModal', () => {
 
   const wayOnly = [{ field: 'surface', concerns: 'way', old: 'Asphalt', new: 'Naturweg' }]
   const rulesOnly = [{ field: 'bidirectional', concerns: 'rules', old: true, new: false }]
-  const changeConflict = (changed: unknown[], versions = 1) =>
-    new ApiError(409, '', { code: 'segment_change_kind_required', changed, versions })
+  const changeConflict = (changed: unknown[], versions = 1, comparable_default = false) =>
+    new ApiError(409, '', {
+      code: 'segment_change_kind_required',
+      changed,
+      versions,
+      state: 'initial-state',
+      comparable_default,
+      current_version_valid_from_at: null,
+    })
   const save = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
   const direction = () => screen.getByRole('checkbox', { name: 'In beide Richtungen matchen' })
   const toggleDirection = async () => {
@@ -345,7 +353,7 @@ describe('SegmentEditModal', () => {
 
   it.each([
     { answer: /Angabe war falsch/, kind: 'correction' },
-    { answer: /Der Weg hat sich verändert/, kind: 'new_version' },
+    { answer: /Der Weg hat sich verändert/, kind: 'changed_since' },
   ])('asks what a change means and sends the answer $kind', async ({ answer, kind }) => {
     mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly)).mockResolvedValueOnce(segmentFixture())
     const onClose = renderModal()
@@ -359,10 +367,13 @@ describe('SegmentEditModal', () => {
     fireEvent.click(within(question).getByRole('button', { name: answer }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(mocks.updateSegment.mock.calls).toEqual([
-      ['seg-1', { name: 'Neuer Name' }],
-      ['seg-1', { name: 'Neuer Name', version_change: { kind } }],
-    ])
+    expect(mocks.updateSegment.mock.calls[0]).toEqual(['seg-1', { name: 'Neuer Name' }])
+    expect(mocks.updateSegment.mock.calls[1][0]).toBe('seg-1')
+    expect(mocks.updateSegment.mock.calls[1][1]).toMatchObject({
+      state: 'initial-state',
+      name: 'Neuer Name',
+      version_change: { kind },
+    })
   })
 
   it('does not list the sports when all of them count for the old and the new type', async () => {
@@ -436,6 +447,7 @@ describe('SegmentEditModal', () => {
       ),
     )
     expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', {
+      state: 'initial-state',
       visibility: 'shared',
       access_scope_id: 'scope-1',
       bidirectional: false,
@@ -451,7 +463,13 @@ describe('SegmentEditModal', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Der Weg hat sich verändert/ }))
     save()
     await waitFor(() =>
-      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', { version_change: { kind: 'new_version' } }),
+      expect(mocks.updateSegment).toHaveBeenCalledWith(
+        'seg-1',
+        expect.objectContaining({
+          state: 'initial-state',
+          version_change: expect.objectContaining({ kind: 'changed_since', comparable: false }),
+        }),
+      ),
     )
   })
 

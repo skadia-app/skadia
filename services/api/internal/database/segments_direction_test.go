@@ -562,16 +562,44 @@ func TestSegmentVersionReversedLifecycleThroughTx(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			shiftBack := func(days int) {
+				t.Helper()
+				rows, err := db.Pool.Query(ctx, `SELECT id FROM segment_versions WHERE segment_id = $1 ORDER BY version_number ASC`, segID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						rows.Close()
+						t.Fatal(err)
+					}
+					ids = append(ids, id)
+				}
+				rows.Close()
+				for _, id := range ids {
+					if _, err := db.Pool.Exec(ctx, `
+						UPDATE segment_versions
+						SET valid_from_at = valid_from_at - make_interval(days => $2),
+						    valid_until_at = valid_until_at - make_interval(days => $2)
+						WHERE id = $1`, id, days); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			for range 2 {
 				reverseTestSegment(t, db, segID, userID)
 			}
-			if _, err := db.UpdateSegment(ctx, segID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+			shiftBack(2)
+			if _, err := updateSegmentWithState(t, db, segID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(1, false)}); err != nil {
 				t.Fatal(err)
 			}
 
 			// Reverse once more and keep reversed=true across a subsequent new version and a strongly extended line.
 			reverseTestSegment(t, db, segID, userID)
-			if _, err := db.UpdateSegment(ctx, segID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+			shiftBack(1)
+			if _, err := updateSegmentWithState(t, db, segID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
 				t.Fatal(err)
 			}
 			// Insert a strongly extended line as v7 -> must keep the previous reversed flag.

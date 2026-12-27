@@ -7,26 +7,38 @@ import { SURFACE_DROPDOWN_OPTIONS, type SegType } from './constants'
 import { segmentSportsText } from './segmentSportsText'
 import type { SportPredicate } from '@/lib/sportSelection'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { browserTimeZone, zonedDate } from '@/lib/taskSchedule'
 
 /** What the server wants to know before it stores the changes. */
 export interface SegmentChangeRefusal {
   changed: SegmentFieldChange[]
   /** number of versions; only the one of today can be corrected */
   versions: number
+  state?: string
+  comparableDefault: boolean
+  currentVersionValidFromAt: string | null
+  versionsReadOnly?: boolean
 }
 
 /** The refusal in a failed request that needs an answer about its changes, otherwise null. */
 export function segmentChangeRefusal(error: unknown): SegmentChangeRefusal | null {
   if (!(error instanceof ApiError) || error.json?.code !== 'segment_change_kind_required') return null
-  const { changed, versions } = error.json
-  return { changed: Array.isArray(changed) ? changed : [], versions: typeof versions === 'number' ? versions : 1 }
+  const { changed, versions, state, comparable_default, current_version_valid_from_at, versions_read_only } = error.json
+  return {
+    changed: Array.isArray(changed) ? changed : [],
+    versions: typeof versions === 'number' ? versions : 1,
+    state: typeof state === 'string' && state ? state : undefined,
+    comparableDefault: comparable_default === true,
+    currentVersionValidFromAt: typeof current_version_valid_from_at === 'string' ? current_version_valid_from_at : null,
+    versionsReadOnly: versions_read_only === true,
+  }
 }
 
 interface Props {
   refusal: SegmentChangeRefusal
   /** Type of the segment before the change. */
   segmentType: SegType
-  onAnswer: (kind: SegmentVersionChange['kind']) => void
+  onAnswer: (change: SegmentVersionChange) => void
   onBack: () => void
 }
 
@@ -88,11 +100,25 @@ export function SegmentChangeQuestion({ refusal, segmentType, onAnswer, onBack }
       effect: t(`segmentEdit.change.${topic}.wrongEffect`),
     },
     {
-      kind: 'new_version',
+      kind: 'changed_since',
       label: t(`segmentEdit.change.${topic}.new`),
       effect: t(`segmentEdit.change.${topic}.newEffect`),
     },
   ] as const
+
+  function choose(kind: 'correction' | 'changed_since') {
+    if (kind === 'correction') {
+      onAnswer({ kind: 'correction' })
+      return
+    }
+    const zone = browserTimeZone()
+    onAnswer({
+      kind: 'changed_since',
+      valid_from_day: zonedDate(new Date(), zone),
+      time_zone: zone,
+      comparable: refusal.comparableDefault,
+    })
+  }
 
   return (
     <ModalShell
@@ -138,7 +164,7 @@ export function SegmentChangeQuestion({ refusal, segmentType, onAnswer, onBack }
           <button
             key={answer.kind}
             type="button"
-            onClick={() => onAnswer(answer.kind)}
+            onClick={() => choose(answer.kind)}
             className="block w-full cursor-pointer rounded-lg border border-neutral-300 px-3 py-2.5 text-left transition-colors hover:border-accent-DEFAULT hover:bg-accent-DEFAULT/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:border-neutral-600"
           >
             <span className="block text-sm font-medium">{answer.label}</span>
