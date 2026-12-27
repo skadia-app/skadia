@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const purgeBatchSize = 20
@@ -438,7 +439,7 @@ func (p *accountPurge) logFailure(s *purgePlace, id, operation string, err error
 	s.logged = true
 	reason := importdiag.LogReason(err)
 	switch {
-	case err == errUnconfirmed || err == errMarker || err == errRegisteredLink:
+	case err == storagecleanup.ErrUnconfirmed || err == errMarker || err == errRegisteredLink:
 		reason = err.Error()
 	case errors.Is(err, errParent) || errors.Is(err, syscall.ENOTDIR):
 		reason = errParent.Error()

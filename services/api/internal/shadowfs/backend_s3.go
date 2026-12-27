@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const (
@@ -283,43 +284,8 @@ func (b *S3Backend) exists(ctx context.Context, path string, opts *BackendOpts, 
 	return true, nil
 }
 
-// A request error affects the whole batch. Otherwise each key needs one
-// explicit confirmation. Never include a response key or message in logs.
-var errUnconfirmed = errors.New("unconfirmed object removal")
-
 func (b *S3Backend) deleteKeys(ctx context.Context, bucket string, keys []string) (map[string]error, error) {
-	objects := make([]s3types.ObjectIdentifier, len(keys))
-	for i, key := range keys {
-		objects[i].Key = aws.String(key)
-	}
-	out, err := b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String(bucket), Delete: &s3types.Delete{Objects: objects, Quiet: aws.Bool(false)}})
-	if err != nil {
-		return nil, err
-	}
-	result := map[string]error{}
-	for _, obj := range out.Deleted {
-		key := aws.ToString(obj.Key)
-		if _, duplicate := result[key]; duplicate {
-			result[key] = errUnconfirmed
-		} else {
-			result[key] = nil
-		}
-	}
-	for _, obj := range out.Errors {
-		if obj.Key == nil {
-			return nil, errUnconfirmed
-		}
-		result[*obj.Key] = errUnconfirmed
-		if aws.ToString(obj.Code) == "AccessDenied" {
-			result[*obj.Key] = os.ErrPermission
-		}
-	}
-	for _, key := range keys {
-		if _, ok := result[key]; !ok {
-			result[key] = errUnconfirmed
-		}
-	}
-	return result, nil
+	return storagecleanup.DeleteKeys(ctx, b.client, bucket, keys)
 }
 
 func (b *S3Backend) ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(string) error) error {
