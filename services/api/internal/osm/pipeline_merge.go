@@ -2,19 +2,82 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
+// Reserve the last step until publication or the end of maintenance.
+func importTotal() int64 { return int64(len(osmtables.All()) + 1) }
+
 // mergeStagingRegion atomically replaces region data and its import metadata.
-func (p *Pipeline) mergeStagingRegion(ctx context.Context, regionID, stagingSchema, pbfPath string,
-	categories []string, importStart time.Time, reporter ProgressReporter) bool {
+// Both paths write on the session holding the region lock. Losing that
+// connection stops the import, including a fallback after the build.
+func (p *Pipeline) mergeStagingRegion(ctx context.Context, conn *pgxpool.Conn, regionID, stagingSchema, pbfPath string,
+	config PipelineConfig, importStart time.Time, reporter ProgressReporter) (published, ok bool) {
 	// === Phase 3: Atomic Clear + Merge — with auto-repair on corruption ===
 	reporter.SetPhase("merge")
 	reporter.SetProgress(0)
+	reporter.SetTotal(importTotal())
 
+	record := regionRecorder(regionID, pbfPath, config.Categories, importStart)
+	b := &importBuild{staging: stagingSchema, region: regionID, enrich: EnrichWays(config.Categories), swapWait: 10 * time.Minute}
+	published, mergeErr := p.publishOrMerge(ctx, conn, b, config.JobID, record, reporter)
+	if mergeErr != nil {
+		msg := "Merge fehlgeschlagen: " + mergeErr.Error()
+		if isCorruptionError(mergeErr) {
+			schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
+			if table == "" {
+				table = "(unbekannt)"
+			} else {
+				table = schema + "." + table
+			}
+			msg = fmt.Sprintf(
+				"Datenbank-Korruption in Tabelle %s (Region: %s). "+
+					"Manuelle Reparatur nötig. Detail: %s",
+				table, regionID, mergeErr.Error())
+		}
+		slog.Error("osm import: merge failed", "region", regionID, "error", mergeErr)
+		reportPipelineFailure(reporter, "osm.import.merge_failed", map[string]any{
+			"region_id": regionID,
+			"error":     mergeErr.Error(),
+		}, msg)
+		return false, false
+	}
+
+	return published, true
+}
+
+func (p *Pipeline) publishOrMerge(ctx context.Context, conn *pgxpool.Conn, b *importBuild, job string, record recordImport, reporter PhaseReporter) (bool, error) {
+	published, err := p.firstImport(ctx, conn, b, job, record, reporter)
+	if published || err != nil {
+		return published, err
+	}
+	attemptMerge := func() error {
+		return importTransaction(ctx, conn, func(tx pgx.Tx) error {
+			return mergeRegionRows(ctx, tx, b.staging, b.region, job, record)
+		})
+	}
+	err = retryRegionMerge(b.region, attemptMerge,
+		func(err error) (string, string) { return identifyCorruptedRelation(ctx, p.Pool, err) },
+		func(table string) (int, int, error) { return repairCorruptedTable(ctx, p.Pool, table) })
+	if err == nil && b.retryDiscard {
+		// The merge has committed. A later sweep can remove a leftover schema.
+		if dropErr := b.discard(conn); dropErr != nil {
+			slog.Warn("osm import: build cleanup after merge failed", "schema", b.schema, "reason", dropErr)
+		}
+	}
+	return false, err
+}
+
+func regionRecorder(regionID, pbfPath string, categories []string, importStart time.Time) recordImport {
 	// The source file's size and replication fields are read once, before the
 	// merge transaction opens: the header is the file's first block, so this
 	// is cheap, and nothing slow runs while the transaction holds its locks.
@@ -40,27 +103,10 @@ func (p *Pipeline) mergeStagingRegion(ctx context.Context, regionID, stagingSche
 		}
 	}
 
-	// attemptMerge runs clearRegionData + importRegionFromStaging in one TX.
-	attemptMerge := func() error {
-		tx, err := p.Pool.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("begin transaction: %w", err)
-		}
-		defer tx.Rollback(context.Background())
-
-		if err := lockStaging(ctx, tx, stagingSchema); err != nil {
-			return err
-		}
-		if err := clearRegionData(ctx, tx, regionID); err != nil {
-			return err
-		}
-		if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
-			return err
-		}
-
+	return func(ctx context.Context, tx pgx.Tx) error {
 		// Update osm_import_regions INSIDE the transaction
 		durationS := int(time.Since(importStart).Seconds())
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE osm_import_regions SET
 				status = 'imported', imported_at = now(),
 				pbf_size_bytes = $2, pbf_path = $3,
@@ -70,41 +116,39 @@ func (p *Pipeline) mergeStagingRegion(ctx context.Context, regionID, stagingSche
 				data_date = COALESCE($8, now())
 			WHERE region_id = $1`,
 			regionID, pbfSize, pbfPath, categories, durationS,
-			replURLArg, replSeqArg, dataDate); err != nil {
+			replURLArg, replSeqArg, dataDate)
+		if err != nil {
 			return fmt.Errorf("status update: %w", err)
 		}
-
-		return tx.Commit(ctx)
-	}
-
-	mergeErr := retryRegionMerge(regionID, attemptMerge,
-		func(err error) (string, string) { return identifyCorruptedRelation(ctx, p.Pool, err) },
-		func(table string) (int, int, error) { return repairCorruptedTable(ctx, p.Pool, table) })
-
-	if mergeErr != nil {
-		msg := "Merge fehlgeschlagen: " + mergeErr.Error()
-		if isCorruptionError(mergeErr) {
-			schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
-			if table == "" {
-				table = "(unbekannt)"
-			} else {
-				table = schema + "." + table
-			}
-			msg = fmt.Sprintf(
-				"Datenbank-Korruption in Tabelle %s (Region: %s). "+
-					"Auto-Repair fehlgeschlagen oder Retry gescheitert. "+
-					"Manuelle Reparatur nötig. Detail: %s",
-				table, regionID, mergeErr.Error())
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("expected exactly one import region, updated %d", tag.RowsAffected())
 		}
-		slog.Error("osm import: merge failed", "region", regionID, "error", mergeErr)
-		reportPipelineFailure(reporter, "osm.import.merge_failed", map[string]any{
-			"region_id": regionID,
-			"error":     mergeErr.Error(),
-		}, msg)
-		return false
+		return nil
+	}
+}
+
+func mergeRegionRows(ctx context.Context, tx pgx.Tx, stagingSchema, regionID, job string, record recordImport) error {
+	if err := lockStaging(ctx, tx, stagingSchema); err != nil {
+		return err
+	}
+	if job != "" {
+		if err := checkImportJob(ctx, tx, job, regionID, readJob); err != nil {
+			return err
+		}
+	}
+	if err := clearRegionData(ctx, tx, regionID); err != nil {
+		return err
+	}
+	if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
+		return err
 	}
 
-	return true
+	if job != "" {
+		if err := checkImportJob(ctx, tx, job, regionID, finishMerge); err != nil {
+			return err
+		}
+	}
+	return record(ctx, tx)
 }
 
 // retryRegionMerge retries once after repairing an identified public table.
@@ -119,7 +163,7 @@ func retryRegionMerge(regionID string, attemptMerge func() error,
 			break
 		}
 
-		if !isCorruptionError(mergeErr) {
+		if errors.Is(mergeErr, errUncertain) || !isCorruptionError(mergeErr) {
 			break
 		}
 

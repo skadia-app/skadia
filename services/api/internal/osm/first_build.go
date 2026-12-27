@@ -45,6 +45,8 @@ type importBuild struct {
 	tables                  []buildTable
 	catalog                 importCatalog
 	tuning                  buildTuning
+	swapWait                time.Duration
+	retryDiscard            bool
 }
 
 type buildTuning struct{ sessions, workMB, maintenanceMB, gather, maintenanceWorkers int }

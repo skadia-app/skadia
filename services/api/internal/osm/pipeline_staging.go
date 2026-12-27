@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +22,29 @@ var validSchemaRe = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 // stagingSchemaPrefix starts the name of every staging schema an import
 // creates.
 const stagingSchemaPrefix = "staging_"
+
+var errDropBusy = errors.New("import cleanup lock busy")
+
+// Each schema gets an independent budget so one backup reader cannot
+// prevent cleanup of other schemas. Keep SET LOCAL and DROP atomic.
+func dropImportObjects(ctx context.Context, db querier, ddl string) error {
+	ctx, cancel := context.WithTimeout(ctx, privateLockBudget+5*time.Second)
+	defer cancel()
+	deadline := time.Now().Add(privateLockBudget)
+	_, err := db.Exec(ctx, privateTimeouts+ddl)
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && serverError(pg) &&
+		(isLockTimeout(err) || budgetExpired(err, deadline)) {
+		return fmt.Errorf("%w: %w", errDropBusy, err)
+	}
+	return err
+}
+
+func (p *Pipeline) dropStaging(ctx context.Context, name string) error {
+	if err := dropImportObjects(ctx, p.Pool, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
+		return fmt.Errorf("drop staging schema %s: %w", name, err)
+	}
+	return nil
+}
 
 // StagingSchema returns the name of the staging schema the import of
 // regionID writes to. The error reports a name that would not be a plain
@@ -42,10 +66,7 @@ func (p *Pipeline) DropStagingSchema(ctx context.Context, regionID string) error
 	if err != nil {
 		return err
 	}
-	if _, err := p.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
-		return fmt.Errorf("drop staging schema %s: %w", name, err)
-	}
-	return nil
+	return p.dropStaging(ctx, name)
 }
 
 // DropStagingSchemas drops every staging schema in the database and returns
@@ -67,8 +88,8 @@ func (p *Pipeline) DropStagingSchemas(ctx context.Context) ([]string, error) {
 		if !validSchemaRe.MatchString(name) {
 			continue
 		}
-		if _, err := p.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
-			errs = append(errs, fmt.Errorf("drop staging schema %s: %w", name, err))
+		if err := p.dropStaging(ctx, name); err != nil {
+			errs = append(errs, err)
 			continue
 		}
 		dropped = append(dropped, name)

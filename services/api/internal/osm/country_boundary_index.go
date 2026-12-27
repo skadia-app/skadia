@@ -343,9 +343,9 @@ func countryBoundaryRowError(ctx context.Context, err error) bool {
 		!strings.HasPrefix(pgErr.Code, "57P")
 }
 
-// setCountryBoundaryBudget limits the next statements of tx to the time left
+// setStatementBudget limits the next statements of tx to the time left
 // until deadline.
-func setCountryBoundaryBudget(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
+func setStatementBudget(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	ms := max(time.Until(deadline).Milliseconds(), 1)
 	_, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(ms, 10))
 	return err
@@ -380,7 +380,7 @@ func indexCountryBoundaryRow(ctx context.Context, conn *pgxpool.Conn, v countryB
 	)
 	// The validity test reads the whole geometry, so it runs within the
 	// row's budget, and its failure only fails the row.
-	if err := setCountryBoundaryBudget(ctx, tx, deadline); err != nil {
+	if err := setStatementBudget(ctx, tx, deadline); err != nil {
 		return countryBoundaryRowResult{}, fmt.Errorf("set country boundary budget: %w", err)
 	}
 	if countryBoundaryTestHook != nil {
@@ -434,7 +434,7 @@ func copyCountryBoundaryRow(ctx context.Context, conn *pgxpool.Conn, v countryBo
 		return false, fmt.Errorf("begin country boundary copy: %w", err)
 	}
 	defer tx.Rollback(context.Background())
-	if err := setCountryBoundaryBudget(ctx, tx, deadline); err != nil {
+	if err := setStatementBudget(ctx, tx, deadline); err != nil {
 		return false, fmt.Errorf("set country boundary budget: %w", err)
 	}
 	if countryBoundaryTestHook != nil {
@@ -575,7 +575,7 @@ func buildCountryBoundaryEntry(ctx context.Context, tx pgx.Tx, boundaryID int64,
 	}
 	defer sp.Rollback(context.Background())
 	if countryBoundaryTestHook != nil {
-		if err := setCountryBoundaryBudget(ctx, sp, deadline); err != nil {
+		if err := setStatementBudget(ctx, sp, deadline); err != nil {
 			return err
 		}
 		if err := countryBoundaryTestHook(ctx, "build", sp, osmID); err != nil {
@@ -599,7 +599,7 @@ func buildCountryBoundaryEntry(ctx context.Context, tx pgx.Tx, boundaryID int64,
 			SELECT $1, geom FROM pg_temp.country_boundary_edges_copy`, []any{boundaryID}},
 	}
 	for _, step := range steps {
-		if err := setCountryBoundaryBudget(ctx, sp, deadline); err != nil {
+		if err := setStatementBudget(ctx, sp, deadline); err != nil {
 			return err
 		}
 		if _, err := sp.Exec(ctx, step.sql, step.args...); err != nil {
