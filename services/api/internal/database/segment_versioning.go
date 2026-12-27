@@ -342,21 +342,18 @@ func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, inp
 	if err := applyEquivalenceDecisionTx(ctx, tx, input.SegmentID, versionID, continueFrom, input.ActorUserID, operationID, decision, input.Reason, evidence); err != nil {
 		return res, err
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, input.SegmentID); err != nil {
-		return res, fmt.Errorf("rebuild course eligibility projection: %w", err)
-	}
-	var recalcRunID *string
-	if input.Recalculate {
-		recalcRunID, err = createSegmentRecalculationRunTx(ctx, tx, input.SegmentID, input.ActorUserID, operationID, input.Reason, &validFromAt, nextFutureAt)
-		if err != nil {
-			return res, err
-		}
-	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, input.SegmentID)
+	_, recalcRunID, err := db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+		SegmentID:       input.SegmentID,
+		ActorUserID:     input.ActorUserID,
+		OperationID:     operationID,
+		Operation:       input.Operation,
+		Reason:          input.Reason,
+		Before:          before,
+		AffectedFromAt:  &validFromAt,
+		AffectedUntilAt: nextFutureAt,
+		Recalculate:     input.Recalculate,
+	})
 	if err != nil {
-		return res, err
-	}
-	if err := insertSegmentVersionRevisionTx(ctx, tx, input.SegmentID, input.ActorUserID, input.Operation, input.Reason, before, after, &validFromAt, nextFutureAt, recalcRunID, operationID); err != nil {
 		return res, err
 	}
 	return segmentFollowUpVersionResult{
@@ -364,6 +361,379 @@ func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, inp
 		RecalculationRunID:    recalcRunID,
 		CompatibilityEvidence: evidence,
 	}, nil
+}
+
+type segmentTimelineChangeInput struct {
+	SegmentID       string
+	ActorUserID     string
+	OperationID     string
+	Operation       string
+	Reason          string
+	Before          SegmentVersionSnapshot
+	AffectedFromAt  *time.Time
+	AffectedUntilAt *time.Time
+	Recalculate     bool
+}
+
+// finishSegmentTimelineChangeTx runs the shared tail of every segment timeline
+// write: rebuild the course eligibility projection, queue recalculation over
+// the affected interval, capture the after-snapshot and record the revision.
+func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, input segmentTimelineChangeInput) (SegmentVersionSnapshot, *string, error) {
+	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, input.SegmentID); err != nil {
+		return SegmentVersionSnapshot{}, nil, fmt.Errorf("rebuild course eligibility projection: %w", err)
+	}
+	var recalcRunID *string
+	if input.Recalculate {
+		var err error
+		recalcRunID, err = createSegmentRecalculationRunTx(ctx, tx, input.SegmentID, input.ActorUserID, input.OperationID, input.Reason, input.AffectedFromAt, input.AffectedUntilAt)
+		if err != nil {
+			return SegmentVersionSnapshot{}, nil, err
+		}
+	}
+	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, input.SegmentID)
+	if err != nil {
+		return SegmentVersionSnapshot{}, nil, err
+	}
+	if err := insertSegmentVersionRevisionTx(ctx, tx, input.SegmentID, input.ActorUserID, input.Operation, input.Reason, input.Before, after, input.AffectedFromAt, input.AffectedUntilAt, recalcRunID, input.OperationID); err != nil {
+		return SegmentVersionSnapshot{}, nil, err
+	}
+	return after, recalcRunID, nil
+}
+
+type segmentTimelineVersion struct {
+	ID           string
+	ValidFromAt  *time.Time
+	ValidUntilAt *time.Time
+	ChangeNote   *string
+}
+
+type parsedSegmentVersionUpdate struct {
+	hasStart  bool
+	startAt   time.Time
+	noteSet   bool
+	noteValue *string
+}
+
+func parseSegmentVersionUpdate(update *model.SegmentVersionUpdate) (parsedSegmentVersionUpdate, error) {
+	if update == nil {
+		return parsedSegmentVersionUpdate{}, fmt.Errorf("%w: update body is required", ErrSegmentValidation)
+	}
+	var parsed parsedSegmentVersionUpdate
+	if update.ValidFromDay.Set || update.TimeZone.Set {
+		if !update.ValidFromDay.Set || !update.TimeZone.Set || update.ValidFromDay.Value == nil || update.TimeZone.Value == nil {
+			return parsedSegmentVersionUpdate{}, fmt.Errorf("%w: valid_from_day and time_zone must be provided together", ErrSegmentValidation)
+		}
+		startAt, err := parseSegmentVersionDay(*update.ValidFromDay.Value, *update.TimeZone.Value)
+		if err != nil {
+			return parsedSegmentVersionUpdate{}, fmt.Errorf("%w: %w", ErrSegmentValidation, err)
+		}
+		parsed.hasStart = true
+		parsed.startAt = startAt
+	}
+	if update.Note.Set {
+		note, err := normalizeSegmentVersionNote(update.Note.Value, "note")
+		if err != nil {
+			return parsedSegmentVersionUpdate{}, err
+		}
+		parsed.noteSet = true
+		parsed.noteValue = note
+	}
+	if !parsed.hasStart && !parsed.noteSet {
+		return parsedSegmentVersionUpdate{}, fmt.Errorf("%w: valid_from_day or note is required", ErrSegmentValidation)
+	}
+	return parsed, nil
+}
+
+func loadSegmentVersionTimelineTx(ctx context.Context, tx pgx.Tx, segmentID string) ([]segmentTimelineVersion, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT sv.id, sv.valid_from_at, sv.valid_until_at, sv.change_note
+		FROM segments s
+		JOIN segment_versions sv ON sv.segment_id = s.id
+		WHERE s.id = $1
+		  AND `+segmentTimelineFilterSQL()+`
+		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number
+	`, segmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load segment version timeline: %w", err)
+	}
+	defer rows.Close()
+	var timeline []segmentTimelineVersion
+	for rows.Next() {
+		var v segmentTimelineVersion
+		if err := rows.Scan(&v.ID, &v.ValidFromAt, &v.ValidUntilAt, &v.ChangeNote); err != nil {
+			return nil, fmt.Errorf("scan segment version timeline: %w", err)
+		}
+		timeline = append(timeline, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("segment version timeline rows: %w", err)
+	}
+	return timeline, nil
+}
+
+func validateSegmentVersionStartMove(target segmentTimelineVersion, prev *segmentTimelineVersion, newStart, now time.Time) error {
+	if target.ValidFromAt == nil {
+		return fmt.Errorf("%w: start date of the first version without a start date cannot be changed", ErrSegmentValidation)
+	}
+	if newStart.After(now) {
+		return &SegmentVersionStartInvalidError{Reason: SegmentVersionStartFuture}
+	}
+	if prev != nil && prev.ValidFromAt != nil && !newStart.After(*prev.ValidFromAt) {
+		return &SegmentVersionStartInvalidError{Reason: SegmentVersionStartNotAfterPrevious}
+	}
+	if target.ValidUntilAt != nil && !newStart.Before(*target.ValidUntilAt) {
+		return &SegmentVersionStartInvalidError{Reason: SegmentVersionStartNotBeforeEnd}
+	}
+	return nil
+}
+
+func affectedVersionStartChangeInterval(oldStart, newStart time.Time, prev *segmentTimelineVersion) (time.Time, time.Time) {
+	from := oldStart
+	if newStart.Before(from) {
+		from = newStart
+	}
+	if prev != nil && prev.ValidUntilAt != nil && prev.ValidUntilAt.Before(from) {
+		from = *prev.ValidUntilAt
+	}
+	until := oldStart
+	if newStart.After(until) {
+		until = newStart
+	}
+	return from, until
+}
+
+func updatePreviousSegmentVersionEndTx(ctx context.Context, tx pgx.Tx, segmentID string, prev *segmentTimelineVersion, newStart time.Time) error {
+	if prev == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE segment_versions
+		SET valid_until_at = $3
+		WHERE segment_id = $1 AND id = $2
+	`, segmentID, prev.ID, newStart); err != nil {
+		return segmentVersioningPgError("update previous segment version end", err)
+	}
+	return nil
+}
+
+func updateTargetSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, targetID string, newStart time.Time, startChanged, noteSet bool, noteValue *string) error {
+	if startChanged && noteSet {
+		if _, err := tx.Exec(ctx, `
+			UPDATE segment_versions
+			SET valid_from_at = $3,
+			    valid_from = ($3 AT TIME ZONE 'UTC')::date,
+			    validity_basis = 'editor_asserted',
+			    change_note = $4
+			WHERE segment_id = $1 AND id = $2
+		`, segmentID, targetID, newStart, noteValue); err != nil {
+			return segmentVersioningPgError("update segment version start and note", err)
+		}
+		return nil
+	}
+	if startChanged {
+		if _, err := tx.Exec(ctx, `
+			UPDATE segment_versions
+			SET valid_from_at = $3,
+			    valid_from = ($3 AT TIME ZONE 'UTC')::date,
+			    validity_basis = 'editor_asserted'
+			WHERE segment_id = $1 AND id = $2
+		`, segmentID, targetID, newStart); err != nil {
+			return segmentVersioningPgError("update segment version start", err)
+		}
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE segment_versions
+		SET change_note = $3
+		WHERE segment_id = $1 AND id = $2
+	`, segmentID, targetID, noteValue); err != nil {
+		return fmt.Errorf("update segment version note: %w", err)
+	}
+	return nil
+}
+
+func applySegmentVersionStartAndNoteTx(ctx context.Context, tx pgx.Tx, segmentID string, target segmentTimelineVersion, prev *segmentTimelineVersion, newStart time.Time, startChanged, noteSet bool, noteValue *string) error {
+	if !startChanged {
+		return updateTargetSegmentVersionTx(ctx, tx, segmentID, target.ID, newStart, false, noteSet, noteValue)
+	}
+	// Preserve the non-overlap exclusion constraint: moving earlier shortens
+	// the predecessor first (or extends it inside a gap before oldStart), then
+	// extends the target; moving later shortens the target first, then extends
+	// the predecessor.
+	if newStart.Before(*target.ValidFromAt) {
+		if err := updatePreviousSegmentVersionEndTx(ctx, tx, segmentID, prev, newStart); err != nil {
+			return err
+		}
+		return updateTargetSegmentVersionTx(ctx, tx, segmentID, target.ID, newStart, true, noteSet, noteValue)
+	}
+	if err := updateTargetSegmentVersionTx(ctx, tx, segmentID, target.ID, newStart, true, noteSet, noteValue); err != nil {
+		return err
+	}
+	return updatePreviousSegmentVersionEndTx(ctx, tx, segmentID, prev, newStart)
+}
+
+func findSegmentVersionInTimeline(timeline []segmentTimelineVersion, versionID string) (segmentTimelineVersion, *segmentTimelineVersion, bool) {
+	for i := range timeline {
+		if timeline[i].ID == versionID {
+			var prev *segmentTimelineVersion
+			if i > 0 {
+				prev = &timeline[i-1]
+			}
+			return timeline[i], prev, true
+		}
+	}
+	return segmentTimelineVersion{}, nil, false
+}
+
+func checkSegmentVersionEditable(current *segmentUpdateState, editState segmentEditState) error {
+	switch {
+	case current.mapLift:
+		return ErrSegmentOSMLift
+	case current.checkpoint:
+		return fmt.Errorf("%w: versions of a checkpoint course cannot be changed", ErrSegmentValidation)
+	case editState.readOnly:
+		return ErrSegmentVersionsReadOnly
+	default:
+		return nil
+	}
+}
+
+func (db *DB) applySegmentVersionStartChangeTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	segmentID, userID string,
+	target segmentTimelineVersion,
+	prev *segmentTimelineVersion,
+	parsed parsedSegmentVersionUpdate,
+	noteChanged bool,
+	now time.Time,
+	privacyZoneConfirmed bool,
+) (*string, error) {
+	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := applySegmentVersionStartAndNoteTx(ctx, tx, segmentID, target, prev, parsed.startAt, true, noteChanged, parsed.noteValue); err != nil {
+		return nil, err
+	}
+	affectedFrom, affectedUntil := affectedVersionStartChangeInterval(*target.ValidFromAt, parsed.startAt, prev)
+	after, recalcRunID, err := db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+		SegmentID:       segmentID,
+		ActorUserID:     userID,
+		OperationID:     uuid.NewString(),
+		Operation:       "validity_update",
+		Reason:          "validity_update",
+		Before:          before,
+		AffectedFromAt:  &affectedFrom,
+		AffectedUntilAt: &affectedUntil,
+		Recalculate:     true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := confirmSegmentCourseChangeTx(ctx, tx, before, after, now, userID, privacyZoneConfirmed); err != nil {
+		return nil, err
+	}
+	return recalcRunID, nil
+}
+
+// lockOwnerSegmentWithStateTx locks a segment row for an owner-only timeline
+// mutation, verifies ownership, reads the transaction clock, and validates the
+// required edit state token in a fixed order.
+func lockOwnerSegmentWithStateTx(ctx context.Context, tx pgx.Tx, segmentID, userID, expectedState string) (*segmentUpdateState, segmentEditState, time.Time, error) {
+	current, err := lockSegmentForUpdateTx(ctx, tx, segmentID, userID, true)
+	if err != nil {
+		return nil, segmentEditState{}, time.Time{}, err
+	}
+	if current == nil {
+		return nil, segmentEditState{}, time.Time{}, ErrSegmentNotFound
+	}
+	if current.ownerID != userID {
+		return nil, segmentEditState{}, time.Time{}, ErrSegmentNotAuthorized
+	}
+	now, err := currentDBTimeTx(ctx, tx)
+	if err != nil {
+		return nil, segmentEditState{}, time.Time{}, err
+	}
+	editState, err := verifySegmentEditStateTx(ctx, tx, segmentID, userID, false, now, true, expectedState)
+	if err != nil {
+		return nil, segmentEditState{}, time.Time{}, err
+	}
+	return current, editState, now, nil
+}
+
+func lockEditableSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, versionID, userID, requestedState string) (segmentTimelineVersion, *segmentTimelineVersion, time.Time, error) {
+	current, editState, now, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, userID, requestedState)
+	if err != nil {
+		return segmentTimelineVersion{}, nil, time.Time{}, err
+	}
+	if err := checkSegmentVersionEditable(current, editState); err != nil {
+		return segmentTimelineVersion{}, nil, time.Time{}, err
+	}
+	timeline, err := loadSegmentVersionTimelineTx(ctx, tx, segmentID)
+	if err != nil {
+		return segmentTimelineVersion{}, nil, time.Time{}, err
+	}
+	target, prev, found := findSegmentVersionInTimeline(timeline, versionID)
+	if !found {
+		return segmentTimelineVersion{}, nil, time.Time{}, ErrSegmentNotFound
+	}
+	return target, prev, now, nil
+}
+
+// UpdateSegmentVersion changes the start day and/or note of one version of a
+// segment owned by userID. Changing the start also adjusts the previous
+// version's end (closing any gap), recalculates affected efforts, records a
+// revision and runs the privacy zone course check.
+func (db *DB) UpdateSegmentVersion(ctx context.Context, segmentID, versionID, userID string, update *model.SegmentVersionUpdate) (*model.UpdatedSegment, error) {
+	if update == nil {
+		return nil, fmt.Errorf("%w: update body is required", ErrSegmentValidation)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin segment version update tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	target, prev, now, err := lockEditableSegmentVersionTx(ctx, tx, segmentID, versionID, userID, update.State)
+	if err != nil {
+		return nil, err
+	}
+
+	parsed, err := parseSegmentVersionUpdate(update)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.hasStart {
+		if err := validateSegmentVersionStartMove(target, prev, parsed.startAt, now); err != nil {
+			return nil, err
+		}
+	}
+
+	startChanged := parsed.hasStart && !parsed.startAt.Equal(*target.ValidFromAt)
+	noteChanged := parsed.noteSet && !equalStringPtr(target.ChangeNote, parsed.noteValue)
+
+	var runID *string
+	if startChanged {
+		runID, err = db.applySegmentVersionStartChangeTx(ctx, tx, segmentID, userID, target, prev, parsed, noteChanged, now, update.PrivacyZoneConfirmed)
+		if err != nil {
+			return nil, err
+		}
+	} else if noteChanged {
+		if err := applySegmentVersionStartAndNoteTx(ctx, tx, segmentID, target, prev, time.Time{}, false, true, parsed.noteValue); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit segment version update tx: %w", err)
+	}
+
+	segment, err := db.GetSegmentWithOptions(ctx, segmentID, userID, false, GetSegmentOptions{IncludeState: true})
+	if err != nil || segment == nil {
+		return nil, err
+	}
+	return &model.UpdatedSegment{Segment: *segment, RecalculationRunID: runID}, nil
 }
 
 func (db *DB) ListSegmentVersionRevisions(ctx context.Context, segmentID, actorUserID string, isAdmin bool, limit, offset int) ([]model.SegmentVersionRevision, error) {
@@ -475,26 +845,9 @@ func scanSegmentVersionRevisions(rows pgx.Rows) ([]model.SegmentVersionRevision,
 // A waiting request sees any version committed by the previous writer.
 func (db *DB) ReverseSegment(ctx context.Context, segmentID, actorUserID, expected string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		current, err := lockSegmentForUpdateTx(ctx, tx, segmentID, actorUserID, false)
+		current, state, at, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, actorUserID, expected)
 		if err != nil {
 			return err
-		}
-		if current == nil {
-			return ErrSegmentNotFound
-		}
-		if expected == "" {
-			return ErrSegmentStateRequired
-		}
-		at, err := currentDBTimeTx(ctx, tx)
-		if err != nil {
-			return err
-		}
-		state, err := readSegmentEditState(ctx, tx, segmentID, actorUserID, false, &at)
-		if err != nil {
-			return err
-		}
-		if expected != state.token {
-			return ErrSegmentChanged
 		}
 		switch {
 		case current.mapLift:

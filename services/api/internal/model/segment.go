@@ -138,6 +138,15 @@ type SegmentVersionChange struct {
 	Note         *string `json:"note,omitempty"`
 }
 
+// SegmentVersionUpdate changes the start day and/or note of one segment version.
+type SegmentVersionUpdate struct {
+	State                string           `json:"state"`
+	ValidFromDay         Optional[string] `json:"valid_from_day"`
+	TimeZone             Optional[string] `json:"time_zone"`
+	Note                 Optional[string] `json:"note"`
+	PrivacyZoneConfirmed bool             `json:"privacy_zone_confirmed,omitempty"`
+}
+
 // What a SegmentFieldChange is about.
 const (
 	SegmentChangeConcernsWay   = "way"
@@ -365,14 +374,22 @@ type SegmentLeaderboardQuery struct {
 	LeaderboardEquivalenceGroupID string
 }
 
-// SegmentVersionPeriod is the public part of a version used to compare times.
+// SegmentVersionPeriod is the public part of a version used to compare times
+// and show the version list. Note is set for the owner and admins only.
 type SegmentVersionPeriod struct {
-	ID                 string     `json:"id"`
-	Position           int        `json:"position"`
-	ValidFromAt        *time.Time `json:"valid_from_at"`
-	ValidUntilAt       *time.Time `json:"valid_until_at"`
-	IsCurrent          bool       `json:"is_current"`
-	LeaderboardGroupID string     `json:"leaderboard_group_id"`
+	ID                     string     `json:"id"`
+	Position               int        `json:"position"`
+	ValidFromAt            *time.Time `json:"valid_from_at"`
+	ValidUntilAt           *time.Time `json:"valid_until_at"`
+	IsCurrent              bool       `json:"is_current"`
+	LeaderboardGroupID     string     `json:"leaderboard_group_id"`
+	Surface                string     `json:"surface,omitempty"`
+	SACScale               string     `json:"sac_scale,omitempty"`
+	MTBScale               string     `json:"mtb_scale,omitempty"`
+	DifficultyColor        string     `json:"difficulty_color,omitempty"`
+	ComparableWithPrevious bool       `json:"comparable_with_previous"`
+	Reversed               bool       `json:"reversed"`
+	Note                   *string    `json:"note,omitempty"`
 }
 
 type SegmentLeaderboardDirections struct {

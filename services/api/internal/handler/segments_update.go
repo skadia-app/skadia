@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -100,6 +101,80 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 				h.runSegmentToPrivateRecompute(ctx, jID, id)
 			})
 		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, segment)
+}
+
+func writeSegmentLockConflictError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && (pgErr.Code == "55P03" || pgErr.Code == "40001") {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "lock conflict, please try again", r.URL.Path)
+		return true
+	}
+	return false
+}
+
+func writePatchSegmentVersionError(w http.ResponseWriter, r *http.Request, id, versionID string, err error) {
+	if writeSegmentExposureError(w, r, err) {
+		return
+	}
+	if errors.Is(err, database.ErrSegmentNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment version not found", r.URL.Path)
+		return
+	}
+	if writeSegmentSettingsError(w, r, err) {
+		return
+	}
+	if errors.Is(err, database.ErrSegmentStateRequired) || errors.Is(err, database.ErrSegmentValidation) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+		return
+	}
+	if writeSegmentLockConflictError(w, r, err) {
+		return
+	}
+	slog.Error("patch segment version failed", "segment_id", id, "version_id", versionID, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update segment version", r.URL.Path)
+}
+
+// PatchSegmentVersion updates the start day and/or note of one version of a
+// segment owned by the caller.
+func (h *Handler) PatchSegmentVersion(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	versionID := chi.URLParam(r, "version")
+	if id == "" || versionID == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing segment or version id", r.URL.Path)
+		return
+	}
+	existing := h.visibleSegmentForResults(w, r, id, userID)
+	if existing == nil {
+		return
+	}
+	if existing.CreatedBy != userID {
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "only the owner can edit segment versions", r.URL.Path)
+		return
+	}
+
+	update, ok := httputil.DecodeJSON[model.SegmentVersionUpdate](w, r)
+	if !ok {
+		return
+	}
+
+	segment, err := h.DB.UpdateSegmentVersion(r.Context(), id, versionID, userID, &update)
+	if err != nil {
+		writePatchSegmentVersionError(w, r, id, versionID, err)
+		return
+	}
+	if segment == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		return
+	}
+
+	if segment.RecalculationRunID != nil {
+		h.startSegmentRecalculationRuns("segment-version-start")
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, segment)

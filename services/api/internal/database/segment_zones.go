@@ -3,11 +3,14 @@ package database
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -364,4 +367,123 @@ func confirmSegmentZoneOverlapTx(ctx context.Context, tx pgx.Tx, segmentID, acto
 		return fmt.Errorf("store segment privacy zone confirmation: %w", err)
 	}
 	return nil
+}
+
+// confirmSegmentCourseChangeTx is confirmSegmentZoneOverlapTx for a change of
+// the versions. It asks nothing if others could see a course before and every
+// version whose validity or course changed — together with any version that
+// becomes visible now or later — shares the same line (forwards or backwards)
+// and controls. Untouched already-visible versions do not trigger a prompt on
+// their own. A segment without a valid version before showed no course, and no
+// zone has checked it.
+func confirmSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, before, after SegmentVersionSnapshot, at time.Time, actorID string, confirmed bool) error {
+	visibleBefore := visibleSegmentVersions(before, at)
+	if len(visibleBefore) > 0 {
+		checked := changedSegmentVersions(before, after)
+		if newlyVisible := newlyVisibleSegmentVersions(visibleBefore, visibleSegmentVersions(after, at)); len(newlyVisible) > 0 {
+			checked = append(checked, visibleBefore...)
+			checked = append(checked, newlyVisible...)
+		}
+		unchanged, err := sameSegmentCourse(checked)
+		if err != nil || unchanged {
+			return err
+		}
+	}
+	return confirmSegmentZoneOverlapTx(ctx, tx, after.SegmentID, actorID, confirmed)
+}
+
+func newlyVisibleSegmentVersions(visibleBefore, visibleAfter []SegmentVersionSnapshotRow) []SegmentVersionSnapshotRow {
+	beforeIDs := make(map[string]struct{}, len(visibleBefore))
+	for _, v := range visibleBefore {
+		beforeIDs[v.ID] = struct{}{}
+	}
+	var added []SegmentVersionSnapshotRow
+	for _, v := range visibleAfter {
+		if _, existed := beforeIDs[v.ID]; !existed {
+			added = append(added, v)
+		}
+	}
+	return added
+}
+
+func visibleSegmentVersions(snapshot SegmentVersionSnapshot, at time.Time) []SegmentVersionSnapshotRow {
+	var visible []SegmentVersionSnapshotRow
+	for _, version := range snapshot.Versions {
+		if version.ValidityBasis != "rollback_retired" && (version.ValidUntilAt == nil || version.ValidUntilAt.After(at)) {
+			visible = append(visible, version)
+		}
+	}
+	return visible
+}
+
+func changedSegmentVersions(before, after SegmentVersionSnapshot) []SegmentVersionSnapshotRow {
+	beforeByID := make(map[string]SegmentVersionSnapshotRow, len(before.Versions))
+	for _, v := range before.Versions {
+		beforeByID[v.ID] = v
+	}
+	afterByID := make(map[string]SegmentVersionSnapshotRow, len(after.Versions))
+	for _, v := range after.Versions {
+		afterByID[v.ID] = v
+	}
+	var changed []SegmentVersionSnapshotRow
+	for _, v := range before.Versions {
+		other, ok := afterByID[v.ID]
+		if !ok || !sameSegmentVersionCourseAndValidity(v, other) {
+			changed = append(changed, v)
+		}
+	}
+	for _, v := range after.Versions {
+		other, ok := beforeByID[v.ID]
+		if !ok || !sameSegmentVersionCourseAndValidity(other, v) {
+			changed = append(changed, v)
+		}
+	}
+	return changed
+}
+
+func sameSegmentVersionCourseAndValidity(a, b SegmentVersionSnapshotRow) bool {
+	return equalTimePtr(a.ValidFromAt, b.ValidFromAt) &&
+		equalTimePtr(a.ValidUntilAt, b.ValidUntilAt) &&
+		a.ValidityBasis == b.ValidityBasis &&
+		a.TrackGeoJSON == b.TrackGeoJSON &&
+		slices.EqualFunc(a.Controls, b.Controls, sameCheckpointArea)
+}
+
+func equalTimePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// sameSegmentCourse reports whether all versions have the same line, forwards
+// or backwards, and the same controls.
+func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
+	var first [][]float64
+	for i, version := range versions {
+		var line struct {
+			Coordinates [][]float64 `json:"coordinates"`
+		}
+		if err := json.Unmarshal([]byte(version.TrackGeoJSON), &line); err != nil {
+			return false, fmt.Errorf("decode segment version track: %w", err)
+		}
+		if i == 0 {
+			first = line.Coordinates
+			continue
+		}
+		reversed := slices.Clone(line.Coordinates)
+		slices.Reverse(reversed)
+		if !reflect.DeepEqual(line.Coordinates, first) && !reflect.DeepEqual(reversed, first) {
+			return false, nil
+		}
+		if !slices.EqualFunc(version.Controls, versions[0].Controls, sameCheckpointArea) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func sameCheckpointArea(a, b model.CheckpointControl) bool {
+	return a.GeometryShape == b.GeometryShape && string(a.Geometry) == string(b.Geometry) &&
+		reflect.DeepEqual(a.HitRadiusM, b.HitRadiusM) && reflect.DeepEqual(a.AreaRadiusM, b.AreaRadiusM)
 }

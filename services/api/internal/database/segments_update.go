@@ -326,6 +326,20 @@ func parseSegmentVersionDay(day, zone string) (time.Time, error) {
 	return start, nil
 }
 
+func normalizeSegmentVersionNote(raw *string, field string) (*string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if utf8.RuneCountInString(trimmed) > maxSegmentVersionNoteRunes {
+		return nil, fmt.Errorf("%w: %s must be at most %d characters", ErrSegmentValidation, field, maxSegmentVersionNoteRunes)
+	}
+	if trimmed == "" {
+		return nil, nil
+	}
+	return &trimmed, nil
+}
+
 func parseSegmentVersionChange(change *model.SegmentVersionChange) (parsedSegmentVersionChange, error) {
 	if change == nil {
 		return parsedSegmentVersionChange{}, nil
@@ -344,15 +358,9 @@ func parseSegmentVersionChange(change *model.SegmentVersionChange) (parsedSegmen
 		if err != nil {
 			return parsedSegmentVersionChange{}, fmt.Errorf("%w: %w", ErrSegmentValidation, err)
 		}
-		var note *string
-		if change.Note != nil {
-			trimmed := strings.TrimSpace(*change.Note)
-			if utf8.RuneCountInString(trimmed) > maxSegmentVersionNoteRunes {
-				return parsedSegmentVersionChange{}, fmt.Errorf("%w: version_change.note must be at most %d characters", ErrSegmentValidation, maxSegmentVersionNoteRunes)
-			}
-			if trimmed != "" {
-				note = &trimmed
-			}
+		note, err := normalizeSegmentVersionNote(change.Note, "version_change.note")
+		if err != nil {
+			return parsedSegmentVersionChange{}, err
 		}
 		decision := "version_specific"
 		if *change.Comparable {
