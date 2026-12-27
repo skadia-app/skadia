@@ -216,3 +216,103 @@ func mergeInRecordingGroup(t *testing.T, h *Handler, userID, groupID string, sou
 	}
 	return merged.ID
 }
+
+// A membership can commit while the request is waiting for the group lock.
+// Only a fresh confirmation may admit the new recording.
+func TestAddGroupMember_ConfirmedMembers(t *testing.T) {
+	pool := fusionTestPool(t)
+	t.Cleanup(shutdown.Reset)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	user := insertTestUser(t, pool)
+	a, b := insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)
+	c, joiner := insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)
+	group, err := db.CreateRecordingGroup(t.Context(), user, []string{a, b}, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	join := func(ids ...string) *httptest.ResponseRecorder {
+		return requestRecordingGroup(t, h.AddGroupMember, user, group.ID, map[string]any{
+			"activity_id": joiner, "activity_ids": ids,
+		})
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := db.AddRecordingGroupMemberTx(t.Context(), tx, group.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response <- join(a, b) }()
+	waitForBlocked(t, pool, tx.Conn().PgConn().PID())
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, rr := range []*httptest.ResponseRecorder{<-response, join(a, b, joiner), join([]string{}...)} {
+		if rr.Code != http.StatusConflict || problemCode(t, rr) != "groups_changed" {
+			t.Fatalf("want 409 groups_changed, got %d %s", rr.Code, rr.Body)
+		}
+	}
+	if rr := join("invalid"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid confirmation: %d", rr.Code)
+	}
+	if members, err := db.GetRecordingGroupMembers(t.Context(), group.ID); err != nil || len(members) != 3 {
+		t.Fatalf("members = %d, err %v; want three unchanged members", len(members), err)
+	}
+	if rr := join(c, a, b); rr.Code != http.StatusOK {
+		t.Fatalf("fresh confirmation: %d %s", rr.Code, rr.Body)
+	}
+	if members, err := db.GetRecordingGroupMembers(t.Context(), group.ID); err != nil || len(members) != 4 {
+		t.Fatalf("members = %d, err %v; want four members", len(members), err)
+	}
+}
+
+func TestAddGroupMember_ConfirmedOwnershipAndLocks(t *testing.T) {
+	pool := fusionTestPool(t)
+	t.Cleanup(shutdown.Reset)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	user, other := insertTestUser(t, pool), insertTestUser(t, pool)
+	ids := []string{insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)}
+	group, err := db.CreateRecordingGroup(t.Context(), user, ids, ids[0], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := insertMinimalActivity(t, db, other)
+	// Check the transaction itself, independently of the handler's preflight.
+	for _, tc := range []struct {
+		account string
+		want    error
+	}{{other, database.ErrNotFound}, {user, database.ErrActivityNotFound}} {
+		if joined, err := db.JoinConfirmedRecordingGroup(t.Context(), tc.account, group.ID, foreign, ids); joined || !errors.Is(err, tc.want) {
+			t.Errorf("joined = %v, err = %v; want %v", joined, err, tc.want)
+		}
+		rr := requestRecordingGroup(t, h.AddGroupMember, tc.account, group.ID, map[string]any{
+			"activity_id": foreign, "activity_ids": ids,
+		})
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("foreign resource: status = %d, want 403", rr.Code)
+		}
+	}
+
+	joiner := insertMinimalActivity(t, db, user)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), "SELECT id FROM activities WHERE id=$1 FOR UPDATE", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	rr := requestRecordingGroup(t, h.AddGroupMember, user, group.ID, map[string]any{
+		"activity_id": joiner, "activity_ids": ids,
+	})
+	if rr.Code != http.StatusConflict || problemCode(t, rr) != fusionCodeBusy {
+		t.Fatalf("locked member: status = %d, want 409 fusion_busy", rr.Code)
+	}
+	if members, err := db.GetRecordingGroupMembers(t.Context(), group.ID); err != nil || len(members) != len(ids) {
+		t.Fatalf("members = %d, err %v; want unchanged group", len(members), err)
+	}
+}

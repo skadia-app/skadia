@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -43,8 +42,11 @@ func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, sour
 	if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
 		return nil, err
 	}
-	members, err := lockMergeMembersTx(ctx, tx, userID, groups, confirmed)
+	members, err := lockConfirmedMembersTx(ctx, tx, userID, groups, confirmed, nil)
 	if err != nil {
+		return nil, err
+	}
+	if err := rejectMultisportLegsTx(ctx, tx, members.ids); err != nil {
 		return nil, err
 	}
 	keep, err := getRecordingGroup(ctx, tx, target)
@@ -121,46 +123,7 @@ func checkGroupRestoreTx(ctx context.Context, tx pgx.Tx, userID string) error {
 	return nil
 }
 
-type mergeMembers struct {
-	ids    []string
-	origin map[string]string
-}
-
-func (m mergeMembers) hasPrimary(g *RecordingGroup) bool {
-	return g != nil && g.PrimaryActivityID != nil && m.origin[*g.PrimaryActivityID] == g.ID
-}
-
-// Group locks fence inserts. Lock the memberships against removal as well,
-// and check ownership of every actual member, including ones omitted by the caller.
-func lockMergeMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, confirmed []string) (mergeMembers, error) {
-	var m mergeMembers
-	rows, err := tx.Query(ctx, `SELECT activity_id::text, group_id::text FROM recording_group_members
-		WHERE group_id = ANY($1::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`, groups)
-	if err != nil {
-		return m, err
-	}
-	m.origin = make(map[string]string)
-	var activity, group string
-	if _, err := pgx.ForEachRow(rows, []any{&activity, &group}, func() error {
-		m.ids = append(m.ids, activity)
-		m.origin[activity] = group
-		return nil
-	}); err != nil {
-		return m, fmt.Errorf("lock group memberships: %w", err)
-	}
-	if err := lockRecordingGroupActivitiesTx(ctx, tx, userID, nil, m.ids, "FOR UPDATE OF a NOWAIT"); err != nil {
-		if errors.Is(err, ErrActivityNotFound) {
-			return m, ErrNotFound
-		}
-		return m, err
-	}
-	if !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
-		return m, ErrRecordingGroupsChanged
-	}
-	return m, rejectMultisportLegsTx(ctx, tx, m.ids)
-}
-
-func setMergedPrimaryTx(ctx context.Context, tx pgx.Tx, keep, remove *RecordingGroup, members mergeMembers) error {
+func setMergedPrimaryTx(ctx context.Context, tx pgx.Tx, keep, remove *RecordingGroup, members confirmedMembers) error {
 	previous := []string{*keep.PrimaryActivityID, *remove.PrimaryActivityID}
 	choice, candidates := PrimaryChoiceAuto, members.ids
 	for _, origin := range []string{PrimaryChoiceUser, PrimaryChoiceLegacy} {

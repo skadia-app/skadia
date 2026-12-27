@@ -170,7 +170,7 @@ func (db *DB) lockMatchingPeers(ctx context.Context, tx pgx.Tx, userID, groupID 
 	if groupID == "" {
 		return nil, lockRecordingGroupCandidatesTx(ctx, tx, userID, candidates)
 	}
-	if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, candidates); err != nil {
+	if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, candidates, nil); err != nil {
 		return nil, err
 	}
 	members, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
