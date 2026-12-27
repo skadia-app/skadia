@@ -7,10 +7,6 @@ BEGIN
         AND starts_with(polname,'sk_rule_') LOOP
         PERFORM clear_policies(r.polrelid);
     END LOOP;
-    FOR r IN SELECT p.polname,p.polrelid FROM previous_policy x JOIN pg_policy p
-        ON p.oid=x.policy AND p.polrelid=x.relation AND p.polroles=x.roles LOOP
-        EXECUTE format('ALTER POLICY %I ON %s TO PUBLIC',r.polname,r.polrelid::regclass);
-    END LOOP;
     FOR r IN SELECT relation FROM previous JOIN application_relations c ON c.oid=relation
         WHERE c.relrowsecurity AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid=relation) LOOP
         EXECUTE format('ALTER TABLE %s DISABLE ROW LEVEL SECURITY',r.relation::regclass);
@@ -39,8 +35,8 @@ $$;
 DELETE FROM routine WHERE signature LIKE 'skadia_task.%';
 DROP FUNCTION apply_table(class), withdraw(text), resolve_table(text), record_state(class), account_rights(class), task_rights(class,boolean), actual(class),
     wanted(class), links(class,text,boolean), condition(class), install_guard(class), clear_policies(regclass),
-    columns_of(regclass,name[]), reject_update(), auxiliary_state(), extras(), release(text[]), restore(),
+    row_policy(regclass,text,text,text,text), columns_of(regclass,name[]), reject_update(), auxiliary_state(), extras(), release(text[]), restore(),
     install_roles(), names(text[]), map_ddl();
 DROP PROCEDURE apply_rules();
-DROP VIEW owned_sequences, partition_grants, identities, legacy_roles;
-DROP TABLE predicate_revision, installation, applied, released, previous, previous_policy, previous_execute;
+DROP VIEW overlapping_policies, owned_sequences, partition_grants, identities, legacy_roles;
+DROP TABLE predicate_revision, installation, applied, released, previous, previous_execute;

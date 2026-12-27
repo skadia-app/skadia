@@ -16,7 +16,6 @@ CREATE TABLE released (rel text PRIMARY KEY);
 -- Only rollback consumes these object identities. Renaming a table or policy
 -- preserves its identity, replacing it does not.
 CREATE TABLE previous (relation oid PRIMARY KEY);
-CREATE TABLE previous_policy (policy oid PRIMARY KEY, relation oid NOT NULL, roles oid[] NOT NULL);
 CREATE TABLE previous_execute AS SELECT signature FROM routine JOIN pg_proc ON oid=to_regprocedure(signature)
 WHERE EXISTS (SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) WHERE grantee=0);
 
@@ -206,12 +205,29 @@ CREATE FUNCTION clear_policies(tab regclass) RETURNS void LANGUAGE plpgsql
 SET search_path=pg_catalog,public,skadia_rules,pg_temp AS $$
 DECLARE p record;
 BEGIN
-    FOR p IN SELECT * FROM pg_policy WHERE polrelid=tab LOOP
-        IF starts_with(p.polname,'sk_rule_') OR EXISTS (
-            SELECT FROM identities WHERE dbrole::regrole::oid=ANY(p.polroles)) THEN
-            EXECUTE format('DROP POLICY %I ON %s',p.polname,tab);
-        END IF;
+    FOR p IN SELECT polname FROM pg_policy WHERE polrelid=tab AND starts_with(polname,'sk_rule_') LOOP
+        EXECUTE format('DROP POLICY %I ON %s',p.polname,tab);
     END LOOP;
+END
+$$;
+
+-- Generated roles have no memberships. Only PUBLIC or a direct assignment
+-- can add another permissive predicate to a generated role's command.
+CREATE VIEW overlapping_policies AS
+SELECT p.* FROM pg_policy p WHERE p.polpermissive AND starts_with(p.polname,'sk_rule_')
+    AND EXISTS (SELECT FROM pg_policy q WHERE q.polrelid=p.polrelid AND q.polpermissive
+        AND NOT starts_with(q.polname,'sk_rule_') AND (0=ANY(q.polroles) OR p.polroles && q.polroles)
+        AND (p.polcmd='*' OR q.polcmd='*' OR p.polcmd=q.polcmd));
+
+CREATE FUNCTION row_policy(tab regclass, label text, actors text, cmd text, clauses text) RETURNS void LANGUAGE plpgsql
+SET search_path=pg_catalog,public,skadia_rules,pg_temp AS $$
+DECLARE policy_name text := 'sk_rule_'||label;
+BEGIN
+    EXECUTE format('CREATE POLICY %I ON %s FOR %s TO %s %s',policy_name,tab,cmd,actors,clauses);
+    IF EXISTS (SELECT FROM overlapping_policies WHERE polrelid=tab AND polname=policy_name) THEN
+        EXECUTE format('CREATE POLICY %I ON %s AS RESTRICTIVE FOR %s TO %s %s',
+            'sk_rule_limit_'||label,tab,cmd,actors,clauses);
+    END IF;
 END
 $$;
 
@@ -238,10 +254,15 @@ BEGIN
         EXECUTE format('REVOKE ALL ON %s FROM PUBLIC,%s',tab,names());
     ELSIF r.kind<>'catalog' THEN
         cond := condition(r);
-        EXECUTE format('CREATE POLICY sk_rule_account ON %s TO %s USING (%s) WITH CHECK (%s)',
-            tab,accounts,cond,concat_ws(' AND ',cond,links(r,r.rel,false)));
+        rights := format('WITH CHECK (%s)',concat_ws(' AND ',cond,links(r,r.rel,false)));
         IF r.kind='mixed' THEN
-            EXECUTE format('CREATE POLICY sk_rule_general ON %s FOR SELECT TO %s USING (%I IS NULL)',tab,accounts,r.col);
+            -- Combine the two read paths before applying a restrictive copy.
+            PERFORM row_policy(tab,'account',accounts,'SELECT',format('USING ((%s) OR %I IS NULL)',cond,r.col));
+            PERFORM row_policy(tab,'account_insert',accounts,'INSERT',rights);
+            PERFORM row_policy(tab,'account_update',accounts,'UPDATE',format('USING (%s) %s',cond,rights));
+            PERFORM row_policy(tab,'account_delete',accounts,'DELETE',format('USING (%s)',cond));
+        ELSE
+            PERFORM row_policy(tab,'account',accounts,'ALL',format('USING (%s) %s',cond,rights));
         END IF;
     END IF;
     SELECT * INTO lim FROM tool_limit WHERE rel=r.rel;
@@ -283,8 +304,8 @@ BEGIN
     FOR p IN SELECT *,skadia_db_role('sk_task_'||task) AS dbrole FROM purpose WHERE rel=r.rel LOOP
         EXECUTE format('GRANT %s ON %s TO %I',p.rights,tab,p.dbrole);
         IF secured THEN
-            EXECUTE format('CREATE POLICY %I ON %s TO %I USING (%4$s) WITH CHECK (%4$s)',
-                'sk_rule_'||p.task,tab,p.dbrole,coalesce(p.rows_only,'true'));
+            PERFORM row_policy(tab,p.task,quote_ident(p.dbrole),'ALL',
+                format('USING (%1$s) WITH CHECK (%1$s)',coalesce(p.rows_only,'true')));
         ELSIF p.rows_only IS NOT NULL THEN
             RAISE EXCEPTION 'Register a table with row security for the restricted task on %.',r.rel;
         END IF;
@@ -383,19 +404,13 @@ CREATE FUNCTION apply_table(r skadia_rules.class) RETURNS void LANGUAGE plpgsql
 SET search_path=pg_catalog,public,skadia_rules,pg_temp AS $$
 DECLARE
     tab regclass := r.rel::regclass;
-    secured boolean; pol record; obj regclass; writers text;
+    secured boolean; obj regclass; writers text;
 BEGIN
     PERFORM withdraw(r.rel);
     IF r.blocked THEN
         PERFORM record_state(r);
         RETURN;
     END IF;
-    FOR pol IN SELECT oid,polname FROM pg_policy WHERE polrelid=tab AND 0=ANY(polroles) LOOP
-        EXECUTE format('ALTER POLICY %I ON %s TO %s',pol.polname,tab,concat_ws(',',quote_ident(current_user),
-            (SELECT string_agg(quote_ident(rolname),',') FROM legacy_roles WHERE rolname<>current_user)));
-        INSERT INTO previous_policy SELECT oid,polrelid,polroles FROM pg_policy WHERE oid=pol.oid
-            ON CONFLICT (policy) DO UPDATE SET roles=excluded.roles;
-    END LOOP;
     SELECT relrowsecurity INTO secured FROM pg_class WHERE oid=tab;
     IF (NOT r.guarded AND r.kind IN ('own','parent','mixed')) OR
         EXISTS (SELECT FROM purpose WHERE rel=r.rel AND rows_only IS NOT NULL) THEN

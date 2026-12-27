@@ -19,6 +19,15 @@ DO $$
 DECLARE
     t record; bad text; permitted boolean; actor record; stmt text; target regclass; lock_col name;
 BEGIN
+    SELECT format('Missing restrictive copy of %s on %s',p.polname,p.polrelid::regclass) INTO bad
+    FROM overlapping_policies p WHERE NOT EXISTS (
+        SELECT FROM pg_policy q WHERE q.polrelid=p.polrelid AND NOT q.polpermissive
+          AND q.polname='sk_rule_limit_'||substr(p.polname,length('sk_rule_')+1)
+          AND q.polcmd=p.polcmd AND q.polroles=p.polroles
+          AND pg_get_expr(q.polqual,q.polrelid) IS NOT DISTINCT FROM pg_get_expr(p.polqual,p.polrelid)
+          AND pg_get_expr(q.polwithcheck,q.polrelid) IS NOT DISTINCT FROM pg_get_expr(p.polwithcheck,p.polrelid))
+    LIMIT 1;
+    IF bad IS NOT NULL THEN RAISE EXCEPTION '%',bad; END IF;
     SELECT format('Add a %s policy on %s for %s or revoke the grant.',op,c.relname,l.rolname) INTO bad
     FROM application_relations c CROSS JOIN legacy_roles l CROSS JOIN
         (VALUES ('SELECT','r'),('INSERT','a'),('UPDATE','w'),('DELETE','d')) cmd(op,code)

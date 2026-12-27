@@ -224,8 +224,40 @@ func TestMigration_AccountRules_RoundTrip(t *testing.T) {
 	if err := Run(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	execRuleSQL(t, pool, `CREATE POLICY later ON synthetic_policy USING (false);
-        SELECT skadia_rules.apply_table(c) FROM skadia_rules.class c WHERE rel='synthetic_policy';
+	execRuleSQL(t, pool, `INSERT INTO synthetic_policy VALUES (gen_random_uuid()),(gen_random_uuid());
+        CREATE POLICY later ON synthetic_policy USING (true) WITH CHECK (true)`)
+	checkLimit := func(change string) {
+		t.Helper()
+		if _, err := exerciseRules(t, pool, "rights", change); err == nil || !strings.Contains(err.Error(), "Missing restrictive copy") {
+			t.Fatalf("expected a missing restrictive policy: %v", err)
+		}
+	}
+	checkLimit("")
+	if err := Run(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	checkLimit(`DROP POLICY sk_rule_limit_account ON synthetic_policy;
+        DO $$ BEGIN
+            EXECUTE format('SET LOCAL ROLE %I',skadia_db_role('skadia_account'));
+            IF (SELECT count(*) FROM synthetic_policy)<>2 THEN RAISE EXCEPTION 'expected both rows without the limit'; END IF;
+            INSERT INTO synthetic_policy VALUES (gen_random_uuid());
+            RESET ROLE;
+        END $$`)
+	execRuleSQL(t, pool, `DO $$
+        DECLARE owner_id uuid := (SELECT user_id FROM synthetic_policy LIMIT 1);
+        BEGIN
+            PERFORM set_config('app.current_user_id',owner_id::text,true);
+            EXECUTE format('SET LOCAL ROLE %I',skadia_db_role('skadia_account'));
+            IF (SELECT count(*) FROM synthetic_policy)<>1 OR EXISTS (
+                SELECT FROM synthetic_policy WHERE user_id<>owner_id)
+            THEN RAISE EXCEPTION 'expected only the current account'; END IF;
+            BEGIN
+                INSERT INTO synthetic_policy VALUES (gen_random_uuid());
+                RAISE EXCEPTION 'expected the account check on insert';
+            EXCEPTION WHEN insufficient_privilege THEN NULL;
+            END;
+            RESET ROLE;
+        END $$;
         ALTER POLICY later ON synthetic_policy RENAME TO renamed;
         ALTER TABLE synthetic_initial RENAME TO synthetic_final`)
 	all, err := embeddedMigrations()
