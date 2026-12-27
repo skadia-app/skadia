@@ -117,7 +117,7 @@ func TestImportedMovingTimeUsesCurrentManualChoice(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = e.svc.replaceActivityLocked(e.ctx, stale, incoming, true)
+				err = e.svc.replaceActivityLocked(e.ctx, stale, incoming, true, nil)
 				unlock()
 				if err != nil {
 					t.Fatal(err)

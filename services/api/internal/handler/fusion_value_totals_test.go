@@ -350,7 +350,7 @@ func TestFusionMergeMultisportRoundTrip(t *testing.T) {
 				return &model.ActivityData{FileFormat: "fit", SportType: "cycling", IsElectric: start != 0, StartedAt: points[0].Time, EndedAt: points[29].Time, ElapsedTimeS: 29, MovingTimeS: 29, HasGPS: true, Streams: points}
 			}
 			svc := importer.NewService(e.db, nil, nil)
-			multi, err := svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg(0), leg(32)}, nil, "original", "", "fit", "sample.fit", importer.ImportMetadata{ConflictStrategy: importer.StrategySkip})
+			multi, err := svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg(0), leg(32)}, nil, "original", "fit", "sample.fit", importer.ImportMetadata{ConflictStrategy: importer.StrategySkip})
 			if err != nil {
 				t.Fatal(err)
 			}

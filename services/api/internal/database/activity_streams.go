@@ -255,17 +255,10 @@ func getStreamPointsLightweight(ctx context.Context, q Querier, activityID strin
 	return points, nil
 }
 
-// CountStreamChannels returns the number of distinct non-NULL sensor channels
+// countStreamChannels returns the number of distinct non-NULL sensor channels
 // present in the activity_streams for the given activity (0–6). Power and
 // cadence count from the first value above 0, see activityutil.FillPower and
 // activityutil.ClearIdleCadence.
-func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, error) {
-	return countStreamChannels(ctx, db.Pool, activityID)
-}
-
-// countStreamChannels is CountStreamChannels on q, bounded by the stored
-// stream time range when that is valid (loadActivityStreamRows). Without
-// rows the count is 0, the aggregate's value over no rows.
 func countStreamChannels(ctx context.Context, q Querier, activityID string) (int, error) {
 	var count int
 	err := loadActivityStreamRows(ctx, q, activityID, `

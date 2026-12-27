@@ -102,7 +102,8 @@ type FileEntry struct {
 	// independently of each other. Media and documents always are.
 	DistinctUpload bool
 	// OncePerContent returns the record of an active file of the same user and
-	// type with the same content, if there is one, instead of storing it again.
+	// type with the same content. Activity originals also have to belong to
+	// the same activity.
 	OncePerContent bool
 	// QuotaCreditFileID lets callers replace/assign one already-active file
 	// without temporarily mutating its status just to pass the quota precheck.
@@ -118,6 +119,8 @@ func (e FileEntry) hasOwnObject() bool {
 
 // FileRecord is a registry entry returned from Put()/List().
 type FileRecord struct {
+	// Reused is set only by Put when the caller did not create this record.
+	Reused         bool `json:"-"`
 	ID             string
 	UserID         string
 	FileType       string

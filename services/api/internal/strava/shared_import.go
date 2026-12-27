@@ -1,7 +1,6 @@
 package strava
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -36,23 +35,13 @@ type recordingFile struct {
 func (f recordingFile) store(params ImportParams, tags shadowfs.ActivitySchemaTagsInput) (store func(context.Context) (string, error), failure func() string) {
 	reason := importutil.FailedEntryNotSaved
 	failure = func() string { return reason }
-	if params.ShadowFS == nil {
+	save := importer.RecordingStore(params.ShadowFS, params.UserID, f.name, f.hash, f.content, tags)
+	if save == nil {
 		return nil, failure
 	}
-	contentType := "application/octet-stream"
-	if f.format == "gpx" || f.format == "tcx" {
-		contentType = "application/xml"
-	}
 	return func(ctx context.Context) (string, error) {
-		rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      params.UserID,
-			FileType:    "activity",
-			ContentType: contentType,
-			FileName:    f.name,
-			SizeBytes:   int64(len(f.content)),
-			FileHash:    f.hash,
-			Tags:        shadowfs.ActivitySchemaTags(tags),
-		}, bytes.NewReader(f.content))
+		// The first part acquires ownership when it links the file.
+		rec, err := save(ctx, "", "")
 		if err != nil {
 			reason = importutil.FailedFileNotStored
 			return "", err

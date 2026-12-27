@@ -43,8 +43,11 @@ func (db *DB) replaceActivityMetrics(ctx context.Context, userID, id string, dat
 	snapshot := *data
 	var change TotalsChange
 	err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
-		var err error
-		change, err = db.replaceActivityMetricsTx(ctx, tx, userID, id, &snapshot, opt)
+		stored, err := lockImportedActivity(ctx, tx, userID, id)
+		if err != nil {
+			return err
+		}
+		change, err = db.replaceActivityMetricsTx(ctx, tx, stored, &snapshot, opt)
 		return err
 	})
 	if err != nil {
@@ -58,7 +61,7 @@ func (db *DB) replaceActivityMetrics(ctx context.Context, userID, id string, dat
 	return db.AfterTotalsChange(ctx, change)
 }
 
-func (db *DB) replaceActivityMetricsTx(ctx context.Context, tx pgx.Tx, userID, id string, data *model.ActivityData, opt replacementOptions) (TotalsChange, error) {
+func (db *DB) replaceActivityMetricsTx(ctx context.Context, tx pgx.Tx, stored *model.Activity, data *model.ActivityData, opt replacementOptions) (TotalsChange, error) {
 	var pending string
 	var unavailable []string
 	if opt.postProcess {
@@ -66,10 +69,8 @@ func (db *DB) replaceActivityMetricsTx(ctx context.Context, tx pgx.Tx, userID, i
 		unavailable = ImportRuleSources()
 	}
 	data.ImportPendingHash = pending
-	stored, err := lockImportedActivity(ctx, tx, userID, id)
-	if err != nil {
-		return TotalsChange{}, err
-	}
+	userID, id := stored.UserID, stored.ID
+	var err error
 	var windowChanged bool
 	if !opt.postProcess {
 		if !stored.CanRestoreStandalone() {

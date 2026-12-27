@@ -690,7 +690,7 @@ func TestStoredRecordingGetsRowMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		hash := sha256.Sum256(file)
-		result, err := svc.ProcessMultisport(t.Context(), i.user, sessions, file, hex.EncodeToString(hash[:]), "", "fit", "synthetic.fit", meta)
+		result, err := svc.ProcessMultisport(t.Context(), i.user, sessions, file, hex.EncodeToString(hash[:]), "fit", "synthetic.fit", meta)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -761,6 +761,56 @@ func TestResumedRecordingCountsAsImported(t *testing.T) {
 	for n, imported := range []int{1, 0} {
 		if r := i.strava(file, enrich, "Triathlon"); r.Imported != imported || r.Skipped != 1-imported || len(r.Errors) != 0 {
 			t.Fatalf("retry %d = %+v, want %d imported", n+1, r, imported)
+		}
+	}
+}
+
+func TestUnsplitRecordingCompletesWithTakenID(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		i := newSportImport(t)
+		svc := importer.NewService(i.db, i.fs, nil)
+		defer svc.Close()
+		file := twoSessionFIT(t, sportImportStart, 1, true)
+		sum := sha256.Sum256(file)
+		hash := hex.EncodeToString(sum[:])
+		data := &model.ActivityData{SportType: "cycling", StartedAt: sportImportStart, FileHash: hash}
+		if pending {
+			data.ImportPendingHash = hash
+		}
+		original, err := i.db.InsertActivity(t.Context(), i.user, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := i.db.Pool.Exec(t.Context(), `INSERT INTO activities(user_id,file_hash,sport_type,started_at,strava_activity_id) VALUES($1,'another','running',now(),311)`, i.user); err != nil {
+			t.Fatal(err)
+		}
+		sessions, err := fitimport.ParseMultiSessionFIT(file, "legs.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := importer.ImportMetadata{ConflictStrategy: importer.StrategyReplaceAll, StravaActivityID: 311, RecordingDescription: "Morning ride"}
+		if pending {
+			meta.ConflictStrategy = importer.StrategySkip
+		}
+		run := func(fs shadowfs.ShadowFS) (*importer.MultisportResult, error) {
+			meta.SaveOriginal = importer.RecordingStore(fs, i.user, "legs.fit", hash, file, importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions))
+			return svc.ProcessMultisport(t.Context(), i.user, sessions, file, hash, "fit", "legs.fit", meta)
+		}
+		_, err = run(failingOnce{i.fs, new(bool)})
+		if err == nil {
+			t.Error("storage failure ignored")
+		}
+		old, err := i.db.GetActivity(t.Context(), original.ID)
+		if err != nil || old.Description != nil || old.StravaActivityID != nil {
+			t.Fatalf("changed before storage: %v", err)
+		}
+		res, err := run(i.fs)
+		if err != nil || !res.IDTaken || !res.RecordingStored || !res.Unsplit || res.RecordingReplaced {
+			t.Errorf("pending=%t: %+v %v", pending, res, err)
+		}
+		a, err := i.db.GetActivity(t.Context(), original.ID)
+		if err != nil || a.ImportPendingHash != nil || a.Description == nil || *a.Description != "Morning ride" || a.StravaActivityID != nil {
+			t.Errorf("missing description or wrong ID: %v", err)
 		}
 	}
 }

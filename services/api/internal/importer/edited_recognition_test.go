@@ -85,7 +85,7 @@ func TestTrimmedMultisportLegIsRecognised(t *testing.T) {
 				indoor.Streams = append(indoor.Streams, model.StreamPoint{Time: at, HeartRate: new(int16(110))})
 			}
 			res, err := e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{e.wholeRecording(""), indoor}, nil,
-				"recording", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+				"recording", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
 			if err != nil || len(res.Children) != 2 {
 				t.Fatalf("import: %+v, %v", res, err)
 			}

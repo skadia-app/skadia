@@ -24,9 +24,13 @@ func scanFileRecord(row pgx.Row) (FileRecord, error) {
 // findContent returns the oldest active file of the entry's user and type with
 // this content, or pgx.ErrNoRows.
 func findContent(ctx context.Context, q database.Querier, entry FileEntry, hash string) (FileRecord, error) {
-	return scanFileRecord(q.QueryRow(ctx, `SELECT `+fileRecordColumns+` FROM user_files
+	rec, err := scanFileRecord(q.QueryRow(ctx, `SELECT `+fileRecordColumns+` FROM user_files
 		WHERE user_id = $1 AND file_type = $2 AND file_hash = $3 AND status = 'active'
-		ORDER BY created_at, id LIMIT 1`, entry.UserID, entry.FileType, hash))
+		  AND (file_type <> 'activity' OR
+		       (parent_type IS NOT DISTINCT FROM $4 AND parent_id IS NOT DISTINCT FROM $5))
+		ORDER BY created_at, id LIMIT 1`, entry.UserID, entry.FileType, hash, entry.ParentType, entry.ParentID))
+	rec.Reused = err == nil
+	return rec, err
 }
 
 // listRecords queries user_files from the DB. Used by both backends.

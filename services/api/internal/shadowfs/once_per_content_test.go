@@ -368,3 +368,54 @@ func TestPutOncePerContentRaces(t *testing.T) {
 		checkStored(t, r, rec) // still registered
 	})
 }
+
+func TestActivityContentBelongsToOneOwner(t *testing.T) {
+	for _, target := range []string{"local", "s3"} {
+		t.Run(target, func(t *testing.T) {
+			ctx := t.Context()
+			base := t.TempDir()
+			body := []byte("activity file")
+			fs := onceTestStore(t, target, base, NewLocalBackend(base), int64(2*len(body)))
+			entry := putStreamActivityEntry(createPutStreamTestUser(t), body)
+			entry.DistinctUpload, entry.OncePerContent = true, true
+			entry.ParentType = new("activity")
+			owner := func() string {
+				var id string
+				if err := fs.pool.QueryRow(ctx, `INSERT INTO activities(user_id,started_at,sport_type)
+ VALUES ($1,now(),'running') RETURNING id`, entry.UserID).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			put := func(id string, reused bool) FileRecord {
+				t.Helper()
+				entry.ParentID = &id
+				rec, err := fs.Put(ctx, entry, bytes.NewReader(body))
+				if err != nil || rec.Reused != reused {
+					t.Fatalf("reuse=%v, want %v: %v", rec.Reused, reused, err)
+				}
+				return rec
+			}
+			a, b := owner(), owner()
+			first := put(a, false)
+			second := put(b, false)
+			if first.ID == second.ID || first.StoragePath == second.StoragePath || put(a, true).ID != first.ID {
+				t.Fatal("original shared across activities or stored twice")
+			}
+			if err := fs.Archive(ctx, entry.UserID, first.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if again := put(a, false); again.ID == first.ID || target == "s3" && again.StoragePath == first.StoragePath {
+				t.Fatal("reused an archived object")
+			}
+			entry.QuotaCreditFileID = second.ID
+			entry.ParentID = new(uuid.NewString())
+			if _, err := fs.Put(ctx, entry, bytes.NewReader(body)); !errors.Is(err, ErrOriginalOwnerGone) {
+				t.Fatalf("missing owner: %v", err)
+			}
+			if got := countFiles(t, base); got != 3 {
+				t.Fatalf("%d files, want two active and one archived", got)
+			}
+		})
+	}
+}

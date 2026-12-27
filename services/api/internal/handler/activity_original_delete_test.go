@@ -666,30 +666,18 @@ func TestActivityDeleteAfterImporterReplacement(t *testing.T) {
 		sum := sha256.Sum256(payload)
 		hash := hex.EncodeToString(sum[:])
 		data := makeData(hash, hr)
-		res, err := svc.ProcessActivity(ctx, f.user, data, payload, importer.ImportMetadata{
-			SourcePlatform:   "upload",
-			ConflictStrategy: strategy,
+		res, err := svc.FinishActivity(ctx, f.user, data, payload, "fit", filename, importer.ImportMetadata{
+			SourcePlatform: "upload", ConflictStrategy: strategy,
+			SaveOriginal: importer.RecordingStore(f.h.ShadowFS, f.user, filename, hash, payload, importer.ActivitySchemaTagsInputFromData("fit", "upload", data)),
 		})
-		if err != nil {
-			t.Fatalf("ProcessActivity(%s): %v", filename, err)
+		if err != nil || !res.RecordingStored {
+			t.Fatalf("import %s: %+v %v", filename, res, err)
 		}
-		if !res.ShouldPostProcess() {
-			t.Fatalf("ProcessActivity(%s): status=%q did not request post-process", filename, res.Status)
+		a, err := f.db.GetActivity(ctx, res.ActivityID)
+		if err != nil || a.FileID == nil {
+			t.Fatalf("read installed file: %v", err)
 		}
-		rec, err := f.h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID: f.user, FileType: "activity", ContentType: "application/octet-stream",
-			FileName: filename, SizeBytes: int64(len(payload)), FileHash: hash,
-			Tags: shadowfs.ActivitySchemaTags(shadowfs.ActivitySchemaTagsInput{
-				Format: "fit", Source: "upload", StartedAt: start, SportType: "cycling",
-			}),
-		}, bytes.NewReader(payload))
-		if err != nil {
-			t.Fatalf("Put(%s): %v", filename, err)
-		}
-		if err := svc.PostProcess(ctx, f.user, res.ActivityID, data, rec.ID, "fit", filename, importer.ArchivePreviousOriginal, res.Origin()); err != nil {
-			t.Fatalf("PostProcess(%s): %v", filename, err)
-		}
-		return res.ActivityID, rec.ID
+		return a.ID, *a.FileID
 	}
 
 	actID1, fileID1 := importOne([]byte("synthetic-import-v1-"+uuid.NewString()), "v1.fit", 135, importer.StrategyEnrichMissing)

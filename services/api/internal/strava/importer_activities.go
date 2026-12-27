@@ -328,10 +328,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			data.FileHash, data.FileFormat = hashStr, format
 		}
 
-		// File upload is deferred until after ProcessActivity confirms a "created" status.
-		// This prevents orphaned files in ShadowFS for duplicates/skipped activities.
-		var fileID string
-
 		var csvSourceFile *stravaCSVSourceFile
 		if len(fileBytes) == 0 {
 			var csvErr error
@@ -353,12 +349,22 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			sourceFormat = "csv"
 		}
 
-		// --- ImportService pipeline ---
-		data.OriginalName = storedName
-		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
-		if err != nil {
-			slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
-			result.Fail(importutil.FailedEntryNotSaved, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
+		importMeta.SummaryOnly = recording == nil
+		if len(fileBytes) > 0 {
+			importMeta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, storedName, hashStr, fileBytes, importer.ActivitySchemaTagsInputFromData(format, "strava", data))
+		} else if csvSourceFile != nil {
+			importMeta.GeneratedOriginal = true
+			importMeta.SaveOriginal = importer.OriginalFileStore(params.ShadowFS, csvSourceFile.entry, csvSourceFile.data)
+		}
+		actResult, err := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, storedName, importMeta)
+		if err != nil && !importer.PendingProcessing(err) {
+			failure := importutil.FailedEntryNotSaved
+			if importer.OriginalStorageError(err) != nil {
+				failure = importutil.FailedFileNotStored
+			} else {
+				slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
+			}
+			result.Fail(failure, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -373,67 +379,23 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		} else if ownRow {
 			trackWarning = cmp.Or(trackWarning, plan.tell(ctx, params, result, entry, shared))
 		}
-		reviewGear := func() {
-			importutil.AddGearReview(&result.Review, labelOf(actResult.ActivityID), actResult.Status, gearOpen, data.ImportGearOutcome)
-		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			reviewGear()
-			continue
-		}
-		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin())
-			reviewGear()
-			if postErr != nil {
-				tracker.Error(ctx, postErr)
-				result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
-				continue
-			}
-			result.Skipped++ // counts as "not newly created" for import stats
-			tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
-			continue
-		}
-		if !actResult.ResumeStorage && (actResult.Status == "enriched" || actResult.Status == "replaced") {
-			reviewGear()
-			result.Skipped++ // counts as "not newly created" for import stats
-			tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
-			continue
-		}
-
-		// New activity inserted — upload original file via ShadowFS.
-		// A retry after a failed original upload also needs to store the file.
-		if len(fileBytes) > 0 {
-			store, _ := file.store(params, importer.ActivitySchemaTagsInputFromData(format, "strava", data))
-			if store != nil {
-				if fileID, err = store(ctx); err != nil {
-					tracker.Error(ctx, err)
-					result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
-					continue
-				}
-			}
-		} else if csvSourceFile != nil && params.ShadowFS != nil {
-			rec, putErr := putStravaCSVSourceFile(ctx, params.ShadowFS, csvSourceFile)
-			if putErr != nil {
-				tracker.Error(ctx, putErr)
-				result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
-				continue
-			} else {
-				fileID = rec.ID
-			}
-		}
-
-		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		err = params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin())
-		reviewGear()
+		importutil.AddGearReview(&result.Review, labelOf(actResult.ActivityID), actResult.Status, gearOpen, data.ImportGearOutcome)
 		if err != nil {
 			tracker.Error(ctx, err)
 			result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
 		}
+		if actResult.Status == "skipped" {
+			result.Skipped++
+			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
+			continue
+		}
 		tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
-
-		result.Imported++
+		if actResult.ResumeStorage || actResult.Status == "created" {
+			result.Imported++
+		} else {
+			result.Skipped++
+		}
 	}
 
 	slog.Info("strava activities import done",
@@ -626,10 +588,6 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 			}()),
 		},
 	}, nil
-}
-
-func putStravaCSVSourceFile(ctx context.Context, fs shadowfs.ShadowFS, file *stravaCSVSourceFile) (shadowfs.FileRecord, error) {
-	return fs.Put(ctx, file.entry, bytes.NewReader(file.data))
 }
 
 // stravaStoredName names the decompressed recording, without the directory of

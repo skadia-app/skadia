@@ -214,6 +214,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- When you replace a recording by importing a file, Skadia saves that file so you can read it again or split the activity. If saving fails, the existing activity stays unchanged. A Strava entry without a readable file no longer replaces an existing recording.
+- A file stays in the watched folder if it only added details to an activity and was not saved.
+- Importing the same file again restores a missing original when you choose to fill in missing details or replace everything.
 - If two activities use the same original file and one of them gets a new file, the other keeps its original.
 - Newly restored activities now include segment laps, lap zones, events, sets, jumps, heart rate samples, dive details and developer apps from the original recording.
 - Activity imports keep recorded time in zones for laps and segment laps. Imports that pair an activity list with recording files also keep the files’ segment laps, sets, jumps, heart rate and beat intervals, dive details, developer apps and recorder. Duplicate numbering no longer drops recording details. If one group contains invalid data, the other groups are still saved. A temporary failure keeps the previous details so importing the file again can finish the import.
