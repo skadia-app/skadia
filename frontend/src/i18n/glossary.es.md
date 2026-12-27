@@ -42,6 +42,7 @@
 - Zonas privadas: private zone = zona privada, hidden by a private zone = oculto por una zona privada (el segmento pasó a ser privado porque tocaba una zona), keep private = dejar privado, share again = volver a compartir.
 - Circuito (editor de segmentos): lap course = circuito (segmento de tipo «Vuelta»), lap = vuelta, finish = meta, create lap = crear vuelta, laps detected = vueltas detectadas.
 - Grupos de grabaciones (pares por decidir): keep separate = dejar separadas, kept separate = quedan separadas, undo (una decisión) = deshacer. merge groups = unir grupos, primary recording = grabación primaria. open case = caso abierto (una decisión, incluso para varios pares). overlap = coincidencia, start time difference = diferencia al inicio, fused = fusionada.
+- Compare recordings = Comparar grabaciones, matches = coincidencias, the same trip = la misma salida.
 - ¿Qué deporte practicaste? — review sports = Revisar deportes, keep as is = Dejar así, change sport = Cambiar deporte.
 - Actividades duplicadas al importar — enrich_missing = Completar y usar la mejor grabación, replace_all = Reemplazar todo, skip = Saltar.
 - Sentido en los segmentos: course direction = sentido del recorrido (tal como discurre hoy el segmento), opposite direction = sentido contrario; con perfil de elevación y en remontes subida / bajada. own rides = salidas propias.

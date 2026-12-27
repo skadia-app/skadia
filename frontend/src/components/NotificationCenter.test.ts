@@ -163,7 +163,7 @@ describe('localizeNotification', () => {
     })
   })
 
-  it('localizes pluralized fusion candidate notifications across languages', async () => {
+  it('localizes recording group suggestions without presenting pair counts as group counts', async () => {
     const single: NotificationItem = {
       id: 'n6',
       category: 'fusion',
@@ -185,35 +185,22 @@ describe('localizeNotification', () => {
       },
     }
 
-    expect(localizeNotification(single)).toEqual({
-      title: '1 möglicher Fusionskandidat gefunden',
-      body: 'Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren.',
-    })
-    expect(localizeNotification(multiple)).toEqual({
-      title: '3 mögliche Fusionskandidaten gefunden',
-      body: 'Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren.',
-    })
-
-    await i18n.changeLanguage('en')
-
-    expect(localizeNotification(single)).toEqual({
-      title: '1 possible fusion candidate found',
-      body: 'Review your activities for duplicate multi-device recordings.',
-    })
-    expect(localizeNotification(multiple)).toEqual({
-      title: '3 possible fusion candidates found',
-      body: 'Review your activities for duplicate multi-device recordings.',
-    })
-
-    for (const [lang, expectedSingle, expectedMultiple] of [
-      ['es', '1 posible candidato de fusión encontrado', '3 posibles candidatos de fusión encontrados'],
-      ['fr', '1 candidat de fusion potentiel trouvé', '3 candidats de fusion potentiels trouvés'],
-      ['it', '1 possibile candidato di fusione trovato', '3 possibili candidati di fusione trovati'],
+    for (const [lang, title] of [
+      ['de', 'Neue mögliche Aufnahmegruppen gefunden'],
+      ['en', 'New possible recording groups found'],
+      ['fr', 'Nouveaux groupes d’enregistrements possibles détectés'],
+      ['it', 'Trovati nuovi possibili gruppi di registrazioni'],
+      ['es', 'Se han encontrado nuevos posibles grupos de grabaciones'],
     ] as const) {
       await i18n.changeLanguage(lang)
-      expect(localizeNotification(single).title, `${lang} singular`).toBe(expectedSingle)
-      expect(localizeNotification(multiple).title, `${lang} plural`).toBe(expectedMultiple)
+      expect(localizeNotification(single).title, lang).toBe(title)
+      expect(localizeNotification(multiple), lang).toEqual(localizeNotification(single))
     }
+
+    await i18n.changeLanguage('de')
+    expect(localizeNotification(single).body).toBe('Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren.')
+    await i18n.changeLanguage('en')
+    expect(localizeNotification(single).body).toBe('Review your activities for duplicate multi-device recordings.')
   })
 
   it('names the change of a planned geodata area change with its features', async () => {

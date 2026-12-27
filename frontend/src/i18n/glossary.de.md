@@ -42,6 +42,7 @@
 - Private Zonen: private zone = private Zone (nie „Privatzone“ oder „Datenschutzzone“), hidden by a private zone = wegen privater Zone verborgen (das Segment wurde privat gestellt, weil es eine Zone berührt hat), keep private = privat lassen, share again = wieder freigeben.
 - Rundkurs (Segment-Editor): lap course = Rundkurs (Segment vom Typ „Rundkurs“), lap = Runde (einmal um den Kurs), finish = Ziel, create lap = Runde anlegen, preview of the laps = erkannte Runden.
 - Aufnahmegruppen (offene Paare): keep separate = getrennt lassen, kept separate = Getrennt gelassen, undo (eine Entscheidung) = Rückgängig (Knopf), zurücknehmen (Fließtext). merge groups = Gruppen zusammenlegen, primary recording = primäre Aufnahme. open case = offener Fall (eine Entscheidung, auch bei mehreren Paaren). overlap = Überlappung, start time difference = Zeitdifferenz, fused = fusioniert.
+- Compare recordings = Aufnahmen vergleichen, matches = Treffer, the same trip = dieselbe Tour.
 - Welche Sportart war es? — review sports = Sportart klären, keep as is = So lassen, change sport = Sportart ändern.
 - Doppelte Aktivitäten beim Import — enrich_missing = Ergänzen, bessere Aufnahme übernehmen, replace_all = Alles ersetzen, skip = Überspringen.
 - Richtung an Segmenten: course direction = Streckenrichtung (wie das Segment heute verläuft), opposite direction = Gegenrichtung (nie „Reverse“ oder „Umgekehrt“); mit Höhenprofil Bergauf / Bergab, an Liften Bergfahrt / Talfahrt.
