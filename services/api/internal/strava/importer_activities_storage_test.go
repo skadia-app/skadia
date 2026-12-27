@@ -3,12 +3,16 @@ package strava
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
@@ -168,19 +172,25 @@ func TestMergeActivityDataPreservesCommuteEvidence(t *testing.T) {
 	}
 }
 
-func TestStravaCSVOnlyShadowFSWriteHappensAfterSkippedBranch(t *testing.T) {
-	src, err := os.ReadFile("importer_activities.go")
-	if err != nil {
+func TestStravaCSVOnlyDuplicateNeedsNoStorage(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	userID := insertStravaTestUser(t, db)
+	dir := t.TempDir()
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	svc := importer.NewService(db, fs, nil)
+	defer svc.Close()
+	data := []byte("Activity ID,Activity Date,Activity Type,Activity Name,Filename,Elapsed Time\n101,\"13.08.2019, 09:00:00\",Ride,Training,,3600\n")
+	csvDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(csvDir, "activities.csv"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	text := string(src)
-	skipIdx := strings.Index(text, `if actResult.Status == "skipped"`)
-	putIdx := strings.Index(text, "putStravaCSVSourceFile(")
-	if skipIdx < 0 || putIdx < 0 {
-		t.Fatalf("required guard anchors missing: skip=%d put=%d", skipIdx, putIdx)
-	}
-	if putIdx < skipIdx {
-		t.Fatalf("CSV-only ShadowFS write occurs before skipped-duplicate guard")
+	params := ImportParams{Source: NewDirSource(csvDir), DB: db, UserID: userID, ImportService: svc, ShadowFS: fs, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}}
+	for i := range 2 {
+		res, err := (&ActivitiesImporter{}).Import(t.Context(), params)
+		if err != nil || len(res.Errors) != 0 || res.Skipped != i || res.Imported != 1-i {
+			t.Fatalf("import %d: %+v %v", i, res, err)
+		}
+		params.ShadowFS = unavailableCSVStorage{fs}
 	}
 }
 

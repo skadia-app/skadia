@@ -20,7 +20,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // ActivitiesImporter imports FIT/GPX/TCX files from Garmin UploadedFiles ZIPs.
@@ -284,7 +283,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			data.Source = "Garmin"
 		}
 
-		// Compute file hash and set it on data before ProcessActivity (mirrors upload handler)
+		// Keep the identity of the decompressed bytes.
 		hashArr := sha256.Sum256(fileBytes)
 		hashStr := hex.EncodeToString(hashArr[:])
 		data.FileHash = hashStr
@@ -299,11 +298,17 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		meta.PlatformSport = reportedSport(summaries.activityType[garminID])
 		meta.PlatformSport.Apply(data)
 		gearOpen := recorded.assignActivity(data, garminID)
-		actResult, processErr := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, meta)
-		if processErr != nil {
+		meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.ActivitySchemaTagsInputFromData(format, "garmin", data))
+		actResult, processErr := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, ref.fileName, meta)
+		if processErr != nil && !importer.PendingProcessing(processErr) {
 			reason := importutil.SafeErrorReason(processErr)
-			slog.Error("garmin activities: ProcessActivity failed", "module", "activities", "index", current, "format", format, "reason", importutil.LogReason(processErr))
-			result.Fail(importutil.FailedEntryNotSaved, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
+			failure := importutil.FailedEntryNotSaved
+			if importer.OriginalStorageError(processErr) != nil {
+				failure = importutil.FailedFileNotStored
+			} else {
+				slog.Error("garmin activities: ProcessActivity failed", "module", "activities", "index", current, "format", format, "reason", importutil.LogReason(processErr))
+			}
+			result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
 			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
@@ -318,72 +323,23 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		day := importutil.ActivityDay(ctx, params.DB, params.UserID, actResult.ActivityID, data.StartedAt)
 		tracker.KeptEdits(actResult.EditsKept)
 		importutil.AddEditsReview(&result.Review, day, actResult.EditsKept)
-		reviewGear := func() {
-			importutil.AddGearReview(&result.Review, day, actResult.Status, gearOpen, data.ImportGearOutcome)
+		importutil.AddGearReview(&result.Review, day, actResult.Status, gearOpen, data.ImportGearOutcome)
+		if processErr != nil {
+			tracker.Error(ctx, processErr)
+			result.Fail(importutil.FailedProcessing, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(processErr)))
+			continue
 		}
 		if actResult.Status == "skipped" {
-			reviewGear()
 			result.Skipped++
 			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
 			continue
 		}
-
-		// Store an original on creation or after an earlier link failure.
-		// For enriched/replaced the file already exists in storage — uploading again creates
-		// duplicate ShadowFS records (M20).
-		if !actResult.ResumeStorage && actResult.Status != "created" {
-			if actResult.ShouldPostProcess() {
-				postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, "", format, ref.fileName, actResult.Origin())
-				if postErr != nil {
-					reviewGear()
-					tracker.Error(ctx, postErr)
-					result.Fail(importutil.FailedProcessing, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(postErr)))
-					continue
-				}
-			}
-			reviewGear()
-			result.Skipped++
-			tracker.Completed(ctx, actResult.ActivityID)
-			continue
-		}
-
-		contentType := "application/octet-stream"
-		if format == "gpx" || format == "tcx" {
-			contentType = "application/xml"
-		}
-		// L34: Apply filepath.Base to prevent directory components in stored file names.
-		safeFileName := filepath.Base(ref.fileName)
-		var fileID string
-		if params.ShadowFS != nil {
-			rec, putErr := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      params.UserID,
-				FileType:    "activity",
-				ContentType: contentType,
-				FileName:    safeFileName,
-				SizeBytes:   int64(len(fileBytes)),
-				FileHash:    hashStr,
-				Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "garmin", data)),
-			}, bytes.NewReader(fileBytes))
-			if putErr != nil {
-				reason := importutil.SafeErrorReason(putErr)
-				tracker.Error(ctx, errors.New(reason))
-				result.Fail(importutil.FailedFileNotStored, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
-				continue
-			} else {
-				fileID = rec.ID
-			}
-		}
-
-		// New activity inserted — run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, ref.fileName, actResult.Origin())
-		reviewGear()
-		if postErr != nil {
-			tracker.Error(ctx, postErr)
-			result.Fail(importutil.FailedProcessing, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(postErr)))
-			continue
-		}
 		tracker.Completed(ctx, actResult.ActivityID)
-		result.Imported++
+		if actResult.ResumeStorage || actResult.Status == "created" {
+			result.Imported++
+		} else {
+			result.Skipped++
+		}
 	}
 
 	if err := links.store(ctx, params); err != nil {

@@ -50,7 +50,7 @@ func buildKomootMovingTimeTestGPX() []byte {
 // follow that sport's threshold: the ~0.3 m/s stretch is below the cycling
 // threshold and must not count.
 func TestPlatformSportMappingRecomputesGPXMovingTime(t *testing.T) {
-	data, mapping, mapped := activityDataFromKomootTourWithRecorder(Tour{
+	data, mapping, mapped, _ := activityDataFromKomootTourWithRecorder(Tour{
 		ID:    7,
 		Type:  "tour_recorded",
 		Sport: "touringbicycle",
@@ -112,7 +112,7 @@ func buildKomootMovingTimeTestFIT(t *testing.T) []byte {
 // sport's threshold at parse time. Once the platform sport is applied, moving
 // time follows that sport, still bounded by the device timer.
 func TestPlatformSportMappingRecomputesFITMovingTime(t *testing.T) {
-	data, mapping, mapped := activityDataFromKomootTourWithRecorder(Tour{
+	data, mapping, mapped, _ := activityDataFromKomootTourWithRecorder(Tour{
 		ID:    8,
 		Type:  "tour_recorded",
 		Sport: "touringbicycle",

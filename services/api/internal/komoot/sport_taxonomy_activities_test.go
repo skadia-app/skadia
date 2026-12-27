@@ -126,7 +126,7 @@ func TestTourToActivityDataFromPrecomputedMappingDoesNotRecordAgain(t *testing.T
 func TestActivityDataFromKomootTourParseFallbackRecordsUnmappedSportOnce(t *testing.T) {
 	var sources []importmetrics.Source
 
-	data, _, mapped := activityDataFromKomootTourWithRecorder(Tour{
+	data, _, mapped, _ := activityDataFromKomootTourWithRecorder(Tour{
 		ID:    42,
 		Type:  "tour_recorded",
 		Sport: "definitely_unknown",

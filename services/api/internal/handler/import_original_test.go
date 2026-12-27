@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"fmt"
@@ -18,8 +19,10 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
 
 func recordingGPX(elevation bool) []byte {
@@ -222,7 +225,7 @@ func checkCompletedResponse(t *testing.T, way string) {
 }
 
 func TestImportReplacementOriginal(t *testing.T) {
-	for _, way := range []string{"url", "upload", "hotfolder"} {
+	for _, way := range []string{"url", "upload", "hotfolder", "garmin", "strava"} {
 		for _, target := range []string{"local", "s3"} {
 			for _, strategy := range []importer.ConflictStrategy{importer.StrategyEnrichMissing, importer.StrategyReplaceAll} {
 				t.Run(way+"/"+target+"/"+string(strategy), func(t *testing.T) {
@@ -243,6 +246,36 @@ func TestImportReplacementOriginal(t *testing.T) {
 						name := fmt.Sprintf("activity-%d.gpx", i)
 						start := time.Now()
 						switch way {
+						case "garmin":
+							dir := t.TempDir()
+							zipDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Uploaded-Files")
+							if err := os.MkdirAll(zipDir, 0700); err != nil {
+								t.Fatal(err)
+							}
+							var buf bytes.Buffer
+							z := zip.NewWriter(&buf)
+							w, err := z.Create(name)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if _, err = w.Write(raw); err != nil {
+								t.Fatal(err)
+							}
+							if err = z.Close(); err != nil {
+								t.Fatal(err)
+							}
+							if err = os.WriteFile(filepath.Join(zipDir, "UploadedFiles_0-_Part1.zip"), buf.Bytes(), 0600); err != nil {
+								t.Fatal(err)
+							}
+							result, err := (&garmin.ActivitiesImporter{}).Import(ctx, garmin.ImportParams{
+								Source: garmin.NewDirSource(dir), DB: f.db, UserID: f.user, ShadowFS: f.h.ShadowFS, ImportService: f.h.ImportService,
+								Options: importer.ImportOptions{ConflictStrategy: strategy},
+							})
+							if err != nil || len(result.Errors) > 0 || result.Imported+result.Skipped != 1 {
+								t.Fatalf("import %d: %+v %v", i, result, err)
+							}
+						case "strava":
+							f.importRecordingRow(t, strategy, name, raw, 0)
 						case "hotfolder":
 							t.Setenv("HOTFOLDER_MODE", "self-service")
 							f.h.Settings = settings.NewSettingsStore(f.db, nil, "local")
@@ -284,6 +317,10 @@ func TestImportReplacementOriginal(t *testing.T) {
 						if first != id || hash != fmt.Sprintf("%x", sha256.Sum256(raw)) || fileHash != hash || active != 1 || archived != i {
 							t.Fatalf("import %d: same activity %t, activity hash %s, linked hash %s, active %d, archived %d", i, first == id, hash, fileHash, active, archived)
 						}
+						if way == "strava" && i == 1 && strategy == importer.StrategyReplaceAll {
+							f.importRecordingRow(t, strategy, "", nil, 0)
+							f.importRecordingRow(t, strategy, "unreadable.gpx", []byte("invalid"), 1)
+						}
 						if _, got, err := f.h.loadOriginalActivityFile(ctx, id); err != nil || !bytes.Equal(raw, got) {
 							t.Fatalf("read original %d: %v", i, err)
 						}
@@ -294,5 +331,27 @@ func TestImportReplacementOriginal(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func (f originalDeleteFixture) importRecordingRow(t *testing.T, strategy importer.ConflictStrategy, name string, raw []byte, failures int) {
+	t.Helper()
+	dir := t.TempDir()
+	if name != "" {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	csv := "Activity ID,Activity Date,Activity Name,Activity Type,Filename,Elapsed Time\n" +
+		"721,\"Mar 5, 2026, 12:00:00 PM\",Training,Ride," + name + ",45\n"
+	if err := os.WriteFile(filepath.Join(dir, "activities.csv"), []byte(csv), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := (&strava.ActivitiesImporter{}).Import(t.Context(), strava.ImportParams{
+		Source: strava.NewDirSource(dir), DB: f.db, UserID: f.user, ShadowFS: f.h.ShadowFS, ImportService: f.h.ImportService,
+		Options: importer.ImportOptions{ConflictStrategy: strategy},
+	})
+	if err != nil || len(result.Errors) != failures || result.Imported+result.Skipped != 1 {
+		t.Fatalf("row: %+v %v", result, err)
 	}
 }
