@@ -128,6 +128,42 @@ func TestGearImporterPartTypes(t *testing.T) {
 	})
 }
 
+func TestGearImporterOpenPartMatches(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	for name, statuses := range map[string][]string{
+		"several candidates":        {"none", "none"},
+		"missing merge destination": {"converted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			owner := insertStravaTestUser(t, db)
+			chain := []string{"Kette", "", "One"}
+			params := ImportParams{Source: partsSource(chain), UserID: owner, DB: db}
+			imp := &GearImporter{}
+			if result, err := imp.Import(ctx, params); err != nil || result.Imported != 2 {
+				t.Fatalf("initial import: %+v %v", result, err)
+			}
+			// Existing parts from outside the export have no matching source ID.
+			for _, status := range statuses {
+				if _, err := db.Pool.Exec(ctx, `INSERT INTO gear_components (gear_id, name, type, model, review_status)
+ SELECT id, 'Kassette Two', 'bike.cassette', 'Two', $2 FROM gear WHERE user_id=$1`, owner, status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			params.Source = partsSource(chain, []string{"Kassette", "", "Two"}, []string{"Bremsbeläge", "", "Three"})
+			result, err := imp.Import(ctx, params)
+			want := importutil.KindResult{Kind: "parts", Created: 1, Skipped: 1, Open: 1,
+				Review: []importutil.ReviewNote{{Reason: importutil.ReviewGearMatch, Count: 1, Names: []string{"Trail bike: Kassette Two"}}}}
+			if err != nil || len(result.Errors) != 0 || result.Open != 1 || len(result.Kinds) != 2 || !reflect.DeepEqual(result.Kinds[1], want) {
+				t.Fatalf("mixed import: %+v %v, want parts %+v", result, err, want)
+			}
+			if _, count := partTypes(t, db, owner); count != len(statuses)+2 {
+				t.Fatalf("got %d parts, want only one new part", count)
+			}
+		})
+	}
+}
+
 // Several imports of the same export at the same time create every item once.
 func TestGearImporterAtTheSameTime(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}

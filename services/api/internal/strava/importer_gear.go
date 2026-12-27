@@ -248,6 +248,10 @@ func (g *GearImporter) importParts(ctx context.Context, params ImportParams, row
 		row, match := byGear[part.gearID][part.index], matches[part.gearID][part.index]
 		if !match.Created {
 			switch {
+			case match.Open():
+				count.Open++
+				importutil.AddReview(&count.Review, importutil.ReviewGearMatch, part.label)
+				continue
 			case match.Review == workshop.ReviewPending:
 				count.Open++
 				importutil.AddReview(&count.Review, importutil.ReviewPartType, part.label)
