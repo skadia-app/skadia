@@ -6,17 +6,25 @@ import (
 	"unicode/utf8"
 )
 
-// maxPlaceNameRunes bounds activity place names (start_city, start_state,
-// start_country) in tool output. The names come from boundary data or an
-// optional reverse geocoder, so they are cut short and stripped of line
-// breaks and control characters before they reach the model.
+// maxPlaceNameRunes bounds activity place names in tool output.
+// The names come from boundary data or an optional reverse geocoder.
+// Strip line breaks and control characters before they reach the model.
 const maxPlaceNameRunes = 100
 
 // placeNameColumns are the activity columns sanitized by
 // sanitizeActivityPlaceNames: every reverse-geocoded place name an agent
-// tool selects. A tool that starts selecting another geocoded column
-// (end_city, end_country) must add it here.
-var placeNameColumns = []string{"start_city", "start_state", "start_country"}
+// tool selects, including country codes.
+var placeNameColumns = []string{"start_city", "start_state", "start_country", "start_country_code", "end_city", "end_country", "end_country_code"}
+
+// A known destination is useful even if the start is unknown. Only the
+// detail needs to distinguish a loop from a missing destination.
+func compactDestination(dst, row map[string]any) {
+	if end := stringValue(row["end_city"]); end != "" && end != stringValue(row["start_city"]) {
+		dst["end_city"] = end
+	} else {
+		delete(dst, "end_city")
+	}
+}
 
 // sanitizePlaceName collapses line breaks, control characters and
 // direction-override characters into single spaces, trims the result and

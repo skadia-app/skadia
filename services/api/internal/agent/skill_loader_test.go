@@ -226,3 +226,22 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoDestinationExample(t *testing.T) {
+	skills, err := LoadSkills(repoSkillsDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	geo := skills["geo"]
+	if len(geo.FewShotExamples) != 4 {
+		t.Fatal(geo.FewShotExamples)
+	}
+	example := geo.FewShotExamples[3]
+	var args map[string]any
+	if err := json.Unmarshal([]byte(example["args"].(string)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if example["tool"] != "search_routes" || !maps.Equal(args, map[string]any{"location_name": "Example Bay", "location_role": "end", "sport_type": "cycling", "days": 30.0}) || !strings.Contains(geo.FormatFewShots(4), formatToolCall("search_routes", example["args"])) {
+		t.Errorf("destination example: %v", example)
+	}
+}

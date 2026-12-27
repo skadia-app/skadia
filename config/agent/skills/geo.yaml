@@ -42,3 +42,7 @@ few_shot_examples:
     tool: query_activity_geo_context
     args: '{"feature_type": "summit", "date_from": "2025-01-01", "date_to": "2025-12-31", "order_by": "elevation", "limit": 1}'
     answer: "Highest summit in 2025: Parpaner Rothorn, 2861 m, activity hiking on 2 Aug 2025."
+  - q: "Which rides ended in Example Bay in the last 30 days?"
+    tool: search_routes
+    args: '{"location_name":"Example Bay","location_role":"end","sport_type":"cycling","days":30}'
+    answer: "One ride ended in Example Bay, the 24 km ride from Hill Town."

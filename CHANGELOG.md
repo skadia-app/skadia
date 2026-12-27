@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- The chat assistant can find activities by their start or destination and tell you where a trip ended, even when the start is unknown. Activity details also show the destination country.
 - URL imports now accept gzip-compressed FIT, GPX and TCX files. The unpacked file can be at most ten times the size of the compressed file.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.
 - Segment pages now include a Versions section showing all versions newest first with their period, surface, difficulty, direction changes, comparability, gaps without a valid version and private notes for owners and administrators. Owners can record that the path changed without editing settings and adjust the start date or note of a version; moving the start adjusts the previous version and recalculates affected rides.

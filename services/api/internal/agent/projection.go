@@ -245,6 +245,47 @@ func omitLongText(value any, fields ...string) any {
 	return out
 }
 
+// The caller cloned the envelope. Keep measurements and their recorded
+// companions together, including known zeros, when space is limited.
+func fitActivityDetail(data map[string]any, try func(any) bool) bool {
+	activity, ok := data["activity"].(map[string]any)
+	if !ok {
+		return false
+	}
+	row := maps.Clone(activity)
+	data["activity"] = row
+	delete(row, "description")
+	if try(data) {
+		return true
+	}
+	maps.DeleteFunc(row, func(_ string, value any) bool {
+		return value == nil || value == ""
+	})
+	if len(row) == 0 {
+		return false
+	}
+	if try(data) {
+		return true
+	}
+	// Drop one optional field at a time, least important first. Core fields
+	// and lift pairs stay intact even when none of the extras fit.
+	omitOrder := [...]string{
+		"photo_count", "geo_tag_count", "visited_country_codes",
+		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",
+		"max_heart_rate", "avg_heart_rate", "avg_power_w",
+	}
+	for _, key := range omitOrder {
+		if _, ok := row[key]; !ok {
+			continue
+		}
+		delete(row, key)
+		if len(row) > 0 && try(data) {
+			return true
+		}
+	}
+	return false
+}
+
 func fitGeneric(tool string, value any, try func(any) bool) bool {
 	switch v := value.(type) {
 	case []any:
@@ -263,9 +304,7 @@ func fitGeneric(tool string, value any, try func(any) bool) bool {
 				full["events"] = rows
 			}
 		case "get_activity_detail":
-			if activity, ok := v["activity"]; ok {
-				full["activity"] = omitLongText(activity, "description")
-			}
+			return fitActivityDetail(full, try)
 		}
 		largest := 0
 		for k, child := range full {

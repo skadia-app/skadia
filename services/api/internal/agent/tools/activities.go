@@ -163,7 +163,7 @@ var excludedFromStatsSQL = "NOT " + database.CountedActivitySQL(database.Countin
 
 // A UUID read into a generic row would otherwise encode as 16 numbers.
 func activityRowColumns(pattern, outingID string) string {
-	return "a.id::text, a.start_city, " + titleColumns(pattern, outingID)
+	return "a.id::text, a.start_city, a.end_city, " + titleColumns(pattern, outingID)
 }
 
 func RegisterActivityTools(reg *Registry) {
@@ -412,7 +412,7 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
 		activityMeasures + ", " +
 		"a.avg_heart_rate, a.max_heart_rate, a.avg_speed_ms, a.avg_power_w, " +
-		"a.start_state, a.start_country, a.visited_country_codes, " +
+		"a.start_state, a.start_country, a.start_country_code, a.end_country, a.end_country_code, a.visited_country_codes, " +
 		"a.tss, a.description, w.temp_c AS weather_temp_c, " +
 		"CASE WHEN w.condition = ANY($3::text[]) THEN w.condition END AS weather_condition, " +
 		"g.name AS gear_name, " +

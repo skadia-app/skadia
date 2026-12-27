@@ -3386,6 +3386,15 @@
         "location_name": {
           "type": "string"
         },
+        "location_role": {
+          "type": "string",
+          "enum": [
+            "any",
+            "start",
+            "end"
+          ],
+          "description": "Requires location_name. Default any. Start city/region or end city only (no end region)."
+        },
         "activity_id": {
           "type": "string",
           "format": "uuid"

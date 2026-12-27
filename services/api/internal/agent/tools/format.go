@@ -80,6 +80,7 @@ func formatActivityCompact(row map[string]any) map[string]any {
 		result["speed"] = fmt.Sprintf("%.1f km/h", math.Round(speed*36)/10)
 	}
 
+	compactDestination(result, row)
 	return result
 }
 
