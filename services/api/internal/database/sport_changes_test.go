@@ -68,7 +68,7 @@ func TestSportChangeConcurrentClaimsAndBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SetRecordingGroupSportType(ctx, user, group.ID, RecordingGroupSportTuple{IsVirtual: new(true)}); err != nil {
+	if _, err := db.SetRecordingGroupSportType(ctx, user, group.ID, RecordingGroupSportTuple{IsIndoor: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

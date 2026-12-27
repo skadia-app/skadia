@@ -63,18 +63,18 @@ func TestHeatmapExclusionSurvivesOtherChanges(t *testing.T) {
 	// Only a choice of the user takes back the exclusion that came with the
 	// virtual flag. An import cannot tell it from one set by hand.
 	for _, tt := range []struct {
-		name         string
-		change       func(*testing.T, string)
-		virtual      bool
-		wantExcluded bool
+		name                      string
+		change                    func(*testing.T, string)
+		virtual                   bool
+		wantVirtual, wantExcluded bool
 	}{
-		{"replace the recording", replace, false, true},
-		{"replace a virtual recording", replace, true, true},
-		{"edit", edit, false, true},
-		{"edit a virtual activity", edit, true, false},
-		{"choose the sport of a group", group(nil), false, true},
-		{"choose a real sport for a group", group(new(false)), false, true},
-		{"choose a real sport for a virtual group", group(new(false)), true, false},
+		{"replace the recording", replace, false, false, true},
+		{"replace a virtual recording", replace, true, false, true},
+		{"edit", edit, false, false, true},
+		{"edit a virtual activity", edit, true, false, false},
+		{"choose the sport of a group", group(nil), false, false, true},
+		{"choose a real sport for a group", group(new(false)), false, false, true},
+		{"choose a real sport for a virtual group", group(new(false)), true, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			id := insert(t, tt.virtual)
@@ -83,8 +83,8 @@ func TestHeatmapExclusionSurvivesOtherChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.IsVirtual || got.Counting.Excluded("heatmap") != tt.wantExcluded {
-				t.Fatalf("virtual/excluded = %v/%v, want false/%v", got.IsVirtual, got.Counting.Excluded("heatmap"), tt.wantExcluded)
+			if got.IsVirtual != tt.wantVirtual || got.Counting.Excluded("heatmap") != tt.wantExcluded {
+				t.Fatalf("virtual/excluded = %v/%v, want %v/%v", got.IsVirtual, got.Counting.Excluded("heatmap"), tt.wantVirtual, tt.wantExcluded)
 			}
 		})
 	}

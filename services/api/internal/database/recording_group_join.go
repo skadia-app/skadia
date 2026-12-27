@@ -74,6 +74,14 @@ func (m confirmedMembers) hasPrimary(g *RecordingGroup) bool {
 // Group locks fence inserts. Lock the memberships against removal as well,
 // and check ownership of every actual member, including ones omitted by the caller.
 func lockConfirmedMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, confirmed, joining []string) (confirmedMembers, error) {
+	m, err := lockCurrentMembersTx(ctx, tx, userID, groups, joining)
+	if err == nil && !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
+		return m, ErrRecordingGroupsChanged
+	}
+	return m, err
+}
+
+func lockCurrentMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, joining []string) (confirmedMembers, error) {
 	var m confirmedMembers
 	rows, err := tx.Query(ctx, `SELECT activity_id::text, group_id::text FROM recording_group_members
 		WHERE group_id = ANY($1::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`, groups)
@@ -104,9 +112,6 @@ func lockConfirmedMembersTx(ctx context.Context, tx pgx.Tx, userID string, group
 			return m, ErrNotFound
 		}
 		return m, err
-	}
-	if !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
-		return m, ErrRecordingGroupsChanged
 	}
 	return m, nil
 }
