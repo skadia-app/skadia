@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { useWorkshop, type CostPosting, type WorkshopRow } from '@/api/workshop'
 import { useCurrencyOrder } from '../costs/currencyOrder'
 import { formatCostAmount } from '../costs/ledgerCommands'
-import { type WorkshopPartChange, type WorkshopPartMaintenance } from '../partPresentation'
+import type { WorkshopPartChange } from '../partPresentation'
 import { inlineLinkClass } from '../controls'
 import { partDate } from '../dates'
 import type { PartPlace } from '../partPlace'
-import { Parts } from '../Parts'
+import { Parts, type PartsProps } from '../Parts'
 import type { useWorkshopSelection } from '../selection'
 import { stockPurchaseSummary } from './stockPurchases'
 import { nameOf } from '../rows'
@@ -16,22 +16,30 @@ import { LoadFailed, Loading } from '../readState'
 export interface AccountStockProps {
   zone: string
   rows: readonly WorkshopRow[]
+  inventoryPending?: boolean
   selection: ReturnType<typeof useWorkshopSelection>
   selectedPartId?: string | null
   onSelect: (id: string | null) => void
   place: PartPlace
   onPlaceChange: (place: PartPlace) => void
   onChange?: WorkshopPartChange
-  maintenance?: ReadonlyMap<string, WorkshopPartMaintenance>
+  onCare?: PartsProps['onCare']
+  retryParts?: () => void
+  maintenanceFor?: PartsProps['maintenanceFor']
   equipmentNames?: ReadonlyMap<string, string>
   renderImage?: (part: WorkshopRow) => ReactNode
 }
 
 /** All parts of the account with the choice where they are, and below them the purchases for the stock. */
-export function AccountStock({ zone, rows, selection, ...parts }: AccountStockProps) {
+export function AccountStock({ zone, rows, inventoryPending, selection, ...parts }: AccountStockProps) {
   return (
     <div className="space-y-4">
-      <Parts query={{ view: 'inventory', kind: 'part' }} selection={selection} {...parts} />
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={selection}
+        parts={inventoryPending ? undefined : rows}
+        {...parts}
+      />
       <StockPurchases zone={zone} rows={rows} selection={selection} onSelect={parts.onSelect} />
     </div>
   )

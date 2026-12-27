@@ -527,6 +527,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging duplicate equipment keeps the duplicate's receipts and documents, chain rotations, setups, component installation history, swap events, segment efforts and automation state, and takes over its purchase price, purchase date and provider link when the kept item has none. An activity that uses both items keeps one entry and counts once. Merges that would need a decision, such as two different purchases or two active components in the same slot, are rejected instead of discarding data.
 - Automation rules and running imports that referred to a merged duplicate now refer to the kept item. A merge is rejected and names the rules to edit first when a rule would change its meaning, for example because it names both items or excludes the duplicate. Equipment usage rules with confirmed notification or webhook delivery have to be confirmed again after the merge; the merge lists them.
 - Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
+- When you look at your parts on an earlier day and add an entry to one of them, the form starts with that day instead of today.
+- The maintenance filters of the parts list also find parts that were mounted earlier but no longer are.
+- When you record maintenance, the choice of tasks no longer offers chain rotations.
+- An assembly such as a wheel shows all its parts on the selected day, also in storage. While the parts load or if that fails, the page says so and lets you try again instead of showing an empty assembly.
+- You can record a new reading from the wear warning of a part in the parts list.
 - Opening a PDF receipt or document in the gear documents no longer reloads the preview over and over. If a preview cannot be loaded, it now says so and the document can still be deleted.
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.

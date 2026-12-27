@@ -3,12 +3,15 @@ import { useTranslation } from 'react-i18next'
 import type { WorkshopRow } from '@/api/workshop'
 import type { ComponentType } from '@/lib/generatedGearSchema'
 import type { AssemblySetup } from './partFields'
+import { ReadState } from './readState'
 import { PartIcon } from './PartIcon'
 import { inlineLinkClass } from './controls'
 
 export interface PartAssemblyProps {
   /** The parts mounted in this assembly. */
   mounted: readonly WorkshopRow[]
+  pending: boolean
+  onRetry?: () => void
   setups: readonly AssemblySetup[]
   types: ReadonlyMap<string, ComponentType>
   onSelectPart?: (partId: string) => void
@@ -19,7 +22,16 @@ export interface PartAssemblyProps {
 }
 
 /** Parts mounted in an assembly, e.g. tire, rim tape and sealant of a wheel. */
-export function PartAssembly({ mounted, setups, types, onSelectPart, onAttach, onCreate }: PartAssemblyProps) {
+export function PartAssembly({
+  mounted,
+  pending,
+  onRetry,
+  setups,
+  types,
+  onSelectPart,
+  onAttach,
+  onCreate,
+}: PartAssemblyProps) {
   const { t } = useTranslation()
   return (
     <section
@@ -53,7 +65,9 @@ export function PartAssembly({ mounted, setups, types, onSelectPart, onAttach, o
           )}
         </div>
       </div>
-      {mounted.length ? (
+      {pending || onRetry ? (
+        <ReadState pending={pending} failed={!!onRetry} onRetry={onRetry} />
+      ) : mounted.length ? (
         <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
           {mounted.map(child => {
             const content = (

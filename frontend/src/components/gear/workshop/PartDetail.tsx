@@ -44,11 +44,11 @@ import { brandModelName } from './identityCodes'
 import { confirmed } from './rows'
 import { LinkList } from './IdentityExtras'
 import { PartNumber } from './PartNumber'
-import { ReadState } from './readState'
-import { useRecords } from './useRecords'
+import { LoadFailed, ReadState } from './readState'
+import { type AssemblySource, useAssemblyParts } from './useAssemblyParts'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
 
-export interface PartDetailProps {
+export interface PartDetailProps extends AssemblySource {
   partId: string
   query: WorkshopFilters
   selection: WorkshopSelection
@@ -63,8 +63,6 @@ export interface PartDetailProps {
   onCare?: (editor: CareEditor) => void
   /** Shows another part, e.g. one of the parts mounted in this assembly. */
   onSelectPart?: (partId: string) => void
-  /** Parts of the page, used for the parts mounted in an assembly. */
-  parts?: readonly WorkshopRow[]
   /** Shown beside the list, so there is nothing to go back to: closing is a plain cross. */
   beside?: boolean
 }
@@ -84,7 +82,9 @@ export function PartDetail({
   positionLabel,
   onCare,
   onSelectPart,
-  parts: listedParts = [],
+  parts,
+  mountedSnapshot,
+  retryParts,
   beside = false,
 }: PartDetailProps) {
   const { t, i18n } = useTranslation()
@@ -111,14 +111,20 @@ export function PartDetail({
     selection.rangeValid && selection.asOfValid,
   )
   const row: WorkshopRow | undefined = detail.data?.part
-  // The page lists its parts at its own day; what an assembly held at the day chosen here is read for that day.
-  const pastParts = useRecords({ view: 'inventory', mount: 'all', kind: 'part', asOf: day }, !!day, true)
-  const parts = day ? (pastParts.view?.items ?? []) : listedParts
+  const assembly = useAssemblyParts({
+    detail: detail.data,
+    gear: query.gear,
+    selection,
+    day,
+    parts,
+    retryParts,
+    mountedSnapshot,
+  })
+  const { location, mounted, isAssembly } = assembly
   // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
   const care = useCareSummary(detail.data?.zone)
   const maintenance = listed ?? (row && care.parts([row], []).get(row.target.id))
   // What holds this part: the assembly, with its template and settings, or else the equipment, with its layout.
-  const location = selection.historical ? row?.at : row?.today
   const parentId = location?.parentId
   const holderGearId = parentId ? undefined : location?.gearId
   const holderDetail = useWorkshop(
@@ -147,7 +153,7 @@ export function PartDetail({
   const namedGearId = location.gearId ?? location.presumedGearId
   const gearName = namedGearId && equipmentNames?.get(namedGearId)
   // A part in an assembly is named with the assembly and its position there, e.g. a tyre on its wheel.
-  const parentName = location.parentId && (parts.find(item => item.target.id === location.parentId) ?? parent)?.name
+  const parentName = assembly.parentName ?? parent?.name
   const holderTemplate = parent ? assemblyTemplate(schema, parent) : holderGear && layoutOf(schema, holderGear)
   // On equipment the page names its positions; in an assembly the assembly's layout does.
   const position =
@@ -163,10 +169,6 @@ export function PartDetail({
   const typeLabel = partTypeLabel(schema, row, language)
   const types = componentTypeMap(schema)
   const behavior = defaultsFor(schema, row).behavior
-  const mounted = parts.filter(
-    item => (selection.historical ? item.at : item.today).parentId === row.target.id && item.target.kind === 'part',
-  )
-  const isAssembly = !!row.identity?.definition.template?.slots?.length || mounted.length > 0
   // A retired or consumed part has left service: it takes no work or changes of place.
   const ended = location.state === 'retired' || location.state === 'consumed'
   const placed = !!(location.gearId || location.parentId)
@@ -273,9 +275,12 @@ export function PartDetail({
         </p>
       )}
       <LinkList links={identity?.links ?? row.links} />
+      {!isAssembly && assembly.onRetry && <LoadFailed onRetry={assembly.onRetry} />}
       {isAssembly && (
         <PartAssembly
           mounted={mounted}
+          pending={assembly.pending}
+          onRetry={assembly.onRetry}
           setups={assemblySetups(schema, row, mounted, t, language)}
           types={types}
           onSelectPart={onSelectPart}
@@ -333,7 +338,7 @@ export function PartDetail({
               )}
               <ServiceAction
                 className={`${swaps ? primaryClass : secondaryClass} ${mainAction}`}
-                tasks={maintenance?.tasks.filter(task => task.state !== 'measurement') ?? []}
+                tasks={maintenance?.tasks.filter(task => task.kind === 'maintenance') ?? []}
                 onService={taskId => onChange?.('service', row, taskId)}
               />
             </div>
@@ -362,7 +367,7 @@ export function PartDetail({
         <button
           type="button"
           className={secondaryClass}
-          onClick={() => (day ? onChange('backdate', row, undefined, { at: day }) : onChange('backdate', row))}
+          onClick={() => onChange('backdate', row, undefined, { at: day ?? detail.data?.asOf })}
         >
           {t('workshop.parts.actions.backdate')}
         </button>
@@ -410,17 +415,7 @@ export function PartDetail({
             place={
               selection.historical ? undefined : { parent: parentName || undefined, position: position || undefined }
             }
-            setups={
-              parent
-                ? assemblySetups(
-                    schema,
-                    parent,
-                    parts.filter(item => item.at.parentId === parent.target.id),
-                    t,
-                    language,
-                  )
-                : []
-            }
+            setups={parent ? assemblySetups(schema, parent, assembly.siblings, t, language) : []}
             onSelectPart={onSelectPart}
             onEdit={actions ? () => onChange?.('edit', row) : undefined}
           />

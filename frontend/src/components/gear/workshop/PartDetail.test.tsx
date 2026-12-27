@@ -497,6 +497,8 @@ it('reads an earlier date as read-only, offers a past entry and keeps today’s 
   const maintenance: WorkshopPartMaintenance = {
     tasks: [{ id: 'check', label: 'Inspect tread', state: 'overdue', onOpen: openTask }],
   }
+  const at = '2026-02-10T23:59:59.999999Z'
+  hooks.workshop.mockReturnValue({ data: view({ asOf: at }) })
   show('?asOf=2026-02-10', { onChange, maintenance })
   expect(status()).toBe('Mounted · First bicycle · Front')
   expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
@@ -506,7 +508,50 @@ it('reads an earlier date as read-only, offers a past entry and keeps today’s 
   await user.click(screen.getByRole('button', { name: 'Inspect tread' }))
   expect(openTask).toHaveBeenCalledOnce()
   await user.click(screen.getByRole('button', { name: /add a past entry/i }))
-  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', expect.objectContaining({ name: 'Front tire' }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', tire, undefined, { at })
+})
+
+it('limits the lookup to the equipment holding an imported assembly at the activity instant', () => {
+  const at = '2026-04-15T13:14:15.123Z'
+  const hub = {
+    ...tire,
+    target: { kind: 'part', id: 'hub' },
+    name: 'Rear hub',
+    typeKey: 'bike.hub',
+    at: location('second-bike', mountedFirst, 'rear'),
+  }
+  const cassette = { ...tire, name: 'Cassette', at: { ...hub.at, parentId: 'hub' } }
+  hooks.workshop.mockReturnValue({ data: view({ part: hub, asOf: at }) })
+  hooks.pages.mockReturnValue(success(view({ items: [hub, cassette], asOf: at })))
+  show('?activity=ride', { partId: 'hub', parts: [] })
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({ view: 'equipment', gear: 'second-bike', mount: 'asOf', asOf: at }),
+    true,
+  )
+  expect(within(screen.getByRole('region', { name: 'Assembly' })).getByText('Cassette')).toBeTruthy()
+})
+
+it('skips the historical assembly lookup for a consumed fill', () => {
+  const sealant: WorkshopRow = {
+    ...tire,
+    typeKey: 'bike.tubeless_sealant',
+    fill: { refilledMl: 0 },
+    at: { state: 'consumed', active: false, free: false, reminders: false },
+  }
+  respond(sealant)
+  show('?asOf=2026-02-10', { query: { view: 'inventory' } })
+  expect(hooks.pages).not.toHaveBeenCalledWith(expect.objectContaining({ view: 'inventory' }), true)
+  expect(screen.queryByRole('region', { name: 'Assembly' })).toBeNull()
+})
+
+it('starts a past inventory entry at the resolved activity instant even with an older date in the URL', async () => {
+  respond()
+  const at = '2026-04-15T13:14:15.123Z'
+  hooks.workshop.mockReturnValue({ data: view({ asOf: at }) })
+  const onChange = vi.fn()
+  show('?activity=ride&asOf=2026-02-10', { query: { view: 'inventory' }, onChange })
+  await userEvent.setup().click(screen.getByRole('button', { name: /add a past entry/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('backdate', tire, undefined, { at })
 })
 
 it('shows the part at an earlier day chosen in its history and leaves the page as it is', async () => {
@@ -756,15 +801,31 @@ it('announces loading instead of an empty detail', () => {
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
 })
 
+it('keeps rotation available separately and opens unassigned work when it is the only reminder', async () => {
+  respond()
+  const onChange = vi.fn()
+  const onOpen = vi.fn()
+  const user = userEvent.setup()
+  show('', {
+    onChange,
+    maintenance: { tasks: [{ id: 'group', label: 'Rotate chains', state: 'due', kind: 'rotation', onOpen }] },
+  })
+  await user.click(screen.getByRole('button', { name: 'Rotate chains' }))
+  expect(onOpen).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: /^log maintenance$/i }))
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('service', tire, undefined)
+})
+
 it('gets the service action by keyboard, choosing the task explicitly when there are several', async () => {
   respond()
   const onChange = vi.fn()
   const user = userEvent.setup()
   const maintenance: WorkshopPartMaintenance = {
     tasks: [
-      { id: 'check', label: 'Inspect tread', state: 'overdue' },
-      { id: 'replace', label: 'Replace tire', state: 'upcoming' },
-      { id: 'tread', label: 'Tread depth', state: 'measurement' },
+      { id: 'check', label: 'Inspect tread', state: 'overdue', kind: 'maintenance' },
+      { id: 'replace', label: 'Replace tire', state: 'upcoming', kind: 'maintenance' },
+      { id: 'tread', label: 'Tread depth', state: 'measurement', kind: 'measurement' },
+      { id: 'group', label: 'Rotate chains', state: 'due', kind: 'rotation' },
     ],
   }
   show('', { onChange, maintenance })
@@ -789,7 +850,10 @@ it('offers the single open task directly and keeps the other actions in the labe
   respond()
   const onChange = vi.fn()
   const user = userEvent.setup()
-  show('', { onChange, maintenance: { tasks: [{ id: 'check', label: 'Inspect tread', state: 'due' }] } })
+  show('', {
+    onChange,
+    maintenance: { tasks: [{ id: 'check', label: 'Inspect tread', state: 'due', kind: 'maintenance' }] },
+  })
   await user.click(screen.getByRole('button', { name: /^log maintenance$/i }))
   expect(onChange).toHaveBeenLastCalledWith('service', expect.objectContaining({ name: 'Front tire' }), 'check')
   const more = screen.getByRole('button', { name: 'More actions for Front tire' })

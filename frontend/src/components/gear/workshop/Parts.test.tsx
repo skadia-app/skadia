@@ -9,6 +9,11 @@ import { useWorkshopSelection } from './selection'
 import { Parts } from './Parts'
 import { PartDetail } from './PartDetail'
 import { Timeline } from './Timeline'
+import { i18n } from '@/i18n/i18n'
+import { detailProps, workshopRow } from '@/test/workshopDetailFixtures'
+import { EquipmentComponents } from './detail/EquipmentComponents'
+
+vi.mock('./detail/UnprovenParts', () => ({ UnprovenParts: () => null }))
 
 const hooks = vi.hoisted(() => ({
   pages: vi.fn(),
@@ -117,7 +122,7 @@ it('filters by current maintenance without dropping other intervals or the partâ
         selectedPartId={selected}
         onSelect={setSelected}
         equipmentNames={new Map([['second-gear', 'Second bicycle']])}
-        maintenance={
+        maintenanceFor={() =>
           new Map([
             [
               'transferred',
@@ -163,6 +168,110 @@ it('filters by current maintenance without dropping other intervals or the partâ
   expect(dialog.getByText('transferred')).toBeTruthy()
   fireEvent.click(dialog.getByRole('button', { name: 'Close part' }))
   expect(document.activeElement).toBe(trigger)
+})
+
+it('uses the former mounting results for both maintenance labels and filters without a period', () => {
+  const former = (state: 'due' | 'unclear') => {
+    const target = { kind: 'part', id: state }
+    const start = '2026-01-01T00:00:00Z'
+    return workshopRow('part', state, `Chain ${state}`, {
+      care: {
+        definitions: [{ id: state, target, name: `Inspect ${state}`, start, zone: 'UTC' }],
+        tasks: [{ id: state, target, oneOff: false, state, since: start, primary: 0 }],
+        measurements: null,
+        forecasts: null,
+        series: null,
+      },
+    })
+  }
+  const items = [former('due'), former('unclear'), workshopRow('part', 'spare', 'Spare chain')]
+  const currentPage = success(view({ items: [wheel] }))
+  const formerPage = success(view({ mount: 'former', items }))
+  hooks.pages.mockImplementation((request: WorkshopQuery) => (request.mount === 'former' ? formerPage : currentPage))
+  // The grouped layout shows the list alone even on a wide screen.
+  localStorage.setItem('skadia-workshop-parts:synthetic-owner:bike', JSON.stringify({ layout: 'groups' }))
+  const props = detailProps({ rows: [wheel] })
+  render(
+    <MemoryRouter>
+      <EquipmentComponents {...props} equipmentNames={new Map()} />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /^filters?$/i }))
+  fireEvent.change(screen.getByRole('combobox', { name: /mounting status|montagezustand/i }), {
+    target: { value: 'former' },
+  })
+  expect(screen.getByText('Chain unclear')).toBeTruthy()
+  const filter = screen.getByRole('combobox', { name: /maintenance status|wartungsstand/i })
+  fireEvent.change(filter, { target: { value: 'unknown' } })
+  expect(screen.getByText('Chain unclear')).toBeTruthy()
+  expect(screen.queryByText('Chain due')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect unclear' }))
+  expect(props.links.openNotice).toHaveBeenCalledWith(expect.objectContaining({ id: 'unclear', gearId: 'bike' }))
+  fireEvent.change(filter, { target: { value: 'due' } })
+  expect(screen.getByText('Chain due')).toBeTruthy()
+  expect(screen.queryByText('Chain unclear')).toBeNull()
+  fireEvent.change(filter, { target: { value: 'none' } })
+  expect(screen.getByText('Spare chain')).toBeTruthy()
+  expect(screen.queryByText('Chain due')).toBeNull()
+})
+
+function openWheel(row: WorkshopRow) {
+  const part = {
+    ...row,
+    identity: {
+      name: row.name,
+      typeKey: row.typeKey,
+      definition: {
+        target: row.target,
+        typeKey: row.typeKey,
+        template: { key: 'wheel', labels: { de: 'Laufrad' }, slots: [{ key: 'tire', componentType: 'bike.tire' }] },
+      },
+    },
+  }
+  hooks.workshop.mockReturnValue({ data: view({ part }) })
+  const props = detailProps({ rows: [part] })
+  props.links.partId = part.target.id
+  return props
+}
+
+it('reads a formerly mounted wheel and its stored tire independently of the equipment list', () => {
+  const stored = { state: 'stored', free: true, active: false, reminders: true } as const
+  const props = openWheel({ ...wheel, today: stored, at: stored })
+  const child = { ...tire, today: { ...stored, free: false, parentId: 'wheel' } }
+  const former = success(view({ mount: 'former', items: [wheel] }))
+  const stock = success(view({ view: 'inventory', mount: 'all', items: [wheel, child] }))
+  hooks.pages.mockImplementation((query: WorkshopQuery, enabled: boolean) =>
+    query.view === 'inventory' && enabled ? stock : former,
+  )
+  localStorage.setItem('skadia-workshop-parts:synthetic-owner:bike', JSON.stringify({ mount: 'former' }))
+  render(
+    <MemoryRouter>
+      <EquipmentComponents {...props} rows={[]} equipmentNames={new Map()} />
+    </MemoryRouter>,
+  )
+  const assembly = screen.getByRole('region', { name: i18n.t('workshop.parts.assembly.title') })
+  expect(within(assembly).getByRole('button', { name: 'Front tire' })).toBeTruthy()
+})
+
+it('waits for complete equipment pages and offers retry on failure before showing the contents', () => {
+  const props = openWheel(part('wheel', 'Touring wheel', 'bike'))
+  const retry = vi.fn()
+  hooks.pages.mockReturnValue(success(view({ items: props.rows.slice() })))
+  const page = (pending: boolean, retryParts?: () => void) => (
+    <MemoryRouter>
+      <EquipmentComponents {...props} equipmentNames={new Map()} partsPending={pending} retryParts={retryParts} />
+    </MemoryRouter>
+  )
+  const { rerender } = render(page(true))
+  const assembly = within(screen.getByRole('region', { name: i18n.t('workshop.parts.assembly.title') }))
+  expect(assembly.getByRole('status')).toBeTruthy()
+  rerender(page(false, retry))
+  fireEvent.click(assembly.getByRole('button', { name: i18n.t('common.retry') }))
+  expect(retry).toHaveBeenCalledOnce()
+  props.rows = [...props.rows, part('tire', 'Front tire', 'bike', 'wheel')]
+  rerender(page(false))
+  expect(assembly.getByRole('button', { name: 'Front tire' })).toBeTruthy()
+  expect(hooks.pages).not.toHaveBeenCalledWith(expect.objectContaining({ view: 'inventory' }), true)
 })
 
 it('keeps intervals reachable in the timeline list and requests evidence for the entire section on demand', () => {
@@ -459,7 +568,7 @@ it('collapses the filters on phones into one sheet next to the search and the ad
         selection={useWorkshopSelection('UTC', new Date(now))}
         onSelect={vi.fn()}
         onChange={onChange}
-        maintenance={new Map()}
+        maintenanceFor={() => new Map()}
       />
     )
   }
@@ -609,7 +718,7 @@ it('opens equipment on its most pressing part beside the list until the panel is
       <PartsWithSelection
         query={{ gear: 'original-gear' }}
         onSelect={vi.fn()}
-        maintenance={
+        maintenanceFor={() =>
           new Map([
             [wheel.target.id, { tasks: [{ id: 'a', label: 'True the wheel', state: 'warning', ratio: 0.95 }] }],
             [tire.target.id, { tasks: [{ id: 'b', label: 'Inspect tread', state: 'overdue', ratio: 1.2 }] }],

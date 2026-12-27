@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useId, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Columns2, ListTree, Plus, Search, SlidersHorizontal, Table2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -19,7 +19,7 @@ import { gearSchemaLabel, componentTypeMap } from '@/lib/gearSchemaHelpers'
 import { cn } from '@/lib/utils'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { gearTemplate } from './editor/catalog'
-import { PartDetail } from './PartDetail'
+import { PartDetail, type PartDetailProps } from './PartDetail'
 import { PartGroups, PartTable, type PartSort } from './PartRows'
 import { freePlaces, type PartPlace, partPlace, placeChips, placeLabels } from './partPlace'
 import {
@@ -44,11 +44,15 @@ import { ScrollFade } from './ScrollFade'
 export interface PartsProps {
   query: WorkshopFilters
   view?: WorkshopView
+  /** All inventory rows for the detail, independent of filters or the visible page. */
+  parts?: readonly WorkshopRow[]
   selection: ReturnType<typeof useWorkshopSelection>
   selectedPartId?: string | null
   onSelect: (id: string | null) => void
   onChange?: WorkshopPartChange
-  maintenance?: ReadonlyMap<string, WorkshopPartMaintenance>
+  onCare?: PartDetailProps['onCare']
+  retryParts?: () => void
+  maintenanceFor?: (loaded: readonly WorkshopRow[]) => ReadonlyMap<string, WorkshopPartMaintenance>
   equipmentNames?: ReadonlyMap<string, string>
   renderDetail?: (
     partId: string,
@@ -56,6 +60,7 @@ export interface PartsProps {
     beside: boolean,
     /** Shows another part instead. */
     select: (partId: string) => void,
+    maintenance: WorkshopPartMaintenance | undefined,
   ) => ReactNode
   renderImage?: (part: WorkshopRow) => ReactNode
   /** Offers the choice where parts are, with counts (account inventory); equipment pages leave it out. */
@@ -135,11 +140,14 @@ export function Parts(props: PartsProps) {
 function ScopedParts({
   query,
   view,
+  parts,
+  retryParts,
   selection,
   selectedPartId: chosenPartId,
   onSelect,
   onChange,
-  maintenance,
+  onCare,
+  maintenanceFor,
   equipmentNames,
   renderDetail,
   renderImage,
@@ -185,7 +193,7 @@ function ScopedParts({
     (selection.historical ? 'asOf' : query.gear ? (selection.range.from ? 'period' : 'current') : 'all')
   const effectiveMount = (query.gear || position) && mount === 'all' ? 'period' : mount
   const types = componentTypeMap(schema)
-  const matchingTypes = partSearchTypes(types, deferredSearch)
+  const matchingTypes = useMemo(() => partSearchTypes(types, deferredSearch), [types, deferredSearch])
   const request = {
     ...query,
     ...selection.range,
@@ -216,13 +224,18 @@ function ScopedParts({
   const [lastPage, setLastPage] = useState(first)
   if (first && first !== lastPage) setLastPage(first)
   const { typeGroups, statusCounts } = first ?? lastPage ?? {}
-  const searched = page.data?.pages.flatMap(page => page.items) ?? currentView?.items ?? []
-  const aliases = aliasPages.data?.pages.flatMap(page => page.items.filter(row => matchingTypes.has(row.typeKey))) ?? []
-  const uniqueRows = new Map([...searched, ...aliases].map(row => [row.target.id, row]))
+  const headItems = currentView?.items
+  const loaded = useMemo(() => {
+    const searched = page.data?.pages.flatMap(page => page.items) ?? headItems ?? []
+    const aliases =
+      aliasPages.data?.pages.flatMap(page => page.items.filter(row => matchingTypes.has(row.typeKey))) ?? []
+    return [...new Map([...searched, ...aliases].map(row => [row.target.id, row])).values()]
+  }, [page.data, aliasPages.data, headItems, matchingTypes])
+  // The summaries of a whole account are too much to repeat for every key typed into the search.
+  const maintenance = useMemo(() => maintenanceFor?.(loaded), [maintenanceFor, loaded])
   const gearRow = currentView?.gear ?? view?.gear
   const template = gearRow && gearTemplate(schema, gearRow.typeKey)
   // Parts the takeover could not place: their holder's layout has a position for them, they have none.
-  const loaded = [...uniqueRows.values()]
   const needsPosition = (row: WorkshopRow) => !!(effectiveMount === 'asOf' ? row.at : row.today).needsPosition
   const offerUnplaced = !!query.gear && (unplaced || loaded.some(needsPosition))
   const rows = includePartRows(loaded, maintenance, filter).filter(
@@ -251,6 +264,17 @@ function ScopedParts({
   const completeList =
     filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
+  // The first page may already contain the complete historical mounting list.
+  const snapshot = selection.historical && effectiveMount === 'asOf' && !serverFilters && !page.isError
+  const mountedSnapshot =
+    snapshot && page.isPending
+      ? 'pending'
+      : snapshot &&
+          fullyPaged &&
+          first &&
+          page.data?.pages.every(p => p.revision === first.revision && p.asOf === first.asOf)
+        ? { items: loaded, asOf: first.asOf, revision: first.revision }
+        : undefined
   // The address follows a click only once the whole page is ready for it. Until then the part clicked is shown already,
   // so no action can meet the part shown before.
   const [picked, setPicked] = useState<{ before: string | null; id: string | null }>()
@@ -332,15 +356,20 @@ function ScopedParts({
   const openPart = (id: string) => select(id)
   const closePart = () => select(null)
   const detail = selectedPartId
-    ? (renderDetail?.(selectedPartId, closePart, showSplit, openPart) ?? (
+    ? (renderDetail?.(selectedPartId, closePart, showSplit, openPart, maintenance?.get(selectedPartId)) ?? (
         <PartDetail
           key={selectedPartId}
           partId={selectedPartId}
-          query={request}
+          query={query}
           selection={selection}
+          parts={parts}
+          mountedSnapshot={mountedSnapshot}
+          retryParts={retryParts}
+          onSelectPart={openPart}
           onClose={closePart}
           beside={showSplit}
           onChange={onChange}
+          onCare={onCare}
           maintenance={maintenance?.get(selectedPartId)}
           equipmentNames={equipmentNames}
           positionLabel={value => partPositionLabel(value, template, language, schema)}

@@ -3,7 +3,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { WorkshopRow, DueState, Notice, TaskForecast, RotationView } from '@/api/workshop'
 import { dueRule, measurementLimit, measurementText, remainingText } from './maintenance/conditionText'
 import { usePlaceLabel } from './usePlaceLabel'
-import { remindsOf } from './rows'
+import { remindsOf, uniqueRows } from './rows'
 import { forecastInsufficient, forecastRangeText } from './maintenance/forecastWindow'
 import {
   statusLabel,
@@ -155,5 +155,9 @@ export function useCareSummary(zone = 'UTC') {
       rows.filter(row => row.target.kind === 'part').map(row => [row.target.id, maintenanceOf(row, active, open)]),
     )
   }
-  return { label, maintenanceOf, parts, subject, summary }
+  // A mounting filter can bring in other parts. Keep the page rows for a detail still open outside the list.
+  function forList(rows: readonly WorkshopRow[], rotations: readonly RotationView[], open: (n: Notice) => void) {
+    return (loaded: readonly WorkshopRow[]) => parts(uniqueRows(rows, loaded), rotations, open)
+  }
+  return { label, maintenanceOf, parts, forList, subject, summary }
 }
