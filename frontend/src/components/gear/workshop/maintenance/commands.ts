@@ -1,9 +1,22 @@
-import type { WorkshopTarget, ServiceEvent, ServicePayload } from '@/api/workshop'
+import type { WorkshopTarget, ServiceEvent, ServicePayload, ServiceTask } from '@/api/workshop'
 import type { ResolvedChangeTime } from '../changeTimeValue'
+import { parseLegacyId } from '../legacyReference'
 import type { CareChange } from './types'
 
 export const eventRef = 'serviceEvent'
 export const seriesRef = 'measurementSeries'
+
+export type TaskMode = 'recurring' | 'oneOff' | 'fixedDate'
+
+/** Retaining a start supplied by the first service must leave it dependent on that entry. */
+export function taskStartOrigin(origin: ServiceTask | 'stated' | 'default', mode: TaskMode = 'recurring') {
+  const kept = typeof origin === 'object' ? origin : undefined
+  const open = kept && (kept.unknownStart || (!kept.startStated && parseLegacyId(kept.id)))
+  return {
+    unknownStart: mode !== 'fixedDate' && open ? true : undefined,
+    startStated: mode === 'recurring' && !open ? (origin === 'stated' ? true : kept?.startStated) : undefined,
+  }
+}
 
 export function careService(
   target: WorkshopTarget,

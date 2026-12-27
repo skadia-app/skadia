@@ -9,7 +9,7 @@ import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import { recordedTime } from '../activityAnchors'
 import { keptTime, resolveChangeTime } from '../changeTimeValue'
 import { isWorkshopDay } from '../dates'
-import { careService } from './commands'
+import { careService, taskStartOrigin, type TaskMode } from './commands'
 import { defaultWarningPercent, reminderLead, validCareCondition, warningPercent } from './condition'
 import { dueRule, reminderRule } from './conditionText'
 import { CareForm, fieldClass, inputClass, linkButtonClass, linkClass, mutedClass } from '../controls'
@@ -17,8 +17,6 @@ import { OpeningShareFields, openingShares, shareChanges, validShares, type Shar
 import type { CareEditorRecords } from './useCareEditorRecords'
 import { type CareChange, type CareRow, type MaintenanceProps } from './types'
 import type { CareMetric, MaintenanceCondition, ServiceTask } from '@/api/workshop'
-
-type TaskMode = 'recurring' | 'oneOff' | 'fixedDate'
 
 interface ConditionDraft {
   id: string
@@ -88,7 +86,7 @@ export function TaskEditor({
   const time = resolveStart()
   // The default start is only the moment of saving, which says nothing about when the part came into use.
   const keepsStart = start.mode === (originalAt ? 'original' : 'now') && !task?.unknownStart
-  const startStated = mode !== 'recurring' || openStart ? undefined : keepsStart ? task?.startStated : true
+  const origin = taskStartOrigin(openStart || keepsStart ? (task ?? 'default') : 'stated', mode)
   const free = intervalMetrics.filter(metric => !conditions.some(condition => condition.metric === metric))
   // A reminder nobody touched keeps following the percentage the task was stored with.
   const share = silent ? defaultWarningPercent : warningPercent(task?.warningPercent)
@@ -156,8 +154,7 @@ export function TaskEditor({
                 key: task?.key,
                 zone: taskZone,
                 start: confirmed.at,
-                startStated,
-                unknownStart: openStart ? true : undefined,
+                ...origin,
                 oneOff: mode !== 'recurring',
                 ...(fixed
                   ? { date, leadDays: Number(leadDays) }
@@ -203,8 +200,8 @@ export function TaskEditor({
           </>
         )}
         {!openStart && <ChangeTime value={start} onChange={setStart} allowDateOnly {...timeContext} />}
-        {!openStart &&
-          !startStated &&
+        {!origin.unknownStart &&
+          !origin.startStated &&
           mode === 'recurring' &&
           row.target.kind === 'part' &&
           conditions.some(({ metric }) => metric === 'elapsed_days') && (

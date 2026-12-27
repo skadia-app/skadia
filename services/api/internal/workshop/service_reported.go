@@ -10,6 +10,7 @@ type reportedIntervals struct {
 	at        time.Time
 	intervals map[string]LegacyServiceInterval
 	parts     map[string]LegacyItem
+	work      map[string]LegacyServiceEvent
 }
 
 func newReportedIntervals(p Projection) reportedIntervals {
@@ -22,6 +23,10 @@ func newReportedIntervals(p Projection) reportedIntervals {
 	for _, d := range p.Legacy.Evidence.Services.Intervals {
 		r.intervals[LegacyTaskID(d.ID)] = d
 	}
+	r.work = make(map[string]LegacyServiceEvent, len(p.Legacy.Evidence.Services.Events))
+	for _, e := range p.Legacy.Evidence.Services.Events {
+		r.work[e.ID] = e
+	}
 	r.parts = map[string]LegacyItem{}
 	for _, item := range p.Legacy.Evidence.Items {
 		if item.Target.Kind == PartTarget {
@@ -33,9 +38,20 @@ func newReportedIntervals(p Projection) reportedIntervals {
 
 // usage adds the uses since the takeover to the recorded consumption. It is
 // empty when the records stated none or the evaluation predates them.
-func (r reportedIntervals) usage(a ServiceTask, x UsageIndex, asOf time.Time) (map[Metric]float64, error) {
+func (r reportedIntervals) usage(a ServiceTask, last ServiceEvent, x UsageIndex, asOf time.Time) (map[Metric]float64, error) {
 	d, ok := r.intervals[a.ID]
 	if !ok || asOf.Before(r.at) {
+		return nil, nil
+	}
+	// Only the original interval can inherit the reminder. Work already
+	// recorded at takeover belongs to it, but a new service resets it.
+	if last.ID != "" {
+		original := r.work[last.ID]
+		if !last.Legacy || last.At.After(r.at) || original.IntervalID != d.ID || !original.At.Equal(last.At) {
+			return nil, nil
+		}
+	} else if !a.UnknownStart && (!a.Start.Before(r.at) || !a.Start.Equal(d.LastServiceAt)) {
+		// The snapshot cannot isolate usage since a different stated start.
 		return nil, nil
 	}
 	item := r.parts[d.PartID]

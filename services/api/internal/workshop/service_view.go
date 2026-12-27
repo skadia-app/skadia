@@ -33,16 +33,12 @@ func (l ServiceLedger) Evaluate(p Projection, x UsageIndex, asOf time.Time) (Ser
 		return v, fmt.Errorf("missing service evaluation time")
 	}
 	latest := map[string]ServiceEvent{}
-	// Work the account already recorded before the takeover does not clarify
-	// a reminder that was shown together with it.
-	worked := map[string]bool{}
 	for _, e := range l.Events {
 		if e.At.After(asOf) {
 			break
 		}
 		for _, id := range e.TaskIDs {
 			latest[id] = e
-			worked[id] = !e.Legacy || p.Legacy == nil || e.At.After(p.Legacy.At)
 		}
 	}
 	reported := newReportedIntervals(p)
@@ -59,14 +55,12 @@ func (l ServiceLedger) Evaluate(p Projection, x UsageIndex, asOf time.Time) (Ser
 		if a.InvalidDefinition || a.Start.After(asOf) {
 			continue
 		}
-		var before map[Metric]float64
-		if !worked[a.ID] {
-			var err error
-			if before, err = reported.usage(a, x, asOf); err != nil {
-				return v, err
-			}
+		last := latest[a.ID]
+		before, err := reported.usage(a, last, x, asOf)
+		if err != nil {
+			return v, err
 		}
-		status, err := a.evaluate(p, x, asOf, latest[a.ID], before, mounted[a.Target.ID])
+		status, err := a.evaluate(p, x, asOf, last, before, mounted[a.Target.ID])
 		if err != nil {
 			return v, err
 		}

@@ -11,6 +11,7 @@ import { identityCodeKeys, identityCodeProblem } from '../identityCodes'
 import { cleanLinks, linksProblem } from '../identityLinks'
 import { isWorkshopDay } from '../dates'
 import { confirmed } from '../rows'
+import { taskStartOrigin } from '../maintenance/commands'
 import { equipmentStart } from './typeStart'
 import {
   EquipmentError,
@@ -364,7 +365,7 @@ function firstTaskChanges(
     throw new EquipmentError('firstTask')
   const used = opening.find(entry => entry.metric === metric)
   const start = used ? new Date(Date.parse(time.at) - 1).toISOString() : time.at
-  const task = { name, zone, start, oneOff, conditions: [{ metric, limit }] }
+  const task = { name, zone, start, ...taskStartOrigin('default'), oneOff, conditions: [{ metric, limit }] }
   return [
     change('service', target, time, { service: { task } }),
     ...(used ? [change('share', target, time, { since: start, balances: { [used.metric]: used.value } })] : []),

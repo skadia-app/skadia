@@ -38,7 +38,9 @@ type ServiceEvent struct {
 
 // Definition returns the settings of the task as a correction states them.
 func (t ServiceTask) Definition() TaskDefinition {
-	return TaskDefinition{Key: t.Key, Name: t.Name, Start: t.Start, UnknownStart: t.UnknownStart, StartStated: t.StartStated, Zone: t.Zone, OneOff: t.OneOff,
+	// A first service supplies a usable start only while that event exists.
+	open := t.UnknownStart || !t.StartStated && t.Date == "" && t.Source() != nil
+	return TaskDefinition{Key: t.Key, Name: t.Name, Start: t.Start, UnknownStart: open, StartStated: t.StartStated, Zone: t.Zone, OneOff: t.OneOff,
 		Date: t.Date, LeadDays: t.LeadDays, WarningPercent: t.WarningPercent, Conditions: slices.Clone(t.Conditions)}
 }
 
@@ -273,10 +275,10 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 			}
 		}
 	}
-	// The first recorded work establishes a start the records left open.
-	for i := range l.Tasks {
-		if a := &l.Tasks[i]; a.UnknownStart && !first[a.ID].IsZero() {
-			a.Start, a.UnknownStart, a.StartStated = first[a.ID], false, true
+	corrections := map[string]int{}
+	for i, a := range l.Tasks {
+		if a.Source() != nil {
+			corrections[a.ID] = i
 		}
 	}
 	if len(s.Intervals) > 0 && takeover.IsZero() {
@@ -284,32 +286,54 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 	}
 	for _, d := range s.Intervals {
 		ref := LegacyReference{legacyInterval, d.ID}
+		id := ref.JournalID()
 		if omit, err := skip(ref, d.PartID); err != nil {
 			return err
 		} else if omit {
+			if i, ok := corrections[id]; ok {
+				l.Tasks[i].resolveImportedStart(d, first[id], takeover, hasLog[d.ID])
+			}
 			continue
 		}
-		id := ref.JournalID()
 		target := Target{PartTarget, d.PartID}
-		start := first[id]
-		if !hasLog[d.ID] && !d.LastServiceAt.IsZero() && (start.IsZero() || d.LastServiceAt.Before(start)) {
-			start = d.LastServiceAt
-		}
-		unknown := start.IsZero()
-		if unknown {
-			start = takeover
-		}
-		a := MaintenanceTask{ID: id, Target: target, Start: start, Zone: cmp.Or(s.Zone, zone), OneOff: d.Recurring != nil && !*d.Recurring,
+		a := MaintenanceTask{ID: id, Target: target, Zone: cmp.Or(s.Zone, zone), OneOff: d.oneOff(),
 			Conditions: []MaintenanceCondition{{Metric: gearmetrics.LimitMetric(d.Metric), Limit: d.Limit}}}
 		if d.Recurring == nil || strings.TrimSpace(d.Name) == "" {
 			l.Conflicts = append(l.Conflicts, LegacyConflict{Target: target, Record: ref, Code: "service_definition_incomplete", Source: ref.Kind})
 		}
-		l.Tasks = append(l.Tasks, ServiceTask{MaintenanceTask: a, Name: d.Name, UnknownStart: unknown, StartStated: !unknown, ImportedCompletion: a.OneOff && !hasLog[d.ID] && !d.LastServiceAt.IsZero()})
+		task := ServiceTask{MaintenanceTask: a, Name: d.Name}
+		task.resolveImportedStart(d, first[id], takeover, hasLog[d.ID])
+		l.Tasks = append(l.Tasks, task)
 	}
 	if len(replaced) > 0 {
 		return fmt.Errorf("unknown imported service")
 	}
 	return nil
+}
+
+func (d LegacyServiceInterval) oneOff() bool {
+	return d.Recurring != nil && !*d.Recurring
+}
+
+// A correction can name a start or leave it to the surviving work. A cached
+// date is evidence only if the original interval never had its own log.
+func (a *ServiceTask) resolveImportedStart(d LegacyServiceInterval, first, takeover time.Time, hasLog bool) {
+	cached := !hasLog && !d.LastServiceAt.IsZero()
+	corrected := a.OperationID != ""
+	switch {
+	case corrected && !a.UnknownStart:
+		// Older corrections could name a start without the separate flag.
+		a.StartStated = true
+	case cached && (first.IsZero() || !d.LastServiceAt.After(first)):
+		a.Start, a.UnknownStart, a.StartStated = d.LastServiceAt, false, true
+	case !first.IsZero():
+		a.Start, a.UnknownStart, a.StartStated = first, false, false
+	default:
+		a.Start, a.UnknownStart, a.StartStated = takeover, true, false
+	}
+	// Older journals may already have a later completion of the corrected task.
+	a.ImportedCompletion = a.OneOff && cached && (!corrected ||
+		d.oneOff() && first.IsZero() && a.Start.Equal(d.LastServiceAt))
 }
 
 func (t ServiceTask) entry() ContradictingEntry {

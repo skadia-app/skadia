@@ -368,3 +368,163 @@ func TestCalendarIntervalBeginsAtFirstMounting(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceRenameKeepsImportedCompletion(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{Intervals: []LegacyServiceInterval{
+		{ID: "initial", PartID: part.ID, Name: "Initial", Metric: Uses, Limit: 5, Recurring: new(false), LastServiceAt: serviceAt(2)},
+	}}
+	task := serviceLedgerFor(t, nil, legacy).Tasks[0]
+	definition := task.Definition()
+	definition.Name = "Initial inspection"
+	rename := serviceOp(t, 1, "rename", part, 6, ServiceChange{Task: &definition, Legacy: task.Source()}, "")
+	view := func(history ...Operation) TaskStatus {
+		l := serviceLedgerFor(t, history, legacy)
+		return serviceViewFor(t, l, Projection{Zone: "UTC"}, NewUsageIndex(nil, time.UTC)).Tasks[0]
+	}
+	if a := view(rename); a.State != Completed || a.LastServiceID != "" || !a.Since.Equal(task.Start) {
+		t.Errorf("renamed task lost its completion: %+v", a)
+	}
+
+	// Older clients could record work after the rename. Its history must still replay.
+	work := serviceOp(t, 2, "work", part, 7, ServiceChange{Event: &ServiceWork{TaskIDs: []string{task.ID}}}, "")
+	if a := view(rename, work); a.State != Completed || a.LastServiceID != work.ID {
+		t.Fatalf("recorded completion lost: %+v", a)
+	}
+	cancel := serviceOp(t, 3, "cancel", part, 8, ServiceChange{}, work.ID)
+	if a := view(rename, work, cancel); a.State != Completed || a.LastServiceID != "" {
+		t.Fatalf("cancelling later work lost the original completion: %+v", a)
+	}
+}
+
+func TestServiceRenameDoesNotPinCancelledWork(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{Intervals: []LegacyServiceInterval{
+		{ID: "check", PartID: part.ID, Name: "Check", Metric: Uses, Limit: 5, Recurring: new(true)},
+	}}
+	task := serviceLedgerFor(t, nil, legacy).Tasks[0]
+	work := serviceOp(t, 1, "work", part, 7, ServiceChange{Event: &ServiceWork{TaskIDs: []string{task.ID}}}, "")
+	done := serviceLedgerFor(t, []Operation{work}, legacy).Tasks[0]
+	if done.StartStated || done.UnknownStart || !done.Start.Equal(work.At) {
+		t.Errorf("expected a start derived from work: %+v", done)
+	}
+	d := done.Definition()
+	d.Name = "Inspect"
+	edit := func(seq int, prev string) Operation {
+		return serviceOp(t, seq, fmt.Sprint(seq), part, 8, ServiceChange{Task: &d, Legacy: task.Source()}, prev)
+	}
+	rename := edit(2, "")
+	renamed := serviceLedgerFor(t, []Operation{work, rename}, legacy).Tasks[0]
+	if renamed.StartStated || renamed.UnknownStart || !renamed.Start.Equal(work.At) {
+		t.Errorf("rename changed start provenance: %+v", renamed)
+	}
+	cancel := serviceOp(t, 4, "cancel", part, 9, ServiceChange{}, work.ID)
+	view := func(history ...Operation) TaskStatus {
+		l := serviceLedgerFor(t, history, legacy)
+		return serviceViewFor(t, l, Projection{Zone: "UTC"}, NewUsageIndex(nil, time.UTC)).Tasks[0]
+	}
+	if a := view(work, rename, cancel); a.State != Unclear || !a.Since.Equal(task.Start) || a.LastServiceID != "" {
+		t.Errorf("cancelled work still defines the interval: %+v", a)
+	}
+	// The same instant, deliberately chosen as the start, survives cancellation.
+	d.Start, d.StartStated, d.UnknownStart = work.At, true, false
+	if a := view(work, rename, edit(3, rename.ID), cancel); a.State != Current || !a.Since.Equal(work.At) {
+		t.Fatalf("explicit start lost: %+v", a)
+	}
+}
+
+func TestServiceReportedUsageFollowsCorrectedStart(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{Intervals: []LegacyServiceInterval{
+		{ID: "change", PartID: part.ID, Name: "Change", Metric: DistanceM, Limit: 100000, Recurring: new(true)},
+	}}
+	item := LegacyItem{Target: part, Values: map[Metric]*float64{DistanceM: new(120000.)}}
+	p := Projection{Zone: "UTC", Legacy: &Takeover{At: serviceAt(5), Evidence: LegacyEvidence{Services: legacy, Items: []LegacyItem{item}}}}
+	uses, err := ResolveUsage([]Assignment{
+		{ActivityID: "before", GearID: "bike", StartedAt: serviceAt(6), DistanceM: new(30000.)},
+		{ActivityID: "gap", GearID: "bike", StartedAt: serviceAt(8)},
+	}, []Span{{GearID: "bike", PartID: part.ID, Start: serviceAt(5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := NewUsageIndex(uses, time.UTC)
+	task := serviceLedgerFor(t, nil, legacy).Tasks[0]
+	check := func(t *testing.T, d TaskDefinition, wantOpen int, minimum float64) {
+		t.Helper()
+		edit := serviceOp(t, 1, "edit", part, 9, ServiceChange{Task: &d, Legacy: task.Source()}, "")
+		v := serviceViewFor(t, serviceLedgerFor(t, []Operation{edit}, legacy), p, index)
+		a := v.Tasks[0]
+		c := a.Conditions[0]
+		if a.State != Unclear || c.MissingReadings != 1 || c.Complete || c.Minimum != minimum {
+			t.Fatalf("measurement gap or lower bound lost: %+v", a)
+		}
+		if wantOpen == 0 && (a.Reported != "" || c.Reported != nil) {
+			t.Errorf("reported usage outside interval: %+v (%+v)", a, c.Reported)
+		}
+		if wantOpen == 1 && (a.Reported != Overdue || c.Reported == nil || c.Reported.Value != 150000) {
+			t.Errorf("original reminder lost: %+v", a)
+		}
+		board, err := v.Notices(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := noticePage(t, board, NoticeQuery{Filter: FilterOpen})
+		if page.Matches != wantOpen || page.Counts.Open != wantOpen || page.Counts.Unclear != 1 {
+			t.Errorf("open notices: %+v", page)
+		}
+	}
+	d := task.Definition()
+	d.Name = "Replace"
+	check(t, d, 1, 30000)
+	d.UnknownStart, d.StartStated = false, true
+	check(t, d, 0, 30000)
+	d.Start = serviceAt(7)
+	check(t, d, 0, 0)
+
+	// A correction before takeover can retain the original dated interval
+	// or select a different start inside the old balance.
+	legacy.Intervals[0].LastServiceAt = serviceAt(2)
+	d.Start = serviceAt(2)
+	check(t, d, 1, 30000)
+	d.Start = serviceAt(3)
+	check(t, d, 0, 30000)
+}
+
+func TestServiceReportedUsageMatchesOriginalWork(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	legacy := LegacyServices{
+		Intervals: []LegacyServiceInterval{
+			{ID: "change", PartID: part.ID, Name: "Change", Metric: DistanceM, Limit: 100000, Recurring: new(true), LastServiceAt: serviceAt(1)},
+			{ID: "clean", PartID: part.ID, Name: "Clean", Metric: DistanceM, Limit: 100000, Recurring: new(true)},
+		},
+		Events: []LegacyServiceEvent{{ID: "work", PartID: part.ID, IntervalID: "change", At: serviceAt(1)}},
+	}
+	item := LegacyItem{Target: part, Values: map[Metric]*float64{DistanceM: new(120000.)}}
+	p := Projection{Zone: "UTC", Legacy: &Takeover{At: serviceAt(5), Evidence: LegacyEvidence{Services: legacy, Items: []LegacyItem{item}}}}
+	uses, err := ResolveUsage([]Assignment{{ActivityID: "gap", GearID: "bike", StartedAt: serviceAt(8)}},
+		[]Span{{GearID: "bike", PartID: part.ID, Start: serviceAt(5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		hour, task int
+		want       DueState
+	}{
+		{"text only", 1, 0, Overdue},
+		{"changed date", 4, 0, ""},
+		{"at takeover", 5, 0, ""},
+		{"different task", 1, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := LegacyTaskID(legacy.Intervals[tc.task].ID)
+			change := ServiceChange{Legacy: &LegacyReference{Kind: legacyEvent, ID: "work"}, Event: &ServiceWork{TaskIDs: []string{id}, Notes: "Checked"}}
+			edit := serviceOp(t, 1, "edit", part, tc.hour, change, "")
+			l := serviceLedgerFor(t, []Operation{edit}, legacy)
+			a := serviceViewFor(t, l, p, NewUsageIndex(uses, time.UTC)).Tasks[tc.task]
+			if a.State != Unclear || a.Conditions[0].MissingReadings != 1 || a.Reported != tc.want {
+				t.Fatalf("unexpected reminder: %+v", a)
+			}
+		})
+	}
+}

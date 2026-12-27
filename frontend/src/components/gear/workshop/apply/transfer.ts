@@ -8,6 +8,7 @@ import { parseLegacyId } from '../legacyReference'
 import { defaultsForType } from '../catalog/defaults'
 import { technicalFields, withRecorded } from '../editor/catalog'
 import { resolveChangeTime } from '../changeTimeValue'
+import { taskStartOrigin } from '../maintenance/commands'
 import { warningPercent } from '../maintenance/condition'
 import { measurementSeries } from '../maintenance/measurementPresets'
 import type { Decisions, Rule, Series, TransferInput } from './types'
@@ -89,7 +90,7 @@ function taskChange(input: TransferInput, rule: Rule, match?: ServiceTask, start
     key: match?.key || rule.key,
     name: match?.name ?? rule.name,
     start: match?.start ?? start ?? input.at,
-    startStated: match ? match.startStated : !!start || undefined,
+    ...taskStartOrigin(match ?? (start ? 'stated' : 'default')),
     zone: match?.zone ?? input.zone,
   }
   return {

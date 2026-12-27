@@ -65,7 +65,9 @@ export function WorkEditor({
   const now = time.mode === 'now' && renderCostFields ? pickedNow : undefined
   const resolved = resolveChangeTime(time, timeContext, now)
   const beginsBeforeTask = (at: string) =>
-    definitions.some(task => taskIds.includes(task.id) && compareChangeInstants(at, task.start) < 0)
+    definitions.some(
+      task => !task.unknownStart && taskIds.includes(task.id) && compareChangeInstants(at, task.start) < 0,
+    )
   const conditions = definitions.filter(task => taskIds.includes(task.id)).flatMap(task => task.conditions ?? [])
   const sharesSince = (since?: string) => openingShares({ row, conditions, since, units, operations }, shareInput)
   const shares = sharesSince(resolved.ok ? resolved.at : undefined)

@@ -169,6 +169,27 @@ describe('Resolving defaults', () => {
     expect(transfer(other, { ...template, confirmed: ['task:inspect/prior/job'] }).blocked).toBe(true)
     expect(transfer(other, { ...template, confirmed: ['task:inspect/template/job'] }).blocked).toBe(false)
   })
+  it('keeps an event-derived start open when replacing an imported rule', () => {
+    const current = row('stock', 'bike.spoke')
+    const imported = { ...task(6, 'inspect'), id: 'legacy:check', target: current.target }
+    const incoming = { ...input, slot: undefined, existing: current, target: current.target }
+    const draft = { choices: { 'task:inspect': 'prior' }, confirmed: ['task:inspect/prior/legacy:check'] }
+    for (const startStated of [undefined, true]) {
+      current.care = { definitions: [{ ...imported, startStated }] } as WorkshopRow['care']
+      const result = transfer(incoming, draft)
+      expect(result.blocked).toBe(false)
+      expect(result.changes).toMatchObject([
+        {
+          data: {
+            service: {
+              legacy: { id: 'check' },
+              task: { start: imported.start, startStated, unknownStart: startStated ? undefined : true },
+            },
+          },
+        },
+      ])
+    }
+  })
   it('never pairs a rule by display name', () => {
     const current = row('stock', 'bike.spoke')
     current.care = { definitions: [task(7)] } as WorkshopRow['care']

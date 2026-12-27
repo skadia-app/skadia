@@ -140,11 +140,11 @@ func (a MaintenanceTask) validate(zone *time.Location) (time.Time, error) {
 func (x UsageIndex) taskStatus(a MaintenanceTask, asOf, deadline time.Time, zone *time.Location, last ServiceEvent, e MaintenanceEvidence) (TaskStatus, error) {
 	s := TaskStatus{ID: a.ID, Target: a.Target, OneOff: a.OneOff, Since: a.Start, LastServiceID: last.ID, State: Current, Primary: -1}
 	if last.ID != "" {
+		s.Since = last.At
 		if a.OneOff {
 			s.State = Completed
 			return s, nil
 		}
-		s.Since = last.At
 	}
 	if a.Date != "" {
 		s.DueAt = deadline
