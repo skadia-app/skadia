@@ -4592,9 +4592,9 @@
       }
     },
     "fusion": {
-      "found": "{{displayCount}} Fusionskandidaten gefunden",
-      "several": "Mehrere",
-      "description": "Aktivitäten die möglicherweise mit zwei Geräten aufgezeichnet wurden.",
+      "found_one": "{{count}} offener Fall",
+      "found_other": "{{count}} offene Fälle",
+      "description": "Prüfe, welche Aufnahmen zu derselben Tour gehören.",
       "review": "Aufnahmegruppen prüfen →"
     },
     "log": {
@@ -13347,6 +13347,10 @@
     },
     "ariaLabel": "Legende für {{title}}",
     "unscaled": "ohne Skala"
+  },
+  "recordingCards": {
+    "tooltip_one": "Aufnahmegruppen · {{count}} offener Fall",
+    "tooltip_other": "Aufnahmegruppen · {{count}} offene Fälle"
   },
   "groupMerge": {
     "question": "Aufnahmegruppen zusammenlegen?",

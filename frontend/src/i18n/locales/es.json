@@ -4592,9 +4592,9 @@
       }
     },
     "fusion": {
-      "found": "{{displayCount}} candidatos de fusión encontrados",
-      "several": "Varios",
-      "description": "Actividades que quizá se grabaron con dos dispositivos.",
+      "found_one": "{{count}} caso abierto",
+      "found_other": "{{count}} casos abiertos",
+      "description": "Comprueba qué grabaciones corresponden a la misma salida.",
       "review": "Revisar grupos de grabaciones →"
     },
     "log": {
@@ -13347,6 +13347,10 @@
     },
     "ariaLabel": "Leyenda de {{title}}",
     "unscaled": "sin escala"
+  },
+  "recordingCards": {
+    "tooltip_one": "Grupos de grabaciones · {{count}} caso abierto",
+    "tooltip_other": "Grupos de grabaciones · {{count}} casos abiertos"
   },
   "groupMerge": {
     "question": "¿Unir los grupos de grabaciones?",

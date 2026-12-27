@@ -1,5 +1,15 @@
+import type { ActivityPreview } from './activitySummary'
 import { apiClient } from './client'
 import type { RecordingGroup, RecordingGroupMember } from './types'
+
+export interface RecordingPreview extends ActivityPreview {
+  source_device?: string
+  source?: string
+  recording_device_name?: string
+  original_file_format?: string
+  is_primary: boolean
+  is_fused: boolean
+}
 
 export interface RecordingGroupSportPayload {
   sport_type: string

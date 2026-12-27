@@ -1,3 +1,4 @@
+import type { RecordingPreview } from './recordingGroups'
 import { apiClient } from './client'
 
 export type ConflictStrategy = 'enrich_missing' | 'replace_all' | 'skip'
@@ -87,6 +88,38 @@ export interface FusionCandidate {
 
 export async function getFusionCandidates(activityId: string): Promise<FusionCandidate[]> {
   return apiClient<FusionCandidate[]>(`/activities/${activityId}/fusion-candidates`)
+}
+
+export interface CasePair {
+  activity_id_a: string
+  activity_id_b: string
+  overlap_percent: number
+}
+
+export interface RecordingSide {
+  group_id: string | null
+  recordings: RecordingPreview[]
+}
+
+export interface RecordingCase {
+  key: string
+  kind: 'pair' | 'join' | 'merge'
+  blocked: boolean
+  pairs: CasePair[]
+  possible_pairs: number
+  sides: [RecordingSide, RecordingSide]
+}
+
+export interface RecordingCases {
+  cases: RecordingCase[]
+  total: number
+  computing: boolean
+}
+
+export function getFusionCases(limit: number, signal?: AbortSignal, trigger?: 'debounced') {
+  return apiClient<RecordingCases>(`/fusion-queue/cases?limit=${limit}${trigger ? '&trigger=debounced' : ''}`, {
+    signal,
+  })
 }
 
 // Fusion Queue (Tier-2 GPS-Similarity)

@@ -4592,9 +4592,9 @@
       }
     },
     "fusion": {
-      "found": "{{displayCount}} candidats de fusion trouvés",
-      "several": "Plusieurs",
-      "description": "Activités qui ont peut-être été enregistrées avec deux appareils.",
+      "found_one": "{{count}} cas à trancher",
+      "found_other": "{{count}} cas à trancher",
+      "description": "Vérifie quels enregistrements correspondent à la même sortie.",
       "review": "Vérifier les groupes d’enregistrements →"
     },
     "log": {
@@ -13347,6 +13347,10 @@
     },
     "ariaLabel": "Légende pour {{title}}",
     "unscaled": "sans échelle"
+  },
+  "recordingCards": {
+    "tooltip_one": "Groupes d’enregistrements · {{count}} cas à trancher",
+    "tooltip_other": "Groupes d’enregistrements · {{count}} cas à trancher"
   },
   "groupMerge": {
     "question": "Réunir les groupes d’enregistrements ?",

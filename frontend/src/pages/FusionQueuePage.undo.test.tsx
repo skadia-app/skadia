@@ -45,7 +45,7 @@ function answerOf(path: string, body: { activity_id_a: string }): () => unknown 
   if (path === '/fusion-candidates/restore') return () => void dismissed.delete(body.activity_id_a)
   if (path.startsWith('/fusion-queue')) {
     const items = pairs.filter(pair => !dismissed.has(pair.activity_id_a))
-    return () => ({ items, computing: false })
+    return () => ({ items, total: items.length, computing: false })
   }
   if (path.startsWith('/recording-groups')) {
     const current = groups

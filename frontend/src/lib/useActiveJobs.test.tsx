@@ -549,6 +549,20 @@ describe('useActiveJobs job transitions', () => {
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['sport-colors'] })
   })
 
+  it.each(['fusion_queue_compute', 'garmin_import', 'strava_import', 'komoot_import', 'data_import'] as const)(
+    'refreshes the case count after a short or failed %s',
+    async job_type => {
+      const { invalidateSpy, push } = await setupHook([])
+      for (const status of ['completed', 'failed', 'cancelled'] as const) {
+        invalidateSpy.mockClear()
+        await push([makeJob({ id: status, job_type, status })])
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
+        if (job_type === 'fusion_queue_compute')
+          expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
+      }
+    },
+  )
+
   it('refreshes the training load after a partially failed recompute', async () => {
     const job = makeJob({ job_type: 'stream_recompute', status: 'running' })
     const { invalidateSpy, push } = await setupHook([job])

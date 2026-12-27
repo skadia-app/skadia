@@ -1,3 +1,4 @@
+import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 import { useTranslation } from 'react-i18next'
 import type { ExportImportJob } from './exportImportApi'
 import { ImportJobLog, type ImportLogEntry } from './ImportJobLog'
@@ -11,10 +12,9 @@ interface ImportPhaseProps {
   importing: boolean
   importError: string | null
   log: ImportLogEntry[]
-  fusionCount: number | null
 }
 
-export function ExportImportProgress({ jobId, job, importing, importError, log, fusionCount }: ImportPhaseProps) {
+export function ExportImportProgress({ jobId, job, importing, importError, log }: ImportPhaseProps) {
   const { t } = useTranslation()
   const progress = job && job.total_modules > 0 ? Math.round((job.completed_modules / job.total_modules) * 100) : 0
   const results = job?.module_results ?? []
@@ -114,25 +114,28 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
       )}
 
       {results.length > 0 && <ImportResults results={results} />}
-
-      {/* Fusion candidates hint */}
-      {job?.status === 'completed' && fusionCount !== null && fusionCount > 0 && (
-        <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-3 mt-3">
-          <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
-            {t('importsPage.fusion.found', {
-              count: fusionCount,
-              displayCount: fusionCount >= 5 ? t('importsPage.fusion.several') : fusionCount,
-            })}
-          </p>
-          <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">{t('importsPage.fusion.description')}</p>
-          <a
-            href="/workshop/fusion"
-            className="inline-block mt-2 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-          >
-            {t('importsPage.fusion.review')}
-          </a>
-        </div>
-      )}
     </ImportJobProgress>
+  )
+}
+
+// Mount only for the completed job. A previous job's cached total must
+// not be displayed before this job has received a fresh answer.
+export function ImportCaseSummary() {
+  const { t } = useTranslation()
+  const { data: fusionCount, isFetchedAfterMount, isError } = useOpenCaseCount()
+  if (!isFetchedAfterMount || isError || !fusionCount) return null
+  return (
+    <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-3 mt-3">
+      <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
+        {t('importsPage.fusion.found', { count: fusionCount })}
+      </p>
+      <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">{t('importsPage.fusion.description')}</p>
+      <a
+        href="/workshop/fusion"
+        className="inline-block mt-2 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        {t('importsPage.fusion.review')}
+      </a>
+    </div>
   )
 }

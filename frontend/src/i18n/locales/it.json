@@ -4592,9 +4592,9 @@
       }
     },
     "fusion": {
-      "found": "{{displayCount}} candidati di fusione trovati",
-      "several": "Diversi",
-      "description": "Attività che potrebbero essere state registrate con due dispositivi.",
+      "found_one": "{{count}} caso aperto",
+      "found_other": "{{count}} casi aperti",
+      "description": "Verifica quali registrazioni si riferiscono alla stessa uscita.",
       "review": "Controlla i gruppi di registrazioni →"
     },
     "log": {
@@ -13347,6 +13347,10 @@
     },
     "ariaLabel": "Legenda per {{title}}",
     "unscaled": "senza scala"
+  },
+  "recordingCards": {
+    "tooltip_one": "Gruppi di registrazioni · {{count}} caso aperto",
+    "tooltip_other": "Gruppi di registrazioni · {{count}} casi aperti"
   },
   "groupMerge": {
     "question": "Unire i gruppi di registrazioni?",

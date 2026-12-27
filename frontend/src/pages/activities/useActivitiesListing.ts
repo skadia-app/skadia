@@ -2,14 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { fetchActivities } from '@/api/activities'
-import { getFusionQueue } from '@/api/importWizard'
 import {
   filtersToApiParams,
   filtersToParams,
   paramsToFilters,
   type ActivityFilterState,
 } from '@/components/ActivityFilters'
-import { OPEN_PAIRS_LIMIT } from '@/lib/openFusionPairs'
+import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 
 // A size of 0 enables infinite scrolling.
 export type PageSize = 20 | 50 | 100 | 0
@@ -266,12 +265,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     return sortDir === 'asc' ? ' \u25B2' : ' \u25BC'
   }
 
-  // Badge with the open pairs of the recording groups page.
-  const { data: openPairCount = 0 } = useQuery({
-    queryKey: ['recording-groups-badge'],
-    queryFn: async ({ signal }) => (await getFusionQueue(OPEN_PAIRS_LIMIT, signal, 'debounced')).items.length,
-    staleTime: 60_000,
-  })
+  const { data: openCaseCount = 0 } = useOpenCaseCount()
 
   // Page-based list.
   const {
@@ -540,6 +534,6 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     resetDateJump,
     lastActivityId,
     visitActivity,
-    openPairCount,
+    openCaseCount,
   }
 }

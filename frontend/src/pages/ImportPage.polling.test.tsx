@@ -3,41 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
-import type { FusionQueueResponse, FusionQueueEntry } from '@/api/importWizard'
+import type { RecordingCases } from '@/api/importWizard'
 import { ImportSourcePanel, type ImportSource, type KomootImportSelection } from './ImportPage'
-
-const fusionCandidate: FusionQueueEntry = {
-  activity_id_a: 'synthetic-a',
-  activity_id_b: 'synthetic-b',
-  title_a: 'Morning ride',
-  title_b: 'Second recording',
-  started_at_a: '2026-01-01T10:00:00Z',
-  started_at_b: '2026-01-01T10:01:00Z',
-  sport_type_a: 'cycling',
-  sport_type_b: 'cycling',
-  sub_type_a: 'road',
-  sub_type_b: 'road',
-  is_electric_a: false,
-  is_electric_b: false,
-  is_indoor_a: false,
-  is_indoor_b: false,
-  is_virtual_a: false,
-  is_virtual_b: false,
-  distance_m_a: 1000,
-  distance_m_b: 1000,
-  overlap_percent: 95,
-  field_richness_a: 2,
-  field_richness_b: 3,
-  time_diff_sec: 60,
-  source_device_a: 'Device A',
-  source_a: 'fit',
-  original_file_format_a: 'fit',
-  source_device_b: 'Device B',
-  source_b: 'fit',
-  original_file_format_b: 'fit',
-  group_id_a: null,
-  group_id_b: null,
-}
 
 type Status = 'running' | 'completed' | 'failed'
 
@@ -70,7 +37,7 @@ type StartResult = { status?: string; job_id?: string }
 const { readJob, startJob, readFusion } = vi.hoisted(() => ({
   readJob: vi.fn<(path: string, signal?: AbortSignal) => Promise<ImportJob>>(),
   startJob: vi.fn<(path: string) => Promise<StartResult>>(),
-  readFusion: vi.fn<(limit: number, signal?: AbortSignal) => Promise<FusionQueueResponse>>(),
+  readFusion: vi.fn<(limit: number, signal?: AbortSignal) => Promise<RecordingCases>>(),
 }))
 
 vi.mock('@/api/client', async importOriginal => ({
@@ -100,7 +67,7 @@ vi.mock('@/api/routes', () => ({
 }))
 
 vi.mock('@/api/importWizard', () => ({
-  getFusionQueue: readFusion,
+  getFusionCases: readFusion,
 }))
 
 function mountImportSource(
@@ -144,7 +111,7 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
     vi.useFakeTimers()
     readJob.mockReset()
     startJob.mockReset()
-    readFusion.mockReset().mockResolvedValue({ items: [], computing: false })
+    readFusion.mockReset().mockResolvedValue({ cases: [], total: 0, computing: false })
     Element.prototype.scrollIntoView = vi.fn()
   })
 
@@ -543,10 +510,8 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
     it.each(['success', 'failure'] as const)(
       'ignores an old fusion lookup %s after the next job completes',
       async outcome => {
-        const oldFusion = deferred<FusionQueueResponse>()
-        readFusion
-          .mockReturnValueOnce(oldFusion.promise)
-          .mockResolvedValue({ items: [fusionCandidate], computing: false })
+        const oldFusion = deferred<RecordingCases>()
+        readFusion.mockReturnValueOnce(oldFusion.promise).mockResolvedValue({ cases: [], total: 1, computing: false })
         readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValueOnce(importJob('completed'))
         const panel = mountImportSource(source)
         await advance(2000)
@@ -557,24 +522,26 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
         readJob.mockResolvedValue({ ...importJob('completed'), id: 'new-job' })
         await startFromWizard(source, panel.container)
         await advance(2000)
-        expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
+        await advance(1)
+        expect(screen.getByText('1 offener Fall')).toBeInTheDocument()
 
         await act(async () => {
           if (outcome === 'failure') oldFusion.reject(new Error('offline'))
-          else oldFusion.resolve({ items: [fusionCandidate, fusionCandidate], computing: false })
+          else oldFusion.resolve({ cases: [], total: 132, computing: false })
         })
-        expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
-        expect(screen.queryByText('2 Fusionskandidaten gefunden')).not.toBeInTheDocument()
+        await advance(1)
+        expect(screen.getByText('1 offener Fall')).toBeInTheDocument()
+        expect(screen.queryByText('132 offene Fälle')).not.toBeInTheDocument()
       },
     )
 
     it.each([0, 1])('does not reuse a restored summary while the next %i-candidate summary is pending', async count => {
       const reconnect = deferred<ImportJob>()
       const start = deferred<StartResult>()
-      const nextFusion = deferred<FusionQueueResponse>()
+      const nextFusion = deferred<RecordingCases>()
       readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValueOnce(importJob('completed'))
       readFusion
-        .mockResolvedValueOnce({ items: [fusionCandidate, fusionCandidate], computing: false })
+        .mockResolvedValueOnce({ cases: [], total: 132, computing: false })
         .mockReturnValueOnce(nextFusion.promise)
       startJob.mockReturnValueOnce(start.promise)
       const panel = mountImportSource(source)
@@ -582,18 +549,20 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
       await startFromWizard(source, panel.container)
       await act(async () => reconnect.resolve(importJob('running')))
       await advance(2000)
-      expect(screen.getByText('2 Fusionskandidaten gefunden')).toBeInTheDocument()
+      await advance(1)
+      expect(screen.getByText('132 offene Fälle')).toBeInTheDocument()
 
       readJob.mockResolvedValue({ ...importJob('completed'), id: 'new-job' })
       await act(async () => start.resolve({ job_id: 'new-job' }))
       await advance(2000)
       expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
       expect(readFusion).toHaveBeenCalledTimes(2)
-      expect(screen.queryByText(/Fusionskandidaten gefunden/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/offene[r]? F/)).not.toBeInTheDocument()
 
-      await act(async () => nextFusion.resolve({ items: count ? [fusionCandidate] : [], computing: false }))
-      if (count) expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
-      else expect(screen.queryByText(/Fusionskandidaten gefunden/)).not.toBeInTheDocument()
+      await act(async () => nextFusion.resolve({ cases: [], total: count, computing: false }))
+      await advance(1)
+      if (count) expect(screen.getByText('1 offener Fall')).toBeInTheDocument()
+      else expect(screen.queryByText(/offene[r]? F/)).not.toBeInTheDocument()
     })
 
     it('aborts the fusion lookup when its completed job leaves the panel', async () => {

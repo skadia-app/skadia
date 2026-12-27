@@ -4592,9 +4592,9 @@
       }
     },
     "fusion": {
-      "found": "{{displayCount}} fusion candidates found",
-      "several": "Several",
-      "description": "Activities that may have been recorded with two devices.",
+      "found_one": "{{count}} open case",
+      "found_other": "{{count}} open cases",
+      "description": "Check which recordings belong to the same trip.",
       "review": "Review recording groups →"
     },
     "log": {
@@ -13347,6 +13347,10 @@
     },
     "ariaLabel": "Legend for {{title}}",
     "unscaled": "unscaled"
+  },
+  "recordingCards": {
+    "tooltip_one": "Recording groups · {{count}} open case",
+    "tooltip_other": "Recording groups · {{count}} open cases"
   },
   "groupMerge": {
     "question": "Merge recording groups?",
