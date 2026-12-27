@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"regexp"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -91,7 +92,13 @@ func (s *workshopSnapshot) register(ctx context.Context, tx pgx.Tx, refs worksho
 	}
 	identity, err := resolveWorkshopIdentity(ctx, tx, s.owner, catalog, op.Target, body.Identity)
 	if err != nil {
-		return err
+		var ok bool
+		if op.Kind == "edit" {
+			identity, ok = preserveRecordedIdentityForTextEdit(s.projection.Identities[op.Target], body.Identity)
+		}
+		if !ok {
+			return err
+		}
 	}
 	op.Data, err = json.Marshal(workshop.Effects{Identity: &identity, Anchor: body.Anchor})
 	if err != nil {
@@ -117,4 +124,44 @@ func (s *workshopSnapshot) register(ctx context.Context, tx pgx.Tx, refs worksho
 	s.byTarget[op.Target] = item
 	s.registrations = append(s.registrations, identity)
 	return nil
+}
+
+// preserveRecordedIdentityForTextEdit keeps text-only edits (name, brand,
+// model, notes) working on an item whose recorded details no longer pass
+// current schema validation. Any other change keeps the validation error.
+// It compares with the latest recorded details, so a correction of an earlier
+// entry with a different type or details keeps that error too.
+func preserveRecordedIdentityForTextEdit(current *workshop.Identity, edited workshop.IdentityInput) (workshop.Identity, bool) {
+	if current == nil {
+		return workshop.Identity{}, false
+	}
+	name := strings.TrimSpace(edited.Name)
+	if name == "" {
+		return workshop.Identity{}, false
+	}
+	recordedCmp := current.IdentityInput
+	recordedCmp.ApproveProposal = false
+	recordedCmp.Name, recordedCmp.Brand, recordedCmp.Model, recordedCmp.Notes = "", "", "", ""
+	editedCmp := edited
+	editedCmp.ApproveProposal = false
+	editedCmp.Name, editedCmp.Brand, editedCmp.Model, editedCmp.Notes = "", "", "", ""
+	if !jsonValuesEqual(recordedCmp, editedCmp) {
+		return workshop.Identity{}, false
+	}
+	raw, err := json.Marshal(*current)
+	if err != nil {
+		return workshop.Identity{}, false
+	}
+	var copyIdentity workshop.Identity
+	if err := json.Unmarshal(raw, &copyIdentity); err != nil {
+		return workshop.Identity{}, false
+	}
+	copyIdentity.ApproveProposal = false
+	// Only an approval may name a presumed gear.
+	copyIdentity.PresumedGearID = ""
+	copyIdentity.Name = name
+	copyIdentity.Brand = edited.Brand
+	copyIdentity.Model = edited.Model
+	copyIdentity.Notes = edited.Notes
+	return copyIdentity, true
 }

@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 // Capture the first tool result in the next model request, through the real gateway.
@@ -92,5 +96,75 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 	reply, event := activityReply(t, runtime, harnessUserID, tool.Name, "{}", 1)
 	if event.ReasonCode != "execution_failed" || strings.Contains(reply, "private") || strings.Contains(reply, "date_to") {
 		t.Errorf("internal failure: %s", reply)
+	}
+}
+
+func TestBulkSelectionInputErrorsFitModelBudget(t *testing.T) {
+	pool := testdb.Open(t)
+	readonly := testdb.OpenReadonly(t)
+	ctx := t.Context()
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source) VALUES ($1, $2, $3, true, 'test')`,
+		userID, "eval-bulk-"+userID[:8], "eval-bulk-"+userID[:8]+"@example.com",
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+
+	gearID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO gear (id, user_id, name, type, scope, status, attributes)
+		 VALUES ($1, $2, 'Tank', 'dive_tank', 'diving', 'active', '{"serial_number":"private-serial","volume":{"value":10,"unit":"private-unit"}}')`,
+		gearID, userID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	oldActID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO activities (id, user_id, title, sport_type, started_at, distance_m, elapsed_time_s, moving_time_s)
+		 VALUES ($1, $2, 'private old ride', 'cycling', now() - interval '90 days', 10000, 1800, 1700)`,
+		oldActID, userID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO tags (user_id, name, color, text_color) VALUES ($1, 'Commute', '#112233', '#ffffff')`,
+		userID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	db := &database.DB{Pool: pool, ReadonlyPool: readonly}
+	reg := newFixtureRegistry()
+	settings := agent.DefaultAccessSettings()
+	settings.WriteEnabled = true
+	settings.AllowedWriteTools = []string{"batch_set_activity_gear", "bulk_tag_activities", "update_gear_metadata"}
+	runtime := tools.NewAgentToolRuntime(tools.NewGateway(reg, &tools.Deps{
+		DB:       db,
+		Readonly: readonly,
+		Audit:    agent.NewAuditWriter(db),
+		Confirm:  agent.NewConfirmationManager(time.Minute),
+		Access:   fixedAccess(settings),
+	}))
+
+	unknownID := uuid.NewString()
+	for _, tc := range []struct{ name, args, hint string }{
+		{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s"],"days":7}}`, gearID, oldActID), "excluded by the selection filters"},
+		{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s","%s"],"days":7}}`, gearID, oldActID, unknownID), "unknown or unavailable"},
+		{"bulk_tag_activities", fmt.Sprintf(`{"tag_name":"Commute","mode":"add","selection":{"activity_ids":["%s"],"days":7}}`, oldActID), "excluded by the selection filters"},
+		{"bulk_tag_activities", `{"tag_name":"Commute","mode":"add","selection":{"title_search":"   "}}`, "selection requires"},
+		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"serial_number":"   "}}}`, gearID), "gear page"},
+		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"material":"steel"}}}`, gearID), "volume"},
+		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attributes":{"material":"steel"}}}`, gearID), "unknown field"},
+	} {
+		t.Run(tc.name+"/"+tc.hint, func(t *testing.T) {
+			reply, event := activityReply(t, runtime, userID, tc.name, tc.args, 1)
+			if event.ReasonCode != "invalid_input" || event.Outcome != "failed" ||
+				!strings.Contains(reply, tc.hint) || !strings.Contains(reply, `"reason_code":"invalid_input"`) ||
+				strings.Contains(reply, "private") || utf8.RuneCountInString(reply) > 200 {
+				t.Errorf("event=%+v reply(%d)=%s", event, utf8.RuneCountInString(reply), reply)
+			}
+		})
 	}
 }

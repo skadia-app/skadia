@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -84,6 +85,10 @@ func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, ra
 	if err != nil {
 		return nil, err
 	}
+	normalized, err := normalizeExplicitActivitySelection(in.Selection, maxBulkTagActivityIDs)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := readonlyPool(deps)
 	if err != nil {
 		return nil, err
@@ -98,12 +103,9 @@ func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, ra
 	if tag == nil {
 		return nil, fmt.Errorf("TAG_NOT_FOUND")
 	}
-	selection, err := resolveActivitySelectionIDs(ctx, pool, userID, in.Selection, time.Now().UTC(), maxBulkTagActivityIDs)
+	selection, err := resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, time.Now().UTC(), maxBulkTagActivityIDs)
 	if err != nil {
 		return nil, err
-	}
-	if selection.Truncated {
-		return nil, fmt.Errorf("selection matches %d activities; refine below %d before bulk tagging", selection.Count, maxBulkTagActivityIDs)
 	}
 	prepared := bulkTagActivitiesArgs{
 		TagName:             in.TagName,
@@ -151,6 +153,9 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 	if !in.Prepared {
 		return nil, fmt.Errorf("bulk_tag_activities requires prepared activity_ids")
 	}
+	if len(in.PreparedActivityIDs) == 0 {
+		return nil, agent.ToolInputError("selection matched no activities")
+	}
 	if len(in.PreparedActivityIDs) > maxBulkTagActivityIDs {
 		return nil, fmt.Errorf("prepared activity_ids exceed limit %d", maxBulkTagActivityIDs)
 	}
@@ -167,13 +172,15 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 	// Level 2: prelock ALL owned activity IDs in deterministic PK order BEFORE
 	// the per-activity loop acquires any tag locks, preventing tag -> activity
 	// lock inversion on iteration 2+ against concurrent single-activity writers.
-	if len(sortedActivityIDs) > 0 {
-		if _, err := deps.Tx.Exec(ctx,
-			`SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
-			userID, sortedActivityIDs,
-		); err != nil {
-			return nil, fmt.Errorf("lock batch activities: %w", err)
-		}
+	tag, err := deps.Tx.Exec(ctx,
+		`SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+		userID, sortedActivityIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("lock batch activities: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(sortedActivityIDs)) {
+		return nil, database.ErrActivityNotFound
 	}
 	affected := make([]string, 0, len(sortedActivityIDs))
 	recheck := false
@@ -243,12 +250,12 @@ func decodeBulkTagActivitiesArgs(raw json.RawMessage) (bulkTagActivitiesArgs, er
 	in.Mode = strings.TrimSpace(in.Mode)
 	in.PreparedTagID = strings.TrimSpace(in.PreparedTagID)
 	if in.TagName == "" {
-		return in, fmt.Errorf("tag_name is required")
+		return in, agent.ToolInputError("tag_name is required")
 	}
 	switch in.Mode {
 	case "add", "remove":
 	default:
-		return in, fmt.Errorf("INVALID_MODE")
+		return in, agent.ToolInputError("mode must be add or remove")
 	}
 	if in.Prepared {
 		normalizedIDs, err := normalizePreparedActivityIDs(in.PreparedActivityIDs)
@@ -264,11 +271,10 @@ func decodeBulkTagActivitiesArgs(raw json.RawMessage) (bulkTagActivitiesArgs, er
 }
 
 func normalizePreparedActivityIDs(activityIDs []string) ([]string, error) {
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{ActivityIDs: activityIDs})
-	if err != nil {
-		return nil, err
+	if len(activityIDs) == 0 {
+		return nil, nil
 	}
-	return criteria.ActivityIDs, nil
+	return normalizeStrictActivityIDs(activityIDs, maxBulkTagActivityIDs)
 }
 
 func bulkTagSummary(mode, tagName string, count int) WriteSummary {

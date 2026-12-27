@@ -113,11 +113,11 @@ func (d *workshopDraft) sameIdentity(t workshop.Target, a, b workshop.IdentityIn
 	}
 	c := d.s.catalog
 	c.ComponentAttributeDefaults, c.GearAttributeDefaults = nil, nil
-	x, err := workshop.ResolveIdentity(c, t, a)
+	x, err := workshop.ResolveIdentity(d.s.projection.WithRecorded(c, t, a), t, a)
 	if err != nil {
 		return false
 	}
-	y, err := workshop.ResolveIdentity(c, t, b)
+	y, err := workshop.ResolveIdentity(d.s.projection.WithRecorded(c, t, b), t, b)
 	return err == nil && reflect.DeepEqual(x.IdentityInput, y.IdentityInput)
 }
 

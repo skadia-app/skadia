@@ -303,8 +303,7 @@
             "format": "uuid",
             "type": "string"
           },
-          "type": "array",
-          "uniqueItems": true
+          "type": "array"
         },
         "gear_id": {
           "format": "uuid",
@@ -4342,8 +4341,10 @@
             "notes": {
               "type": "string"
             },
-            "attributes": {
-              "type": "object"
+            "attribute_changes": {
+              "type": "object",
+              "minProperties": 1,
+              "description": "Named attribute keys to set; unmentioned attributes stay unchanged. Values cannot be null; remove attributes on the gear page."
             }
           },
           "additionalProperties": false,

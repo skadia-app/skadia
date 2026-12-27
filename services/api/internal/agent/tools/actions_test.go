@@ -302,6 +302,48 @@ func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 	}
 }
 
+func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecret(t *testing.T) {
+	db, userID := executionEnvelopeTestDB(t)
+	confirm := agent.NewConfirmationManager(time.Minute)
+	reg := NewRegistry()
+	tool := testWriteTool("create_automation_rule", func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+		return map[string]any{"status": "ok"}, nil
+	})
+	tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string"},"params":{"type":"object"}},"required":["action","params"],"additionalProperties":false}`)
+	tool.Rights = rightsIn(agent.ScopePublic)
+	reg.Register(tool)
+	deps := actionDepsWithConfirm(db, userID, confirm)
+	deps.Access = grantedAccess("create_automation_rule")
+	envelope := NewExecutionEnvelope(reg, deps)
+	sessionID := uuid.NewString()
+	callID := "call-webhook-secret"
+
+	reqA := ConfirmableActionRequest{
+		UserID:     userID,
+		SessionID:  sessionID,
+		ToolCallID: callID,
+		ToolName:   "create_automation_rule",
+		Args:       json.RawMessage(`{"action":"webhook","params":{"url":"https://example.com/hook?token=secret-a","secret":"sec-a"}}`),
+		Caller:     CallerContext{Transport: "local_mcp"},
+	}
+	prepared, err := envelope.PrepareAction(context.Background(), reqA)
+	if err != nil {
+		t.Fatalf("PrepareAction A: %v", err)
+	}
+	if !confirm.Resolve(sessionID, callID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+		t.Fatal("Resolve returned false")
+	}
+	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
+		t.Fatalf("ExecuteConfirmedAction A: %v", err)
+	}
+
+	reqB := reqA
+	reqB.Args = json.RawMessage(`{"action":"webhook","params":{"url":"https://example.com/hook?token=secret-b","secret":"sec-b"}}`)
+	if _, err := envelope.PrepareAction(context.Background(), reqB); err == nil || !strings.Contains(err.Error(), "different tool or arguments") {
+		t.Fatalf("PrepareAction B error = %v, want completed argument mismatch", err)
+	}
+}
+
 func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 	calls := 0
 	reg := NewRegistry()

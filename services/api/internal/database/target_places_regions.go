@@ -315,6 +315,13 @@ func sameJSON(a, b json.RawMessage) bool {
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
+// jsonValuesEqual reports whether two values have the same JSON content.
+func jsonValuesEqual(a, b any) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return errX == nil && errY == nil && sameJSON(x, y)
+}
+
 func (db *DB) getTargetObject(ctx context.Context, k targetObjectKind, userID, id string, visibleScopes []string, isAdmin bool, out *model.TargetObject, outSubkind *string) error {
 	params := model.ListTargetObjectsParams{UserID: userID, IsAdmin: isAdmin, VisibleAccessScopeIDs: visibleScopes}
 	args, query := k.visibleSelectSQL(params)

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,8 +107,6 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	}
 	actionID := formatActionID(existing.ID)
 	if !claimed {
-		// Only a live pending action retains the full arguments. Compare
-		// its audit representation here, then require an exact match below.
 		comparable := preparedPayload.Args
 		if existing.ResultStatus == string(ActionStatusPending) {
 			comparable = auditRow.Args
@@ -222,8 +221,10 @@ func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID 
 	if !ok || !confirm.Confirmed {
 		return nil, errors.New("action requires Skadia confirmation")
 	}
-	if len(args) == 0 {
-		args = row.Args
+	if len(bytes.TrimSpace(args)) == 0 {
+		err := errors.New("confirmed action is missing prepared arguments")
+		_ = e.completePendingActionError(ctx, row, actionID, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm), err)
+		return nil, err
 	}
 	req := ToolExecutionRequest{
 		UserID:     row.UserID,
@@ -415,19 +416,27 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("confirmation manager is not configured")
 	}
-	consumed, _, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID)
+	consumed, consumedArgs, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID)
 	if !ok {
 		return nil, errors.New("action requires Skadia confirmation")
 	}
+	if len(bytes.TrimSpace(consumedArgs)) == 0 {
+		_ = tx.Rollback(ctx)
+		err := errors.New("confirmed action is missing prepared arguments")
+		_ = e.completePendingActionError(ctx, row, actionID, caller, confirmedAuditSource(consumed), err)
+		return nil, err
+	}
+	req.Args = consumedArgs
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
 	// A journal entry of the workshop commits before this transaction and
 	// carries the name of the action. Completing the action can therefore be
-	// repeated: a write in tx was rolled back, and the journal answers with
-	// the entry it has.
+	// repeated: a write in tx was rolled back, and a workshop result from an
+	// earlier attempt of this call (including an unchanged no-op) is preserved.
+	actionCtx := database.WithWorkshopActionState(ctx)
 	complete := func(tx pgx.Tx) (result any, hooks actionHooks, execErr, err error) {
 		defer tx.Rollback(context.WithoutCancel(ctx))
-		result, execErr = tool.ExecuteWrite(database.WithWorkshopRequest(ctx, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
+		result, execErr = tool.ExecuteWrite(database.WithWorkshopRequest(actionCtx, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
 			Deps:            e.Deps,
 			Tx:              tx,
 			AfterCommit:     &hooks.async,
@@ -641,7 +650,7 @@ func sanitizeAuditError(errText string) string {
 
 func sensitivePreviewKey(key string) bool {
 	key = strings.ToLower(key)
-	for _, needle := range []string{"api_key", "apikey", "password", "secret", "token"} {
+	for _, needle := range []string{"api_key", "apikey", "password", "secret", "serial_number", "serialnumber", "token"} {
 		if strings.Contains(key, needle) {
 			return true
 		}

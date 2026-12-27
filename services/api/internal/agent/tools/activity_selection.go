@@ -50,27 +50,28 @@ var previewActivitySelectionInputSchema = json.RawMessage(`{
 }`)
 
 type activitySelectionCriteria struct {
-	ActivityIDs    []string `json:"activity_ids,omitempty"`
-	SportQuery     string   `json:"sport_query,omitempty"`
-	SportType      string   `json:"sport_type,omitempty"`
-	SubType        *string  `json:"sub_type,omitempty"`
-	Days           *int     `json:"days,omitempty"`
-	DateFrom       string   `json:"date_from,omitempty"`
-	DateTo         string   `json:"date_to,omitempty"`
-	MinDistanceKM  *float64 `json:"min_distance_km,omitempty"`
-	MaxDistanceKM  *float64 `json:"max_distance_km,omitempty"`
-	TitleSearch    string   `json:"title_search,omitempty"`
-	GearID         string   `json:"gear_id,omitempty"`
-	TagName        string   `json:"tag_name,omitempty"`
-	IsElectric     *bool    `json:"is_electric,omitempty"`
-	IsIndoor       *bool    `json:"is_indoor,omitempty"`
-	IsVirtual      *bool    `json:"is_virtual,omitempty"`
-	IsCommute      *bool    `json:"is_commute,omitempty"`
-	CountryCodes   []string `json:"country_codes,omitempty"`
-	AllHistory     bool     `json:"all_history,omitempty"`
-	dates          activityDates
-	gear           uuid.UUID
-	statisticsRead bool
+	ActivityIDs       []string `json:"activity_ids,omitempty"`
+	SportQuery        string   `json:"sport_query,omitempty"`
+	SportType         string   `json:"sport_type,omitempty"`
+	SubType           *string  `json:"sub_type,omitempty"`
+	Days              *int     `json:"days,omitempty"`
+	DateFrom          string   `json:"date_from,omitempty"`
+	DateTo            string   `json:"date_to,omitempty"`
+	MinDistanceKM     *float64 `json:"min_distance_km,omitempty"`
+	MaxDistanceKM     *float64 `json:"max_distance_km,omitempty"`
+	TitleSearch       string   `json:"title_search,omitempty"`
+	GearID            string   `json:"gear_id,omitempty"`
+	TagName           string   `json:"tag_name,omitempty"`
+	IsElectric        *bool    `json:"is_electric,omitempty"`
+	IsIndoor          *bool    `json:"is_indoor,omitempty"`
+	IsVirtual         *bool    `json:"is_virtual,omitempty"`
+	IsCommute         *bool    `json:"is_commute,omitempty"`
+	CountryCodes      []string `json:"country_codes,omitempty"`
+	AllHistory        bool     `json:"all_history,omitempty"`
+	dates             activityDates
+	gear              uuid.UUID
+	statisticsRead    bool
+	matchEmptySubtype bool
 }
 
 type previewActivitySelectionArgs struct {
@@ -120,6 +121,8 @@ func executePreviewActivitySelection(ctx context.Context, deps *PreviewExecution
 	if deps == nil || deps.Readonly == nil {
 		return nil, agent.ReaderUnavailableError{}
 	}
+	// The preview counts what a bulk write with the same criteria selects.
+	args.matchEmptySubtype = true
 	sampleSize := defaultActivitySampleLimit
 	if args.SampleSize != nil {
 		sampleSize = min(max(*args.SampleSize, 1), maxActivitySampleLimit)
@@ -169,47 +172,175 @@ func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID st
 }
 
 func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
+	normalized, err := normalizeExplicitActivitySelection(criteria, cap)
 	if err != nil {
 		return nil, err
 	}
-	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	idSQL := "SELECT a.id::text FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") +
-		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", cap+1)
-	var count int
-	var ids []string
-	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
-			return fmt.Errorf("count activity selection: %w", err)
-		}
-		rows, err := tx.Query(ctx, idSQL, plan.Params...)
-		if err != nil {
-			return fmt.Errorf("resolve activity selection: %w", err)
-		}
-		defer rows.Close()
-		ids = make([]string, 0, min(count, cap))
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scan activity selection id: %w", err)
-			}
-			ids = append(ids, id)
-		}
-		return rows.Err()
+	return resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, now, cap)
+}
+
+func resolveNormalizedActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
+	var result *activitySelectionResult
+	if err := withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		var err error
+		result, err = resolveActivitySelectionIDsTx(ctx, tx, userID, normalized, now, cap)
+		return err
 	}); err != nil {
 		return nil, err
 	}
-	truncated := len(ids) > cap
-	if truncated {
-		ids = ids[:cap]
+	return result, nil
+}
+
+// resolveActivitySelectionIDsTx resolves normalized explicit criteria inside
+// the caller's repeatable-read transaction so follow-up queries can inspect the
+// same snapshot without re-running the selection.
+func resolveActivitySelectionIDsTx(ctx context.Context, tx pgx.Tx, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
+	plan := buildActivitySelectionPlanFromNormalized(userID, normalized, now, ownTags)
+	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
+	idSQL := "SELECT a.id::text FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") +
+		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", cap+1)
+	if len(normalized.ActivityIDs) > 0 {
+		var availableCount int
+		if err := tx.QueryRow(ctx,
+			`SELECT COUNT(*) FROM activities a WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`,
+			userID, normalized.ActivityIDs,
+		).Scan(&availableCount); err != nil {
+			return nil, fmt.Errorf("check activity availability: %w", err)
+		}
+		if availableCount < len(normalized.ActivityIDs) {
+			return nil, agent.ToolInputError("activity_ids contains an unknown or unavailable activity")
+		}
+	}
+	var count int
+	if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
+		return nil, fmt.Errorf("count activity selection: %w", err)
+	}
+	if len(normalized.ActivityIDs) > 0 && count < len(normalized.ActivityIDs) {
+		return nil, agent.ToolInputError("activity_ids contains an activity excluded by the selection filters")
+	}
+	if count == 0 {
+		return nil, agent.ToolInputError("selection matched no activities")
+	}
+	if cap > 0 && count > cap {
+		return nil, agent.ToolInputError(fmt.Sprintf("selection matches more than %d activities; narrow the filters", cap))
+	}
+	rows, err := tx.Query(ctx, idSQL, plan.Params...)
+	if err != nil {
+		return nil, fmt.Errorf("resolve activity selection: %w", err)
+	}
+	defer rows.Close()
+	ids := make([]string, 0, min(count, cap))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan activity selection id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return &activitySelectionResult{
 		Count:     count,
 		IDs:       ids,
-		Truncated: truncated || count > cap,
+		Truncated: false,
 		Cap:       cap,
 		Criteria:  plan.CriteriaForResponse,
 	}, nil
+}
+
+// parseStrictUUID accepts only a 36-character hyphenated UUID (case-insensitive,
+// surrounding whitespace trimmed) and returns its parsed value and lowercase
+// canonical representation.
+func parseStrictUUID(raw string) (uuid.UUID, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) != 36 {
+		return uuid.Nil, "", false
+	}
+	parsed, err := uuid.Parse(trimmed)
+	if err != nil || !strings.EqualFold(trimmed, parsed.String()) {
+		return uuid.Nil, "", false
+	}
+	return parsed, parsed.String(), true
+}
+
+func normalizeStrictActivityIDs(rawIDs []string, cap int) ([]string, error) {
+	if len(rawIDs) == 0 {
+		return nil, agent.ToolInputError("activity_ids must not be empty")
+	}
+	if cap > 0 && len(rawIDs) > cap {
+		return nil, agent.ToolInputError(fmt.Sprintf("activity_ids must contain at most %d entries", cap))
+	}
+	out := make([]string, 0, len(rawIDs))
+	seen := make(map[string]bool, len(rawIDs))
+	for _, raw := range rawIDs {
+		_, canonical, ok := parseStrictUUID(raw)
+		if !ok {
+			return nil, agent.ToolInputError("activity_ids must contain UUIDs")
+		}
+		if seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		out = append(out, canonical)
+	}
+	return out, nil
+}
+
+// normalizeExplicitActivitySelection validates selection criteria for bulk
+// write tools before any default period is applied.
+func normalizeExplicitActivitySelection(criteria activitySelectionCriteria, cap int) (activitySelectionCriteria, error) {
+	if criteria.SubType != nil {
+		trimmed := strings.TrimSpace(*criteria.SubType)
+		if trimmed == "" && *criteria.SubType != "" {
+			return criteria, agent.ToolInputError("sub_type must not be blank; use an empty string for activities without a subtype")
+		}
+		criteria.SubType = &trimmed
+	}
+	if criteria.ActivityIDs != nil {
+		strictIDs, err := normalizeStrictActivityIDs(criteria.ActivityIDs, cap)
+		if err != nil {
+			return criteria, err
+		}
+		criteria.ActivityIDs = strictIDs
+	}
+	if strings.TrimSpace(criteria.GearID) != "" {
+		_, canonicalGearID, ok := parseStrictUUID(criteria.GearID)
+		if !ok {
+			return criteria, agent.ToolInputError("gear_id must be a UUID")
+		}
+		criteria.GearID = canonicalGearID
+	}
+	normalized, err := normalizeActivitySelectionCriteria(criteria)
+	if err != nil {
+		return normalized, err
+	}
+	if !hasExplicitActivitySelection(normalized) {
+		return normalized, agent.ToolInputError("selection requires a filter, activity_ids, or all_history: true")
+	}
+	normalized.matchEmptySubtype = true
+	return normalized, nil
+}
+
+func hasExplicitActivitySelection(criteria activitySelectionCriteria) bool {
+	return len(criteria.ActivityIDs) > 0 ||
+		criteria.AllHistory ||
+		criteria.SportQuery != "" ||
+		criteria.SportType != "" ||
+		criteria.SubType != nil ||
+		criteria.Days != nil ||
+		criteria.DateFrom != "" ||
+		criteria.DateTo != "" ||
+		criteria.MinDistanceKM != nil ||
+		criteria.MaxDistanceKM != nil ||
+		criteria.TitleSearch != "" ||
+		criteria.GearID != "" ||
+		criteria.TagName != "" ||
+		criteria.IsElectric != nil ||
+		criteria.IsIndoor != nil ||
+		criteria.IsVirtual != nil ||
+		criteria.IsCommute != nil ||
+		len(criteria.CountryCodes) > 0
 }
 
 // tagScope says which activities the criterion for a tag finds.
@@ -233,6 +364,10 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 	if err != nil {
 		return nil, err
 	}
+	return buildActivitySelectionPlanFromNormalized(userID, normalized, now, tags), nil
+}
+
+func buildActivitySelectionPlanFromNormalized(userID string, normalized activitySelectionCriteria, now time.Time, tags tagScope) *activitySelectionPlan {
 	conditions := []string{"a.user_id = $1"}
 	params := []any{userID}
 
@@ -250,7 +385,7 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		TableAlias:        "a",
 		SportType:         normalized.SportType,
 		SubType:           normalized.SubType,
-		matchEmptySubtype: normalized.statisticsRead,
+		matchEmptySubtype: normalized.statisticsRead || normalized.matchEmptySubtype,
 		IsElectric:        normalized.IsElectric,
 		IsIndoor:          normalized.IsIndoor,
 		IsVirtual:         normalized.IsVirtual,
@@ -288,7 +423,7 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
 		Params:              params,
 		OwnTag:              ownTag,
-	}, nil
+	}
 }
 
 // taggedActivitySQL is the condition that an activity a has a tag with the name.

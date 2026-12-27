@@ -238,6 +238,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - If part of the dive details, heart rate and power zones or best efforts of an activity, or of the legs or combined track of a multisport activity, cannot be read, the API answers with an error instead of leaving that part out.
 - Reading the combined track of a multisport activity through the API answers `500` when the database fails while looking up the activity. Before, it answered `404` as if the activity did not exist.
+- Failed tool cards in chat now explain when an action was stopped because of invalid or missing arguments, both during the reply and in chat history.
+- Bulk tagging and bulk gear assignment in chat now require an explicit activity selection or an explicit full-history choice, and stop without partial changes if any named activity is unavailable or excluded by filters.
+- Updating gear details through the chat assistant now changes only the named attributes and keeps existing values such as the serial number.
+- Renaming or editing the brand, model, or notes of equipment kept in the workshop now works even when an older detail is no longer valid.
 - When loading the legs of a multisport activity fails, the activity page tries again when you come back to it. Before, it kept showing the activity without legs for up to five minutes.
 - Restoring an activity from the file library with `-conflict replace_all` now finishes the replacement and leaves the activity ready to edit. The restore keeps the existing measurement points and skips activities with an import in progress.
 - Indoor activities and other recordings without GPS get detected intervals if they have power or heart rate or the device recorded a workout, and climbs if they have altitude and distance. Before, only single recalculations and merged activities had them. A background job adds them to the activities you already have.

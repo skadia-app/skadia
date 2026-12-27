@@ -101,6 +101,28 @@ type workshopRequestName struct {
 	commits int
 }
 
+type workshopActionStateKey struct{}
+
+type workshopActionState struct {
+	settled   bool
+	unchanged bool
+}
+
+// WithWorkshopActionState attaches per-invocation state shared across retry
+// attempts of a single confirmed action so a confirmed workshop path that
+// already succeeded (including as an unchanged no-op) is not re-executed when
+// only audit completion retries.
+// The state holds one result: a tool may apply at most one change through it
+// per confirmed action.
+func WithWorkshopActionState(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workshopActionStateKey{}, &workshopActionState{})
+}
+
+func workshopActionStateFrom(ctx context.Context) *workshopActionState {
+	state, _ := ctx.Value(workshopActionStateKey{}).(*workshopActionState)
+	return state
+}
+
 // WithWorkshopRequest names the cause of the changes derived in ctx, such as
 // a confirmed assistant action. A caller that runs again for the same cause,
 // because what follows the journal entry failed, gets the recorded result
@@ -110,6 +132,10 @@ func WithWorkshopRequest(ctx context.Context, cause string) context.Context {
 	return context.WithValue(ctx, workshopRequestKey{}, &workshopRequestName{cause: cause})
 }
 
+func formatWorkshopRequestID(userID, cause string, seq int) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "workshop:%s:%s:%d", userID, cause, seq)).String()
+}
+
 func workshopRequestID(ctx context.Context, userID string) string {
 	name, ok := ctx.Value(workshopRequestKey{}).(*workshopRequestName)
 	if !ok {
@@ -117,7 +143,17 @@ func workshopRequestID(ctx context.Context, userID string) string {
 	}
 	// The changes of one cause are committed in a fixed order.
 	name.commits++
-	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "workshop:%s:%s:%d", userID, name.cause, name.commits)).String()
+	return formatWorkshopRequestID(userID, name.cause, name.commits)
+}
+
+// peekWorkshopRequestID returns the request ID the next derived commit in ctx
+// would use, without advancing the counter.
+func peekWorkshopRequestID(ctx context.Context, userID string) (string, bool) {
+	name, ok := ctx.Value(workshopRequestKey{}).(*workshopRequestName)
+	if !ok {
+		return "", false
+	}
+	return formatWorkshopRequestID(userID, name.cause, name.commits+1), true
 }
 
 // WorkshopTakenOver reports whether the account's equipment is kept in the

@@ -126,7 +126,7 @@ func (s AccountCatalog) GearAttributes(key string, instance map[string]any) map[
 func resolveValues(types map[string]catalog.Type, key string, defaults map[string]map[string]any, instance map[string]any) map[string]any {
 	values := make(map[string]any, len(instance))
 	for field, value := range instance {
-		values[field] = copyDefault(value)
+		values[field] = CloneJSONValue(value)
 	}
 	for range len(types) {
 		t, ok := types[key]
@@ -135,7 +135,7 @@ func resolveValues(types map[string]catalog.Type, key string, defaults map[strin
 		}
 		for field, value := range defaults[key] {
 			if _, found := values[field]; !found {
-				values[field] = copyDefault(value)
+				values[field] = CloneJSONValue(value)
 			}
 		}
 		key = t.ParentKey
@@ -143,19 +143,20 @@ func resolveValues(types map[string]catalog.Type, key string, defaults map[strin
 	return values
 }
 
-// Personal values have the JSON data model after decoding a revision.
-func copyDefault(value any) any {
+// CloneJSONValue deep-copies JSON-shaped attribute values (maps, slices, and
+// scalars).
+func CloneJSONValue(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(v))
 		for k, item := range v {
-			result[k] = copyDefault(item)
+			result[k] = CloneJSONValue(item)
 		}
 		return result
 	case []any:
 		result := make([]any, len(v))
 		for i, item := range v {
-			result[i] = copyDefault(item)
+			result[i] = CloneJSONValue(item)
 		}
 		return result
 	default:
@@ -184,11 +185,25 @@ func (s AccountCatalog) validateTypeAttributeValues(types map[string]catalog.Typ
 		if len(values) == 0 {
 			return nil
 		}
-		return &ValidationError{Field: "typeKey", Code: "gear.schema_validation_failed", Message: fmt.Sprintf("unknown type %q", key)}
+		return &ValidationError{Field: "typeKey", Code: "gear.schema_validation_failed", Message: fmt.Sprintf("unknown type %q", key), SafeReason: "unknown gear type"}
 	}
 	for _, field := range slices.Sorted(maps.Keys(values)) {
 		if !allowed[field] {
-			return &ValidationError{Field: field, Code: "gear.schema_validation_failed", Message: fmt.Sprintf("attribute %q is not allowed", field)}
+			if _, known := s.attribute(field); known {
+				return &ValidationError{
+					Field:      field,
+					Code:       "gear.schema_validation_failed",
+					Message:    fmt.Sprintf("attribute %q is not allowed", field),
+					SafeReason: "is not allowed for this gear type",
+				}
+			}
+			return &ValidationError{
+				Field:        field,
+				Code:         "gear.schema_validation_failed",
+				Message:      fmt.Sprintf("attribute %q is not allowed", field),
+				SafeReason:   "an unknown attribute is not allowed for this gear type",
+				UnknownField: true,
+			}
 		}
 	}
 	for _, field := range slices.Sorted(maps.Keys(allowed)) {
