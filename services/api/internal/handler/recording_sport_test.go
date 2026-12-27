@@ -491,7 +491,24 @@ func TestSportChangeCommittedChoiceSurvivesContentionAndPanic(t *testing.T) {
 	}
 }
 
-func TestFusionSportChoiceOptionalLockRollsBack(t *testing.T) {
+func TestFusionSportChoiceFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, statement, detail string
+		stitch                  bool
+	}{
+		{"optional", "coalesce(t.training_load_peak", "", false},
+		{"timeline", "SELECT $1, t.time FROM (", "failed to build unified timeline", false},
+		{"stitched GPS", "SELECT time, lat, lng, altitude_m, speed_ms, distance_m, heading, gps_accuracy_m", "GPS merge failed", true},
+		{"finalize", "INSERT INTO activity_streams SELECT * FROM merged_streams_tmp_", "failed to finalize streams", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkFusionSportFailure(t, tc.statement, tc.detail, tc.stitch)
+		})
+	}
+}
+
+func checkFusionSportFailure(t *testing.T, statement, detail string, stitch bool) {
+	t.Helper()
 	for _, busy := range []bool{true, false} {
 		ctx := t.Context()
 		f := newOptionalStepsFixture(t)
@@ -504,30 +521,40 @@ func TestFusionSportChoiceOptionalLockRollsBack(t *testing.T) {
 		if _, err := held.Exec(ctx, lock, f.user); err != nil {
 			t.Fatal(err)
 		}
-		matches := sqlContains("coalesce(t.training_load_peak")
+		matches := sqlContains(statement)
 		tx := &mockTx{}
 		tx.shouldFail = func(sql string) bool {
 			if !matches(sql) {
 				return false
 			}
 			if busy {
-				// Take a real lock timeout inside the optional savepoint.
+				// Time out in the actual merge transaction, including inside savepoints.
 				_, tx.injectedErr = tx.Tx.Exec(ctx, lock, f.user)
 			}
 			return true
 		}
-		rr := f.merge(ctx, tx, func(req *FusionMergeRequest) { req.Sport = &FusionSportSelection{SportType: "running"} })
+		rr := f.merge(ctx, tx, func(req *FusionMergeRequest) {
+			req.Sport = &FusionSportSelection{SportType: "running"}
+			if stitch {
+				req.FieldMap["gps"] = "fuse"
+			}
+		})
 		if !tx.tripped.Load() {
-			t.Fatal("optional step did not run")
+			t.Fatal("statement did not run")
 		}
-		if !busy {
+		if !busy && detail == "" {
 			if rr.Code != http.StatusCreated || !bytes.Contains(rr.Body.Bytes(), []byte("session fields")) {
 				t.Fatalf("missing warning: %d %s", rr.Code, rr.Body)
 			}
 			continue
 		}
-		if rr.Code != http.StatusConflict || !bytes.Contains(rr.Body.Bytes(), []byte(`"code":"fusion_busy"`)) {
-			t.Fatalf("expected busy: %d %s", rr.Code, rr.Body)
+		if busy {
+			if rr.Code != http.StatusConflict || !bytes.Contains(rr.Body.Bytes(), []byte(`"code":"fusion_busy"`)) {
+				t.Fatalf("expected busy: %d %s", rr.Code, rr.Body)
+			}
+		} else if rr.Code != http.StatusInternalServerError ||
+			!bytes.Contains(rr.Body.Bytes(), []byte(`"detail":"`+detail+`"`)) || bytes.Contains(rr.Body.Bytes(), []byte("SQLSTATE")) {
+			t.Fatalf("expected only the public stream error: %d %s", rr.Code, rr.Body)
 		}
 		tx.requireClosed(t)
 		var total, hidden, queued int

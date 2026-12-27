@@ -124,7 +124,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.mergeFusionStreamsTx(ctx, tx, input, merged.ID); err != nil {
-		writeFusionTxError(w, r, err, err.Error())
+		writeFusionTxError(w, r, err, err.public)
 		return
 	}
 

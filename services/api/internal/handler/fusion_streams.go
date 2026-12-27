@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -51,8 +50,11 @@ func (m *fusionMergeInput) streamTracks(ctx context.Context, tx database.Querier
 		if m.activities[id].SportType == "multisport" {
 			var err error
 			ids, err = database.FusionTrackIDsOn(ctx, tx, m.userID, id)
-			if err != nil || len(ids) == 0 {
-				return nil, nil, errors.New("failed to resolve multisport sources")
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(ids) == 0 {
+				return nil, nil, errors.New("no multisport tracks")
 			}
 		}
 		tracks[id] = ids
@@ -62,24 +64,32 @@ func (m *fusionMergeInput) streamTracks(ctx context.Context, tx database.Querier
 	return tracks, streamIDs, nil
 }
 
+// Keep the database cause for conflict detection and diagnostics. Only
+// the public message belongs in the response.
+type fusionStreamError struct {
+	public string
+	cause  error
+}
+
+func (e *fusionStreamError) Error() string { return e.public + ": " + e.cause.Error() }
+func (e *fusionStreamError) Unwrap() error { return e.cause }
+
 // Build the entire timeline in a transaction-local table. Overlays can
 // update it even when the source streams are compressed. Publish the
 // finished rows and widen the stream time range together.
-func (h *Handler) mergeFusionStreamsTx(ctx context.Context, tx pgx.Tx, input *fusionMergeInput, mergedID string) error {
+func (h *Handler) mergeFusionStreamsTx(ctx context.Context, tx pgx.Tx, input *fusionMergeInput, mergedID string) *fusionStreamError {
 	req := input.req
 	tracks, streamIDs, err := input.streamTracks(ctx, tx)
 	if err != nil {
-		return err
+		return &fusionStreamError{"failed to resolve multisport sources", err}
 	}
 	tempName, err := createTempMergedStreams(ctx, tx)
 	if err != nil {
-		slog.Error("fusion-merge: create temp table failed", "error", err)
-		return errors.New("failed to create temp table")
+		return &fusionStreamError{"failed to create temp table", err}
 	}
 
 	if err := insertUnifiedTimelineInto(ctx, tx, tempName, mergedID, streamIDs); err != nil {
-		slog.Error("fusion-merge: build unified timeline failed", "error", err)
-		return errors.New("failed to build unified timeline")
+		return &fusionStreamError{"failed to build unified timeline", err}
 	}
 
 	// GPS includes altitude, so a separate altitude selection must always
@@ -92,12 +102,12 @@ func (h *Handler) mergeFusionStreamsTx(ctx context.Context, tx pgx.Tx, input *fu
 			if gps != "fuse" {
 				sources, config = []string{gps}, nil
 			}
-			if err := h.fuseGPSTracks(ctx, tx, tempName, mergedID, sources, tracks, config); err != nil {
-				return err
-			}
-		} else if err := fusionMergeGPSFromSource(ctx, tx, tempName, tracks[gps][0]); err != nil {
-			slog.Error("fusion-merge: GPS merge failed", "error", err)
-			return errors.New("GPS merge failed")
+			err = h.fuseGPSTracks(ctx, tx, tempName, mergedID, sources, tracks, config)
+		} else {
+			err = fusionMergeGPSFromSource(ctx, tx, tempName, tracks[gps][0])
+		}
+		if err != nil {
+			return &fusionStreamError{"GPS merge failed", err}
 		}
 	}
 	for field, sourceID := range req.FieldMap {
@@ -107,15 +117,13 @@ func (h *Handler) mergeFusionStreamsTx(ctx context.Context, tx pgx.Tx, input *fu
 		col := validStreamFields[field]
 		for _, id := range tracks[sourceID] {
 			if err := fusionMergeStreamColumn(ctx, tx, tempName, id, col); err != nil {
-				slog.Error("fusion-merge: stream column merge failed", "field", field, "col", col, "error", err)
-				return fmt.Errorf("merge field %s failed", field)
+				return &fusionStreamError{fmt.Sprintf("merge field %s failed", field), err}
 			}
 		}
 	}
 
 	if err := finalizeStreamsMerge(ctx, tx, tempName, mergedID); err != nil {
-		slog.Error("fusion-merge: finalize streams merge failed", "error", err)
-		return errors.New("failed to finalize streams")
+		return &fusionStreamError{"failed to finalize streams", err}
 	}
 
 	return nil
