@@ -192,20 +192,11 @@ func (h *Handler) finishFileActivities(ctx context.Context, userID string, sourc
 	if source != fileHotfolder {
 		overlap = h.uploadOverlapID(ctx, userID, data)
 	}
-	if source == fileURL {
-		meta.PrepareFirstImport = func(ctx context.Context, _ string) error {
-			h.importProfile(ctx, userID, format, data, "import_url: set user profile fields failed")
-			return nil
-		}
-	}
 	tags := importer.ActivitySchemaTagsInputFromData(format, storage, data)
 	meta.SaveOriginal = importer.RecordingStore(h.ShadowFS, userID, name, hash, content, tags)
 	a, err := h.ImportService.FinishActivity(ctx, userID, data, content, format, name, meta)
 	if err != nil {
 		return singleFileResult{}, err
-	}
-	if source == fileUpload && a.Status == "created" {
-		h.importProfile(ctx, userID, format, data, "set user profile fields failed")
 	}
 	return singleFileResult{
 		id: a.ActivityID, status: a.Status, editsKept: a.EditsKept, resumeStorage: a.ResumeStorage,
@@ -228,14 +219,6 @@ func (h *Handler) importedActivity(ctx context.Context, userID string, result si
 		return result.fallback
 	}
 	return full
-}
-
-func (h *Handler) importProfile(ctx context.Context, userID, format string, data *model.ActivityData, warning string) {
-	if format == "fit" && data.UserProfileImport != nil {
-		if err := h.DB.SetUserProfileFieldsIfNull(ctx, userID, data.UserProfileImport); err != nil {
-			slog.Warn(warning, "reason", importdiag.LogReason(err))
-		}
-	}
 }
 
 func (h *Handler) uploadOverlapID(ctx context.Context, userID string, data *model.ActivityData) string {

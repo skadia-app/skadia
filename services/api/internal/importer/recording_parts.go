@@ -59,9 +59,12 @@ func (s *Service) ProcessDividedRecording(ctx context.Context, userID string, pa
 	if known, err := d.findOrInsert(ctx); err != nil || known != nil {
 		return known, err
 	}
-	fileID, firstOpen, err := s.storeDivided(ctx, d.first, d.hash, format, filename, meta)
+	fileID, firstOpen, err := s.storeDivided(ctx, userID, d.first, d.hash, format, filename, meta)
 	if err != nil {
 		return nil, err
+	}
+	if fileID != "" || d.created != nil && meta.StoreOriginal == nil {
+		s.recordProfile(ctx, userID, parts[0].Recording)
 	}
 	result := &DividedResult{Parts: make([]PartResult, len(parts))}
 	unfinished := d.processLater(ctx, result)
@@ -230,7 +233,7 @@ func (s *Service) insertParts(ctx context.Context, userID string, parts []Divide
 
 // storeDivided stores and links the file of a recording if its first part is
 // unfinished and has none. open reports whether it is unfinished.
-func (s *Service) storeDivided(ctx context.Context, first, hash, format, filename string, meta ImportMetadata) (fileID string, open bool, err error) {
+func (s *Service) storeDivided(ctx context.Context, userID, first, hash, format, filename string, meta ImportMetadata) (fileID string, open bool, err error) {
 	if first == "" {
 		return "", false, nil
 	}
@@ -238,7 +241,7 @@ func (s *Service) storeDivided(ctx context.Context, first, hash, format, filenam
 	if err != nil {
 		return "", false, fmt.Errorf("load first part of the recording: %w", err)
 	}
-	if activity == nil || activity.ImportPendingHash == nil || *activity.ImportPendingHash != hash {
+	if activity == nil || activity.UserID != userID || activity.ImportPendingHash == nil || *activity.ImportPendingHash != hash {
 		return "", false, nil
 	}
 	if activity.FileID != nil || meta.StoreOriginal == nil {
@@ -247,7 +250,12 @@ func (s *Service) storeDivided(ctx context.Context, first, hash, format, filenam
 	if fileID, err = meta.StoreOriginal(ctx); err != nil {
 		return "", true, fmt.Errorf("store original of the recording: %w", err)
 	}
-	return fileID, true, s.linkFirstOriginal(ctx, first, fileID, format, filename)
+	// A concurrent retry may have linked the first part during storage.
+	linked, err := s.linkFirstOriginal(ctx, userID, first, hash, fileID, format, filename)
+	if !linked {
+		return "", true, err
+	}
+	return fileID, true, err
 }
 
 // partOf returns the stored part that stands for p: the one with its ID, or an
@@ -309,7 +317,7 @@ func (s *Service) finishLaterParts(ctx context.Context, userID, activityID strin
 		return nil
 	}
 	if !ofPart {
-		if err := s.linkFirstOriginal(ctx, activityID, fileID, format, filename); err != nil {
+		if _, err := s.linkFirstOriginal(ctx, userID, activityID, data.ImportPendingHash, fileID, format, filename); err != nil {
 			return err
 		}
 	}
@@ -323,20 +331,15 @@ func (s *Service) finishLaterParts(ctx context.Context, userID, activityID strin
 	return failed
 }
 
-// linkFirstOriginal links the file of a recording to its first part, unless it
-// already has one.
-func (s *Service) linkFirstOriginal(ctx context.Context, activityID, fileID, format, filename string) error {
+// linkFirstOriginal reports whether this attempt linked the first part.
+func (s *Service) linkFirstOriginal(ctx context.Context, userID, activityID, hash, fileID, format, filename string) (bool, error) {
 	if s.ShadowFS == nil || fileID == "" {
-		return nil
+		return false, nil
 	}
-	first, err := s.DB.GetActivity(ctx, activityID)
-	if err != nil {
-		return fmt.Errorf("load first part of the recording: %w", err)
-	}
-	if first == nil || first.FileID != nil || first.ParentID != nil {
-		return nil
-	}
-	return s.DB.LinkActivityOriginalFile(ctx, activityID, fileID, format, filename)
+	return s.DB.LinkActivityOriginalFileWithOptions(ctx, database.ActivityOriginalLink{
+		UserID: userID, ActivityID: activityID, FileID: fileID, Format: format, Filename: filename,
+		OnlyIfUnlinked: true, RequireFileHash: &hash, RequireNoParent: true,
+	})
 }
 
 // processLaterPart runs the post-processing of an activity that was split off.

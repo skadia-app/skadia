@@ -84,6 +84,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Changed
 
 - The import settings now explain when Skadia suggests two recordings as the same trip and when it groups them automatically. Notifications and background jobs use the same terms as the Recording groups page, and the notification no longer shows a count.
+- New FIT recordings can fill empty profile fields however you import them. New recordings and Garmin or Strava exports no longer raise a maximum heart rate already in your profile. Weight, heart rate and power thresholds come only from the last 12 months. Birth year uses your age at the time of recording. Account imports use the newest recording available for each missing value after importing the export profile. Deselecting that profile also skips values from recordings.
 - Before you change a tag location in chat, the confirmation shows how many recordings are directly linked, the proposed changes and what an external weather service may receive. Removing the location is shown separately.
 - Setting a tag location in chat now refreshes daylight and weather for eligible linked activities, just as editing the tag in the app does. Saving the same location again also refreshes them.
 - The chat assistant asks you to confirm a location change or removal for a tag linked to activities, even when automatic confirmation is on. If the first activity is linked while the request is open, ask again to review the change.
@@ -228,6 +229,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The English fallback notification for possible recording groups no longer contains the number of matching pairs.
 - Undoing “Keep separate” leaves newer decisions in place and no longer brings back a match ruled out by a later comparison. If there is no current comparison, the match returns once a new one confirms it. A new dismissal returns its `dismissed_at` timestamp. Send it unchanged to `POST /api/v1/fusion-candidates/restore` to detect a newer decision (409).
 - After a failed comparison, recording groups wait before they try again on their own, at first one minute and at most 16. You can still start a new comparison immediately.
+- The API response for detecting the maximum heart rate reports `updated: true` only if the profile changed.
 - Statistics can load faster after importing activities, including for a new account.
 - Import history shows the final outcome even if the connection closes during import.
 - The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.

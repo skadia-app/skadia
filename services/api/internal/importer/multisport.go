@@ -441,6 +441,9 @@ func (s *Service) ProcessMultisport(
 	if replace && parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
 		return result, &FinishError{Err: fmt.Errorf("cannot replace multisport recording without storing its original"), Storage: true}
 	}
+	if missing && parent.ImportPendingHash != nil && (fileID != "" || result.ParentCreated) {
+		s.recordProfile(ctx, userID, sessions...)
+	}
 	if err := backfill(); err != nil {
 		return nil, err
 	}

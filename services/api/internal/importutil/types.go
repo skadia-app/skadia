@@ -52,6 +52,9 @@ type ImportParams[S any] struct {
 	OnProgress       func(current, total int, msg string)
 	OnModuleComplete func(completed, total int, moduleName string)
 	Options          importer.ImportOptions
+
+	// SkipRecordingProfile applies only when a detected profile was deselected.
+	SkipRecordingProfile bool
 }
 
 // KindCounter is implemented by modules that import several kinds of items.
@@ -397,6 +400,7 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			}
 		} else {
 			if len(modules) > 0 && !slices.Contains(modules, imp.Name()) {
+				params.checkSkippedProfile(imp, modules)
 				continue
 			}
 			if len(modules) > 0 {

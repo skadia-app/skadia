@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -18,11 +19,15 @@ import (
 	"github.com/muktihari/fit/encoder"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
@@ -103,77 +108,85 @@ func TestHotfolderRequiresStoredRecording(t *testing.T) {
 	}
 }
 
-func TestURLImportProfile(t *testing.T) {
-	file, err := decoder.New(bytes.NewReader(encodeReprocessFIT(t, typedef.SportCycling))).Decode()
+func profileFIT(t *testing.T, sports ...typedef.Sport) []byte {
+	t.Helper()
+	file, err := decoder.New(bytes.NewReader(encodeReprocessFIT(t, sports...))).Decode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile := mesgdef.NewUserProfile(nil)
-	profile.Height = 172
+	profile.Height, profile.Age, profile.Weight, profile.Gender = 172, 31, 710, typedef.GenderFemale
 	file.Messages = append(file.Messages, profile.ToMesg(nil))
 	var raw bytes.Buffer
 	if err := encoder.New(&raw).Encode(file); err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"new", "retry", "warning"} {
-		t.Run(scenario, func(t *testing.T) {
-			ctx := t.Context()
-			f := newOriginalDeleteFixture(t, "local")
-			f.h.ImportService = importer.NewService(f.db, f.h.ShadowFS, nil)
-			defer f.h.ImportService.Close()
-			f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
-			run := func() (singleFileResult, *importError) {
-				return f.h.importSingleFile(ctx, f.user, fileURL, "ride.fit", raw.Bytes(), maxImportDownload)
-			}
-			var logs bytes.Buffer
-			switch scenario {
-			case "retry":
-				fs := f.h.ShadowFS
-				f.h.ShadowFS = quotaExceededFS{fs}
-				if _, err := run(); err == nil || err.kind != importErrStorage {
-					t.Fatalf("expected storage failure: %v", err)
+	return raw.Bytes()
+}
+
+func TestSingleFileImportProfile(t *testing.T) {
+	raw := profileFIT(t, typedef.SportCycling)
+	for _, source := range []fileSource{fileUpload, fileURL, fileHotfolder} {
+		for _, scenario := range []string{"new", "retry", "warning"} {
+			t.Run(string(source)+"/"+scenario, func(t *testing.T) {
+				ctx := t.Context()
+				f := newOriginalDeleteFixture(t, "local")
+				f.h.ImportService = importer.NewService(f.db, f.h.ShadowFS, nil)
+				defer f.h.ImportService.Close()
+				f.h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+				run := func() (singleFileResult, *importError) {
+					return f.h.importSingleFile(ctx, f.user, source, "ride.fit", raw, maxImportDownload)
 				}
-				f.h.ShadowFS = fs
-				var pending bool
-				if err := f.pool.QueryRow(ctx, `SELECT u.height_cm IS NULL AND a.import_pending_hash IS NOT NULL AND a.file_id IS NULL
+				var logs bytes.Buffer
+				switch scenario {
+				case "retry":
+					fs := f.h.ShadowFS
+					f.h.ShadowFS = quotaExceededFS{fs}
+					if _, err := run(); err == nil || err.kind != importErrStorage {
+						t.Fatalf("expected storage failure: %v", err)
+					}
+					f.h.ShadowFS = fs
+					var pending bool
+					if err := f.pool.QueryRow(ctx, `SELECT u.height_cm IS NULL AND a.import_pending_hash IS NOT NULL AND a.file_id IS NULL
 					FROM users u JOIN activities a ON u.id=a.user_id WHERE u.id=$1`, f.user).Scan(&pending); err != nil || !pending {
-					t.Fatalf("expected unfinished import without profile: %v", err)
-				}
-			case "warning":
-				fn := "fail_profile_" + f.user[:8]
-				_, err := f.pool.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'profile unavailable'; END $$;
+						t.Fatalf("expected unfinished import without profile: %v", err)
+					}
+				case "warning":
+					fn := "fail_profile_" + f.user[:8]
+					_, err := f.pool.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'profile unavailable'; END $$;
 				CREATE TRIGGER `+fn+` BEFORE UPDATE OF height_cm ON users FOR EACH ROW WHEN (NEW.id='`+f.user+`'::uuid) EXECUTE FUNCTION `+fn+`()`)
-				if err != nil {
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer func() {
+						if _, err := f.pool.Exec(ctx, "DROP TRIGGER "+fn+" ON users; DROP FUNCTION "+fn+"()"); err != nil {
+							t.Error(err)
+						}
+					}()
+					defer slog.SetDefault(slog.Default())
+					slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				}
+				result, importErr := run()
+				if importErr != nil {
+					t.Fatal(importErr)
+				}
+				activity := f.h.importedActivity(ctx, f.user, result)
+				if activity == nil || activity.ImportPendingHash != nil || activity.FileID == nil {
+					t.Fatalf("import: %+v", activity)
+				}
+				var height int
+				if err := f.pool.QueryRow(ctx, "SELECT COALESCE(height_cm,0) FROM users WHERE id=$1", f.user).Scan(&height); err != nil {
 					t.Fatal(err)
 				}
-				defer func() {
-					if _, err := f.pool.Exec(ctx, "DROP TRIGGER "+fn+" ON users; DROP FUNCTION "+fn+"()"); err != nil {
-						t.Error(err)
+				if scenario == "warning" {
+					if height != 0 || !strings.Contains(logs.String(), `level=WARN msg="set user profile fields failed"`) {
+						t.Error("profile failure was not reported as a warning")
 					}
-				}()
-				defer slog.SetDefault(slog.Default())
-				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			}
-			result, importErr := run()
-			if importErr != nil {
-				t.Fatal(importErr)
-			}
-			activity := f.h.importedActivity(ctx, f.user, result)
-			if activity == nil || activity.ImportPendingHash != nil || activity.FileID == nil {
-				t.Fatalf("import: %+v", activity)
-			}
-			var height int
-			if err := f.pool.QueryRow(ctx, "SELECT COALESCE(height_cm,0) FROM users WHERE id=$1", f.user).Scan(&height); err != nil {
-				t.Fatal(err)
-			}
-			if scenario == "warning" {
-				if height != 0 || !strings.Contains(logs.String(), `level=WARN msg="import_url: set user profile fields failed"`) {
-					t.Error("profile failure was not reported as a warning")
+				} else if height != 172 {
+					t.Fatalf("profile height = %d", height)
 				}
-			} else if height != 172 {
-				t.Fatalf("profile height = %d", height)
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -367,5 +380,182 @@ func checkRecordingCounts(t *testing.T, result *importutil.ImportResult, err err
 	}
 	if err != nil || result == nil || len(result.Errors) != failures || result.Updated != updates || result.Imported+result.Skipped != 1-updates {
 		t.Fatalf("expected %d updates and %d errors, got %+v %v", updates, failures, result, err)
+	}
+}
+
+func TestExportRecordingProfile(t *testing.T) {
+	for _, scenario := range []string{"absent", "selected", "deselected", "failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newOriginalDeleteFixture(t, "local")
+			setupSingleFileImport(t, f.h)
+			ctx := t.Context()
+			dir := t.TempDir()
+			write := func(name string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("ride.fit", profileFIT(t, typedef.SportCycling))
+			write("activities.csv", []byte("Activity ID,Activity Date,Activity Type,Filename,Elapsed Time\n815,\"Mar 7, 2021, 9:00:00 AM\",Ride,ride.fit,1200\n"))
+			modules := []string{"activities"}
+			wantGender := "F"
+			if scenario != "absent" {
+				write("profile.csv", []byte("Sex\nMale\n"))
+				if scenario != "deselected" {
+					modules = append(modules, "profile")
+				}
+			}
+			if scenario == "selected" {
+				wantGender = "M"
+				write("general_preferences.csv", []byte("Maximum Heartrate\n194\n"))
+				if _, err := f.db.RaiseDetectedMaxHR(ctx, f.user, 171); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "failed" {
+				write("profile.csv", []byte("Unknown column\nvalue\n"))
+			}
+			report, err := f.h.buildStravaRegistry().RunModules(ctx, modules, strava.ImportParams{DB: f.db, UserID: f.user, Source: strava.NewDirSource(dir), ImportService: f.h.ImportService, ShadowFS: f.h.ShadowFS})
+			if err != nil || (len(report.Errors) > 0) != (scenario == "failed") {
+				t.Fatalf("import: %+v, %v", report, err)
+			}
+			p, err := f.db.GetUserProfile(ctx, f.user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "deselected" {
+				if p.Gender != "" || p.HeightCm != nil || p.BirthDate != nil {
+					t.Fatalf("deselected profile filled: %+v", p)
+				}
+				return
+			}
+			if p.Gender != wantGender || p.HeightCm == nil || *p.HeightCm != 172 || p.BirthDate == nil || p.BirthDate.Format(time.DateOnly) != "1990-01-01" || p.WeightKg != nil {
+				t.Fatalf("wrong profile: %+v", p)
+			}
+			if scenario == "selected" && (p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != 171) {
+				t.Fatalf("export replaced maximum: %+v", p)
+			}
+		})
+	}
+}
+
+func TestMultisportRecordingProfile(t *testing.T) {
+	f := newSingleFileFixture(t)
+	raw := profileFIT(t, typedef.SportCycling, typedef.SportRunning)
+	for _, want := range []int{172, 0} {
+		result, err := f.h.importSingleFile(t.Context(), f.userID, fileUpload, "race.fit", raw, maxImportDownload)
+		if err != nil || !result.multisport {
+			t.Fatalf("import: %+v, %v", result, err)
+		}
+		var height int
+		if err := f.pool.QueryRow(t.Context(), "SELECT COALESCE(height_cm,0) FROM users WHERE id=$1", f.userID).Scan(&height); err != nil || height != want {
+			t.Fatalf("height %d, want %d, %v", height, want, err)
+		}
+		if _, err := f.pool.Exec(t.Context(), "UPDATE users SET height_cm=NULL WHERE id=$1", f.userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDetectMaxHRRaisesEstimate(t *testing.T) {
+	f := newSingleFileFixture(t)
+	ctx := t.Context()
+	if _, err := f.h.importSingleFile(ctx, f.userID, fileUpload, "ride.fit", profileFIT(t, typedef.SportCycling), maxImportDownload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE activities SET max_heart_rate=187 WHERE user_id=$1", f.userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.h.DB.RaiseDetectedMaxHR(ctx, f.userID, 170); err != nil {
+		t.Fatal(err)
+	}
+	check := func(h *Handler, want bool, stored int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.DetectMaxHR(w, withUserCtx(httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.userID))
+		var response struct {
+			Updated  *bool `json:"updated"`
+			Detected int   `json:"detected_max_hr"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || response.Updated == nil || *response.Updated != want || response.Detected != 187 {
+			t.Fatalf("response %d %s, want updated=%v, error %v", w.Code, w.Body, want, err)
+		}
+		p, err := f.h.DB.GetUserProfile(ctx, f.userID)
+		if err != nil || p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != stored {
+			t.Fatalf("want %d bpm, profile %+v, %v", stored, p, err)
+		}
+	}
+	failing := &Handler{DB: &database.DB{Pool: testdb.OpenFailing(t, "UPDATE users SET max_hr_detected_bpm")}}
+	check(failing, false, 170)
+	check(f.h, true, 187)
+	check(f.h, false, 187)
+}
+
+// Three minutes at the threshold give exactly five points of training load.
+func profileRideFIT(t *testing.T, start time.Time, height uint8) []byte {
+	t.Helper()
+	id := mesgdef.NewFileId(nil)
+	id.Type, id.Manufacturer, id.TimeCreated = typedef.FileActivity, typedef.ManufacturerDevelopment, start
+	profile := mesgdef.NewUserProfile(nil)
+	profile.Height = height
+	target := mesgdef.NewZonesTarget(nil)
+	target.FunctionalThresholdPower = 250
+	msgs := []proto.Message{id.ToMesg(nil), profile.ToMesg(nil), target.ToMesg(nil)}
+	for i := 0; i <= 180; i++ {
+		rec := mesgdef.NewRecord(nil)
+		rec.Timestamp, rec.Power = start.Add(time.Duration(i)*time.Second), 250
+		rec.SetEnhancedSpeedScaled(5)
+		rec.SetDistanceScaled(float64(i) * 5)
+		msgs = append(msgs, rec.ToMesg(nil))
+	}
+	s := mesgdef.NewSession(nil)
+	s.StartTime, s.Timestamp, s.Sport = start, start.Add(3*time.Minute), typedef.SportCycling
+	s.SetTotalElapsedTimeScaled(180)
+	s.SetTotalTimerTimeScaled(180)
+	s.SetTotalDistanceScaled(900)
+	var raw bytes.Buffer
+	if err := encoder.New(&raw).Encode(&proto.FIT{Messages: append(msgs, s.ToMesg(nil))}); err != nil {
+		t.Fatal(err)
+	}
+	return raw.Bytes()
+}
+
+func TestSingleFileImportProfileTrainingLoad(t *testing.T) {
+	f := newSingleFileFixture(t)
+	f.h.ImportService.PMC = &pmc.Service{DB: f.h.DB}
+	raw := profileRideFIT(t, time.Now().UTC().Add(-time.Hour), 172)
+	result, err := f.h.importSingleFile(t.Context(), f.userID, fileUpload, "ride.fit", raw, maxImportDownload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var load float64
+	var method string
+	if err := f.pool.QueryRow(t.Context(), "SELECT computed_tss,tss_method FROM activities WHERE user_id=$1 AND id=$2", f.userID, result.id).Scan(&load, &method); err != nil || math.Abs(load-5) > 0.0001 || method != "power_np" {
+		t.Fatalf("load %v via %s, want 5 via power_np, error %v", load, method, err)
+	}
+}
+
+func TestStravaRecordingProfileOrder(t *testing.T) {
+	f := newOriginalDeleteFixture(t, "local")
+	setupSingleFileImport(t, f.h)
+	dir := t.TempDir()
+	csv := "Activity ID,Activity Date,Activity Type,Filename,Elapsed Time\n" +
+		"815,\"Mar 7, 2021, 9:00:00 AM\",Ride,first.fit,180\n" +
+		"816,\"Mar 8, 2021, 9:00:00 AM\",Ride,second.fit,180\n"
+	for name, raw := range map[string][]byte{"activities.csv": []byte(csv), "first.fit": profileRideFIT(t, reprocessFITStart, 168), "second.fit": profileRideFIT(t, reprocessFITStart.AddDate(0, 0, 1), 172)} {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := (&strava.ActivitiesImporter{}).Import(t.Context(), strava.ImportParams{
+		Source: strava.NewDirSource(dir), DB: f.db, UserID: f.user, ShadowFS: f.h.ShadowFS, ImportService: f.h.ImportService,
+	})
+	if err != nil || result.Imported != 2 {
+		t.Fatalf("import %+v, error %v", result, err)
+	}
+	p, err := f.db.GetUserProfile(t.Context(), f.user)
+	if err != nil || p.HeightCm == nil || *p.HeightCm != 172 {
+		t.Fatalf("want height from second ride, got %+v, error %v", p, err)
 	}
 }

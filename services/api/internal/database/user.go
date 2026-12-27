@@ -129,67 +129,65 @@ func (db *DB) UpdateUserProfile(ctx context.Context, userID string, u *model.Use
 	return db.GetUserProfile(ctx, userID)
 }
 
-// SetUserProfileFieldsIfNull sets profile fields from FIT import only if currently NULL.
+// RaiseDetectedMaxHR keeps the highest estimate from the user's own activities.
+func (db *DB) RaiseDetectedMaxHR(ctx context.Context, userID string, bpm int) (bool, error) {
+	var updated bool
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2
+			WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, bpm)
+		updated = tag.RowsAffected() > 0
+		return err
+	})
+	return updated && err == nil, err
+}
+
+// SetUserProfileFieldsIfNull keeps independent fields usable even when an
+// export contains an invalid value. Each write checks the current row.
 func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp *model.UserProfileImport) error {
 	if imp == nil {
 		return nil
 	}
 	var writeErr error
-	if imp.Gender != "" {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET gender = $2 WHERE id = $1 AND (gender IS NULL OR gender = '')`, userID, imp.Gender); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+	write := func(query string, values ...any) {
+		err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, query, append([]any{userID}, values...)...)
+			return err
+		})
+		writeErr = errors.Join(writeErr, err)
 	}
-	if imp.AgeYears > 0 {
-		year := time.Now().Year() - imp.AgeYears
-		birthDate := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET birth_date = $2 WHERE id = $1 AND birth_date IS NULL`, userID, birthDate); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+	if imp.Gender != "" {
+		write(`UPDATE users SET gender = $2 WHERE id = $1 AND (gender IS NULL OR gender = '')`, imp.Gender)
+	}
+	if !imp.BirthDate.IsZero() {
+		write(`UPDATE users SET birth_date = $2 WHERE id = $1 AND birth_date IS NULL`, imp.BirthDate)
 	}
 	if imp.HeightCm > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET height_cm = $2 WHERE id = $1 AND height_cm IS NULL`, userID, imp.HeightCm); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+		write(`UPDATE users SET height_cm = $2 WHERE id = $1 AND height_cm IS NULL`, imp.HeightCm)
 	}
 	if imp.WeightKg > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET weight_kg = $2 WHERE id = $1 AND weight_kg IS NULL`, userID, imp.WeightKg); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+		write(`UPDATE users SET weight_kg = $2 WHERE id = $1 AND weight_kg IS NULL`, imp.WeightKg)
 	}
 	if imp.RestingHR > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET resting_hr_bpm = $2 WHERE id = $1 AND resting_hr_bpm IS NULL`, userID, imp.RestingHR); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
-	}
-	if imp.MaxHRDetected > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2 WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, imp.MaxHRDetected); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
-	}
-	if imp.LTHR > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET lthr_bpm = $2 WHERE id = $1 AND lthr_bpm IS NULL`, userID, imp.LTHR); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
-	}
-	if imp.FTP > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET ftp_w = $2 WHERE id = $1 AND ftp_w IS NULL`, userID, imp.FTP); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
-	}
-	if imp.RunningFTP > 0 {
-		// Any source replaces this one in UpsertTrainingZones.
-		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, functional_threshold_power, source_type)
-			VALUES ($1, $2, 0, $3, $4, 'activity_fit') ON CONFLICT DO NOTHING`,
-			userID, model.FITSportRunning, model.ZoneTypeProfile, imp.RunningFTP); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+		write(`UPDATE users SET resting_hr_bpm = $2 WHERE id = $1 AND resting_hr_bpm IS NULL`, imp.RestingHR)
 	}
 	if imp.MaxHR > 0 {
-		if _, err := db.Pool.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2 WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, imp.MaxHR); err != nil {
-			writeErr = errors.Join(writeErr, err)
-		}
+		write(`UPDATE users SET max_hr_detected_bpm = $2
+			WHERE id = $1 AND max_hr_bpm IS NULL AND max_hr_detected_bpm IS NULL`, imp.MaxHR)
+	}
+	if imp.LTHR > 0 {
+		write(`UPDATE users SET lthr_bpm = $2 WHERE id = $1 AND lthr_bpm IS NULL`, imp.LTHR)
+	}
+	if imp.FTP > 0 {
+		write(`UPDATE users SET ftp_w = $2 WHERE id = $1 AND ftp_w IS NULL`, imp.FTP)
+	}
+	if imp.RunningFTP > 0 {
+		// Preserve the source and all other thresholds on an existing row.
+		write(`INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, functional_threshold_power, source_type)
+			VALUES ($1, $2, 0, $3, $4, 'activity_fit')
+			ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
+				functional_threshold_power = EXCLUDED.functional_threshold_power
+			WHERE training_zones.functional_threshold_power IS NULL`,
+			model.FITSportRunning, model.ZoneTypeProfile, imp.RunningFTP)
 	}
 	return writeErr
 }

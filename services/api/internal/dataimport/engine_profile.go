@@ -103,7 +103,7 @@ func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Man
 			return nil, fmt.Errorf("decode profile field %s: %w", col, err)
 		}
 		if col == "max_hr_detected_bpm" {
-			// Detected HR is a high-water mark, as in normal profile imports.
+			// Keep the highest estimate, as when detecting HR from saved activities.
 			// PostgreSQL GREATEST ignores NULL, preserving an existing value.
 			setClauses = append(setClauses, fmt.Sprintf("max_hr_detected_bpm = GREATEST(max_hr_detected_bpm, $%d)", n))
 		} else {

@@ -253,10 +253,9 @@ func (h *Handler) DetectMaxHR(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"detected_max_hr": 0, "updated": false})
 		return
 	}
-	// Only update if higher than existing
-	imp := &model.UserProfileImport{MaxHRDetected: detectedMaxHR}
-	if err := h.DB.SetUserProfileFieldsIfNull(r.Context(), userID, imp); err != nil {
+	updated, err := h.DB.RaiseDetectedMaxHR(r.Context(), userID, detectedMaxHR)
+	if err != nil {
 		slog.Warn("set max HR detected failed", "error", err)
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"detected_max_hr": detectedMaxHR, "updated": true})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"detected_max_hr": detectedMaxHR, "updated": updated})
 }
