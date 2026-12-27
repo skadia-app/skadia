@@ -82,6 +82,9 @@ func detectCSV(src ExportSource, name string) (bool, int, error) {
 }
 
 func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
+	ctx, saveProfile := importer.CollectRecordingProfiles(ctx, params.DB, params.UserID, params.SkipRecordingProfile)
+	defer saveProfile()
+
 	result := &ImportResult{}
 
 	rows, err := params.Source.ReadCSV("activities.csv")

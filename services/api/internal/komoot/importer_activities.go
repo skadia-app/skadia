@@ -61,6 +61,9 @@ func (r *KomootImportResult) fail(ctx context.Context, tracker *database.ImportT
 
 // Import fetches all tour_recorded tours from Komoot and imports them as activities.
 func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (*KomootImportResult, error) {
+	ctx, saveProfile := importer.CollectRecordingProfiles(ctx, p.DB, p.UserID, false)
+	defer saveProfile()
+
 	result := &KomootImportResult{
 		TourActivityMap: make(map[int64]string),
 	}

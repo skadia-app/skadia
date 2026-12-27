@@ -114,6 +114,10 @@ func decideRecording(ctx context.Context, q database.Querier, a *model.Activity,
 	return d.checkReplacement(ctx, q, a, data, same)
 }
 
+func (d recordingDecision) firstLink() bool {
+	return d.pending != "" && d.oldFile == "" && !d.later
+}
+
 func (d recordingDecision) shouldResume(hash string, strategy ConflictStrategy, created bool) (bool, error) {
 	if d.pending == "" {
 		if created {
@@ -229,18 +233,27 @@ func fileHashConflict(err error) bool {
 	return ok && e.Code == "23505" && e.ConstraintName == "activities_unique_file_hash"
 }
 
-func (f *activityFinish) run(ctx context.Context, s *Service, raw []byte, previousTarget, createdID string) (*ActivityResult, error) {
+func (f *activityFinish) discover(ctx context.Context, s *Service, raw []byte, createdID string) error {
 	var err error
 	f.id, f.created, err = s.findOrInsertActivity(ctx, f.user, f.data, raw, &f.meta)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if f.created {
-		if _, err := s.startActivity(ctx, f.user, f.id, f.data, f.meta); err != nil {
-			return nil, err
-		}
-	} else if f.id == createdID {
-		f.created = true
+	if !f.created {
+		f.created = f.id == createdID
+		return nil
+	}
+	// Without original storage, the insert itself accepts the recording.
+	if f.meta.SaveOriginal == nil && s.ShadowFS == nil {
+		s.recordProfile(ctx, f.user, f.data)
+	}
+	_, err = s.startActivity(ctx, f.user, f.id, f.data, f.meta)
+	return err
+}
+
+func (f *activityFinish) run(ctx context.Context, s *Service, raw []byte, previousTarget, createdID string) (*ActivityResult, error) {
+	if err := f.discover(ctx, s, raw, createdID); err != nil {
+		return nil, err
 	}
 	duplicate, err := f.precheck(ctx, s, previousTarget)
 	if err != nil || duplicate != nil {
@@ -256,6 +269,11 @@ func (f *activityFinish) run(ctx context.Context, s *Service, raw []byte, previo
 	result, err := f.apply(ctx, s, raw)
 	if err != nil {
 		return result, err
+	}
+	// Only the attempt that committed the first link can contribute, even
+	// when another worker inserted the row or later finishes processing.
+	if f.file.ID != "" && d.firstLink() {
+		s.recordProfile(ctx, f.user, f.data)
 	}
 	if !result.ShouldPostProcess() {
 		if result.Status != "skipped" {
@@ -388,7 +406,7 @@ func (f *activityFinish) apply(ctx context.Context, s *Service, raw []byte) (*Ac
 	// Keep the first link and its source details in order. A failure before
 	// linking retries the details. With original storage enabled, a linked
 	// replacement cannot repeat first-import actions.
-	if prepare := f.meta.PrepareFirstImport; prepare != nil && f.decision.pending != "" && f.decision.oldFile == "" && !f.decision.later {
+	if prepare := f.meta.PrepareFirstImport; prepare != nil && f.decision.firstLink() {
 		if err := prepare(ctx, f.id); err != nil {
 			return &ActivityResult{ActivityID: f.id}, &FinishError{Err: err, Pending: true}
 		}

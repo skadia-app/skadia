@@ -3,6 +3,8 @@ package komoot
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -75,15 +77,14 @@ func TestPlatformSportMappingRecomputesGPXMovingTime(t *testing.T) {
 // buildKomootMovingTimeTestFIT returns a synthetic untyped (generic) FIT file
 // without positions, a speed record every 10 s: 600 s at 3 m/s, then 600 s
 // at 0.3 m/s. The device timer runs for all 1200 s.
-func buildKomootMovingTimeTestFIT(t *testing.T) []byte {
+func buildKomootMovingTimeTestFIT(t *testing.T, start time.Time, extra ...proto.Message) []byte {
 	t.Helper()
-	start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
 
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
 	fileID.Manufacturer = typedef.ManufacturerDevelopment
 	fileID.TimeCreated = start
-	messages := []proto.Message{fileID.ToMesg(nil)}
+	messages := append([]proto.Message{fileID.ToMesg(nil)}, extra...)
 	for off := time.Duration(0); off <= 20*time.Minute; off += 10 * time.Second {
 		rec := mesgdef.NewRecord(nil)
 		rec.Timestamp = start.Add(off)
@@ -116,7 +117,7 @@ func TestPlatformSportMappingRecomputesFITMovingTime(t *testing.T) {
 		ID:    8,
 		Type:  "tour_recorded",
 		Sport: "touringbicycle",
-	}, buildKomootMovingTimeTestFIT(t), "fit", "user-1", func(importmetrics.Source) {})
+	}, buildKomootMovingTimeTestFIT(t, time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)), "fit", "user-1", func(importmetrics.Source) {})
 	if !mapped {
 		t.Fatal("platform sport not mapped")
 	}
@@ -171,5 +172,36 @@ func TestTourSummaryHasNoDeviceTimer(t *testing.T) {
 		if data.ElapsedTimeS != tc.elapsed || data.TimerTimeS != nil || data.MovingTimeS != tc.wantMoving || !data.EndedAt.Equal(start.Add(time.Duration(tc.elapsed)*time.Second)) {
 			t.Errorf("duration=%d moving=%v: total=%d timer=%v end=%v", tc.duration, tc.moving, data.ElapsedTimeS, data.TimerTimeS, data.EndedAt)
 		}
+	}
+}
+
+func TestTourRecordingProfile(t *testing.T) {
+	params := testTourImport(t, "local", "")
+	start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+	profile := mesgdef.NewUserProfile(nil)
+	profile.Height, profile.Age, profile.Weight = 168, 30, 710
+	first := buildKomootMovingTimeTestFIT(t, start, profile.ToMesg(nil))
+	profile.Height = 172
+	second := buildKomootMovingTimeTestFIT(t, start.AddDate(0, 0, 1), profile.ToMesg(nil))
+	client := testTourClient(func(req *http.Request) (*http.Response, error) {
+		body := []byte(`{"_embedded":{"tours":[
+			{"id":91,"type":"tour_recorded","date":"2021-06-13T07:00:00Z","sport":"touringbicycle"},
+			{"id":92,"type":"tour_recorded","date":"2021-06-14T07:00:00Z","sport":"touringbicycle"}
+		]},"page":{"totalPages":1}}`)
+		switch req.URL.Path {
+		case fmt.Sprintf(tourFIT, 91):
+			body = first
+		case fmt.Sprintf(tourFIT, 92):
+			body = second
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})
+	result, err := (&ActivitiesImporter{Client: client}).Import(t.Context(), params)
+	if err != nil || result.Imported != 2 {
+		t.Fatalf("import: %+v, %v", result, err)
+	}
+	p, err := params.DB.GetUserProfile(t.Context(), params.UserID)
+	if err != nil || p.HeightCm == nil || *p.HeightCm != 172 || p.BirthDate == nil || p.BirthDate.Format(time.DateOnly) != "1991-01-01" || p.WeightKg != nil {
+		t.Fatalf("profile of an old tour: %+v, %v", p, err)
 	}
 }

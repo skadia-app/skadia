@@ -79,6 +79,9 @@ func (zr *ExportZIP) activityCandidate(index int) (*fitProbe, bool) {
 // per activity and map it to data.Visibility during import.
 
 func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
+	ctx, saveProfile := importer.CollectRecordingProfiles(ctx, params.DB, params.UserID, params.SkipRecordingProfile)
+	defer saveProfile()
+
 	result := &ImportResult{}
 
 	zips, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")

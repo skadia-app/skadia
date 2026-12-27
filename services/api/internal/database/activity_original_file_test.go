@@ -428,6 +428,13 @@ func TestLinkActivityOriginalFileGuards(t *testing.T) {
 	wrongTimer := 999
 	wrongHash := "other-hash"
 
+	var legID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, started_at, ended_at, parent_id)
+		VALUES ($1, 'running', $2, $3, $4) RETURNING id`, uid, start, end, actID).Scan(&legID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Mismatched guards must refuse linking.
 	cases := []struct {
 		name string
@@ -440,6 +447,7 @@ func TestLinkActivityOriginalFileGuards(t *testing.T) {
 		{"wrong timer_time_s", ActivityOriginalLink{UserID: uid, ActivityID: actID, FileID: fileID, CheckTimerTime: true, RequireTimerTimeS: &wrongTimer}},
 		{"nil timer_time_s vs stored", ActivityOriginalLink{UserID: uid, ActivityID: actID, FileID: fileID, CheckTimerTime: true, RequireTimerTimeS: nil}},
 		{"wrong file_hash", ActivityOriginalLink{UserID: uid, ActivityID: actID, FileID: fileID, RequireFileHash: &wrongHash}},
+		{"child activity", ActivityOriginalLink{UserID: uid, ActivityID: legID, FileID: fileID, RequireNoParent: true}},
 		{"not multisport", ActivityOriginalLink{UserID: uid, ActivityID: actID, FileID: fileID, RequireMultisport: true}},
 	}
 	for _, tc := range cases {

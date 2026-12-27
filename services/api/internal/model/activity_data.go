@@ -172,7 +172,7 @@ type ActivityData struct {
 	TimeInZoneData               []TimeInZoneData
 	LapTimeInZones               map[string][]TimeInZoneData `json:"-"` // key = lap UUID
 	SegmentLapTimeInZones        map[string][]TimeInZoneData `json:"-"` // key = segment lap UUID
-	UserProfileImport            *UserProfileImport
+	RecordingProfile             *RecordingProfile
 
 	TSS   float64
 	TRIMP float64
@@ -468,16 +468,22 @@ type SensorResponse struct {
 	DeviceID         *string  `json:"device_id,omitempty"`
 }
 
-// UserProfileImport holds data extracted from FIT user_profile + zones_target messages.
+// RecordingProfile keeps the original date even if an export trims the activity.
+type RecordingProfile struct {
+	UserProfileImport
+	RecordedAt time.Time
+	AgeYears   int
+}
+
+// UserProfileImport holds values ready to fill gaps in the account profile.
 type UserProfileImport struct {
-	Gender        string // "M" or "F", as in UserProfile
-	AgeYears      int
-	HeightCm      int
-	WeightKg      float32
-	RestingHR     int
-	MaxHRDetected int
-	LTHR          int
-	FTP           int // cycling, and sports without a value of their own
-	RunningFTP    int
-	MaxHR         int
+	Gender     string // "M" or "F", as in UserProfile
+	BirthDate  time.Time
+	HeightCm   int
+	WeightKg   float32
+	RestingHR  int
+	LTHR       int
+	FTP        int // cycling, and sports without a value of their own
+	RunningFTP int
+	MaxHR      int
 }

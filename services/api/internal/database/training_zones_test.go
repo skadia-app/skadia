@@ -278,7 +278,7 @@ func TestRaiseDetectedMaxHR(t *testing.T) {
 func TestProfileImportConcurrentEdit(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	for name, values := range map[string]model.UserProfileImport{
-		"gender": {Gender: "F"}, "birth": {AgeYears: 36}, "height": {HeightCm: 171},
+		"gender": {Gender: "F"}, "birth": {BirthDate: time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC)}, "height": {HeightCm: 171},
 		"weight": {WeightKg: 64}, "resting": {RestingHR: 50}, "maximum": {MaxHR: 191},
 		"threshold": {LTHR: 162}, "cycling": {FTP: 250}, "running": {RunningFTP: 300},
 	} {

@@ -112,8 +112,6 @@ func buildActivityFromSessions(raw []proto.Message, filename string, sessions []
 
 	applySessionBounds(data, session)
 
-	applyUserProfileAndZones(data, messages.userProfile, messages.zonesTarget)
-
 	applyActivityStreams(data, messages, raw)
 
 	applySuuntoSessionMetrics(data, session, messages.fieldDescs)
@@ -175,5 +173,6 @@ func buildActivityFromSessions(raw []proto.Message, filename string, sessions []
 	if merge {
 		mergeSessionTotals(data, sessions)
 	}
+	applyUserProfileAndZones(data, messages.userProfile, messages.zonesTarget)
 	return data, nil
 }

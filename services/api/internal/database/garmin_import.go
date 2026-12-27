@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -171,19 +170,4 @@ func (db *DB) CountExistingGarminActivityIDs(ctx context.Context, userID string,
 		return 0, fmt.Errorf("count existing garmin activity ids: %w", err)
 	}
 	return count, nil
-}
-
-// SetUserBirthDateIfNull sets birth_date on users only when it is not already set.
-// Validates YYYY-MM-DD syntax before sending to PostgreSQL so malformed input
-// never echoes back in database error messages.
-func (db *DB) SetUserBirthDateIfNull(ctx context.Context, userID, isoDate string) error {
-	parsed, err := time.Parse("2006-01-02", isoDate)
-	if err != nil {
-		return errors.New("invalid birth date format")
-	}
-	_, err = db.Pool.Exec(ctx,
-		`UPDATE users SET birth_date = $2::date WHERE id = $1 AND birth_date IS NULL`,
-		userID, parsed.Format("2006-01-02"),
-	)
-	return err
 }

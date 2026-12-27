@@ -3,6 +3,7 @@ package garmin
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -524,7 +525,7 @@ func formatInt64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-func encodeSyntheticSingleActivityFIT(t *testing.T, t0 time.Time, sport typedef.Sport, subSport typedef.SubSport) []byte {
+func encodeSyntheticSingleActivityFIT(t *testing.T, t0 time.Time, sport typedef.Sport, subSport typedef.SubSport, extra ...proto.Message) []byte {
 	t.Helper()
 	sess := mesgdef.NewSession(nil)
 	sess.Sport = sport
@@ -542,13 +543,14 @@ func encodeSyntheticSingleActivityFIT(t *testing.T, t0 time.Time, sport typedef.
 		return r.ToMesg(nil)
 	}
 
-	raw, err := encodeSyntheticFIT([]proto.Message{
+	messages := []proto.Message{
 		syntheticFileID(typedef.FileActivity, t0),
 		makeRec(t0, 0),
 		makeRec(t0.Add(90*time.Second), 75_000),
 		makeRec(t0.Add(180*time.Second), 150_000),
 		sess.ToMesg(nil),
-	})
+	}
+	raw, err := encodeSyntheticFIT(append(messages, extra...))
 	if err != nil {
 		t.Fatalf("encodeSyntheticFIT single activity: %v", err)
 	}
@@ -641,5 +643,83 @@ func TestActivitiesImporterSkipsNonActivityFITsWithoutImportLogRows(t *testing.T
 	}
 	if logCount != 1 {
 		t.Fatalf("import_log count = %d, want 1 (no rows for non-activity FITs)", logCount)
+	}
+}
+
+func TestActivityRecordingProfiles(t *testing.T) {
+	for _, scenario := range []string{"absent", "selected", "deselected", "failed", "cancelled", "bad activity"} {
+		t.Run(scenario, func(t *testing.T) {
+			db, user := garminGearTestDB(t)
+			svc := importer.NewService(db, nil, nil)
+			svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+			t.Cleanup(svc.Close)
+			dir := t.TempDir()
+			for i := range 3 {
+				at := time.Date(2020+i, 1, 1, 8, 0, 0, 0, time.UTC)
+				profile := mesgdef.NewUserProfile(nil)
+				profile.Height = uint8(171 + i)
+				if i == 0 {
+					profile.Gender = typedef.GenderFemale
+				}
+				raw := encodeSyntheticSingleActivityFIT(t, at, typedef.SportCycling, typedef.SubSportGeneric, profile.ToMesg(nil))
+				if i == 2 && scenario == "bad activity" {
+					raw = []byte("unreadable")
+				}
+				writeZipFiles(t, filepath.Join(dir, "DI_CONNECT", "DI-Connect-Uploaded-Files", "UploadedFiles_"+strconv.Itoa(i)+".zip"),
+					map[string][]byte{"ride_" + strconv.Itoa(i) + ".fit": raw})
+			}
+			modules := []string{"activities"}
+			wantHeight, wantGender := 173, "F"
+			if scenario == "selected" || scenario == "deselected" || scenario == "failed" {
+				path := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Wellness", "1_userBioMetricProfileData.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				content := `[{"height":180}]`
+				if scenario == "failed" {
+					content = "{"
+				}
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "deselected" {
+					wantHeight, wantGender = 0, ""
+				} else {
+					modules = append(modules, "profile")
+				}
+				if scenario == "selected" {
+					wantHeight = 180
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if scenario == "bad activity" || scenario == "cancelled" {
+				wantHeight = 172
+			}
+			reg := NewRegistry()
+			reg.Register(&ActivitiesImporter{})
+			reg.Register(&ProfileImporter{})
+			report, err := reg.RunModules(ctx, modules, ImportParams{Source: NewDirSource(dir), DB: db, UserID: user, ImportService: svc,
+				OnProgress: func(i, total int, _ string) {
+					if i == 3 && scenario == "cancelled" {
+						p, err := db.GetUserProfile(ctx, user)
+						if err != nil || p.HeightCm != nil || p.Gender != "" {
+							t.Fatalf("profile written before end: %+v %v", p, err)
+						}
+						cancel()
+					}
+				}})
+			if scenario == "cancelled" && !errors.Is(err, context.Canceled) || scenario != "cancelled" && err != nil {
+				t.Fatalf("import: %+v %v", report, err)
+			}
+			if (scenario == "failed" || scenario == "bad activity") && len(report.Errors) == 0 {
+				t.Fatal("expected an import error")
+			}
+			var height int
+			var gender string
+			if err := db.Pool.QueryRow(t.Context(), "SELECT COALESCE(height_cm,0),COALESCE(gender,'') FROM users WHERE id=$1", user).Scan(&height, &gender); err != nil || height != wantHeight || gender != wantGender {
+				t.Fatalf("got %d %q, want %d %q, error %v, report %+v", height, gender, wantHeight, wantGender, err, report)
+			}
+		})
 	}
 }

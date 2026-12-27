@@ -155,9 +155,8 @@ func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp
 	if imp.Gender != "" {
 		write(`UPDATE users SET gender = $2 WHERE id = $1 AND (gender IS NULL OR gender = '')`, imp.Gender)
 	}
-	if imp.AgeYears > 0 {
-		year := time.Now().Year() - imp.AgeYears
-		write(`UPDATE users SET birth_date = $2 WHERE id = $1 AND birth_date IS NULL`, time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC))
+	if !imp.BirthDate.IsZero() {
+		write(`UPDATE users SET birth_date = $2 WHERE id = $1 AND birth_date IS NULL`, imp.BirthDate)
 	}
 	if imp.HeightCm > 0 {
 		write(`UPDATE users SET height_cm = $2 WHERE id = $1 AND height_cm IS NULL`, imp.HeightCm)
@@ -168,9 +167,9 @@ func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp
 	if imp.RestingHR > 0 {
 		write(`UPDATE users SET resting_hr_bpm = $2 WHERE id = $1 AND resting_hr_bpm IS NULL`, imp.RestingHR)
 	}
-	if bpm := max(imp.MaxHR, imp.MaxHRDetected); bpm > 0 {
+	if imp.MaxHR > 0 {
 		write(`UPDATE users SET max_hr_detected_bpm = $2
-			WHERE id = $1 AND max_hr_bpm IS NULL AND max_hr_detected_bpm IS NULL`, bpm)
+			WHERE id = $1 AND max_hr_bpm IS NULL AND max_hr_detected_bpm IS NULL`, imp.MaxHR)
 	}
 	if imp.LTHR > 0 {
 		write(`UPDATE users SET lthr_bpm = $2 WHERE id = $1 AND lthr_bpm IS NULL`, imp.LTHR)

@@ -196,6 +196,7 @@ type ActivityOriginalLink struct {
 	// RequireActiveContent rejects a missing, archived or changed staging
 	// record rather than reviving it. The check runs under both file locks.
 	RequireActiveContent  *string
+	RequireNoParent       bool
 	RequireMultisport     bool
 	RequireStreamsRev     *int64
 	RequireStartedAt      *time.Time
@@ -306,6 +307,9 @@ func lockActivityForOriginalLinkTx(ctx context.Context, tx pgx.Tx, link Activity
 	}
 	if link.RequireFileHash != nil {
 		where.WriteString(" AND file_hash = " + addArg(*link.RequireFileHash))
+	}
+	if link.RequireNoParent {
+		where.WriteString(" AND parent_id IS NULL")
 	}
 	if link.RequireMultisport {
 		where.WriteString(" AND sport_type = 'multisport'")

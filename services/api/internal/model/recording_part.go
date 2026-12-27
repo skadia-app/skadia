@@ -69,7 +69,6 @@ func (d *ActivityData) PartOfRecording() *ActivityData {
 		OriginalName:         d.OriginalName,
 		Source:               d.Source,
 		FileCreatorSWVersion: d.FileCreatorSWVersion,
-		UserProfileImport:    d.UserProfileImport,
 		Timezone:             d.Timezone,
 		Title:                d.Title,
 		Description:          d.Description,
@@ -107,6 +106,7 @@ func (d *ActivityData) PartOfRecording() *ActivityData {
 // identity with the activity. Session zones and totals describe a particular
 // window, so the caller selects them separately.
 func (d *ActivityData) CopyRecordingRowsFrom(file *ActivityData) {
+	d.RecordingProfile = file.RecordingProfile
 	d.SourceDevice = file.SourceDevice
 	d.RecordingDevice = file.RecordingDevice
 	d.Sensors = file.Sensors

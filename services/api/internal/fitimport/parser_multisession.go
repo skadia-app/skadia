@@ -132,6 +132,7 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 	if len(results) == 0 {
 		return nil, fmt.Errorf("%w: no disciplines", ErrInvalidMultisport)
 	}
+	discardAmbiguousFTP(results)
 	return results, nil
 }
 

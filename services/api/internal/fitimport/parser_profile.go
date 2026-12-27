@@ -15,7 +15,7 @@ import (
 func applyUserProfileAndZones(data *model.ActivityData, userProfile *mesgdef.UserProfile, zonesTarget *mesgdef.ZonesTarget) {
 	// UserProfile + ZonesTarget import
 	if userProfile != nil || zonesTarget != nil {
-		imp := &model.UserProfileImport{}
+		imp := &model.RecordingProfile{RecordedAt: data.StartedAt}
 		if userProfile != nil {
 			if userProfile.Gender != typedef.GenderInvalid {
 				switch userProfile.Gender {
@@ -39,13 +39,32 @@ func applyUserProfileAndZones(data *model.ActivityData, userProfile *mesgdef.Use
 				imp.RestingHR = int(userProfile.RestingHeartRate)
 			}
 			if userProfile.DefaultMaxHeartRate != basetype.Uint8Invalid {
-				imp.MaxHRDetected = int(userProfile.DefaultMaxHeartRate)
+				imp.MaxHR = int(userProfile.DefaultMaxHeartRate)
 			}
 		}
 		if zonesTarget != nil {
-			applyZonesTarget(imp, zonesTarget, data.SportType)
+			applyZonesTarget(&imp.UserProfileImport, zonesTarget, data.SportType)
 		}
-		data.UserProfileImport = imp
+		data.RecordingProfile = imp
+	}
+}
+
+// A zones_target has no sport or session identifier. Even multiple
+// messages cannot distinguish running power from cycling power.
+func discardAmbiguousFTP(legs []*model.ActivityData) {
+	var cycling, running bool
+	for _, leg := range legs {
+		if p := leg.RecordingProfile; p != nil {
+			cycling = cycling || p.FTP > 0
+			running = running || p.RunningFTP > 0
+		}
+	}
+	if cycling && running {
+		for _, leg := range legs {
+			if p := leg.RecordingProfile; p != nil {
+				p.FTP, p.RunningFTP = 0, 0
+			}
+		}
 	}
 }
 
@@ -65,7 +84,7 @@ func applyZonesTarget(imp *model.UserProfileImport, zonesTarget *mesgdef.ZonesTa
 		}
 	}
 	if zonesTarget.MaxHeartRate != basetype.Uint8Invalid {
-		imp.MaxHR = int(zonesTarget.MaxHeartRate)
+		imp.MaxHR = max(imp.MaxHR, int(zonesTarget.MaxHeartRate))
 	}
 }
 
