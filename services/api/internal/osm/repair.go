@@ -278,6 +278,25 @@ type ownedSequence struct{ seq, col string }
 
 type tableConstraint struct{ name, def string }
 
+func readOwnedSequences(ctx context.Context, conn indexExecer, schema, table string) ([]ownedSequence, error) {
+	rel := `to_regclass(quote_ident($1) || '.' || quote_ident($2))`
+	rows, err := conn.Query(ctx, `
+		SELECT d.objid::regclass::text, quote_ident(a.attname)
+		FROM pg_depend d
+		JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+		JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+		WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+		  AND d.refobjid = `+rel+` AND d.deptype = 'a' ORDER BY d.objid`, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ownedSequence, error) {
+		var o ownedSequence
+		err := row.Scan(&o.seq, &o.col)
+		return o, err
+	})
+}
+
 func readTableSnapshot(ctx context.Context, conn indexExecer, schema, table string) (tableSnapshot, error) {
 	var snap tableSnapshot
 	rel := `to_regclass(quote_ident($1) || '.' || quote_ident($2))`
@@ -289,25 +308,11 @@ func readTableSnapshot(ctx context.Context, conn indexExecer, schema, table stri
 		return snap, fmt.Errorf("read table properties: %w", err)
 	}
 
+	var err error
+	if snap.owned, err = readOwnedSequences(ctx, conn, schema, table); err != nil {
+		return snap, fmt.Errorf("read owned sequences: %w", err)
+	}
 	rows, err := conn.Query(ctx, `
-		SELECT d.objid::regclass::text, quote_ident(a.attname)
-		FROM pg_depend d
-		JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
-		JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
-		WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
-		  AND d.refobjid = `+rel+` AND d.deptype = 'a'`, schema, table)
-	if err != nil {
-		return snap, fmt.Errorf("read owned sequences: %w", err)
-	}
-	if snap.owned, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (ownedSequence, error) {
-		var o ownedSequence
-		err := row.Scan(&o.seq, &o.col)
-		return o, err
-	}); err != nil {
-		return snap, fmt.Errorf("read owned sequences: %w", err)
-	}
-
-	rows, err = conn.Query(ctx, `
 		SELECT quote_ident(conname), pg_get_constraintdef(oid)
 		FROM pg_constraint
 		WHERE conrelid = `+rel+` AND contype IN ('p', 'u', 'x')

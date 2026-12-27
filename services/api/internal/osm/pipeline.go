@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -19,6 +20,8 @@ type Pipeline struct {
 	Pool    *pgxpool.Pool
 	DataDir string
 	DBURL   string
+	// CheckSchema verifies migration compatibility inside the caller's transaction.
+	CheckSchema func(context.Context, pgx.Tx) error
 }
 
 // PipelineConfig holds per-run import settings.
