@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
+import { type FocusEvent, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchGroupOverview, GROUP_PAGE_SIZE } from '@/api/recordingGroups'
@@ -6,6 +6,7 @@ import { getFusionCases, rescanFusionQueue, type RecordingCase, type RecordingCa
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import MergeRecordingGroupsDialog from '@/components/fusion/MergeRecordingGroupsDialog'
+import { GroupSportPicks } from '@/components/fusion/RecordingGroupSport'
 import { RecordingCard, secondaryButton } from '@/components/fusion/RecordingCard'
 import { useGroupRecordings } from '@/components/fusion/useGroupRecordings'
 import { useKeepSeparate } from '@/components/fusion/useKeepSeparate'
@@ -37,12 +38,15 @@ function useCardLimit(count: number) {
   return limit
 }
 
-function useGroupPages() {
+function useGroupPages(questionCount?: number) {
+  const questionsOnly = questionCount != null
   const { data, isPending, isError, isFetching, fetchNextPage, hasNextPage, refetch, isFetchNextPageError } =
     useInfiniteQuery({
-      queryKey: ['recording-groups', 'overview'],
+      queryKey: ['recording-groups', 'overview', questionsOnly],
+      enabled: questionCount !== 0,
+      staleTime: questionsOnly ? 0 : undefined,
       initialPageParam: 0,
-      queryFn: ({ pageParam, signal }) => fetchGroupOverview(pageParam, signal),
+      queryFn: ({ pageParam, signal }) => fetchGroupOverview(pageParam, signal, questionsOnly),
       getNextPageParam: (last, _pages, offset) =>
         offset + GROUP_PAGE_SIZE < last.total ? offset + GROUP_PAGE_SIZE : undefined,
     })
@@ -116,19 +120,62 @@ function GroupCards({ page }: { page: GroupPageState }) {
   )
 }
 
-function Groups() {
+function Groups({ questionCount }: { questionCount: number }) {
   const { t } = useTranslation()
   const page = useGroupPages()
+  const questions = useGroupPages(questionCount)
+  const allHeading = useRef<HTMLHeadingElement>(null)
+  const focused = useRef<{ target: HTMLElement; section: HTMLElement; cards: HTMLElement[] } | null>(null)
+  const total = questionCount && (questions.total ?? questionCount)
+
+  function rememberFocus({ currentTarget: section, target }: FocusEvent<HTMLElement>) {
+    const all = Array.from(section.querySelectorAll('article'))
+    const index = all.findIndex(card => card.contains(target))
+    // Where focus may go, in order: this card, those after it, those before it.
+    const cards = index < 0 ? [] : [...all.slice(index), ...all.slice(0, index).reverse()]
+    focused.current = { target, section, cards }
+  }
+
+  // Stay on the card, or go on to the next one, or back one at the end.
+  // Never take focus from a user who has moved on while the answer was saved.
+  useEffect(() => {
+    const previous = focused.current
+    if (!previous || previous.target.isConnected) return
+    const { section, cards } = previous
+    const card = cards.find(candidate => candidate.isConnected)
+    const control = card?.querySelector<HTMLElement>('input:checked:enabled, button:enabled')
+    const moved = document.activeElement !== document.body
+    // The same card without an enabled control is still saving the answer and
+    // takes focus back itself.
+    if (!moved && card && card === cards[0] && !control) return
+    focused.current = null
+    if (moved) return
+    const heading = section.isConnected ? section.querySelector('h2') : allHeading.current
+    const target = control ?? heading
+    target?.focus()
+  }, [total, questions.groups, page.groups])
+
   return (
-    <section aria-labelledby="recording-groups-heading" className="space-y-4">
-      <h2 id="recording-groups-heading" className="text-lg font-semibold">
-        {t('workshopOperations.duplicateReview.groupedTitle')}{' '}
-        {page.total != null && (
-          <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(page.total)}</span>
-        )}
-      </h2>
-      <GroupCards page={page} />
-    </section>
+    <GroupSportPicks>
+      {total > 0 && (
+        <section aria-labelledby="sport-questions-heading" className="space-y-4" onFocusCapture={rememberFocus}>
+          <h2 tabIndex={-1} id="sport-questions-heading" className="scroll-mt-20 text-lg font-semibold">
+            {t('groupSport.heading')}{' '}
+            <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(total)}</span>
+          </h2>
+          <GroupCards page={questions} />
+        </section>
+      )}
+      <section aria-labelledby="recording-groups-heading" className="space-y-4" onFocusCapture={rememberFocus}>
+        <h2 ref={allHeading} tabIndex={-1} id="recording-groups-heading" className="scroll-mt-20 text-lg font-semibold">
+          {t('workshopOperations.duplicateReview.groupedTitle')}{' '}
+          {page.total != null && (
+            <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(page.total)}</span>
+          )}
+        </h2>
+        <GroupCards page={page} />
+      </section>
+    </GroupSportPicks>
   )
 }
 
@@ -292,7 +339,7 @@ export default function FusionQueuePage() {
           </>
         )}
       </section>
-      <Groups />
+      <Groups questionCount={data?.sport_question_count ?? 0} />
       <button type="button" onClick={reloadLists} className={secondaryButton + ' w-full'}>
         {t('workshopOperations.duplicateReview.refreshList')}
       </button>

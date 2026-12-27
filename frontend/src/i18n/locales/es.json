@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Sin título"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Se detectaron deportes distintos"
-    },
     "pipeline": {
       "running": "En curso..."
     },
@@ -12121,8 +12118,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} grabación",
       "recordingCount_other": "{{count}} grabaciones",
-      "chooseSportFirstTitle": "Elige primero un deporte",
-      "chooseSportHint": "Elige un deporte para abrir el editor o decide en la vista de grupo.",
       "empty": "Aún no hay grupos de grabaciones.",
       "groupedTitle": "Agrupadas",
       "refreshList": "Actualizar lista",
@@ -12138,7 +12133,7 @@
       "dismiss": "No, dejar separadas",
       "gpsSimilarityPairs": "Por decidir",
       "computing": "Calculando...",
-      "noGpsPairs": "Nada por decidir.",
+      "noGpsPairs": "No hay casos pendientes de agrupar.",
       "loadFailed": "No se pudo cargar la lista.",
       "rescan": "Volver a comparar todas las grabaciones",
       "toasts": {
@@ -12165,6 +12160,9 @@
       "addSource": "Añadir otra fuente",
       "maxSources": "(máx. 6 fuentes)",
       "chooseFieldSources": "Elegir fuentes de datos por campo",
+      "selectedSport": "Al fusionar se aplicará «{{sport}}» a todas las grabaciones actuales y futuras del grupo, incluso si has cambiado el deporte a mano.",
+      "primarySport": "Si no eliges un deporte, la actividad fusionada usará el de la grabación primaria.",
+      "multisportOnly": "Las grabaciones multideporte por sí solas no determinan un deporte. Tu elección se aplica a la grabación fusionada y a todo el grupo, incluidas las grabaciones que se añadan más adelante. También sustituye los deportes que hayas cambiado a mano. Solo las grabaciones multideporte se mantienen sin cambios.",
       "gpsConfig": "Configuración GPS Fusion",
       "primaryGpsSource": "Fuente GPS primaria:",
       "extendTrack": "Extender track (conectar rangos de tiempo externos)",
@@ -13367,6 +13365,18 @@
     },
     "ariaLabel": "Leyenda de {{title}}",
     "unscaled": "sin escala"
+  },
+  "groupSport": {
+    "scope": "Este deporte se aplicará a todas las grabaciones del grupo, incluidas las que añadas más adelante. También sustituirá los deportes que hayas cambiado a mano.",
+    "question": "¿Qué deporte practicaste?",
+    "suggested": "La sugerencia aún no se ha guardado.",
+    "unsaved": "Tu selección aún no se ha guardado.",
+    "save": "Guardar deporte",
+    "keep": "Dejar así",
+    "kept": "Cada grabación conserva su deporte.",
+    "newQuestion": "El grupo ha cambiado. Tu cambio no se ha guardado. Revisa la nueva pregunta sobre el deporte.",
+    "edit": "Cambiar deporte",
+    "heading": "Revisar deportes"
   },
   "recordingCards": {
     "tooltip_one": "Grupos de grabaciones · {{count}} caso abierto",

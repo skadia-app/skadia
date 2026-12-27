@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Sans titre"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Sports différents détectés"
-    },
     "pipeline": {
       "running": "En cours..."
     },
@@ -12121,8 +12118,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} enregistrement",
       "recordingCount_other": "{{count}} enregistrements",
-      "chooseSportFirstTitle": "Choisir d'abord un sport",
-      "chooseSportHint": "Choisis un sport pour ouvrir l’éditeur ou prends ta décision dans la vue du groupe.",
       "empty": "Pas encore de groupes d’enregistrements.",
       "groupedTitle": "Groupés",
       "refreshList": "Actualiser la liste",
@@ -12138,7 +12133,7 @@
       "dismiss": "Non, laisser séparés",
       "gpsSimilarityPairs": "À décider",
       "computing": "Calcul...",
-      "noGpsPairs": "Rien à décider.",
+      "noGpsPairs": "Aucun regroupement à décider.",
       "loadFailed": "La liste n’a pas pu être chargée.",
       "rescan": "Comparer à nouveau tous les enregistrements",
       "toasts": {
@@ -12165,6 +12160,9 @@
       "addSource": "Ajouter une autre source",
       "maxSources": "(max. 6 sources)",
       "chooseFieldSources": "Choisir les sources de données par champ",
+      "selectedSport": "La fusion appliquera « {{sport}} » à tous les enregistrements actuels et futurs du groupe, même si tu as modifié leur sport à la main.",
+      "primarySport": "Si tu ne choisis pas de sport, l’activité fusionnée reprend celui de l’enregistrement primaire.",
+      "multisportOnly": "Des enregistrements multisports seuls ne déterminent pas de sport. Ton choix s’applique à l’enregistrement fusionné et à tout le groupe, y compris aux enregistrements ajoutés plus tard. Il remplace aussi les sports que tu as modifiés à la main. Seuls les enregistrements multisports restent inchangés.",
       "gpsConfig": "Configuration GPS Fusion",
       "primaryGpsSource": "Source GPS primaire :",
       "extendTrack": "Étendre la trace (connecter les plages hors temps)",
@@ -13367,6 +13365,18 @@
     },
     "ariaLabel": "Légende pour {{title}}",
     "unscaled": "sans échelle"
+  },
+  "groupSport": {
+    "scope": "Ce sport s’appliquera à tous les enregistrements du groupe, y compris ceux que tu ajouteras plus tard. Il remplacera aussi les sports que tu as modifiés à la main.",
+    "question": "Quel sport as-tu pratiqué ?",
+    "suggested": "La suggestion n’est pas encore enregistrée.",
+    "unsaved": "Ton choix n’est pas encore enregistré.",
+    "save": "Enregistrer le sport",
+    "keep": "Laisser tel quel",
+    "kept": "Chaque enregistrement conserve son sport.",
+    "newQuestion": "Le groupe a changé. Ta modification n’a pas été enregistrée. Vérifie la nouvelle question sur le sport.",
+    "edit": "Changer de sport",
+    "heading": "Vérifier les sports"
   },
   "recordingCards": {
     "tooltip_one": "Groupes d’enregistrements · {{count}} cas à trancher",

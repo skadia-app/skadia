@@ -46,17 +46,30 @@ func (g *recordingSports) question() *RecordingSportQuestion {
 const pendingRecordingSports = `EXISTS (SELECT FROM recording_group_members pending
 	WHERE pending.group_id=g.id AND pending.sport_sync IN ('new','open'))`
 
-func (page *FusionCasePage) countSportQuestions(rows pgx.Rows) error {
+// The count and the filtered overview use the same candidates and comparison.
+// Membership state alone cannot tell whether a question is still open.
+func openRecordingQuestions(rows pgx.Rows) (map[string]*RecordingSportQuestion, error) {
 	groups, err := scanRecordingSports(rows)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, group := range groups {
-		if len(group.compare().Choices) > 0 {
-			page.SportQuestionCount++
+	return recordingQuestions(groups), nil
+}
+
+func recordingQuestions(groups map[string]*recordingSports) map[string]*RecordingSportQuestion {
+	questions := make(map[string]*RecordingSportQuestion)
+	for id, group := range groups {
+		if q := group.question(); q != nil {
+			questions[id] = q
 		}
 	}
-	return nil
+	return questions
+}
+
+func (page *FusionCasePage) countSportQuestions(rows pgx.Rows) error {
+	questions, err := openRecordingQuestions(rows)
+	page.SportQuestionCount = len(questions)
+	return err
 }
 
 // Compare the choices themselves, including the modifiers, independently

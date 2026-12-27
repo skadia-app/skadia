@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Untitled"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Different sports detected"
-    },
     "pipeline": {
       "running": "Running..."
     },
@@ -12121,8 +12118,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} recording",
       "recordingCount_other": "{{count}} recordings",
-      "chooseSportFirstTitle": "Choose a sport type first",
-      "chooseSportHint": "Choose a sport type to open the editor, or decide in the group view.",
       "empty": "No recording groups yet.",
       "groupedTitle": "Grouped",
       "refreshList": "Refresh list",
@@ -12138,7 +12133,7 @@
       "dismiss": "No, keep separate",
       "gpsSimilarityPairs": "To decide",
       "computing": "Computing...",
-      "noGpsPairs": "Nothing to decide.",
+      "noGpsPairs": "No open grouping decisions.",
       "loadFailed": "The list could not be loaded.",
       "rescan": "Compare all recordings again",
       "toasts": {
@@ -12165,6 +12160,9 @@
       "addSource": "Add another source",
       "maxSources": "(max. 6 sources)",
       "chooseFieldSources": "Choose data sources per field",
+      "selectedSport": "Merging sets the sport to “{{sport}}” for all current and future recordings in this group. This also replaces sports you set manually.",
+      "primarySport": "If you don’t choose a sport, the merged activity uses the sport of the primary recording.",
+      "multisportOnly": "Multisport recordings alone don’t determine a sport. Your choice applies to the merged recording and the whole group, including recordings added later. It also replaces sports you set manually. Only multisport recordings stay unchanged.",
       "gpsConfig": "GPS Fusion configuration",
       "primaryGpsSource": "Primary GPS source:",
       "extendTrack": "Extend track (connect time ranges outside)",
@@ -13367,6 +13365,18 @@
     },
     "ariaLabel": "Legend for {{title}}",
     "unscaled": "unscaled"
+  },
+  "groupSport": {
+    "scope": "This sport will apply to all recordings in the group, including those added later. It will replace sports you set manually, too.",
+    "question": "What sport was it?",
+    "suggested": "The suggestion hasn’t been saved yet.",
+    "unsaved": "Your choice hasn’t been saved yet.",
+    "save": "Save sport",
+    "keep": "Keep as is",
+    "kept": "Each recording keeps its sport.",
+    "newQuestion": "The group has changed. Your edit wasn’t saved. Please review the new sport question.",
+    "edit": "Change sport",
+    "heading": "Review sports"
   },
   "recordingCards": {
     "tooltip_one": "Recording groups · {{count}} open case",

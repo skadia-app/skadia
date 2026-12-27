@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Senza titolo"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Sport diversi rilevati"
-    },
     "pipeline": {
       "running": "In corso..."
     },
@@ -12121,8 +12118,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} registrazione",
       "recordingCount_other": "{{count}} registrazioni",
-      "chooseSportFirstTitle": "Scegli prima uno sport",
-      "chooseSportHint": "Scegli uno sport per aprire l'editor oppure decidi nella vista gruppo.",
       "empty": "Ancora nessun gruppo di registrazioni.",
       "groupedTitle": "Raggruppate",
       "refreshList": "Aggiorna lista",
@@ -12138,7 +12133,7 @@
       "dismiss": "No, tieni separate",
       "gpsSimilarityPairs": "Da decidere",
       "computing": "Calcolo...",
-      "noGpsPairs": "Niente da decidere.",
+      "noGpsPairs": "Nessun raggruppamento da decidere.",
       "loadFailed": "Impossibile caricare l’elenco.",
       "rescan": "Confronta di nuovo tutte le registrazioni",
       "toasts": {
@@ -12165,6 +12160,9 @@
       "addSource": "Aggiungi altra sorgente",
       "maxSources": "(max. 6 sorgenti)",
       "chooseFieldSources": "Scegli le sorgenti dati per campo",
+      "selectedSport": "La fusione applicherà «{{sport}}» a tutte le registrazioni attuali e future del gruppo, anche se hai cambiato lo sport a mano.",
+      "primarySport": "Se non scegli uno sport, l’attività fusa usa quello della registrazione primaria.",
+      "multisportOnly": "Le registrazioni multisport da sole non determinano uno sport. La tua scelta vale per la registrazione fusa e per tutto il gruppo, anche per le registrazioni aggiunte in seguito. Sostituisce anche gli sport che hai cambiato a mano. Solo le registrazioni multisport restano invariate.",
       "gpsConfig": "Configurazione GPS Fusion",
       "primaryGpsSource": "Sorgente GPS primaria:",
       "extendTrack": "Estendi traccia (collega intervalli temporali esterni)",
@@ -13367,6 +13365,18 @@
     },
     "ariaLabel": "Legenda per {{title}}",
     "unscaled": "senza scala"
+  },
+  "groupSport": {
+    "scope": "Lo sport si applicherà a tutte le registrazioni del gruppo, anche a quelle che aggiungerai in seguito. Sostituirà anche gli sport che hai cambiato a mano.",
+    "question": "Quale sport hai praticato?",
+    "suggested": "Il suggerimento non è ancora stato salvato.",
+    "unsaved": "La tua scelta non è ancora stata salvata.",
+    "save": "Salva sport",
+    "keep": "Lascia così",
+    "kept": "Ogni registrazione mantiene il proprio sport.",
+    "newQuestion": "Il gruppo è cambiato. La modifica non è stata salvata. Controlla la nuova domanda sullo sport.",
+    "edit": "Cambia sport",
+    "heading": "Verifica gli sport"
   },
   "recordingCards": {
     "tooltip_one": "Gruppi di registrazioni · {{count}} caso aperto",

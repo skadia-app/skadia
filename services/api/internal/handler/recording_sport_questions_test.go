@@ -3,8 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -137,4 +139,58 @@ func TestKeepRecordingSports(t *testing.T) {
 	post(f.user, f.left, choices, 200, "")
 	check("keep", "matched")
 	post(f.user, f.left, choices, 409, "groups_changed")
+}
+
+func TestRecordingGroupOverviewSportQuestions(t *testing.T) {
+	f := newGroupMergeFixture(t)
+	db, ctx := f.h.DB, t.Context()
+	f.h.FusionQueueDebounce = time.Hour
+	t.Cleanup(f.h.StopPendingTimers)
+	other := insertTestUser(t, db.Pool)
+	pair := func(owner string) string {
+		return mergeTestGroup(t, db, owner, []string{insertMinimalActivity(t, db, owner), insertMinimalActivity(t, db, owner)})
+	}
+	foreign := pair(other)
+	pair(f.user) // A more recent group with no question must not take up a page.
+	execFusionTestSQL(t, db, `UPDATE activities SET sport_type='running'
+		WHERE id IN ($1, $2) OR id=(SELECT primary_activity_id FROM recording_groups WHERE id=$3)`, f.ids[1], f.ids[3], foreign)
+	execFusionTestSQL(t, db, `UPDATE activities SET started_at=started_at-interval '1 day' WHERE id=$1`, f.ids[2])
+	execFusionTestSQL(t, db, `UPDATE recording_groups SET sport_retry_at=now()+interval '1 hour' WHERE id=$1`, f.left)
+	if err := db.ReconcileRecordingSports(ctx, f.user, f.right); err != nil {
+		t.Fatal(err)
+	}
+	page := func(offset, want int) database.RecordingGroupPage {
+		t.Helper()
+		url := "/api/v1/recording-groups/overview?sport_question=true&limit=1&offset=" + strconv.Itoa(offset)
+		rr := httptest.NewRecorder()
+		f.h.GetRecordingGroupOverview(rr, withUserCtx(httptest.NewRequest(http.MethodGet, url, nil), f.user))
+		var got database.RecordingGroupPage
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &got) != nil {
+			t.Fatalf("read: %d %s", rr.Code, rr.Body.String())
+		}
+		cases, err := db.GetFusionCases(ctx, f.user, 0)
+		if err != nil || got.Total != cases.SportQuestionCount || got.Total != want || got.Groups == nil {
+			t.Fatalf("offset %d: %+v, count %d, want %d, %v", offset, got, cases.SportQuestionCount, want, err)
+		}
+		return got
+	}
+	if len(page(2, 2).Groups) != 0 {
+		t.Fatal("expected an empty page beyond the last question")
+	}
+	for i, id := range []string{f.left, f.right} {
+		got := page(i, 2)
+		if len(got.Groups) != 1 || got.Groups[0].ID != id || got.Groups[0].SportQuestion == nil || len(got.Groups[0].Recordings) != 2 {
+			t.Fatalf("page %d: %+v", i, got)
+		}
+	}
+	for i, id := range []string{f.left, f.right} {
+		got := page(0, 2-i)
+		if err := db.KeepRecordingSports(ctx, f.user, id, got.Groups[0].SportQuestion.Choices); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := db.GetRecordingGroupOverview(ctx, f.user, 50, 0)
+	if err != nil || len(page(0, 0).Groups) != 0 || all.Total != 3 {
+		t.Fatalf("answers should empty only the filtered list: %+v, %v", all, err)
+	}
 }
