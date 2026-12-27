@@ -191,8 +191,9 @@ func (db *DB) GetTagByID(ctx context.Context, tagID, userID string) (*model.Tag,
 	return &t, nil
 }
 
-func (db *DB) FindTagByNameForAgent(ctx context.Context, userID, name string) (*model.Tag, error) {
-	rows, err := db.Pool.Query(ctx, `
+// FindTagByNameForAgent uses the same snapshot as the activity selection.
+func FindTagByNameForAgent(ctx context.Context, q Querier, userID, name string) (*model.Tag, error) {
+	rows, err := q.Query(ctx, `
 		SELECT `+tagSelectCols+`
 		FROM tags
 		WHERE user_id = $1 AND lower(name) = lower($2)
@@ -213,7 +214,7 @@ func (db *DB) FindTagByNameForAgent(ctx context.Context, userID, name string) (*
 			return &t, nil
 		}
 		if found != nil {
-			return nil, fmt.Errorf("ambiguous tag name: use the exact spelling")
+			return nil, ErrAmbiguousTagName
 		}
 		found = &t
 	}

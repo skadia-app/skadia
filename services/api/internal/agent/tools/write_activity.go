@@ -44,7 +44,9 @@ var tagActivityInputSchema = json.RawMessage(`{
   "properties": {
     "activity_id": {"type": "string", "minLength": 1},
     "tag_name": {"type": "string", "minLength": 1},
-    "mode": {"type": "string", "enum": ["add", "remove"]}
+    "mode": {"type": "string", "enum": ["add", "remove"]},
+    "prepared_tag_id": {"type": "string", "format": "uuid"},
+    "prepared_unchanged": {"type": "integer", "minimum": 0, "maximum": 1}
   },
   "required": ["activity_id", "tag_name", "mode"],
   "additionalProperties": false
@@ -98,8 +100,9 @@ func TagActivityTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
+		PrepareWrite:         prepareTagActivity,
 		SummaryForUser:       summarizeTagActivity,
-		SummaryParams:        []string{"action", "activity", "tag"},
+		SummaryParams:        []string{"action", "activity", "tag", "count", "affected", "unchanged"},
 		ExecuteWrite:         executeTagActivity,
 	}
 }
@@ -120,9 +123,11 @@ type renameActivityArgs struct {
 }
 
 type tagActivityArgs struct {
-	ActivityID string `json:"activity_id"`
-	TagName    string `json:"tag_name"`
-	Mode       string `json:"mode"`
+	PreparedTagID     string `json:"prepared_tag_id,omitempty"`
+	PreparedUnchanged int    `json:"prepared_unchanged,omitempty"`
+	ActivityID        string `json:"activity_id"`
+	TagName           string `json:"tag_name"`
+	Mode              string `json:"mode"`
 }
 
 func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -177,46 +182,22 @@ func executeRenameActivity(ctx context.Context, deps *WriteExecutionDeps, userID
 	return map[string]any{"affected_id": activity.ID, "activity_id": activity.ID, "status": "ok"}, nil
 }
 
-func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("tag_activity", tagActivityInputSchema, args); err != nil {
-		return nil, err
-	}
+func prepareTagActivity(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
 	var in tagActivityArgs
-	if err := json.Unmarshal(args, &in); err != nil {
+	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
-	if err := requireOwnedActivity(ctx, deps, in.ActivityID, userID); err != nil {
+	return prepareAssignment(ctx, deps, userID, bulkTagActivitiesArgs{
+		TagName: strings.TrimSpace(in.TagName), Mode: in.Mode, Selection: activitySelectionCriteria{ActivityIDs: []string{in.ActivityID}},
+	}, true)
+}
+
+func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
+	var in tagActivityArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
-	tag, err := deps.DB.FindTagByNameForAgent(ctx, userID, strings.TrimSpace(in.TagName))
-	if err != nil {
-		return nil, err
-	}
-	if tag == nil {
-		return map[string]any{
-			"code":           "TAG_NOT_FOUND",
-			"ask_user":       true,
-			"question":       fmt.Sprintf("The tag %q does not exist yet. Should I create it?", in.TagName),
-			"next_tool":      "create_tag",
-			"suggested_args": map[string]any{"name": in.TagName},
-		}, fmt.Errorf("TAG_NOT_FOUND")
-	}
-	users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, tag.ID, userID, in.ActivityID, in.Mode)
-	if err != nil {
-		return nil, err
-	}
-	if len(users) > 0 {
-		// A tag with a modifier name changed a check input and queued a
-		// re-check of the totals in the transaction; start the job once it
-		// commits.
-		db := deps.DB
-		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-			db.StartQueuedRecompute(jobCtx, userID)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"affected_id": in.ActivityID, "activity_id": in.ActivityID, "tag_id": tag.ID, "status": "ok"}, nil
+	return executeAssignment(ctx, deps, userID, in.PreparedTagID, []string{in.ActivityID}, in.Mode, true)
 }
 
 func summarizeUpdateActivityMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -250,26 +231,8 @@ func summarizeRenameActivity(ctx context.Context, deps *Deps, userID string, arg
 	}, nil
 }
 
-func summarizeTagActivity(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	var in tagActivityArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return WriteSummary{}, err
-	}
-	tag, err := deps.DB.FindTagByNameForAgent(ctx, userID, strings.TrimSpace(in.TagName))
-	if err != nil {
-		return WriteSummary{}, err
-	}
-	if tag == nil {
-		return WriteSummary{}, fmt.Errorf("TAG_NOT_FOUND")
-	}
-	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
-	if err != nil {
-		return WriteSummary{}, err
-	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Tags of activity '%s': %s %s", name, in.Mode, in.TagName),
-		Params: map[string]any{"activity": name, "action": in.Mode, "tag": in.TagName},
-	}, nil
+func summarizeTagActivity(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
+	return assignmentSummary(prepareTagActivity(ctx, deps, userID, raw))
 }
 
 func activityFieldNames(in updateActivityMetadataArgs) []string {

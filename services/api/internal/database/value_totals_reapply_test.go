@@ -951,7 +951,7 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 			if err != nil {
 				t.Fatalf("begin: %v", err)
 			}
-			if _, err := e.db.AssignActivityToTagTx(e.ctx, tx, tag, e.user, b, mode); err != nil {
+			if _, _, err := e.db.AssignAgentTagTx(e.ctx, tx, tag, e.user, []string{b}, mode); err != nil {
 				_ = tx.Rollback(e.ctx)
 				t.Fatalf("agent %s: %v", mode, err)
 			}

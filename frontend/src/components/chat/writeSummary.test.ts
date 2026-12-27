@@ -21,6 +21,12 @@ describe('renderWriteSummary', () => {
     )
   })
 
+  it('shows selection and changes for several recordings', () => {
+    const params = { action: 'add', tag: 'T', count: 2, affected: 1, unchanged: 1 }
+    const add = renderWriteSummary(t, ex, 'bulk_tag_activities', params, 'x')
+    expect(add).toMatch(/2 ausgewählt.*geplante Änderungen 1.*1 unverändert/)
+  })
+
   it('keeps unknown enum values raw', () => {
     expect(
       renderWriteSummary(t, ex, 'record_health_metric', { metric: 'spo2', value: '', date: '2026-05-12' }, 'x'),

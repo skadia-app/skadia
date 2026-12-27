@@ -10706,6 +10706,7 @@
           "summary": "Aktivität '{{activity}}': Tag '{{tag}}' {{action}}"
         },
         "bulk_tag_activities": {
+          "summaryWithCounts": "Tag „{{tag}}“ {{action}}. {{count}} ausgewählt, geplante Änderungen {{affected}}, {{unchanged}} unverändert.",
           "summary": "Tag '{{tag}}' bei {{count}} Aktivitäten {{action}}",
           "summary_one": "Tag '{{tag}}' bei {{count}} Aktivität {{action}}",
           "summary_other": "Tag '{{tag}}' bei {{count}} Aktivitäten {{action}}"

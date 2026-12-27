@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +45,7 @@ var bulkTagActivitiesInputSchema = json.RawMessage(`{
     "prepared": {"type": "boolean"},
     "prepared_tag_id": {"type": "string", "format": "uuid"},
     "prepared_activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+    "prepared_unchanged": {"type": "integer", "minimum": 0},
     "prepared_count": {"type": "integer", "minimum": 0},
     "prepared_criteria": {"type": "object"}
   },
@@ -60,6 +60,7 @@ type bulkTagActivitiesArgs struct {
 	Prepared            bool                      `json:"prepared,omitempty"`
 	PreparedTagID       string                    `json:"prepared_tag_id,omitempty"`
 	PreparedActivityIDs []string                  `json:"prepared_activity_ids,omitempty"`
+	PreparedUnchanged   int                       `json:"prepared_unchanged,omitempty"`
 	PreparedCount       int                       `json:"prepared_count,omitempty"`
 	PreparedCriteria    map[string]any            `json:"prepared_criteria,omitempty"`
 }
@@ -75,15 +76,26 @@ func BulkTagActivitiesTool() *Tool {
 		IsUserOwned:          true,
 		PrepareWrite:         prepareBulkTagActivities,
 		SummaryForUser:       summarizeBulkTagActivities,
-		SummaryParams:        []string{"action", "count", "tag"},
+		SummaryParams:        []string{"action", "count", "tag", "affected", "unchanged"},
 		ExecuteWrite:         executeBulkTagActivities,
 	}
 }
 
 func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
-	in, err := decodeBulkTagActivitiesArgs(raw)
-	if err != nil {
+	var in bulkTagActivitiesArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
+	}
+	in.TagName = strings.TrimSpace(in.TagName)
+	return prepareAssignment(ctx, deps, userID, in, false)
+}
+
+func prepareAssignment(ctx context.Context, deps *Deps, userID string, in bulkTagActivitiesArgs, single bool) (*PreparedWrite, error) {
+	if in.TagName == "" {
+		return nil, agent.ToolInputError("tag_name is required")
+	}
+	if in.Mode != "add" && in.Mode != "remove" {
+		return nil, agent.ToolInputError("mode must be add or remove")
 	}
 	normalized, err := normalizeExplicitActivitySelection(in.Selection, maxBulkTagActivityIDs)
 	if err != nil {
@@ -93,56 +105,85 @@ func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, ra
 	if err != nil {
 		return nil, err
 	}
-	if deps == nil || deps.DB == nil {
-		return nil, fmt.Errorf("database is not configured")
-	}
-	tag, err := deps.DB.FindTagByNameForAgent(ctx, userID, in.TagName)
+	var selection *activitySelectionResult
+	var tagID string
+	var changes []string
+	err = withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		tag, err := database.FindTagByNameForAgent(ctx, tx, userID, in.TagName)
+		if errors.Is(err, database.ErrAmbiguousTagName) {
+			return agent.ToolInputError("ambiguous tag name: use the exact spelling")
+		}
+		if err != nil {
+			return err
+		}
+		if tag == nil {
+			if in.Mode == "add" {
+				return fmt.Errorf("TAG_NOT_FOUND")
+			}
+			return agent.ToolInputError("tag not found; check the tag name")
+		}
+		if tag.IsSystem {
+			return agent.ToolInputError("system tags cannot be assigned or removed here")
+		}
+		tagID = tag.ID
+		selection, err = resolveActivitySelectionIDsTx(ctx, tx, userID, normalized, time.Now().UTC(), maxBulkTagActivityIDs)
+		if err != nil {
+			return err
+		}
+		changes, err = database.TagAssignmentChanges(ctx, tx, tagID, selection.IDs, in.Mode == "add")
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if tag == nil {
-		return nil, fmt.Errorf("TAG_NOT_FOUND")
+	in.Selection.ActivityIDs = normalized.ActivityIDs
+	in.Selection.GearID = normalized.GearID
+	prepared, err := assignmentPreview(in, tagID, selection, len(changes), single)
+	if err != nil || !single {
+		return prepared, err
 	}
-	selection, err := resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, time.Now().UTC(), maxBulkTagActivityIDs)
+	// Only the card names the recording. Arguments and result keep its ID.
+	name, err := ownedActivityName(ctx, deps, selection.IDs[0], userID)
 	if err != nil {
 		return nil, err
 	}
-	prepared := bulkTagActivitiesArgs{
-		TagName:             in.TagName,
-		Mode:                in.Mode,
-		Selection:           in.Selection,
-		Prepared:            true,
-		PreparedTagID:       tag.ID,
-		PreparedActivityIDs: selection.IDs,
-		PreparedCount:       selection.Count,
-		PreparedCriteria:    selection.Criteria,
+	prepared.Summary = fmt.Sprintf("Tags of activity '%s': %s %s", name, in.Mode, in.TagName)
+	prepared.SummaryParams["activity"] = name
+	return prepared, nil
+}
+
+func assignmentPreview(in bulkTagActivitiesArgs, tagID string, selection *activitySelectionResult, affected int, single bool) (*PreparedWrite, error) {
+	unchanged := selection.Count - affected
+	params := map[string]any{"action": in.Mode, "tag": in.TagName, "count": selection.Count, "affected": affected, "unchanged": unchanged}
+	preview := map[string]any{"tag_name": in.TagName, "mode": in.Mode, "count": selection.Count, "affected": affected, "unchanged": unchanged}
+	var bound any
+	if single {
+		id := selection.IDs[0]
+		preview["activity_id"] = id
+		bound = tagActivityArgs{ActivityID: id, TagName: in.TagName, Mode: in.Mode, PreparedTagID: tagID, PreparedUnchanged: unchanged}
+	} else {
+		// Retain original criteria for exact pending-call comparison, including
+		// all_history when explicit bounds supersede it in the preview.
+		criteria := selection.Criteria
+		if in.Selection.AllHistory {
+			criteria = maps.Clone(criteria)
+			criteria["all_history"] = true
+		}
+		bound = bulkTagActivitiesArgs{
+			TagName: in.TagName, Mode: in.Mode, Selection: in.Selection,
+			Prepared: true, PreparedTagID: tagID, PreparedActivityIDs: selection.IDs,
+			PreparedCount: selection.Count, PreparedCriteria: criteria, PreparedUnchanged: unchanged,
+		}
+		preview["criteria"] = selection.Criteria
+		preview["cap"] = map[string]any{"activity_id_limit": maxBulkTagActivityIDs}
+		preview["truncated"] = false
 	}
-	// Pending actions compare their original arguments exactly, including
-	// all_history even when explicit bounds supersede it in the preview.
-	if in.Selection.AllHistory {
-		prepared.PreparedCriteria = maps.Clone(selection.Criteria)
-		prepared.PreparedCriteria["all_history"] = true
-	}
-	preparedRaw, err := json.Marshal(prepared)
+	raw, err := json.Marshal(bound)
 	if err != nil {
 		return nil, err
 	}
-	preview := map[string]any{
-		"tag_name": in.TagName,
-		"mode":     in.Mode,
-		"count":    selection.Count,
-		"criteria": selection.Criteria,
-		"cap": map[string]any{
-			"activity_id_limit": maxBulkTagActivityIDs,
-		},
-		"truncated": false,
-	}
-	return &PreparedWrite{
-		Summary:       bulkTagSummary(in.Mode, in.TagName, selection.Count).Text,
-		SummaryParams: bulkTagSummary(in.Mode, in.TagName, selection.Count).Params,
-		Preview:       preview,
-		Args:          preparedRaw,
-	}, nil
+	return &PreparedWrite{Args: raw, Preview: preview, SummaryParams: params,
+		Summary: fmt.Sprintf("Tag '%s' (%s). Selected %d, planned changes %d, unchanged %d.", in.TagName, in.Mode, selection.Count, affected, unchanged)}, nil
 }
 
 func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
@@ -151,87 +192,52 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 		return nil, err
 	}
 	if !in.Prepared {
-		return nil, fmt.Errorf("bulk_tag_activities requires prepared activity_ids")
+		return nil, agent.ToolInputError("bulk_tag_activities requires prepared activity_ids")
 	}
-	if len(in.PreparedActivityIDs) == 0 {
-		return nil, agent.ToolInputError("selection matched no activities")
+	return executeAssignment(ctx, deps, userID, in.PreparedTagID, in.PreparedActivityIDs, in.Mode, false)
+}
+
+func executeAssignment(ctx context.Context, deps *WriteExecutionDeps, userID, tagID string, ids []string, mode string, single bool) (any, error) {
+	_, tagID, ok := parseStrictUUID(tagID)
+	if !ok {
+		return nil, agent.ToolInputError("request a new assignment with a valid tag ID")
 	}
-	if len(in.PreparedActivityIDs) > maxBulkTagActivityIDs {
-		return nil, fmt.Errorf("prepared activity_ids exceed limit %d", maxBulkTagActivityIDs)
+	ids, err := normalizeStrictActivityIDs(ids, maxBulkTagActivityIDs)
+	if err != nil {
+		return nil, err
 	}
 	if deps == nil || deps.DB == nil || deps.Tx == nil {
 		return nil, fmt.Errorf("database transaction is not configured")
 	}
-	// Level 1: acquire per-user tag/automation lifecycle lock FIRST before any
-	// activity or tag row locks.
-	if err := database.LockUserTagAutomationLifecycleTx(ctx, deps.Tx, userID); err != nil {
+	changed, users, err := deps.DB.AssignAgentTagTx(ctx, deps.Tx, tagID, userID, ids, mode)
+	if err != nil {
 		return nil, err
 	}
-	sortedActivityIDs := slices.Clone(in.PreparedActivityIDs)
-	slices.Sort(sortedActivityIDs)
-	// Level 2: prelock ALL owned activity IDs in deterministic PK order BEFORE
-	// the per-activity loop acquires any tag locks, preventing tag -> activity
-	// lock inversion on iteration 2+ against concurrent single-activity writers.
-	tag, err := deps.Tx.Exec(ctx,
-		`SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
-		userID, sortedActivityIDs,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("lock batch activities: %w", err)
-	}
-	if tag.RowsAffected() != int64(len(sortedActivityIDs)) {
-		return nil, database.ErrActivityNotFound
-	}
-	affected := make([]string, 0, len(sortedActivityIDs))
-	recheck := false
-	for _, activityID := range sortedActivityIDs {
-		users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, in.PreparedTagID, userID, activityID, in.Mode)
-		if err != nil {
-			return nil, err
-		}
-		recheck = recheck || len(users) > 0
-		affected = append(affected, activityID)
-	}
-	var currentTagName string
-	if err := deps.Tx.QueryRow(ctx,
-		`SELECT name FROM tags WHERE id = $1 AND user_id = $2`,
-		in.PreparedTagID, userID,
-	).Scan(&currentTagName); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, database.ErrNotFound
-		}
-		return nil, fmt.Errorf("resolve prepared tag: %w", err)
-	}
-	if recheck {
-		// A tag with a modifier name changed a check input and queued a
-		// re-check of the totals in the transaction; start the job once it
-		// commits.
+	if len(users) > 0 {
 		db := deps.DB
-		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-			db.StartQueuedRecompute(jobCtx, userID)
-		}); err != nil {
+		if err := appendAfterCommit(deps, func(jobCtx context.Context) { db.StartQueuedRecompute(jobCtx, users...) }); err != nil {
 			return nil, err
 		}
 	}
-	return map[string]any{
-		"status":       "ok",
-		"tag_id":       in.PreparedTagID,
-		"tag_name":     currentTagName,
-		"mode":         in.Mode,
-		"affected":     len(affected),
-		"affected_ids": affected,
-	}, nil
+	return assignmentResult(tagID, ids, changed, mode, single), nil
+}
+
+func assignmentResult(tagID string, ids, changed []string, mode string, single bool) map[string]any {
+	result := map[string]any{"status": "ok", "tag_id": tagID, "mode": mode, "affected": len(changed), "affected_ids": changed, "unchanged": len(ids) - len(changed)}
+	if single {
+		result["activity_id"] = ids[0]
+		if len(changed) > 0 {
+			result["affected_id"] = ids[0]
+		}
+	}
+	return result
 }
 
 func summarizeBulkTagActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
-	in, err := decodeBulkTagActivitiesArgs(raw)
-	if err != nil {
-		return WriteSummary{}, err
-	}
-	if in.Prepared {
-		return bulkTagSummary(in.Mode, in.TagName, len(in.PreparedActivityIDs)), nil
-	}
-	prepared, err := prepareBulkTagActivities(ctx, deps, userID, raw)
+	return assignmentSummary(prepareBulkTagActivities(ctx, deps, userID, raw))
+}
+
+func assignmentSummary(prepared *PreparedWrite, err error) (WriteSummary, error) {
 	if err != nil {
 		return WriteSummary{}, err
 	}
@@ -263,8 +269,8 @@ func decodeBulkTagActivitiesArgs(raw json.RawMessage) (bulkTagActivitiesArgs, er
 			return in, err
 		}
 		in.PreparedActivityIDs = normalizedIDs
-		if in.PreparedTagID == "" {
-			return in, fmt.Errorf("prepared_tag_id is required")
+		if _, _, ok := parseStrictUUID(in.PreparedTagID); !ok {
+			return in, agent.ToolInputError("prepared_tag_id must be a UUID")
 		}
 	}
 	return in, nil
@@ -275,15 +281,4 @@ func normalizePreparedActivityIDs(activityIDs []string) ([]string, error) {
 		return nil, nil
 	}
 	return normalizeStrictActivityIDs(activityIDs, maxBulkTagActivityIDs)
-}
-
-func bulkTagSummary(mode, tagName string, count int) WriteSummary {
-	verb := "add to"
-	if mode == "remove" {
-		verb = "remove from"
-	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Tag '%s': %s %d activities", tagName, verb, count),
-		Params: map[string]any{"tag": tagName, "action": mode, "count": count},
-	}
 }

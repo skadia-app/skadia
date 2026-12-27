@@ -1326,12 +1326,12 @@ func TestTagSeedAndAgentLookupRespectIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"Frost": systemID, "frost": custom.ID} {
-		got, err := db.FindTagByNameForAgent(ctx, userID, name)
+		got, err := FindTagByNameForAgent(ctx, db.Pool, userID, name)
 		if err != nil || got == nil || got.ID != want {
 			t.Fatalf("lookup %q = %+v, want %s, err=%v", name, got, want, err)
 		}
 	}
-	if got, err := db.FindTagByNameForAgent(ctx, userID, "FROST"); err == nil || got != nil {
+	if got, err := FindTagByNameForAgent(ctx, db.Pool, userID, "FROST"); err == nil || got != nil {
 		t.Fatalf("ambiguous lookup returned %+v, err=%v", got, err)
 	}
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tags=ARRAY['frost','Seeded'] WHERE id=$1`, activityID); err != nil {

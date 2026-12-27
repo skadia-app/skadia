@@ -32,6 +32,9 @@ export function renderWriteSummary(
   if (tool === 'record_gear_service_event' && resolved.description === '') {
     resolved.description = t('chatPage.confirm.summaryValues.description.empty')
   }
+  if (tool === 'bulk_tag_activities' && typeof params.affected === 'number') {
+    return t(`${key}WithCounts`, resolved)
+  }
   // Earlier cards have only the original impact fields. Keep their wording.
   if (tool === 'delete_tag' && typeof resolved.direct_assignments !== 'number') {
     return renderLegacyTagDeletion(t, i18n, resolved, fallback)

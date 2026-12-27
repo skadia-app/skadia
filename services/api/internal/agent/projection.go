@@ -123,6 +123,10 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 		if fitHealthResult(obj, try) || fitGeneric(tool, original, try) {
 			return p
 		}
+	case (tool == "tag_activity" || tool == "bulk_tag_activities") && p.Outcome == OutcomeSucceeded:
+		if fitTagAssignment(tool, obj, try) {
+			return p
+		}
 	case tool == "query_gear_maintenance" && p.Coverage == "complete":
 		if fitMaintenance(obj, try) {
 			return p
@@ -165,6 +169,31 @@ func fitHealthResult(obj map[string]any, try func(any) bool) bool {
 	compact := maps.Clone(reading)
 	delete(compact, "note")
 	return fit(compact) || fit(map[string]any{"is_day_value": counts, "status": reading["status"]})
+}
+
+// A prior action wraps the saved result and timestamp. Source already
+// identifies it, so spend the limited space on the actual change instead.
+func fitTagAssignment(tool string, obj map[string]any, try func(any) bool) bool {
+	if saved, ok := obj["result"].(map[string]any); ok {
+		obj = saved
+	}
+	if obj["affected"] == nil {
+		return fitGeneric(tool, obj, try)
+	}
+	summary := pickFields(obj, "affected", "unchanged", "mode")
+	ids, _ := obj["affected_ids"].([]any)
+	if resultCount(obj["affected"]) == 0 {
+		summary["affected_ids"] = []any{}
+		return try(summary)
+	}
+	if fitPrefix(len(ids), 1, func(n int) bool {
+		summary["affected_ids"] = ids[:n]
+		return try(summary)
+	}) {
+		return true
+	}
+	delete(summary, "affected_ids")
+	return try(summary)
 }
 
 func fitCountedRows(obj map[string]any, key, count string, minimum int, try func(any) bool) bool {
