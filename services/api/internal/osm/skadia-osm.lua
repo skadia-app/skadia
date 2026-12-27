@@ -153,12 +153,10 @@ tables.routes = osm2pgsql.define_relation_table('osm_routes', {
     { column = 'geom',        type = 'multilinestring', projection = 4326, not_null = true },
 }, { indexes = {} })
 
--- Route-Membership Junction-Table (non-geometry, populated via process_relation)
--- In --create mode osm2pgsql drops/recreates this table; migration 000157/000158
--- ensures it exists between imports for queries.
+-- One staging schema holds the members of a single region.
 tables.route_members = osm2pgsql.define_table({
     indexes = {},
-    name = 'osm_route_way_members',
+    name = 'osm_route_members',
     columns = {
         { column = 'route_osm_id', type = 'int8',  not_null = true },
         { column = 'way_osm_id',   type = 'int8',  not_null = true },

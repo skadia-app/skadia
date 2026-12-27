@@ -40,7 +40,7 @@ func TestImportTablesMatchMigratedSchema(t *testing.T) {
 	rows, err := pool.Query(t.Context(), `
 		SELECT c.relname,
 		       ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid = c.oid
-		             AND NOT attisdropped AND attname IN ('source_region', 'region_id', 'route_osm_id')),
+		             AND NOT attisdropped AND attname IN ('source_region', 'region_id')),
 		       has_table_privilege($1::name, c.oid, 'SELECT'),
 		       has_table_privilege($2::name, c.oid, 'SELECT')
 		FROM pg_class c
@@ -56,7 +56,6 @@ func TestImportTablesMatchMigratedSchema(t *testing.T) {
 	columns := map[osmtables.Region][]string{
 		osmtables.SourceRegion: {"source_region"},
 		osmtables.Junction:     {"region_id"},
-		osmtables.ViaRoute:     {"route_osm_id"},
 		osmtables.ViaJunction:  {},
 	}
 	byName := make(map[string]osmtables.Table)

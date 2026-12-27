@@ -136,10 +136,7 @@ func mergeRegionRows(ctx context.Context, tx pgx.Tx, stagingSchema, regionID, jo
 			return err
 		}
 	}
-	if err := clearRegionData(ctx, tx, regionID); err != nil {
-		return err
-	}
-	if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
+	if err := replaceRegion(ctx, tx, regionID, stagingSchema); err != nil {
 		return err
 	}
 

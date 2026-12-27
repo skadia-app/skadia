@@ -165,10 +165,6 @@ func (b *importBuild) planLoad(ctx context.Context, tx pgx.Tx, t *buildTable) er
 		if b.enrich {
 			input = append(input, "is_cycleroute", "is_hikeroute", "cycleroute_network", "hikeroute_network")
 		}
-	case "osm_routes":
-		from = routeRows(b.staging, cols)
-	case "osm_route_way_members":
-		from = memberRows(b.staging, cols, b.enrich)
 	case "osm_route_regions", "osm_way_regions":
 		table := "osm_ways"
 		if t.Name == "osm_route_regions" {

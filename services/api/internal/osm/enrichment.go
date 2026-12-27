@@ -221,7 +221,7 @@ func routeWorkMem(sharedBytes int64) string {
 }
 
 // EnrichRouteMembership sets is_cycleroute/is_hikeroute flags with network level
-// on osm_ways by joining through the osm_route_way_members junction table
+// on osm_ways by joining through the osm_route_members junction table
 // (populated by the Lua import script) and osm_routes.
 func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause string) error {
 	slog.Info("enrichment: starting route_membership")
@@ -237,24 +237,6 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 
 	// Each argument-free Exec sends one simple query. SET LOCAL lasts only
 	// for that query's implicit transaction, including on error or cancel.
-	// Keep orphan cleanup and the update in separate transactions.
-	// Clean up orphan members (way_osm_ids not in osm_ways due to tag filtering).
-	// Uses LEFT JOIN instead of NOT EXISTS — PostgreSQL can hash-join which is
-	// faster than nested-loop NOT EXISTS on large tables.
-	tag, err := conn.Exec(ctx, tuning+`
-		DELETE FROM osm_route_way_members m
-		USING (
-			SELECT m2.route_osm_id, m2.way_osm_id FROM osm_route_way_members m2
-			LEFT JOIN osm_ways w ON w.osm_id = m2.way_osm_id
-			WHERE w.osm_id IS NULL
-		) orphans
-		WHERE m.route_osm_id = orphans.route_osm_id AND m.way_osm_id = orphans.way_osm_id`)
-	if err != nil {
-		slog.Warn("enrichment: cleanup orphan route members failed", "error", err)
-	} else if tag.RowsAffected() > 0 {
-		slog.Info("enrichment: cleaned orphan route members", "deleted", tag.RowsAffected())
-	}
-
 	// Include previous members so removing the last route clears the flag.
 	// Membership and network are independent: an unranked route still counts.
 	previous := `UNION ALL
@@ -282,7 +264,12 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 // A table that still cannot be read in full afterwards gets the copy-based
 // table repair (repairCorruptedTable).
 func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
-	tables := append(osmtables.Names(osmtables.ViaJunction), osmtables.Names(osmtables.ViaRoute)...)
+	var tables []string
+	for _, table := range osmtables.All() {
+		if table.Region == osmtables.ViaJunction || table.RouteID != "" {
+			tables = append(tables, table.Name)
+		}
+	}
 
 	// Step 1: REINDEX — most XX001 errors are corrupted indexes, not table data.
 	for _, table := range tables {
@@ -326,12 +313,16 @@ const nonFerry = "highway <> 'ferry'"
 // The refresh also considers previous memberships, so it clears removed
 // flags. A first import only needs the rows in the staging schema.
 func routeFlags(schema, previous string) string {
+	// Both staging tables come from one file. Public rows must agree
+	// on the source as well as the relation, including the unknown source.
+	sameRegion := " AND r.source_region = m.source_region"
 	if schema != "" {
 		schema += "."
+		sameRegion = ""
 	}
 	memberships := `SELECT m.way_osm_id, r.route, r.network
-			FROM ` + schema + `osm_route_way_members m
-			JOIN ` + schema + `osm_routes r ON r.osm_id = m.route_osm_id
+			FROM ` + schema + `osm_route_members m
+			JOIN ` + schema + `osm_routes r ON r.osm_id = m.route_osm_id` + sameRegion + `
 			WHERE r.route IN ('bicycle', 'hiking', 'foot') ` + previous
 	return `SELECT way_osm_id,
 				bool_or(route = 'bicycle') AS cycle,

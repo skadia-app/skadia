@@ -160,7 +160,7 @@ func TestFirstImportLockedCleanup(t *testing.T) {
 			if swapped || err != nil || probe.err != nil || !b.retryDiscard {
 				t.Fatalf("swapped=%t, err=%v, reader=%v, deferred=%t", swapped, err, probe.err, b.retryDiscard)
 			}
-			f.check(t, "(SELECT count(*)=2 FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_way_members) AND (SELECT status='imported' FROM osm_import_regions)")
+			f.check(t, "(SELECT count(*)=2 FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_members) AND (SELECT status='imported' FROM osm_import_regions)")
 			if !release {
 				f.sweepWhileLocked(t, ctx, b, reader)
 			}

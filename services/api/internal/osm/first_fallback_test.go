@@ -49,7 +49,7 @@ func TestFirstImportRestrictedCategories(t *testing.T) {
 	// A ferry can also have a road row. No non-ferry way survives.
 	f.exec(t, "DELETE FROM staging_sample.osm_ways WHERE osm_id<>2")
 	f.merge(t, []string{"routes", "ways"}, false, true)
-	f.check(t, "(SELECT count(*)=1 AND bool_and(highway='ferry' AND NOT is_hikeroute) FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_way_members)")
+	f.check(t, "(SELECT count(*)=1 AND bool_and(highway='ferry' AND NOT is_hikeroute) FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_members)")
 	if err := f.ClearRegionData(ctx, "sample"); err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,9 @@ func TestFirstImportRestrictedCategories(t *testing.T) {
 	}
 	f.exec(t, "DELETE FROM staging_sample.osm_ways")
 	f.merge(t, []string{"routes"}, false, true)
-	f.check(t, "NOT EXISTS(TABLE osm_ways) AND (SELECT count(*)=4 FROM osm_route_way_members)")
-	f.exec(t, `TRUNCATE staging_sample.osm_route_way_members,staging_sample.osm_routes,staging_sample.osm_forests,staging_sample.osm_pois;
+	f.check(t, "NOT EXISTS(TABLE osm_ways)")
+	f.checkRouteMembers(t)
+	f.exec(t, `TRUNCATE staging_sample.osm_route_members,staging_sample.osm_routes,staging_sample.osm_forests,staging_sample.osm_pois;
     INSERT INTO staging_sample.osm_ways(osm_id,highway,geom) VALUES (99,'path',ST_GeomFromText('LINESTRING(1 1,1.1 1)',4326))`)
 	if err := f.ImportRegionFromStaging(ctx, "staging_sample", "second"); err != nil {
 		t.Fatal(err)
@@ -72,7 +73,7 @@ func TestFirstImportRestrictedCategories(t *testing.T) {
 	if err := EnrichRouteMembership(ctx, f.Pool, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.check(t, "(SELECT is_hikeroute AND is_cycleroute FROM osm_ways WHERE osm_id=99) AND (SELECT count(*)=1 FROM osm_route_way_members)")
+	f.check(t, "(SELECT is_hikeroute AND is_cycleroute FROM osm_ways WHERE osm_id=99) AND (SELECT count(*)=4 FROM osm_route_members)")
 	// An update must still merge even when another region shares the way.
 	f.merge(t, []string{"ways"}, false, true)
 	f.check(t, "(SELECT count(*)=2 FROM osm_way_regions WHERE osm_id=99)")
@@ -111,7 +112,7 @@ func TestFirstImportUnsupportedTables(t *testing.T) {
 func TestFirstImportUnusualRouteDefaults(t *testing.T) {
 	f := newFirstFixture(t)
 	f.stage(t)
-	f.exec(t, "ALTER TABLE osm_ways ALTER COLUMN is_cycleroute DROP DEFAULT; DELETE FROM staging_sample.osm_route_way_members")
+	f.exec(t, "ALTER TABLE osm_ways ALTER COLUMN is_cycleroute DROP DEFAULT; DELETE FROM staging_sample.osm_route_members")
 	f.merge(t, []string{"ways"}, false, true)
 	f.check(t, "(SELECT count(*)=2 AND bool_and(is_cycleroute IS NULL) FROM osm_ways)")
 }

@@ -213,7 +213,7 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 				route TEXT NOT NULL,
 				geom GEOMETRY(MultiLineString, 4326) NOT NULL
 			)`,
-			`CREATE TABLE ` + schema + `.osm_route_way_members (
+			`CREATE TABLE ` + schema + `.osm_route_members (
 				route_osm_id BIGINT NOT NULL,
 				way_osm_id BIGINT NOT NULL,
 				role TEXT,
@@ -266,7 +266,7 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 			(555002, 555002, 'Exclusive A', 'track', ST_GeomFromText('LINESTRING(7.4 46.4, 7.5 46.5)', 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_routes (relation_id, osm_id, name, route, geom) VALUES
 			(999001, 999001, 'Border Trail', 'hiking', ST_GeomFromText('MULTILINESTRING((7.5 46.5, 7.6 46.6))', 4326))`,
-		`INSERT INTO ` + schemaA + `.osm_route_way_members (route_osm_id, way_osm_id, role, source) VALUES
+		`INSERT INTO ` + schemaA + `.osm_route_members (route_osm_id, way_osm_id, role, source) VALUES
 			(999001, 555001, 'forward', 'relation'),
 			(999001, 555001, 'forward', 'relation'),
 			(999001, 555001, 'backward', 'relation')`,
@@ -290,7 +290,7 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 			(555001, 555001, 'Border Path From B', 'path', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326))`,
 		`INSERT INTO ` + schemaB + `.osm_routes (relation_id, osm_id, name, route, geom) VALUES
 			(999001, 999001, 'Border Trail', 'hiking', ST_GeomFromText('MULTILINESTRING((7.5 46.5, 7.6 46.6))', 4326))`,
-		`INSERT INTO ` + schemaB + `.osm_route_way_members (route_osm_id, way_osm_id, role, source) VALUES
+		`INSERT INTO ` + schemaB + `.osm_route_members (route_osm_id, way_osm_id, role, source) VALUES
 			(999001, 555001, 'forward', 'relation')`,
 		`INSERT INTO ` + schemaB + `.osm_forests (area_id, osm_id, name, landuse, geom) VALUES
 			(666001, 666001, 'Border Forest', 'forest', ST_GeomFromText('POLYGON((7.5 46.5, 7.6 46.5, 7.6 46.6, 7.5 46.6, 7.5 46.5))', 4326))`,
@@ -317,13 +317,13 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		t.Errorf("way 555001 name after A = %q, want %q", wayNameA, "Border Ferry")
 	}
 
-	// Verify osm_route_way_members preserved distinct roles from region A (2 rows: forward & backward).
+	// Verify osm_route_members preserved distinct roles from region A (2 rows: forward & backward).
 	var rwmCountA int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.osm_route_way_members WHERE route_osm_id = 999001`).Scan(&rwmCountA); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.osm_route_members WHERE route_osm_id = 999001`).Scan(&rwmCountA); err != nil {
 		t.Fatalf("count route_way_members after A: %v", err)
 	}
 	if rwmCountA != 2 {
-		t.Fatalf("osm_route_way_members count after A = %d, want 2", rwmCountA)
+		t.Fatalf("osm_route_members count after A = %d, want 2", rwmCountA)
 	}
 
 	if err := importRegionFromStaging(ctx, tx, schemaB, "test_reg_b"); err != nil {
@@ -339,9 +339,9 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		t.Errorf("way 555001 name after B = %q, want %q", wayNameB, "Border Path From B")
 	}
 
-	// Verify C2-DELETE replaced region A's memberships for route 999001 with B's single forward row.
+	// Check the role supplied by the second region independently.
 	var rwmRoleB string
-	if err := tx.QueryRow(ctx, `SELECT role FROM public.osm_route_way_members WHERE route_osm_id = 999001`).Scan(&rwmRoleB); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT role FROM public.osm_route_members WHERE route_osm_id = 999001 AND source_region='test_reg_b'`).Scan(&rwmRoleB); err != nil {
 		t.Fatalf("query route_way_members role after B: %v", err)
 	}
 	if rwmRoleB != "forward" {

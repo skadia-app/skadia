@@ -106,8 +106,10 @@ CALL pg_temp.skadia_ensure_osm_index('public', 'osm_waterways', 'idx_osm_waterwa
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_waterways', 'idx_osm_waterways_region', false, 'USING btree (source_region)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_wetlands', 'osm_wetlands_geom_idx', false, 'USING gist (geom)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_wetlands', 'idx_osm_wetlands_region', false, 'USING btree (source_region)');
-CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_way_members', 'idx_osm_route_way_members_route', false, 'USING btree (route_osm_id)');
-CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_way_members', 'idx_osm_route_way_members_way', false, 'USING btree (way_osm_id)');
+CALL pg_temp.skadia_ensure_osm_index('public', 'osm_routes', 'idx_osm_routes_source_region', false, 'USING btree (source_region)');
+CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_members', 'idx_osm_route_members_source_region', false, 'USING btree (source_region)');
+CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_members', 'idx_osm_route_way_members_route', false, 'USING btree (route_osm_id)');
+CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_members', 'idx_osm_route_way_members_way', false, 'USING btree (way_osm_id)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_way_regions', 'osm_way_regions_pkey', true, 'USING btree (osm_id, region_id)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_way_regions', 'idx_osm_way_regions_region', false, 'USING btree (region_id)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_route_regions', 'osm_route_regions_pkey', true, 'USING btree (osm_id, region_id)');

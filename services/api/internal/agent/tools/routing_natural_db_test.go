@@ -38,8 +38,8 @@ func checkRouteResolvers(t *testing.T, layout string) {
 		CREATE TEMP TABLE osm_pois (LIKE public.osm_pois);
 		INSERT INTO pg_temp.osm_ways (id, way_id, osm_id, name, highway, geom)
 		VALUES (11, 12, 8100000001, 'Zyvora', 'residential', ST_GeomFromText('LINESTRING(34 12,34.02 12)',4326));
-		INSERT INTO pg_temp.osm_routes (id, osm_id, name, route, geom)
-		VALUES (21, 8200000002, 'Zyvora', 'hiking', ST_GeomFromText('MULTILINESTRING((34 12,34 12.02))',4326));
+		INSERT INTO pg_temp.osm_routes (id, osm_id, name, route, source_region, geom)
+		VALUES (21, 8200000002, 'Zyvora', 'hiking', 'a', ST_GeomFromText('MULTILINESTRING((34 12,34 12.02))',4326));
 		INSERT INTO pg_temp.osm_pois (id, osm_id, osm_type, name, category, type, geom)
 		VALUES (31, 8300000003, 'N', 'Zyvora', 'settlement', 'place', ST_SetSRID(ST_Point(34,12),4326));
 	`+layout); err != nil {

@@ -41,18 +41,6 @@ func wayRows(schema, cols string, enrich bool) string {
 		ORDER BY latest.geom`, flags, cols, schema, join)
 }
 
-func routeRows(schema, cols string) string {
-	return "SELECT " + cols + " FROM " + schema + ".osm_routes"
-}
-
-func memberRows(schema, cols string, enrich bool) string {
-	sql := "SELECT DISTINCT " + cols + " FROM " + schema + ".osm_route_way_members m"
-	if enrich {
-		sql += " WHERE EXISTS (SELECT FROM " + schema + ".osm_ways w WHERE w.osm_id=m.way_osm_id)"
-	}
-	return sql
-}
-
 func regionRows(schema, table string) string {
 	return "SELECT DISTINCT osm_id, $1::text AS region_id FROM " + schema + "." + table
 }
@@ -70,5 +58,13 @@ func sourceRows(schema, table string, cols []string, validate bool) string {
 			values[i] = "CASE WHEN " + invalidArea + " THEN " + makeValidArea + " ELSE geom END AS geom"
 		}
 	}
-	return "SELECT " + strings.Join(values, ",") + ", $1::text AS source_region FROM " + schema + "." + table
+	projection := "SELECT "
+	from := schema + "." + table
+	if table == "osm_route_members" {
+		// Keep distinct roles even for absent ways. A member must have
+		// a route in this file, regardless of what other regions own.
+		projection += "DISTINCT "
+		from += " m WHERE EXISTS (SELECT FROM " + schema + ".osm_routes r WHERE r.osm_id=m.route_osm_id)"
+	}
+	return projection + strings.Join(values, ",") + ", $1::text AS source_region FROM " + from
 }

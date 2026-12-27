@@ -145,8 +145,10 @@ var requiredIndexes = []RequiredIndex{
 	// region_id) indexes back the primary keys of the junction tables and
 	// the ON CONFLICT of the merge; a table rebuilt by the repair fallback
 	// gets them back as unique indexes.
-	{Name: "idx_osm_route_way_members_route", Table: "osm_route_way_members", Body: "USING btree (route_osm_id)"},
-	{Name: "idx_osm_route_way_members_way", Table: "osm_route_way_members", Body: "USING btree (way_osm_id)"},
+	{Name: "idx_osm_routes_source_region", Table: "osm_routes", Body: "USING btree (source_region)"},
+	{Name: "idx_osm_route_members_source_region", Table: "osm_route_members", Body: "USING btree (source_region)"},
+	{Name: "idx_osm_route_way_members_route", Table: "osm_route_members", Body: "USING btree (route_osm_id)"},
+	{Name: "idx_osm_route_way_members_way", Table: "osm_route_members", Body: "USING btree (way_osm_id)"},
 	{Name: "osm_way_regions_pkey", Table: "osm_way_regions", Unique: true, Body: "USING btree (osm_id, region_id)"},
 	{Name: "idx_osm_way_regions_region", Table: "osm_way_regions", Body: "USING btree (region_id)"},
 	{Name: "osm_route_regions_pkey", Table: "osm_route_regions", Unique: true, Body: "USING btree (osm_id, region_id)"},
