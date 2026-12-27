@@ -13,8 +13,7 @@ CREATE TABLE predicate_revision (digest text PRIMARY KEY);
 INSERT INTO predicate_revision VALUES ('789cf843fbf8b15a9a84415f6e92fd81');
 CREATE TABLE applied (rel text PRIMARY KEY, wanted text NOT NULL, actual text NOT NULL);
 CREATE TABLE released (rel text PRIMARY KEY);
--- Only rollback consumes these object identities. Renaming a table or policy
--- preserves its identity, replacing it does not.
+-- Rollback tracks tables by identity across renames.
 CREATE TABLE previous (relation oid PRIMARY KEY);
 CREATE TABLE previous_execute AS SELECT signature FROM routine JOIN pg_proc ON oid=to_regprocedure(signature)
 WHERE EXISTS (SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) WHERE grantee=0);
@@ -197,6 +196,7 @@ BEGIN
 END
 $fn$;
 
+-- The grant checks use these existing roles to verify policy coverage.
 CREATE VIEW legacy_roles AS
 SELECT oid,rolname FROM pg_roles WHERE rolname IN (
     SELECT public.skadia_db_role('skadia_'||id) FROM unnest(ARRAY['request','readonly','sql_agent','push','stream','tiles']) id);
@@ -421,6 +421,10 @@ BEGIN
         END IF;
     END IF;
     PERFORM account_rights(r);
+    IF secured AND r.kind='catalog' THEN
+        PERFORM row_policy(tab,'account',names(ARRAY(SELECT id FROM identities
+            WHERE NOT task AND id<>'unbound' AND has_any_column_privilege(dbrole,tab,'SELECT'))),'SELECT','USING (true)');
+    END IF;
     PERFORM task_rights(r,secured);
     FOR obj IN SELECT oid FROM owned_sequences WHERE parent=tab LOOP
         SELECT names(ARRAY(SELECT id FROM identities

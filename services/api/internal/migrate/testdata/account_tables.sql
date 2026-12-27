@@ -95,6 +95,14 @@ BEGIN
         IF r.kind IN ('system','catalog') THEN
             IF r.kind='system' THEN
                 PERFORM pg_temp.check_rows(actor,format('SELECT %I FROM %s',read_col,r.rel),-1);
+            ELSIF (SELECT relrowsecurity FROM pg_class WHERE oid=r.rel::regclass) THEN
+                PERFORM pg_temp.prepare_table(r.rel::regclass);
+                EXECUTE pg_temp.example(r.rel::regclass,1);
+                FOR f IN SELECT * FROM identities WHERE id IN ('account','tool_ro','tool_rw') LOOP
+                    PERFORM pg_temp.check_rows(f.dbrole,format('SELECT %I FROM %s LIMIT 1',read_col,r.rel),
+                        CASE WHEN f.id<>'account' AND EXISTS (SELECT FROM tool_limit WHERE rel=r.rel AND deny_read)
+                            THEN -1 ELSE 1 END);
+                END LOOP;
             ELSE
                 PERFORM pg_temp.check_rows(actor,format('SELECT %I FROM %s LIMIT 0',read_col,r.rel),0);
                 IF NOT has_column_privilege(actor,r.rel,read_col,'SELECT') THEN RAISE EXCEPTION 'catalog %',r.rel; END IF;

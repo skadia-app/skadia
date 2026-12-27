@@ -168,7 +168,7 @@ func ruleSnapshot(t *testing.T, pool *pgxpool.Pool) []string {
 	if err := pool.QueryRow(t.Context(), `SELECT ARRAY(
         SELECT concat_ws('|','rule',rel,wanted) FROM skadia_rules.applied
         UNION ALL SELECT concat_ws('|','predicate',rel,predicates) FROM skadia_rules.class WHERE kind='shared'
-        UNION ALL SELECT concat_ws('|','policy',tablename,policyname,cmd,roles,qual,with_check)
+        UNION ALL SELECT concat_ws('|','policy',tablename,policyname,cmd,roles,permissive,qual,with_check)
             FROM pg_policies WHERE schemaname='public' AND starts_with(policyname,'sk_rule_')
         UNION ALL SELECT concat_ws('|','view',schemaname,viewname,definition) FROM pg_views
             WHERE schemaname IN ('skadia_account','skadia_task')
@@ -220,12 +220,16 @@ func TestMigration_AccountRules_RoundTrip(t *testing.T) {
 	ctx := t.Context()
 	before := ruleSnapshot(t, pool)
 	execRuleSQL(t, pool, `CREATE TABLE synthetic_initial(user_id uuid);
-        CREATE TABLE synthetic_policy(user_id uuid)`)
+        CREATE TABLE synthetic_policy(user_id uuid);
+        CREATE TABLE synthetic_mixed(user_id uuid);
+        INSERT INTO synthetic_mixed VALUES (NULL);
+        INSERT INTO skadia_rules.class(rel,kind,col) VALUES ('synthetic_mixed','mixed','user_id')`)
 	if err := Run(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	execRuleSQL(t, pool, `INSERT INTO synthetic_policy VALUES (gen_random_uuid()),(gen_random_uuid());
-        CREATE POLICY later ON synthetic_policy USING (true) WITH CHECK (true)`)
+        CREATE POLICY later ON synthetic_policy USING (true) WITH CHECK (true);
+        CREATE POLICY general ON synthetic_mixed USING (true) WITH CHECK (true)`)
 	checkLimit := func(change string) {
 		t.Helper()
 		if _, err := exerciseRules(t, pool, "rights", change); err == nil || !strings.Contains(err.Error(), "Missing restrictive copy") {
@@ -235,6 +239,14 @@ func TestMigration_AccountRules_RoundTrip(t *testing.T) {
 	checkLimit("")
 	if err := Run(ctx, pool); err != nil {
 		t.Fatal(err)
+	}
+	// The generated cases add two account rows alongside the general row
+	// and exercise all four commands for each owner.
+	if _, err := exerciseRules(t, pool, "tables", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exerciseRules(t, pool, "tables", "DROP POLICY sk_rule_limit_account ON synthetic_mixed"); err == nil || !strings.Contains(err.Error(), "synthetic_mixed") {
+		t.Fatalf("expected the other account to be visible without the read limit: %v", err)
 	}
 	checkLimit(`DROP POLICY sk_rule_limit_account ON synthetic_policy;
         DO $$ BEGIN
@@ -279,7 +291,7 @@ func TestMigration_AccountRules_RoundTrip(t *testing.T) {
         IF (SELECT relrowsecurity FROM pg_class WHERE oid='synthetic_final'::regclass)
             OR NOT EXISTS (SELECT FROM pg_policy WHERE polrelid='synthetic_policy'::regclass
                 AND polname='renamed' AND 0=ANY(polroles)) THEN RAISE EXCEPTION 'rollback after rename'; END IF;
-        END $$; DROP TABLE synthetic_final, synthetic_policy`)
+        END $$; DROP TABLE synthetic_final, synthetic_policy, synthetic_mixed`)
 	execRuleSQL(t, pool, "UPDATE schema_migrations SET version=$1", all[base].version)
 	execRuleSQL(t, pool, `INSERT INTO users(username,registration_source) VALUES('sample-upgrade','test')`)
 	if err := Run(ctx, pool); err != nil {
@@ -321,6 +333,13 @@ func TestMigration_AccountRules_Installation(t *testing.T) {
 		current(true)
 	}
 	current(true)
+	execRuleSQL(t, pool, `DO $$ BEGIN EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE',
+        skadia_db_role('skadia_tool_ro'),skadia_db_role('skadia_account')); END $$`)
+	if err := Run(ctx, pool); err == nil || !strings.Contains(err.Error(), "remove memberships") {
+		t.Fatalf("expected role membership rejection: %v", err)
+	}
+	execRuleSQL(t, pool, `DO $$ BEGIN EXECUTE format('REVOKE %I FROM %I',
+        skadia_db_role('skadia_tool_ro'),skadia_db_role('skadia_account')); END $$`)
 	var good bool
 	execRuleSQL(t, pool, "CREATE TABLE startup AS SELECT xmin AS revision FROM skadia_rules.installation")
 	runAgain()
