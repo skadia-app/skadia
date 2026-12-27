@@ -56,7 +56,7 @@
   },
   "aggregate_stats": {
     "name": "aggregate_stats",
-    "description": "Activity stats (default 30 days). all_history: lifetime. Skip excluded, count multisport once/group. Duration: hours with pauses. Search both titles across legs and recordings.",
+    "description": "Activity stats (default 30 days or all_history). Skip excluded. Multisport once/group. Search both titles across legs/recordings. Elapsed hours. Net km/ascent, limits include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -151,7 +151,7 @@
   },
   "aggregate_time_series": {
     "name": "aggregate_time_series",
-    "description": "Activity trends (default 365 days). Skips excluded activities. Counts multisport once per day, week, month or year. total_duration in hours including pauses.",
+    "description": "Activity trends (default 365 days). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -511,7 +511,7 @@
   },
   "compare_periods": {
     "name": "compare_periods",
-    "description": "Compare count, distance, duration, heart rate and ascent of two UTC date ranges. Both ranges are required and include their end dates. Skips excluded activities. Counts multisport once. total_duration_s in seconds including pauses.",
+    "description": "Compare activity totals and heart rate for two inclusive UTC ranges. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1568,7 +1568,7 @@
   },
   "get_activity_detail": {
     "name": "get_activity_detail",
-    "description": "Get details for one activity owned by the current user.",
+    "description": "Get activity details by ID. Distance/ascent exclude lifts. *_with_lifts gives recorded values.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -2075,7 +2075,7 @@
   },
   "preview_activity_selection": {
     "name": "preview_activity_selection",
-    "description": "Preview matching activities without writing.",
+    "description": "Preview matching activities (default 30 days). Distance/ascent exclude lifts, filters include them.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2161,7 +2161,7 @@
   },
   "query_activities": {
     "name": "query_activities",
-    "description": "List recordings (default 30 days). Includes legs and excluded rows: use aggregate_stats for totals. Duration: whole minutes with pauses, longest first. Search both titles across legs and recordings.",
+    "description": "List recordings (default 30 days). Includes legs/excluded. Totals via aggregate_stats. Search both titles across legs/recordings. Minutes with pauses, longest first. Distance/ascent exclude lifts, filters/sort include them.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2341,7 +2341,7 @@
   },
   "query_activity_terrain_summary": {
     "name": "query_activity_terrain_summary",
-    "description": "Return stored terrain, elevation, grade, and environmental context for owned activities. Match either own title.",
+    "description": "Get activity terrain, surfaces and grades (default 30 days). Match either own title. Distance/ascent/descent exclude lifts. Grades, surface shares and lengths include them.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2569,7 +2569,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Rank activities (default 365 days). all_history: lifetime. Skip excluded, rank legs separately. Duration includes pauses. count: visible rows. Search both titles across legs and recordings.",
+    "description": "Rank activities (default 365 days, or all_history). Skip excluded, rank legs separately. Search both titles across legs/recordings. Time with pauses. count: visible. Distance/ascent exclude lifts, limits/rank/record_value include them.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2900,7 +2900,7 @@
   },
   "resolve_entity": {
     "name": "resolve_entity",
-    "description": "Find IDs by literal substring. Entered and automatic activity titles match. matched_title gives alternate hits.",
+    "description": "Find IDs by literal substring. Both activity titles, alternate in matched_title. Activity distance excludes lifts.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3379,12 +3379,21 @@
   },
   "search_routes": {
     "name": "search_routes",
-    "description": "Search the user's historical routes by place, sport, modifiers, and date range.",
+    "description": "Search activities by place or sport (default 365 days). Distance/ascent exclude lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
         "location_name": {
           "type": "string"
+        },
+        "location_role": {
+          "type": "string",
+          "enum": [
+            "any",
+            "start",
+            "end"
+          ],
+          "description": "Requires location_name. Default any. Start city/region or end city only (no end region)."
         },
         "activity_id": {
           "type": "string",

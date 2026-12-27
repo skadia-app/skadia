@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -46,6 +47,7 @@ const (
 
 type searchRoutesArgs struct {
 	LocationName string   `json:"location_name,omitempty"`
+	LocationRole string   `json:"location_role,omitempty"`
 	ActivityID   string   `json:"activity_id,omitempty"`
 	SportType    string   `json:"sport_type,omitempty"`
 	SubType      *string  `json:"sub_type,omitempty"`
@@ -118,9 +120,9 @@ func RouteTools() []*Tool {
 	return []*Tool{
 		{
 			Name:        "search_routes",
-			Description: "Search the user's historical routes by place, sport, modifiers, and date range.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"location_name":{"type":"string"},"activity_id":{"type":"string","format":"uuid"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}},"days":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
+			Description: "Search activities by place or sport (default 365 days). Distance/ascent exclude lifts.",
 			Permission:  PermissionRead,
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"location_name":{"type":"string"},"location_role":{"type":"string","enum":["any","start","end"],"description":"Requires location_name. Default any. Start city/region or end city only (no end region)."},"activity_id":{"type":"string","format":"uuid"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}},"days":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
 			IsUserOwned: true,
 			ExecuteRead: executeSearchRoutes,
 		},
@@ -218,6 +220,9 @@ func executeSearchRoutes(ctx context.Context, deps *Deps, userID string, raw jso
 	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
+	}
+	for _, row := range rows {
+		compactDestination(row, row)
 	}
 	return map[string]any{"routes": rows}, nil
 }
@@ -402,12 +407,27 @@ func executeQueryCoverage(ctx context.Context, deps *Deps, _ string, raw json.Ra
 	return map[string]any{"lat": args.Lat, "lon": args.Lon, "layers": coverageValues}, nil
 }
 
+func (args searchRoutesArgs) locationCondition(index int) string {
+	start := fmt.Sprintf("(a.start_city ILIKE $%[1]d OR a.start_state ILIKE $%[1]d)", index)
+	end := fmt.Sprintf("a.end_city ILIKE $%d", index)
+	switch args.LocationRole {
+	case "start":
+		return start
+	case "end":
+		return end
+	default:
+		return "(" + start + " OR " + end + ")"
+	}
+}
+
 func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (string, []any, int, error) {
 	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
 	params := []any{userID, sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500))}
 	if strings.TrimSpace(args.LocationName) != "" {
 		params = append(params, "%"+database.EscapeLike(args.LocationName)+"%")
-		conditions = append(conditions, fmt.Sprintf("(a.start_city ILIKE $%d OR a.start_state ILIKE $%d)", len(params), len(params)))
+		conditions = append(conditions, args.locationCondition(len(params)))
+	} else if args.LocationRole != "" {
+		return "", nil, 0, agent.ToolInputError("location_role requires location_name")
 	}
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
 		TableAlias:   "a",
@@ -429,10 +449,10 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 		conditions = append(conditions, fmt.Sprintf("a.id = $%d", len(params)))
 	}
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
-	sql := "SELECT a.id, " + titleColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
-		"ROUND((a.distance_m / 1000.0)::numeric, 1)::float8 AS distance_km, " +
-		"a.elevation_gain_m, a.start_city " +
-		"FROM activities a WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
+	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
+		liftValuesSQL("distance_km", "net.net_distance_m", "a.distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
+		activityAscent + " " +
+		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
 	return sql, params, limit, nil
 }
 

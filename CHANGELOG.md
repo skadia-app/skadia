@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- The chat assistant can find activities by their start or destination and tell you where a trip ended, even when the start is unknown. Activity details also show the destination country.
 - URL imports now accept gzip-compressed FIT, GPX and TCX files. The unpacked file can be at most ten times the size of the compressed file.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.
 - Segment pages now include a Versions section showing all versions newest first with their period, surface, difficulty, direction changes, comparability, gaps without a valid version and private notes for owners and administrators. Owners can record that the path changed without editing settings and adjust the start date or note of a version; moving the start adjusts the previous version and recalculates affected rides.
@@ -83,6 +84,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The chat assistant now shows distance and climbing without lift rides unless you keep them in your totals. It also shows recorded values when the difference reaches 100 m of distance or 1 m of elevation. Distance filters, sorting, records and duration still include lifts.
 - The import settings now explain when Skadia suggests two recordings as the same trip and when it groups them automatically. Notifications and background jobs use the same terms as the Recording groups page, and the notification no longer shows a count.
 - New FIT recordings can fill empty profile fields however you import them. New recordings and Garmin or Strava exports no longer raise a maximum heart rate already in your profile. Weight, heart rate and power thresholds come only from the last 12 months. Birth year uses your age at the time of recording. Account imports use the newest recording available for each missing value after importing the export profile. Deselecting that profile also skips values from recordings.
 - Before you change a tag location in chat, the confirmation shows how many recordings are directly linked, the proposed changes and what an external weather service may receive. Removing the location is shown separately.
@@ -225,6 +227,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The chat assistant can reuse activity IDs from activity details and route searches to look up the same recording again.
 - The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.
 - Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.
 - The assistant removes invisible characters from activity, place and other names it shows or saves. Flags of regions such as Scotland or Wales stay intact.

@@ -173,6 +173,114 @@ func TestActivityTitleReplyBudgets(t *testing.T) {
 	}
 }
 
+func TestActivityDestinationReplyBudget(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	id := seed.Activities["skiing"]
+	title, description := strings.Repeat("T", 100), strings.Repeat("d", 120)
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title=$2,description=$3,sub_type='resort',
+ avg_heart_rate=141,max_heart_rate=189,avg_power_w=195,avg_speed_ms=6.75,tss=110,
+ timer_time_s=7100,start_city='Hill',start_state='North County',
+ start_country='Start Land',start_country_code='AT',end_city='Bay',end_country='South
+ Land',end_country_code='IT',visited_country_codes='{AT,IT}' WHERE id=$1`, id, title, description); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `WITH item AS (
+ INSERT INTO gear (user_id,name,type,scope) VALUES ($1,'Winter touring equipment','ski','ski') RETURNING id)
+ INSERT INTO activity_gear_assignments (user_id,activity_id,gear_id,role_key,source)
+ SELECT $1,$2,id,'primary','test' FROM item`, seed.UserID, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activity_weather(activity_id,reading_type,recorded_at,temp_c,condition)
+ VALUES ($1,'single','2026-02-14 09:00Z',-4,'klar')`, id); err != nil {
+		t.Fatal(err)
+	}
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	views := activityViews(t, runtime, seed.UserID, "get_activity_detail", `{"activity_id":"`+id+`"}`)
+	full := views[10000].Data["activity"].(map[string]any)
+	if full["description"] != description || full["gear_name"] == nil || full["avg_heart_rate"] == nil || full["avg_power_w"] == nil || full["weather_condition"] == nil {
+		t.Fatal(full)
+	}
+	for _, budget := range []int{1000, 500, 400, 200} {
+		p := views[budget]
+		row, _ := p.Data["activity"].(map[string]any)
+		if !p.DetailsLimited {
+			t.Errorf("%d: expected limited detail", budget)
+		}
+		if row == nil && budget < 1000 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Errorf("%d: partial detail: %v", budget, p)
+			}
+			continue
+		}
+		if _, ok := row["description"]; ok {
+			t.Errorf("%d: kept description", budget)
+		}
+		for key, value := range full {
+			if strings.HasSuffix(key, "_with_lifts") && row[key] != value {
+				t.Errorf("%d: lost %s", budget, key)
+			}
+		}
+		for key, want := range map[string]any{"id": id, "title": title, "started_at": full["started_at"], "sport_type": "alpine_skiing", "duration": "2h00min",
+			"distance_km": full["distance_km"], "elevation_gain_m": full["elevation_gain_m"],
+			"start_city": "Hill", "start_state": "North County", "start_country": "Start Land", "start_country_code": "AT", "end_city": "Bay", "end_country": "South Land", "end_country_code": "IT"} {
+			if want == nil || row[key] != want {
+				t.Errorf("%d: %s = %v, want %v", budget, key, row[key], want)
+			}
+		}
+	}
+
+	// Without a description, preserve every measurement and as much context as fits.
+	for _, tc := range []struct {
+		sport, subType string
+		titleLen, lift int
+	}{
+		{"alpine_skiing", "resort", 100, 8000},
+		{"cycling", "mountain", 140, 0},
+	} {
+		t.Run(tc.sport, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `UPDATE activities SET description=NULL, title=$2, sport_type=$3, sub_type=$4,
+ distance_m=42195.37, elevation_gain_m=1234.5, lift_distance_m=$5::float8, lift_ascent_m=$5::float8/10, avg_speed_ms=6.75432, tss=110.5,
+ start_city='Example Valley', start_state='North County', start_country='Exampleland', start_country_code='DE',
+ end_city='Example Lake Bay', end_country='Exampleland', end_country_code='DE', visited_country_codes='{DE}'
+ WHERE id=$1`, id, strings.Repeat("T", tc.titleLen), tc.sport, tc.subType, tc.lift); err != nil {
+				t.Fatal(err)
+			}
+			args := `{"activity_id":"` + id + `"}`
+			complete, _ := activityReply(t, runtime, seed.UserID, "get_activity_detail", args, 50)
+			reply, _ := activityReply(t, runtime, seed.UserID, "get_activity_detail", args, 5)
+			var want, got activityView
+			if err := json.Unmarshal([]byte(complete), &want); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(reply), &got); err != nil {
+				t.Fatal(err)
+			}
+			n := utf8.RuneCountInString(reply)
+			t.Logf("%d characters, limited to %d", utf8.RuneCountInString(complete), n)
+			if utf8.RuneCountInString(complete) <= 1000 {
+				if reply != complete {
+					t.Error("shortened a detail that already fits")
+				}
+				return
+			}
+			row := want.Data["activity"].(map[string]any)
+			delete(row, "description")
+			delete(row, "photo_count")
+			limited, _ := got.Data["activity"].(map[string]any)
+			for _, key := range []string{"geo_tag_count", "visited_country_codes"} {
+				if _, kept := limited[key]; !kept {
+					delete(row, key)
+				}
+			}
+			if !got.DetailsLimited || n < 970 || n > 1000 || !reflect.DeepEqual(got.Data, want.Data) {
+				t.Errorf("unexpected detail at %d characters: %v", n, got)
+			}
+		})
+	}
+}
+
 func TestActivityTitleRelatedReplyBudgets(t *testing.T) {
 	pool := testdb.Open(t)
 	seed := testdb.SeedOutings(t, pool)
@@ -227,6 +335,55 @@ func TestActivityTitleRelatedReplyBudgets(t *testing.T) {
 				}
 				if !reflect.DeepEqual(part, full) {
 					t.Errorf("%d: partial title or row: %v", budget, p)
+				}
+			}
+		})
+	}
+}
+
+func TestActivityLiftReplyBudgets(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	id := seed.Activities["skiing"]
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title='Snow day',lift_descent_m=50 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+	const day = `{"date_from":"2026-02-14","date_to":"2026-02-14"}`
+	const stats = `{"metric":"total_distance","date_from":"2026-02-14","date_to":"2026-02-14"}`
+	for _, tc := range []struct{ name, key, args, fields string }{
+		{"aggregate_stats", "data", stats, "value"},
+		{"aggregate_time_series", "data", stats, "value"},
+		{"compare_periods", "period1", `{"period1_start":"2026-02-14","period1_end":"2026-02-14","period2_start":"2026-03-10","period2_end":"2026-03-10"}`, "total_distance_km total_elevation_m"},
+		{"query_activities", "activities", day, "km elevation_m"},
+		{"query_records", "records", day, "km elevation_m"},
+		{"preview_activity_selection", "sample_activities", day, "km elevation_m"},
+		{"resolve_entity", "matches", `{"entity_type":"activity","query":"Snow day"}`, "distance_m"},
+		{"get_activity_detail", "activity", `{"activity_id":"` + id + `"}`, "distance_km elevation_gain_m"},
+		{"search_routes", "routes", `{"activity_id":"` + id + `","days":36500}`, "distance_km elevation_gain_m"},
+		{"query_activity_terrain_summary", "activities", day, "distance_m elevation_gain_m elevation_loss_m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			views := activityViews(t, runtime, seed.UserID, tc.name, tc.args)
+			for _, budget := range []int{10000, 1000, 500, 400, 200} {
+				p := views[budget]
+				if p.Data == nil && p.DetailsLimited && budget < 10000 {
+					continue
+				}
+				item := p.Data[tc.key]
+				row, _ := item.(map[string]any)
+				if rows, ok := item.([]any); ok && len(rows) == 1 {
+					row = rows[0].(map[string]any)
+				}
+				for field := range strings.FieldsSeq(tc.fields) {
+					if row[field] == nil || row[field+"_with_lifts"] == nil {
+						t.Errorf("%d: missing pair for %s: %v", budget, field, p)
+					}
+				}
+				if tc.name != "get_activity_detail" && !reflect.DeepEqual(p.Data, views[10000].Data) {
+					t.Errorf("%d: incomplete row: %v", budget, p)
 				}
 			}
 		})

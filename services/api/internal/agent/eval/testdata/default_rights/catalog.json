@@ -49,7 +49,7 @@
     },
     "aggregate_stats": {
       "area": "activities",
-      "summary": "Activity stats (default 30 days)."
+      "summary": "Activity stats (default 30 days or all_history)."
     },
     "aggregate_time_series": {
       "area": "activities",
@@ -89,7 +89,7 @@
     },
     "compare_periods": {
       "area": "activities",
-      "summary": "Compare count, distance, duration, heart rate and ascent of two UTC date ranges."
+      "summary": "Compare activity totals and heart rate for two inclusive UTC ranges."
     },
     "create_automation_rule": {
       "area": "automation_tags",
@@ -173,7 +173,7 @@
     },
     "get_activity_detail": {
       "area": "activities",
-      "summary": "Get details for one activity owned by the current user."
+      "summary": "Get activity details by ID."
     },
     "get_agent_capability_manifest": {
       "area": "capabilities",
@@ -257,7 +257,7 @@
     },
     "preview_activity_selection": {
       "area": "activities",
-      "summary": "Preview matching activities without writing.",
+      "summary": "Preview matching activities (default 30 days).",
       "preview": true
     },
     "query_activities": {
@@ -270,7 +270,7 @@
     },
     "query_activity_terrain_summary": {
       "area": "geo",
-      "summary": "Return stored terrain, elevation, grade, and environmental context for owned activities."
+      "summary": "Get activity terrain, surfaces and grades (default 30 days)."
     },
     "query_coverage": {
       "area": "routing",
@@ -286,7 +286,7 @@
     },
     "query_records": {
       "area": "activities",
-      "summary": "Rank activities (default 365 days)."
+      "summary": "Rank activities (default 365 days, or all_history)."
     },
     "query_segments": {
       "area": "segments",
@@ -366,7 +366,7 @@
     },
     "search_routes": {
       "area": "routing",
-      "summary": "Search the user's historical routes by place, sport, modifiers, and date range."
+      "summary": "Search activities by place or sport (default 365 days)."
     },
     "search_trails_by_difficulty": {
       "area": "geo",

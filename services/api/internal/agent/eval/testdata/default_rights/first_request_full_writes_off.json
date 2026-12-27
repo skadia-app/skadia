@@ -59,6 +59,7 @@
     "- Moving time: moving_time_s, without standstill",
     "- Device timer: timer_time_s, without paused recording; NULL = unknown, 0 = timer never ran",
     "- Distance: distance_m / 1000 = km",
+    "- Activity tools subtract lifts from distance/ascent by default. Raw SQL columns, time, filters, records and *_with_lifts include lifts.",
     "- Sport types: running, cycling, hiking, walking, swimming,",
     "  skiing, alpine_skiing, cross_country_skiing, strength_training,",
     "  mountaineering, paddling, canoeing",

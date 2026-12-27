@@ -21,7 +21,6 @@ func formatDuration(seconds any) string {
 }
 
 func formatActivityCompact(row map[string]any) map[string]any {
-	distanceKM := math.Round((numberValue(row["distance_m"])/1000.0)*10) / 10
 	durationS := row["elapsed_time_s"]
 	if !truthyNumber(durationS) {
 		durationS = row["duration_s"]
@@ -51,17 +50,17 @@ func formatActivityCompact(row map[string]any) map[string]any {
 	}
 
 	result := map[string]any{
-		"id":          stringValue(row["id"]),
-		"date":        dateValue(row["started_at"]),
-		"title":       stringValue(row["title"]),
-		"sport":       sportLabel,
-		"km":          distanceKM,
-		"duration":    formatDuration(durationS),
-		"hr":          row["avg_heart_rate"],
-		"elevation_m": math.Round(numberValue(row["elevation_gain_m"])),
-		"city":        stringValue(row["start_city"]),
+		"id":       stringValue(row["id"]),
+		"date":     dateValue(row["started_at"]),
+		"title":    stringValue(row["title"]),
+		"sport":    sportLabel,
+		"duration": formatDuration(durationS),
+		"hr":       row["avg_heart_rate"],
+		"city":     stringValue(row["start_city"]),
 	}
 
+	formatLiftValues(result, row, "km", "distance_m", func(m float64) float64 { return math.Round((m/1000)*10) / 10 })
+	formatLiftValues(result, row, "elevation_m", "elevation_gain_m", math.Round)
 	if matched, ok := row["matched_title"]; ok {
 		result["matched_title"] = matched
 	}
@@ -81,6 +80,7 @@ func formatActivityCompact(row map[string]any) map[string]any {
 		result["speed"] = fmt.Sprintf("%.1f km/h", math.Round(speed*36)/10)
 	}
 
+	compactDestination(result, row)
 	return result
 }
 

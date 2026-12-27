@@ -71,6 +71,13 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 	const periods = `{"period1_start":"2025-01-02","period1_end":"2025-01-03","period2_start":"2025-02-02","period2_end":"2025-02-03"}`
 	for _, tc := range []struct{ name, args, hint string }{
 		{"compare_periods", strings.TrimSuffix(periods, `,"period2_end":"2025-02-03"}`) + "}", "period2_end is required"},
+		{"search_routes", `{"location_role":"any"}`, "location_role requires location_name"},
+		{"search_routes", `{"location_role":"end","location_name":"  "}`, "location_role requires location_name"},
+		{"search_routes", `{"location_role":"private","location_name":"Bay"}`, "location_role must be a listed value"},
+		{"search_routes", `{"location_role":"End","location_name":"Bay"}`, "location_role must be a listed value"},
+		{"search_routes", `{"location_role":"","location_name":"Bay"}`, "location_role must be a listed value"},
+		{"search_routes", `{"location_role":null,"location_name":"Bay"}`, "location_role must be string"},
+		{"search_routes", `{"location_role":5,"location_name":"Bay"}`, "location_role must be string"},
 		{"aggregate_stats", `{"days":0}`, "days must be positive"},
 		{"aggregate_time_series", `{"days":-5}`, "days must be positive"},
 		{"query_activities", `{"min_distance_km":-1}`, "min_distance_km must be non-negative"},

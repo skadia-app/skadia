@@ -173,10 +173,10 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := skills["activities"]
-	if len(activity.FewShotExamples) != 5 {
+	if len(activity.FewShotExamples) != 6 {
 		t.Fatal(activity.FewShotExamples)
 	}
-	examples := activity.FormatFewShots(5)
+	examples := activity.FormatFewShots(6)
 	for i, want := range []struct {
 		tool string
 		args map[string]any
@@ -186,6 +186,7 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		{"aggregate_stats", map[string]any{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}},
 		{"aggregate_time_series", map[string]any{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650.0}},
 		{"query_activities", map[string]any{"title_search": "Lake Loop", "date_from": "2026-04-01", "date_to": "2026-04-30"}},
+		{"aggregate_stats", map[string]any{"metric": "total_distance", "sport_type": "alpine_skiing", "date_from": "2026-03-02", "date_to": "2026-03-02"}},
 	} {
 		ex := activity.FewShotExamples[i]
 		var args map[string]any
@@ -196,7 +197,7 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 			t.Errorf("example %d: %v", i, ex)
 		}
 	}
-	for _, want := range []string{"date_from", "date_to", "longest", "last 30 days", "3650", "partial"} {
+	for _, want := range []string{"date_from", "date_to", "longest", "last 30 days", "3650", "partial", "including lifts"} {
 		if !strings.Contains(examples, want) {
 			t.Errorf("missing %q in activity examples", want)
 		}
@@ -223,5 +224,24 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		if !strings.Contains(state.systemPrompt(), ex["answer"].(string)) || !strings.Contains(state.systemPrompt(), formatToolCall(ex["tool"], ex["args"])) {
 			t.Errorf("example missing from prompt: %v", ex)
 		}
+	}
+}
+
+func TestGeoDestinationExample(t *testing.T) {
+	skills, err := LoadSkills(repoSkillsDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	geo := skills["geo"]
+	if len(geo.FewShotExamples) != 4 {
+		t.Fatal(geo.FewShotExamples)
+	}
+	example := geo.FewShotExamples[3]
+	var args map[string]any
+	if err := json.Unmarshal([]byte(example["args"].(string)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if example["tool"] != "search_routes" || !maps.Equal(args, map[string]any{"location_name": "Example Bay", "location_role": "end", "sport_type": "cycling", "days": 30.0}) || !strings.Contains(geo.FormatFewShots(4), formatToolCall("search_routes", example["args"])) {
+		t.Errorf("destination example: %v", example)
 	}
 }

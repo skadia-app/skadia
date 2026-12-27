@@ -155,7 +155,7 @@ func ActivityContextTools() []*Tool {
 func QueryActivityTerrainSummaryTool() *Tool {
 	return &Tool{
 		Name:        "query_activity_terrain_summary",
-		Description: "Return stored terrain, elevation, grade, and environmental context for owned activities. Match either own title.",
+		Description: "Get activity terrain, surfaces and grades (default 30 days). Match either own title. Distance/ascent/descent exclude lifts. Grades, surface shares and lengths include them.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"activity_id":{"type":"string","format":"uuid"},"title_query":{"type":"string"},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
@@ -522,15 +522,16 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
 	sql := `WITH selected AS (
 	SELECT a.id, ` + titleColumns(plan.TitlePattern, "") + `, a.sport_type, a.sub_type, a.started_at,
-	       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.min_elevation_m, a.max_elevation_m,
+	       ` + activityMeasures + ", " + activityDescent + `, a.min_elevation_m, a.max_elevation_m,
 	       a.avg_grade_pct, a.avg_pos_grade_pct, a.avg_neg_grade_pct, a.max_pos_grade_pct, a.max_neg_grade_pct
-	FROM activities a
+	FROM activities a ` + activityNetJoin + `
 	WHERE ` + strings.Join(plan.Conditions, " AND ") + fmt.Sprintf(`
 	ORDER BY a.started_at DESC NULLS LAST, a.id
 	LIMIT %d
 )
 SELECT s.id::text AS activity_id, s._title, s._matched_title, s.sport_type, s.sub_type, s.started_at,
-       s.distance_m, s.elevation_gain_m, s.elevation_loss_m, s.min_elevation_m, s.max_elevation_m,
+       s.distance_m, s.distance_m_with_lifts, s.elevation_gain_m, s.elevation_gain_m_with_lifts,
+       s.elevation_loss_m, s.elevation_loss_m_with_lifts, s.min_elevation_m, s.max_elevation_m,
        s.avg_grade_pct, s.avg_pos_grade_pct, s.avg_neg_grade_pct, s.max_pos_grade_pct, s.max_neg_grade_pct,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('type', e.type, 'percentage', e.percentage, 'length_m', e.length_m, 'ranges', e.ranges) ORDER BY e.percentage DESC, e.type)
                  FROM activity_enrichments e WHERE e.activity_id = s.id AND e.category = 'surface'), '[]'::jsonb) AS surfaces,

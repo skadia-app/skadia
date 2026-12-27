@@ -70,7 +70,7 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
+		activityNetJoin + " WHERE a.user_id = $1",
 		"a.started_at >= $2",
 		"a.sport_type = $3",
 		"a.is_virtual = $4",
@@ -123,7 +123,7 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
+		activityNetJoin + " WHERE a.user_id = $1",
 		"a.started_at >= $2",
 		"a.started_at < $3",
 		"a.distance_m <= $4",
@@ -314,6 +314,22 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	named, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{ActivityIDs: []string{source}}, now, 10)
 	if err != nil || named.Count != 1 {
 		t.Fatalf("activity named by ID = %+v, err = %v; want it reachable", named, err)
+	}
+}
+
+func TestActivityDetailAndRouteIDsAreText(t *testing.T) {
+	f := newActivityFixture(t)
+	id := insertActivityToolActivity(t, f.pool, f.userID, "Morning ride")
+	args := fmt.Sprintf(`{"activity_id":%q}`, id)
+	detail := f.read(t, "get_activity_detail", args)["activity"].(map[string]any)
+	routes := f.read(t, "search_routes", args)["routes"].([]map[string]any)
+	if len(routes) != 1 {
+		t.Fatalf("expected one route, got %d", len(routes))
+	}
+	for name, row := range map[string]map[string]any{"get_activity_detail": detail, "search_routes": routes[0]} {
+		if row["id"] != id {
+			t.Errorf("%s returned id %v (%T), want %q", name, row["id"], row["id"], id)
+		}
 	}
 }
 
@@ -821,7 +837,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 		}
 	}
 	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
-	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
+	_, where, _ := strings.Cut(sql, activityNetJoin+" WHERE a.user_id = $1")
 	check("search", where, err)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownRecording)
 	if err != nil {
