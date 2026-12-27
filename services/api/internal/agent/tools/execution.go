@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -274,6 +276,37 @@ func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
 	return validateArgs(tool.Name, tool.InputSchema, args)
 }
 
+// The schema validator compares JSON numbers as big.Rat. Its decimal
+// conversion can fail for extreme exponents, including fractional digits
+// that push the effective exponent below the lower limit.
+func hasExtremeExponent(value any) bool {
+	switch v := value.(type) {
+	case json.Number:
+		const limit = 1000
+		mantissa := v.String()
+		var exponent int64
+		if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+			n, err := strconv.ParseInt(mantissa[i+1:], 10, 32)
+			if err != nil || n < -limit || n > limit {
+				return true
+			}
+			mantissa, exponent = mantissa[:i], n
+		}
+		if _, fraction, ok := strings.Cut(mantissa, "."); ok {
+			return exponent-int64(len(fraction)) < -limit
+		}
+	case []any:
+		return slices.ContainsFunc(v, hasExtremeExponent)
+	case map[string]any:
+		for _, child := range v {
+			if hasExtremeExponent(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage) error {
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -296,14 +329,24 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
 	if err == nil {
+		if hasExtremeExponent(instance) {
+			return agent.ToolInputError("number exponent is out of range")
+		}
 		err = compiled.Validate(instance)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			switch toolName {
 			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods",
-				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata":
+				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric":
 				return schemaInputError(compiled, invalid)
 			}
 		}
+	}
+	if toolName == "record_health_metric" {
+		if err != nil {
+			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
+		}
+		_, err = parseHealthMetric(args)
+		return err
 	}
 	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
 		return agent.ErrSQLArguments

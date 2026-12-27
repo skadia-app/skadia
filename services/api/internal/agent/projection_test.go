@@ -187,3 +187,23 @@ func TestActivityRepeatedProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthProjectionBudget(t *testing.T) {
+	const tool = "record_health_metric"
+	const reading = `{"affected_id":"2026-04-04T03:12:34.123456Z","status":"ok","metric_kind":"hrv_rmssd","rmssd_ms":47.5,"is_day_value":false,"note":"Saved as a single reading."}`
+	for _, prior := range []bool{false, true} {
+		raw, source := reading, SourceLive
+		if prior {
+			raw, source = `{"completed_at":"2026-04-04T04:12:34Z","result":`+reading+`}`, SourcePriorAction
+		}
+		p := newProjection(tool, raw, ResultStatus{Outcome: OutcomeSucceeded, Source: source})
+		p.PriorAction = prior
+		for _, limit := range []int{300, 200, 200} {
+			p = p.fitBudget(tool, limit)
+			got := marshalReplay(p)
+			if utf8.RuneCountInString(got) > limit || !strings.Contains(got, `"is_day_value":false`) || p.Outcome != OutcomeSucceeded || p.Source != source {
+				t.Errorf("limit %d: %s", limit, got)
+			}
+		}
+	}
+}

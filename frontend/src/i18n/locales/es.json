@@ -10799,7 +10799,11 @@
           "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades"
         },
         "record_health_metric": {
-          "summary": "Registrar {{metric}} = {{value}} para el {{date}}"
+          "summary": "Registrar {{metric}} = {{value}} para el {{date}}",
+          "deep": "Sueño profundo {{minutes}} min",
+          "rem": "Sueño REM {{minutes}} min",
+          "fat": "Grasa corporal {{percent}} %",
+          "override": "Tu dato tiene prioridad y puede sustituir un valor existente."
         },
         "create_routing_profile_variant": {
           "summary": "Crear la variante de perfil de enrutamiento '{{profile}}' a partir de '{{base}}'"
@@ -10824,11 +10828,11 @@
           "retired": "retirado"
         },
         "metric": {
-          "hrv_rmssd_override": "HRV (RMSSD) (sustituir el valor existente)",
+          "hrv_rmssd_override": "HRV (RMSSD)",
           "hrv_rmssd": "HRV (RMSSD)",
-          "sleep_hours_override": "duración del sueño (horas) (sustituir el valor existente)",
-          "sleep_hours": "duración del sueño (horas)",
-          "weight_kg_override": "peso (kg) (sustituir el valor existente)",
+          "sleep_hours_override": "duración del sueño",
+          "sleep_hours": "duración del sueño",
+          "weight_kg_override": "peso (kg)",
           "weight_kg": "peso (kg)"
         },
         "description": {

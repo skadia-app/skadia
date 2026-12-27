@@ -179,7 +179,7 @@ describe('renderWriteSummary', () => {
   })
 })
 
-it('distinguishes confirmed health overrides and explains calendar changes in every locale', () => {
+it('labels health overrides once and explains calendar changes in every locale', () => {
   for (const [lang, load] of Object.entries({
     en: 'training load',
     de: 'Trainingsbelastung',
@@ -189,10 +189,13 @@ it('distinguishes confirmed health overrides and explains calendar changes in ev
   })) {
     const t = i18n.getFixedT(lang)
     expect(t('account.preferences.timezoneHint')).toContain(load)
+    expect(i18n.exists('chatPage.confirm.tools.record_health_metric.override', { lng: lang, fallbackLng: false })).toBe(
+      true,
+    )
     for (const metric of ['hrv_rmssd', 'weight_kg', 'sleep_hours']) {
       const key = 'chatPage.confirm.summaryValues.metric.'
       expect(i18n.exists(key + metric + '_override', { lng: lang, fallbackLng: false })).toBe(true)
-      expect(t(key + metric + '_override')).not.toBe(t(key + metric))
+      expect(t(key + metric + '_override')).toBe(t(key + metric))
     }
   }
 })

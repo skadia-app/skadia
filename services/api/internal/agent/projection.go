@@ -119,6 +119,10 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	obj, _ := original.(map[string]any)
 	try := func(v any) bool { p.Data = v; return fits() }
 	switch {
+	case tool == "record_health_metric" && p.Outcome == OutcomeSucceeded:
+		if fitHealthResult(obj, try) || fitGeneric(tool, original, try) {
+			return p
+		}
 	case tool == "query_gear_maintenance" && p.Coverage == "complete":
 		if fitMaintenance(obj, try) {
 			return p
@@ -139,6 +143,28 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	p.Coverage = "unknown"
 	p.Data = nil
 	return p
+}
+
+// A prior action wraps the original result with its completion time.
+func fitHealthResult(obj map[string]any, try func(any) bool) bool {
+	reading := obj
+	nested, prior := obj["result"].(map[string]any)
+	if prior {
+		reading = nested
+	}
+	counts, ok := reading["is_day_value"].(bool)
+	if !ok {
+		return false
+	}
+	fit := func(data map[string]any) bool {
+		if prior {
+			return try(map[string]any{"result": data})
+		}
+		return try(data)
+	}
+	compact := maps.Clone(reading)
+	delete(compact, "note")
+	return fit(compact) || fit(map[string]any{"is_day_value": counts, "status": reading["status"]})
 }
 
 func fitCountedRows(obj map[string]any, key, count string, minimum int, try func(any) bool) bool {

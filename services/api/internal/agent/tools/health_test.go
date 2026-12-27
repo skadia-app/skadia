@@ -1,17 +1,22 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestHealthToolsRegisterAsUserOwnedReadTools(t *testing.T) {
@@ -190,10 +195,11 @@ func healthWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string) *Execu
 	reg := NewRegistry()
 	reg.Register(RecordHealthMetricTool())
 	return NewExecutionEnvelope(reg, &Deps{
-		DB:      db,
-		Audit:   agent.NewAuditWriter(db),
-		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Access:  grantedAccess("record_health_metric"),
+		DB:       db,
+		Readonly: testdb.OpenReadonly(t),
+		Audit:    agent.NewAuditWriter(db),
+		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
+		Access:   grantedAccess("record_health_metric"),
 	})
 }
 
@@ -228,7 +234,7 @@ func TestRecordHealthMetricExplicitOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := out.(map[string]any)
-	if saved["weight_g"] != 68000 || saved["body_fat_pct"] == nil || *saved["body_fat_pct"].(*float64) != 15 {
+	if saved["weight_g"] != 68000 || saved["body_fat_pct"] != nil {
 		t.Fatalf("persisted result: %+v", saved)
 	}
 
@@ -241,7 +247,7 @@ func TestRecordHealthMetricExplicitOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved = out.(map[string]any)
-	if *saved["light_seconds"].(*int) != 18000 || *saved["deep_seconds"].(*int) != 3600 || *saved["rem_seconds"].(*int) != 3600 {
+	if saved["light_seconds"] != nil || saved["deep_seconds"] != nil || saved["rem_seconds"] != nil {
 		t.Fatalf("incorrect total: %+v", saved)
 	}
 }
@@ -303,6 +309,7 @@ func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
 		VALUES ($1, '2026-05-12T05:00:00Z', 48, 'garmin_fit')`, userID); err != nil {
 		t.Fatal(err)
 	}
+	e := healthWriteEnvelope(t, pool, userID)
 	for _, tc := range []struct {
 		args string
 		want bool
@@ -310,19 +317,22 @@ func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
 		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61}`, false},
 		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61,"override":true}`, true},
 	} {
-		err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-			got, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, userID, json.RawMessage(tc.args))
-			if err != nil {
-				return err
-			}
-			result := got.(map[string]any)
-			if _, noted := result["note"]; result["is_day_value"] != tc.want || noted == tc.want {
-				t.Errorf("%s: %v", tc.args, result)
-			}
-			return nil
-		})
+		req := healthRequest(userID, tc.args)
+		a, err := e.PrepareAction(t.Context(), req)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if a.Impact.RequireManualConfirm != tc.want {
+			t.Fatalf("override confirmation: %+v", a.Impact)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		got, err := e.ExecuteConfirmedAction(t.Context(), a.ActionID, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := got.(map[string]any)
+		if _, noted := result["note"]; result["is_day_value"] != tc.want || noted == tc.want {
+			t.Errorf("%s: %v", tc.args, result)
 		}
 	}
 }
@@ -392,13 +402,587 @@ func TestGetHealthSleepAverages(t *testing.T) {
 func TestRecordHealthMetricRefusesImpossibleTimes(t *testing.T) {
 	// Refused before the first access to the database.
 	for args, want := range map[string]string{
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2999-01-02T07:00:00Z","value_ms":50}`: "INVALID_RECORDED_AT",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"0026-01-02T07:00:00Z","value_ms":50}`: "INVALID_RECORDED_AT",
-		`{"metric_kind":"weight_kg","date_iso":"2999-01-02","kg":70}`:                        "INVALID_DATE",
-		`{"metric_kind":"sleep_hours","date_iso":"0026-01-02","total_minutes":420}`:          "INVALID_DATE",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2999-01-02T07:00:00Z","value_ms":50}`: "recorded_at_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"0026-01-02T07:00:00Z","value_ms":50}`: "recorded_at_iso",
+		`{"metric_kind":"weight_kg","date_iso":"2999-01-02","kg":70}`:                        "date_iso",
+		`{"metric_kind":"sleep_hours","date_iso":"0026-01-02","total_minutes":420}`:          "date_iso",
 	} {
-		if _, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{}, "user", json.RawMessage(args)); err == nil || err.Error() != want {
+		if _, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{}, "user", json.RawMessage(args)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error %v, want %s", args, err, want)
 		}
+	}
+}
+
+func TestRecordHealthMetricInput(t *testing.T) {
+	for raw, field := range map[string]string{
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                             "kg",
+		`{"metric_kind":"weight_kg","date_iso":"0026-03-04","kg":70}`:                                     "date_iso",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.0001}`:                                 "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":2147483.6475}`:                           "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":1e400}`:                                  "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"body_fat_pct":101}`:                  "body_fat_pct",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"deep_minutes":0}`:                    "deep_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":35791395,"deep_minutes":1}`: "total_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":421}`:    "total_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":-1}`:      "rem_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":1.5}`:     "rem_minutes",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00","value_ms":30}`:               "recorded_at_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00+24:00","value_ms":30}`:         "recorded_at_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":1e400}`:           "value_ms",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":0}`:               "value_ms",
+		`{"metric_kind":"hrv_rmssd","unexpected_9347":55}`:                                                "arguments",
+	} {
+		err := ValidateToolArgs(RecordHealthMetricTool(), json.RawMessage(raw))
+		if input, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(input.Error(), field) || strings.Contains(input.Error(), "9347") {
+			t.Errorf("%s: want fixed %s input error, got %v", raw, field, err)
+		}
+	}
+}
+
+func TestRecordHealthMetricFieldRules(t *testing.T) {
+	for raw, reason := range map[string]agent.ToolInputError{
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                                 "kg is required for weight_kg",
+		`{"metric_kind":"weight_kg","kg":68}`:                                                                 "date_iso is required for weight_kg",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04"}`:                                               "total_minutes is required for sleep_hours",
+		`{"metric_kind":"sleep_hours","total_minutes":420}`:                                                   "date_iso is required for sleep_hours",
+		`{"metric_kind":"hrv_rmssd","value_ms":30}`:                                                           "recorded_at_iso is required for hrv_rmssd",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z"}`:                                "value_ms is required for hrv_rmssd",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":68,"deep_minutes":0}`:                        "deep_minutes is not allowed for this metric",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"recorded_at_iso":""}`:      "recorded_at_iso is not allowed for this metric",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":30,"body_fat_pct":0}`: "body_fat_pct is not allowed for this metric",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420.0}`:                         "total_minutes must be written as a whole number",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":4.2e2}`:                         "total_minutes must be written as a whole number",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":0.0}`:         "rem_minutes must be written as a whole number",
+	} {
+		if err := ValidateToolArgs(RecordHealthMetricTool(), json.RawMessage(raw)); err != reason {
+			t.Errorf("%s: got %v, want %v", raw, err, reason)
+		}
+	}
+}
+
+func TestRecordHealthMetricDatabaseLog(t *testing.T) {
+	db, _ := executionEnvelopeTestDB(t)
+	_, err := db.Pool.Exec(t.Context(), `SELECT 'measurement-43.78269'::integer`)
+	if err == nil || !strings.Contains(err.Error(), "43.78269") {
+		t.Fatalf("expected database error with marker: %v", err)
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	got := healthMetricError("hrv_rmssd", fmt.Errorf("read health: %w", err))
+	if got == nil || !strings.Contains(logs.String(), "22P02") || !strings.Contains(logs.String(), "hrv_rmssd") || strings.Contains(logs.String()+got.Error(), "43.78269") {
+		t.Fatalf("diagnostic: %s %v", logs.String(), got)
+	}
+}
+
+func TestRecordHealthMetricFieldConflicts(t *testing.T) {
+	for _, tc := range []struct{ kind, raw, insert string }{
+		{"hrv_rmssd", `{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T07:15:00Z","value_ms":59.42}`,
+			`INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type) VALUES($1,'2026-03-04 07:15Z',42.98765,'garmin_fit')`},
+		{"weight_kg", `{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":68,"body_fat_pct":21}`,
+			`INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,body_fat_pct,source_type) VALUES($1,'2026-03-04 12:00Z',68000,17.4321,'garmin_fit')`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			ctx := t.Context()
+			db, uid := executionEnvelopeTestDB(t)
+			e := healthWriteEnvelope(t, db.Pool, uid)
+			req := healthRequest(uid, tc.raw)
+			a, err := e.PrepareAction(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Pool.Exec(ctx, tc.insert, uid); err != nil {
+				t.Fatal(err)
+			}
+			_, pending := e.PrepareAction(ctx, req)
+			_, fresh := e.PrepareAction(ctx, healthRequest(uid, tc.raw))
+			confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+			_, write := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+			want := agent.ToolInputError(tc.kind + " requires an explicit request to replace a higher priority measurement")
+			if pending != want || fresh != want || write != want {
+				t.Fatalf("pending: %v, fresh: %v, write: %v", pending, fresh, write)
+			}
+		})
+	}
+}
+
+func TestRecordHealthMetricNeedsReader(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	e.Deps.Readonly = nil
+	_, err := e.PrepareAction(t.Context(), healthRequest(uid, `{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70}`))
+	if !errors.Is(err, agent.ReaderUnavailableError{}) {
+		t.Fatalf("no reader: %v", err)
+	}
+}
+
+func healthRequest(uid, raw string) ConfirmableActionRequest {
+	return ConfirmableActionRequest{UserID: uid, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "record_health_metric", Args: json.RawMessage(raw)}
+}
+
+func TestRecordHealthMetricChecksNight(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	req := healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420}`)
+	_, err := e.PrepareAction(ctx, req)
+	if _, ok := errors.AsType[agent.ToolInputError](err); !ok {
+		t.Fatalf("missing night: %v", err)
+	}
+	_, other := executionEnvelopeTestDB(t)
+	insert := func(user string, deep int) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,source_type)
+			VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',$2,'mobile')`, user, deep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(other, 3601)
+	if _, got := e.PrepareAction(ctx, req); got != err {
+		t.Fatalf("foreign night: %v, want %v", got, err)
+	}
+	insert(uid, -1)
+	if _, got := e.PrepareAction(ctx, req); got != invalidSleepTotal {
+		t.Fatalf("negative retained stage: %v", got)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE health_sleep SET deep_seconds=25201 WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := e.PrepareAction(ctx, req); got != invalidSleepTotal {
+		t.Fatalf("impossible stages: %v", got)
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_audit_log WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("premature confirmation: %d %v", count, err)
+	}
+	req.Args = json.RawMessage(`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":0}`)
+	if _, err := e.PrepareAction(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecordHealthMetricBindsGrams(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	req := healthRequest(uid, `{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.5005}`)
+	a, err := e.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, _ := json.Marshal(a.Preview)
+	if !strings.Contains(string(preview), `"kg":0.501`) {
+		t.Errorf("not rounded: %s", preview)
+	}
+	req.Args = json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.5014}`)
+	retry, err := e.PrepareAction(ctx, req)
+	if err != nil || retry.ActionID != a.ActionID {
+		t.Fatalf("same grams: %v %v", retry, err)
+	}
+	req.Args = json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.50049999999999999}`)
+	if _, err := e.PrepareAction(ctx, req); err == nil {
+		t.Fatal("accepted different grams")
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	if _, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid); err != nil {
+		t.Fatal(err)
+	}
+	var grams int
+	if err := db.Pool.QueryRow(ctx, `SELECT weight_g FROM health_weight_entries WHERE user_id=$1 AND measured_at_utc='2026-03-04 12:00Z'`, uid).Scan(&grams); err != nil || grams != 501 {
+		t.Fatalf("grams %d: %v", grams, err)
+	}
+}
+
+func TestRecordHealthMetricSourcePriority(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, meta string
+		grams              int
+		conflict, override bool
+	}{
+		{"protected", "garmin_fit", "{}", 63123, true, false},
+		{"same", "garmin_fit", "{}", 68000, false, false},
+		{"mobile", "mobile", "{}", 63123, false, false},
+		{"newer manual", "manual", `{"weight_g":{"source":"manual","at":4102444800000000}}`, 63123, true, false},
+		{"override", "garmin_fit", "{}", 63123, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, uid := executionEnvelopeTestDB(t)
+			ctx := t.Context()
+			e := healthWriteEnvelope(t, db.Pool, uid)
+			req := healthRequest(uid, fmt.Sprintf(`{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04","override":%t}`, tc.override))
+			a, err := e.PrepareAction(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.Impact.RequireManualConfirm != tc.override {
+				t.Fatalf("free key: %+v", a.Impact)
+			}
+			if _, err := db.Pool.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,source_type,metric_meta,body_fat_pct)
+				VALUES($1,'2026-03-04 12:00Z',$2,$3,$4,17.4321)`, uid, tc.grams, tc.source, tc.meta); err != nil {
+				t.Fatal(err)
+			}
+			firstCall := req.ToolCallID
+			req.ToolCallID = uuid.NewString()
+			_, before := e.PrepareAction(ctx, req)
+			confirmEnvelopeTool(t, e, req.SessionID, firstCall)
+			result, after := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+			if tc.conflict {
+				if input, ok := errors.AsType[agent.ToolInputError](before); !ok || input != after || !strings.HasPrefix(input.Error(), "weight_kg requires") {
+					t.Fatalf("conflict: %v / %v", before, after)
+				}
+			} else if before != nil || after != nil {
+				t.Fatalf("unexpected conflict: %v / %v", before, after)
+			}
+			var grams int
+			var fat float64
+			var source string
+			if err := db.Pool.QueryRow(ctx, `SELECT weight_g,body_fat_pct,health_field_origin(metric_meta,'weight_g',source_type)->>'source' FROM health_weight_entries WHERE user_id=$1`, uid).Scan(&grams, &fat, &source); err != nil {
+				t.Fatal(err)
+			}
+			if fat != 17.4321 || tc.conflict && grams != tc.grams || !tc.conflict && grams != 68000 || tc.override && source != "manual_override" {
+				t.Fatalf("stored: %d %v %s", grams, fat, source)
+			}
+			checkHealthOutput(t, e, a, uid, result, "17.4321", "63123", "body_fat_pct")
+		})
+	}
+}
+
+func checkHealthOutput(t *testing.T, e *ExecutionEnvelope, a *PreparedAction, uid string, result any, forbidden ...string) {
+	t.Helper()
+	status, err := e.GetActionStatus(t.Context(), a.ActionID, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal([]any{a.Summary, a.SummaryParams, a.Preview, result, status.Detail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range forbidden {
+		if strings.Contains(string(raw), marker) {
+			t.Fatalf("unexpected %q in %s", marker, raw)
+		}
+	}
+}
+
+func TestRecordHealthMetricRetainsSleepSeconds(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,awake_seconds,source_type)
+			VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',3000,789,'garmin_fit')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	req := healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"override":true}`)
+	a, err := e.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE health_sleep SET deep_seconds=3601 WHERE user_id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	result, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHealthOutput(t, e, a, uid, result, "3601", "21599", "deep_seconds", "light_seconds", "rem_seconds")
+	var ok bool
+	if err := db.Pool.QueryRow(ctx, `SELECT deep_seconds=3601 AND light_seconds=21599 AND rem_seconds IS NULL AND awake_seconds=789
+		AND metric_meta->'deep_seconds'->>'source'='garmin_fit' AND metric_meta->'light_seconds'->>'source'='manual_override'
+		FROM health_sleep WHERE user_id=$1`, uid).Scan(&ok); err != nil || !ok {
+		t.Fatalf("stored sleep: %t %v", ok, err)
+	}
+	req = healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":421}`)
+	if _, err := e.PrepareAction(ctx, req); err == nil || !strings.HasPrefix(err.Error(), "sleep_hours requires") {
+		t.Fatalf("protected light sleep: %v", err)
+	}
+}
+
+func TestRecordHealthMetricHRVTime(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	if _, err := db.Pool.Exec(ctx, `UPDATE users SET timezone='Etc/GMT+5' WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	write := func(at, key, day string) {
+		t.Helper()
+		req := healthRequest(uid, fmt.Sprintf(`{"metric_kind":"hrv_rmssd","recorded_at_iso":%q,"value_ms":59.42}`, at))
+		a, err := e.PrepareAction(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		res, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.(map[string]any)["affected_id"] != key || res.(map[string]any)["is_day_value"] != true {
+			t.Errorf("wrong result: %v", res)
+		}
+		var got string
+		if err := db.Pool.QueryRow(ctx, `SELECT health_local_day(measured_at_utc,metric_meta,source_type,'Etc/GMT+5')::text
+			FROM health_snapshots WHERE user_id=$1 AND measured_at_utc=$2`, uid, key).Scan(&got); err != nil || got != day {
+			t.Errorf("%s: day=%s err=%v", at, got, err)
+		}
+	}
+	write("2026-03-04T00:15:00.1234567+02:00", "2026-03-03T22:15:00.123456Z", "2026-03-03")
+	write("2026-03-03T19:15:00.123456-03:00", "2026-03-03T22:15:00.123456Z", "2026-03-03")
+	write("2026-03-05T23:15:00.001200-03:00", "2026-03-06T02:15:00.001200Z", "2026-03-05")
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type,metric_meta)
+		VALUES($1,'2026-03-08 00:00Z',42,'mobile','{"date_only":true}')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	write("2026-03-08T00:00:00Z", "2026-03-08T00:00:00.000000Z", "2026-03-08")
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM health_snapshots WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("duplicate HRV rows: %d %v", count, err)
+	}
+}
+
+func TestRecordHealthMetricPersonalOverride(t *testing.T) {
+	env := newWriteTrustRuntimeEnv(t, nil)
+	env.store.SetMaxAutoConfirmSetting("auto_all")
+	env.setLevel(t, agent.TrustAutoAll)
+	e := healthWriteEnvelope(t, env.db.Pool, env.userID)
+	env.runtime = NewAgentToolRuntime(NewGateway(e.Registry, e.Deps))
+	req := env.request("override", false)
+	req.ToolName = "record_health_metric"
+	req.Args = json.RawMessage(`{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04","override":true}`)
+	evt := runAskingWrite(t, env, req, &agent.ConfirmResponse{Confirmed: true, Source: agent.ConfirmSourceUser})
+	if evt.AutoConfirmReason != agent.AutoConfirmSensitiveAction || evt.SessionAutoConfirmOffer {
+		t.Fatalf("automatic override: %+v", evt)
+	}
+	status, source := auditRowSource(t, env.db, env.userID, env.sessionID, req.ToolCallID)
+	if status != "executed" || source == nil || *source != agent.ConfirmSourceUser {
+		t.Fatalf("personal confirmation: %s %v", status, source)
+	}
+}
+
+func TestRecordHealthMetricConfirmedValues(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want []string
+	}{
+		{`{"metric_kind":"weight_kg","kg":70.5005,"body_fat_pct":0,"date_iso":"2026-03-04","override":true}`, []string{"70.501 kg", "body fat 0%", "2026-03-04", "takes priority", "replace"}},
+		{`{"metric_kind":"sleep_hours","total_minutes":420,"deep_minutes":0,"rem_minutes":47,"date_iso":"2026-03-04"}`, []string{"sleep duration", "420 min", "deep sleep 0 min", "REM sleep 47 min", "2026-03-04"}},
+		{`{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T00:15:00.123456+02:00"}`, []string{"HRV", "59.42 ms", "2026-03-04T00:15:00.123456+02:00"}},
+	} {
+		summary, err := summarizeRecordHealthMetric(t.Context(), nil, "", json.RawMessage(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(summary.Text, want) {
+				t.Errorf("missing %s: %s", want, summary.Text)
+			}
+		}
+	}
+}
+
+func TestRecordHealthMetricSleepReplay(t *testing.T) {
+	ctx := t.Context()
+	db, uid := executionEnvelopeTestDB(t)
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	start := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
+	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2026-03-04", SleepStartUTC: &start, SleepEndUTC: new(start.Add(8 * time.Hour)), SourceType: "mobile"}); err != nil {
+		t.Fatal(err)
+	}
+	req := healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420}`)
+	a, err := e.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	if _, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2026-03-04", LightSeconds: new(12345), SourceType: "garmin_fit"}); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := e.PrepareAction(ctx, req)
+	if err != nil || replay.Status != ActionStatusExecuted || replay.ActionID != a.ActionID {
+		t.Fatalf("replay: %+v %v", replay, err)
+	}
+	result, err := e.ExecuteConfirmedAction(ctx, replay.ActionID, uid)
+	if err != nil || fmt.Sprint(result.(map[string]any)["total_minutes"]) != "420" {
+		t.Fatalf("saved result: %v %v", result, err)
+	}
+	req.Args = json.RawMessage(`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":421}`)
+	if _, err := e.PrepareAction(ctx, req); err == nil || !strings.Contains(err.Error(), "different arguments") {
+		t.Fatalf("mismatch: %v", err)
+	}
+	req.ToolCallID = uuid.NewString()
+	if _, err := e.PrepareAction(ctx, req); err == nil || !strings.HasPrefix(err.Error(), "sleep_hours requires") {
+		t.Fatalf("new call: %v", err)
+	}
+}
+
+func TestRecordHealthMetricReplay(t *testing.T) {
+	ctx := t.Context()
+	env := newWriteTrustRuntimeEnv(t, nil)
+	env.store.SetMaxAutoConfirmSetting("auto_all")
+	env.setLevel(t, agent.TrustAutoAll)
+	e := healthWriteEnvelope(t, env.db.Pool, env.userID)
+	env.runtime = NewAgentToolRuntime(NewGateway(e.Registry, e.Deps))
+	if _, err := env.db.Pool.Exec(ctx, `INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type)
+	    VALUES ($1,'2026-03-04 05:00Z',42.98765,'garmin_fit')`, env.userID); err != nil {
+		t.Fatal(err)
+	}
+	req := env.request("hrv", false)
+	req.ToolName = "record_health_metric"
+	req.Args = json.RawMessage(`{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00.123456Z"}`)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	sink := &toolsCaptureSink{}
+	for _, prior := range []bool{false, true} {
+		if prior {
+			at := time.Date(2026, 3, 4, 7, 15, 0, 123456000, time.UTC)
+			if err := env.db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: env.userID, MeasuredAtUTC: at, RmssdMS: new(42.98765), SourceType: "garmin_fit"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := env.runtime.Execute(ctx, req, sink)
+		if err != nil || got.Outcome != agent.OutcomeSucceeded || (got.Source == agent.SourcePriorAction) != prior || !strings.Contains(got.Summary, `"is_day_value":false`) || strings.Contains(got.Summary, "42.98765") {
+			t.Fatalf("prior=%v: %v %v", prior, got, err)
+		}
+	}
+	if len(sink.events) != 1 || sink.events[0].Type != agent.EventToolAutoConfirmed || !strings.Contains(sink.events[0].Summary, "59.42 ms") {
+		t.Fatalf("confirmation: %+v", sink.events)
+	}
+	var audit string
+	if err := env.db.Pool.QueryRow(ctx, `SELECT jsonb_build_array(args,result_detail)::text FROM agent_audit_log WHERE user_id=$1 AND tool_call_id=$2`, env.userID, req.ToolCallID).Scan(&audit); err != nil {
+		t.Fatal(err)
+	}
+	events, err := json.Marshal(sink.events)
+	if err != nil || strings.Contains(audit+string(events)+logs.String(), "42.98765") {
+		t.Fatalf("night value in audit, event or log: %v", err)
+	}
+}
+
+type healthLogSink chan string
+
+func (sink healthLogSink) Write(data []byte) (int, error) {
+	select {
+	case sink <- string(data):
+	default:
+	}
+	return len(data), nil
+}
+
+func TestRecordHealthMetricAfterCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, query string
+		fail             bool
+	}{
+		{"sleep", `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":0,"rem_minutes":47}`, `SELECT deep_seconds=0 AND rem_seconds=2820 AND light_seconds=22380 FROM health_sleep WHERE user_id=$1`, false},
+		{"hrv", `{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00Z"}`, `SELECT rmssd_ms=59.42 FROM health_snapshots WHERE user_id=$1`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, uid := executionEnvelopeTestDB(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e := healthWriteEnvelope(t, db.Pool, uid)
+			if tc.name == "sleep" {
+				if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,source_type)
+     VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',3601,'mobile')`, uid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := healthRequest(uid, tc.raw)
+			logs := make(healthLogSink, 10)
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			calls := make(chan bool, 4)
+			e.Deps.DB.PublishHealthAnalytics = func(user string) error {
+				var visible bool
+				err := db.Pool.QueryRow(t.Context(), tc.query, user).Scan(&visible)
+				calls <- user == uid && err == nil && visible
+				if tc.fail {
+					return fmt.Errorf("analytics invalidate: publish: %w", errors.New("publisher closed"))
+				}
+				return nil
+			}
+			a, err := e.PrepareAction(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(calls) != 0 {
+				t.Fatal("published before confirmation")
+			}
+			confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+			result, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid)
+			cancel()
+			if err != nil || result.(map[string]any)["status"] != "ok" {
+				t.Fatalf("save: %v %v", result, err)
+			}
+			select {
+			case visible := <-calls:
+				if !visible {
+					t.Fatal("published before commit or for another account")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no publication")
+			}
+			if tc.fail {
+				select {
+				case line := <-logs:
+					if !strings.Contains(line, "analytics invalidate failed") || !strings.Contains(line, "publisher closed") {
+						t.Fatalf("publisher failure log: %s", line)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("publication error not logged")
+				}
+			}
+			replay, err := e.ExecuteConfirmedAction(t.Context(), a.ActionID, uid)
+			if err != nil || replay.(map[string]any)["status"] != "ok" {
+				t.Fatalf("replay: %v %v", replay, err)
+			}
+			select {
+			case <-calls:
+				t.Fatal("duplicate publication")
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestRecordHealthMetricNoPublication(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t, db.Pool, uid)
+	calls := make(chan string, 4)
+	e.Deps.DB.PublishHealthAnalytics = func(user string) error { calls <- user; return nil }
+	for _, reason := range []string{"declined", "cancelled"} {
+		req := healthRequest(uid, `{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T07:15:00Z"}`)
+		a, err := e.PrepareAction(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.RecordDeclinedAction(ctx, a.ActionID, uid, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM health_snapshots WHERE user_id=$1`, uid).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("declined: %d %v", count, err)
+	}
+	req := healthRequest(uid, `{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04"}`)
+	a, err := e.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	if _, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-calls:
+		t.Fatal("published for weight or an unconfirmed change")
+	case <-time.After(100 * time.Millisecond):
 	}
 }

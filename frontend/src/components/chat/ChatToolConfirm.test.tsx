@@ -645,3 +645,63 @@ describe('automation rule confirmation', () => {
     expect(container).toHaveTextContent(/Evening run.*WENN.*ODER.*Weekend/)
   })
 })
+
+describe('health confirmations', () => {
+  it.each(['manual', 'automatic'])('shows the supplied sleep stages in minutes for %s confirmation', mode => {
+    const sleep = request({
+      tool: 'record_health_metric',
+      summaryParams: { metric: 'sleep_hours', value: '420 min', date: '2026-03-04' },
+      preview: { arguments: { deep_minutes: 0, rem_minutes: 47 } },
+    })
+    const { container } = render(
+      mode === 'automatic' ? (
+        <ChatToolAutoConfirmed request={sleep} />
+      ) : (
+        <ChatToolConfirm request={sleep} onConfirmed={vi.fn()} onDeclined={vi.fn()} />
+      ),
+    )
+    expect(container).toHaveTextContent(/Schlafdauer.*420 min.*2026-03-04.*Tiefschlaf 0 min.*REM-Schlaf 47 min/)
+    expect(container).not.toHaveTextContent('Stunden')
+  })
+
+  it.each([
+    ['de', '70,501 kg', '18,1254', '59,4217 ms'],
+    ['en', '70.501 kg', '18.1254', '59.4217 ms'],
+  ])('formats confirmed measurements in %s', async (lang, kg, fat, ms) => {
+    const previous = i18n.language
+    await i18n.changeLanguage(lang)
+    try {
+      const reading = (metric: string, args: Record<string, number>) =>
+        request({
+          tool: 'record_health_metric',
+          summaryParams: { metric, value: 'fallback', date: '2026-03-04' },
+          preview: { arguments: args },
+        })
+      const { container, unmount } = render(
+        <>
+          <ChatToolAutoConfirmed request={reading('weight_kg', { kg: 70.501, body_fat_pct: 18.1254 })} />
+          <ChatToolAutoConfirmed request={reading('hrv_rmssd', { value_ms: 59.4217 })} />
+        </>,
+      )
+      expect(container).toHaveTextContent(kg)
+      expect(container).toHaveTextContent(fat)
+      expect(container).toHaveTextContent(ms)
+      unmount()
+    } finally {
+      await i18n.changeLanguage(previous)
+    }
+  })
+
+  it('explains priority and displays zero body fat for a manual override', () => {
+    const weight = request({
+      tool: 'record_health_metric',
+      autoConfirmReason: 'sensitive_action',
+      summaryParams: { metric: 'weight_kg_override', value: '70.501 kg', date: '2026-03-04' },
+      preview: { arguments: { kg: 70.501, body_fat_pct: 0, override: true } },
+    })
+    const { container } = render(<ChatToolConfirm request={weight} onConfirmed={vi.fn()} onDeclined={vi.fn()} />)
+    expect(container).toHaveTextContent(/70,501 kg.*Körperfett 0 %.*Vorrang.*ersetzen/)
+    expect(container).toHaveTextContent('Bestätige die Änderung von Hand.')
+    expect(container).not.toHaveTextContent('Regel')
+  })
+})

@@ -10799,7 +10799,11 @@
           "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités"
         },
         "record_health_metric": {
-          "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}"
+          "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}",
+          "deep": "Sommeil profond {{minutes}} min",
+          "rem": "Sommeil paradoxal {{minutes}} min",
+          "fat": "Masse grasse {{percent}} %",
+          "override": "Ta saisie est prioritaire et peut remplacer une valeur existante."
         },
         "create_routing_profile_variant": {
           "summary": "Créer la variante de profil de routage « {{profile}} » à partir de « {{base}} »"
@@ -10824,11 +10828,11 @@
           "retired": "retiré"
         },
         "metric": {
-          "hrv_rmssd_override": "HRV (RMSSD) (remplacer la valeur existante)",
+          "hrv_rmssd_override": "HRV (RMSSD)",
           "hrv_rmssd": "HRV (RMSSD)",
-          "sleep_hours_override": "durée de sommeil (heures) (remplacer la valeur existante)",
-          "sleep_hours": "durée de sommeil (heures)",
-          "weight_kg_override": "poids (kg) (remplacer la valeur existante)",
+          "sleep_hours_override": "durée du sommeil",
+          "sleep_hours": "durée du sommeil",
+          "weight_kg_override": "poids (kg)",
           "weight_kg": "poids (kg)"
         },
         "description": {
