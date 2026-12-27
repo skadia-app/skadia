@@ -438,3 +438,21 @@ func executionEnvelopeTestDB(t *testing.T) (*database.DB, string) {
 	})
 	return &database.DB{Pool: pool}, userID
 }
+
+func TestValidateArgsExtremeExponents(t *testing.T) {
+	tool := BulkTagActivitiesTool()
+	for _, number := range []string{"4.2e2", "1e-3", "1e1001", "1E-1001", "1.1e-1000", "1e2000000", "2e+999999999999999999999999"} {
+		raw := json.RawMessage(`{"mode":"add","tag_name":"example","selection":{"min_distance_km":` + number + `}}`)
+		err := ValidateToolArgs(tool, raw)
+		if number == "4.2e2" || number == "1e-3" {
+			if err != nil {
+				t.Errorf("ordinary exponent: %v", err)
+			}
+		} else if err != agent.ToolInputError("number exponent is out of range") {
+			t.Errorf("extreme exponent: %v", err)
+		}
+	}
+	if err := ValidateToolArgs(tool, json.RawMessage(`{"mode":"add","tag_name":"example","prepared_criteria":{"values":[1e2000000]}}`)); err != agent.ToolInputError("number exponent is out of range") {
+		t.Errorf("array: %v", err)
+	}
+}
