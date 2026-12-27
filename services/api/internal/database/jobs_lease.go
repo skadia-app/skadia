@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Lease jobs are background_jobs rows that any API process may run and
@@ -390,7 +392,7 @@ func IsDeadlock(err error) bool {
 // shutting down. Errors in the data or
 // the statement (and every other SQLSTATE class) are not transient.
 func IsTransientDBError(err error) bool {
-	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+	if err == nil || dbaccount.Refused(err) || errors.Is(err, pgx.ErrNoRows) {
 		return false
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {

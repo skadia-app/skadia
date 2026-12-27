@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -383,6 +384,9 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 // isTransientFusionError reports whether trying again can help. An error without
 // SQLSTATE did not come from a statement, for example a lost connection.
 func isTransientFusionError(err error) bool {
+	if dbaccount.Refused(err) {
+		return false
+	}
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok {
 		return true
@@ -405,7 +409,7 @@ func isTransientFusionError(err error) bool {
 // an error that did not come from the server.
 func isFusionPairError(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return !ok || pgErr.Code == "57014"
+	return !dbaccount.Refused(err) && (!ok || pgErr.Code == "57014")
 }
 
 func (h *Handler) completeFusionJob(jobID string, failed bool, errorText string, opts database.CompleteJobOptions) {
