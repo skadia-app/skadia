@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -352,6 +353,30 @@ BEGIN
 END
 $$`); err != nil {
 		t.Fatalf("testdb.LockForRoleReplay: lock the tables: %v", err)
+	}
+}
+
+// UndoRoleDependencies prepares a locked role replay. The historical
+// transfer moves table grants only. Both replay suites must unwind the
+// later column grants, policies and views that depend on the role helper.
+// Each suite first undoes any grants specific to its starting schema.
+func UndoRoleDependencies(t testing.TB, tx pgx.Tx, dir string, prerequisites ...string) {
+	t.Helper()
+	topics := append(prerequisites, "sql_agent_data_areas",
+		"activity_zone_profile", "activity_measurement_reads", "contribution_outings",
+		"segments_of_counting_activities", "workshop_receipt_times_reader", "workshop_maintenance_reader")
+	for _, topic := range topics {
+		paths, err := filepath.Glob(filepath.Join(dir, "*_"+topic+".down.sql"))
+		if err != nil || len(paths) != 1 {
+			t.Fatalf("find %s downgrade: %v %v", topic, paths, err)
+		}
+		raw, err := os.ReadFile(paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), string(raw)); err != nil {
+			t.Fatalf("roll back %s: %v", topic, err)
+		}
 	}
 }
 
