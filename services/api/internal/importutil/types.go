@@ -85,6 +85,41 @@ type ImportResult struct {
 	Kinds []KindResult
 }
 
+// ReportActivity records a successful single-file import in the activity
+// counts and the import history. An enrichment can complete without adding
+// an activity.
+func (r *ImportResult) ReportActivity(ctx context.Context, tracker *database.ImportTracker, a *importer.ActivityResult, warning error) {
+	if a.Status == "skipped" {
+		r.Skipped++
+		tracker.Skipped(ctx, "duplicate", &a.ActivityID)
+		return
+	}
+	tracker.CompletedWithWarning(ctx, a.ActivityID, warning)
+	if a.ResumeStorage || a.Status == "created" {
+		r.Imported++
+	} else {
+		r.Skipped++
+	}
+}
+
+// ReportMultisport counts activities for a source with one entry per file.
+// The history keeps its one entry for the whole recording.
+func (r *ImportResult) ReportMultisport(ctx context.Context, tracker *database.ImportTracker, m *importer.MultisportResult) {
+	if m.Status == "skipped" {
+		r.Skipped++
+		tracker.Skipped(ctx, "duplicate", &m.ParentID)
+		return
+	}
+	tracker.Completed(ctx, m.ParentID)
+	for _, child := range m.Children {
+		if child.Status == "created" {
+			r.Imported++
+		} else {
+			r.Skipped++
+		}
+	}
+}
+
 // KindResult counts the items of one kind by what became of them.
 type KindResult struct {
 	Kind    string `json:"kind"`

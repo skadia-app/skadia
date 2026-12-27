@@ -46,9 +46,7 @@ type KomootImportParams struct {
 
 // KomootImportResult summarises the outcome of an import run.
 type KomootImportResult struct {
-	Imported        int
-	Skipped         int
-	Errors          []string
+	importutil.ImportResult
 	TourActivityMap map[int64]string // komoot_tour_id → activity.ID (for photo importer)
 }
 
@@ -150,19 +148,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 					continue
 				}
 				tracker.KeptEdits(ms.EditsKept)
-				if ms.Status == "skipped" {
-					tracker.Skipped(ctx, "duplicate", &ms.ParentID)
-					result.Skipped++
-				} else {
-					tracker.Completed(ctx, ms.ParentID)
-					for _, child := range ms.Children {
-						if child.Status == "created" {
-							result.Imported++
-						} else {
-							result.Skipped++
-						}
-					}
-				}
+				result.ReportMultisport(ctx, tracker, ms)
 				continue
 			}
 		}
@@ -212,17 +198,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			tracker.Error(ctx, processErr)
 			continue
 		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			continue
-		}
-		tracker.Completed(ctx, actResult.ActivityID)
-		if actResult.ResumeStorage || actResult.Status == "created" {
-			result.Imported++
-		} else {
-			result.Skipped++
-		}
+		result.ReportActivity(ctx, tracker, actResult, nil)
 	}
 
 	slog.Info("komoot activities import done",

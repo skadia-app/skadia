@@ -385,17 +385,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
 		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			continue
-		}
-		tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
-		if actResult.ResumeStorage || actResult.Status == "created" {
-			result.Imported++
-		} else {
-			result.Skipped++
-		}
+		result.ReportActivity(ctx, tracker, actResult, trackWarning)
 	}
 
 	slog.Info("strava activities import done",

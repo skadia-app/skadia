@@ -246,20 +246,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				tracker.KeptEdits(msResult.EditsKept)
 				importutil.AddEditsReview(&result.Review, day, msResult.EditsKept)
 				importutil.AddGearReview(&result.Review, day, msResult.Status, gearOpen, msResult.Gear)
-				if msResult.Status == "skipped" {
-					result.Skipped++
-					tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
-				} else {
-					for _, child := range msResult.Children {
-						if child.Status == "created" {
-							result.Imported++
-						} else {
-							result.Skipped++
-						}
-					}
-					slog.Info("garmin activities: multisport imported", "sessions", len(sessions))
-					tracker.Completed(ctx, msResult.ParentID)
-				}
+				result.ReportMultisport(ctx, tracker, msResult)
 				continue
 			}
 
@@ -329,17 +316,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			result.Fail(importutil.FailedProcessing, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(processErr)))
 			continue
 		}
-		if actResult.Status == "skipped" {
-			result.Skipped++
-			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
-			continue
-		}
-		tracker.Completed(ctx, actResult.ActivityID)
-		if actResult.ResumeStorage || actResult.Status == "created" {
-			result.Imported++
-		} else {
-			result.Skipped++
-		}
+		result.ReportActivity(ctx, tracker, actResult, nil)
 	}
 
 	if err := links.store(ctx, params); err != nil {
