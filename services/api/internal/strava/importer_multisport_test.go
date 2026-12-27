@@ -38,6 +38,11 @@ func (c *countingShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, r 
 // multisportFIT returns a recording with a cycling and a running leg.
 func multisportFIT(t *testing.T, start time.Time, serial uint32) []byte {
 	t.Helper()
+	return twoSessionFIT(t, start, serial, false)
+}
+
+func twoSessionFIT(t *testing.T, start time.Time, serial uint32, profileChange bool) []byte {
+	t.Helper()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
 	fileID.TimeCreated = start
@@ -53,6 +58,9 @@ func multisportFIT(t *testing.T, start time.Time, serial uint32) []byte {
 		}
 		leg := mesgdef.NewSession(nil)
 		leg.Sport = legSport
+		if profileChange && i == 1 {
+			leg.Sport, leg.SubSport = typedef.SportCycling, typedef.SubSportMountain
+		}
 		leg.StartTime = at
 		leg.Timestamp = at.Add(30 * time.Second)
 		leg.TotalElapsedTime = 30000

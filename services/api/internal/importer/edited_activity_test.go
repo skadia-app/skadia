@@ -253,7 +253,7 @@ func TestOtherRecordingKeepsEditedMultisportLeg(t *testing.T) {
 			legs[0], legs[0].FileHash = e.otherRecording(), ""
 		}
 		legs[1].SportType = "running"
-		res, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: strategy, GarminActivityID: 4711})
+		res, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "fit", "legs.fit", ImportMetadata{ConflictStrategy: strategy, GarminActivityID: 4711})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,7 +364,7 @@ func TestMultisportImportWithUnusableEdit(t *testing.T) {
 					second.Streams[i].Time = second.Streams[i].Time.Add(2 * time.Hour)
 				}
 				second.StartedAt, second.EndedAt, second.SportType = later, later.Add(ivDurationS*time.Second), "running"
-				return e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{first, second}, nil, "recording", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: strategy})
+				return e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{first, second}, nil, "recording", "fit", "legs.fit", ImportMetadata{ConflictStrategy: strategy})
 			}
 			res, err := run("")
 			if err != nil || len(res.Children) != 2 {

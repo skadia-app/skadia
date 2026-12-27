@@ -54,6 +54,19 @@ type FinishError struct {
 func (e *FinishError) Error() string { return e.Err.Error() }
 func (e *FinishError) Unwrap() error { return e.Err }
 
+// OriginalStorageError lets each source keep its storage diagnostics.
+func OriginalStorageError(err error) error {
+	if stage, ok := errors.AsType[*FinishError](err); ok && stage.Storage {
+		return stage.Err
+	}
+	return nil
+}
+
+func PendingProcessing(err error) bool {
+	stage, ok := errors.AsType[*FinishError](err)
+	return ok && stage.Pending
+}
+
 type recordingDecision struct {
 	oldFile, oldHash, pending, content                              string
 	protected, later, current, replace, resume, editsKept, linkOnly bool

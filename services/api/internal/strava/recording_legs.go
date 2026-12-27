@@ -142,11 +142,13 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 	if l.whole >= 0 {
 		l.single = l.whole
 	}
-	store, failed := file.store(params, importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions))
-	meta.StoreOriginal = store
-	l.MultisportResult, err = params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, file.content, file.hash, "", "fit", file.name, meta)
+	meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, file.name, file.hash, file.content, importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions))
+	l.MultisportResult, err = params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, file.content, file.hash, "fit", file.name, meta)
 	if err != nil {
-		return nil, failed(), err
+		if importer.OriginalStorageError(err) != nil {
+			return nil, importutil.FailedFileNotStored, err
+		}
+		return nil, importutil.FailedEntryNotSaved, err
 	}
 	for _, session := range sessions {
 		l.gear = append(l.gear, session.ImportGearOutcome)

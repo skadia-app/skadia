@@ -15,21 +15,24 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
 // MultisportResult describes the recording as a whole. ParentID may identify
 // an unsplit activity imported before profile changes produced separate legs.
 type MultisportResult struct {
-	ParentID      string
-	ParentCreated bool
-	Completed     bool // finished the first import of this recording, which had been interrupted
-	Status        string
-	Children      []*ActivityResult // one per session, none if unsplit or kept without a look at the legs
-	Unsplit       bool              // An earlier import stored the recording as one activity.
-	IDTaken       bool              // Strava's ID of the recording belongs to another activity and stayed there.
-	EditsKept     bool              // The user trimmed or split a part, so this other recording did not replace the stored one.
-	Gear          model.GearOutcome // of the recording and all its legs
+	RecordingStored   bool // the active, linked original contains this recording
+	RecordingReplaced bool // the import accepted a different recording
+	ParentID          string
+	ParentCreated     bool
+	Completed         bool // finished the first import of this recording, which had been interrupted
+	Status            string
+	Children          []*ActivityResult // one per session, none if unsplit or kept without a look at the legs
+	Unsplit           bool              // An earlier import stored the recording as one activity.
+	IDTaken           bool              // Strava's ID of the recording belongs to another activity and stayed there.
+	EditsKept         bool              // The user trimmed or split a part, so this other recording did not replace the stored one.
+	Gear              model.GearOutcome // of the recording and all its legs
 }
 
 // MultisportSessionHash identifies a leg by its position in the parsed FIT,
@@ -139,7 +142,6 @@ func (s *Service) ProcessMultisport(
 	sessions []*model.ActivityData,
 	fileBytes []byte,
 	fileHash string,
-	fileID string,
 	format string,
 	filename string,
 	meta ImportMetadata,
@@ -239,52 +241,46 @@ func (s *Service) ProcessMultisport(
 		meta.StravaActivityID = legIDs[0]
 		key.StravaActivityID = &meta.StravaActivityID
 	}
-	if !result.ParentCreated {
-		// An interrupted import, possibly of another service, is completed with
-		// any strategy.
-		mayFill := resuming || meta.ConflictStrategy != StrategySkip
-		storedHash := fileHash
-		if parent.FileHash != nil {
-			storedHash = *parent.FileHash
-		}
-		var commutes []string
-		for i, leg := range sessions {
-			if mayFill && leg.IsCommute && len(legIDs) == 0 {
-				commutes = append(commutes, MultisportSessionHash(storedHash, i))
-			}
-		}
-		changed, taken, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
+	sameFile := textOf(parent.FileHash) == fileHash
+	if parent.FileID != nil && sameFile {
+		result.RecordingStored, err = s.DB.HasRecordingOriginal(ctx, userID, parent.ID, fileHash)
 		if err != nil {
-			return nil, fmt.Errorf("link recording identifiers: %w", err)
+			return nil, err
 		}
-		if taken {
-			result.IDTaken, meta.StravaActivityID = true, 0
-		}
-		if mayFill && describes(meta, parent) {
-			filled, err := s.fillMissingDescription(ctx, parent, meta.RecordingDescription)
-			if err != nil {
-				return nil, err
-			}
-			changed = changed || filled
-		}
-		if changed {
-			result.Status = "enriched"
-			s.reconcileStoredActivity(ctx, parent)
+		// An unsplit replacement or retry goes through FinishActivity below.
+		if !result.Unsplit || !resuming && meta.ConflictStrategy != StrategyReplaceAll {
+			defer s.archiveDisplaced(ctx, userID, parent.ID, fileHash)
 		}
 	}
-	// storeOriginal stores the file once it is certain that it is needed.
+	missing := sameFile && parent.FileID == nil && (result.ParentCreated || resuming || meta.ConflictStrategy != StrategySkip)
+	var fileID string
 	storeOriginal := func() error {
-		if fileID != "" || meta.StoreOriginal == nil {
-			return nil
+		link := database.ActivityOriginalLink{
+			UserID: userID, ActivityID: parent.ID, Format: format, Filename: filename,
+			RequireMultisport: !result.Unsplit, RequireFileHash: &fileHash,
+			RequireActiveContent: &fileHash, OnlyIfUnlinked: missing,
 		}
-		storedID, err := meta.StoreOriginal(ctx)
-		if err != nil {
-			return fmt.Errorf("store multisport original: %w", err)
+		var err error
+		fileID, err = s.storeMultisportOriginal(ctx, link, meta.SaveOriginal, parent)
+		if err == nil && missing {
+			result.RecordingStored = fileID != ""
 		}
-		fileID = storedID
-		return nil
+		return err
+	}
+	backfill := func() error {
+		return s.backfillRecording(ctx, parent, key, &meta, result, sessions, len(legIDs) > 0)
 	}
 	if parent.SportType != "multisport" {
+		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
+			if missing {
+				if err := storeOriginal(); err != nil {
+					return result, err
+				}
+			}
+			if err := backfill(); err != nil {
+				return nil, err
+			}
+		}
 		// Re-uploading a legacy merged recording must not change its shape
 		// or apply an individual leg over the stored activity.
 		gear := recordingGear(meta, sessions)
@@ -323,6 +319,11 @@ func (s *Service) ProcessMultisport(
 			}
 		}
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll || result.EditsKept {
+			if result.EditsKept {
+				if err := backfill(); err != nil {
+					return nil, err
+				}
+			}
 			activity, err := s.enrichRecordingPart(ctx, userID, parent.ID, nil, merged[0], meta, false)
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
@@ -333,24 +334,28 @@ func (s *Service) ProcessMultisport(
 			}
 			return result, nil
 		}
-		if err := storeOriginal(); err != nil {
+		// Check ownership without backfilling before storage. A colliding
+		// source ID must not divert a retry away from this recording.
+		candidate := meta
+		if _, err := candidate.excludeForeignIDs(ctx, s.DB, userID, parent.ID); err != nil {
 			return nil, err
 		}
-		if parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
-			return nil, fmt.Errorf("cannot replace merged recording without storing its original")
+		result.IDTaken = meta.StravaActivityID > 0 && candidate.StravaActivityID == 0
+		candidate.recordingID = parent.ID
+		if meta.RecordingDescription != "" {
+			merged[0].Description = meta.RecordingDescription
 		}
-		act, err := s.ProcessActivity(ctx, userID, merged[0], fileBytes, meta)
+		if len(legIDs) == 0 && slices.ContainsFunc(sessions, func(leg *model.ActivityData) bool { return leg.IsCommute }) {
+			merged[0].IsCommute = true
+		}
+		act, err := s.FinishActivity(ctx, userID, merged[0], fileBytes, format, filename, candidate)
 		if err != nil {
+			return result, err
+		}
+		if err := backfill(); err != nil {
 			return nil, err
 		}
-		if act.ActivityID != parent.ID {
-			return nil, fmt.Errorf("recording identity changed during import")
-		}
-		if act.ShouldPostProcess() {
-			if err := s.PostProcess(ctx, userID, parent.ID, merged[0], fileID, format, filename, act.Origin()); err != nil {
-				return nil, err
-			}
-		}
+		result.RecordingStored, result.RecordingReplaced, result.Completed = act.RecordingStored, act.RecordingReplaced, act.Completed
 		result.Status, result.Gear = act.Status, merged[0].ImportGearOutcome
 		return result, nil
 	}
@@ -369,7 +374,7 @@ func (s *Service) ProcessMultisport(
 		result.Completed = !different
 	}
 	if different && meta.ConflictStrategy == StrategySkip {
-		return result, nil
+		return result, backfill()
 	}
 
 	existing := map[string]*model.Activity{}
@@ -426,27 +431,24 @@ func (s *Service) ProcessMultisport(
 		}
 		replace = !result.EditsKept
 	}
-	// An identical file needs no second copy. A caller that stored it already
-	// still gets it linked.
-	linkOriginal := !different && (parent.FileID == nil || (meta.ConflictStrategy == StrategyReplaceAll && fileID != ""))
-	if replace || linkOriginal {
+	// A failed leg leaves the new original staged for a retry by owner and
+	// content. Only a recording with all its legs can displace the old file.
+	if replace || missing {
 		if err := storeOriginal(); err != nil {
-			return nil, err
+			return result, err
 		}
 	}
 	if replace && parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
-		return nil, fmt.Errorf("cannot replace multisport recording without storing its original")
+		return result, &FinishError{Err: fmt.Errorf("cannot replace multisport recording without storing its original"), Storage: true}
+	}
+	if err := backfill(); err != nil {
+		return nil, err
 	}
 	if replace && !resuming {
 		if err := s.DB.BeginMultisportReplacement(ctx, parent, fileHash, oldHashes); err != nil {
 			return nil, fmt.Errorf("begin multisport replacement: %w", err)
 		}
 		parent.ImportPendingHash = &fileHash
-	}
-	if linkOriginal && s.ShadowFS != nil && fileID != "" {
-		if err := s.DB.LinkActivityOriginalFile(ctx, parent.ID, fileID, format, filename); err != nil {
-			return nil, fmt.Errorf("link multisport original: %w", err)
-		}
 	}
 	// Never publish a mixture of old and new legs. A failed import keeps
 	// totals unavailable until the recording is successfully aggregated.
@@ -542,9 +544,15 @@ func (s *Service) ProcessMultisport(
 	}
 	if replace {
 		result.Status = "replaced"
+		if fileID != "" && parent.FileID != nil {
+			// Registered before the parent lock. Its deferred release runs first.
+			defer s.archiveImport(ctx, userID, parent.ID, *parent.FileID, shadowfs.FileRecord{ID: fileID, Reused: true})
+		}
 		if err := s.DB.ReplaceMultisportOriginal(ctx, parent, fileHash, fileID, format, filename, oldHashes, newHashes); err != nil {
 			return nil, fmt.Errorf("replace multisport original: %w", err)
 		}
+		result.RecordingStored = fileID != ""
+		result.RecordingReplaced = true
 	}
 	// A recording container has totals from the legs but no independent
 	// stream. Only a recording with post-processing runs the two rule phases.
@@ -563,6 +571,7 @@ func (s *Service) ProcessMultisport(
 	if err != nil {
 		return nil, err
 	}
+	gearFinished := false
 	defer unlockParent()
 	// An import that is being completed gets the gear it would have got at once.
 	withLegs := result.ParentCreated || resuming
@@ -582,7 +591,6 @@ func (s *Service) ProcessMultisport(
 		return nil, err
 	}
 	result.Gear.Add(outcome)
-	gearFinished := false
 	defer func() {
 		if !gearFinished {
 			s.abortGearImport(ctx, userID, parent.ID)
@@ -641,4 +649,75 @@ func (s *Service) ProcessMultisport(
 	}
 	gearFinished = true
 	return result, nil
+}
+
+// Missing originals can be linked immediately. A replacement must wait
+// until every leg is complete before publishing the new link.
+func (s *Service) storeMultisportOriginal(ctx context.Context, link database.ActivityOriginalLink, store OriginalStore, parent *model.Activity) (string, error) {
+	if store == nil {
+		return "", nil
+	}
+	file, err := store.save(ctx, link.ActivityID, textOf(parent.FileID))
+	if err != nil {
+		return "", &FinishError{Err: fmt.Errorf("store multisport original: %w", err), Storage: true}
+	}
+	if !link.OnlyIfUnlinked {
+		return file.ID, nil
+	}
+	unlock, err := s.acquirePostProcessLocks(ctx, link.ActivityID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	link.FileID = file.ID
+	linked, err := s.DB.LinkActivityOriginalFileWithOptions(ctx, link)
+	if err != nil {
+		return "", fmt.Errorf("link multisport original: %w", err)
+	}
+	if !linked {
+		return "", database.ErrRecordingChanged
+	}
+	if parent.ImportPendingHash == nil {
+		s.writeLinkedCompanion(ctx, link.UserID, link.ActivityID, file.ID)
+	}
+	return file.ID, nil
+}
+
+func (s *Service) backfillRecording(ctx context.Context, parent, key *model.Activity, meta *ImportMetadata, result *MultisportResult, sessions []*model.ActivityData, hasLegIDs bool) error {
+	if result.ParentCreated {
+		return nil
+	}
+	// An interrupted import, possibly of another service, is completed with
+	// any strategy.
+	mayFill := parent.ImportPendingHash != nil || meta.ConflictStrategy != StrategySkip
+	storedHash := textOf(key.FileHash)
+	if parent.FileHash != nil {
+		storedHash = *parent.FileHash
+	}
+	var commutes []string
+	for i, leg := range sessions {
+		if mayFill && leg.IsCommute && !hasLegIDs {
+			commutes = append(commutes, MultisportSessionHash(storedHash, i))
+		}
+	}
+	changed, taken, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
+	if err != nil {
+		return fmt.Errorf("link recording identifiers: %w", err)
+	}
+	sameActivity := describes(*meta, parent)
+	if taken {
+		result.IDTaken, meta.StravaActivityID = true, 0
+	}
+	if mayFill && sameActivity {
+		filled, err := s.fillMissingDescription(ctx, parent, meta.RecordingDescription)
+		if err != nil {
+			return err
+		}
+		changed = changed || filled
+	}
+	if changed {
+		result.Status = "enriched"
+		s.reconcileStoredActivity(ctx, parent)
+	}
+	return nil
 }

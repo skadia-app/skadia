@@ -242,32 +242,14 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 			msTracker.Processing(ctx)
 			msTracker.SetFileHash(ctx, hashStr)
 
-			// Upload file to ShadowFS.
-			var msFileID string
-			rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "activity",
-				ContentType: "application/octet-stream",
-				FileName:    filename,
-				SizeBytes:   int64(len(fileBytes)),
-				FileHash:    hashStr,
-				Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "url_import", sessions)),
-			}, bytes.NewReader(fileBytes))
-			if putErr != nil {
+			store := importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput(format, "url_import", sessions))
+			msResult, msErr := h.ImportService.ProcessMultisport(ctx, userID, sessions, fileBytes, hashStr, format, filename,
+				importer.ImportMetadata{SourcePlatform: "url", ConflictStrategy: conflictStrategy, SaveOriginal: store})
+			if putErr := importer.OriginalStorageError(msErr); putErr != nil {
 				slog.Error("import_url: ShadowFS.Put multisport failed", "reason", importdiag.LogReason(putErr))
 				msTracker.Error(ctx, fmt.Errorf("ShadowFS upload: %w", putErr))
 				return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
 			}
-			msFileID = rec.ID
-
-			msResult, msErr := h.ImportService.ProcessMultisport(
-				ctx, userID, sessions, fileBytes, hashStr,
-				msFileID, format, filename,
-				importer.ImportMetadata{
-					SourcePlatform:   "url",
-					ConflictStrategy: conflictStrategy,
-				},
-			)
 			if msErr != nil {
 				msTracker.Error(ctx, fmt.Errorf("process multisport: %w", msErr))
 				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(msErr)}

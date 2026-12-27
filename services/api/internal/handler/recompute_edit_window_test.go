@@ -40,10 +40,10 @@ func (m editWindowShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, d
 	if _, err := m.pool.Exec(ctx, `
 		INSERT INTO user_files
 			(id, user_id, file_type, storage_backend, storage_path, content_type, file_name,
-			 size_bytes, has_sidecar, is_renaming, status, parent_type, parent_id)
-		VALUES ($1, $2, $3, 'local', $4, $5, $6, $7, false, false, 'active', $8, $9)`,
+			 size_bytes, has_sidecar, is_renaming, status, parent_type, parent_id, file_hash)
+		VALUES ($1, $2, $3, 'local', $4, $5, $6, $7, false, false, 'active', $8, $9, NULLIF($10, ''))`,
 		id, entry.UserID, entry.FileType, "/synthetic/"+id, entry.ContentType, entry.FileName,
-		len(raw), entry.ParentType, entry.ParentID); err != nil {
+		len(raw), entry.ParentType, entry.ParentID, entry.FileHash); err != nil {
 		return shadowfs.FileRecord{}, err
 	}
 	m.mu.Lock()

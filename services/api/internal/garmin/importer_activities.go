@@ -229,32 +229,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					continue
 				}
 
-				// Defer ShadowFS.Put until ProcessMultisport confirms the original
-				// must actually be persisted (skipping duplicates without writing).
-				failure := importutil.FailedEntryNotSaved
-				if params.ShadowFS != nil {
-					safeName := filepath.Base(ref.fileName) // L47: sanitize
-					tags := shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
-					meta.StoreOriginal = func(putCtx context.Context) (string, error) {
-						rec, putErr := params.ShadowFS.Put(putCtx, shadowfs.FileEntry{
-							UserID:      params.UserID,
-							FileType:    "activity",
-							ContentType: "application/octet-stream",
-							FileName:    safeName,
-							SizeBytes:   int64(len(fileBytes)),
-							FileHash:    hashStr,
-							Tags:        tags,
-						}, bytes.NewReader(fileBytes))
-						if putErr != nil {
-							failure = importutil.FailedFileNotStored
-							return "", putErr
-						}
-						return rec.ID, nil
-					}
-				}
-
-				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "", "fit", ref.fileName, meta)
+				meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
+				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "fit", ref.fileName, meta)
 				if msErr != nil {
+					failure := importutil.FailedEntryNotSaved
+					if importer.OriginalStorageError(msErr) != nil {
+						failure = importutil.FailedFileNotStored
+					}
 					reason := importutil.SafeErrorReason(msErr)
 					slog.Warn("garmin activities: multisport import failed", "module", "activities", "index", current, "format", format, "sessions", len(sessions), "reason", importutil.LogReason(msErr))
 					result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -622,5 +623,83 @@ func TestFinishReleasesSlotsBeforeStoringAndContinuingParts(t *testing.T) {
 	var complete int
 	if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM activities WHERE user_id=$1 AND import_pending_hash IS NULL`, e.user).Scan(&complete); err != nil || complete != total+2 {
 		t.Fatalf("complete=%d: %v", complete, err)
+	}
+}
+
+func TestMultisportOriginalRetry(t *testing.T) {
+	for _, backend := range []string{"local", "s3"} {
+		for _, replace := range []bool{false, true} {
+			for _, step := range []string{"storage", "stored", "leg", "completion", "parent", "complete"} {
+				t.Run(fmt.Sprintf("%s/replace-%t/%s", backend, replace, step), func(t *testing.T) {
+					e := finishEnv(t, backend, 0)
+					run := func(ctx context.Context, body string, save OriginalStore) (*MultisportResult, error) {
+						legs := []*model.ActivityData{retryLeg(ivStart), retryLeg(ivStart.Add(time.Minute))}
+						legs[1].SportType = "running"
+						return e.svc.ProcessMultisport(ctx, e.user, legs, []byte(body), finishHash(body), "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategyReplaceAll, GarminActivityID: 501, SaveOriginal: save})
+					}
+					if replace {
+						if _, err := run(e.ctx, "A", e.original("A")); err != nil {
+							t.Fatal(err)
+						}
+					}
+					ctx, cancel := context.WithCancel(e.ctx)
+					defer cancel()
+					save := e.original("B")
+					remove := func() {}
+					switch step {
+					case "storage":
+						save = func(context.Context, string, string) (shadowfs.FileRecord, error) {
+							return shadowfs.FileRecord{}, io.ErrUnexpectedEOF
+						}
+					case "stored":
+						save = func(ctx context.Context, id, credit string) (shadowfs.FileRecord, error) {
+							rec, err := e.original("B")(ctx, id, credit)
+							cancel()
+							return rec, err
+						}
+					case "leg":
+						remove = e.failTrackAt(ivStart.Add(time.Minute))
+					case "parent":
+						fs := e.svc.ShadowFS
+						e.svc.ShadowFS = interruptedArchive{fs}
+						fn := "fail_parent_" + e.user[:8]
+						e.exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected completion failure'; END $$;
+						CREATE TRIGGER ` + fn + ` BEFORE UPDATE OF import_pending_hash ON activities FOR EACH ROW
+						WHEN (OLD.user_id = '` + e.user + `'::uuid AND OLD.sport_type='multisport' AND NEW.import_pending_hash IS NULL)
+						EXECUTE FUNCTION ` + fn + `()`)
+						remove = sync.OnceFunc(func() {
+							e.svc.ShadowFS = fs
+							e.exec("DROP TRIGGER " + fn + " ON activities; DROP FUNCTION " + fn + "()")
+						})
+						t.Cleanup(remove)
+					case "completion":
+						remove = e.failCompletion()
+					case "complete":
+						fs := e.svc.ShadowFS
+						e.svc.ShadowFS = interruptedArchive{fs}
+						remove = func() { e.svc.ShadowFS = fs }
+					}
+					_, err := run(ctx, "B", save)
+					if (err == nil) != (step == "complete") {
+						t.Fatalf("first run: %v", err)
+					}
+					remove()
+					result, err := run(e.ctx, "B", e.original("B"))
+					if err != nil || !result.RecordingStored || result.RecordingReplaced != (replace && step != "complete" && step != "parent") {
+						t.Fatalf("retry: %+v %v", result, err)
+					}
+					id := e.assertOriginal("B")
+					children, err := e.db.GetChildActivities(e.ctx, id)
+					if err != nil || len(children) != 2 {
+						t.Fatalf("legs: %v", err)
+					}
+					for _, leg := range children {
+						if leg.ImportPendingHash != nil || leg.FileID != nil {
+							t.Fatal("unfinished leg or separate original")
+						}
+					}
+				})
+			}
+		}
 	}
 }

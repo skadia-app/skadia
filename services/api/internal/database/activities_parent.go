@@ -306,7 +306,12 @@ func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activ
 		if err := lockRecordingTx(ctx, tx, parent.UserID, parent.ID); err != nil {
 			return err
 		}
+		var content *string
+		if parent.ImportPendingHash != nil && fileID != "" {
+			content = &fileHash
+		}
 		linked, err := LinkActivityOriginalFileTx(ctx, tx, ActivityOriginalLink{
+			RequireActiveContent:  content,
 			UserID:                parent.UserID,
 			ActivityID:            parent.ID,
 			FileID:                fileID,

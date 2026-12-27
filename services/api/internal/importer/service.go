@@ -746,6 +746,9 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 		return "", false, fmt.Errorf("duplicate check: %w", err)
 	}
 
+	if meta.recordingID != "" && (match == nil || match.ExistingActivityID != meta.recordingID) {
+		return "", false, database.ErrRecordingChanged
+	}
 	if match != nil {
 		return match.ExistingActivityID, false, nil
 	}

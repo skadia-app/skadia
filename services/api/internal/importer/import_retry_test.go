@@ -151,7 +151,7 @@ func TestMultisportRetryPendingAndMissingLegs(t *testing.T) {
 				if replace && hash == "incoming" && strategy == StrategySkip {
 					tourID = 0 // The retry came from a file upload.
 				}
-				return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "sample.fit", ImportMetadata{
+				return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "fit", "sample.fit", ImportMetadata{
 					ConflictStrategy: strategy, KomootTourID: tourID, RecordingTitle: "Morning ride", ImportGearIDs: []string{bike.ID},
 				})
 			}

@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -32,7 +31,7 @@ func TestMultisportRecordingIdentity(t *testing.T) {
 		if hash == "changed" {
 			legs[0].AvgHeartRate = 143
 		}
-		return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "profiles.fit", ImportMetadata{ConflictStrategy: strategy, StravaActivityID: id})
+		return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "fit", "profiles.fit", ImportMetadata{ConflictStrategy: strategy, StravaActivityID: id})
 	}
 	legacy := makeLegs()[0]
 	legacy.FileHash = "legacy"
@@ -114,7 +113,7 @@ func (b brick) process(strategy ConflictStrategy, meta ImportMetadata, describe 
 		d(legs)
 	}
 	meta.SourcePlatform, meta.ConflictStrategy, meta.PreserveExistingSport = "strava", strategy, true
-	result, err := b.svc.ProcessMultisport(b.ctx, b.user, legs, nil, b.hash, "", "fit", "brick.fit", meta)
+	result, err := b.svc.ProcessMultisport(b.ctx, b.user, legs, nil, b.hash, "fit", "brick.fit", meta)
 	if err != nil || len(result.Children) != 2 {
 		b.t.Fatalf("%+v = %+v, %v", meta, result, err)
 	}
@@ -274,7 +273,7 @@ func TestMultisportRecordingDetection(t *testing.T) {
 			}
 			importMulti := func() *MultisportResult {
 				legs := []*model.ActivityData{ride(0, 120, false), ride(130, 250, true)}
-				result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multi-trip", "", "fit", "trip.fit", ImportMetadata{GarminActivityID: 12345, ConflictStrategy: StrategySkip})
+				result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multi-trip", "fit", "trip.fit", ImportMetadata{GarminActivityID: 12345, ConflictStrategy: StrategySkip})
 				if err != nil || len(result.Children) != 2 {
 					t.Fatalf("multisport import = %+v, %v", result, err)
 				}
@@ -374,7 +373,7 @@ func TestMultisportAssignsGearToItsPart(t *testing.T) {
 	if rest, open := AssignRecordedGear(legs, []model.Gear{*bike}, true, false); open || len(rest) > 0 {
 		t.Fatal("gear left open")
 	}
-	result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "gear", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+	result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "gear", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +405,7 @@ func TestTier1LegacyLegComparesWallTime(t *testing.T) {
 		leg.Streams = append(leg.Streams, model.StreamPoint{Time: at, Lat: &p.Lat, Lng: &p.Lng})
 	}
 	run := &model.ActivityData{FileFormat: "fit", SportType: "running", StartedAt: end, EndedAt: end.Add(time.Hour), ElapsedTimeS: 3600}
-	multi, err := e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg, run}, nil, "legacy-window", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+	multi, err := e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg, run}, nil, "legacy-window", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
 	if err != nil || len(multi.Children) != 2 {
 		t.Fatalf("import: %+v, %v", multi, err)
 	}
@@ -438,22 +437,10 @@ func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) 
 	}
 
 	var storeCalls int
-	storeOriginal := func(ctx context.Context) (string, error) {
+	storeOriginal := func(ctx context.Context, owner, previous string) (shadowfs.FileRecord, error) {
 		storeCalls++
-		rec, putErr := ufs.Put(ctx, shadowfs.FileEntry{
-			UserID:      e.user,
-			FileType:    "activity",
-			ContentType: "application/octet-stream",
-			FileName:    "multi.fit",
-			SizeBytes:   4,
-			FileHash:    "multi-deferred",
-		}, bytes.NewReader([]byte("test")))
-		if putErr != nil {
-			return "", putErr
-		}
-		return rec.ID, nil
+		return e.original("test")(ctx, owner, previous)
 	}
-
 	makeLegs := func() []*model.ActivityData {
 		return []*model.ActivityData{
 			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 120, MovingTimeS: 120, DistanceM: 1000},
@@ -461,12 +448,12 @@ func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) 
 		}
 	}
 
-	first, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, "multi-deferred", "", "fit", "multi.fit", ImportMetadata{
+	first, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, finishHash("test"), "fit", "multi.fit", ImportMetadata{
 		GarminActivityID: 777001,
 		SourcePlatform:   "garmin",
 		ConflictStrategy: StrategyEnrichMissing,
 		ImportGearIDs:    []string{gear.ID},
-		StoreOriginal:    storeOriginal,
+		SaveOriginal:     storeOriginal,
 	})
 	if err != nil {
 		t.Fatalf("first ProcessMultisport: %v", err)
@@ -488,21 +475,28 @@ func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) 
 
 	// Duplicate re-imports (skip and enrich_missing) must NOT call StoreOriginal again.
 	for _, strategy := range []ConflictStrategy{StrategySkip, StrategyEnrichMissing} {
-		dup, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, "multi-deferred", "", "fit", "multi.fit", ImportMetadata{
+		dup, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, finishHash("test"), "fit", "multi.fit", ImportMetadata{
 			GarminActivityID: 777001,
 			SourcePlatform:   "garmin",
 			ConflictStrategy: strategy,
 			ImportGearIDs:    []string{gear.ID},
-			StoreOriginal:    storeOriginal,
+			SaveOriginal:     storeOriginal,
 		})
 		if err != nil {
 			t.Fatalf("duplicate ProcessMultisport(%s): %v", strategy, err)
 		}
-		if dup.ParentCreated || dup.ParentID != first.ParentID {
+		if dup.ParentCreated || dup.ParentID != first.ParentID || !dup.RecordingStored || dup.RecordingReplaced {
 			t.Fatalf("duplicate (%s) = %+v, want existing parent %s", strategy, dup, first.ParentID)
 		}
 		if storeCalls != 1 {
 			t.Fatalf("storeCalls after duplicate (%s) = %d, want 1", strategy, storeCalls)
+		}
+	}
+	for _, update := range []string{"status='archived'", "status='active', file_hash='mismatch'"} {
+		e.exec("UPDATE user_files SET "+update+" WHERE id=$1", *parent.FileID)
+		res, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, finishHash("test"), "fit", "multi.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+		if err != nil || res.RecordingStored || res.RecordingReplaced {
+			t.Fatalf("invalid original: %+v %v", res, err)
 		}
 	}
 }
@@ -531,7 +525,7 @@ func TestRepeatedMultisportImportFillsOnlyMissingGear(t *testing.T) {
 		if meta.ConflictStrategy == "" {
 			meta.ConflictStrategy = StrategyEnrichMissing
 		}
-		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "multi.fit", meta)
+		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "fit", "multi.fit", meta)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -600,7 +594,7 @@ func TestRepeatedMultisportImportAddsMissingSportDetails(t *testing.T) {
 			leg.StartedAt = ivStart.Add(time.Duration(i) * time.Minute)
 			leg.EndedAt = leg.StartedAt.Add(time.Minute)
 		}
-		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "leg details", "", "fit", "multi.fit",
+		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "leg details", "fit", "multi.fit",
 			ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategyEnrichMissing, PreserveExistingSport: true})
 		if err != nil {
 			t.Fatal(err)

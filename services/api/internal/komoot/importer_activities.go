@@ -140,22 +140,9 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 				for _, leg := range sessions {
 					applyTourMetadata(leg, tour)
 				}
-				var fileID string
-				if p.ShadowFS != nil {
-					rec, putErr := p.ShadowFS.Put(ctx, shadowfs.FileEntry{
-						UserID: p.UserID, FileType: "activity", ContentType: "application/octet-stream", FileName: filename,
-						SizeBytes: int64(len(fileBytes)), FileHash: hashStr,
-						Tags: shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "komoot", sessions)),
-					}, bytes.NewReader(fileBytes))
-					if putErr != nil {
-						tracker.Error(ctx, putErr)
-						result.Errors = append(result.Errors, putErr.Error())
-						continue
-					}
-					fileID = rec.ID
-				}
-				ms, msErr := p.ImportService.ProcessMultisport(ctx, p.UserID, sessions, fileBytes, hashStr, fileID, format, filename,
-					importer.ImportMetadata{KomootTourID: tour.ID, RecordingTitle: tour.Name, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
+				store := importer.RecordingStore(p.ShadowFS, p.UserID, filename, hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput(format, "komoot", sessions))
+				ms, msErr := p.ImportService.ProcessMultisport(ctx, p.UserID, sessions, fileBytes, hashStr, format, filename,
+					importer.ImportMetadata{SaveOriginal: store, KomootTourID: tour.ID, RecordingTitle: tour.Name, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
 				if msErr != nil {
 					tracker.Error(ctx, msErr)
 					result.Errors = append(result.Errors, msErr.Error())

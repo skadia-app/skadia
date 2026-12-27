@@ -201,7 +201,7 @@ func TestRecordedGearOfLegs(t *testing.T) {
 				{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 500, ImportGearIDs: leg},
 				{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60, DistanceM: 200},
 			}
-			result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "legs", "", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: strategy, ImportGearIDs: whole})
+			result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "legs", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: strategy, ImportGearIDs: whole})
 			if err != nil {
 				e.t.Fatal(err)
 			}
@@ -229,7 +229,7 @@ func TestRecordedGearNextToChosenGear(t *testing.T) {
 			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 500, ImportGearIDs: leg},
 			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60, DistanceM: 200},
 		}
-		return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "chosen", "", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: strategy, ImportGearIDs: whole})
+		return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "chosen", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: strategy, ImportGearIDs: whole})
 	}
 	run := func(e gearEnv, strategy ConflictStrategy, whole []string, leg ...string) (recording, ride string) {
 		e.t.Helper()
@@ -404,7 +404,7 @@ func TestRecordedGearOfSeparateLeg(t *testing.T) {
 			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60},
 			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60},
 		}
-		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "separate", "", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategySkip, ImportGearIDs: []string{bike}})
+		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "separate", "fit", "legs.fit", ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategySkip, ImportGearIDs: []string{bike}})
 		if err != nil {
 			e.t.Fatal(err)
 		}

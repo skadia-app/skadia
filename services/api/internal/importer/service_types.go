@@ -39,8 +39,9 @@ type ImportMetadata struct {
 	// PrepareFirstImport writes source details after storage, before the
 	// first link commits. An error keeps this step open for a retry.
 	PrepareFirstImport func(context.Context, string) error
-	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
-	// only after duplicate and conflict checks confirm the original must be stored.
+	// A recording that was originally imported unsplit must keep its identity.
+	recordingID string
+	// StoreOriginal is used only for the first part of a divided recording.
 	StoreOriginal func(ctx context.Context) (string, error)
 	// PreserveExistingSport keeps the specific sport of an already-stored
 	// activity (even when sport_type_is_manual is false). Import data of the

@@ -654,7 +654,7 @@ func TestImportAggregateParentAndLegProvenance(t *testing.T) {
 			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60},
 			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60},
 		}
-		if _, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multisport-phases", "", "fit", "phases.fit", ImportMetadata{ConflictStrategy: strategy}); err != nil {
+		if _, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multisport-phases", "fit", "phases.fit", ImportMetadata{ConflictStrategy: strategy}); err != nil {
 			t.Fatal(err)
 		}
 		var delivered, applied, matched int
