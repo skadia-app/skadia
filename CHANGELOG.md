@@ -224,6 +224,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- After a failed comparison, recording groups wait before they try again on their own, at first one minute and at most 16. You can still start a new comparison immediately.
 - Statistics can load faster after importing activities, including for a new account.
 - Import history shows the final outcome even if the connection closes during import.
 - The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.

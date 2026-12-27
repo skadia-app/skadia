@@ -502,7 +502,7 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 		DBNow:           time.Now().UTC(),
 	}
 
-	started := h.triggerFusionQueueCompute(ctx, userID, state, false)
+	started := h.triggerFusionQueueCompute(ctx, userID, state, fusionDebounced)
 	if started {
 		t.Fatal("triggerFusionQueueCompute with negative age (InvalidatedAt > DBNow) started immediately, want deferred")
 	}

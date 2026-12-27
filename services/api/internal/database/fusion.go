@@ -386,6 +386,84 @@ func (db *DB) GetFusionCacheState(ctx context.Context, userID string) (FusionCac
 	return state, nil
 }
 
+// FusionJobStart is the outcome of InsertFusionJob: the ID of a new job, or
+// that another one is running, or how long automatic starts still have to wait.
+type FusionJobStart struct {
+	JobID   string
+	Running bool
+	RetryIn time.Duration
+}
+
+// InsertFusionJob starts a comparison job unless one is running. Except for a
+// rescan it also waits after failed jobs. It reserves the running slot before
+// it reads the history: another process may have failed its job while this
+// insert waited for the unique index. That needs a new snapshot for the second
+// statement, hence READ COMMITTED. A paused attempt is rolled back.
+func (db *DB) InsertFusionJob(ctx context.Context, userID string, rescan bool) (FusionJobStart, error) {
+	const jobType = "fusion_queue_compute"
+	var start FusionJobStart
+	if rescan {
+		id, created, err := db.InsertBackgroundJobGuarded(ctx, userID, jobType, nil, nil, 0)
+		return FusionJobStart{JobID: id, Running: err == nil && !created}, err
+	}
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return start, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	id, created, err := insertBackgroundJobGuarded(ctx, tx, userID, jobType, nil, nil, 0)
+	if err != nil || !created {
+		return FusionJobStart{Running: err == nil}, err
+	}
+	start.RetryIn, err = fusionRetryIn(ctx, tx, userID, jobType)
+	if err != nil || start.RetryIn > 0 {
+		return start, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return start, err
+	}
+	start.JobID = id
+	return start, nil
+}
+
+// fusionRetryIn returns the rest of the pause after failed jobs, zero without
+// one. Imports can invalidate the cache again during an outage, so only a
+// successful comparison resets the streak. Five failures reach the 16-minute
+// cap. Job retention can shorten a streak, and with it the pause.
+func fusionRetryIn(ctx context.Context, tx pgx.Tx, userID, jobType string) (time.Duration, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT status, finished_at, clock_timestamp()
+		FROM background_jobs
+		WHERE user_id = $1 AND job_type = $2 AND finished_at IS NOT NULL
+		  AND (status = 'completed' OR
+		       (status = 'failed' AND COALESCE(error, '') NOT IN ('cancelled', 'shutdown', 'interrupted')))
+		ORDER BY finished_at DESC LIMIT 5`, userID, jobType)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var age time.Duration
+	failures := 0
+	for rows.Next() {
+		var status string
+		var finished, now time.Time
+		if err := rows.Scan(&status, &finished, &now); err != nil {
+			return 0, err
+		}
+		if status == "completed" {
+			break
+		}
+		if failures == 0 {
+			age = now.Sub(finished)
+		}
+		failures++
+	}
+	if err := rows.Err(); err != nil || failures == 0 {
+		return 0, err
+	}
+	return max(leaseJobBackoff(failures)-age, 0), nil
+}
+
 // GetCachedFusionCandidates returns the open pairs of a user from
 // fusion_candidates with the metadata of both activities: not dismissed and not
 // in one recording group. Without any it returns an empty slice, never nil.

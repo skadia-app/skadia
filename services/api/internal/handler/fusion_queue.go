@@ -126,11 +126,9 @@ func fusionRowToEntry(row database.FusionCandidateRow) FusionQueueEntry {
 // GetFusionQueue gibt Tier-2 Fusionskandidaten zurück.
 // GET /api/v1/fusion-queue?limit=20[&trigger=debounced]
 //
-// A stale cache is recomputed at once. With trigger=debounced the recompute
-// waits for the debounce window, as in GET /recording-groups: for readers that
-// ask again after every finished run and must not split an upload batch. The
-// answer then says "computing": false although a run is due; it starts when the
-// window has passed.
+// After a failure, automatic retries wait even on page visits. Reads with
+// trigger=debounced also wait for uploads to settle. Both delays return
+// computing=false until a job starts.
 func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -181,16 +179,18 @@ func (h *Handler) GetFusionCases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fusionQueueComputing(r *http.Request, userID string) bool {
-	// Check staleness and trigger a background recompute, at once when the user
-	// explicitly opens the Fusion Queue page.
-	forceImmediate := r.URL.Query().Get("trigger") != "debounced"
+	// Page visits bypass only the upload debounce.
+	trigger := fusionPageVisit
+	if r.URL.Query().Get("trigger") == "debounced" {
+		trigger = fusionDebounced
+	}
 	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
 	if err != nil {
 		slog.Error("fusion queue: cache check failed", "error", err)
 	}
 	computing := false
 	if err == nil && state.Stale {
-		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, forceImmediate)
+		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, trigger)
 	} else if err == nil {
 		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
 		computing = running
@@ -294,15 +294,23 @@ func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID str
 	if err != nil {
 		slog.Warn("fusion queue: cache staleness check failed", "error", err)
 	} else if state.Stale {
-		h.triggerFusionQueueCompute(ctx, userID, state, false)
+		h.triggerFusionQueueCompute(ctx, userID, state, fusionDebounced)
 	}
 }
+
+type fusionTrigger int
+
+const (
+	fusionDebounced fusionTrigger = iota
+	fusionPageVisit
+	fusionManualRescan
+)
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an
 // already-loaded FusionCacheState. It returns true when a recompute job is running
 // (newly started or already in progress), and false when skipped, fast-pathed (no
-// possible pair), or deferred by the trailing debounce window.
-func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, forceImmediate bool) bool {
+// possible pair), or deferred by debounce or failure backoff.
+func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, trigger fusionTrigger) bool {
 	if !state.Stale || shutdown.IsClosed() {
 		return false
 	}
@@ -340,7 +348,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 	// so multi-file uploads coalesce even across multiple API replicas or concurrent
 	// GET /recording-groups polls.
 	debounce := h.fusionQueueDebounce()
-	if !forceImmediate && debounce > 0 && state.InvalidatedAt != nil {
+	if trigger == fusionDebounced && debounce > 0 && state.InvalidatedAt != nil {
 		age := max(state.DBNow.Sub(*state.InvalidatedAt), 0)
 		if age < debounce {
 			remaining := debounce - age + fusionQueueRescheduleSlack
@@ -349,14 +357,21 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 		}
 	}
 
-	jobID, created, err := h.registerJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	start, err := h.DB.InsertFusionJob(insertCtx, userID, trigger == fusionManualRescan)
 	if err != nil {
 		slog.Warn("fusion queue compute: insert job failed", "user_id", userID, "error", err)
 		return false
 	}
-	if !created {
-		return true
+	if start.RetryIn > 0 {
+		h.scheduleFusionQueueCompute(userID, start.RetryIn+fusionQueueRescheduleSlack)
+		return false
 	}
+	if start.JobID == "" {
+		return start.Running
+	}
+	jobID := start.JobID
 
 	h.cancelPendingFusionQueueTimer(userID)
 	shutdown.Go("fusion-queue-compute-"+jobID, func(bgCtx context.Context) {
@@ -865,7 +880,7 @@ func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]bool{
-		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, true),
+		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, fusionManualRescan),
 	})
 }
 
