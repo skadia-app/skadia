@@ -109,22 +109,16 @@ func measurementSetRange(t *testing.T, pool *pgxpool.Pool, id string, lo, hi any
 
 func measurementAssertSharedChunk(t *testing.T, f *testdb.CompressedFixture, first, second string, start time.Time) {
 	t.Helper()
-	var compressedTable string
-	var partial bool
-	err := f.Pool.QueryRow(t.Context(), `SELECT format('%I.%I', cc.schema_name, cc.table_name), c.status & 8 = 8
-		FROM _timescaledb_catalog.chunk c
-		JOIN _timescaledb_catalog.chunk cc ON cc.id=c.compressed_chunk_id
-		JOIN timescaledb_information.chunks i ON i.chunk_schema=c.schema_name AND i.chunk_name=c.table_name
-		WHERE i.hypertable_schema='public' AND i.hypertable_name='activity_streams'
-		AND i.range_start <= $1 AND $1 < i.range_end`, start).Scan(&compressedTable, &partial)
-	if err != nil || partial {
-		t.Fatalf("shared fully compressed chunk: partial=%v err=%v", partial, err)
+	chunks := testdb.Chunks(t, t.Context(), f.Pool, "activity_streams")
+	i := slices.IndexFunc(chunks, func(c testdb.Chunk) bool { return c.Contains(start) })
+	if i < 0 || chunks[i].BatchTable == "" || chunks[i].Partial {
+		t.Fatalf("no shared fully compressed chunk at %s: %+v", start, chunks)
 	}
 	// Count the physical compressed batches of each account in this one chunk,
 	// not merely rows returned through transparent decompression.
 	for _, id := range []string{first, second} {
 		var n int64
-		if err := f.Pool.QueryRow(t.Context(), `SELECT COALESCE(sum(_ts_meta_count),0) FROM `+compressedTable+` WHERE activity_id=$1`, id).Scan(&n); err != nil || n != 4 {
+		if err := f.Pool.QueryRow(t.Context(), `SELECT COALESCE(sum(_ts_meta_count),0) FROM `+chunks[i].BatchTable+` WHERE activity_id=$1`, id).Scan(&n); err != nil || n != 4 {
 			t.Fatalf("shared chunk contains %d compressed samples for activity, want 4: %v", n, err)
 		}
 	}
@@ -184,7 +178,7 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 	}
 	f.Compress(measurementRequiredFixture{t}, ctx)
 	measurementAssertSharedChunk(t, f, first, second, start)
-	measurementAssertChunkACL(t, f.Pool)
+	assertNoRequestChunkPrivileges(t, f.Pool)
 
 	pool := measurementTestPool(t)
 	db := &DB{Pool: pool}
@@ -433,27 +427,13 @@ func measurementComparePlan(t *testing.T, f *testdb.CompressedFixture, id string
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	rows, err := tx.Query(ctx, `SELECT c.table_name,COALESCE(cc.table_name,''),i.range_start <= $1 AND $1 < i.range_end
-		FROM _timescaledb_catalog.chunk c LEFT JOIN _timescaledb_catalog.chunk cc ON cc.id=c.compressed_chunk_id
-		JOIN timescaledb_information.chunks i ON i.chunk_schema=c.schema_name AND i.chunk_name=c.table_name
-		WHERE i.hypertable_schema='public' AND i.hypertable_name='activity_streams'`, start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	type physicalChunk struct {
-		Rowstore, Batch string
-		Target          bool
-	}
-	physical, err := pgx.CollectRows(rows, pgx.RowToStructByPos[physicalChunk])
-	if err != nil {
-		t.Fatal(err)
-	}
+	physical := testdb.Chunks(t, ctx, tx, "activity_streams")
 	target, batch := map[string]bool{}, map[string]bool{}
 	for _, p := range physical {
-		target[p.Rowstore] = p.Target
-		if p.Batch != "" {
-			target[p.Batch] = p.Target
-			batch[p.Batch] = true
+		target[p.Name] = p.Contains(start)
+		if p.BatchName != "" {
+			target[p.BatchName] = p.Contains(start)
+			batch[p.BatchName] = true
 		}
 	}
 	if len(physical) < 2 {
@@ -512,28 +492,4 @@ func measurementComparePlan(t *testing.T, f *testdb.CompressedFixture, id string
 	measurementBind(t, tx, f.OwnerID, id, "self")
 	assertScan("developer fields", fieldsRaw, measure(`SELECT field_key, field_name, units, app_id
 		FROM public.skadia_activity_measurement_fields ORDER BY field_key`))
-}
-
-func measurementAssertChunkACL(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	role := dbrole.ForDatabase(dbrole.Request, pool.Config().ConnConfig.Database)
-	rows, err := pool.Query(t.Context(), `WITH relations AS (
-		SELECT 'public.activity_streams'::regclass AS oid
-		UNION SELECT format('%I.%I', c.schema_name,c.table_name)::regclass
-		FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id
-		WHERE h.schema_name='public' AND h.table_name='activity_streams'
-		UNION SELECT format('%I.%I', cc.schema_name,cc.table_name)::regclass
-		FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.hypertable h ON h.id=c.hypertable_id
-		JOIN _timescaledb_catalog.chunk cc ON cc.id=c.compressed_chunk_id
-		WHERE h.schema_name='public' AND h.table_name='activity_streams'
-	) SELECT oid::text FROM relations WHERE
-		has_table_privilege($1,oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-		OR has_any_column_privilege($1,oid,'SELECT,INSERT,UPDATE,REFERENCES')`, role)
-	if err != nil {
-		t.Fatal(err)
-	}
-	granted, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(granted) != 0 {
-		t.Fatalf("request base/chunk privileges=%v err=%v", granted, err)
-	}
 }

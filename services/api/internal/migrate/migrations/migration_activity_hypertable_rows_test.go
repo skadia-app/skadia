@@ -5,10 +5,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 // storeStreams adds stream rows of the activities in three weekly chunks and
@@ -92,10 +95,20 @@ func TestMigration_ActivityHypertableRows_RoundTrip(t *testing.T) {
 			if got := [][2]int{f.rows(f.first), f.rows(third), f.rows(f.second)}; !slices.Equal(got, [][2]int{{0, 0}, {0, 0}, {150, 2}}) {
 				t.Errorf("rows of the two deleted activities and the kept one = %v", got)
 			}
-			if n := f.count(`SELECT count(*) FROM _timescaledb_catalog.chunk c JOIN timescaledb_information.chunks i
-				ON i.chunk_schema = c.schema_name AND i.chunk_name = c.table_name
-				WHERE i.hypertable_name = 'activity_streams' AND i.range_start BETWEEN '1993-04-20' AND '1993-06-10' AND c.status & 8 = 8`); n != 0 {
-				t.Errorf("the delete decompressed rows in %d chunks", n)
+			lo, hi := time.Date(1993, 4, 20, 0, 0, 0, 0, time.UTC), time.Date(1993, 6, 10, 0, 0, 0, 0, time.UTC)
+			compressed := 0
+			for _, c := range testdb.Chunks(t, t.Context(), f.tx, "activity_streams") {
+				if !c.Overlaps(lo, hi) {
+					continue
+				}
+				if c.Partial {
+					t.Errorf("the delete decompressed rows in chunk %s", c.Name)
+				} else if c.BatchTable != "" {
+					compressed++
+				}
+			}
+			if compressed != 3 {
+				t.Errorf("%d fully compressed chunks after the delete, want 3", compressed)
 			}
 			if n := f.count(`SELECT count(*) FROM counting_changes WHERE user_id = $1 AND activity_id = $2 AND segment_ids = ARRAY[$3::uuid]`,
 				f.user, f.first, segment); n != 1 {

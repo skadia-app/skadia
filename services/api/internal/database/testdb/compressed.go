@@ -32,6 +32,10 @@ var (
 		Start: time.Date(1975, 1, 1, 0, 0, 0, 0, time.UTC),
 		End:   time.Date(1979, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
+	compressedWindowTestDB = CompressedWindow{
+		Start: time.Date(1988, 1, 1, 0, 0, 0, 0, time.UTC),
+		End:   time.Date(1989, 12, 1, 0, 0, 0, 0, time.UTC),
+	}
 	CompressedWindowHandler = CompressedWindow{
 		Start: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
 		End:   time.Date(1984, 12, 1, 0, 0, 0, 0, time.UTC),
@@ -56,12 +60,11 @@ type CompressedFixtureOptions struct {
 // monitoring samples) in compressed chunks: the owner, whose data the test
 // changes, and a foreign user, whose rows must stay compressed.
 //
-// The assertions read TimescaleDB internals, checked against 2.25:
-// _timescaledb_catalog.chunk.status bit 8 marks a partially compressed chunk
-// (rows outside compressed batches), and compressed chunk tables carry the
-// segmentby column plus _ts_meta_count, the row count of each batch.
-// Compress verifies both against the inserted rows, so a change in a later
-// version fails loudly instead of making the assertions pass vacuously.
+// The assertions read TimescaleDB internals: the chunk status (see Chunks) and
+// the compressed chunk tables, which carry the segmentby column and
+// _ts_meta_count, the row count of each batch. Compress compares these counts
+// with the inserted rows and TestChunks checks the status, so a change in a
+// later version fails loudly instead of making the assertions pass vacuously.
 type CompressedFixture struct {
 	Pool      *pgxpool.Pool
 	OwnerID   string
@@ -259,24 +262,12 @@ func (f *CompressedFixture) tables() []struct {
 func (f *CompressedFixture) Compress(t testing.TB, ctx context.Context) {
 	t.Helper()
 	for _, tb := range f.tables() {
-		if _, err := f.Pool.Exec(ctx, `
-			SELECT compress_chunk(format('%I.%I', chunk_schema, chunk_name)::regclass, if_not_compressed => true)
-			FROM timescaledb_information.chunks
-			WHERE hypertable_name = $1 AND range_start < $3 AND range_end > $2`, tb.name, tb.lo, tb.hi); err != nil {
-			t.Fatalf("compress %s chunks: %v", tb.name, err)
+		for _, c := range f.chunks(t, ctx, f.Pool, tb.name) {
+			if _, err := f.Pool.Exec(ctx, `SELECT compress_chunk($1::regclass, if_not_compressed => true)`, c.Table); err != nil {
+				t.Fatalf("compress %s chunk: %v", tb.name, err)
+			}
 		}
-		// compress_chunk has been seen to leave a partially compressed chunk
-		// partial while other test packages load the database; decompress
-		// and compress such chunks explicitly.
-		if _, err := f.Pool.Exec(ctx, `
-			SELECT compress_chunk(decompress_chunk(format('%I.%I', c.schema_name, c.table_name)::regclass))
-			FROM _timescaledb_catalog.chunk c
-			JOIN timescaledb_information.chunks i
-			  ON i.chunk_schema = c.schema_name AND i.chunk_name = c.table_name
-			WHERE i.hypertable_name = $1 AND i.range_start < $3 AND i.range_end > $2
-			  AND c.status & 8 = 8`, tb.name, tb.lo, tb.hi); err != nil {
-			t.Fatalf("recompress partial %s chunks: %v", tb.name, err)
-		}
+		f.recompressPartial(t, ctx, tb.name)
 		chunks, partial := f.ChunkStatus(t, ctx, f.Pool, tb.name)
 		if chunks < 2 || partial != 0 {
 			t.Fatalf("fixture %s: %d chunks, %d partially compressed; want >= 2 fully compressed", tb.name, chunks, partial)
@@ -306,14 +297,23 @@ func (f *CompressedFixture) Compress(t testing.TB, ctx context.Context) {
 	}
 }
 
-func contains(list []string, s string) bool {
-	return slices.Contains(list, s)
+// recompressPartial decompresses and compresses the partially compressed chunks
+// of table. compress_chunk has been seen to leave such a chunk partial while
+// other test packages load the database.
+func (f *CompressedFixture) recompressPartial(t testing.TB, ctx context.Context, table string) {
+	t.Helper()
+	for _, c := range f.chunks(t, ctx, f.Pool, table) {
+		if !c.Partial {
+			continue
+		}
+		if _, err := f.Pool.Exec(ctx, `SELECT compress_chunk(decompress_chunk($1::regclass))`, c.Table); err != nil {
+			t.Fatalf("recompress partial %s chunk: %v", table, err)
+		}
+	}
 }
 
-// Querier is the query subset the assertions need.
-type Querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+func contains(list []string, s string) bool {
+	return slices.Contains(list, s)
 }
 
 func (f *CompressedFixture) bounds(table string) (time.Time, time.Time) {
@@ -325,46 +325,38 @@ func (f *CompressedFixture) bounds(table string) (time.Time, time.Time) {
 	return time.Time{}, time.Time{}
 }
 
+// chunks lists the chunks of table that hold fixture data.
+func (f *CompressedFixture) chunks(t testing.TB, ctx context.Context, q Querier, table string) []Chunk {
+	t.Helper()
+	lo, hi := f.bounds(table)
+	return slices.DeleteFunc(Chunks(t, ctx, q, table), func(c Chunk) bool { return !c.Overlaps(lo, hi) })
+}
+
 // ChunkStatus counts the fixture's chunks of table and those flagged
 // partially compressed.
 func (f *CompressedFixture) ChunkStatus(t testing.TB, ctx context.Context, q Querier, table string) (chunks, partial int) {
 	t.Helper()
-	lo, hi := f.bounds(table)
-	if err := q.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE c.status & 8 = 8)
-		FROM _timescaledb_catalog.chunk c
-		JOIN timescaledb_information.chunks i
-		  ON i.chunk_schema = c.schema_name AND i.chunk_name = c.table_name
-		WHERE i.hypertable_name = $1 AND i.range_start < $3 AND i.range_end > $2`, table, lo, hi).Scan(&chunks, &partial); err != nil {
-		t.Fatalf("chunk status: %v", err)
+	for _, c := range f.chunks(t, ctx, q, table) {
+		chunks++
+		if c.Partial {
+			partial++
+		}
 	}
 	return chunks, partial
 }
 
 func (f *CompressedFixture) compressedRows(t testing.TB, ctx context.Context, q Querier, table, segment string, ids []string) int64 {
 	t.Helper()
-	lo, hi := f.bounds(table)
-	rows, err := q.Query(ctx, `
-		SELECT format('%I.%I', cc.schema_name, cc.table_name)
-		FROM _timescaledb_catalog.chunk c
-		JOIN _timescaledb_catalog.chunk cc ON cc.id = c.compressed_chunk_id
-		JOIN timescaledb_information.chunks i
-		  ON i.chunk_schema = c.schema_name AND i.chunk_name = c.table_name
-		WHERE i.hypertable_name = $1 AND i.range_start < $3 AND i.range_end > $2`, table, lo, hi)
-	if err != nil {
-		t.Fatalf("list compressed chunks: %v", err)
-	}
-	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatalf("list compressed chunks: %v", err)
-	}
 	var total int64
-	for _, ct := range tables {
+	for _, c := range f.chunks(t, ctx, q, table) {
+		if c.BatchTable == "" {
+			continue
+		}
 		var n int64
 		if err := q.QueryRow(ctx, fmt.Sprintf(
-			`SELECT coalesce(sum(_ts_meta_count), 0) FROM %s WHERE %s = ANY($1::uuid[])`, ct, pgx.Identifier{segment}.Sanitize()),
+			`SELECT coalesce(sum(_ts_meta_count), 0) FROM %s WHERE %s = ANY($1::uuid[])`, c.BatchTable, pgx.Identifier{segment}.Sanitize()),
 			ids).Scan(&n); err != nil {
-			t.Fatalf("count compressed rows in %s: %v", ct, err)
+			t.Fatalf("count compressed rows in %s: %v", c.BatchTable, err)
 		}
 		total += n
 	}
