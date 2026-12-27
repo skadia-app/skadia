@@ -1,10 +1,7 @@
 package handler
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,33 +14,12 @@ import (
 	"path"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/garmin"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
-	"github.com/skadia-app/skadia/services/api/internal/importer"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
-// importBytesResult holds the outcome of importFileBytes.
-type importBytesResult struct {
-	Activity          *model.Activity
-	OverlapActivityID string
-	// Duplicate is true when the file was a duplicate and was handled per the
-	// user's conflict strategy. In this case Activity may be nil.
-	Duplicate bool
-	// Multisport is true when a multi-session FIT file was imported. In this
-	// case Activity holds the parent activity.
-	Multisport bool
-	// FIT is set when the file was a non-activity FIT (monitoring, HRV, sleep,
-	// course, workout, segment) and was routed to its respective table instead
-	// of becoming an activity.
-	FIT *garmin.FITResult
-}
+const maxImportDownload = 100 << 20
 
 // ImportFromURL imports an activity from an external URL.
 // A non-2xx download or failed read returns 502. A successful response
@@ -107,7 +83,7 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dlResp.Body.Close()
 
-	fileBytes, ok := readImportDownload(w, dlResp, 100<<20)
+	fileBytes, ok := readImportDownload(w, dlResp, maxImportDownload)
 	if !ok {
 		return
 	}
@@ -128,27 +104,30 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) processDownloadedBytes(w http.ResponseWriter, r *http.Request, userID, filename string, fileBytes []byte) {
-	result, importErr := h.importFileBytes(r.Context(), userID, fileBytes, filename)
+	result, importErr := h.importSingleFile(r.Context(), userID, fileURL, filename, fileBytes, maxImportDownload)
 	if importErr != nil {
-		writeImportFileError(w, r, importErr)
+		fileURL.writeImportFileError(w, r, importErr)
 		return
 	}
 
-	if result.FIT != nil {
-		httputil.WriteJSON(w, http.StatusOK, fitImportResponse(*result.FIT))
+	if result.nonActivityFIT != nil {
+		httputil.WriteJSON(w, http.StatusOK, fitImportResponse(*result.nonActivityFIT))
 		return
 	}
 
-	if result.Duplicate {
+	// Resuming before the first link counts as creation. Other changes to an
+	// existing single activity count as duplicates on this endpoint.
+	if result.status == "skipped" || !result.multisport && !result.resumeStorage && result.status != "created" {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"status": "duplicate_handled",
 		})
 		return
 	}
 
-	if result.Multisport {
-		if result.Activity != nil {
-			httputil.WriteJSON(w, http.StatusCreated, result.Activity)
+	activity := h.importedActivity(r.Context(), userID, result)
+	if result.multisport {
+		if activity != nil {
+			httputil.WriteJSON(w, http.StatusCreated, activity)
 		} else {
 			httputil.WriteJSON(w, http.StatusCreated, map[string]string{"status": "multisport_imported"})
 		}
@@ -156,183 +135,7 @@ func (h *Handler) processDownloadedBytes(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(result.Activity, result.OverlapActivityID))
-}
-
-func writeImportFileError(w http.ResponseWriter, r *http.Request, importErr *importError) {
-	switch importErr.kind {
-	case importErrQuota:
-		writeMediaUploadProblem(w, r, shadowfs.ErrQuotaExceeded)
-	case importErrBadFormat:
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", importdiag.SafeErrorReason(importErr), "")
-	case importErrParse:
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error", importdiag.SafeErrorReason(importErr), "")
-	case importErrStorage:
-		httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(importErr), "")
-	default:
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(importErr), "")
-	}
-}
-
-type importErrKind int
-
-const (
-	importErrGeneral   importErrKind = iota
-	importErrBadFormat importErrKind = iota
-	importErrParse     importErrKind = iota
-	importErrStorage   importErrKind = iota
-	importErrQuota     importErrKind = iota
-)
-
-type importError struct {
-	kind    importErrKind
-	message string
-}
-
-func (e *importError) Error() string { return e.message }
-
-// importFileBytes parses and persists the given file bytes on behalf of userID.
-// Returns (result, nil) on success, or (nil, *importError) on failure.
-// When result.Duplicate is true the duplicate was handled and no new activity was created.
-func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes []byte, filename string) (*importBytesResult, *importError) {
-	format := detectFormat(fileBytes, filename)
-	if format == "" {
-		return nil, &importError{importErrBadFormat, "unsupported format"}
-	}
-
-	// Compute SHA256 hash on file bytes before any parsing
-	hash := sha256.Sum256(fileBytes)
-	hashStr := hex.EncodeToString(hash[:])
-
-	// Route non-activity FIT files (monitoring, HRV, course, workout, segment, ...)
-	// before attempting activity parse. Without this, monitoring FITs would be
-	// treated as broken activities. Mirrors the pattern in upload.go and hotfolder.go.
-	if format == "fit" {
-		result, routeErr := h.routeFIT(ctx, userID, fileBytes)
-		if result.Handled {
-			h.recordFIT(ctx, userID, "url", filename, hashStr, int64(len(fileBytes)), result, routeErr)
-		}
-		if routeErr != nil {
-			if errors.Is(routeErr, shadowfs.ErrQuotaExceeded) {
-				return nil, &importError{importErrQuota, importdiag.SafeErrorReason(routeErr)}
-			}
-			return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(routeErr)}
-		}
-		if result.Handled {
-			return &importBytesResult{FIT: &result}, nil
-		}
-		// Not handled → activity FIT → continue below
-	}
-
-	// Resolve user's conflict strategy for duplicate handling
-	var conflictStrategy importer.ConflictStrategy
-	if importSettings, settErr := h.DB.GetImportSettings(ctx, userID); settErr == nil && importSettings != nil {
-		conflictStrategy = importer.ConflictStrategy(importSettings.ConflictStrategy)
-	}
-
-	// For FIT files: try multi-session parsing first to detect multisport activities
-	var actData *model.ActivityData
-	if format == "fit" {
-		sessions, multiErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
-		if multiErr != nil {
-			return nil, &importError{importErrParse, importdiag.SafeErrorReason(multiErr)}
-		}
-		if len(sessions) == 1 {
-			actData = sessions[0]
-		}
-		if len(sessions) >= 2 {
-			msSz := int64(len(fileBytes))
-			msTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &msSz, nil, model.ImportTypeActivity)
-			msTracker.Processing(ctx)
-			msTracker.SetFileHash(ctx, hashStr)
-
-			store := importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput(format, "url_import", sessions))
-			msResult, msErr := h.ImportService.ProcessMultisport(ctx, userID, sessions, fileBytes, hashStr, format, filename,
-				importer.ImportMetadata{SourcePlatform: "url", ConflictStrategy: conflictStrategy, SaveOriginal: store})
-			if putErr := importer.OriginalStorageError(msErr); putErr != nil {
-				slog.Error("import_url: ShadowFS.Put multisport failed", "reason", importdiag.LogReason(putErr))
-				msTracker.Error(ctx, fmt.Errorf("ShadowFS upload: %w", putErr))
-				return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
-			}
-			if msErr != nil {
-				msTracker.Error(ctx, fmt.Errorf("process multisport: %w", msErr))
-				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(msErr)}
-			}
-			msTracker.KeptEdits(msResult.EditsKept)
-			if msResult.Status == "skipped" {
-				msTracker.Skipped(ctx, "duplicate", &msResult.ParentID)
-				return &importBytesResult{Duplicate: true}, nil
-			}
-			msTracker.Completed(ctx, msResult.ParentID)
-
-			parentAct, _ := h.DB.GetActivity(ctx, msResult.ParentID)
-			return &importBytesResult{Activity: parentAct, Multisport: true}, nil
-		}
-	}
-
-	var err error
-	switch format {
-	case "gpx":
-		actData, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), filename)
-	case "tcx":
-		actData, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), filename)
-	}
-	if err != nil {
-		slog.Error("import_url: parse failed", "format", importdiag.FileFormat(format), "reason", importdiag.LogReason(err))
-		return nil, &importError{importErrParse, importdiag.SafeErrorReason(err)}
-	}
-
-	actData.FileHash = hashStr
-
-	if actData.SportType == "unknown" {
-		slog.Warn("import_url: sport type unknown", "format", importdiag.FileFormat(format))
-	}
-
-	// Import tracking
-	sz := int64(len(fileBytes))
-	tracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &sz, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
-	tracker.SetFileHash(ctx, hashStr)
-
-	overlapID := h.uploadOverlapID(ctx, userID, actData)
-
-	result, processErr := h.ImportService.FinishActivity(ctx, userID, actData, fileBytes, format, filename, importer.ImportMetadata{
-		SourcePlatform: "url", ConflictStrategy: conflictStrategy,
-		SaveOriginal: importer.RecordingStore(h.ShadowFS, userID, filename, hashStr, fileBytes, importer.ActivitySchemaTagsInputFromData(format, "url_import", actData)),
-		PrepareFirstImport: func(ctx context.Context, _ string) error {
-			h.importProfile(ctx, userID, format, actData, "import_url: set user profile fields failed")
-			return nil
-		},
-	})
-	if putErr := importer.OriginalStorageError(processErr); putErr != nil {
-		slog.Error("import_url: ShadowFS.Put failed", "reason", importdiag.LogReason(putErr))
-		tracker.Error(ctx, putErr)
-		return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
-	}
-	if processErr != nil {
-		slog.Error("import_url: process activity failed", "reason", importdiag.LogReason(processErr))
-		tracker.Error(ctx, processErr)
-		return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(processErr)}
-	}
-
-	tracker.KeptEdits(result.EditsKept)
-	// enriched/replaced are successful operations — mark as completed
-	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
-		slog.Info("import_url: activity enriched/replaced", "id", result.ActivityID, "status", result.Status)
-		tracker.Completed(ctx, result.ActivityID)
-		return &importBytesResult{Duplicate: true}, nil
-	}
-
-	// skipped = true duplicate, no new activity
-	if result.Status == "skipped" {
-		slog.Info("import_url: duplicate skipped", "id", result.ActivityID)
-		tracker.Skipped(ctx, "duplicate", &result.ActivityID)
-		return &importBytesResult{Duplicate: true}, nil
-	}
-
-	full := h.completedImportActivity(ctx, tracker, userID, result.ActivityID, actData, "import_url")
-	slog.Info("import_url: activity imported", "id", result.ActivityID, "format", importdiag.FileFormat(format))
-	return &importBytesResult{Activity: full, OverlapActivityID: overlapID}, nil
+	httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(activity, result.overlapID))
 }
 
 // importURLBlocked holds the classes a file must not be fetched from.

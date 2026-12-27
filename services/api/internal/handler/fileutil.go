@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
@@ -24,45 +26,28 @@ func decompressGzip(data []byte, maxDecompressed int64) ([]byte, error) {
 		return nil, fmt.Errorf("gzip: decompress: %w", err)
 	}
 	if lr.N == 0 {
-		return nil, fmt.Errorf("gzip: decompressed file exceeds %d bytes limit", maxDecompressed)
+		return nil, importdiag.ErrFileTooLarge
 	}
 	return out, nil
 }
 
-// detectFormatAndDecompress detects format from filename/content,
-// decompresses .gz if needed, returns (decompressedBytes, format, error).
-// format is "fit", "gpx", or "tcx".
-func detectFormatAndDecompress(fileBytes []byte, filename string, maxDecompressed int64) ([]byte, string, error) {
-	lower := strings.ToLower(filename)
-
-	if strings.HasSuffix(lower, ".gz") {
-		// Calculate bomb protection limit: min(10 * compressed, 500 MB)
-		limit := int64(len(fileBytes)) * 10
-		const maxAbsolute = 500 << 20 // 500 MB
-		if limit > maxAbsolute {
-			limit = maxAbsolute
-		}
-		if maxDecompressed > 0 && limit > maxDecompressed {
-			limit = maxDecompressed
-		}
-		decompressed, err := decompressGzip(fileBytes, limit)
+// A download may already have been decoded by the HTTP transport. Prefer
+// gzip magic over a track signature inside a gzip header.
+func detectFormatAndDecompress(raw []byte, filename string, packed bool, maxSize int64) ([]byte, string, error) {
+	if packed && (bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) || importutil.DetectFormat(raw, "") == "") {
+		const maxAbsolute = 500 << 20
+		limit := 10 * min(int64(len(raw)), maxSize, maxAbsolute/10)
+		var err error
+		raw, err = decompressGzip(raw, limit)
 		if err != nil {
 			return nil, "", fmt.Errorf("decompress .gz: %w", err)
 		}
-		// Strip .gz and detect inner format from decompressed bytes + inner filename
-		innerName := strings.TrimSuffix(lower, ".gz")
-		format := detectFormat(decompressed, innerName)
-		if format == "" {
-			return nil, "", fmt.Errorf("unsupported format after decompression: %s", filename)
-		}
-		return decompressed, format, nil
 	}
-
-	format := detectFormat(fileBytes, filename)
+	format := importutil.DetectFormat(raw, filename)
 	if format == "" {
-		return nil, "", fmt.Errorf("unsupported format: %s", filename)
+		return nil, "", fmt.Errorf("unsupported format")
 	}
-	return fileBytes, format, nil
+	return raw, format, nil
 }
 
 // sanitizeFilename turns a user-chosen name (route, segment, profile) into a
