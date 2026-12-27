@@ -89,17 +89,17 @@ func activityChildrenReadonlyStart(t *testing.T, fixture *pgxpool.Pool) (*pgxpoo
 	checkIdleRole := func() {
 		t.Helper()
 		var session, effective, account string
-		var canReadTitleSettings bool
+		var visibleTitleSettings int
 		err := pool.QueryRow(t.Context(), `SELECT session_user, current_user,
 			COALESCE(current_setting('app.current_user_id', true), ''),
-			has_column_privilege(current_user, 'public.user_enrichment_settings', 'enable_auto_naming', 'SELECT')`).
-			Scan(&session, &effective, &account, &canReadTitleSettings)
+			(SELECT count(enable_auto_naming) FROM public.user_enrichment_settings)`).
+			Scan(&session, &effective, &account, &visibleTitleSettings)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if session != sessionLogin || effective != readonly || account != "" || canReadTitleSettings {
-			t.Fatalf("expected stock login with idle readonly role and no account binding or title-settings grant; got session=%q role=%q bound=%t grant=%t",
-				session, effective, account != "", canReadTitleSettings)
+		if session != sessionLogin || effective != readonly || account != "" || visibleTitleSettings != 0 {
+			t.Fatalf("expected stock login with idle readonly role and no account binding or visible title settings; got session=%q role=%q bound=%t rows=%d",
+				session, effective, account != "", visibleTitleSettings)
 		}
 	}
 	return pool, checkIdleRole

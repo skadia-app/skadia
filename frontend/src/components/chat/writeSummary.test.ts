@@ -12,6 +12,37 @@ describe('renderWriteSummary', () => {
     )
   })
 
+  it.each([
+    ['de', 'Laufen'],
+    ['en', 'Running'],
+    ['fr', 'Course à pied'],
+    ['it', 'Corsa'],
+    ['es', 'Carrera'],
+  ])('localizes a titleless activity in %s', (language, sport) => {
+    const translate = i18n.getFixedT(language)
+    const locale = { language, exists: (key: string) => i18n.exists(key, { lng: language }) }
+    const params = {
+      activity: 'running 2026-03-01',
+      activity_sport: 'running',
+      activity_date: '2026-03-01',
+      title: 'New',
+      gear: 'City Bike',
+      fields: 'title',
+      tag: 'Weekend',
+      action: 'add',
+    }
+    for (const tool of ['rename_activity', 'tag_activity', 'set_activity_gear', 'update_activity_metadata']) {
+      const summary = renderWriteSummary(translate, locale, tool, params, 'legacy')
+      expect(summary).not.toContain(params.activity)
+      expect(summary).toContain(sport)
+      expect(summary).toContain(
+        new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
+          new Date('2026-03-01'),
+        ),
+      )
+    }
+  })
+
   it('translates enum params', () => {
     expect(renderWriteSummary(t, ex, 'tag_activity', { activity: 'A', action: 'add', tag: 'T' }, 'x')).toBe(
       "Aktivität 'A': Tag 'T' hinzufügen",

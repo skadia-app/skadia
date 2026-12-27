@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -145,7 +146,7 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 }
 
 func TestActivitySelectionDefaultsToBoundedRecentWindow(t *testing.T) {
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{SportType: "running"}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
+	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{SportType: "running"}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{
 		SportQuery: "last swim",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
+	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
 		SportQuery: "last swim",
 		SportType:  "running",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownTags)
+	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
 	if err == nil || !strings.Contains(err.Error(), "sport_query conflicts with sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
 	}
@@ -379,15 +380,25 @@ func TestQueryActivitiesExecutesWithOwnershipIsolation(t *testing.T) {
 func TestRenameActivityWriteToolUpdatesTitle(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := insertActivityToolUser(t, pool)
-	activityID := insertActivityToolActivity(t, pool, userID, "Alter Name")
+	old := strings.Repeat("ü", 150)
+	activityID := insertActivityToolActivity(t, pool, userID, old)
+	detail, err := executeGetActivityDetail(t.Context(), &Deps{Readonly: testdb.OpenReadonly(t)}, userID, fmt.Appendf(nil, `{"activity_id":%q}`, activityID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	displayed := detail.(map[string]any)["activity"].(map[string]any)["title"].(string)
 	envelope := activityWriteEnvelope(t, pool, userID, "rename_activity")
 	sessionID := uuid.NewString()
-	args := json.RawMessage(`{"activity_id":"` + activityID + `","title":"Neuer Name"}`)
+	args := json.RawMessage(fmt.Appendf(nil, `{"activity_id":%q,"title":%q}`, activityID, displayed+"\n\u202e mit\tAnna  "))
 
-	if _, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+	card, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-rename", ToolName: "rename_activity", Args: args,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
+	}
+	if card.SummaryParams["title"] != old+" mit Anna" {
+		t.Fatalf("unexpected title on card: %q", card.SummaryParams["title"])
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-rename")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
@@ -399,8 +410,74 @@ func TestRenameActivityWriteToolUpdatesTitle(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT title FROM activities WHERE id = $1`, activityID).Scan(&title); err != nil {
 		t.Fatalf("select title: %v", err)
 	}
-	if title != "Neuer Name" {
-		t.Fatalf("title = %q, want Neuer Name", title)
+	if title != card.SummaryParams["title"] {
+		t.Fatalf("stored title %q differs from card %q", title, card.SummaryParams["title"])
+	}
+}
+
+func TestActivityWritesRejectEmptyCleanedTitle(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	id := insertActivityToolActivity(t, pool, user, "Original")
+	for _, tool := range []*Tool{RenameActivityTool(), UpdateActivityMetadataTool()} {
+		t.Run(tool.Name, func(t *testing.T) {
+			env := activityWriteEnvelope(t, pool, user, tool.Name)
+			for _, title := range []string{" \n\u202e", "\t"} {
+				fields := fmt.Sprintf(`"title":%q`, title)
+				if tool.Name == "update_activity_metadata" {
+					fields = `"fields":{` + fields + `}`
+				}
+				args := json.RawMessage(fmt.Appendf(nil, `{"activity_id":%q,%s}`, id, fields))
+				_, err := env.PrepareConfirmation(ctx, ToolExecutionRequest{
+					UserID: user, SessionID: uuid.NewString(), ToolCallID: "empty", ToolName: tool.Name, Args: args,
+				})
+				if !errors.As(err, new(agent.ToolInputError)) {
+					t.Errorf("prepare %q: want ToolInputError, got %v", title, err)
+				}
+				tx, err := pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = tool.ExecuteWrite(ctx, &WriteExecutionDeps{Deps: env.Deps, Tx: tx}, user, args)
+				if !errors.As(err, new(agent.ToolInputError)) {
+					t.Errorf("write %q: want ToolInputError, got %v", title, err)
+				}
+				var stored string
+				var manual bool
+				err = tx.QueryRow(ctx, `SELECT title, COALESCE(title_is_manual,false) FROM activities WHERE id=$1`, id).Scan(&stored, &manual)
+				if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+					t.Fatal(rollbackErr)
+				}
+				if err != nil || stored != "Original" || manual {
+					t.Errorf("after rejection: title %q, manual %t, err %v", stored, manual, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateActivityMetadataCleansTitleWithoutTruncating(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	id := insertActivityToolActivity(t, pool, user, "Original")
+	env := activityWriteEnvelope(t, pool, user, "update_activity_metadata")
+	long := strings.Repeat("ü", 150)
+	req := ToolExecutionRequest{
+		UserID: user, SessionID: uuid.NewString(), ToolCallID: "metadata", ToolName: "update_activity_metadata",
+		Args: fmt.Appendf(nil, `{"activity_id":%q,"fields":{"title":%q}}`, id, long+"\n\u202e mit\tAnna  "),
+	}
+	if _, err := env.PrepareConfirmation(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, env, req.SessionID, req.ToolCallID)
+	if _, err := env.ExecuteConfirmed(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	var title string
+	if err := pool.QueryRow(ctx, `SELECT title FROM activities WHERE id=$1`, id).Scan(&title); err != nil || title != long+" mit Anna" {
+		t.Fatalf("stored title %q, err %v", title, err)
 	}
 }
 
@@ -746,7 +823,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
 	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
 	check("search", where, err)
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownTags)
+	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownRecording)
 	if err != nil {
 		t.Fatal(err)
 	}

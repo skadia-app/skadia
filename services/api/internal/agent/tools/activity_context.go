@@ -155,7 +155,7 @@ func ActivityContextTools() []*Tool {
 func QueryActivityTerrainSummaryTool() *Tool {
 	return &Tool{
 		Name:        "query_activity_terrain_summary",
-		Description: "Return stored terrain, elevation, grade, and environmental context for owned activities.",
+		Description: "Return stored terrain, elevation, grade, and environmental context for owned activities. Match either own title.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"activity_id":{"type":"string","format":"uuid"},"title_query":{"type":"string"},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
@@ -515,13 +515,13 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 		criteria.ActivityIDs = []string{parsed.String()}
 		criteria.AllHistory = true
 	}
-	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownTags)
+	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownRecording)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
 	sql := `WITH selected AS (
-	SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at,
+	SELECT a.id, ` + titleColumns(plan.TitlePattern, "") + `, a.sport_type, a.sub_type, a.started_at,
 	       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.min_elevation_m, a.max_elevation_m,
 	       a.avg_grade_pct, a.avg_pos_grade_pct, a.avg_neg_grade_pct, a.max_pos_grade_pct, a.max_neg_grade_pct
 	FROM activities a
@@ -529,7 +529,7 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 	ORDER BY a.started_at DESC NULLS LAST, a.id
 	LIMIT %d
 )
-SELECT s.id::text AS activity_id, s.title, s.sport_type, s.sub_type, s.started_at,
+SELECT s.id::text AS activity_id, s._title, s._matched_title, s.sport_type, s.sub_type, s.started_at,
        s.distance_m, s.elevation_gain_m, s.elevation_loss_m, s.min_elevation_m, s.max_elevation_m,
        s.avg_grade_pct, s.avg_pos_grade_pct, s.avg_neg_grade_pct, s.max_pos_grade_pct, s.max_neg_grade_pct,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('type', e.type, 'percentage', e.percentage, 'length_m', e.length_m, 'ranges', e.ranges) ORDER BY e.percentage DESC, e.type)
@@ -604,7 +604,7 @@ func buildWeatherAtPointTimeSQL(userID string, args queryWeatherAtPointTimeArgs)
        WHEN ts.lng IS NOT NULL AND ts.lat IS NOT NULL THEN ST_SetSRID(ST_Point(ts.lng, ts.lat), 4326)::geography
        ELSE NULL::geography
        END`, targetLngExpr, targetLatExpr, targetLngExpr, targetLatExpr)
-	sql := fmt.Sprintf(`SELECT aw.id::text AS weather_id, aw.activity_id::text AS activity_id, a.title AS activity_title,
+	sql := fmt.Sprintf(`SELECT aw.id::text AS weather_id, aw.activity_id::text AS activity_id, `+activityTitleSQL("a")+` AS _activity_title,
        aw.reading_type, aw.label, aw.recorded_at, aw.lat, aw.lng, aw.elevation_m,
        aw.temp_c, aw.apparent_temp_c, aw.precipitation_mm, aw.wind_speed_ms, aw.wind_gusts_ms,
        aw.humidity, aw.uv_index, aw.freezing_level_m, aw.condition, aw.tags,

@@ -9,11 +9,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 var createGearInputSchema = json.RawMessage(`{
@@ -609,13 +611,14 @@ func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, ar
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	activityName, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
+	params := map[string]any{"gear": gearName}
+	activityName, err := ownedActivityName(ctx, deps, in.ActivityID, userID, params)
 	if err != nil {
 		return WriteSummary{}, err
 	}
 	return WriteSummary{
 		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary", gearName, activityName),
-		Params: map[string]any{"gear": gearName, "activity": activityName},
+		Params: params,
 	}, nil
 }
 
@@ -659,7 +662,7 @@ func ownedGearName(ctx context.Context, deps *Deps, gearID, userID string) (stri
 	return g.Name, nil
 }
 
-func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID string) (string, error) {
+func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID string, params map[string]any) (string, error) {
 	owned, err := deps.DB.ActivityOwnedBy(ctx, activityID, userID)
 	if err != nil {
 		return "", err
@@ -671,13 +674,18 @@ func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID strin
 	if err != nil {
 		return "", err
 	}
-	if a.Title != nil && strings.TrimSpace(*a.Title) != "" {
-		return *a.Title, nil
+	name := ""
+	if a.DisplayTitle != nil {
+		name = singleLineName(*a.DisplayTitle)
 	}
-	if a.FileHash != nil && strings.TrimSpace(*a.FileHash) != "" {
-		return *a.FileHash, nil
+	if name == "" {
+		date := rules.LocalActivityTime(a.StartedAt, a.Timezone).Format(time.DateOnly)
+		params["activity_sport"] = a.SportType
+		params["activity_date"] = date
+		name = a.SportType + " " + date
 	}
-	return activityID, nil
+	params["activity"] = name
+	return name, nil
 }
 
 func updateGearFieldNames(in updateGearMetadataArgs) []string {

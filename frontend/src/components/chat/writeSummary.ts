@@ -1,4 +1,7 @@
 import type { TFunction } from 'i18next'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { fmtDateMedium } from '@/lib/format'
+import { sportLabel } from '@/lib/sportTaxonomy'
 
 export type WriteSummaryParams = Record<string, string | number>
 
@@ -13,7 +16,7 @@ const ENUM_PARAMS = ['action', 'kind', 'zone', 'status', 'metric'] as const
  */
 export function renderWriteSummary(
   t: TFunction,
-  i18n: { exists: (key: string) => boolean },
+  i18n: { exists: (key: string) => boolean; language?: string },
   tool: string,
   params: WriteSummaryParams | undefined,
   fallback: string,
@@ -22,7 +25,7 @@ export function renderWriteSummary(
   const key = `chatPage.confirm.tools.${tool}.summary`
   if (!i18n.exists(key)) return fallback
 
-  const resolved: WriteSummaryParams = { ...params }
+  const resolved = localizeActivity(t, params, i18n.language)
   for (const param of ENUM_PARAMS) {
     const raw = resolved[param]
     if (typeof raw !== 'string') continue
@@ -41,6 +44,18 @@ export function renderWriteSummary(
   }
   if (tool === 'merge_tags') return renderTagMerge(t, i18n, resolved, fallback)
   return t(key, resolved)
+}
+
+function localizeActivity(t: TFunction, params: WriteSummaryParams, language?: string): WriteSummaryParams {
+  const resolved: WriteSummaryParams = { ...params }
+  if (typeof params.activity_sport === 'string' && typeof params.activity_date === 'string') {
+    // The server already resolved the calendar day at the start of the activity.
+    resolved.activity = t('chatPage.confirm.summaryValues.untitledActivity', {
+      sport: sportLabel(params.activity_sport, null, { language: supportedLanguageFrom(language) }),
+      date: fmtDateMedium(params.activity_date, 'UTC', language),
+    })
+  }
+  return resolved
 }
 
 function renderTagAssignment(t: TFunction, key: string, resolved: WriteSummaryParams, action: string | number): string {

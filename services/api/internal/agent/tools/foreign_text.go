@@ -17,8 +17,9 @@ const (
 	// reverse geocoder. This is a deliberate exception to the map-data rule
 	// below: marking every activity read as external would turn automatic
 	// confirmation off for almost every session. The residual risk is
-	// accepted; the names are bounded by sanitizePlaceName before they reach
-	// the model.
+	// accepted. Automatic activity titles, including matching alternatives,
+	// contain the same map names. They share the single-line and length
+	// bounds. Entered titles stay complete for subsequent edits.
 	ForeignTextNone ForeignText = "none"
 	// ForeignTextExternal is text written by third parties: document and
 	// photo content, results of external services (geocoding, weather), names

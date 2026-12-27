@@ -78,9 +78,9 @@ type Tool struct {
 	// English fallback; Params carry the variable parts so the frontend can
 	// render chatPage.confirm.tools.<tool>.summary in the user's language.
 	SummaryForUser func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error)
-	// SummaryParams declares the parameter names SummaryForUser (and
-	// PrepareWrite, when it sets a summary) return. The frontend translation
-	// of the summary must use exactly these {{placeholders}}.
+	// SummaryParams declares the exact {{placeholders}} in the translated
+	// summary. An untitled activity also carries activity_sport and activity_date
+	// to localize the activity placeholder before interpolation.
 	SummaryParams []string
 	// SummaryWithoutParams marks a write whose summary text has no variable
 	// parts; SummaryParams is then empty.

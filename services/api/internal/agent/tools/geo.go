@@ -281,7 +281,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 	// selected before their places are read. OFFSET 0 keeps the lookup per
 	// recording, as in database.PlacesOfSQL.
 	selected := `, selected AS MATERIALIZED (
-			SELECT r.activity_id, r.outing_id, w.title AS outing_title, w.started_at AS outing_started_at,
+			SELECT r.activity_id, r.outing_id, w.started_at AS outing_started_at,
 			       (a.id = r.outing_id OR a.parent_id = r.outing_id) IS TRUE AS of_primary, a.started_at AS recorded_at,
 			       COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type
 			FROM place_recordings r
@@ -289,7 +289,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 				SELECT a.id, a.parent_id, a.started_at, a.sport_type, a.sub_type FROM activities a WHERE ` + strings.Join(recording, " AND ") + ` OFFSET 0
 			) a
 			CROSS JOIN LATERAL (
-				SELECT w.title, w.started_at FROM activities w WHERE w.id = r.outing_id AND ` + period + ` OFFSET 0
+				SELECT w.started_at FROM activities w WHERE w.id = r.outing_id AND ` + period + ` OFFSET 0
 			) w
 		), `
 
@@ -323,7 +323,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 	query.with = `WITH ` + recordings + selected + places + `, visits AS (
 			SELECT ` + once + ` ` + values + `,
 			       p.outing_id::text AS activity_id, NULLIF(p.activity_id, p.outing_id)::text AS recorded_in_activity_id,
-			       p.outing_title AS activity_title, p.outing_started_at::date AS activity_date, p.outing_started_at AS started_at, p.sport_type, p.sub_type
+			       p.outing_started_at::date AS activity_date, p.outing_started_at AS started_at, p.sport_type, p.sub_type
 			FROM ` + source + ranked + `
 		)`
 	return query, nil
@@ -393,7 +393,7 @@ func (q geoVisits) groupsSQL(args queryGeoFeaturesArgs) string {
 // geoActivityColumns are the columns about the activity of a place. The link, the
 // title and the date are those of the outing. recorded_in_activity_id names the
 // recording with the place, if that is not the outing itself.
-const geoActivityColumns = "activity_id, recorded_in_activity_id, activity_date, activity_title, sport_type, sub_type"
+var geoActivityColumns = "activity_id, recorded_in_activity_id, activity_date, " + rankedTitleSQL("activity_id") + " AS _activity_title, sport_type, sub_type"
 
 func geoLimit(args queryGeoFeaturesArgs) int { return clampIntPtr(args.Limit, 20, 1, 100) }
 

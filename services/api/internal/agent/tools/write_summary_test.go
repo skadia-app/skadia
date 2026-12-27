@@ -192,6 +192,11 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 				t.Fatalf("no example arguments for write tool %s; add them to this test", tool.Name)
 			}
 			want := slices.Clone(tool.SummaryParams)
+			// This fixture assigns gear to an untitled activity. Its two extra
+			// values localize the existing activity placeholder.
+			if tool.Name == "set_activity_gear" {
+				want = append(want, "activity_sport", "activity_date")
+			}
 			sort.Strings(want)
 
 			check := func(origin, text string, params map[string]any) {

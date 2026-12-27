@@ -171,7 +171,7 @@ func ActivityTools() []*Tool {
 	tools := []*Tool{
 		{
 			Name:        "query_activities",
-			Description: "List recordings (default 30 days). Duration includes pauses, longest first when sorted by duration, in whole minutes. For totals use aggregate_stats as rows include multisport legs and excluded_from_stats.",
+			Description: "List recordings (default 30 days). Includes legs and excluded rows: use aggregate_stats for totals. Duration: whole minutes with pauses, longest first. Search both titles across legs and recordings.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":50},"sort_by":{"type":"string","enum":["date","distance","duration","hr","elevation"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -180,7 +180,7 @@ func ActivityTools() []*Tool {
 		PreviewActivitySelectionTool(),
 		{
 			Name:        "aggregate_stats",
-			Description: "Activity stats (default 30 days). all_history for lifetime. Skips excluded activities. Counts multisport once per group. total_duration in hours including pauses.",
+			Description: "Activity stats (default 30 days). all_history: lifetime. Skip excluded, count multisport once/group. Duration: hours with pauses. Search both titles across legs and recordings.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -196,7 +196,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "query_records",
-			Description: "Rank activities (default 365 days). Use all_history for lifetime records. Skips excluded activities. Ranks multisport legs separately. Duration includes pauses. count covers visible records.",
+			Description: "Rank activities (default 365 days). all_history: lifetime. Skip excluded, rank legs separately. Duration includes pauses. count: visible rows. Search both titles across legs and recordings.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"record_type":{"type":"string","enum":["longest_distance","longest_duration","most_elevation","highest_avg_speed","highest_avg_power","highest_hr"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -375,7 +375,7 @@ func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.T
 	if sortCol == "" {
 		sortCol = "started_at"
 	}
-	plan, err := buildActivitySelectionPlan(userID, args.criteria(false), now, outingTags)
+	plan, err := buildActivitySelectionPlan(userID, args.criteria(false), now, wholeOuting)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -386,7 +386,11 @@ func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.T
 		// with a small context.
 		otherTag = "NOT (" + plan.OwnTag + ") AS tag_only_at_other_recording, "
 	}
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.started_at, " + otherTag +
+	prefix := ""
+	if plan.TitlePattern != "" {
+		prefix = "WITH " + outingTitleMatches(plan.TitlePattern, false) + " "
+	}
+	sql := prefix + "SELECT a.id, " + titleColumns(plan.TitlePattern, "a.id") + ", a.sport_type, a.sub_type, a.started_at, " + otherTag +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
 		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city " +
 		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
@@ -399,7 +403,7 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid activity_id: %w", err)
 	}
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
+	sql := "SELECT a.id, " + titleColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
 		"a.distance_m, a.elevation_gain_m, " +
 		"a.avg_heart_rate, a.max_heart_rate, a.avg_speed_ms, a.avg_power_w, " +
 		"a.start_city, a.start_state, a.start_country, a.visited_country_codes, " +
@@ -443,6 +447,7 @@ func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {
 			row[field.Name] = values[i]
 		}
 		sanitizeActivityPlaceNames(row)
+		decodeActivityTitles(row)
 		result = append(result, row)
 	}
 	return result, rows.Err()

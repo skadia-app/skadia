@@ -90,7 +90,7 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 			       ap.lng,
 			       ap.taken_at::date,
 			       1 - (ap.clip_embedding <=> $2::vector) AS similarity,
-			       COALESCE(a.title, '') AS activity_title
+			       `+activityTitleSQL("a")+`
 			FROM activity_photos ap
 			LEFT JOIN activities a ON a.id = ap.activity_id AND a.user_id = ap.user_id
 			WHERE ap.user_id = $1 AND ap.clip_embedding IS NOT NULL
@@ -103,7 +103,8 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 		defer rows.Close()
 
 		for rows.Next() {
-			var id, activityID, fileID, activityTitle string
+			var id, activityID, fileID string
+			var activityTitle []string
 			var lat, lng *float64
 			var takenAt *time.Time
 			var similarity float64
@@ -118,7 +119,7 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 				"lng":            lng,
 				"date":           isoDate(takenAt),
 				"similarity":     math.Round(similarity*1000) / 1000,
-				"activity_title": activityTitle,
+				"activity_title": readActivityTitle(activityTitle[0], activityTitle[1]),
 			}
 			photos = append(photos, photo)
 		}

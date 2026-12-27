@@ -22,6 +22,14 @@ var placeNameColumns = []string{"start_city", "start_state", "start_country"}
 // direction-override characters into single spaces, trims the result and
 // truncates it to maxPlaceNameRunes runes.
 func sanitizePlaceName(value string) string {
+	return cleanName(value, maxPlaceNameRunes)
+}
+
+func singleLineName(value string) string {
+	return cleanName(value, len(value))
+}
+
+func cleanName(value string, limit int) string {
 	if value == "" {
 		return ""
 	}
@@ -34,11 +42,11 @@ func sanitizePlaceName(value string) string {
 			pendingSpace = runes > 0
 			continue
 		}
-		if runes >= maxPlaceNameRunes {
+		if runes >= limit {
 			break
 		}
 		if pendingSpace {
-			if runes+1 >= maxPlaceNameRunes {
+			if runes+1 >= limit {
 				break
 			}
 			b.WriteByte(' ')
@@ -57,7 +65,7 @@ func isDirectionControl(r rune) bool {
 	switch {
 	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 		return true
-	case r == 0x2028, r == 0x2029, r == 0x200E, r == 0x200F:
+	case r == 0x061C, r == 0x2028, r == 0x2029, r == 0x200E, r == 0x200F:
 		return true
 	}
 	return false

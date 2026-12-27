@@ -124,12 +124,11 @@ func prepareAssignment(ctx context.Context, deps *Deps, userID string, in bulkTa
 		return prepared, err
 	}
 	// Only the card names the recording. Arguments and result keep its ID.
-	name, err := ownedActivityName(ctx, deps, selection.IDs[0], userID)
+	name, err := ownedActivityName(ctx, deps, selection.IDs[0], userID, prepared.SummaryParams)
 	if err != nil {
 		return nil, err
 	}
 	prepared.Summary = fmt.Sprintf("Tags of activity '%s': %s %s", name, in.Mode, in.TagName)
-	prepared.SummaryParams["activity"] = name
 	return prepared, nil
 }
 
