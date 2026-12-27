@@ -159,21 +159,27 @@ func replaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if restoreOwner != nil {
 		return db.RestoreActivityMetrics(ctx, existing.UserID, existingID, shown, isDifferentFile(existing, shown))
 	}
-	if err := s.replaceActivityLocked(ctx, existing, shown, false); err != nil {
+	if err := s.replaceActivityLocked(ctx, existing, shown, false, nil); err != nil {
 		return err
 	}
 	newData.ImportPendingHash = shown.ImportPendingHash
 	return nil
 }
 
-func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData, preserveSport bool) error {
+func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData, preserveSport bool, finish *activityFinish) error {
 	// Register before changing even the elapsed time. Writing the pending
 	// file identity opens a bounded handoff until PostProcess takes the
 	// activity lock, assigns the imported gear and completes the refresh.
 	if _, err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, database.RecordedGear{}); err != nil {
 		return fmt.Errorf("begin replacement gear import: %w", err)
 	}
-	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data), preserveSport); err != nil {
+	var err error
+	if finish != nil {
+		err = finish.commit(ctx, s.DB, data)
+	} else {
+		err = s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data), preserveSport)
+	}
+	if err != nil {
 		s.abortGearImport(ctx, existing.UserID, existing.ID)
 		return err
 	}

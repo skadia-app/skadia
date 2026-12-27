@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
@@ -346,6 +346,7 @@ const (
 	ArchivePreviousOriginal PostProcessOption = iota
 	newImport
 	repeatImport
+	originalLinked
 )
 
 // PostProcess serializes file linkage, replacement and derived writes through
@@ -468,14 +469,14 @@ func (s *Service) postProcess(
 
 	// Link the original before updating the activity and its referencing rows.
 	var replacedFileID string
-	if s.ShadowFS != nil && fileID != "" && activity.ParentID == nil {
+	if !slices.Contains(options, originalLinked) && s.ShadowFS != nil && fileID != "" && activity.ParentID == nil {
 		if err := s.DB.LinkActivityOriginalFile(ctx, activityID, fileID, format, filename); err != nil {
 			return fmt.Errorf("link activity original: %w", err)
 		}
 		if activity.FileID != nil && *activity.FileID != fileID && slices.Contains(options, ArchivePreviousOriginal) {
 			replacedFileID = *activity.FileID
 		}
-	} else if fileID == "" {
+	} else if fileID == "" && !slices.Contains(options, originalLinked) {
 		// An enrichment without a new file must preserve the identity of
 		// any existing original, including manual and CSV sidecars.
 		if err := s.DB.UpdateActivityFileInfoWithoutStoredFile(ctx, activityID, format, filename); err != nil {
@@ -712,17 +713,27 @@ func (s *Service) writeMetaCompanionAndRefreshActivityFile(
 	}
 }
 
-// ProcessActivity is the central entry point for all cross-platform imports.
-// It runs duplicate detection (Tier 1), then either enriches/replaces an existing
-// activity or inserts a new one. Platform IDs are backfilled in all cases.
+// ProcessActivity prepares one session of a recording whose original is
+// managed separately. Single-file importers use FinishActivity.
 func (s *Service) ProcessActivity(ctx context.Context, userID string, data *model.ActivityData, fileBytes []byte, meta ImportMetadata) (result *ActivityResult, retErr error) {
 	defer func() {
 		if s.PostImportHook != nil && retErr == nil && result != nil && result.Status != "skipped" {
 			s.schedulePostImportHook(ctx, userID)
 		}
 	}()
-	if err := normalizeImportedActivitySport(data); err != nil {
+	id, created, err := s.findOrInsertActivity(ctx, userID, data, fileBytes, &meta)
+	if err != nil {
 		return nil, err
+	}
+	if !created {
+		return s.processDuplicate(ctx, userID, id, data, meta)
+	}
+	return s.startActivity(ctx, userID, id, data, meta)
+}
+
+func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data *model.ActivityData, fileBytes []byte, meta *ImportMetadata) (string, bool, error) {
+	if err := normalizeImportedActivitySport(data); err != nil {
+		return "", false, err
 	}
 	pmc.ApplyDeveloperPower(data, model.NewRecordingKind(false, data.SportType))
 	data.ImportPendingHash = ""
@@ -730,13 +741,13 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 		data.FileHash = fmt.Sprintf("%x", sha256.Sum256(fileBytes))
 	}
 	// 1. Duplicate check (Tier 1)
-	match, err := checkTier1(ctx, s.DB, userID, fileBytes, data, meta)
+	match, err := checkTier1(ctx, s.DB, userID, fileBytes, data, *meta)
 	if err != nil {
-		return nil, fmt.Errorf("duplicate check: %w", err)
+		return "", false, fmt.Errorf("duplicate check: %w", err)
 	}
 
 	if match != nil {
-		return s.processDuplicate(ctx, userID, match.ExistingActivityID, data, meta)
+		return match.ExistingActivityID, false, nil
 	}
 
 	// The initial INSERT and the pending marker must commit together.
@@ -750,34 +761,37 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	default:
 		inserted, err = s.DB.InsertActivity(ctx, userID, data)
 	}
-	if err != nil {
-		// Unique constraint violation: concurrent upload of identical file — treat as duplicate.
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" && pgErr.ConstraintName == "activities_unique_file_hash" {
-			existing, dbErr := s.DB.CheckDuplicate(ctx, userID, data.FileHash)
-			if dbErr == nil && existing != nil {
-				slog.Info("concurrent duplicate upload resolved via unique constraint", "existing", existing.ID)
-				// The other import wrote this very file. Never replace it, but
-				// still add what only this import knows, such as its gear.
-				if meta.ConflictStrategy == StrategyReplaceAll {
-					meta.ConflictStrategy = StrategyEnrichMissing
-				}
-				return s.processDuplicate(ctx, userID, existing.ID, data, meta)
-			}
-			slog.Warn("unique constraint fired but conflicting activity not found", "user_id", userID, "constraint", pgErr.ConstraintName)
-		}
-		return nil, fmt.Errorf("insert activity: %w", err)
+	if err == nil {
+		return inserted.ID, true, nil
 	}
+	if !fileHashConflict(err) {
+		return "", false, fmt.Errorf("insert activity: %w", err)
+	}
+	// A concurrent upload inserted this very file. Only add what this
+	// import knows, such as its gear.
+	existing, dbErr := s.DB.CheckDuplicate(ctx, userID, data.FileHash)
+	if dbErr != nil || existing == nil {
+		slog.Warn("unique constraint fired but conflicting activity not found", "user_id", userID, "constraint", "activities_unique_file_hash")
+		return "", false, fmt.Errorf("insert activity: %w", err)
+	}
+	if meta.ConflictStrategy == StrategyReplaceAll {
+		meta.ConflictStrategy = StrategyEnrichMissing
+	}
+	slog.Info("concurrent duplicate upload resolved via unique constraint", "existing", existing.ID)
+	return existing.ID, false, nil
+}
 
+func (s *Service) startActivity(ctx context.Context, userID, id string, data *model.ActivityData, meta ImportMetadata) (*ActivityResult, error) {
 	// Set platform IDs on the new activity (best-effort)
-	s.backfillPlatformIDs(ctx, userID, inserted.ID, meta, false) //nolint:errcheck
+	s.backfillPlatformIDs(ctx, userID, id, meta, false) //nolint:errcheck
 
 	// A failure leaves the import pending, so a retry settles the sport.
-	if _, err := s.settleSport(ctx, userID, inserted.ID, nil, data, meta, false); err != nil {
+	if _, err := s.settleSport(ctx, userID, id, nil, data, meta, false); err != nil {
 		return nil, err
 	}
 
 	return &ActivityResult{
-		ActivityID:          inserted.ID,
+		ActivityID:          id,
 		Status:              "created",
 		PostProcessRequired: true,
 	}, nil
@@ -799,38 +813,54 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if existing == nil || existing.UserID != userID {
 		return nil, pgx.ErrNoRows
 	}
-	result := &ActivityResult{ActivityID: id, Status: "skipped", Stored: existing}
-	if meta.ParentID != "" && (existing.ParentID == nil || *existing.ParentID != meta.ParentID) {
-		return nil, fmt.Errorf("session belongs to a different recording")
-	}
-	fusionResult, err := s.DB.IsFusionResult(ctx, userID, id)
+	decision, err := decideRecording(ctx, s.DB.Pool, existing, data, meta, false)
 	if err != nil {
-		return nil, fmt.Errorf("check fusion result: %w", err)
+		return nil, err
 	}
-	if fusionResult {
+	return s.applyDuplicate(ctx, existing, data, meta, decision, nil)
+}
+
+func (s *Service) applyDuplicate(ctx context.Context, existing *model.Activity, data *model.ActivityData, meta ImportMetadata, decision recordingDecision, finish *activityFinish) (*ActivityResult, error) {
+	id, userID := existing.ID, existing.UserID
+	result := &ActivityResult{ActivityID: id, Status: "skipped", Stored: existing, RecordingStored: decision.current}
+	if decision.protected {
 		result.ProtectedRecording = true
+		if existing.ParentID != nil {
+			return result, s.offerRecordedGear(ctx, userID, id, data)
+		}
 		return result, nil
 	}
-	// An individual export identifies the child, never the whole recording.
-	// Keep its original, platform IDs and membership intact, even on replace.
-	if meta.ParentID == "" && existing.ParentID != nil {
-		result.ProtectedRecording = true
-		return result, s.offerRecordedGear(ctx, userID, result.ActivityID, data)
-	}
-	if meta.ParentID == "" && existing.SportType == "multisport" {
-		if existing.ImportPendingHash == nil || *existing.ImportPendingHash != data.FileHash {
-			result.ProtectedRecording = true
-			return result, nil
+	meta, sameActivity := duplicateMetadata(meta, existing)
+	if existing.ImportPendingHash != nil {
+		if err := s.preparePendingImport(ctx, result, data, meta, decision, finish == nil, sameActivity); err != nil {
+			return nil, err
 		}
-		standalone, err := s.DB.IsStandaloneImport(ctx, userID, id)
-		if err != nil {
-			return nil, fmt.Errorf("check standalone recording: %w", err)
-		}
-		if !standalone {
-			result.ProtectedRecording = true
+		if decision.resume {
 			return result, nil
 		}
 	}
+	shown, err := s.addDuplicateMetadata(ctx, result, data, meta, sameActivity)
+	if err != nil {
+		return nil, err
+	}
+	if meta.ConflictStrategy == StrategySkip {
+		return s.finishMetadataImport(ctx, userID, result, meta, data)
+	}
+	if decision.replace {
+		return s.replaceDuplicate(ctx, result, data, shown, meta, finish)
+	}
+	result.EditsKept = decision.editsKept
+	changed, err := s.settleAndEnrich(ctx, userID, existing, shown, meta)
+	if err != nil {
+		return nil, fmt.Errorf("enrich duplicate: %w", err)
+	}
+	if changed {
+		result.Status = "enriched"
+	}
+	return s.finishMetadataImport(ctx, userID, result, meta, data)
+}
+
+func duplicateMetadata(meta ImportMetadata, existing *model.Activity) (ImportMetadata, bool) {
 	sameActivity := describes(meta, existing)
 	if !sameActivity {
 		// Another activity of the service has the same recording.
@@ -847,41 +877,61 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if existing.KomootTourID != nil {
 		meta.KomootTourID = 0
 	}
-	later := false
-	if existing.FileHash == nil {
-		if later, err = s.DB.IsRecordingPart(ctx, userID, id, data.FileHash); err != nil {
-			return nil, err
-		}
-	}
-	if existing.ImportPendingHash != nil {
-		resumed, err := s.resumeImport(ctx, existing, data, meta, sameActivity, later, result)
+	return meta, sameActivity
+}
+
+func (s *Service) preparePendingImport(ctx context.Context, result *ActivityResult, data *model.ActivityData, meta ImportMetadata, decision recordingDecision, renew, sameActivity bool) error {
+	existing := result.Stored
+	id, userID := existing.ID, existing.UserID
+
+	result.ResumeStorage = existing.FileID == nil && meta.ParentID == "" && !decision.later
+	if existing.Title != nil {
+		divided, err := s.DB.IsWindowSplit(ctx, id)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if resumed {
-			return result, nil
+		if divided {
+			data.Title = "" // it can be that of the recording or of another part
 		}
 	}
 
+	if !decision.resume {
+		return nil
+	}
+
+	if renew {
+		if err := s.DB.RenewRuleGearHandoff(ctx, userID, id, *existing.ImportPendingHash); err != nil {
+			return fmt.Errorf("resume gear handoff: %w", err)
+		}
+	}
+	data.ImportPendingHash = *existing.ImportPendingHash
+	result.Status, result.PostProcessRequired = "enriched", true
+	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute)
+	if sameActivity {
+		// Another service can have started the import.
+		if _, err := s.fillMissingDescription(ctx, existing, data.Description); err != nil {
+			return err
+		}
+	}
+	if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) addDuplicateMetadata(ctx context.Context, result *ActivityResult, data *model.ActivityData, meta ImportMetadata, sameActivity bool) (*model.ActivityData, error) {
+	existing := result.Stored
+	id, userID := existing.ID, existing.UserID
 	keeps := meta.ConflictStrategy == StrategySkip
-	shown, keepsRecording := data, false
+	shown := data
 	if !keeps {
-		// Before the first write, as it fails if the part has no points left.
 		cut := s.addedRecording
 		if meta.ConflictStrategy == StrategyReplaceAll {
 			cut = s.shownRecording
 		}
-		if shown, keepsRecording, err = cut(ctx, existing, data, false); err != nil {
+		var err error
+		if shown, _, err = cut(ctx, existing, data, false); err != nil {
 			return nil, err
-		}
-	}
-	if meta.ConflictStrategy == StrategyReplaceAll && len(data.Streams) == 0 && !keepsRecording {
-		hasStreams, err := s.DB.HasStreamPoints(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("check existing streams: %w", err)
-		}
-		if hasStreams {
-			return nil, fmt.Errorf("replace activity %s: %w", id, database.ErrEmptyStreamReplacement)
 		}
 	}
 	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute && !keeps)
@@ -901,28 +951,12 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			result.Status = "enriched"
 		}
 	}
-	if keeps {
-		return s.finishMetadataImport(ctx, userID, result, meta, data)
-	}
-	replaces := meta.ConflictStrategy == StrategyReplaceAll
-	if !replaces {
-		richness, err := s.compareStreamRichness(ctx, data, id)
-		if err != nil {
-			return nil, fmt.Errorf("compare stream richness: %w", err)
-		}
-		replaces = richness > 0
-	}
-	if !replaces || keepsRecording {
-		result.EditsKept = replaces && !later // the points it keeps are those of this file
-		changed, err := s.settleAndEnrich(ctx, userID, existing, shown, meta)
-		if err != nil {
-			return nil, fmt.Errorf("enrich duplicate: %w", err)
-		}
-		if changed {
-			result.Status = "enriched"
-		}
-		return s.finishMetadataImport(ctx, userID, result, meta, data)
-	}
+	return shown, nil
+}
+
+func (s *Service) replaceDuplicate(ctx context.Context, result *ActivityResult, data, shown *model.ActivityData, meta ImportMetadata, finish *activityFinish) (*ActivityResult, error) {
+	existing := result.Stored
+	id, userID := existing.ID, existing.UserID
 	result.Status = "enriched"
 	if meta.ConflictStrategy == StrategyReplaceAll {
 		result.Status = "replaced"
@@ -931,11 +965,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replaceActivityLocked(ctx, existing, shown, meta.PreserveExistingSport); err != nil {
+	if err := s.replaceActivityLocked(ctx, existing, shown, meta.PreserveExistingSport, finish); err != nil {
 		if corrected {
 			s.reconcileStoredActivity(ctx, existing)
 		}
-		return nil, fmt.Errorf("replace activity %s: %w", id, err)
+		return result, fmt.Errorf("replace activity %s: %w", id, err)
 	}
 	data.ImportPendingHash = shown.ImportPendingHash
 	if !shown.Partial {
@@ -943,45 +977,6 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	result.PostProcessRequired = true
 	return result, nil
-}
-
-// resumeImport prepares an unfinished import to be completed with data. It
-// reports false if the recording is replaced instead, which only the one with
-// the file can be. later marks an activity that was split off.
-func (s *Service) resumeImport(ctx context.Context, existing *model.Activity, data *model.ActivityData, meta ImportMetadata, sameActivity, later bool, result *ActivityResult) (bool, error) {
-	id, userID, pending := existing.ID, existing.UserID, *existing.ImportPendingHash
-	if pending != data.FileHash {
-		return false, fmt.Errorf("a different recording is awaiting completion")
-	}
-	result.ResumeStorage = existing.FileID == nil && meta.ParentID == "" && !later
-	if existing.Title != nil {
-		divided, err := s.DB.IsWindowSplit(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		if divided {
-			data.Title = "" // it can be that of the recording or of another part
-		}
-	}
-	if meta.ConflictStrategy == StrategyReplaceAll && !later {
-		return false, nil
-	}
-	if err := s.DB.RenewRuleGearHandoff(ctx, userID, id, pending); err != nil {
-		return false, fmt.Errorf("resume gear handoff: %w", err)
-	}
-	data.ImportPendingHash = pending
-	result.Status, result.PostProcessRequired = "enriched", true
-	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute)
-	if sameActivity {
-		// Another service can have started the import.
-		if _, err := s.fillMissingDescription(ctx, existing, data.Description); err != nil {
-			return false, err
-		}
-	}
-	if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 // fillMissingDescription spares most repeated imports the query, as they bring
@@ -1005,7 +1000,8 @@ func (s *Service) fillLegTitle(ctx context.Context, linked *ActivityResult, titl
 // describes reports whether the imported text belongs to the stored activity.
 // Another activity of the service can share the recording.
 func describes(meta ImportMetadata, stored *model.Activity) bool {
-	return stored.StravaActivityID == nil || meta.StravaActivityID == 0 || *stored.StravaActivityID == meta.StravaActivityID
+	id := cmp.Or(meta.StravaActivityID, meta.excludedStravaID)
+	return stored.StravaActivityID == nil || id == 0 || *stored.StravaActivityID == id
 }
 
 // finishMetadataImport runs under the duplicate's activity lock. A Garmin
@@ -1147,7 +1143,7 @@ func nilIfNaN(f float64) *float64 {
 // It counts the distinct sensor channels present in newData.Streams and
 // compares against the same count from the existing activity in the DB.
 // A positive result means the new data is richer and child tables should be replaced.
-func (s *Service) compareStreamRichness(ctx context.Context, newData *model.ActivityData, existingActivityID string) (int, error) {
+func compareStreamRichness(ctx context.Context, q database.Querier, newData *model.ActivityData, existingActivityID string) (int, error) {
 	if newData == nil {
 		return 0, nil
 	}
@@ -1174,27 +1170,14 @@ func (s *Service) compareStreamRichness(ctx context.Context, newData *model.Acti
 		}
 	}
 	newCount := 0
-	if hasHR {
-		newCount++
-	}
-	if hasCadence {
-		newCount++
-	}
-	if hasPower {
-		newCount++
-	}
-	if hasTemp {
-		newCount++
-	}
-	if hasAlt {
-		newCount++
-	}
-	if hasSpeed {
-		newCount++
+	for _, present := range [...]bool{hasHR, hasCadence, hasPower, hasTemp, hasAlt, hasSpeed} {
+		if present {
+			newCount++
+		}
 	}
 
 	// Fetch existing channel count from DB
-	existingCount, err := s.DB.CountStreamChannels(ctx, existingActivityID)
+	existingCount, err := database.ImportStreamChannels(ctx, q, existingActivityID)
 	if err != nil {
 		return 0, err
 	}

@@ -14,6 +14,8 @@ type ImportMetadata struct {
 	StravaActivityID int64
 	KomootTourID     int64
 	RecordingTitle   string // Optional title of the whole multisport recording.
+	// Keep the source identity for metadata comparisons after a collision.
+	excludedStravaID int64
 	// RecordingDescription is the optional text of the whole multisport recording.
 	RecordingDescription string
 	SourcePlatform       string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
@@ -27,6 +29,16 @@ type ImportMetadata struct {
 	// ImportGearUnavailable marks the gear rule source unavailable on the multisport
 	// parent when the platform assignment source could not be read.
 	ImportGearUnavailable bool
+	// SaveOriginal stores the recording for its owner, with quota credit
+	// for the old original. A source without storage leaves it nil.
+	SaveOriginal OriginalStore
+	// SummaryOnly means the source had no readable recording.
+	SummaryOnly bool
+	// GeneratedOriginal distinguishes a row identity from its generated file hash.
+	GeneratedOriginal bool
+	// PrepareFirstImport writes source details after storage, before the
+	// first link commits. An error keeps this step open for a retry.
+	PrepareFirstImport func(context.Context, string) error
 	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
 	// only after duplicate and conflict checks confirm the original must be stored.
 	StoreOriginal func(ctx context.Context) (string, error)
@@ -56,6 +68,9 @@ type RecordingLeg struct {
 
 // ActivityResult is returned by ProcessActivity.
 type ActivityResult struct {
+	RecordingStored       bool // the linked original is active and contains this recording
+	RecordingReplaced     bool // a different recording was accepted, including during enrichment
+	Completed             bool // an interrupted import was completed
 	ActivityID            string
 	Status                string          // "created" | "enriched" | "replaced" | "skipped"
 	PlatformIDsBackfilled []string        // e.g. ["strava_activity_id"]

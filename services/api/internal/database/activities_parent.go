@@ -338,17 +338,6 @@ func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activ
 	})
 }
 
-// IsStandaloneImport distinguishes a single parsed activity from a container
-// even before its first child is inserted. Only the single-activity insert
-// sets parsed_sport_type. A grouped activity can have both that and children.
-func (db *DB) IsStandaloneImport(ctx context.Context, userID, id string) (bool, error) {
-	var standalone bool
-	err := db.Pool.QueryRow(ctx, `
-		SELECT a.parent_id IS NULL AND a.parsed_sport_type IS NOT NULL AND NOT `+multisportParentSQL+`
-		FROM activities a WHERE a.user_id = $1 AND a.id = $2`, userID, id).Scan(&standalone)
-	return standalone, err
-}
-
 // InsertActivityWithParent inserts an activity and links it to a multisport parent.
 // Mirrors InsertActivity but adds parent_id to the INSERT.
 func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data *model.ActivityData, parentID string) (*model.Activity, error) {

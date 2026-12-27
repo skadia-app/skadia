@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -53,29 +56,8 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 		return nil, nil
 	}
 
-	// 2. Garmin Activity ID (single query: returns ID or empty string)
-	if garminID := meta.GarminActivityID; garminID > 0 {
-		if id, err := db.GetActivityIDByGarminID(ctx, userID, garminID); err == nil && id != "" {
-			return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}, nil
-		}
-	}
-
-	// 3. Strava Activity ID (single query: returns ID or empty string)
-	if stravaID := meta.StravaActivityID; stravaID > 0 {
-		if id, err := db.GetActivityIDByStravaID(ctx, userID, stravaID); err == nil && id != "" {
-			return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}, nil
-		}
-	}
-
-	// 4. Komoot-ID Check — analog to Garmin/Strava: no MissingFields at platform_id confidence
-	if komootTourID := meta.KomootTourID; komootTourID > 0 {
-		existingID, err := db.GetActivityIDByKomootTourID(ctx, userID, komootTourID)
-		if err == nil && existingID != "" {
-			return &DuplicateMatch{
-				ExistingActivityID: existingID,
-				Confidence:         "platform_id",
-			}, nil
-		}
+	if match := platformDuplicate(ctx, db, userID, meta); match != nil {
+		return match, nil
 	}
 
 	// 5. GPS Track Identity: bei ähnlicher Startzeit GPS-Tracks auf Identität prüfen.
@@ -126,6 +108,55 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 	}
 
 	return nil, nil
+}
+
+type sourceID struct {
+	id     *int64
+	lookup func(context.Context, string, int64) (string, error)
+}
+
+func (meta *ImportMetadata) sourceIDs(db *database.DB) []sourceID {
+	return []sourceID{
+		{&meta.GarminActivityID, db.GetActivityIDByGarminID},
+		{&meta.StravaActivityID, db.GetActivityIDByStravaID},
+		{&meta.KomootTourID, db.GetActivityIDByKomootTourID},
+	}
+}
+
+// A platform may identify another activity even if a file hash already
+// matched. Such a match must not redirect a forced replacement.
+func platformDuplicate(ctx context.Context, db *database.DB, userID string, meta ImportMetadata) *DuplicateMatch {
+	for _, source := range meta.sourceIDs(db) {
+		if *source.id > 0 {
+			if id, err := source.lookup(ctx, userID, *source.id); err == nil && id != "" {
+				return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}
+			}
+		}
+	}
+	return nil
+}
+
+// Keep the hash owner's pending import resumable without claiming a source
+// identifier from another activity. Only the conflicting IDs are removed.
+func (meta *ImportMetadata) excludeForeignIDs(ctx context.Context, db *database.DB, userID, owner string) (bool, error) {
+	taken := false
+	for _, source := range meta.sourceIDs(db) {
+		if *source.id <= 0 {
+			continue
+		}
+		id, err := source.lookup(ctx, userID, *source.id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if id != "" && id != owner {
+			if source.id == &meta.StravaActivityID {
+				meta.excludedStravaID = *source.id
+			}
+			*source.id = 0
+			taken = true
+		}
+	}
+	return taken, nil
 }
 
 // MatchesActivityRecording checks one already identified account-owned holder,
