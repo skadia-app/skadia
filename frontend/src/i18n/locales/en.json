@@ -10559,6 +10559,17 @@
       "sendFailed": "Could not send confirmation",
       "preview": {
         "type": "Type",
+        "tagLocation": {
+          "links": "Directly linked recordings: {{assignments}}",
+          "remove": "Remove location",
+          "weather": "Depending on your account settings, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording.",
+          "color": "Color",
+          "textColor": "Text color",
+          "description": "Description",
+          "conditions": "Conditions",
+          "groups": "Condition groups",
+          "coordinates": "Coordinates: {{latitude}}, {{longitude}}"
+        },
         "affectedActivities": "Affected activities",
         "action": "Action",
         "profile": "Profile",
@@ -10774,7 +10785,7 @@
         "failed": "The setting could not be saved."
       },
       "autoReasons": {
-        "sensitive_action": "This rule contains sensitive actions. Confirm this change manually.",
+        "sensitive_action": "Confirm this change manually.",
         "model_not_trusted": "Automatic confirmation is not turned on for this model.",
         "instance_limit": "You are asked because this instance does not allow automatic changes.",
         "foreign_content": "You are asked because the assistant read text from third parties in this session (for example from documents, photos or maps). So it asks about every change until the end of the session.",

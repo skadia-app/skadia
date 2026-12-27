@@ -72,6 +72,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
 	h.AgentWriteTools = toolRegistry.WriteTools
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
+	toolDeps.StartTagLocationBackfill = h.StartTagLocationBackfill
 }
 
 func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {

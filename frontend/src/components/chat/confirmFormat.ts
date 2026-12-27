@@ -46,6 +46,36 @@ function formatLocalizedTimestamp(raw: string, locale: string): string {
   return fmtDateTimeSeconds(parsed, undefined, locale)
 }
 
+// Recognised by the count of linked recordings, which only a prepared location
+// change carries. The names of write tools stay in the rights catalog.
+function formatTagLocationPreview(args: unknown, t: TFunction): string | undefined {
+  if (!isRecord(args) || typeof args.prepared_assignments !== 'number' || !isRecord(args.fields)) return
+  const { lat, lng, ...fields } = args.fields
+  const lines = [t('chatPage.confirm.preview.tagLocation.links', { assignments: args.prepared_assignments })]
+  if (typeof lat === 'number' && typeof lng === 'number') {
+    lines.push(t('chatPage.confirm.preview.tagLocation.coordinates', { latitude: lat, longitude: lng }))
+    // Without linked recordings nothing is sent to a weather service.
+    if (args.prepared_assignments > 0) lines.push(t('chatPage.confirm.preview.tagLocation.weather'))
+  } else if (lat === null && lng === null) {
+    lines.push(t('chatPage.confirm.preview.tagLocation.remove'))
+  } else {
+    return
+  }
+  const labels: Record<string, string> = {
+    name: t('chatPage.confirm.preview.name'),
+    color: t('chatPage.confirm.preview.tagLocation.color'),
+    text_color: t('chatPage.confirm.preview.tagLocation.textColor'),
+    description: t('chatPage.confirm.preview.tagLocation.description'),
+    conditions: t('chatPage.confirm.preview.tagLocation.conditions'),
+    condition_groups: t('chatPage.confirm.preview.tagLocation.groups'),
+    conditions_logic: t('chatPage.confirm.preview.rule.logic'),
+  }
+  for (const [field, value] of Object.entries(fields)) {
+    lines.push(`${labels[field] ?? field}: ${JSON.stringify(value)}`)
+  }
+  return lines.join('\n')
+}
+
 function formatPreview(
   preview: unknown,
   t: TFunction,
@@ -55,6 +85,9 @@ function formatPreview(
   if (preview == null) return ''
   if (typeof preview === 'string') return preview
   if (isRecord(preview)) {
+    const location = formatTagLocationPreview(preview.arguments, t)
+    if (location) return location
+
     const lines: string[] = []
     const kind = textValue(preview.kind)
     if (kind === 'external_read') {

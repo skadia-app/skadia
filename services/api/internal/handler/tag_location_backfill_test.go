@@ -1,0 +1,176 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+type locationWeatherCalls chan enrichment.WeatherRequest
+
+func (calls locationWeatherCalls) FetchReadings(_ context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	r := reqs[0]
+	calls <- r
+	if r.At.UTC().Hour() == 10 {
+		return nil, errors.New("weather unavailable")
+	}
+	return []model.WeatherReading{{ReadingType: "single", RecordedAt: r.At, TempC: new(12.0)}}, nil
+}
+
+func TestTagLocationRefreshFromAppAndChat(t *testing.T) {
+	ctx := t.Context()
+	pool := backfillTestPool(t)
+	user := backfillTestUser(t, pool)
+	calls := make(locationWeatherCalls, 8)
+	h := &Handler{DB: &database.DB{Pool: pool}, Stage1Deps: &enrichment.Stage1Deps{Weather: calls}}
+	tag := uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO tags(id,user_id,name,lat,lng) VALUES ($1,$2,'Studio',20,10)", tag, user)
+	ids := []string{uuid.NewString(), uuid.NewString()}
+	slices.Sort(ids)
+	// The first weather request fails. The next recording has no end.
+	exec(`INSERT INTO activities(id,user_id,sport_type,started_at,ended_at,has_gps,is_virtual) VALUES
+ ($1,$3,'cycling','2025-01-01 10:00Z','2025-01-01 10:30Z',false,false),
+ ($2,$3,'cycling','2025-01-01 11:00Z',NULL,false,false)`, ids[0], ids[1], user)
+	exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES ($1,$3),($2,$3)", ids[0], ids[1], tag)
+	for _, source := range []string{"app", "chat"} {
+		t.Run(source, func(t *testing.T) {
+			if source == "app" {
+				if w := callUpdateTag(t, h, user, tag, map[string]any{"lat": 20, "lng": 10}); w.Code != http.StatusOK {
+					t.Fatal(w.Code)
+				}
+			} else {
+				chatCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				result := changeLocationInChat(t, chatCtx, h, user, tag)
+				cancel()
+				if result["status"] != "ok" || len(result) != 3 {
+					t.Fatalf("unexpected result: %v", result)
+				}
+			}
+			for _, hour := range []int{10, 11} {
+				select {
+				case req := <-calls:
+					if req.At.UTC().Hour() != hour || req.Lat != 20 || req.Lng != 10 {
+						t.Fatal("unexpected weather request")
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("location refresh did not continue")
+				}
+			}
+			// The weather request happens under the post-processing lock.
+			// Wait for that recording to finish before checking the result.
+			unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, ids[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			for i, id := range ids {
+				var light, blocked, reading bool
+				if err := pool.QueryRow(ctx, `SELECT sunrise_at IS NOT NULL, 'weather'=ANY(rule_unavailable_sources),
+      EXISTS(SELECT FROM activity_weather WHERE activity_id=$1) FROM activities WHERE id=$1`, id).Scan(&light, &blocked, &reading); err != nil {
+					t.Fatal(err)
+				}
+				if light != (i == 0) || blocked != (i == 0) || reading != (i == 1) {
+					t.Fatalf("recording %d: light=%t blocked=%t weather=%t", i, light, blocked, reading)
+				}
+			}
+		})
+	}
+}
+
+func changeLocationInChat(t *testing.T, ctx context.Context, h *Handler, user, tag string) map[string]any {
+	t.Helper()
+	reg := tools.NewRegistry()
+	reg.Register(tools.UpdateTagTool())
+	settings := agent.DefaultAccessSettings()
+	settings.WriteEnabled = true
+	settings.AllowedWriteTools = []string{"update_tag"}
+	confirm := agent.NewConfirmationManager(time.Minute)
+	gateway := tools.NewGateway(reg, &tools.Deps{
+		DB: h.DB, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), StartTagLocationBackfill: h.StartTagLocationBackfill,
+		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
+	})
+	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "location", ToolName: "update_tag", Args: json.RawMessage(`{"tag_id":"` + tag + `","fields":{"lat":20,"lng":10}}`)}
+	p, err := gateway.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Impact.RequireManualConfirm || !confirm.ResolveForUser(ctx, user, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true}) {
+		t.Fatal("manual confirmation missing")
+	}
+	result, err := gateway.ExecuteConfirmedAction(ctx, p.ActionID, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.(map[string]any)
+}
+
+func TestTagLocationRefreshEligibility(t *testing.T) {
+	ctx := t.Context()
+	pool := backfillTestPool(t)
+	user := backfillTestUser(t, pool)
+	probe := &locationWeatherProbe{}
+	h := &Handler{DB: &database.DB{Pool: pool}, Stage1Deps: &enrichment.Stage1Deps{Weather: probe}}
+	tag, parent, id := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO tags(id,user_id,name,lat,lng) VALUES ($1,$2,'Studio',20,10)", tag, user)
+	exec(`INSERT INTO activities(id,user_id,sport_type,started_at,has_gps,is_virtual,import_pending_hash,parent_id) VALUES
+ ($1,$3,'cycling',now(),false,false,'pending',NULL),
+ ($2,$3,'cycling',now(),false,false,NULL,$1)`, parent, id, user)
+	exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES ($1,$2)", id, tag)
+	run := func() error { return h.runLocationBackfill(ctx, user, tag, nil, true, nil) }
+	skip := func() {
+		t.Helper()
+		if err := run(); err != nil || probe.calls != 0 {
+			t.Fatalf("ineligible recording: calls=%d, err=%v", probe.calls, err)
+		}
+	}
+	skip()
+	exec("UPDATE activities SET import_pending_hash=NULL WHERE id=$1", parent)
+	for _, coords := range [][2]float64{{0, 0}, {91, 1}, {1, -181}} {
+		if _, err := h.DB.UpdateTag(ctx, tag, user, "", "", "", nil, nil, nil, nil, nil, &coords[0], &coords[1], true); err != nil {
+			t.Fatal(err)
+		}
+		var stored bool
+		if err := pool.QueryRow(ctx, "SELECT lat=$2 AND lng=$3 FROM tags WHERE id=$1", tag, coords[0], coords[1]).Scan(&stored); err != nil || !stored {
+			t.Fatal("coordinates not stored")
+		}
+		skip()
+	}
+	exec("UPDATE tags SET lat=20,lng=10 WHERE id=$1", tag)
+	exec("INSERT INTO user_enrichment_settings(user_id,enable_weather_enrichment) VALUES ($1,false) ON CONFLICT (user_id) DO UPDATE SET enable_weather_enrichment=false", user)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "weather enrichment disabled") || probe.calls != 0 {
+		t.Fatalf("disabled: calls=%d, err=%v", probe.calls, err)
+	}
+	var unavailable bool
+	if err := pool.QueryRow(ctx, "SELECT 'weather'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1", id).Scan(&unavailable); err != nil || !unavailable {
+		t.Fatal("disabled weather not marked unavailable")
+	}
+	exec("UPDATE user_enrichment_settings SET enable_weather_enrichment=true WHERE user_id=$1", user)
+	if err := run(); err != nil || probe.calls != 1 {
+		t.Fatalf("enabled: calls=%d, err=%v", probe.calls, err)
+	}
+}

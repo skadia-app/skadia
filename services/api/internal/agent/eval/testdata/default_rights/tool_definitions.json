@@ -4368,6 +4368,10 @@
           "type": "string",
           "minLength": 1
         },
+        "prepared_assignments": {
+          "type": "integer",
+          "description": "Set by the server. Omit this field."
+        },
         "fields": {
           "type": "object",
           "properties": {

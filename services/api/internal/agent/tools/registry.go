@@ -165,6 +165,8 @@ type PreviewExecutionDeps struct {
 }
 
 type Deps struct {
+	StartTagLocationBackfill func(userID, tagID string)
+
 	DB                 *database.DB
 	Readonly           *pgxpool.Pool
 	ActivitySync       *activitysync.Reconciler
