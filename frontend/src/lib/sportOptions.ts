@@ -18,13 +18,15 @@ export interface SportOption {
   groupKey?: string
 }
 
+export const SPORT_KEY_SEPARATOR = ':'
+
 /**
  * Returns the composite filter key for a leaf option.
  * Options without a subType use the plain sport value (e.g. "cycling").
  * Options with a subType use "sport:subType" (e.g. "cycling:mountain").
  */
 export function getOptionKey(opt: Pick<SportOption, 'value' | 'subType'>): string {
-  return opt.subType ? `${opt.value}:${opt.subType}` : opt.value
+  return opt.subType ? `${opt.value}${SPORT_KEY_SEPARATOR}${opt.subType}` : opt.value
 }
 
 type GeneratedActivityFilterPreset = (typeof GENERATED_ACTIVITY_FILTER_PRESETS)[number]

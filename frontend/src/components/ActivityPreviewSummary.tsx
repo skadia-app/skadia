@@ -35,7 +35,7 @@ export function ActivityPreviewSummary({ activity, showSport, linked }: Activity
         <div className="w-24 shrink-0 sm:w-36">
           <StaticTrackMap
             geojsonStr={activity.track_geojson}
-            color={sportColor(activity.sport_type)}
+            color={sportColor(activity)}
             trackOnly
             className="aspect-[5/3] rounded-lg"
           />

@@ -14,6 +14,7 @@ import (
 type CombinedActivityTrack struct {
 	ActivityID string
 	SportType  string
+	SubType    string
 	Title      string
 	ChildIndex int
 	Geometry   json.RawMessage
@@ -59,6 +60,7 @@ func (db *DB) GetOwnedCombinedTracks(ctx context.Context, userID, activityID str
 type combinedTrackChild struct {
 	ID        string
 	SportType string
+	SubType   string
 	Title     string
 }
 
@@ -71,7 +73,7 @@ func combinedChildTracks(ctx context.Context, tx pgx.Tx, children []combinedTrac
 		}
 		if len(geometry) != 0 {
 			tracks = append(tracks, CombinedActivityTrack{
-				ActivityID: child.ID, SportType: child.SportType, Title: child.Title,
+				ActivityID: child.ID, SportType: child.SportType, SubType: child.SubType, Title: child.Title,
 				ChildIndex: i, Geometry: geometry,
 			})
 		}
@@ -95,7 +97,7 @@ func readCombinedTrackGeometry(ctx context.Context, tx pgx.Tx, activityID string
 }
 
 func combinedTrackChildren(ctx context.Context, tx pgx.Tx, activityID, accountID string) ([]combinedTrackChild, error) {
-	rows, err := tx.Query(ctx, `SELECT id, sport_type, COALESCE(title, '')
+	rows, err := tx.Query(ctx, `SELECT id, sport_type, COALESCE(sub_type, ''), COALESCE(title, '')
         FROM public.activities WHERE parent_id = $1 AND user_id = $2 ORDER BY started_at`, activityID, accountID)
 	if err != nil {
 		return nil, err

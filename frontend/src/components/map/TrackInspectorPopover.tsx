@@ -15,7 +15,7 @@ import {
 import { TrackPreviewCard } from '@/components/map/TrackPreviewCard'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateCompact, fmtDuration } from '@/lib/format'
-import { sportColor } from '@/lib/sportTaxonomy'
+import { defaultSportColor, type SportRef } from '@/lib/sportColors'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 export interface TrackInspectorPopoverProps {
@@ -31,7 +31,7 @@ export interface TrackInspectorPopoverProps {
   loadingMore?: boolean
   error: string | null
   suspendKeyboard?: boolean
-  getSportColor?: (sportType: string) => string
+  getSportColor?: (sport: SportRef) => string
   onActiveActivityChange: (activityId: string | null) => void
   onZoomToTrack: (bbox: [number, number, number, number]) => void
   onLoadMore: () => void
@@ -69,7 +69,7 @@ export function TrackInspectorPopover({
   loadingMore = false,
   error,
   suspendKeyboard = false,
-  getSportColor = sportColor,
+  getSportColor = defaultSportColor,
   onActiveActivityChange,
   onZoomToTrack,
   onLoadMore,
@@ -537,7 +537,7 @@ export function TrackInspectorPopover({
                 onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
               >
                 {items.map(item => {
-                  const color = getSportColor(item.sport_type)
+                  const color = getSportColor(item)
                   const title = displayActivityTitle(item, t('activities.row.noTitle'))
                   const dateLabel = fmtDateCompact(item.started_at, item.timezone, unitFormatters.options.locale)
                   const elevationGain = unitFormatters.formatElevationGain(item.elevation_gain_m)

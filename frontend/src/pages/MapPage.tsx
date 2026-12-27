@@ -17,6 +17,7 @@ import ScaleLegend from '@/components/route-planner/ScaleLegend'
 import { SegmentsOverlay } from '@/components/map/SegmentsOverlay'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import GeoSearch from '@/components/map/GeoSearch'
+import { applySportColorPatch, type SportColorPatch } from '@/lib/sportColors'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 import { useMapViewport, useMapStyle } from './map/useMapViewport'
@@ -90,9 +91,9 @@ function LoadedMapPage() {
   } = useMapLayout()
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
-  const [previewColors, setPreviewColors] = useState<Record<string, string> | null>(null)
+  const [previewColors, setPreviewColors] = useState<SportColorPatch['colors'] | null>(null)
   const trackColors = useMemo(
-    () => (previewColors ? { ...globalSportColors, ...previewColors } : globalSportColors),
+    () => (previewColors ? applySportColorPatch(globalSportColors, { colors: previewColors }) : globalSportColors),
     [globalSportColors, previewColors],
   )
   const [showCustomMaps, setShowCustomMaps] = useState(false)

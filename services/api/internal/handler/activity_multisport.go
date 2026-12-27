@@ -85,6 +85,7 @@ func (h *Handler) GetCombinedTrack(w http.ResponseWriter, r *http.Request) {
 			Properties: map[string]any{
 				"activity_id": track.ActivityID,
 				"sport_type":  track.SportType,
+				"sub_type":    track.SubType,
 				"title":       track.Title,
 				"child_index": track.ChildIndex,
 			},

@@ -179,3 +179,30 @@ func TestPhotoFeedTrackKeepsShapeWithFewPoints(t *testing.T) {
 		t.Fatalf("shape lost: %v", line.Coordinates)
 	}
 }
+
+// Clients color a photo's activity by sport and sub-sport.
+func TestPhotoActivitySummariesNameTheSubSport(t *testing.T) {
+	ctx := context.Background()
+	db, userID := photoImportTitleTestDB(t)
+	activityID := insertTitleActivity(t, db, userID, "Road loop", "", true, time.Date(2026, 5, 3, 10, 0, 0, 0, time.UTC))
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET sport_type = 'cycling', sub_type = 'road' WHERE id = $1`, activityID); err != nil {
+		t.Fatalf("set sport: %v", err)
+	}
+	insertTitlePhoto(t, db, userID, activityID, nil, nil)
+
+	feed, _, err := db.ListPhotoFeed(ctx, userID, "date", 10, 0)
+	if err != nil || len(feed) != 1 {
+		t.Fatalf("feed = %+v, err = %v", feed, err)
+	}
+	if got := feed[0].ActivitySummary().SubType; got != "road" {
+		t.Fatalf("feed sub_type = %q, want road", got)
+	}
+
+	search, err := db.SearchPhotos(ctx, userID, "", "Road loop", 10)
+	if err != nil || len(search) != 1 {
+		t.Fatalf("search = %+v, err = %v", search, err)
+	}
+	if got := search[0].Activity.SubType; got != "road" {
+		t.Fatalf("search sub_type = %q, want road", got)
+	}
+}

@@ -6,12 +6,13 @@ import type { StreamPoint } from '@/api/types'
 interface Props {
   streams: StreamPoint[]
   sportType: string
+  subType?: string | null
   hoverIndex: number | null
   visible: boolean
   onClickScrollToMap: () => void
 }
 
-export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollToMap }: Props) {
+export function PiPMap({ streams, sportType, subType, hoverIndex, visible, onClickScrollToMap }: Props) {
   const sportColor = useSportColor()
   const { t } = useTranslation()
   const [dismissed, setDismissed] = useState(false)
@@ -74,7 +75,7 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
   if (dismissed || !visible || !projection) return null
 
   const { toX, toY, polyline, width, height } = projection
-  const color = sportColor(sportType)
+  const color = sportColor({ sport_type: sportType, sub_type: subType })
 
   const hoverPt =
     hoverIndex != null && streams[hoverIndex]?.lat != null

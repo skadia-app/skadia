@@ -29,6 +29,7 @@ interface GeoJSONFeature {
   properties: {
     activity_id: string
     sport_type: string
+    sub_type?: string
     title: string
     child_index: number
   }
@@ -159,7 +160,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
       featureIdsRef.current = []
       data.features.forEach((feature, i) => {
         const sourceId = `ms-track-${i}`
-        const color = trackColorRef.current(feature.properties.sport_type)
+        const color = trackColorRef.current(feature.properties)
 
         if (!map.getSource(sourceId)) {
           map.addSource(sourceId, {
@@ -251,7 +252,7 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
     const map = mapRef.current
     if (!map || !styleVersion) return
     combinedDataRef.current?.features.forEach((feature, i) => {
-      const color = trackColorRef.current(feature.properties.sport_type)
+      const color = trackColorRef.current(feature.properties)
       for (const id of [`ms-track-${i}-line`, `ms-track-${i}-glow`]) {
         if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color)
       }

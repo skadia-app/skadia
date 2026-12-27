@@ -177,7 +177,7 @@ export default function RouteCard({ route, onDeleted }: RouteCardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const color = sportColor(route.sport_type)
+  const color = sportColor(route)
   const language = supportedLanguageFrom(i18n.language)
   const label = sportLabel(route.sport_type, route.sub_type, { language })
 

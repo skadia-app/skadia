@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAIN_CATEGORIES, POWER_CURVE_GROUPS, recordGroupColor } from '../recordsConstants'
-import { resolveSportColor } from '../sportColors'
+import { resolveSportColor, type SportRef } from '../sportColors'
 import { segmentGroupColor, singleSportColor } from '../sportGroupColors'
 import { sportsInCategory } from '../sportTaxonomy'
 
@@ -12,7 +12,7 @@ const colors = {
   rock_climbing: '#CCDDEE',
   multisport: '#112233',
 }
-const getSportColor = (sport: string, fallback?: string) => resolveSportColor(colors, sport, fallback)
+const getSportColor = (sport: SportRef, fallback?: string) => resolveSportColor(colors, sport, fallback)
 
 describe('single-sport group colors', () => {
   it('resolves multiple matching rules for one sport but keeps the mixed hiking category independent', () => {
@@ -38,7 +38,7 @@ describe('single-sport group colors', () => {
     for (const key of ['foot', 'ski', 'paddle', 'generic', 'unrecognized']) {
       expect(segmentGroupColor(key, getSportColor, 'currentColor')).toBe('currentColor')
     }
-    const unset = (sport: string, fallback?: string) => resolveSportColor({}, sport, fallback)
+    const unset = (sport: SportRef, fallback?: string) => resolveSportColor({}, sport, fallback)
     expect(segmentGroupColor('bike', unset, 'currentColor')).toBe('#F97316')
     expect(segmentGroupColor('bike', unset, '#F97316')).toBe('#F97316')
   })

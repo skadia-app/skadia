@@ -992,7 +992,7 @@ export default function ActivityDetailPage() {
               streams={streams ?? []}
               streamsLoading={streamsLoading}
               hoverIndex={hoverIndex}
-              sportColor={sportColor(activity.sport_type)}
+              sportColor={sportColor(activity)}
               sportType={activity.sport_type}
               subType={activity.sub_type}
               fitSportId={activity.fit_sport_id}
@@ -1039,7 +1039,7 @@ export default function ActivityDetailPage() {
       {activity.sport_type !== 'multisport' && mapFullscreen && streams && streams.length > 0 && (
         <MapFullscreen
           streams={streams}
-          sportColor={sportColor(activity.sport_type)}
+          sportColor={sportColor(activity)}
           sportType={activity.sport_type}
           subType={activity.sub_type}
           fitSportId={activity.fit_sport_id}
@@ -1201,6 +1201,7 @@ export default function ActivityDetailPage() {
         <PiPMap
           streams={streams}
           sportType={activity.sport_type}
+          subType={activity.sub_type}
           hoverIndex={hoverIndex}
           visible={!mapInView}
           onClickScrollToMap={() => mapContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}

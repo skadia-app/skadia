@@ -180,7 +180,7 @@ export default function DashboardPage() {
                            hover:bg-neutral-50 dark:hover:bg-neutral-900/50 transition-colors
                            flex items-center gap-3 cursor-pointer"
               >
-                <span style={{ color: sportColor(a.sport_type) }} className="flex-shrink-0">
+                <span style={{ color: sportColor(a) }} className="flex-shrink-0">
                   <SportIcon sport={a.sport_type} subType={a.sub_type} isElectric={a.is_electric} className="w-4 h-4" />
                 </span>
                 <span className="flex-1 min-w-0 text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">

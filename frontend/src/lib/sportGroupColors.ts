@@ -1,6 +1,7 @@
+import type { SportRef } from './sportColors'
 import { SPORT_DEFS, type SportDef } from './sportTaxonomy'
 
-export type SportColor = (sport: string, fallback?: string) => string
+export type SportColor = (sport: SportRef, fallback?: string) => string
 
 // Several matching rules or subtypes can describe the same sport. Consider
 // the whole group, even when only one member appears in the current data.
@@ -10,7 +11,9 @@ export function singleSportColor(
   fallback: string,
 ): string {
   const sport = members[0]?.sportType
-  return sport && members.every(member => member.sportType === sport) ? getSportColor(sport, fallback) : fallback
+  return sport && members.every(member => member.sportType === sport)
+    ? getSportColor({ sport_type: sport }, fallback)
+    : fallback
 }
 
 const segmentGroups = new Map<string, SportDef[]>()

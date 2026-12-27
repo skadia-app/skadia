@@ -58,7 +58,7 @@ function SportIcon({
     className,
     viewBox: '0 0 24 24',
     fill: 'none',
-    stroke: sportColor(tuple.sportType, 'currentColor'),
+    stroke: sportColor({ sport_type: tuple.sportType, sub_type: tuple.subType }, 'currentColor'),
     strokeWidth: 1.5,
   }
 

@@ -48,7 +48,7 @@ vi.mock('@/hooks/useECharts', () => ({
 
 const sportColors: Record<string, string> = {}
 vi.mock('@/lib/globalSportSettings', () => ({
-  useSportColor: () => (sport: string, fallback: string) => sportColors[sport] ?? fallback,
+  useSportColor: () => (sport: { sport_type: string }, fallback: string) => sportColors[sport.sport_type] ?? fallback,
 }))
 
 // ── Changepoints mock ─────────────────────────────────────────────────────────

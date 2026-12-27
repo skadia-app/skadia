@@ -16,7 +16,7 @@ export default function ActivityMiniCard({ activity, photoCount }: Props) {
   const sportColor = useSportColor()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const color = sportColor(activity.sport_type)
+  const color = sportColor(activity)
   const label = sportLabel(activity.sport_type)
 
   return (

@@ -24,7 +24,7 @@ func TestSportColorsProfileRestore(t *testing.T) {
 		}
 	}
 
-	original := map[string]string{"running": "#abcdef", "category:run": "#002233"}
+	original := map[string]string{"running": "#abcdef", "category:run": "#002233", "running:trail": "#334455"}
 	if err := apply(map[string]any{"sport_colors": original}); err != nil {
 		t.Fatal(err)
 	}

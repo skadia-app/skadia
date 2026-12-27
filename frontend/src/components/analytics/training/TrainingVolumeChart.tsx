@@ -98,7 +98,7 @@ export default function TrainingVolumeChart() {
           const match = data.find(d => d.period === period && d.sport_type === sport)
           return match ? (match.value > 0 ? match.value : null) : null
         })
-        const color = sportColor(sport)
+        const color = sportColor({ sport_type: sport })
         if (chartType === 'line') {
           return {
             name: label,

@@ -271,6 +271,7 @@ type PhotoFeedRow struct {
 	ActID             *string
 	ActTitle          *string
 	ActSportType      *string
+	ActSubType        *string
 	ActStartedAt      *time.Time
 	ActDistanceM      *float64
 	ActMovingTimeS    *int
@@ -279,6 +280,12 @@ type PhotoFeedRow struct {
 	ActLat            *float64
 	ActLng            *float64
 	ActTimezone       *string
+}
+
+// ActivitySummary is the activity the photo belongs to, nil for a loose photo.
+func (r PhotoFeedRow) ActivitySummary() *model.PhotoFeedActivitySummary {
+	return buildPhotoActivitySummary(r.ActID, r.ActTitle, r.ActSportType, r.ActSubType, r.ActStartedAt, r.ActDistanceM,
+		r.ActMovingTimeS, r.ActElevationGainM, r.ActTrackGeoJSON, r.ActLat, r.ActLng, r.ActTimezone)
 }
 
 // ListPhotoFeed gibt paginierte Fotos zurück mit zugehörigen Aktivitätsdaten.
@@ -307,6 +314,7 @@ func (db *DB) ListPhotoFeed(ctx context.Context, userID, sort string, limit, off
 			a.id              AS act_id,
 			` + activityTitleSQL + ` AS act_title,
 			a.sport_type      AS act_sport_type,
+			a.sub_type        AS act_sub_type,
 			a.started_at      AS act_started_at,
 			a.distance_m      AS act_distance_m,
 			a.moving_time_s   AS act_moving_time_s,
@@ -336,7 +344,7 @@ func (db *DB) ListPhotoFeed(ctx context.Context, userID, sort string, limit, off
 			&r.Photo.ID, &r.Photo.ActivityID, &r.Photo.TakenAt, &r.Photo.CreatedAt,
 			&r.Photo.Lat, &r.Photo.Lng, &r.Photo.LocationSource,
 			&r.Photo.ContentType, &r.Photo.IsVideo, &r.Photo.DurationS,
-			&r.ActID, &r.ActTitle, &r.ActSportType,
+			&r.ActID, &r.ActTitle, &r.ActSportType, &r.ActSubType,
 			&r.ActStartedAt, &r.ActDistanceM, &r.ActMovingTimeS, &r.ActElevationGainM,
 			&r.ActTrackGeoJSON, &r.ActLat, &r.ActLng, &r.ActTimezone,
 		); err != nil {
@@ -378,7 +386,7 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 				1 - (ap.clip_embedding <=> `+clipVecLiteral+`::vector) AS similarity,
 				a.id,
 				`+activityTitleSQL+` AS title,
-				a.sport_type, a.started_at,
+				a.sport_type, a.sub_type, a.started_at,
 				a.distance_m, a.moving_time_s, a.elevation_gain_m,
 				NULL::text AS act_track_geojson,
 				a.location_lat, a.location_lng, a.timezone
@@ -394,22 +402,10 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 		defer rows.Close()
 		for rows.Next() {
 			var r model.PhotoSearchResult
-			var actID, actTitle, actSportType, actTrackGeoJSON, actTimezone *string
-			var actStartedAt *time.Time
-			var actDistM, actElevM, actLat, actLng *float64
-			var actMovS *int
-			if err := rows.Scan(
-				&r.Photo.ID, &r.Photo.ActivityID, &r.Photo.TakenAt, &r.Photo.CreatedAt,
-				&r.Photo.Lat, &r.Photo.Lng, &r.Photo.LocationSource,
-				&r.Photo.ContentType, &r.Photo.IsVideo, &r.Photo.DurationS,
-				&r.Similarity,
-				&actID, &actTitle, &actSportType, &actStartedAt,
-				&actDistM, &actMovS, &actElevM, &actTrackGeoJSON, &actLat, &actLng, &actTimezone,
-			); err != nil {
+			if err := scanPhotoSearchResult(rows, &r, &r.Similarity); err != nil {
 				return nil, err
 			}
 			r.MatchType = "clip"
-			r.Activity = buildPhotoActivitySummary(actID, actTitle, actSportType, actStartedAt, actDistM, actMovS, actElevM, actTrackGeoJSON, actLat, actLng, actTimezone)
 			results = append(results, r)
 			seen[r.Photo.ID] = true
 		}
@@ -426,7 +422,7 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 				ap.content_type, ap.is_video, ap.duration_s,
 				a.id,
 				`+activityTitleSQL+` AS title,
-				a.sport_type, a.started_at,
+				a.sport_type, a.sub_type, a.started_at,
 				a.distance_m, a.moving_time_s, a.elevation_gain_m,
 				NULL::text AS act_track_geojson,
 				a.location_lat, a.location_lng, a.timezone
@@ -441,17 +437,7 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 		defer rows.Close()
 		for rows.Next() {
 			var r model.PhotoSearchResult
-			var actID, actTitle, actSportType, actTrackGeoJSON, actTimezone *string
-			var actStartedAt *time.Time
-			var actDistM, actElevM, actLat, actLng *float64
-			var actMovS *int
-			if err := rows.Scan(
-				&r.Photo.ID, &r.Photo.ActivityID, &r.Photo.TakenAt, &r.Photo.CreatedAt,
-				&r.Photo.Lat, &r.Photo.Lng, &r.Photo.LocationSource,
-				&r.Photo.ContentType, &r.Photo.IsVideo, &r.Photo.DurationS,
-				&actID, &actTitle, &actSportType, &actStartedAt,
-				&actDistM, &actMovS, &actElevM, &actTrackGeoJSON, &actLat, &actLng, &actTimezone,
-			); err != nil {
+			if err := scanPhotoSearchResult(rows, &r); err != nil {
 				return nil, err
 			}
 			if seen[r.Photo.ID] {
@@ -459,7 +445,6 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 			}
 			r.MatchType = "title"
 			r.Similarity = 1.0
-			r.Activity = buildPhotoActivitySummary(actID, actTitle, actSportType, actStartedAt, actDistM, actMovS, actElevM, actTrackGeoJSON, actLat, actLng, actTimezone)
 			results = append(results, r)
 		}
 		if err := rows.Err(); err != nil {
@@ -470,7 +455,30 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 	return results, nil
 }
 
-func buildPhotoActivitySummary(id, title, sportType *string, startedAt *time.Time, distM *float64, movS *int, elevM *float64, trackGeoJSON *string, lat, lng *float64, timezone *string) *model.PhotoFeedActivitySummary {
+// scanPhotoSearchResult reads one row of a photo search. between receives the
+// columns that stand between those of the photo and those of its activity.
+func scanPhotoSearchResult(rows pgx.Rows, r *model.PhotoSearchResult, between ...any) error {
+	var actID, actTitle, actSportType, actSubType, actTrackGeoJSON, actTimezone *string
+	var actStartedAt *time.Time
+	var actDistM, actElevM, actLat, actLng *float64
+	var actMovS *int
+	dest := append([]any{
+		&r.Photo.ID, &r.Photo.ActivityID, &r.Photo.TakenAt, &r.Photo.CreatedAt,
+		&r.Photo.Lat, &r.Photo.Lng, &r.Photo.LocationSource,
+		&r.Photo.ContentType, &r.Photo.IsVideo, &r.Photo.DurationS,
+	}, between...)
+	dest = append(dest,
+		&actID, &actTitle, &actSportType, &actSubType, &actStartedAt,
+		&actDistM, &actMovS, &actElevM, &actTrackGeoJSON, &actLat, &actLng, &actTimezone,
+	)
+	if err := rows.Scan(dest...); err != nil {
+		return err
+	}
+	r.Activity = buildPhotoActivitySummary(actID, actTitle, actSportType, actSubType, actStartedAt, actDistM, actMovS, actElevM, actTrackGeoJSON, actLat, actLng, actTimezone)
+	return nil
+}
+
+func buildPhotoActivitySummary(id, title, sportType, subType *string, startedAt *time.Time, distM *float64, movS *int, elevM *float64, trackGeoJSON *string, lat, lng *float64, timezone *string) *model.PhotoFeedActivitySummary {
 	if id == nil {
 		return nil
 	}
@@ -489,6 +497,9 @@ func buildPhotoActivitySummary(id, title, sportType *string, startedAt *time.Tim
 	}
 	if sportType != nil {
 		s.SportType = *sportType
+	}
+	if subType != nil {
+		s.SubType = *subType
 	}
 	if startedAt != nil {
 		t := startedAt.Format(time.RFC3339)
