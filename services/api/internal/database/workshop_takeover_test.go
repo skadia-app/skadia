@@ -323,6 +323,20 @@ func TestWorkshopTakeoverLockContention(t *testing.T) {
 	}
 }
 
+// A run that saw the account switched keeps its check row when a restore has
+// reset the switch since: without the row no sweep would find the account.
+func TestWorkshopTakeoverActiveSkipKeepsResetAccount(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	if _, err := db.skipWorkshopTakeover(t.Context(), f.owner, WorkshopTakeoverActive); err != nil {
+		t.Fatal(err)
+	}
+	sweepWorkshopTakeovers(t, db)
+	if !f.pendingTakeoverJob(t) {
+		t.Fatal("the sweep lost the account")
+	}
+}
+
 func TestWorkshopTakeoverRacesManualTakeover(t *testing.T) {
 	db := mapLayerTestDB(t)
 	for range 5 {

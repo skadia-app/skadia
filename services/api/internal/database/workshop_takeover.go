@@ -418,7 +418,9 @@ func (db *DB) skipWorkshopTakeover(ctx context.Context, userID, reason string) (
 	}
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		if reason == WorkshopTakeoverActive {
-			_, err := tx.Exec(ctx, `DELETE FROM workshop_takeover_checks WHERE user_id=$1 AND outcome<>'activated'`, userID)
+			// A restore may have reset an empty switch in the meantime. The
+			// sweep only finds the account again through its row.
+			_, err := tx.Exec(ctx, `DELETE FROM workshop_takeover_checks WHERE user_id=$1 AND outcome<>'activated' AND `+workshopActiveSQL("$1"), userID)
 			return err
 		}
 		if free, err := tryShareWorkshop(ctx, tx, userID); err != nil || !free {
