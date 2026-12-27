@@ -61,11 +61,14 @@ func (h *Handler) startFileImport(ctx context.Context, userID string, source fil
 
 func (h *Handler) importSingleFile(ctx context.Context, userID string, source fileSource, name string, raw []byte, maxSize int64) (out singleFileResult, failure *importError) {
 	filename := name
-	packed := source != fileURL && strings.HasSuffix(strings.ToLower(name), ".gz")
+	packed := strings.HasSuffix(strings.ToLower(name), ".gz")
 	if packed {
 		filename = name[:len(name)-len(".gz")]
 	}
 	content, format, err := detectFormatAndDecompress(raw, filename, packed, maxSize)
+	if err == nil && filename == "" {
+		filename = "imported." + format
+	}
 	if source != fileHotfolder {
 		// The folder watcher logs the returned error itself.
 		defer func() {
