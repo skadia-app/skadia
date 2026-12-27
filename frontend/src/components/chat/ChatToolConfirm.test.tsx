@@ -139,6 +139,21 @@ describe('ChatToolConfirm', () => {
     else expect(container).not.toHaveTextContent(/Wetterdienst/)
   })
 
+  it('shows planned tag changes and the weather notice on manual and automatic cards', () => {
+    const assignment = request({
+      tool: 'bulk_tag_activities',
+      summaryParams: { tag: 'Studio', action: 'add', count: 2, affected: 1, unchanged: 1 },
+      preview: { tag_name: 'Studio', mode: 'add', count: 2, activity_count: 1, unchanged: 1 },
+    })
+    const { container, rerender } = render(
+      <ChatToolConfirm request={assignment} onConfirmed={vi.fn()} onDeclined={vi.fn()} />,
+    )
+    expect(container).toHaveTextContent('Betroffene Aktivitäten: 1')
+    expect(container).toHaveTextContent(/2 ausgewählt.*Wetterdienst.*vier Nachkommastellen.*UTC/)
+    rerender(<ChatToolAutoConfirmed request={{ ...assignment, source: 'auto_all', status: 'confirmed' }} />)
+    expect(container).toHaveTextContent(/2 ausgewählt.*Wetterdienst.*vier Nachkommastellen.*UTC/)
+  })
+
   it('renders compact activity sample fields from backend previews', () => {
     render(
       <ChatToolConfirm

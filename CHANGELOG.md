@@ -234,6 +234,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
 - When you add or remove a tag in chat, the assistant shows how many recordings would change and keeps your selection fixed. It skips unchanged recordings, never substitutes a replacement tag with the same name and only offers to create missing tags when adding them.
 - If the selected recordings already have the requested tags or a tag you want to remove is absent, chat tells you right away and skips confirmation. Other recordings of the same outing keep their tags.
+- After changing tags in chat, the assistant checks file paths for the changed recordings. Adding a tag with a location can fill in missing daylight and weather data. The confirmation explains which data an external weather service may receive.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
 - The chat assistant no longer stops when a tool call contains an extremely large or small number.
 - Saving sleep or HRV in chat now requests a Readiness update. A failed update leaves your measurement saved.

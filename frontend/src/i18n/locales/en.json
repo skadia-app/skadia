@@ -10633,6 +10633,7 @@
       "preview": {
         "type": "Type",
         "tagLocation": {
+          "assignmentWeather": "If the tag has a location, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording, depending on your account settings.",
           "links": "Directly linked recordings: {{assignments}}",
           "remove": "Remove location",
           "weather": "Depending on your account settings, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording.",

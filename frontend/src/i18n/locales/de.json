@@ -10633,6 +10633,7 @@
       "preview": {
         "type": "Typ",
         "tagLocation": {
+          "assignmentWeather": "Hat das Tag einen Ort, kann ein externer Wetterdienst je nach deinen Kontoeinstellungen die auf vier Nachkommastellen gerundeten Koordinaten und das UTC-Datum der Aufnahme erhalten.",
           "links": "Direkt verknüpfte Aufnahmen: {{assignments}}",
           "remove": "Ort entfernen",
           "weather": "Je nach deinen Kontoeinstellungen kann ein externer Wetterdienst die auf vier Nachkommastellen gerundeten Koordinaten und das UTC-Datum der Aufnahme erhalten.",

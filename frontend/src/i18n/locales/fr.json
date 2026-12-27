@@ -10633,6 +10633,7 @@
       "preview": {
         "type": "Type",
         "tagLocation": {
+          "assignmentWeather": "Si le tag a un lieu, un service météo externe peut recevoir les coordonnées arrondies à quatre décimales et la date UTC de l’enregistrement selon les paramètres de ton compte.",
           "links": "Enregistrements directement liés : {{assignments}}",
           "remove": "Supprimer le lieu",
           "weather": "Selon les paramètres de ton compte, un service météo externe peut recevoir les coordonnées arrondies à quatre décimales et la date UTC de l’enregistrement.",

@@ -21,10 +21,23 @@ describe('renderWriteSummary', () => {
     )
   })
 
-  it('shows selection and changes for several recordings', () => {
-    const params = { action: 'add', tag: 'T', count: 2, affected: 1, unchanged: 1 }
-    const add = renderWriteSummary(t, ex, 'bulk_tag_activities', params, 'x')
-    expect(add).toMatch(/2 ausgewählt.*geplante Änderungen 1.*1 unverändert/)
+  it.each([
+    [
+      'tag_activity',
+      { count: 1, affected: 1, unchanged: 0, activity: 'Ride' },
+      /^Aktivität 'Ride': Tag 'T' hinzufügen\. Hat/,
+    ],
+    [
+      'bulk_tag_activities',
+      { count: 2, affected: 1, unchanged: 1 },
+      /2 ausgewählt, geplante Änderungen 1, 1 unverändert\. Hat/,
+    ],
+  ])('shows planned changes and the weather notice for %s', (tool, counts, text) => {
+    const params = { action: 'add', tag: 'T', ...counts }
+    const add = renderWriteSummary(t, ex, tool, params, 'x')
+    expect(add).toMatch(text)
+    expect(add).toMatch(/Wetterdienst.*vier Nachkommastellen.*UTC/)
+    expect(renderWriteSummary(t, ex, tool, { ...params, action: 'remove' }, 'x')).not.toContain('Wetterdienst')
   })
 
   it('keeps unknown enum values raw', () => {

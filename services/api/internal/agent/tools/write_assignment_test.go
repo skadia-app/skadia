@@ -1,16 +1,21 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -129,7 +134,7 @@ func TestAssignmentMixedAndAppRepair(t *testing.T) {
 	f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.b, f.tag)
 	req := f.request("add", f.a, f.b)
 	p := f.prepare(t, req)
-	if p.Impact.Objects != 2 || p.SummaryParams["affected"] != 1 || p.SummaryParams["unchanged"] != 1 {
+	if p.Impact.Objects != 2 || p.Preview.(map[string]any)["activity_count"] != 1 || p.SummaryParams["affected"] != 1 || p.SummaryParams["unchanged"] != 1 {
 		t.Errorf("impact %v params %v", p.Impact, p.SummaryParams)
 	}
 	f.swapLinks(t)
@@ -366,5 +371,112 @@ func TestAssignmentLateNoChangeKeepsAutoConfirmation(t *testing.T) {
 	status, source := auditRowSource(t, f.Deps.DB, f.user, req.SessionID, req.ToolCallID)
 	if status != "executed" || source == nil || *source != agent.ConfirmSourceAutoSingle {
 		t.Fatalf("lost automatic confirmation %s %v", status, source)
+	}
+}
+
+func TestAssignmentPostCommit(t *testing.T) {
+	for _, mode := range []string{"add", "remove"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newAssignment(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := f.request(mode, f.a, f.b)
+			f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.b, f.tag)
+			p := f.prepare(t, req)
+			if mode == "add" {
+				f.swapLinks(t)
+			}
+			var logs bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(old)
+			var files, locations []string
+			var committed bool
+			f.Deps.ActivitySync = &activitysync.Reconciler{
+				RefreshFilePath: func(post context.Context, user, id string) error {
+					files = append(files, id)
+					cancel()
+					status, err := f.GetActionStatus(post, p.ActionID, user)
+					committed = err == nil && status.Status == ActionStatusExecuted && post.Err() == nil
+					if mode == "add" {
+						return &fs.PathError{Op: "rename", Path: "private-title-marker", Err: syscall.ENOSPC}
+					}
+					return nil
+				},
+				BackfillAssignedTag: func(user, tag string, ids []string) {
+					if user == f.user && tag == f.tag {
+						locations = ids
+					}
+				},
+			}
+			tool, _ := f.Registry.Get(req.ToolName)
+			write := tool.ExecuteWrite
+			done := make(chan struct{}, 4)
+			hooks := 0
+			tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, user string, args json.RawMessage) (any, error) {
+				got, err := write(ctx, d, user, args)
+				hooks = len(*d.AfterCommit)
+				for i, hook := range *d.AfterCommit {
+					(*d.AfterCommit)[i] = func(post context.Context) { hook(post); done <- struct{}{} }
+				}
+				return got, err
+			}
+			confirmEnvelopeTool(t, f.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+			got, err := f.executeWrite(ctx, p.ActionID, f.user)
+			if err != nil || got.Outcome != agent.OutcomeSucceeded || got.ReasonCode != "" {
+				t.Fatalf("saved assignment: %+v %v", got, err)
+			}
+			for range hooks {
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("hook did not finish")
+				}
+			}
+			if !committed || !slices.Equal(files, []string{f.b}) {
+				t.Errorf("committed %v files %v", committed, files)
+			}
+			if mode == "add" {
+				if hooks != 2 || !slices.Equal(locations, []string{f.b}) || !strings.Contains(logs.String(), "refresh file path failed") || !strings.Contains(logs.String(), "reason=\"file access failed\"") {
+					t.Errorf("hooks %d locations %v logs %s", hooks, locations, logs.String())
+				}
+			} else if hooks != 1 || len(locations) > 0 {
+				t.Errorf("hooks %d locations %v", hooks, locations)
+			}
+			saved, err := f.GetActionStatus(t.Context(), p.ActionID, f.user)
+			if err != nil || saved.Status != ActionStatusExecuted || strings.Contains(logs.String()+got.Summary+string(saved.Detail), "private-title-marker") {
+				t.Fatalf("saved result or log contains private value, err=%v", err)
+			}
+		})
+	}
+}
+
+func TestAssignmentDeclinedOrRevoked(t *testing.T) {
+	for _, decline := range []bool{false, true} {
+		f := newAssignment(t)
+		req := f.request("add", f.a)
+		p := f.prepare(t, req)
+		tool, _ := f.Registry.Get(req.ToolName)
+		tool.ExecuteWrite = func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
+			t.Fatal("write or post-commit scheduling reached")
+			return nil, nil
+		}
+		if decline {
+			if err := f.RecordDeclinedAction(t.Context(), p.ActionID, f.user, "declined"); err != nil {
+				t.Fatal(err)
+			}
+			result, err := f.executeWrite(t.Context(), p.ActionID, f.user)
+			if err != nil || result.Outcome != agent.OutcomeDeclined {
+				t.Fatalf("%v %v", result, err)
+			}
+		} else {
+			confirmEnvelopeTool(t, f.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+			f.Deps.Access = grantedAccess()
+			_, err := f.executeWrite(t.Context(), p.ActionID, f.user)
+			if _, ok := errors.AsType[*agent.AccessDeniedError](err); !ok {
+				t.Fatalf("revoked: %v", err)
+			}
+		}
+		assertActivityTagLinked(t, f.Deps.DB.Pool, f.a, f.tag, false)
 	}
 }

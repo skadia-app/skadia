@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 var bulkTagActivitiesInputSchema = json.RawMessage(`{
@@ -176,7 +178,11 @@ func sameFinishedAssignment(stored, repeated json.RawMessage) bool {
 func assignmentPreview(in bulkTagActivitiesArgs, tagID string, selection *activitySelectionResult, affected int, single bool) (*PreparedWrite, error) {
 	unchanged := selection.Count - affected
 	params := map[string]any{"action": in.Mode, "tag": in.TagName, "count": selection.Count, "affected": affected, "unchanged": unchanged}
-	preview := map[string]any{"tag_name": in.TagName, "mode": in.Mode, "count": selection.Count, "affected": affected, "unchanged": unchanged}
+	// The shared confirmation preview labels activity_count as affected.
+	preview := map[string]any{
+		"tag_name": in.TagName, "mode": in.Mode,
+		"count": selection.Count, "activity_count": affected, "unchanged": unchanged,
+	}
 	var bound any
 	if single {
 		id := selection.IDs[0]
@@ -238,13 +244,40 @@ func executeAssignment(ctx context.Context, deps *WriteExecutionDeps, userID, ta
 	if err != nil {
 		return nil, err
 	}
-	if len(users) > 0 {
-		db := deps.DB
-		if err := appendAfterCommit(deps, func(jobCtx context.Context) { db.StartQueuedRecompute(jobCtx, users...) }); err != nil {
+	if len(changed) > 0 {
+		if err := afterTagAssignment(deps, userID, tagID, mode, changed, users); err != nil {
 			return nil, err
 		}
 	}
 	return assignmentResult(tagID, ids, changed, mode, single), nil
+}
+
+func afterTagAssignment(deps *WriteExecutionDeps, userID, tagID, mode string, changed, users []string) error {
+	if len(users) > 0 {
+		db := deps.DB
+		if err := appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, users...) }); err != nil {
+			return err
+		}
+	}
+	sync := deps.ActivitySync
+	if sync == nil {
+		return nil
+	}
+	if mode == "add" && sync.BackfillAssignedTag != nil {
+		if err := appendAfterCommit(deps, func(context.Context) { sync.BackfillAssignedTag(userID, tagID, changed) }); err != nil {
+			return err
+		}
+	}
+	if sync.RefreshFilePath == nil {
+		return nil
+	}
+	return appendAfterCommit(deps, func(ctx context.Context) {
+		for _, id := range changed {
+			if err := sync.RefreshFilePath(ctx, userID, id); err != nil {
+				slog.Warn("tag assignment: refresh file path failed", "activity_id", id, "reason", importdiag.LogReason(err))
+			}
+		}
+	})
 }
 
 func assignmentResult(tagID string, ids, changed []string, mode string, single bool) map[string]any {
