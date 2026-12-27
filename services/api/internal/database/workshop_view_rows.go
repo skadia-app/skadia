@@ -31,7 +31,8 @@ type workshopSelection struct {
 	effective map[string][]workshop.Span
 	direct    map[string][]workshop.DirectSpan
 	// firstMounts dates the first use of each part.
-	firstMounts map[string]time.Time
+	firstMounts  map[string]time.Time
+	legacyStarts *workshopMountStarts
 	// mounts joins each part's effective spans into its mountings, in
 	// order of start; mountList holds all of them, ordered like the
 	// effective timeline.
@@ -117,7 +118,8 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 	if _, known := x.registry.ComponentTypes[q.TypeGroup]; q.TypeGroup != "" && q.TypeGroup != workshopOtherGroup && !known {
 		return empty, invalidWorkshop(WorkshopInvalidQuery, nil)
 	}
-	x.mounts, x.mountList = projectionMounts(s.projection, x.effective)
+	x.mounts = mountsByPart(s.projection, x.effective)
+	x.mountList = sortedMounts(x.mounts)
 	x.firstMounts = s.projection.Timeline.FirstMounts()
 	for _, span := range s.projection.Timeline.Direct {
 		x.direct[span.PartID] = append(x.direct[span.PartID], span)
@@ -217,14 +219,26 @@ func (x *workshopSelection) include(section string, count *int) bool {
 	return true
 }
 
+// spanAt finds the span that covers an instant. The spans do not overlap and
+// are ordered by start.
+func spanAt[T interface{ Window() workshop.Window }](spans []T, at time.Time) (T, bool) {
+	i := sort.Search(len(spans), func(i int) bool { return spans[i].Window().Start.After(at) }) - 1
+	if i < 0 || !spans[i].Window().Contains(at) {
+		var none T
+		return none, false
+	}
+	return spans[i], true
+}
+
 // position names where on its gear a part is mounted at an instant.
 func (x *workshopSelection) position(partID string, at time.Time) string {
-	spans := x.effective[partID]
-	i := sort.Search(len(spans), func(i int) bool { return spans[i].Start.After(at) }) - 1
-	if i < 0 || !spans[i].Window().Contains(at) {
-		return ""
-	}
-	return spans[i].Position
+	span, _ := spanAt(x.effective[partID], at)
+	return span.Position
+}
+
+func (x *workshopSelection) mountAt(part string, at time.Time) WorkshopMount {
+	mount, _ := spanAt(x.mounts[part], at)
+	return mount
 }
 
 func (x *workshopSelection) location(t workshop.Target, at time.Time) WorkshopLocation {
@@ -237,21 +251,12 @@ func (x *workshopSelection) location(t workshop.Target, at time.Time) WorkshopLo
 	}
 	loc.Position = x.position(t.ID, at)
 	// Since dates the mounting, which outlasts a position documented later.
-	mounts := x.mounts[t.ID]
-	if i := sort.Search(len(mounts), func(i int) bool { return mounts[i].Start.After(at) }) - 1; i >= 0 {
-		if m := mounts[i]; m.Window().Contains(at) {
-			loc.Since = m.Start
-		}
-	}
-	direct := x.direct[t.ID]
-	if i := sort.Search(len(direct), func(i int) bool { return direct[i].Start.After(at) }) - 1; i >= 0 {
-		span := direct[i]
-		if span.Window().Contains(at) {
-			loc.DirectSince = span.Start
-			loc.Slot = span.Slot
-			loc.NeedsPosition = span.Slot == "" && workshop.AcceptsPosition(x.registry,
-				x.projection.DefinitionAt(directParent(span), at), x.projection.DefinitionAt(t, at))
-		}
+	loc.Since = x.mountAt(t.ID, at).Start
+	if span, ok := spanAt(x.direct[t.ID], at); ok {
+		loc.DirectSince = span.Start
+		loc.Slot = span.Slot
+		loc.NeedsPosition = span.Slot == "" && workshop.AcceptsPosition(x.registry,
+			x.projection.DefinitionAt(directParent(span), at), x.projection.DefinitionAt(t, at))
 	}
 	return loc
 }
@@ -546,6 +551,49 @@ func (x *workshopSelection) age(item WorkshopItem) *WorkshopAge {
 	return &WorkshopAge{Since: first.In(x.zoneLocation).Format(time.DateOnly), Basis: WorkshopAgeFirstMount}
 }
 
+// A takeover may document an existing attachment without dating its start.
+// Match the actual place too: a move at the takeover can be a new installation.
+type workshopMountStarts struct {
+	at     time.Time
+	places map[workshopMountPlace]bool
+}
+
+type workshopMountPlace struct {
+	part   string
+	parent workshop.Target
+	slot   string
+}
+
+func (s *workshopMountStarts) unknown(part string, start time.Time, parent workshop.Target, slot string) bool {
+	return s != nil && start.Equal(s.at) && s.places[workshopMountPlace{part, parent, slot}]
+}
+
+// Index both the effective position on the gear and the direct attachment
+// inside an assembly once for the rotation and part rows of this view.
+func (x *workshopSelection) mountStarts() (*workshopMountStarts, error) {
+	legacy := x.projection.Legacy
+	if legacy == nil || x.legacyStarts != nil {
+		return x.legacyStarts, nil
+	}
+	baseline, err := workshop.BuildTimeline(legacy.Baseline)
+	if err != nil {
+		return nil, err
+	}
+	starts := &workshopMountStarts{at: legacy.At, places: map[workshopMountPlace]bool{}}
+	for _, span := range baseline.Effective {
+		if span.Start.Equal(legacy.At) {
+			starts.places[workshopMountPlace{span.PartID, workshopGear(span.GearID), span.Position}] = true
+		}
+	}
+	for _, span := range baseline.Direct {
+		if span.Start.Equal(legacy.At) {
+			starts.places[workshopMountPlace{span.PartID, directParent(span), span.Slot}] = true
+		}
+	}
+	x.legacyStarts = starts
+	return starts, nil
+}
+
 func (x *workshopSelection) totals(row *WorkshopRow) error {
 	t := row.Target
 	lifetime, err := x.usage.lifetime(x.projection, t)
@@ -571,21 +619,37 @@ func (x *workshopSelection) totals(row *WorkshopRow) error {
 	}
 	// Running counters describe the actual, uninterrupted attachment today,
 	// independently of any period or former position selected by the user.
-	running := workshop.CounterQuery{Target: t, Mode: workshop.Running, Openings: x.projection.Openings[t]}
+	if row.Today.Since.IsZero() && row.Today.DirectSince.IsZero() {
+		return nil
+	}
+	starts, err := x.mountStarts()
+	if err != nil {
+		return err
+	}
+	running := func(start time.Time, parent workshop.Target, slot string) (WorkshopTotals, error) {
+		return x.usage.index.Counters(workshop.CounterQuery{
+			Target: t, Mode: workshop.Running, Start: start, Openings: x.projection.Openings[t],
+			Confirmed: x.projection.Confirmed(t, start), StartUnknown: starts.unknown(t.ID, start, parent, slot),
+		})
+	}
 	if !row.Today.Since.IsZero() {
-		running.Start = row.Today.Since
-		running.Confirmed = x.projection.Confirmed(t, running.Start)
-		if row.SinceMount, err = x.usage.index.Counters(running); err != nil {
+		row.SinceMount, err = running(row.Today.Since, workshopGear(row.Today.GearID), x.position(t.ID, row.Today.Since))
+		if err != nil {
 			return err
 		}
 	}
 	if !row.Today.DirectSince.IsZero() {
-		running.Start = row.Today.DirectSince
-		running.Confirmed = x.projection.Confirmed(t, running.Start)
-		if running.Start.Equal(row.Today.Since) {
+		if row.Today.DirectSince.Equal(row.Today.Since) {
 			row.SinceDirect = row.SinceMount
-		} else if row.SinceDirect, err = x.usage.index.Counters(running); err != nil {
-			return err
+		} else {
+			parent := workshopGear(row.Today.GearID)
+			if row.Today.ParentID != "" {
+				parent = workshopPart(row.Today.ParentID)
+			}
+			row.SinceDirect, err = running(row.Today.DirectSince, parent, row.Today.Slot)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -668,17 +732,23 @@ func workshopMounts(spans []workshop.Span, legacy *workshop.Takeover) []Workshop
 	return out
 }
 
-// projectionMounts joins each part's effective spans into its mountings;
-// the list holds all of them, ordered by start and part.
-func projectionMounts(p workshop.Projection, effective map[string][]workshop.Span) (map[string][]WorkshopMount, []WorkshopMount) {
-	byPart := make(map[string][]WorkshopMount, len(effective))
-	var list []WorkshopMount
+// mountsByPart joins each part's effective spans into its mountings.
+func mountsByPart(p workshop.Projection, effective map[string][]workshop.Span) map[string][]WorkshopMount {
+	out := make(map[string][]WorkshopMount, len(effective))
 	for part, spans := range effective {
-		byPart[part] = workshopMounts(spans, p.Legacy)
-		list = append(list, byPart[part]...)
+		out[part] = workshopMounts(spans, p.Legacy)
+	}
+	return out
+}
+
+// sortedMounts lists the mountings of all parts, ordered by start and part.
+func sortedMounts(byPart map[string][]WorkshopMount) []WorkshopMount {
+	var list []WorkshopMount
+	for _, mounts := range byPart {
+		list = append(list, mounts...)
 	}
 	slices.SortFunc(list, func(a, b WorkshopMount) int {
 		return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.PartID, b.PartID))
 	})
-	return byPart, list
+	return list
 }

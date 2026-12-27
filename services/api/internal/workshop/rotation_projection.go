@@ -17,8 +17,8 @@ type RotationPartEvidence struct {
 }
 
 type RotationSpanEvidence struct {
+	MountStart   time.Time // Earlier when only the position was documented later.
 	Confirmed    map[Metric]float64
-	Gaps         map[Metric]bool
 	StartUnknown bool // The span starts at the earliest evidence, after the physical installation.
 }
 
@@ -329,10 +329,13 @@ func (in RotationInput) projectMember(view RotationView, parent AssemblyDefiniti
 	if in.SpanEvidence != nil {
 		intervalEvidence = in.SpanEvidence(span)
 	}
-	row.StartUnknown = intervalEvidence.StartUnknown
-	if intervalEvidence.StartUnknown {
-		intervalEvidence.Gaps = usageGaps()
+	// Occupancy uses the real position spans. Usage and reminders include
+	// earlier rides on this uninterrupted mounting, before its slot was known.
+	position := span.Position
+	if start := intervalEvidence.MountStart; !start.IsZero() && start.Before(span.Start) {
+		span.Start, position = start, ""
 	}
+	row.StartUnknown = intervalEvidence.StartUnknown
 	end := span.End
 	if active {
 		end = asOfEnd
@@ -340,8 +343,8 @@ func (in RotationInput) projectMember(view RotationView, parent AssemblyDefiniti
 	}
 	row.Installation = &span
 	row.InstallUsage, err = in.rotationUsage(CounterQuery{
-		Target: target, Mode: Running, Start: span.Start, End: end, GearID: span.GearID, Position: span.Position,
-		Openings: evidence.Openings, Confirmed: intervalEvidence.Confirmed, Gaps: intervalEvidence.Gaps,
+		Target: target, Mode: Running, Start: span.Start, End: end, GearID: span.GearID, Position: position,
+		Openings: evidence.Openings, Confirmed: intervalEvidence.Confirmed, StartUnknown: intervalEvidence.StartUnknown,
 	})
 	if err != nil {
 		return RotationMemberView{}, err

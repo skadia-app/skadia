@@ -42,7 +42,7 @@ func (s *workshopSnapshot) projectCurrent(ctx context.Context, q Querier, p work
 	// A position documented only from some instant on, as at the takeover,
 	// does not end the mounting it continues: the installation date stays.
 	installed := map[string]time.Time{}
-	mounts, _ := projectionMounts(p, effectiveByPart(p))
+	mounts := mountsByPart(p, effectiveByPart(p))
 	for part, list := range mounts {
 		for _, m := range list {
 			if d, ok := last[part]; ok && !m.PositionFrom.IsZero() && m.PositionFrom.Equal(d.Start) {

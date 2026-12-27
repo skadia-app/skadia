@@ -154,3 +154,134 @@ func TestReplayEvidenceSettlesUnprovenPlace(t *testing.T) {
 		}
 	}
 }
+
+// An opening already includes the rides before it. Its share covers the
+// rides from the service instant up to, but excluding, the opening.
+func TestReplayShareAgainstRecordedUsage(t *testing.T) {
+	target := Target{GearTarget, "bike"}
+	since, at := counterAt(3), counterAt(5)
+	for _, tc := range []struct {
+		name                  string
+		before, during, share float64
+		conflict              bool
+	}{
+		{"exceeds remainder", 80000, 20000, 50000, true},
+		{"exact remainder", 80000, 20000, 20000, false},
+		{"fractional remainder", 1.4, 20000, 99998.6, false},
+		{"below proven share", 30000, 20000, 19999, true},
+		{"unmeasured usage fits", 30000, 20000, 50000, false},
+		{"unmeasured usage cannot fit", 50001, 20000, 50000, true},
+		{"empty remainder", 100000, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := shareTestOps(t, target, since, at, DistanceM, 100000, tc.share)
+			p, err := Replay(ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := []Assignment{
+				counterRow(1, "bike", tc.before), counterRow(2, "bike", 0),
+				counterRow(3, "bike", tc.during), counterRow(4, "bike", 0),
+				counterRow(5, "bike", 10000),
+			}
+			rows[1].DistanceM, rows[3].DistanceM = nil, nil
+			x := counterIndex(t, rows)
+			for _, added := range ops {
+				err := p.CheckShares(Projection{}, []Operation{added}, x)
+				dep, ok := errors.AsType[*DependentOperationError](err)
+				if tc.conflict && (!ok || dep.OperationID != "share") || !tc.conflict && err != nil {
+					t.Errorf("adding %s: %v, want conflict %v", added.Kind, err, tc.conflict)
+				}
+			}
+			if err := p.CheckShares(Projection{}, nil, x); err != nil {
+				t.Errorf("stored history: %v", err)
+			}
+			q := CounterQuery{Target: target, Mode: Running, Start: since, Openings: p.Openings[target], Confirmed: p.Confirmed(target, since)}
+			c := countFor(t, x, q)[DistanceM]
+			want, source := tc.share+10000, FromConfirmation
+			if tc.conflict {
+				want, source = tc.during+10000, FromActivities
+			}
+			if c.Conflict != tc.conflict || c.Complete == tc.conflict || c.Source != source || c.Value != want || c.Minimum != want {
+				t.Errorf("running counter %+v, want %s %v", c, source, want)
+			}
+		})
+	}
+}
+
+// shareTestOps records an opening balance and the share of it since an earlier instant.
+func shareTestOps(t *testing.T, target Target, since, at time.Time, metric Metric, opening, share float64) []Operation {
+	t.Helper()
+	return []Operation{
+		mergeTestOp(t, 1, "opening", at, "opening", target, Effects{Balances: map[Metric]float64{metric: opening}}),
+		mergeTestOp(t, 2, "share", at, "share", target, Effects{Since: since, Balances: map[Metric]float64{metric: share}}),
+	}
+}
+
+// Cancelling the replacement of an imported opening brings that one back. A
+// share that only fitted the replacement has to be corrected with it.
+func TestCheckSharesAfterOpeningIsRestored(t *testing.T) {
+	target := Target{PartTarget, "chain"}
+	since, at := counterAt(2), counterAt(4)
+	replay := func(opening float64) Projection {
+		p, err := Replay(shareTestOps(t, target, since, at, DistanceM, opening, 45000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	added := []Operation{{ID: "undo", Kind: "cancel", Target: target}}
+	x := counterIndex(t, nil)
+	err := replay(35000).CheckShares(replay(48000), added, x)
+	if dep, ok := errors.AsType[*DependentOperationError](err); !ok || dep.OperationID != "share" {
+		t.Errorf("restored opening below the share: %v", err)
+	}
+	if err := replay(35000).CheckShares(replay(35000), added, x); err != nil {
+		t.Errorf("unrelated cancellation: %v", err)
+	}
+}
+
+func TestReplayShareDisplayPrecision(t *testing.T) {
+	target := Target{GearTarget, "bike"}
+	since, at := counterAt(2), counterAt(4)
+	for _, tc := range []struct {
+		name                                 string
+		metric                               Metric
+		before, during, opening, share, want float64
+		conflict                             bool
+	}{
+		{"kilometres", DistanceM, 1000, 1009, 2009, 1008.9999999999999, 1009, false},
+		{"decimal sum", DistanceM, 0.1, 0.2, 0.3, 0.2, 0.2, false},
+		{"hours", MovingTimeS, 0, 3601, 8000, 3600, 3601, false},
+		{"miles", DistanceM, 0, 1610, 3000, 1609.344, 1610, false},
+		{"rounded up remainder", MovingTimeS, 4001, 3000, 7600, 3600, 3599, false},
+		{"three significant digits", MovingTimeS, 0, 0, 5, 5.004, 5, false},
+		{"too precise for five seconds", MovingTimeS, 0, 0, 5, 5.005, 0, true},
+		{"explicit precision", MovingTimeS, 0, 3601, 8000, 3600.5, 3601, true},
+		{"outside display precision", MovingTimeS, 0, 3602, 8000, 3600, 3602, true},
+		{"large total", DistanceM, 99999000, 1000, 1e8, 1001, 1000, true},
+		{"whole counts", Uses, 0, 0, 10000000, 10000000, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := shareTestOps(t, target, since, at, tc.metric, tc.opening, tc.share)
+			p, err := Replay(ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := []Assignment{counterRow(1, "bike", tc.before), counterRow(2, "bike", tc.during)}
+			rows[0].MovingTimeS, rows[1].MovingTimeS = new(int64(tc.before)), new(int64(tc.during))
+			x := counterIndex(t, rows)
+			if err := p.CheckShares(Projection{}, ops, x); (err != nil) != tc.conflict {
+				t.Errorf("share check: %v", err)
+			}
+			q := CounterQuery{Target: target, Mode: Running, Start: since, Openings: p.Openings[target], Confirmed: p.Confirmed(target, since)}
+			got := countFor(t, x, q)[tc.metric]
+			if got.Conflict != tc.conflict || got.Complete == tc.conflict || got.Value != tc.want || got.Minimum != tc.want {
+				t.Errorf("counter %+v, want %v", got, tc.want)
+			}
+			if c := countFor(t, x, CounterQuery{Target: target, Mode: Lifetime, Openings: p.Openings[target]})[tc.metric]; c.Conflict {
+				t.Errorf("lifetime conflict: %+v", c)
+			}
+		})
+	}
+}

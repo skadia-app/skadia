@@ -892,9 +892,6 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, err
 	}
 	p, err = s.previewRotations(history, &preview, r.Decisions)
-	if err == nil {
-		err = p.CheckShares(preview.Operations)
-	}
 	if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
 		return s.dependentPreview(preview, history, refs, dep, hash)
 	}
@@ -930,6 +927,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}
+	// A dependent entry gets a focused preview, without the impacts and
+	// incidental warnings of a change that cannot be applied.
+	entries := preview
 	s.addAssemblyIssues(&preview, p)
 	applyEffectiveOrder(preview.Operations, p)
 	preview.Issues = append(preview.Issues, s.catalogIssues(p, preview.Operations)...)
@@ -966,8 +966,15 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err := s.planAssignmentDecisions(&preview, p); err != nil {
 		return preview, p, err
 	}
-	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
+	current, err := s.evaluateImpact(&preview, p, old)
+	if err != nil {
 		return preview, p, err
+	}
+	if err := p.CheckShares(s.projection, preview.Operations, current.index); err != nil {
+		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+			return s.dependentPreview(entries, history, refs, dep, hash)
+		}
+		return preview, p, s.contradictsHistory(err)
 	}
 	if len(refs) > 0 {
 		preview.References = refs

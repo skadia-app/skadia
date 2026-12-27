@@ -80,8 +80,8 @@ func (s *workshopSnapshot) evaluateImpact(preview *WorkshopPreview, p workshop.P
 	}
 	preview.ServiceImpact = workshop.ServiceChanges(previousService, currentService)
 	preview.CostImpact = workshop.CostChanges(s.projection.Costs, p.Costs)
-	_, recorded := projectionMounts(s.projection, effectiveByPart(s.projection))
-	_, planned := projectionMounts(p, effectiveByPart(p))
+	recorded := sortedMounts(mountsByPart(s.projection, effectiveByPart(s.projection)))
+	planned := sortedMounts(mountsByPart(p, effectiveByPart(p)))
 	if preview.MountImpact.Before, err = changedMounts(s.projection, p, recorded, planned, old.index); err != nil {
 		return current, err
 	}

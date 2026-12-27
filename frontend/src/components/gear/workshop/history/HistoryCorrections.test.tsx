@@ -406,6 +406,32 @@ describe('Corrections in the history', () => {
     ])
   })
 
+  it('corrects the time of a share while its unchanged distance exceeds the opening balance', async () => {
+    const part = { target: chainTarget, at: '2025-04-01T00:00:00Z' }
+    const opening = careOperation('opened', {
+      ...part,
+      kind: 'opening',
+      data: { balances: { distance_m: 1_000_000, moving_time_s: 36_000 } },
+    })
+    const share = careOperation('part-of-it', {
+      ...part,
+      kind: 'share',
+      order: 2,
+      data: { since: '2025-03-01T00:00:00Z', balances: { distance_m: 1_100_000, moving_time_s: 7200 } },
+    })
+    show({ ...seed, records: { operations: [opening, share] } })
+    fireEvent.click((await entry('part-of-it')).getByRole('button', { name: 'Korrigieren' }))
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    const time = dialog().getByRole('textbox', { name: 'Bewegungszeit (h)' })
+    fireEvent.change(time, { target: { value: '3' } })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(time, { target: { value: '11' } })
+    expect(button).toBeDisabled()
+    fireEvent.change(time, { target: { value: '3' } })
+    fireEvent.change(dialog().getByRole('textbox', { name: 'Distanz (km)' }), { target: { value: '1101' } })
+    expect(button).toBeDisabled()
+  })
+
   it('keeps a corrected share within its opening balance', async () => {
     const part = { target: chainTarget, at: '2025-04-01T00:00:00Z' }
     const opening = careOperation('opened', { ...part, kind: 'opening', data: { balances: { distance_m: 1_000_000 } } })
