@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -113,8 +114,8 @@ type StorageSummary struct {
 	Sources     StorageSources  `json:"sources"`
 	Extracts    StorageExtracts `json:"extracts"`
 	Database    StorageDatabase `json:"database"`
-	// UnassignedOSMRows counts OSM rows without source_region (imports made
-	// outside the areas); they cannot be assigned or removed per area.
+	// UnassignedOSMRows counts map rows that cannot be removed by area.
+	// An unknown source can still have owners through its route.
 	UnassignedOSMRows int64 `json:"unassigned_osm_rows"`
 	// Unassigned lists, per grid kind, the present cells no area desires in
 	// connected groups (UnassignedGroups).
@@ -185,17 +186,8 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 		Scan(&out.Database.OSMBytes); err != nil {
 		return StorageSummary{}, fmt.Errorf("storage: osm tables: %w", err)
 	}
-	tables, err := sourceRegionTables(ctx, q)
-	if err != nil {
+	if out.UnassignedOSMRows, err = countUnassignedOSMRows(ctx, q); err != nil {
 		return StorageSummary{}, err
-	}
-	for _, t := range tables {
-		var n int64
-		if err := q.QueryRow(ctx, `SELECT count(*) FROM `+pgx.Identifier{"public", t}.Sanitize()+
-			` WHERE source_region IS NULL`).Scan(&n); err != nil {
-			return StorageSummary{}, fmt.Errorf("storage: rows without area in %s: %w", t, err)
-		}
-		out.UnassignedOSMRows += n
 	}
 	areas, err := ListAreas(ctx, q)
 	if err != nil {
@@ -211,6 +203,32 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 		return StorageSummary{}, fmt.Errorf("storage: %w", err)
 	}
 	return out, nil
+}
+
+func countUnassignedOSMRows(ctx context.Context, q Querier) (int64, error) {
+	var total int64
+	tables, err := sourceRegionTables(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	routeKeys := make(map[string]string)
+	for _, table := range osmtables.All() {
+		routeKeys[table.Name] = table.RouteID
+	}
+	for _, t := range tables {
+		var n int64
+		unassigned := "source_region IS NULL"
+		if key := routeKeys[t]; key != "" {
+			unassigned = `source_region = '' AND NOT EXISTS (
+				SELECT FROM osm_route_regions o WHERE o.osm_id = r.` + key + ")"
+		}
+		if err := q.QueryRow(ctx, `SELECT count(*) FROM `+pgx.Identifier{"public", t}.Sanitize()+
+			" r WHERE "+unassigned).Scan(&n); err != nil {
+			return 0, fmt.Errorf("storage: rows without area in %s: %w", t, err)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // storageExtracts counts the extracts of the rectangle areas found on disk

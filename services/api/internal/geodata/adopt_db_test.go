@@ -365,7 +365,7 @@ func TestAdopt_SkipsScanWhenAdopted(t *testing.T) {
 }
 
 // Older schemas may have a different set of source_region columns.
-// As before, route ownership alone does not count as map data here.
+// Route ownership alone also counts before the first update.
 func TestRegionHasRowsLegacySchema(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := t.Context()
@@ -392,7 +392,7 @@ func TestRegionHasRowsLegacySchema(t *testing.T) {
 	}
 	insertWayRegion(t, tx, "ways-only", 710002)
 	insertPOI(t, tx, "points", 710003, 1, 1)
-	for id, want := range map[string]bool{"points": true, "ways-only": true, "legacy": true, "routes-only": false, "empty": false} {
+	for id, want := range map[string]bool{"points": true, "ways-only": true, "legacy": true, "routes-only": true, "empty": false} {
 		if got, err := regionHasRows(ctx, tx, tables, id); err != nil || got != want {
 			t.Errorf("regionHasRows(%q) = %v, %v, want %v", id, got, err, want)
 		}

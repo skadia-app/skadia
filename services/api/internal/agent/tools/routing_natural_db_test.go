@@ -40,6 +40,9 @@ func checkRouteResolvers(t *testing.T, layout string) {
 		VALUES (11, 12, 8100000001, 'Zyvora', 'residential', ST_GeomFromText('LINESTRING(34 12,34.02 12)',4326));
 		INSERT INTO pg_temp.osm_routes (id, osm_id, name, route, source_region, geom)
 		VALUES (21, 8200000002, 'Zyvora', 'hiking', 'a', ST_GeomFromText('MULTILINESTRING((34 12,34 12.02))',4326));
+		INSERT INTO pg_temp.osm_routes (id, osm_id, name, route, source_region, geom)
+		SELECT i, 8200000002, 'Zyvora', 'hiking', '', ST_GeomFromText('MULTILINESTRING((34 12,34 12.02))',4326)
+		FROM generate_series(22,26) i;
 		INSERT INTO pg_temp.osm_pois (id, osm_id, osm_type, name, category, type, geom)
 		VALUES (31, 8300000003, 'N', 'Zyvora', 'settlement', 'place', ST_SetSRID(ST_Point(34,12),4326));
 	`+layout); err != nil {
@@ -121,5 +124,49 @@ func checkRouteCandidate(t *testing.T, row map[string]any, near bool) {
 	}
 	if near && row["distance_m"] != float64(0) || !near && row["distance_m"] != nil {
 		t.Errorf("%s: distance = %v with near=%t", source, row["distance_m"], near)
+	}
+}
+
+func TestRouteFeatureRanksMatchingRowsBeforeLimit(t *testing.T) {
+	ctx := t.Context()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		CREATE TEMP TABLE osm_routes (LIKE public.osm_routes);
+		INSERT INTO osm_routes(id,osm_id,name,ref,route,distance,geom,source_region)
+		SELECT i,1,'Zyvora Path',NULL,'hiking',99,ST_GeomFromText('MULTILINESTRING((1 1,1 2))',4326),''
+		FROM generate_series(1,5)i;
+		INSERT INTO osm_routes(id,osm_id,name,ref,route,distance,geom,source_region) VALUES
+		(6,1,'Near','Zyvora','foot',2,ST_GeomFromText('MULTILINESTRING((2 1,2 2))',4326),'a'),
+		(7,1,'Far','Zyvora','running',1,ST_GeomFromText('MULTILINESTRING((3 1,3 5))',4326),'a'),
+		(8,1,'Long','Zyvora','bicycle',1,ST_GeomFromText('MULTILINESTRING((2 1,2 3))',4326),'b'),
+		(9,1,'Alpha','Zyvora','mtb',3,ST_GeomFromText('MULTILINESTRING((2 1,2 3))',4326),'b'),
+		(10,2,'Zyvora Trail',NULL,'foot',4,ST_GeomFromText('MULTILINESTRING((5 1,5 2))',4326),'a'),
+		(11,1,'Zyvora',NULL,'ski',5,ST_GeomFromText('MULTILINESTRING((1 1,1 6))',4326),'a')`); err != nil {
+		t.Fatal(err)
+	}
+	near := &routePoint{Lat: new(1.0), Lng: new(1.0)}
+	for _, tc := range []struct {
+		near          *routePoint
+		box           *routeBBox
+		name, kind    string
+		length, count int
+	}{
+		{near, nil, "Alpha", "mtb", 3000, 2},
+		{nil, nil, "Far", "running", 1000, 2},
+		{near, &routeBBox{MinLat: 0.9, MaxLat: 1.1, MinLng: 0.9, MaxLng: 1.1}, "Zyvora Path", "hiking", 99000, 1},
+	} {
+		sql, args := buildResolveRouteFeatureSQL("Zyvora", "trail", tc.near, tc.box, 2)
+		var name, kind string
+		var length, count, distinct int
+		err = tx.QueryRow(ctx, `WITH hits AS (`+sql+`)
+			SELECT name,subtype,length_m::int,(SELECT count(*) FROM hits),(SELECT count(DISTINCT source_id) FROM hits)
+			FROM hits WHERE source_id='1'`, args...).Scan(&name, &kind, &length, &count, &distinct)
+		if err != nil || name != tc.name || kind != tc.kind || length != tc.length || count != tc.count || distinct != count {
+			t.Fatalf("got %q %q %d, rows=%d distinct=%d, want %+v: %v", name, kind, length, count, distinct, tc, err)
+		}
 	}
 }
