@@ -100,13 +100,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 	}
 	defer src.Close()
 	if artifact != nil && h.ArtifactStore != nil {
-		defer func() {
-			if err := h.ArtifactStore.DeletePrefix(context.Background(), gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}); err != nil {
-				slog.Warn("data import job: delete staged artifact failed", "job_id", jobID, "error", err)
-				return
-			}
-			_ = h.releaseGDPRArtifactCapacity(context.Background(), jobID, userID, 0)
-		}()
+		defer h.finishImportCleanup(jobID, userID)
 	} else if legacyPath != "" {
 		defer os.Remove(legacyPath)
 	}

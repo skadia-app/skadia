@@ -586,8 +586,8 @@ func TestExpiredImportArtifactCleanupKeepsMetadataWhenDeleteFails(t *testing.T) 
 	store.failDeletePrefix.Store(true)
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	if err := h.cleanupStaleImportJobs(ctx); err != nil {
-		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	if err := h.cleanupStaleImportJobs(ctx); err == nil {
+		t.Fatal("expected expired import cleanup failure")
 	}
 
 	hasArtifact, hasExpiredAt, released, _ := importArtifactCleanupState(t, ctx, pool, jobID)

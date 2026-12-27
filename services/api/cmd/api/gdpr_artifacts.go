@@ -8,6 +8,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 func buildGDPRArtifactStore(cfg *config.Config) (gdprartifacts.Store, error) {
@@ -37,6 +38,7 @@ func buildGDPRArtifactStore(cfg *config.Config) (gdprartifacts.Store, error) {
 			SecretKey:       cfg.S3SecretKey,
 			Region:          cfg.S3Region,
 			ForcePathStyle:  cfg.S3ForcePathStyle,
+			LibraryBuckets:  []string{cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia},
 			ExportBucket:    cfg.S3BucketExports,
 			ImportBucket:    cfg.S3BucketImports,
 			ExportPrefix:    cfg.S3ExportsPrefix,
@@ -65,15 +67,14 @@ func validateWritableArtifactDir(dir string) error {
 		return fmt.Errorf("path is required")
 	}
 	clean := filepath.Clean(dir)
-	info, err := os.Lstat(clean)
+	root, err := storagecleanup.OpenBase(clean)
+	if err != nil {
+		return fmt.Errorf("cannot open storage directory: %s", storagecleanup.Reason(err))
+	}
+	defer root.Close()
+	info, err := root.Stat(".")
 	if err != nil {
 		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("must not be a symlink")
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("must be a directory")
 	}
 	if info.Mode().Perm()&0o200 == 0 {
 		return fmt.Errorf("owner write bit is required")

@@ -841,8 +841,8 @@ func TestGDPRExportJobTransitionGuards(t *testing.T) {
 		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
 
 		// While prefix deletion keeps failing, maintenance must keep the reservation unreleased.
-		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
-			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err == nil {
+			t.Fatal("expected export cleanup failure")
 		}
 		if files := listRegularFiles(t, exportDir); len(files) == 0 {
 			t.Fatal("expected orphaned single-zip artifact to remain on disk while prefix delete fails")
@@ -919,8 +919,8 @@ func TestGDPRExportJobTransitionGuards(t *testing.T) {
 		}
 		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
 
-		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
-			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err == nil {
+			t.Fatal("expected export cleanup failure")
 		}
 		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
 
@@ -981,8 +981,8 @@ func TestGDPRExportJobTransitionGuards(t *testing.T) {
 		}
 		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", true, false)
 
-		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
-			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err == nil {
+			t.Fatal("expected export cleanup failure")
 		}
 		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", true, false)
 

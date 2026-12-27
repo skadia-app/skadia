@@ -130,16 +130,15 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		slog.Error("multipart import: write manifest artifact failed", "error", err)
 		_ = h.markImportJobFailed(ctx, jobID, "manifest_write_failed")
-		_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+		h.finishImportCleanup(jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
 	upload.Manifest = &manifestRef
 	if err := h.storeImportUploadMetadata(ctx, jobID, metadata, upload, nil); err != nil {
 		slog.Error("multipart import: store manifest metadata failed", "error", err)
-		_ = h.ArtifactStore.DeletePrefix(context.Background(), gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID})
 		_ = h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
-		_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+		h.finishImportCleanup(jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
@@ -240,9 +239,11 @@ func (h *Handler) DataImportMultipartCancel(w http.ResponseWriter, r *http.Reque
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 		return
 	}
+	// Finish the locked cancellation even if the client disconnects.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	if h.ArtifactStore != nil {
-		h.abortIncompleteArtifactUploads(context.Background(), "import", userID, jobID)
-		if err := h.ArtifactStore.DeletePrefix(context.Background(), gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}); err != nil {
+		if err := h.removeImportFiles(ctx, lockedJobID, userID); err != nil {
 			slog.Warn("multipart import cancel: delete artifacts failed", "job_id", jobID, "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "artifact_cleanup_failed"})
 			return
