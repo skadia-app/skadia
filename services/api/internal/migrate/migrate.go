@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -284,7 +284,7 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 // Load the application's visibility predicates only after all tables have
 // their final shape and while the installer still holds the migration lock.
 func registerTables(ctx context.Context, db migrationDB) error {
-	shared, err := database.SharedAccountRules()
+	shared, err := accesssql.SharedAccountRules()
 	if err != nil {
 		return fmt.Errorf("encode shared table predicates: %w", err)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -94,7 +95,7 @@ func verifyRules(t *testing.T, pool *pgxpool.Pool) {
 func TestMigration_AccountRules_Installed(t *testing.T) {
 	pool := testdb.OpenOwn(t)
 	verifyRules(t, pool)
-	shared, err := database.SharedAccountRules()
+	shared, err := accesssql.SharedAccountRules()
 	if err != nil {
 		t.Fatal(err)
 	}
