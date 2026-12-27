@@ -14,7 +14,7 @@ import { getSourceColor } from '@/lib/comparisonColors'
 import { deviceLabel } from '@/lib/deviceUtils'
 import DissolveGroupDialog from '@/components/DissolveGroupDialog'
 import QueueMiniMap, { type MiniMapTrack } from '@/components/fusion/QueueMiniMap'
-import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
+import SportConflictBanner, { groupSportChoices } from '@/components/fusion/SportConflictBanner'
 import { fmtDate } from '@/lib/format'
 
 interface DuplicateReviewPanelProps {
@@ -33,30 +33,6 @@ function timeDiffText(members: RecordingGroupMember[], t: TFunction): string {
   const maxT = Math.max(...times)
   const diffMin = Math.round((maxT - minT) / 60000)
   return t('workshopOperations.duplicateReview.timeDifference', { count: diffMin })
-}
-
-function sportChoice(member: RecordingGroupMember): SportConflictChoice {
-  const suffix = [member.is_electric ? 'e' : '', member.is_indoor ? 'i' : '', member.is_virtual ? 'v' : '']
-    .filter(Boolean)
-    .join('')
-  return {
-    key: `${member.sport_type}:${member.sub_type ?? ''}:${suffix}`,
-    sportType: member.sport_type,
-    subType: member.sub_type,
-    isElectric: member.is_electric,
-    isIndoor: member.is_indoor,
-    isVirtual: member.is_virtual,
-  }
-}
-
-function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoice[] {
-  const choices = new Map<string, SportConflictChoice>()
-  for (const member of members) {
-    if (member.sport_type === 'multisport') continue
-    const choice = sportChoice(member)
-    choices.set(choice.key, choice)
-  }
-  return [...choices.values()]
 }
 
 function SportBadge({ member }: { member: RecordingGroupMember }) {
@@ -206,7 +182,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   const sorted = [...members].sort((a, b) => b.field_richness - a.field_richness)
   const richestId = sorted[0]?.activity_id
 
-  const sportChoices = uniqueSportChoices(members)
+  const sportChoices = groupSportChoices(members)
   const hasSportConflict = sportChoices.length > 1
 
   // Editor disabled when sport conflict unresolved

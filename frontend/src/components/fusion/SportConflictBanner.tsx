@@ -1,3 +1,4 @@
+import type { RecordingGroupMember } from '@/api/types'
 import { useTranslation } from 'react-i18next'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
@@ -10,6 +11,32 @@ export interface SportConflictChoice {
   isElectric?: boolean
   isIndoor?: boolean
   isVirtual?: boolean
+}
+
+type GroupSport = Pick<RecordingGroupMember, 'sport_type' | 'sub_type' | 'is_electric' | 'is_indoor' | 'is_virtual'>
+
+function sportChoice(member: GroupSport): SportConflictChoice {
+  const suffix = [member.is_electric ? 'e' : '', member.is_indoor ? 'i' : '', member.is_virtual ? 'v' : '']
+    .filter(Boolean)
+    .join('')
+  return {
+    key: `${member.sport_type}:${member.sub_type ?? ''}:${suffix}`,
+    sportType: member.sport_type,
+    subType: member.sub_type,
+    isElectric: member.is_electric,
+    isIndoor: member.is_indoor,
+    isVirtual: member.is_virtual,
+  }
+}
+
+export function groupSportChoices(members: GroupSport[]): SportConflictChoice[] {
+  const choices = new Map<string, SportConflictChoice>()
+  for (const member of members) {
+    if (member.sport_type === 'multisport') continue
+    const choice = sportChoice(member)
+    choices.set(choice.key, choice)
+  }
+  return [...choices.values()]
 }
 
 interface SportConflictBannerProps {
