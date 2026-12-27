@@ -153,8 +153,14 @@ func TestRecordingSportsKeep(t *testing.T) {
 	f := newRecordingFixture(t)
 	a, b := f.recording("hiking", "", 2), f.recording("walking", "", 0)
 	g := f.group(a, b)
-	f.exec(`UPDATE recording_groups SET sport_choice='keep' WHERE id=$1`, g)
-	f.exec(`UPDATE recording_group_members SET sport_sync='matched' WHERE group_id=$1`, g)
+	q := f.syncSports(g).question()
+	if q == nil {
+		t.Fatal("expected a question before keeping the sports")
+	}
+	f.exec(`UPDATE recording_group_members SET sport_baseline='[]'::jsonb WHERE activity_id=$1`, a)
+	if err := f.db.KeepRecordingSports(t.Context(), f.user, g, q.Choices); err != nil {
+		t.Fatal(err)
+	}
 	f.joinSport(g, f.recording("hiking", "", 0), false)
 	if len(f.syncSports(g).compare().Choices) > 0 {
 		t.Fatal("known sport reopened question")
@@ -163,6 +169,7 @@ func TestRecordingSportsKeep(t *testing.T) {
 	if len(f.syncSports(g).compare().Choices) != 3 {
 		t.Fatal("new sport did not reopen question")
 	}
+	f.checkSport(`SELECT sport_baseline='[]'::jsonb FROM recording_group_members WHERE activity_id=$1`, a)
 }
 
 func TestRecordingSportsMultisportPrimary(t *testing.T) {

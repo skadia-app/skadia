@@ -272,6 +272,33 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+type keepRecordingSportsRequest struct {
+	Choices []database.RecordingSportChoice `json:"choices"`
+}
+
+// KeepRecordingSports leaves each recording with its own sport.
+// POST /api/v1/recording-groups/{id}/keep-sports
+func (h *Handler) KeepRecordingSports(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httputil.DecodeJSON[keepRecordingSportsRequest](w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "group ID must be a UUID", r.URL.Path)
+		return
+	}
+	if err := h.DB.KeepRecordingSports(r.Context(), userID, id.String(), body.Choices); err != nil {
+		writeRecordingGroupError(w, r, "keep recording sports", err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 type createRecordingGroupRequest struct {
 	ActivityIDs []string `json:"activity_ids"`
 }

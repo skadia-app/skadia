@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -55,4 +57,44 @@ func (page *FusionCasePage) countSportQuestions(rows pgx.Rows) error {
 		}
 	}
 	return nil
+}
+
+// Compare the choices themselves, including the modifiers, independently
+// of their order and of which one is currently suggested.
+func sameRecordingChoices(current []sport.Snapshot, shown []RecordingSportChoice) bool {
+	if len(current) == 0 || len(current) != len(shown) {
+		return false
+	}
+	remaining := make(map[sport.Snapshot]bool, len(current))
+	for _, s := range current {
+		remaining[s] = true
+	}
+	for _, c := range shown {
+		s := sport.Snapshot{Sport: c.SportType, SubType: derefOr(c.SubType, ""), IsElectric: c.IsElectric, IsIndoor: c.IsIndoor}
+		if !remaining[s] {
+			return false
+		}
+		delete(remaining, s)
+	}
+	return len(remaining) == 0
+}
+
+// KeepRecordingSports acknowledges the current conflict without editing
+// recordings, their import questions or the origin of their sports.
+func (db *DB) KeepRecordingSports(ctx context.Context, userID, groupID string, shown []RecordingSportChoice) error {
+	return db.changeGroupSport(ctx, userID, groupID, func(tx pgx.Tx) error {
+		groups, err := loadRecordingSports(ctx, tx, userID, []string{groupID})
+		if err != nil {
+			return err
+		}
+		group := groups[groupID]
+		if group == nil || !sameRecordingChoices(group.compare().Choices, shown) {
+			return ErrRecordingGroupsChanged
+		}
+		if _, err := tx.Exec(ctx, `UPDATE recording_groups SET sport_choice='keep',sport_attempts=0,sport_retry_at=NULL
+			WHERE id=$1 AND user_id=$2`, groupID, userID); err != nil {
+			return err
+		}
+		return saveComparisonTx(ctx, tx, userID, groupID, nil, false)
+	})
 }

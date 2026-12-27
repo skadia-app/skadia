@@ -598,6 +598,7 @@ required      POST   /api/v1/notifications/{id}/read
 required      POST   /api/v1/privacy-zones
 required      POST   /api/v1/recording-groups
 required      POST   /api/v1/recording-groups/{id}/dissolve
+required      POST   /api/v1/recording-groups/{id}/keep-sports
 required      POST   /api/v1/recording-groups/{id}/members
 required      POST   /api/v1/recording-groups/{id}/merge
 required      POST   /api/v1/route-publications/{id}/relationships

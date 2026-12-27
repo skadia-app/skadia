@@ -902,25 +902,32 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 // SetRecordingGroupSportType returns the activities queued for refresh.
 func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
 	var changed []string
-	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if err := lockGroupSportTx(ctx, tx, userID, groupID); err != nil {
-			return err
-		}
+	err := db.changeGroupSport(ctx, userID, groupID, func(tx pgx.Tx) error {
 		var err error
 		changed, err = db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple)
-		if err != nil {
-			return err
-		}
-		return finishGroupSportTx(ctx, tx, userID)
+		return err
 	})
-	if IsRecordingGroupBusy(err) {
-		return nil, ErrFusionOperationInProgress
-	}
 	if err != nil {
 		return nil, err
 	}
 	db.StartQueuedRecompute(ctx, userID)
 	return changed, nil
+}
+
+func (db *DB) changeGroupSport(ctx context.Context, userID, groupID string, change func(pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockGroupSportTx(ctx, tx, userID, groupID); err != nil {
+			return err
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		return finishGroupSportTx(ctx, tx, userID)
+	})
+	if IsRecordingGroupBusy(err) {
+		return ErrFusionOperationInProgress
+	}
+	return err
 }
 
 func lockGroupSportTx(ctx context.Context, tx pgx.Tx, userID, groupID string) error {

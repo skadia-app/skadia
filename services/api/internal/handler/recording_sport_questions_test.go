@@ -4,8 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // The three group views expose exactly the same choices, even before the
@@ -62,4 +67,74 @@ func TestRecordingSportQuestionViews(t *testing.T) {
 			t.Fatalf("limit %d: %+v, %v", limit, cases, err)
 		}
 	}
+}
+
+func TestKeepRecordingSports(t *testing.T) {
+	f := newGroupMergeFixture(t)
+	db, ctx := f.h.DB, t.Context()
+	a, b := f.ids[0], f.ids[1]
+	execFusionTestSQL(t, db, `UPDATE activities SET sub_type=CASE WHEN id=$1 THEN 'mountain' ELSE 'road' END WHERE id IN ($1,$2)`, a, b)
+	if _, err := db.ReportSportConflict(ctx, f.user, a, map[string]any{"activity_id": a, "platform_sport": "running"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	g, err := db.GetRecordingGroupDetails(ctx, f.user, f.left)
+	if err != nil || g.SportQuestion == nil {
+		t.Fatalf("group: %+v %v", g, err)
+	}
+	choices := g.SportQuestion.Choices
+	post := func(user, group string, shown []database.RecordingSportChoice, want int, code string) {
+		t.Helper()
+		rr := requestRecordingGroup(t, f.h.KeepRecordingSports, user, group, keepRecordingSportsRequest{Choices: shown})
+		if rr.Code != want || code != "" && problemCode(t, rr) != code {
+			t.Fatalf("keep: %d %s, want %d %s", rr.Code, rr.Body, want, code)
+		}
+	}
+	post(insertTestUser(t, db.Pool), f.left, choices, 404, "")
+	post(f.user, uuid.NewString(), choices, 404, "")
+	post(f.user, f.right, choices, 409, "groups_changed")
+	post(f.user, f.left, choices[:1], 409, "groups_changed")
+	post(f.user, f.left, []database.RecordingSportChoice{choices[0], choices[0]}, 409, "groups_changed")
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT FROM recording_group_members WHERE activity_id=$1 FOR UPDATE`, a); err != nil {
+		t.Fatal(err)
+	}
+	post(f.user, f.left, choices, 409, fusionCodeBusy)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same two disciplines are still present but a modifier changed.
+	execFusionTestSQL(t, db, `UPDATE activities SET is_electric=true WHERE id=$1`, b)
+	post(f.user, f.left, choices, 409, "groups_changed")
+	check := func(choice, state string) {
+		t.Helper()
+		var ok bool
+		err := db.Pool.QueryRow(ctx, `SELECT g.sport_choice=$2 AND count(*)=2
+			AND bool_and(m.sport_sync=$3 AND (m.sport_baseline IS NULL)=($3='new')
+				AND (m.sport_baseline IS NULL OR m.sport_baseline=jsonb_build_array(a.sport_type,a.sub_type,a.is_electric,a.is_indoor))
+				AND a.sport_type='cycling' AND a.is_electric=(a.id=$4)
+				AND a.sub_type=CASE WHEN a.id=$4 THEN 'road' ELSE 'mountain' END
+				AND a.sport_conflict_pending=(a.id=$5))
+			AND EXISTS (SELECT FROM import_queue WHERE user_id=g.user_id AND queue_type='sport_conflict'
+				AND status='pending' AND metadata->>'activity_id'=$5::uuid::text)
+			FROM recording_groups g JOIN recording_group_members m ON m.group_id=g.id
+			JOIN activities a ON a.id=m.activity_id WHERE g.id=$1 GROUP BY g.id`, f.left, choice, state, b, a).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("expected %s/%s and original sports and import question: %v", choice, state, err)
+		}
+	}
+	check("auto", "new")
+	g, err = db.GetRecordingGroupDetails(ctx, f.user, f.left)
+	if err != nil || g.SportQuestion == nil {
+		t.Fatalf("refresh: %+v %v", g, err)
+	}
+	choices = g.SportQuestion.Choices
+	slices.Reverse(choices)
+	post(f.user, f.left, choices, 200, "")
+	check("keep", "matched")
+	post(f.user, f.left, choices, 409, "groups_changed")
 }
