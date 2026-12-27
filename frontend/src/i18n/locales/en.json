@@ -10633,12 +10633,20 @@
           "summary": "Update tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries",
+          "summary": "Delete tag ‘{{tag}}’ ({{zone}}). Direct activity links ({{direct_assignments}}) · Route links ({{routes}}) · Removal records ({{removals}}) · Rules that reference this tag ({{rules}}).",
+          "summaryLegacy": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries",
           "summaryWithRules": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules",
           "summaryWithRules_one": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rule",
           "summaryWithRules_other": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules"
         },
         "merge_tags": {
+          "summaryWithImpact": "Merge ‘{{source}}’ into ‘{{target}}’ and delete ‘{{source}}’. Source activities ({{assignments}}) · Newly tagged ({{transferable_assignments}}) · Already tagged ({{already_present_assignments}}) · Ineligible for their sport ({{discarded_assignments}}) · Rules to update ({{rules}}) · Source route links ({{routes}}). {{zone_effect}}",
+          "zoneEffect": {
+            "none": "Neither tag has a zone.",
+            "transfer": "The source zone moves to the target.",
+            "keep": "The target keeps its zone.",
+            "discard": "The target keeps its zone and the source zone is deleted."
+          },
           "summary": "Merge tag '{{source}}' into '{{target}}'",
           "summaryWithRules": "Merge tag '{{source}}' into '{{target}}' ({{rulesText}})",
           "summaryWithDiscarded": "Merge tag '{{source}}' into '{{target}}' ({{discardedText}})",

@@ -440,7 +440,7 @@ func TestMigration_RuleTagConditionsUUID_BackfillParityAndConversion(t *testing.
 		t.Fatalf("rename canonical tag: %v", err)
 	}
 	assertNames(actArrayOnly, "Alpen", "Renamed", "ManualLink", "ForeignOnly", "NonExistent")
-	if err := db.DeleteTagTx(ctx, tx, kammID, userID); err != nil {
+	if _, err := db.DeleteTagTx(ctx, tx, kammID, userID); err != nil {
 		t.Fatalf("delete canonical tag: %v", err)
 	}
 	assertNames(actArrayOnly, "Alpen", "ManualLink", "ForeignOnly", "NonExistent")

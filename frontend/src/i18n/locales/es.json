@@ -10633,12 +10633,20 @@
           "summary": "Modificar el tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación",
+          "summary": "Eliminar el tag «{{tag}}» ({{zone}}). Vínculos directos con actividades ({{direct_assignments}}) · Vínculos con rutas ({{routes}}) · Eliminaciones registradas ({{removals}}) · Reglas que usan este tag ({{rules}}).",
+          "summaryLegacy": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación",
           "summaryWithRules": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} reglas de automatización",
           "summaryWithRules_one": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} regla de automatización",
           "summaryWithRules_other": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} reglas de automatización"
         },
         "merge_tags": {
+          "summaryWithImpact": "Fusionar «{{source}}» con «{{target}}» y eliminar «{{source}}». Actividades de origen ({{assignments}}) · Reciben el tag de destino ({{transferable_assignments}}) · Ya tienen el tag ({{already_present_assignments}}) · Excluidas por el deporte ({{discarded_assignments}}) · Reglas que se actualizarán ({{rules}}) · Vínculos del tag de origen con rutas ({{routes}}). {{zone_effect}}",
+          "zoneEffect": {
+            "none": "Ninguno de los dos tags tiene zona.",
+            "transfer": "El tag de destino hereda la zona del tag de origen.",
+            "keep": "El tag de destino conserva su zona.",
+            "discard": "El tag de destino conserva su zona y se elimina la de origen."
+          },
           "summary": "Fusionar el tag '{{source}}' con '{{target}}'",
           "summaryWithRules": "Fusionar el tag '{{source}}' con '{{target}}' ({{rulesText}})",
           "summaryWithDiscarded": "Fusionar el tag '{{source}}' con '{{target}}' ({{discardedText}})",

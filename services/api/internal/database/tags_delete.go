@@ -27,10 +27,10 @@ func (db *DB) DeleteTag(ctx context.Context, tagID, userID string) error {
 	return nil
 }
 
-// DeleteTagTx deletes a custom tag inside the caller's transaction.
-func (db *DB) DeleteTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string) error {
-	_, err := deleteTagTx(ctx, tx, tagID, userID)
-	return err
+// DeleteTagTx deletes a custom tag inside the caller's transaction. Pass
+// the returned accounts to StartQueuedRecompute only after committing.
+func (db *DB) DeleteTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string) ([]string, error) {
+	return deleteTagTx(ctx, tx, tagID, userID)
 }
 
 func deleteTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string) ([]string, error) {

@@ -206,6 +206,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
+- Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
 - When you start recalculating a segment from the list, the button follows your own job and results refresh even if the run finishes in a few seconds. If it cannot start, you now see an error.
 - Segment leaderboards across all versions now award each place once per sport and direction, including when a course has been reversed.
 - The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.

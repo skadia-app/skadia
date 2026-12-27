@@ -381,12 +381,6 @@ const maxConcurrentActions = 8
 // at once would hold every connection and wait for each other forever.
 var actionSlots = make(chan struct{}, maxConcurrentActions)
 
-// actionHooks run once the action is recorded as executed.
-type actionHooks struct {
-	async []func(context.Context)
-	sync  []func(context.Context) error
-}
-
 func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string, existing existingActionFunc) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
@@ -434,13 +428,12 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	// repeated: a write in tx was rolled back, and a workshop result from an
 	// earlier attempt of this call (including an unchanged no-op) is preserved.
 	actionCtx := database.WithWorkshopActionState(ctx)
-	complete := func(tx pgx.Tx) (result any, hooks actionHooks, execErr, err error) {
+	complete := func(tx pgx.Tx) (result any, hooks []func(context.Context), execErr, err error) {
 		defer tx.Rollback(context.WithoutCancel(ctx))
 		result, execErr = tool.ExecuteWrite(database.WithWorkshopRequest(actionCtx, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
-			Deps:            e.Deps,
-			Tx:              tx,
-			AfterCommit:     &hooks.async,
-			AfterCommitSync: &hooks.sync,
+			Deps:        e.Deps,
+			Tx:          tx,
+			AfterCommit: &hooks,
 		}, row.UserID, req.Args)
 		if execErr != nil {
 			return nil, hooks, execErr, nil
@@ -470,21 +463,10 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if err != nil {
 		return nil, err
 	}
-	var syncErrs []error
-	for _, hook := range hooks.sync {
-		if hook != nil {
-			if err := hook(ctx); err != nil {
-				syncErrs = append(syncErrs, err)
-			}
-		}
-	}
-	for _, hook := range hooks.async {
+	for _, hook := range hooks {
 		if hook != nil {
 			go hook(context.Background())
 		}
-	}
-	if err := errors.Join(syncErrs...); err != nil {
-		return result, err
 	}
 	return result, nil
 }

@@ -1255,7 +1255,7 @@
       "properties": {
         "tag_id": {
           "type": "string",
-          "minLength": 1
+          "format": "uuid"
         }
       },
       "required": [

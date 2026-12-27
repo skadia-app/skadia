@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,9 +131,18 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 		t.Fatalf("CreateTag src: %v", err)
 	}
 	runID := insertActivityToolActivity(t, pool, userID, "Ineligible Run")
-	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{runID}); err != nil {
-		t.Fatalf("AssignActivitiesToTag: %v", err)
+	ride := insertActivityToolActivity(t, pool, userID, "New")
+	existing := insertActivityToolActivity(t, pool, userID, "Existing")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE id IN ($1,$2)`, ride, existing); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := db.AssignActivitiesToTag(ctx, ebikeID, userID, []string{existing}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{runID, ride, existing}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
 		Name:            "Merge Impact Rule",
 		TriggerEvent:    "on_import",
@@ -160,71 +172,159 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if prepared.SummaryParams["rules"] != 1 || prepared.SummaryParams["discarded_assignments"] != 1 {
-		t.Fatalf("SummaryParams = %#v, want rules=1 discarded_assignments=1", prepared.SummaryParams)
+	for key, want := range map[string]any{"assignments": 3, "transferable_assignments": 1, "already_present_assignments": 1, "discarded_assignments": 1, "rules": 1, "routes": 0, "zone_effect": "none"} {
+		if prepared.SummaryParams[key] != want {
+			t.Errorf("%s = %v, want %v", key, prepared.SummaryParams[key], want)
+		}
 	}
-	if !strings.Contains(prepared.Summary, "updates 1 automation rules") || !strings.Contains(prepared.Summary, "discards 1 ineligible activity assignments") {
-		t.Fatalf("Summary = %q, want rule and discarded counts", prepared.Summary)
+	for _, part := range []string{"delete the source", "Newly tagged (1)", "Already tagged (1)", "Ineligible for their sport (1)", "Affected rules (1)"} {
+		if !strings.Contains(prepared.Summary, part) {
+			t.Errorf("missing %q in %q", part, prepared.Summary)
+		}
 	}
 }
 
-func TestAgentMergeTagsSurfacesPostCommitReconcileError(t *testing.T) {
-	pool := testdb.Open(t)
-	ctx := context.Background()
-	db := &database.DB{Pool: pool}
-	userID := insertActivityToolUser(t, pool)
-
-	virtualID, _, err := database.EnsureSystemTagTx(ctx, pool, userID, "is_virtual", "virtuell", "#8B5CF6", "#FFFFFF", "system", "")
+func TestAgentMergeTagsSucceedsDespiteSimulatedPostCommitReconcileError(t *testing.T) {
+	r, user, source, _ := tagActions(t)
+	db := r.Deps.DB
+	pool := db.Pool
+	ctx := t.Context()
+	testdb.CleanupUserJobs(t, pool, user)
+	indoor, _, err := database.EnsureSystemTagTx(ctx, pool, user, "is_indoor", "Indoor", "#111111", "#FFFFFF", "system", "")
 	if err != nil {
-		t.Fatalf("EnsureSystemTagTx is_virtual: %v", err)
+		t.Fatal(err)
 	}
-	srcTag, err := db.CreateTag(ctx, userID, "ReconcileErrSrc", "#7C3AED", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	ids := []string{insertActivityToolActivity(t, pool, user, "First"), insertActivityToolActivity(t, pool, user, "Second")}
+	slices.Sort(ids)
+	if _, err := db.AssignActivitiesToTag(ctx, source, user, ids); err != nil {
+		t.Fatal(err)
+	}
+	req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "merge-indoor", ToolName: "merge_tags", Args: tagMergeArgs(source, indoor)}
+	a, err := r.PrepareAction(ctx, req)
 	if err != nil {
-		t.Fatalf("CreateTag src: %v", err)
+		t.Fatal(err)
 	}
-	actID := insertActivityToolActivity(t, pool, userID, "Reconcile Failure Ride")
-	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{actID}); err != nil {
-		t.Fatalf("AssignActivitiesToTag: %v", err)
+	confirmEnvelopeTool(t, r.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	chat, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var visits []string
+	r.Deps.ActivitySync = &activitysync.Reconciler{DB: db, RefreshFilePath: func(post context.Context, owner, id string) error {
+		visits = append(visits, id)
+		if post.Err() != nil || user != owner {
+			return errors.New("wrong context or account")
+		}
+		if id == ids[0] {
+			cancel()
+			return errors.New("simulated file path failure")
+		}
+		return nil
+	}}
+	// Wait for both independent hooks, including their logging, before inspecting
+	// results or tearing down the account.
+	tool, _ := r.Registry.Get(req.ToolName)
+	write := tool.ExecuteWrite
+	done := make(chan struct{}, 2)
+	hooks := 0
+	tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, u string, args json.RawMessage) (any, error) {
+		result, err := write(ctx, d, u, args)
+		hooks = len(*d.AfterCommit)
+		for i, hook := range *d.AfterCommit {
+			(*d.AfterCommit)[i] = func(post context.Context) { hook(post); done <- struct{}{} }
+		}
+		return result, err
+	}
+	result, err := r.executeWrite(chat, a.ActionID, user)
+	if err != nil || result.Outcome != agent.OutcomeSucceeded || result.ReasonCode != "" {
+		t.Fatalf("saved merge: %+v, %v", result, err)
+	}
+	if hooks != 2 {
+		t.Fatalf("got %d hooks, want queue start and reconcile", hooks)
+	}
+	for range hooks {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("post-commit work did not finish")
+		}
+	}
+	if chat.Err() == nil || !slices.Equal(visits, ids) || !strings.Contains(logs.String(), "refresh file path failed") || strings.Contains(logs.String(), "wrong context or account") {
+		t.Fatalf("cancel=%v visits=%v logs=%s", chat.Err(), visits, logs.String())
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activities a WHERE a.id=ANY($1::uuid[]) AND a.is_indoor
+  AND EXISTS(SELECT FROM background_jobs WHERE user_id=$2 AND job_type=$3 AND status='running')`, ids, user, database.JobTypeStreamRecompute).Scan(&n); err != nil || n != len(ids) {
+		t.Fatalf("indoor activities with job=%d err=%v", n, err)
+	}
+	status, err := r.GetActionStatus(ctx, a.ActionID, user)
+	if err != nil || status.Status != ActionStatusExecuted {
+		t.Fatalf("audit=%+v err=%v", status, err)
+	}
+	prior, err := r.executeWrite(ctx, a.ActionID, user)
+	if err != nil || prior.Outcome != agent.OutcomeSucceeded || prior.Source != agent.SourcePriorAction || prior.ReasonCode != "" || !slices.Equal(visits, ids) {
+		t.Fatalf("prior result=%+v err=%v visits=%v", prior, err, visits)
+	}
+	if strings.Contains(fmt.Sprint(result, prior, string(status.Detail)), "failure") {
+		t.Fatal("post-commit error in successful response or audit")
+	}
+}
+
+// A read-only connection makes the job insert fail after a real queue write.
+// The periodic sweep uses the normal writer and must restore the missing job.
+func TestAgentMergeTagsSweepAfterReadOnlyJobStart(t *testing.T) {
+	r, user, source, _ := tagActions(t)
+	db := r.Deps.DB
+	pool := db.Pool
+	ctx := t.Context()
+	testdb.CleanupUserJobs(t, pool, user)
+	indoor, _, err := database.EnsureSystemTagTx(ctx, pool, user, "is_indoor", "Indoor", "#111111", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := insertActivityToolActivity(t, pool, user, "Indoor")
+	if _, err := db.AssignActivitiesToTag(ctx, source, user, []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	res, err := db.MergeTagTxWithResult(ctx, tx, indoor, source, user)
+	if err != nil || !slices.Equal(res.RecheckUsers, []string{user}) {
+		t.Fatalf("merge=%+v err=%v", res, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
 	}
 
-	reg := NewRegistry()
-	RegisterMiscWriteTools(reg)
-	envelope := NewExecutionEnvelope(reg, &Deps{
-		DB:       db,
-		Readonly: pool,
-		ActivitySync: &activitysync.Reconciler{
-			DB: db,
-			RefreshFilePath: func(context.Context, string, string) error {
-				return errors.New("simulated file path failure")
-			},
-		},
-		Audit:   agent.NewAuditWriter(db),
-		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Access:  grantedAccess("merge_tags"),
-	})
-	sessionID := uuid.NewString()
-	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, virtualID))
-
-	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
-		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-rec-err", ToolName: "merge_tags", Args: args,
-	}); err != nil {
-		t.Fatalf("PrepareConfirmation: %v", err)
+	var hooks []func(context.Context)
+	deps := &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: testdb.OpenReadonly(t)}}, AfterCommit: &hooks}
+	if err := startTagRechecksAfterCommit(deps, res.RecheckUsers); err != nil || len(hooks) != 1 {
+		t.Fatalf("hooks=%d err=%v", len(hooks), err)
 	}
-	confirmEnvelopeTool(t, envelope, sessionID, "call-merge-rec-err")
-
-	_, err = envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
-		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-rec-err", ToolName: "merge_tags", Args: args,
-	})
-	if err == nil || !strings.Contains(err.Error(), "side-effect reconciliation failed") {
-		t.Fatalf("ExecuteConfirmed err = %v, want side-effect reconciliation error", err)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	hooks[0](ctx)
+	if !strings.Contains(logs.String(), "queued recompute: job insert failed") {
+		t.Fatalf("expected job failure, got %s", logs.String())
 	}
-
-	// Primary tag merge remains committed even though post-commit reconciliation failed.
-	var isVirtual bool
-	if err := pool.QueryRow(ctx, `SELECT is_virtual FROM activities WHERE id = $1`, actID).Scan(&isVirtual); err != nil {
-		t.Fatalf("query is_virtual: %v", err)
+	assertJobs := func(want int) {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE user_id=$1 AND job_type=$2 AND status='running'`, user, database.JobTypeStreamRecompute).Scan(&n); err != nil || n != want {
+			t.Fatalf("jobs=%d want %d err=%v", n, want, err)
+		}
 	}
-	if !isVirtual {
-		t.Fatal("primary tag merge was not preserved: is_virtual = false, want true")
+	assertJobs(0)
+	if _, err := db.EnsureDerivedRecomputeJobs(ctx); err != nil {
+		t.Fatal(err)
 	}
+	assertJobs(1)
 }
