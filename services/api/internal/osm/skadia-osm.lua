@@ -240,6 +240,82 @@ local import_all = not (import_peaks or import_passes or import_lifts or
     import_boundaries or import_pistes or import_ferries or import_climbing or
     import_routes or import_landuse or import_railways or import_wind_turbines)
 
+-- Shared by all callbacks. Only per-object results may be modified.
+local feature_types = {
+    place = {
+        city=true, town=true, village=true, hamlet=true, suburb=true, neighbourhood=true,
+        isolated_dwelling=true
+    },
+    gastronomy = {
+        restaurant=true, cafe=true, pub=true, biergarten=true,
+        fast_food=true, ice_cream=true, bar=true, food_court=true
+    },
+    accommodation = {hotel=true, hostel=true, motel=true, guest_house=true},
+    shop = {
+        supermarket=true, convenience=true, bakery=true, butcher=true,
+        outdoor=true, sports=true, bicycle=true
+    },
+    leisure_sport = {
+        fitness_station=true, sports_centre=true, swimming_pool=true,
+        pitch=true, golf_course=true
+    },
+    information = {guidepost=true, board=true, map=true, office=true},
+    barrier = {gate=true, lift_gate=true, cattle_grid=true, bollard=true, cycle_barrier=true},
+    aerialway = {
+        gondola=true, cable_car=true, chair_lift=true, mixed_lift=true, drag_lift=true,
+        ["t-bar"]=true, ["j-bar"]=true, platter=true, rope_tow=true, magic_carpet=true,
+        goods=true, zip_line=true
+    },
+    waterway = {river=true, stream=true, canal=true, drain=true},
+    piste = {
+        downhill=true, nordic=true, skitour=true, sled=true, hike=true, sleigh=true,
+        ice_skate=true, snow_park=true, playground=true
+    },
+    wetland = {
+        bog=true, marsh=true, swamp=true, fen=true, reedbed=true, wet_meadow=true,
+        mangrove=true
+    },
+    railway = {rail=true, light_rail=true, narrow_gauge=true, subway=true},
+}
+
+local tag_keys = {
+    country_code = {'ISO3166-1:alpha2', 'ISO3166-1'},
+    aerodrome = {'iata', 'icao', 'operator', 'aerodrome:type'},
+    summit_and_saddle = {'prominence', 'wikidata', 'wikipedia'},
+    mountain_pass = {'ref', 'wikidata'},
+    settlement = {'population', 'wikidata'},
+    gastronomy = {'cuisine', 'outdoor_seating', 'opening_hours', 'wheelchair'},
+    accommodation = {'rooms', 'stars', 'opening_hours'},
+    hut = {'beds', 'opening_hours', 'phone', 'website'},
+    drinking_water = {'seasonal', 'bottle', 'access', 'fee'},
+    spring = {'drinking_water', 'seasonal'},
+    toilets = {'access', 'fee', 'wheelchair'},
+    bicycle_repair_station = {'tools', 'pump'},
+    bicycle_parking = {'capacity', 'covered', 'access', 'bicycle_parking'},
+    compressed_air = {'fee', 'access'},
+    transport = {'network', 'operator', 'ref'},
+    parking = {'capacity', 'fee', 'access'},
+    tower = {'tower:type', 'access'},
+    shop = {'opening_hours', 'wheelchair'},
+    climbing = {'climbing:grade:uiaa', 'rock', 'fee'},
+    leisure_sport = {'sport', 'access'},
+    shooting_range = {'name', 'operator', 'sport'},
+    camping = {'tents', 'fee', 'shower'},
+    barrier = {'access', 'bicycle', 'foot', 'locked'},
+    wind_turbine = {'height', 'rotor:diameter', 'operator', 'manufacturer'},
+    way = {'name:de', 'name:en', 'alt_name', 'description'},
+    via_ferrata = {
+        'name:de', 'name:en', 'alt_name', 'description', 'climbing:grade:uiaa', 'operator'
+    },
+    ferry = {'name:de', 'name:en', 'alt_name', 'description', 'duration'},
+    piste = {'ref', 'operator'},
+    route = {
+        'from', 'to', 'wikidata', 'wikipedia',
+        'short_name', 'alt_name', 'roundtrip',
+        'duration', 'difficulty',
+    },
+}
+
 -- ============================================================
 -- Helper functions
 -- ============================================================
@@ -251,7 +327,7 @@ end
 
 -- ISO 3166-1 alpha-2 code of a country boundary relation, or nil.
 local function iso_country_code(tags)
-    for _, key in ipairs({'ISO3166-1:alpha2', 'ISO3166-1'}) do
+    for _, key in ipairs(tag_keys.country_code) do
         local v = tags[key]
         if v and v:match('^[A-Za-z][A-Za-z]$') then
             return v:upper()
@@ -293,7 +369,7 @@ local function add_aerodrome(tags, results)
             category = 'aerodrome',
             poi_type = 'aeroway',
             subtype = tags['aerodrome:type'] or 'unknown',
-            extra_tags = build_tags(tags, {'iata','icao','operator','aerodrome:type'}),
+            extra_tags = build_tags(tags, tag_keys.aerodrome),
         })
     end
 end
@@ -326,7 +402,7 @@ function classify_poi(tags, closed_way)
             poi_type   = 'natural',
             subtype    = tags.natural,
             ele_val    = parse_ele(tags.ele),
-            extra_tags = build_tags(tags, {'prominence','wikidata','wikipedia'}),
+            extra_tags = build_tags(tags, tag_keys.summit_and_saddle),
         })
         return results  -- peaks are exclusive
     end
@@ -341,7 +417,7 @@ function classify_poi(tags, closed_way)
             poi_type   = 'natural',
             subtype    = 'saddle',
             ele_val    = parse_ele(tags.ele),
-            extra_tags = build_tags(tags, {'prominence','wikidata','wikipedia'}),
+            extra_tags = build_tags(tags, tag_keys.summit_and_saddle),
         })
         return results  -- passes are exclusive
     end
@@ -353,21 +429,20 @@ function classify_poi(tags, closed_way)
             poi_type   = 'highway',
             subtype    = tags.highway or 'road',
             ele_val    = parse_ele(tags.ele),
-            extra_tags = build_tags(tags, {'ref','wikidata'}),
+            extra_tags = build_tags(tags, tag_keys.mountain_pass),
         })
         return results  -- passes are exclusive
     end
 
     -- Settlements
     if (import_all or import_settlements) then
-        local place_types = {city=true, town=true, village=true, hamlet=true, suburb=true, neighbourhood=true, isolated_dwelling=true}
-        if tags.place and place_types[tags.place] and tags.name then
+        if tags.place and feature_types.place[tags.place] and tags.name then
             table.insert(results, {
                 category   = 'settlement',
                 poi_type   = 'place',
                 subtype    = tags.place,
                 ele_val    = parse_ele(tags.ele),
-                extra_tags = build_tags(tags, {'population','wikidata'}),
+                extra_tags = build_tags(tags, tag_keys.settlement),
             })
             return results  -- settlements are exclusive
         end
@@ -375,16 +450,12 @@ function classify_poi(tags, closed_way)
 
     -- Gastronomy (benötigt Name)
     if (import_all or import_gastronomy) then
-        local gastro_types = {
-            restaurant=true, cafe=true, pub=true, biergarten=true,
-            fast_food=true, ice_cream=true, bar=true, food_court=true
-        }
-        if tags.amenity and gastro_types[tags.amenity] and tags.name then
+        if tags.amenity and feature_types.gastronomy[tags.amenity] and tags.name then
             table.insert(results, {
                 category   = 'gastronomy',
                 poi_type   = 'amenity',
                 subtype    = tags.amenity,
-                extra_tags = build_tags(tags, {'cuisine','outdoor_seating','opening_hours','wheelchair'}),
+                extra_tags = build_tags(tags, tag_keys.gastronomy),
             })
             return results  -- gastronomy returns early
         end
@@ -392,13 +463,12 @@ function classify_poi(tags, closed_way)
 
     -- Accommodation (Hotels benötigen Name, Hütten immer)
     if (import_all or import_accommodation) then
-        local accomm_types = {hotel=true, hostel=true, motel=true, guest_house=true}
-        if tags.tourism and accomm_types[tags.tourism] and tags.name then
+        if tags.tourism and feature_types.accommodation[tags.tourism] and tags.name then
             table.insert(results, {
                 category   = 'accommodation',
                 poi_type   = 'tourism',
                 subtype    = tags.tourism,
-                extra_tags = build_tags(tags, {'rooms','stars','opening_hours'}),
+                extra_tags = build_tags(tags, tag_keys.accommodation),
             })
         elseif tags.tourism == 'alpine_hut' or tags.tourism == 'wilderness_hut' then
             table.insert(results, {
@@ -406,7 +476,7 @@ function classify_poi(tags, closed_way)
                 poi_type   = 'tourism',
                 subtype    = tags.tourism,
                 ele_val    = parse_ele(tags.ele),
-                extra_tags = build_tags(tags, {'beds','opening_hours','phone','website'}),
+                extra_tags = build_tags(tags, tag_keys.hut),
             })
         elseif tags.amenity == 'shelter' then
             table.insert(results, {
@@ -422,32 +492,32 @@ function classify_poi(tags, closed_way)
         if tags.amenity == 'drinking_water' then
             table.insert(results, {
                 category = 'water_supply', poi_type = 'amenity', subtype = 'drinking_water',
-                extra_tags = build_tags(tags, {'seasonal','bottle','access','fee'}),
+                extra_tags = build_tags(tags, tag_keys.drinking_water),
             })
         elseif tags.natural == 'spring' then
             table.insert(results, {
                 category = 'water_supply', poi_type = 'natural', subtype = 'spring',
-                extra_tags = build_tags(tags, {'drinking_water','seasonal'}),
+                extra_tags = build_tags(tags, tag_keys.spring),
             })
         elseif tags.amenity == 'toilets' then
             table.insert(results, {
                 category = 'infrastructure', poi_type = 'amenity', subtype = 'toilets',
-                extra_tags = build_tags(tags, {'access','fee','wheelchair'}),
+                extra_tags = build_tags(tags, tag_keys.toilets),
             })
         elseif tags.amenity == 'bicycle_repair_station' then
             table.insert(results, {
                 category = 'infrastructure', poi_type = 'amenity', subtype = 'bicycle_repair_station',
-                extra_tags = build_tags(tags, {'tools','pump'}),
+                extra_tags = build_tags(tags, tag_keys.bicycle_repair_station),
             })
         elseif tags.amenity == 'bicycle_parking' then
             table.insert(results, {
                 category = 'infrastructure', poi_type = 'amenity', subtype = 'bicycle_parking',
-                extra_tags = build_tags(tags, {'capacity','covered','access','bicycle_parking'}),
+                extra_tags = build_tags(tags, tag_keys.bicycle_parking),
             })
         elseif tags.amenity == 'compressed_air' then
             table.insert(results, {
                 category = 'infrastructure', poi_type = 'amenity', subtype = 'compressed_air',
-                extra_tags = build_tags(tags, {'fee','access'}),
+                extra_tags = build_tags(tags, tag_keys.compressed_air),
             })
         elseif tags.amenity == 'charging_station' then
             table.insert(results, {
@@ -468,7 +538,7 @@ function classify_poi(tags, closed_way)
                            (tags.aerialway and 'aerialway' or 'amenity'))
             table.insert(results, {
                 category = 'transport', poi_type = ptype, subtype = subtype,
-                extra_tags = build_tags(tags, {'network','operator','ref'}),
+                extra_tags = build_tags(tags, tag_keys.transport),
             })
         end
     end
@@ -482,7 +552,7 @@ function classify_poi(tags, closed_way)
         if tags.amenity == 'parking' then
             table.insert(results, {
                 category = 'parking', poi_type = 'amenity', subtype = tags.parking or 'surface',
-                extra_tags = build_tags(tags, {'capacity','fee','access'}),
+                extra_tags = build_tags(tags, tag_keys.parking),
             })
         end
     end
@@ -498,7 +568,7 @@ function classify_poi(tags, closed_way)
             if tags.name then
                 table.insert(results, {
                     category = 'viewpoint', poi_type = 'man_made', subtype = 'tower',
-                    extra_tags = build_tags(tags, {'tower:type','access'}),
+                    extra_tags = build_tags(tags, tag_keys.tower),
                 })
             end
         end
@@ -506,33 +576,25 @@ function classify_poi(tags, closed_way)
 
     -- Shops
     if (import_all or import_shops) then
-        local shop_types = {
-            supermarket=true, convenience=true, bakery=true, butcher=true,
-            outdoor=true, sports=true, bicycle=true
-        }
-        if tags.shop and shop_types[tags.shop] and tags.name then
+        if tags.shop and feature_types.shop[tags.shop] and tags.name then
             table.insert(results, {
                 category = 'shop', poi_type = 'shop', subtype = tags.shop,
-                extra_tags = build_tags(tags, {'opening_hours','wheelchair'}),
+                extra_tags = build_tags(tags, tag_keys.shop),
             })
         end
     end
 
     -- Sport & Klettern
     if (import_all or import_sport) then
-        local leisure_sport_types = {
-            fitness_station=true, sports_centre=true, swimming_pool=true,
-            pitch=true, golf_course=true
-        }
         if tags.sport == 'climbing' and tags.name then
             table.insert(results, {
                 category = 'sport', poi_type = 'sport', subtype = 'climbing',
-                extra_tags = build_tags(tags, {'climbing:grade:uiaa','rock','fee'}),
+                extra_tags = build_tags(tags, tag_keys.climbing),
             })
-        elseif tags.leisure and leisure_sport_types[tags.leisure] and tags.name then
+        elseif tags.leisure and feature_types.leisure_sport[tags.leisure] and tags.name then
             table.insert(results, {
                 category = 'sport', poi_type = 'leisure', subtype = tags.leisure,
-                extra_tags = build_tags(tags, {'sport','access'}),
+                extra_tags = build_tags(tags, tag_keys.leisure_sport),
             })
         end
     end
@@ -544,7 +606,7 @@ function classify_poi(tags, closed_way)
                 category = 'shooting_range',
                 poi_type = 'leisure',
                 subtype  = 'shooting_range',
-                extra_tags = build_tags(tags, {'name','operator','sport'}),
+                extra_tags = build_tags(tags, tag_keys.shooting_range),
             })
         end
     end
@@ -554,7 +616,7 @@ function classify_poi(tags, closed_way)
         if (tags.tourism == 'camp_site' or tags.tourism == 'caravan_site') and tags.name then
             table.insert(results, {
                 category = 'camping', poi_type = 'tourism', subtype = tags.tourism,
-                extra_tags = build_tags(tags, {'tents','fee','shower'}),
+                extra_tags = build_tags(tags, tag_keys.camping),
             })
         elseif tags.amenity == 'bbq' or tags.leisure == 'firepit' then
             table.insert(results, {
@@ -573,8 +635,7 @@ function classify_poi(tags, closed_way)
 
     -- Information
     if (import_all or import_information) then
-        local info_types = {guidepost=true, board=true, map=true, office=true}
-        if tags.information and info_types[tags.information] then
+        if tags.information and feature_types.information[tags.information] then
             table.insert(results, {
                 category = 'information', poi_type = 'tourism', subtype = tags.information,
             })
@@ -653,11 +714,10 @@ function classify_poi(tags, closed_way)
 
     -- Barrier
     if (import_all or import_infrastructure) then
-        local barrier_types = {gate=true, lift_gate=true, cattle_grid=true, bollard=true, cycle_barrier=true}
-        if tags.barrier and barrier_types[tags.barrier] then
+        if tags.barrier and feature_types.barrier[tags.barrier] then
             table.insert(results, {
                 category   = 'barrier', poi_type = 'barrier', subtype = tags.barrier,
-                extra_tags = build_tags(tags, {'access','bicycle','foot','locked'}),
+                extra_tags = build_tags(tags, tag_keys.barrier),
             })
         end
     end
@@ -669,7 +729,7 @@ function classify_poi(tags, closed_way)
                 category = 'wind_turbine',
                 poi_type = 'power',
                 subtype  = 'wind_turbine',
-                extra_tags = build_tags(tags, {'height','rotor:diameter','operator','manufacturer'}),
+                extra_tags = build_tags(tags, tag_keys.wind_turbine),
             })
         end
     end
@@ -762,7 +822,7 @@ function osm2pgsql.process_way(object)
                 winter_service    = (tags.winter_service == 'yes') or false,
                 network           = tags.network,
                 operator          = tags.operator,
-                tags              = build_tags(tags, {'name:de','name:en','alt_name','description'}),
+                tags              = build_tags(tags, tag_keys.way),
                 geom              = object:as_linestring(),
             })
         end
@@ -784,7 +844,7 @@ function osm2pgsql.process_way(object)
                 trail_visibility  = tags.trail_visibility,
                 access            = tags.access,
                 foot              = tags.foot,
-                tags              = build_tags(tags, {'name:de','name:en','alt_name','description','climbing:grade:uiaa','operator'}),
+                tags              = build_tags(tags, tag_keys.via_ferrata),
                 geom              = object:as_linestring(),
             })
         end
@@ -805,7 +865,7 @@ function osm2pgsql.process_way(object)
                 foot     = tags.foot,
                 bicycle  = tags.bicycle,
                 motor_vehicle = tags.motor_vehicle,
-                tags     = build_tags(tags, {'name:de','name:en','alt_name','description','duration'}),
+                tags     = build_tags(tags, tag_keys.ferry),
                 geom     = object:as_linestring(),
             })
         end
@@ -813,12 +873,7 @@ function osm2pgsql.process_way(object)
 
     -- Lifte & Seilbahnen
     if (import_all or import_lifts) then
-        local aerialway_types = {
-            gondola=true, cable_car=true, chair_lift=true, mixed_lift=true, drag_lift=true,
-            ["t-bar"]=true, ["j-bar"]=true, platter=true, rope_tow=true, magic_carpet=true,
-            goods=true, zip_line=true
-        }
-        if tags.aerialway and aerialway_types[tags.aerialway] then
+        if tags.aerialway and feature_types.aerialway[tags.aerialway] then
             tables.lifts:insert({
                 osm_id    = object.id,
                 name      = tags.name,
@@ -830,8 +885,7 @@ function osm2pgsql.process_way(object)
 
     -- Gewässer (Flüsse, Bäche)
     if (import_all or import_waterways) then
-        local waterway_types = {river=true, stream=true, canal=true, drain=true}
-        if tags.waterway and waterway_types[tags.waterway] then
+        if tags.waterway and feature_types.waterway[tags.waterway] then
             tables.waterways:insert({
                 osm_id   = object.id,
                 name     = tags.name,
@@ -843,8 +897,7 @@ function osm2pgsql.process_way(object)
 
     -- Skipisten
     if (import_all or import_pistes) then
-        local piste_types = {downhill=true, nordic=true, skitour=true, sled=true, hike=true, sleigh=true, ice_skate=true, snow_park=true, playground=true}
-        if tags['piste:type'] and piste_types[tags['piste:type']] and not object.is_closed then
+        if tags['piste:type'] and feature_types.piste[tags['piste:type']] and not object.is_closed then
             tables.pistes:insert({
                 osm_id     = object.id,
                 name       = tags.name,
@@ -852,12 +905,12 @@ function osm2pgsql.process_way(object)
                 difficulty = tags['piste:difficulty'],
                 grooming   = tags['piste:grooming'],
                 lit        = (tags.lit == 'yes') or false,
-                tags       = build_tags(tags, {'ref','operator'}),
+                tags       = build_tags(tags, tag_keys.piste),
                 geom       = object:as_linestring(),
             })
         end
         -- Piste als Fläche (geschlossene Wege)
-        if tags['piste:type'] and piste_types[tags['piste:type']] and object.is_closed then
+        if tags['piste:type'] and feature_types.piste[tags['piste:type']] and object.is_closed then
             tables.piste_areas:insert({
                 osm_id     = object.id,
                 name       = tags.name,
@@ -865,7 +918,7 @@ function osm2pgsql.process_way(object)
                 difficulty = tags['piste:difficulty'],
                 grooming   = tags['piste:grooming'],
                 lit        = (tags.lit == 'yes') or false,
-                tags       = build_tags(tags, {'ref','operator'}),
+                tags       = build_tags(tags, tag_keys.piste),
                 geom       = object:as_polygon(),
             })
         end
@@ -911,11 +964,10 @@ function osm2pgsql.process_way(object)
     -- Feuchtgebiete (geschlossene Ways)
     if (import_all or import_wetlands) then
         if tags.natural == 'wetland' and object.is_closed then
-            local wetland_types = {bog=true, marsh=true, swamp=true, fen=true, reedbed=true, wet_meadow=true, mangrove=true}
             tables.wetlands:insert({
                 osm_id       = object.id,
                 name         = tags.name,
-                wetland_type = (tags.wetland and wetland_types[tags.wetland]) and tags.wetland or nil,
+                wetland_type = (tags.wetland and feature_types.wetland[tags.wetland]) and tags.wetland or nil,
                 geom         = object:as_polygon(),
             })
         end
@@ -943,8 +995,7 @@ function osm2pgsql.process_way(object)
 
     -- Railways
     if (import_all or import_railways) then
-        local railway_types = {rail=true, light_rail=true, narrow_gauge=true, subway=true}
-        if tags.railway and railway_types[tags.railway] then
+        if tags.railway and feature_types.railway[tags.railway] then
             tables.railways:insert({
                 osm_id  = object.id,
                 name    = tags.name,
@@ -1096,8 +1147,7 @@ function osm2pgsql.process_relation(object)
 
     -- Pisten als Relationen
     if (import_all or import_pistes) then
-        local piste_types = {downhill=true, nordic=true, skitour=true, sled=true, hike=true, sleigh=true, ice_skate=true, snow_park=true, playground=true}
-        if tags.type == 'multipolygon' and tags['piste:type'] and piste_types[tags['piste:type']] then
+        if tags.type == 'multipolygon' and tags['piste:type'] and feature_types.piste[tags['piste:type']] then
             local mp = object:as_multipolygon()
             if mp then
                 tables.piste_areas:insert({
@@ -1107,7 +1157,7 @@ function osm2pgsql.process_relation(object)
                     difficulty = tags['piste:difficulty'],
                     grooming   = tags['piste:grooming'],
                     lit        = (tags.lit == 'yes') or false,
-                    tags       = build_tags(tags, {'ref','operator'}),
+                    tags       = build_tags(tags, tag_keys.piste),
                     geom       = mp,
                 })
             end
@@ -1138,11 +1188,7 @@ function osm2pgsql.process_relation(object)
                             descent     = parse_elevation_int(tags.descent),
                             description = tags.description,
                             website     = tags.website,
-                            tags        = build_tags(tags, {
-                                'from', 'to', 'wikidata', 'wikipedia',
-                                'short_name', 'alt_name', 'roundtrip',
-                                'duration', 'difficulty',
-                            }),
+                            tags        = build_tags(tags, tag_keys.route),
                             geom        = ml,
                         })
                         -- Extract member way IDs into junction table
