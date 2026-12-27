@@ -64,7 +64,7 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 
 func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *auth.Handler, taskEngine *tasks.Engine, pub *event.Publisher) maintenanceDeps {
 	db := h.DB
-	bases := []string{}
+	bases := []string{cfg.HotfolderPath}
 	if _, local := authHandler.ArtifactStore.(*gdprartifacts.LocalStore); local {
 		bases = append(bases, cfg.ExportsBasePath, cfg.ImportsBasePath)
 	}
@@ -84,6 +84,9 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 		purgeDeletedUsers: runPurgeDeletedUsers(db, func(ctx context.Context, user string) error {
 			if !separate {
 				return database.PurgeStorageError{Location: "local storage", Kind: "overlapping directories", Count: 1}
+			}
+			if err := shadowfs.RemoveHotfolder(ctx, cfg.HotfolderPath, user); err != nil {
+				return err
 			}
 			if err := h.ShadowFS.DeleteAllForUser(ctx, user); err != nil {
 				return err

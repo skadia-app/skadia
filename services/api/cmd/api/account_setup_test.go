@@ -301,7 +301,7 @@ func backgroundCaller(caller string) bool {
 		"internal/database.(*DB).EnsureWorkshopTakeoverJobs",
 		"internal/tasks.(*Engine).nextLeaseEnd":
 		allowed = true
-	case "internal/dbutil.TrySessionLock":
+	case "internal/dbutil.trySessionLock":
 	// Only the asynchronous field reimport may use this shared helper here.
 	default:
 		return false

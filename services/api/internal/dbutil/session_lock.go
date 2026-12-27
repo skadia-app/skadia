@@ -43,10 +43,12 @@ func (e *sessionLockTimeoutError) Is(target error) bool {
 // SessionLock is a session-level advisory lock together with the pooled
 // connection whose backend session holds it.
 type SessionLock struct {
-	conn *pgxpool.Conn
-	key  int64
-	name string
-	once sync.Once
+	conn   *pgxpool.Conn
+	key    int64
+	name   string
+	once   sync.Once
+	shared bool
+	file   *int64
 	// released is written inside once and read after it.
 	released bool
 }
@@ -118,6 +120,27 @@ func AnySessionLockHeld(ctx context.Context, db sessionLockQuerier, keys []int64
 	return held, nil
 }
 
+// TrySharedSessionLock guards work that may run concurrently until an
+// exclusive session needs the same key. An optional file claim is exclusive
+// and uses the same pooled connection.
+func TrySharedSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, file *int64) (*SessionLock, error) {
+	lock, err := trySessionLock(ctx, pool, key, name, true)
+	if lock == nil || file == nil {
+		return lock, err
+	}
+	var acquired bool
+	if err := lock.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, *file).Scan(&acquired); err != nil {
+		DestroyPooledConn(lock.conn)
+		return nil, fmt.Errorf("file claim for %s: %w", name, err)
+	}
+	if !acquired {
+		lock.Unlock()
+		return nil, nil
+	}
+	lock.file = file
+	return lock, nil
+}
+
 // Unlock releases the lock and returns the connection to the pool. When the
 // release fails it closes the backend session, so the lock cannot leak into a
 // reused connection. Only the first call has an effect.
@@ -136,7 +159,18 @@ func (l *SessionLock) Unlock() bool {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var unlocked bool
-		if err := l.conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, l.key).Scan(&unlocked); err != nil || !unlocked {
+		if l.file != nil {
+			if err := l.conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, *l.file).Scan(&unlocked); err != nil || !unlocked {
+				slog.Warn("file claim release failed, closing backend session", "lock", l.name)
+				DestroyPooledConn(l.conn)
+				return
+			}
+		}
+		query := `SELECT pg_advisory_unlock($1)`
+		if l.shared {
+			query = `SELECT pg_advisory_unlock_shared($1)`
+		}
+		if err := l.conn.QueryRow(unlockCtx, query, l.key).Scan(&unlocked); err != nil || !unlocked {
 			slog.Warn("advisory unlock failed; closing backend session", "lock", l.name, "unlocked", unlocked, "error", err)
 			DestroyPooledConn(l.conn)
 			return
@@ -151,12 +185,19 @@ func (l *SessionLock) Unlock() bool {
 // advisory lock key on it. It returns nil without an error when another
 // session holds the key. The caller must call Unlock on a returned lock.
 func TrySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string) (*SessionLock, error) {
+	return trySessionLock(ctx, pool, key, name, false)
+}
+func trySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, shared bool) (*SessionLock, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s lock: %w: %w", name, ErrSessionLockNoConnection, err)
 	}
 	var acquired bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+	query := `SELECT pg_try_advisory_lock($1)`
+	if shared {
+		query = `SELECT pg_try_advisory_lock_shared($1)`
+	}
+	if err := conn.QueryRow(ctx, query, key).Scan(&acquired); err != nil {
 		// The server may have granted the lock although the answer is lost.
 		DestroyPooledConn(conn)
 		return nil, fmt.Errorf("pg_try_advisory_lock %s: %w", name, err)
@@ -165,7 +206,7 @@ func TrySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name str
 		conn.Release()
 		return nil, nil
 	}
-	return &SessionLock{conn: conn, key: key, name: name}, nil
+	return &SessionLock{conn: conn, key: key, name: name, shared: shared}, nil
 }
 
 // AcquireSessionLock is TrySessionLock for a caller that waits in the
