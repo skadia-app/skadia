@@ -40,10 +40,10 @@ export const counterMetrics = metricsFor('counter')
 export const readingMetrics = metricsFor('counter', 'derived')
 export const intervalMetrics = metricsFor('interval')
 export const rotationMetrics = metricsFor('rotation')
-/** Balances worth entering: elapsed time stays readable, but limits and rates run on moving time. */
+/** Balances worth entering: operating time stays readable, but limits and rates run on moving time. */
 export const balanceMetrics = counterMetrics.filter(metric => (intervalMetrics as readonly string[]).includes(metric))
 
-/** Limits recorded on elapsed time count moving time, as in the API. */
+/** Legacy limits recorded as elapsed_time_s count moving time, as in the API. */
 export function limitMetric<M extends string>(metric: M | 'elapsed_time_s'): Exclude<M, 'elapsed_time_s'> {
   return (metric === 'elapsed_time_s' ? 'moving_time_s' : metric) as Exclude<M, 'elapsed_time_s'>
 }

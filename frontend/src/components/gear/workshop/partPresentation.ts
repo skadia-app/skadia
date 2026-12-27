@@ -153,36 +153,38 @@ function projectedPosition(schema: EffectiveGearSchema, assemblyPosition: string
   return undefined
 }
 
-/**
- * Names a position key such as `chain`: first from the equipment's template, then from any catalog
- * template, since a key names the same position across templates. Undefined for a key no layout has.
- */
+/** Prefer applied layouts, then catalog layouts, then names for stored free positions. */
 export function knownPositionLabel(
   position: string,
-  template: WorkshopTemplate | undefined,
+  template: WorkshopTemplate | WorkshopTemplate[] | undefined,
   language: SupportedLanguage,
   schema?: EffectiveGearSchema,
 ): string | undefined {
-  const slot = template?.slots.find(slot => slot.key === position)
-  const own = localizeString(slot?.labels, language)
-  if (own) return own
-  if (!schema) return undefined
-  for (const candidate of [slot, ...(schema.templates ?? []).map(item => item.slots?.find(s => s.key === position))]) {
-    const label = candidate && catalogPosition(candidate, schema, language)
-    if (label) return label
+  const applied = Array.isArray(template) ? template : template ? [template] : []
+  if (!schema)
+    return localizeString(applied[0]?.slots.find(slot => slot.key === position)?.labels, language) || undefined
+  for (const templates of [applied, schema.templates ?? []]) {
+    for (const item of templates) {
+      const slot = item.slots?.find(s => s.key === position)
+      const label = slot && catalogPosition(slot, schema, language)
+      if (label) return label
+    }
+    // A position on an assembly, e.g. the rotor of the rear wheel, is named by the assembly's own layout.
+    for (const holder of templates.flatMap(item => item.slots ?? [])) {
+      const inner = Object.entries(holder.projects ?? {}).find(([, outer]) => outer === position)?.[0]
+      const slot =
+        inner && schema.templates?.find(item => item.key === holder.template)?.slots?.find(s => s.key === inner)
+      const part = slot && catalogPosition(slot, schema, language)
+      if (!part) continue
+      const end = /_(front|rear)$/.exec(position)?.[1]
+      return end
+        ? i18n.t(`workshop.parts.positions.${end}`, { part, lng: language, interpolation: { escapeValue: false } })
+        : `${catalogPosition(holder, schema, language)} · ${part}`
+    }
   }
-  // A position on an assembly, e.g. the rotor of the rear wheel, is named by the assembly's own layout.
-  for (const holder of [template, ...(schema.templates ?? [])].flatMap(item => item?.slots ?? [])) {
-    const inner = Object.entries(holder.projects ?? {}).find(([, outer]) => outer === position)?.[0]
-    const slot =
-      inner && schema.templates?.find(item => item.key === holder.template)?.slots?.find(s => s.key === inner)
-    const part = slot && catalogPosition(slot, schema, language)
-    if (!part) continue
-    const end = /_(front|rear)$/.exec(position)?.[1]
-    return end
-      ? i18n.t(`workshop.parts.positions.${end}`, { part, lng: language, interpolation: { escapeValue: false } })
-      : `${catalogPosition(holder, schema, language)} · ${part}`
-  }
+  // These free keys have part names but no slots. Adding slots would change mounting rules.
+  if (['crank_arms', 'shift_lever', 'bottom_bracket'].includes(position))
+    return componentTypeLabel(schema, `bike.${position}`, language)
   return undefined
 }
 

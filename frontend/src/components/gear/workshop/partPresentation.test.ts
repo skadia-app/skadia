@@ -68,3 +68,15 @@ it('keeps the recorded text of an unknown type where it is corrected', () => {
   expect(label('gear', 'bike.imaginary')).toBe('bike.imaginary')
   expect(label('part', 'drive chain')).toBe('drive chain')
 })
+
+it('names stored bike positions in the parts timeline while preserving an applied label', () => {
+  expect(partPositionLabel('shift_lever', undefined, 'en', gearSchema)).toBe('Shift lever')
+  const template = {
+    key: 'bike',
+    labels: { de: 'Fahrrad', en: 'Bike' },
+    slots: [
+      { key: 'shift_lever', componentType: 'bike.shift_lever', labels: { de: 'Linker Griff', en: 'Left control' } },
+    ],
+  }
+  expect(partPositionLabel('shift_lever', template, 'en', gearSchema)).toBe('Left control')
+})
