@@ -47,7 +47,16 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-// Black and white have equal contrast at the geometric mean of their adjusted luminances.
-export function contrastingText(background: string): '#000000' | '#ffffff' {
-  return luminance(background) + 0.05 >= Math.sqrt(0.05 * 1.05) ? '#000000' : '#ffffff'
+// White often reads better on accent fills than its measured contrast suggests, so it
+// stays down to this ratio; only brighter fills take black.
+// Deliberate visual choice, pinned per palette color in accentColor.test.ts.
+const WHITE_TEXT_MIN_CONTRAST = 2.2
+// Black carried over from the resting fill has to stay clearly readable.
+const BLACK_TEXT_MIN_CONTRAST = 4.5
+
+/** Text color on an accent fill. Pass the resting color for hover fills so that black is not dropped needlessly. */
+export function accentForeground(background: string, resting?: '#000000' | '#ffffff'): '#000000' | '#ffffff' {
+  const l = luminance(background)
+  if (resting === '#000000' && (l + 0.05) / 0.05 >= BLACK_TEXT_MIN_CONTRAST) return resting
+  return 1.05 / (l + 0.05) >= WHITE_TEXT_MIN_CONTRAST ? '#ffffff' : '#000000'
 }
