@@ -23,12 +23,9 @@ const (
 	maxBulkTagActivityIDs        = 5000
 )
 
-var previewActivitySelectionInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
-    "sport_type": {"type": "string"},
+// The preview and both bulk writes accept the same recording filters.
+// Only the preview exposes country codes and the sample size.
+const activitySelectionFilters = `"sport_type": {"type": "string"},
     "sub_type": {"type": "string"},
     "days": {"type": "integer", "minimum": 1},
     "date_from": {"type": "string", "format": "date"},
@@ -41,7 +38,25 @@ var previewActivitySelectionInputSchema = json.RawMessage(`{
     "is_electric": {"type": "boolean"},
     "is_indoor": {"type": "boolean"},
     "is_virtual": {"type": "boolean"},
-    "is_commute": {"type": "boolean"},
+    "is_commute": {"type": "boolean"}`
+
+const bulkActivitySelectionSchema = `{
+      "type": "object",
+      "properties": {
+        "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+        "sport_query": {"type": "string"},
+        ` + activitySelectionFilters + `,
+        "all_history": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }`
+
+var previewActivitySelectionInputSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
+    ` + activitySelectionFilters + `,
     "country_codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z]{2}$"}, "description": "ISO-3166-1 alpha-2 country codes matched against all countries detected for an activity"},
     "all_history": {"type": "boolean"},
     "sample_size": {"type": "integer", "minimum": 1, "maximum": 50}

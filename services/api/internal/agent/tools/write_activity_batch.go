@@ -22,29 +22,7 @@ var bulkTagActivitiesInputSchema = json.RawMessage(`{
   "properties": {
     "tag_name": {"type": "string", "minLength": 1},
     "mode": {"type": "string", "enum": ["add", "remove"]},
-    "selection": {
-      "type": "object",
-      "properties": {
-        "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-        "sport_query": {"type": "string"},
-        "sport_type": {"type": "string"},
-        "sub_type": {"type": "string"},
-        "days": {"type": "integer", "minimum": 1},
-        "date_from": {"type": "string", "format": "date"},
-        "date_to": {"type": "string", "format": "date"},
-        "min_distance_km": {"type": "number", "minimum": 0},
-        "max_distance_km": {"type": "number", "minimum": 0},
-        "title_search": {"type": "string"},
-        "gear_id": {"type": "string", "format": "uuid"},
-        "tag_name": {"type": "string"},
-        "is_electric": {"type": "boolean"},
-        "is_indoor": {"type": "boolean"},
-        "is_virtual": {"type": "boolean"},
-        "is_commute": {"type": "boolean"},
-        "all_history": {"type": "boolean"}
-      },
-      "additionalProperties": false
-    },
+    "selection": ` + bulkActivitySelectionSchema + `,
     "prepared": {"type": "boolean"},
     "prepared_tag_id": {"type": "string", "format": "uuid"},
     "prepared_activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
