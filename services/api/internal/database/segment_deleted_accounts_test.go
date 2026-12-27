@@ -441,7 +441,7 @@ var effortReaders = map[string]effortReaderClass{
 
 var (
 	effortReadRe   = tableReadRe("segment_efforts")
-	effortRuleFunc = map[string]bool{"effortCountsPubliclySQL": true, "accountNotDeletedSQL": true}
+	effortRuleFunc = map[string]bool{"effortCountsPubliclySQL": true, "AccountNotDeletedSQL": true}
 )
 
 // tableReadRe finds reads of the tables. The first group is set for a DELETE.
@@ -516,7 +516,7 @@ func TestEveryReaderOfSegmentEffortsIsClassified(t *testing.T) {
 		case !ok:
 			t.Errorf("%s reads segment_efforts; add it to effortReaders", key)
 		case class == effortsOfOthers && !rule:
-			t.Errorf("%s shows efforts of others without effortCountsPubliclySQL or accountNotDeletedSQL", key)
+			t.Errorf("%s shows efforts of others without effortCountsPubliclySQL or AccountNotDeletedSQL", key)
 		}
 	})
 	for key := range effortReaders {

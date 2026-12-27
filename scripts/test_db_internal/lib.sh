@@ -108,8 +108,7 @@ migrations_fingerprint_for_root() {
       -o -name 'migration_*_test.go' \) -print0
       # Shared table rules are assembled from the application predicates.
       local src
-      for src in account_shared account_state governance object_access segments_create_delete target_overlays target_places_regions; do
-        src="services/api/internal/database/$src.go"
+      for src in services/api/internal/database/account_shared.go services/api/internal/accesssql/*.go; do
         if [ -f "$src" ]; then printf '%s\0' "$src"; fi
       done
     } \

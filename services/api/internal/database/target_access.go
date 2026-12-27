@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 )
 
 var ErrTargetValidation = errors.New("target validation failed")
@@ -149,7 +151,7 @@ func (db *DB) ValidateObjectAccessScopeForTargetOwner(ctx context.Context, scope
 			WHERE s.id = $1
 			  AND s.owner_kind = $2
 			  AND s.owner_ref = $3
-			  AND `+openAccessScopeSQL("s", "", "")+`
+			  AND `+accesssql.OpenAccessScopeSQL("s", "", "")+`
 		)
 	`, scopeID, ownerKind, ownerRef).Scan(&exists); err != nil {
 		return fmt.Errorf("validate target object access scope: %w", err)

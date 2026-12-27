@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -234,7 +235,7 @@ func (q *segmentListQuery) visibility(p model.ListSegmentsParams) string {
 	if len(p.VisibleAccessScopeIDs) > 0 {
 		scopes = q.args.bind(p.VisibleAccessScopeIDs) + "::uuid[]"
 	}
-	readable := readableSegmentSQL("s", "$1::uuid", admin, admin, scopes)
+	readable := accesssql.ReadableSegmentSQL("s", "$1::uuid", admin, admin, scopes)
 	if p.VisibilityFilter == "" {
 		return readable
 	}
@@ -247,7 +248,7 @@ func (q *segmentListQuery) visibility(p model.ListSegmentsParams) string {
 			parts = append(parts, "s.visibility = 'private'")
 		case "shared":
 			// A governance permission counts as shared, too.
-			parts = append(parts, "s.visibility = 'shared' OR "+governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid"))
+			parts = append(parts, "s.visibility = 'shared' OR "+accesssql.GovernanceTargetVisibleSQL("'course'", "s.id", "$1::uuid"))
 		}
 	}
 	if len(parts) == 0 {

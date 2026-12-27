@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 )
 
 // SharedAccountRules supplies the database register with the same visibility
@@ -15,10 +17,10 @@ func SharedAccountRules() ([]byte, error) {
 	const me = "(SELECT NULLIF(current_setting('app.current_user_id', true), '')::uuid)"
 	const admin = "(SELECT u.is_admin AND current_setting('app.admin', true) = 'on' FROM users u WHERE u.id = " + me + ")"
 	scopes := func(principal string) string {
-		return "ARRAY(SELECT oas.id FROM object_access_scopes oas WHERE " + openAccessScopeSQL("oas", "", principal) + ")"
+		return "ARRAY(SELECT oas.id FROM object_access_scopes oas WHERE " + accesssql.OpenAccessScopeSQL("oas", "", principal) + ")"
 	}
 	const elsewhere = "(oag.principal_kind = 'link_token' AND oag.link_token_hash = (SELECT NULLIF(current_setting('app.link_token_hash', true), '')))"
-	links, open := scopes(elsewhere), scopes(userPrincipalSQL(me)+" OR "+elsewhere)
+	links, open := scopes(elsewhere), scopes(accesssql.UserPrincipalSQL(me)+" OR "+elsewhere)
 
 	type rule struct {
 		Read  string `json:"read"`
@@ -58,8 +60,8 @@ func SharedAccountRules() ([]byte, error) {
 	segment := func(a string) rule {
 		return rule{
 			Scope: ownedScope(a+".access_scope_id", a+".created_by"),
-			Read:  readableSegmentSQL(a, me, admin, "true", links),
-			Write: fmt.Sprintf("(%[1]s.created_by = %[2]s OR %[3]s OR %[4]s)", a, me, admin, governanceTargetVisibleSQL("'course'", a+".id", me)),
+			Read:  accesssql.ReadableSegmentSQL(a, me, admin, "true", links),
+			Write: fmt.Sprintf("(%[1]s.created_by = %[2]s OR %[3]s OR %[4]s)", a, me, admin, accesssql.GovernanceTargetVisibleSQL("'course'", a+".id", me)),
 			Open:  fmt.Sprintf("(%s.created_by = %s OR %s)", a, me, admin),
 			Content: []string{"name", "description", "sport_group", "segment_type", "segment_type_meta", "source_activity_id", "osm_lift_id", "distance_m", "elevation_gain_m",
 				"route_hash", "terrain_type", "climb_type", "bidirectional", "allowed_predicates", "elevation_kind", "course_kind"},
@@ -72,13 +74,13 @@ func SharedAccountRules() ([]byte, error) {
 	}
 	// The permission of a role in force on an object, as targetUpdateRightsTx and CanEditTarget ask for it.
 	permitted := func(permission, kind, id string) string {
-		return "'" + permission + "' = ANY(" + governanceEffectivePermissionsSQL(kind, id, me) + ")"
+		return "'" + permission + "' = ANY(" + accesssql.GovernanceEffectivePermissionsSQL(kind, id, me) + ")"
 	}
 	sharedObject := func(kind string) object {
 		return func(a string) rule {
 			r := rule{
-				Read:  targetAccessSQL(a, targetKindLiteral(kind), a+".id", me, admin, "true", open),
-				Write: fmt.Sprintf("(%s.owner_user_id = %s OR %s OR %s)", a, me, admin, governanceTargetVisibleSQL(targetKindLiteral(kind), a+".id", me)),
+				Read:  accesssql.TargetAccessSQL(a, accesssql.TargetKindLiteral(kind), a+".id", me, admin, "true", open),
+				Write: fmt.Sprintf("(%s.owner_user_id = %s OR %s OR %s)", a, me, admin, accesssql.GovernanceTargetVisibleSQL(accesssql.TargetKindLiteral(kind), a+".id", me)),
 				Scope: ownedScope(a+".access_scope_id", a+".owner_user_id"),
 			}
 			r.Open = fmt.Sprintf("(%s.owner_user_id = %s OR %s OR %s)", a, me, admin, permitted("publish", kind, a+".id"))
@@ -99,30 +101,30 @@ func SharedAccountRules() ([]byte, error) {
 		return func(a string) rule {
 			own := fmt.Sprintf("%s.%s = %s OR %s", a, writer, me, admin)
 			return rule{
-				Read:  "(" + admin + " OR " + overlayAccessSQL(a, writer, me, open, "true") + ")",
+				Read:  "(" + admin + " OR " + accesssql.OverlayAccessSQL(a, writer, me, open, "true") + ")",
 				Write: "(" + own + ")", Fixed: []string{writer, "subject_id", "overlay_subject_kind"},
-				Scope: "(" + a + ".access_scope_id IS NULL OR " + overlayScopeSQL(a+".access_scope_id", a+"."+writer, governanceTargetOwnerSQL(a+".overlay_subject_kind", a+".subject_id", true)) + ")",
+				Scope: "(" + a + ".access_scope_id IS NULL OR " + accesssql.OverlayScopeSQL(a+".access_scope_id", a+"."+writer, accesssql.GovernanceTargetOwnerSQL(a+".overlay_subject_kind", a+".subject_id", true)) + ")",
 			}
 		}
 	}
 	// Whoever looks after the object also handles the private reports on it (CanManageTargetReports).
 	report := func(a string) rule {
-		manages := governanceTargetOwnerSQL(a+".overlay_subject_kind", a+".subject_id", false) + " = " + me + " OR " + governanceTargetVisibleSQL(a+".overlay_subject_kind", a+".subject_id", me)
+		manages := accesssql.GovernanceTargetOwnerSQL(a+".overlay_subject_kind", a+".subject_id", false) + " = " + me + " OR " + accesssql.GovernanceTargetVisibleSQL(a+".overlay_subject_kind", a+".subject_id", me)
 		o := overlay("author_user_id")(a)
 		return rule{Read: "(" + o.Read + " OR " + manages + ")", Write: "(" + o.Write + " OR " + manages + ")", Open: o.Write, Add: o.Write, Scope: o.Scope,
 			Content: []string{"valid_until", "updated_at"}, Closing: private(map[string]string{"moderation_state": "true", "resolver_effect": "true"}),
 			Check: `(TG_OP='INSERT' AND t.moderation_state='visible' AND t.resolver_effect='none') OR
                 (TG_OP='UPDATE' AND ((t.moderation_state,t.resolver_effect) IS NOT DISTINCT FROM (OLD.moderation_state,OLD.resolver_effect)
                 OR (t.author_user_id=` + me + ` AND t.moderation_state='redacted' AND t.resolver_effect IS NOT DISTINCT FROM OLD.resolver_effect)
-                OR ` + admin + " OR " + governanceTargetOwnerSQL("t.overlay_subject_kind", "t.subject_id", true) + "=" + me +
-				" OR 'manage_reports'=ANY(" + governanceReportPermissionsExprSQL("t.overlay_subject_kind", "t.subject_id", me) + ")))",
+                OR ` + admin + " OR " + accesssql.GovernanceTargetOwnerSQL("t.overlay_subject_kind", "t.subject_id", true) + "=" + me +
+				" OR 'manage_reports'=ANY(" + accesssql.GovernanceReportPermissionsExprSQL("t.overlay_subject_kind", "t.subject_id", me) + ")))",
 			Fixed: append(o.Fixed, "id", "created_at")}
 	}
 	scope := func(a string) rule {
-		owner := governanceScopeOwnerSQL(a) + " = " + me
+		owner := accesssql.GovernanceScopeOwnerSQL(a) + " = " + me
 		return rule{
-			Read:  "(" + owner + " OR " + admin + " OR " + governanceUserRoleSQL(a, me, false) + ")",
-			Write: "(" + owner + " OR " + admin + " OR (" + governanceScopeActiveSQL(a) + " AND " + governanceUserRoleSQL(a, me, true) + "))",
+			Read:  "(" + owner + " OR " + admin + " OR " + accesssql.GovernanceUserRoleSQL(a, me, false) + ")",
+			Write: "(" + owner + " OR " + admin + " OR (" + accesssql.GovernanceScopeActiveSQL(a) + " AND " + accesssql.GovernanceUserRoleSQL(a, me, true) + "))",
 			Fixed: []string{"id", "owner_user_id", "owner_scope", "owner_ref", "created_by"},
 		}
 	}
@@ -198,9 +200,9 @@ func SharedAccountRules() ([]byte, error) {
 	// Whoever binds a role to an object opens it for the holders of the role, so it must be his to open (userCanManageGovernanceBindingTarget).
 	binding := func(a string) rule {
 		r := via("governance_scopes", "scope_id", scope)(a)
-		rights := []string{admin, governanceTargetOwnerSQL(a+".target_kind", a+".target_id", true) + " = " + me}
+		rights := []string{admin, accesssql.GovernanceTargetOwnerSQL(a+".target_kind", a+".target_id", true) + " = " + me}
 		for _, k := range []string{"place", "region", "collection"} {
-			rights = append(rights, "("+a+".target_kind = "+targetKindLiteral(k)+" AND "+permitted("manage_roles", k, a+".target_id")+")")
+			rights = append(rights, "("+a+".target_kind = "+accesssql.TargetKindLiteral(k)+" AND "+permitted("manage_roles", k, a+".target_id")+")")
 		}
 		r.Open = "(" + strings.Join(rights, " OR ") + ")"
 		r.Add = "(" + r.Open + " AND " + a + ".created_by = " + me + ")"
@@ -263,7 +265,7 @@ func SharedAccountRules() ([]byte, error) {
 		"governance_actor_roles": func(a string) rule {
 			r := via("governance_scopes", "scope_id", scope, "actor_user_id")(a)
 			r.Fixed = []string{"id", "scope_id", "actor_type", "actor_user_id", "actor_ref", "created_by", "created_at"}
-			r.Write += " AND (EXISTS (SELECT FROM governance_scopes s WHERE s.id = " + a + ".scope_id AND " + governanceScopeOwnerSQL("s") + " = " + me + ") OR (" + a + ".created_by = " + me + " AND " + a + ".actor_user_id IS DISTINCT FROM " + me + " AND NOT 'manage_roles' = ANY(" + a + ".permissions)))"
+			r.Write += " AND (EXISTS (SELECT FROM governance_scopes s WHERE s.id = " + a + ".scope_id AND " + accesssql.GovernanceScopeOwnerSQL("s") + " = " + me + ") OR (" + a + ".created_by = " + me + " AND " + a + ".actor_user_id IS DISTINCT FROM " + me + " AND NOT 'manage_roles' = ANY(" + a + ".permissions)))"
 			r.Add = a + ".created_by = " + me
 			return r
 		},
@@ -374,7 +376,7 @@ func SharedAccountRules() ([]byte, error) {
 		case "target_collection_summary_projection":
 			r.Write = "false"
 			r.Content = []string{"name", "collection_kind", "owner_member_count", "owner_counts_by_kind", "owner_counts_by_role"}
-			r.Scope = ownedScope("t.access_scope_id", governanceTargetOwnerSQL("'collection'", "t.collection_id", false))
+			r.Scope = ownedScope("t.access_scope_id", accesssql.GovernanceTargetOwnerSQL("'collection'", "t.collection_id", false))
 		case "target_course_eligibility_projection":
 			r.Write = "false"
 			r.Content = []string{"compatibility_preset", "activity_group", "leaderboard_partition_template", "deny_reason_code"}
@@ -383,7 +385,7 @@ func SharedAccountRules() ([]byte, error) {
 			r.Original = `CASE t.object_kind WHEN 'place' THEN (SELECT to_jsonb(p) FROM target_places p WHERE p.id=t.object_id)
 				WHEN 'region' THEN (SELECT to_jsonb(p) FROM target_regions p WHERE p.id=t.object_id) END`
 			r.Content = []string{"name", "object_subkind", "geom", "bounds", "centroid", "external_ref_kind"}
-			r.Scope = ownedScope("t.access_scope_id", governanceTargetOwnerSQL("t.object_kind", "t.object_id", false))
+			r.Scope = ownedScope("t.access_scope_id", accesssql.GovernanceTargetOwnerSQL("t.object_kind", "t.object_id", false))
 		case "target_report_status_events":
 			r.Initial = strings.Fields("id report_id actor_user_id status reason")
 			r.Add = "t.actor_user_id=" + me

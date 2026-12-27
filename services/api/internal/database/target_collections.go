@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -249,7 +250,7 @@ func (db *DB) GetTargetCollectionWithAccess(ctx context.Context, userID, id stri
 	args = append(args, id)
 	collection, err := scanTargetCollectionWithEffectivePermissions(db.Pool.QueryRow(ctx, `
 		SELECT `+targetCollectionColumnsSQL("c")+`,
-		       `+governanceEffectivePermissionsSQL("collection", "c.id", "$1::uuid")+`
+		       `+accesssql.GovernanceEffectivePermissionsSQL("collection", "c.id", "$1::uuid")+`
 		FROM target_collections c
 		JOIN target_collection_summary_projection s ON s.collection_id = c.id
 		WHERE c.id = $`+fmt.Sprint(len(args))+`
@@ -313,7 +314,7 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 		       s.name, s.collection_kind, s.visibility, s.access_scope_id,
 		       ` + ownerCounts + `,
 		       pub.counts_by_kind, pub.counts_by_role,
-		       ` + governanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
+		       ` + accesssql.GovernanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
 		       s.updated_at, s.archived_at
 		FROM (` + page + `) s
 		CROSS JOIN LATERAL ` + collectionMemberCountsSQL("s.collection_id", publicCollectionMemberSQL("m")) + ` pub` + allMembers + `
@@ -476,7 +477,7 @@ func (db *DB) UpdateTargetCollectionMember(ctx context.Context, userID string, i
 		SELECT `+targetCollectionMemberColumnsSQL("m")+`
 		FROM target_collection_members m
 		WHERE m.id = $1 AND m.collection_id = $2 AND m.removed_at IS NULL
-		  AND `+keptForViewerSQL("$3::boolean", targetKeptSQL("m.member_kind", "m.member_id"))+`
+		  AND `+accesssql.KeptForViewerSQL("$3::boolean", targetKeptSQL("m.member_kind", "m.member_id"))+`
 		FOR UPDATE
 	`, memberID, collectionID, isAdmin))
 	if err != nil {
@@ -756,14 +757,14 @@ func (db *DB) listTargetCollectionMembers(ctx context.Context, collectionID, use
 		           )
 		           WHEN m.member_kind = 'course' THEN (
 		               course.id IS NOT NULL
-		               AND `+readableSegmentSQL("course", "$2::uuid", "false", "false", "$3::uuid[]")+`
+		               AND `+accesssql.ReadableSegmentSQL("course", "$2::uuid", "false", "false", "$3::uuid[]")+`
 		           )
 		           WHEN m.member_kind = 'route_publication' THEN (
 		               publication.id IS NOT NULL
 		               AND publication.retired_at IS NULL
 		               AND (
 		                   publication.actor_user_id = $2::uuid
-		                   OR `+readableSegmentSQL("publication_course", "$2::uuid", "false", "false", "$3::uuid[]")+`
+		                   OR `+accesssql.ReadableSegmentSQL("publication_course", "$2::uuid", "false", "false", "$3::uuid[]")+`
 		               )
 		           )
 		           WHEN m.member_kind = 'privacy_zone' THEN privacy_zone.id IS NOT NULL
@@ -879,7 +880,7 @@ func targetCourseVisible(ctx context.Context, db *DB, id, userID string, seesDel
 			SELECT 1
 			FROM segments s
 			WHERE s.id = $1
-			  AND `+readableSegmentSQL("s", "$2::uuid", "false", "$4::boolean", "$3::uuid[]")+`
+			  AND `+accesssql.ReadableSegmentSQL("s", "$2::uuid", "false", "$4::boolean", "$3::uuid[]")+`
 		)
 	`, id, userArg, visibleScopes, seesDeleted).Scan(&exists); err != nil {
 		return false, err
@@ -902,7 +903,7 @@ func targetRoutePublicationVisible(ctx context.Context, db *DB, id, userID strin
 			  AND rcp.retired_at IS NULL
 			  AND (
 				rcp.actor_user_id = $2::uuid
-				OR `+readableSegmentSQL("s", "$2::uuid", "false", "$4::boolean", "$3::uuid[]")+`
+				OR `+accesssql.ReadableSegmentSQL("s", "$2::uuid", "false", "$4::boolean", "$3::uuid[]")+`
 			  )
 		)
 	`, id, userArg, visibleScopes, seesDeleted).Scan(&exists); err != nil {
@@ -1062,7 +1063,7 @@ func targetCollectionOwnerOrPermissionManagementView(ownerUserID *string, effect
 }
 
 func targetCollectionColumnsSQL(alias string) string {
-	prefix := targetColumnPrefix(alias)
+	prefix := accesssql.TargetColumnPrefix(alias)
 	return prefix + `id, ` + prefix + `owner_user_id, ` + prefix + `lifecycle_owner_kind, ` + prefix + `lifecycle_owner_ref,
 		` + prefix + `name, ` + prefix + `description, ` + prefix + `collection_kind,
 		` + prefix + `visibility, ` + prefix + `access_scope_id, ` + prefix + `display_style,
@@ -1073,7 +1074,7 @@ func targetCollectionColumnsSQL(alias string) string {
 }
 
 func targetCollectionMemberColumnsSQL(alias string) string {
-	prefix := targetColumnPrefix(alias)
+	prefix := accesssql.TargetColumnPrefix(alias)
 	return prefix + `id, ` + prefix + `collection_id, ` + prefix + `member_kind,
 		` + prefix + `member_id, ` + prefix + `member_ref, ` + prefix + `binding_mode,
 		` + prefix + `pinned_target_version_id, ` + prefix + `pinned_snapshot_id,

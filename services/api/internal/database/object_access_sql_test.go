@@ -3,12 +3,14 @@ package database
 import (
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 )
 
 // The account's own grants always count. Scopes opened by a link are added to
 // them, never put in their place.
 func TestVisibleSegmentAccessSQLKeepsAccountGrants(t *testing.T) {
-	accountGrant := viewGrantSQL("seg.access_scope_id", "$1::uuid", "$2::boolean")
+	accountGrant := accesssql.ViewGrantSQL("seg.access_scope_id", "$1::uuid", "$2::boolean")
 	const linkGrant = "seg.access_scope_id = ANY("
 	for _, tc := range []struct {
 		name, scopes string
@@ -21,7 +23,7 @@ func TestVisibleSegmentAccessSQLKeepsAccountGrants(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for rule, got := range map[string]string{
 				"visible":  visibleSegmentAccessWithScopesSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", tc.scopes),
-				"readable": readableSegmentSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", tc.scopes),
+				"readable": accesssql.ReadableSegmentSQL("seg", "$1::uuid", "$2::boolean", "$2::boolean", tc.scopes),
 			} {
 				if !strings.Contains(got, accountGrant) {
 					t.Errorf("%s: the account's grants are missing: %s", rule, got)

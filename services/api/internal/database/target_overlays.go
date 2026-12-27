@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -248,7 +249,7 @@ func (db *DB) validateTargetOverlayAccessScopeForSubject(ctx context.Context, ac
 		return err
 	}
 	var exists bool
-	if err := db.Pool.QueryRow(ctx, "SELECT "+overlayScopeSQL("$1", "$2::uuid", "NULLIF($3, '')::uuid"),
+	if err := db.Pool.QueryRow(ctx, "SELECT "+accesssql.OverlayScopeSQL("$1", "$2::uuid", "NULLIF($3, '')::uuid"),
 		*accessScopeID, strings.TrimSpace(actorUserID), strings.TrimSpace(ownerUserID)).Scan(&exists); err != nil {
 		return fmt.Errorf("validate target overlay access scope: %w", err)
 	}
@@ -256,19 +257,6 @@ func (db *DB) validateTargetOverlayAccessScopeForSubject(ctx context.Context, ac
 		return fmt.Errorf("%w: access_scope_id is not valid for this overlay subject", ErrTargetOverlayValidation)
 	}
 	return nil
-}
-
-// A contribution can use its author's scope or a grant to the author
-// from the owner of the subject. Neither changes access to the subject.
-func overlayScopeSQL(scope, author, owner string) string {
-	return `EXISTS (
-        SELECT FROM object_access_scopes s
-        WHERE s.id = ` + scope + `
-          AND s.owner_kind = 'user'
-          AND (s.owner_user_id = ` + author + ` OR (
-              s.owner_user_id = ` + owner + ` AND ` + activeViewGrantSQL("s.id", userPrincipalSQL(author)) + `))
-          AND ` + openAccessScopeSQL("s", noDeletedAccountSQL("s.owner_user_id"), "") + `
-    )`
 }
 
 func (db *DB) targetOverlaySubjectOwnerUserID(ctx context.Context, subjectKind, subjectID string) (string, error) {
@@ -573,8 +561,8 @@ func (db *DB) loadTargetReport(ctx context.Context, userID string, isAdmin bool,
 	}
 	report, err := scanTargetReportRow(db.Pool.QueryRow(ctx, targetReportSelectSQL()+`
 		WHERE r.id = $1
-		  AND (r.author_user_id = $2::uuid OR `+keptForViewerSQL("$3::boolean", noDeletedAccountSQL("r.author_user_id"))+`)
-		  AND `+keptForViewerSQL("$3::boolean", targetKeptSQL("r.overlay_subject_kind", "r.subject_id")),
+		  AND (r.author_user_id = $2::uuid OR `+accesssql.KeptForViewerSQL("$3::boolean", accesssql.NoDeletedAccountSQL("r.author_user_id"))+`)
+		  AND `+accesssql.KeptForViewerSQL("$3::boolean", targetKeptSQL("r.overlay_subject_kind", "r.subject_id")),
 		reportID, userArg, isAdmin))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrTargetNotFound
@@ -1211,7 +1199,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND r.target_version_id IS NOT DISTINCT FROM $3
 			  AND r.visibility = 'public'
 			  AND r.moderation_state = 'visible'
-			  AND `+noDeletedAccountSQL("r.author_user_id")+`
+			  AND `+accesssql.NoDeletedAccountSQL("r.author_user_id")+`
 			  AND ls.status IN ('open', 'informational')
 			  AND (r.valid_from IS NULL OR r.valid_from <= NOW())
 			  AND (r.valid_until IS NULL OR r.valid_until >= NOW())
@@ -1232,7 +1220,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND superseded_at IS NULL
 			  AND activity_id IS NULL
-			  AND `+noDeletedAccountSQL("user_id")+`
+			  AND `+accesssql.NoDeletedAccountSQL("user_id")+`
 		),
 		public_content AS (
 			SELECT content_kind, payload
@@ -1243,7 +1231,7 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 			  AND visibility = 'public'
 			  AND moderation_state = 'visible'
 			  AND deleted_at IS NULL
-			  AND `+accountNotDeletedSQL("user_id")+`
+			  AND `+accesssql.AccountNotDeletedSQL("user_id")+`
 		)
 		SELECT
 			(SELECT COUNT(*)::int FROM public_reports),
@@ -1379,7 +1367,7 @@ func (db *DB) canReadOverlayRow(ctx context.Context, userID string, seesDeleted 
 		}
 		var exists bool
 		if err := db.Pool.QueryRow(ctx, `
-			SELECT `+viewGrantSQL("$1", "$2", "$3::boolean")+`
+			SELECT `+accesssql.ViewGrantSQL("$1", "$2", "$3::boolean")+`
 		`, *accessScopeID, userID, seesDeleted).Scan(&exists); err != nil {
 			return false, err
 		}
@@ -1406,17 +1394,7 @@ func overlayVisibilitySQL(alias, userColumn, userID string, visibleScopes []stri
 	userRef := fmt.Sprintf("$%d::uuid", len(*args))
 	*args = append(*args, visibleScopes)
 	scopeRef := fmt.Sprintf("$%d::uuid[]", len(*args))
-	return " AND " + overlayAccessSQL(alias, userColumn, userRef, scopeRef, noDeletedAccountSQL(alias+"."+userColumn))
-}
-
-func overlayAccessSQL(alias, userColumn, userRef, scopeRef, kept string) string {
-	return fmt.Sprintf(`(
-        %[1]s.%[4]s = %[2]s
-		OR ((
-			%[1]s.visibility = 'public'
-			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[3]s))
-		) AND %[5]s)
-	)`, alias, userRef, scopeRef, userColumn, kept)
+	return " AND " + accesssql.OverlayAccessSQL(alias, userColumn, userRef, scopeRef, accesssql.NoDeletedAccountSQL(alias+"."+userColumn))
 }
 
 func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any) string {
@@ -1476,7 +1454,7 @@ func observedEffortSQL(alias, segment, userID string, admin bool, args *[]any) s
 			WHERE counts AND shown
 		)
 	)`, alias, len(*args), effortOutsideZonesSQL("se"), effortNotHeldSQL("se"),
-		accountNotDeletedSQL(alias+".user_id"), accountNotDeletedSQL("se.user_id"), effortCountingJoin, shownToOthers,
+		accesssql.AccountNotDeletedSQL(alias+".user_id"), accesssql.AccountNotDeletedSQL("se.user_id"), effortCountingJoin, shownToOthers,
 		effortCountsSQL("se.segment_version_id"), segment)
 }
 

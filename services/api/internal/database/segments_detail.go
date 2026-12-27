@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -78,7 +79,7 @@ func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isA
 	                      AND cp.active_segment_version_id = sv.id
 	                      AND s.course_kind = 'checkpoint_sequence'
                 WHERE s.id = $1
-                  AND `+readableSegmentSQL("s", "NULLIF($2::text, '')::uuid", "$3", "$3", resolvedScopesExpr),
+                  AND `+accesssql.ReadableSegmentSQL("s", "NULLIF($2::text, '')::uuid", "$3", "$3", resolvedScopesExpr),
 		trackSelect,
 		activeSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "id, track"),
 	)

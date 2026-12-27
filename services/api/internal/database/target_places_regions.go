@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -429,30 +430,13 @@ func targetObjectVisibilityWhere(alias string, params model.ListTargetObjectsPar
 // visibleTargetObjectSQL decides who sees a place or region. alias names a row
 // of target_object_search_projection.
 func visibleTargetObjectSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
-	return targetAccessSQL(alias, alias+".object_kind", alias+".object_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
+	return accesssql.TargetAccessSQL(alias, alias+".object_kind", alias+".object_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
 }
 
 // visibleTargetCollectionSQL decides who sees a collection. alias names a row
 // of target_collection_summary_projection.
 func visibleTargetCollectionSQL(alias, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
-	return targetAccessSQL(alias, "'collection'", alias+".collection_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
-}
-
-// targetAccessSQL is the one rule for who sees a place, region or collection:
-// its owner, an administrator, everyone if it is public, and those with a
-// share or a governance permission. What belongs to a deleted account is left
-// to the first two and to those for whom seesDeletedExpr holds.
-func targetAccessSQL(alias, kindExpr, idExpr, userExpr, adminExpr, seesDeletedExpr, scopesExpr string) string {
-	return fmt.Sprintf(`(
-		%[1]s.owner_user_id = %[2]s
-		OR %[3]s = true
-		OR ((
-			%[1]s.visibility = 'public'
-			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[4]s))
-			OR %[5]s
-		) AND %[6]s)
-	)`, alias, userExpr, adminExpr, scopesExpr, governanceTargetVisibleSQL(kindExpr, idExpr, userExpr),
-		keptForViewerSQL(seesDeletedExpr, noDeletedAccountSQL(alias+".owner_user_id")))
+	return accesssql.TargetAccessSQL(alias, "'collection'", alias+".collection_id", userExpr, adminExpr, seesDeletedExpr, scopesExpr)
 }
 
 // targetVisibilityModeSQL narrows what the viewer sees to one visibility.
@@ -490,7 +474,7 @@ func appendTargetObjectFilters(query string, args *[]any, params model.ListTarge
 // the user and their search rows p.
 func (k targetObjectKind) visibleSelectSQL(params model.ListTargetObjectsParams) ([]any, string) {
 	args, where := targetObjectVisibilityWhere("p", params)
-	return args, `SELECT ` + k.columnsSQL("t.") + `, ` + governanceEffectivePermissionsSQL(k.kind, "t.id", "$1::uuid") + `
+	return args, `SELECT ` + k.columnsSQL("t.") + `, ` + accesssql.GovernanceEffectivePermissionsSQL(k.kind, "t.id", "$1::uuid") + `
 		FROM ` + k.table + ` t
 		JOIN target_object_search_projection p ON p.object_kind = '` + k.kind + `' AND p.object_id = t.id
 		WHERE p.archived_at IS NULL
@@ -546,13 +530,6 @@ func targetObjectCanSeeExternalRef(ownerUserID *string, visibility, refVisibilit
 	}
 }
 
-func targetColumnPrefix(alias string) string {
-	if strings.TrimSpace(alias) == "" {
-		return ""
-	}
-	return strings.TrimSpace(alias) + "."
-}
-
 func (db *DB) validateTargetAccessForExistingOwner(ctx context.Context, visibility string, accessScopeID *string, ownerUserID *string) error {
 	if ownerUserID == nil || strings.TrimSpace(*ownerUserID) == "" {
 		if err := validateTargetVisibilityAccessPair(visibility, accessScopeID); err != nil {
@@ -578,8 +555,8 @@ func targetUpdateRightsTx(ctx context.Context, tx pgx.Tx, targetKind, targetID s
 	}
 	var rights []string
 	if err := tx.QueryRow(ctx, `
-		SELECT CASE WHEN `+targetKeptSQL(targetKindLiteral(targetKind), "$1::uuid")+`
-			THEN `+governanceEffectivePermissionsSQL(targetKind, "$1::uuid", "$2::uuid")+` ELSE '{}' END`,
+		SELECT CASE WHEN `+targetKeptSQL(accesssql.TargetKindLiteral(targetKind), "$1::uuid")+`
+			THEN `+accesssql.GovernanceEffectivePermissionsSQL(targetKind, "$1::uuid", "$2::uuid")+` ELSE '{}' END`,
 		targetID, userID).Scan(&rights); err != nil {
 		return nil, fmt.Errorf("load permissions for target %s: %w", targetKind, err)
 	}
