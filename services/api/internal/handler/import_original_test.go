@@ -21,6 +21,8 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -407,7 +409,7 @@ func TestExportRecordingProfile(t *testing.T) {
 			if scenario == "selected" {
 				wantGender = "M"
 				write("general_preferences.csv", []byte("Maximum Heartrate\n194\n"))
-				if err := f.db.RaiseDetectedMaxHR(ctx, f.user, 171); err != nil {
+				if _, err := f.db.RaiseDetectedMaxHR(ctx, f.user, 171); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -465,15 +467,29 @@ func TestDetectMaxHRRaisesEstimate(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, "UPDATE activities SET max_heart_rate=187 WHERE user_id=$1", f.userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.DB.RaiseDetectedMaxHR(ctx, f.userID, 170); err != nil {
+	if _, err := f.h.DB.RaiseDetectedMaxHR(ctx, f.userID, 170); err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	f.h.DetectMaxHR(w, withUserCtx(httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.userID))
-	p, err := f.h.DB.GetUserProfile(ctx, f.userID)
-	if err != nil || w.Code != 200 || p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != 187 {
-		t.Fatalf("response %d %s, profile %+v, %v", w.Code, w.Body, p, err)
+	check := func(h *Handler, want bool, stored int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.DetectMaxHR(w, withUserCtx(httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.userID))
+		var response struct {
+			Updated  *bool `json:"updated"`
+			Detected int   `json:"detected_max_hr"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || response.Updated == nil || *response.Updated != want || response.Detected != 187 {
+			t.Fatalf("response %d %s, want updated=%v, error %v", w.Code, w.Body, want, err)
+		}
+		p, err := f.h.DB.GetUserProfile(ctx, f.userID)
+		if err != nil || p.MaxHrDetectedBpm == nil || *p.MaxHrDetectedBpm != stored {
+			t.Fatalf("want %d bpm, profile %+v, %v", stored, p, err)
+		}
 	}
+	failing := &Handler{DB: &database.DB{Pool: testdb.OpenFailing(t, "UPDATE users SET max_hr_detected_bpm")}}
+	check(failing, false, 170)
+	check(f.h, true, 187)
+	check(f.h, false, 187)
 }
 
 // Three minutes at the threshold give exactly five points of training load.

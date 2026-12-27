@@ -130,12 +130,15 @@ func (db *DB) UpdateUserProfile(ctx context.Context, userID string, u *model.Use
 }
 
 // RaiseDetectedMaxHR keeps the highest estimate from the user's own activities.
-func (db *DB) RaiseDetectedMaxHR(ctx context.Context, userID string, bpm int) error {
-	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2
+func (db *DB) RaiseDetectedMaxHR(ctx context.Context, userID string, bpm int) (bool, error) {
+	var updated bool
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2
 			WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, bpm)
+		updated = tag.RowsAffected() > 0
 		return err
 	})
+	return updated && err == nil, err
 }
 
 // SetUserProfileFieldsIfNull keeps independent fields usable even when an

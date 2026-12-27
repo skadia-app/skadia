@@ -264,9 +264,9 @@ func TestProfileImportFillsOnlyMissingRunningPower(t *testing.T) {
 func TestRaiseDetectedMaxHR(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	user := trainingZonesTestUser(t, db.Pool)
-	for _, bpm := range []int{160, 185, 170} {
-		if err := db.RaiseDetectedMaxHR(t.Context(), user, bpm); err != nil {
-			t.Fatal(err)
+	for i, bpm := range []int{160, 185, 185, 170} {
+		if updated, err := db.RaiseDetectedMaxHR(t.Context(), user, bpm); err != nil || updated != (i < 2) {
+			t.Fatalf("bpm %d at step %d: updated %v, error %v", bpm, i, updated, err)
 		}
 	}
 	p, err := db.GetUserProfile(t.Context(), user)
