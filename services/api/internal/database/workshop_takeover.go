@@ -406,6 +406,11 @@ func workshopTakeoverErrorText(cause error) string {
 // and records it, so the sweep does not pick the account again at once:
 // it waits 1, 2, 4 … minutes, at most an hour, and the stored outcome
 // stays. An account that has switched meanwhile leaves the sweep instead.
+//
+// While another transaction holds the workshop lock exclusively, nothing is
+// recorded: it may be a switch that writes the same row in its serializable
+// transaction, and each concurrent write would cost it one of its few
+// attempts. The next sweep then looks at the account again.
 func (db *DB) skipWorkshopTakeover(ctx context.Context, userID, reason string) (WorkshopTakeoverResult, error) {
 	result := WorkshopTakeoverResult{Skipped: reason}
 	if reason == WorkshopTakeoverDisabled {
@@ -413,7 +418,12 @@ func (db *DB) skipWorkshopTakeover(ctx context.Context, userID, reason string) (
 	}
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		if reason == WorkshopTakeoverActive {
-			_, err := tx.Exec(ctx, `DELETE FROM workshop_takeover_checks WHERE user_id=$1 AND outcome<>'activated'`, userID)
+			// A restore may have reset an empty switch in the meantime. The
+			// sweep only finds the account again through its row.
+			_, err := tx.Exec(ctx, `DELETE FROM workshop_takeover_checks WHERE user_id=$1 AND outcome<>'activated' AND `+workshopActiveSQL("$1"), userID)
+			return err
+		}
+		if free, err := tryShareWorkshop(ctx, tx, userID); err != nil || !free {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO workshop_takeover_checks AS c (user_id,outcome,skips,skipped_until)
@@ -551,11 +561,13 @@ func (db *DB) InsertWorkshopTakeoverJob(ctx context.Context, userID string) (boo
 // EnsureWorkshopTakeoverJobs starts a takeover job for at most limit
 // accounts that still use the legacy data and are due: never evaluated,
 // evaluated at an older revision, with an error whose retry time has
-// passed, or failed under another build of the server. An attempt that stopped without an outcome waits for its
-// skipped_until. Accounts with a deferring job or a held restore mark are
-// left out. Every account that has not switched keeps a check row, so the
-// sweep reads only those rows, not every account. It returns the number of
-// started jobs; concurrent sweeps of several processes are safe.
+// passed, or failed under another build of the server. An attempt that
+// stopped without an outcome waits for its skipped_until, if it recorded
+// one (see skipWorkshopTakeover). Accounts with a deferring job or a held
+// restore mark are left out. Every account that has not switched keeps a
+// check row, so the sweep reads only those rows, not every account. It
+// returns the number of started jobs; concurrent sweeps of several processes
+// are safe.
 func (db *DB) EnsureWorkshopTakeoverJobs(ctx context.Context, limit int) (int, error) {
 	rows, err := db.Pool.Query(ctx, `SELECT c.user_id::text FROM workshop_takeover_checks c
  JOIN users u ON u.id=c.user_id

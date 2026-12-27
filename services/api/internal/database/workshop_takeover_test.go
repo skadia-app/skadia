@@ -291,7 +291,9 @@ func TestWorkshopTakeoverStaleBetweenPhases(t *testing.T) {
 
 func TestWorkshopTakeoverLockContention(t *testing.T) {
 	db := mapLayerTestDB(t)
-	for _, lock := range []string{"pg_advisory_xact_lock", "pg_advisory_xact_lock_shared"} {
+	// An exclusive holder may be a switch that writes the check row itself, so
+	// the losing run leaves the row alone. A shared holder never is.
+	for lock, recorded := range map[string]int{"pg_advisory_xact_lock": 0, "pg_advisory_xact_lock_shared": 1} {
 		t.Run(lock, func(t *testing.T) {
 			f := newTakeoverFixture(t, db)
 			ctx := t.Context()
@@ -308,6 +310,9 @@ func TestWorkshopTakeoverLockContention(t *testing.T) {
 			if result.Skipped != WorkshopTakeoverBusy || time.Since(start) > 5*time.Second || f.takenOver(t) {
 				t.Fatalf("result %+v after %s", result, time.Since(start))
 			}
+			if n, waiting := f.skips(t); n != recorded || waiting != (recorded > 0) {
+				t.Fatalf("recorded %d skips, waiting %v", n, waiting)
+			}
 			if err := tx.Rollback(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -315,6 +320,20 @@ func TestWorkshopTakeoverLockContention(t *testing.T) {
 				t.Fatalf("after the lock %+v", result)
 			}
 		})
+	}
+}
+
+// A run that saw the account switched keeps its check row when a restore has
+// reset the switch since: without the row no sweep would find the account.
+func TestWorkshopTakeoverActiveSkipKeepsResetAccount(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	if _, err := db.skipWorkshopTakeover(t.Context(), f.owner, WorkshopTakeoverActive); err != nil {
+		t.Fatal(err)
+	}
+	sweepWorkshopTakeovers(t, db)
+	if !f.pendingTakeoverJob(t) {
+		t.Fatal("the sweep lost the account")
 	}
 }
 
