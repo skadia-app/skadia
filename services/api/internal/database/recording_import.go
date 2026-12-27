@@ -69,11 +69,6 @@ func (db *DB) DisplacedOriginals(ctx context.Context, userID, id, hash string) (
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// ImportStreamChannels counts on the same connection as the locked snapshot.
-func ImportStreamChannels(ctx context.Context, q Querier, id string) (int, error) {
-	return countStreamChannels(ctx, q, id)
-}
-
 // RecordingImport joins the existing parser and totals write with the
 // original link. A retry already has a parser snapshot and renews its marker.
 type RecordingImport struct {

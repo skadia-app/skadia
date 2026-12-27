@@ -67,28 +67,50 @@ type ConsolidateResult struct {
 	Report ConsolidateReport
 }
 
-type f64FieldDesc struct {
+type scalarUse int
+
+const (
+	reading scalarUse = iota
+	positive
+	technical
+)
+
+type scalarField[N float64 | float32 | int16 | int32] struct {
 	colName   string
 	fieldName string
-	ptr       func(*model.StreamPoint) **float64
+	use       scalarUse
+	ptr       func(*model.StreamPoint) **N
 }
 
-type f32FieldDesc struct {
-	colName   string
-	fieldName string
-	ptr       func(*model.StreamPoint) **float32
+// StreamScalar describes a stored scalar and how to recognise a measurement
+// in a parsed point. Calculated fields and counters have no presence test.
+type StreamScalar struct {
+	Column, Field string
+	PositiveOnly  bool
+	Present       func(*model.StreamPoint) bool
 }
 
-type i16FieldDesc struct {
-	colName   string
-	fieldName string
-	ptr       func(*model.StreamPoint) **int16
+// StreamScalars supplies the same ordered fields for parsed and stored counts.
+func StreamScalars() []StreamScalar {
+	var fields []StreamScalar
+	fields = appendScalars(fields, streamF64Fields)
+	fields = appendScalars(fields, streamF32Fields)
+	fields = appendScalars(fields, streamI16Fields)
+	return appendScalars(fields, streamI32Fields)
 }
 
-type i32FieldDesc struct {
-	colName   string
-	fieldName string
-	ptr       func(*model.StreamPoint) **int32
+func appendScalars[N float64 | float32 | int16 | int32](out []StreamScalar, fields []scalarField[N]) []StreamScalar {
+	for _, f := range fields {
+		scalar := StreamScalar{Column: f.colName, Field: f.fieldName, PositiveOnly: f.use == positive}
+		if f.use != technical {
+			scalar.Present = func(p *model.StreamPoint) bool {
+				v := *f.ptr(p)
+				return v != nil && (f.use != positive || *v > 0)
+			}
+		}
+		out = append(out, scalar)
+	}
+	return out
 }
 
 // Field descriptor tables covering every scalar pointer field of
@@ -96,102 +118,102 @@ type i32FieldDesc struct {
 // DeveloperFieldsFormat, which have dedicated handling). Completeness is
 // enforced by TestConsolidateStreamsCoversAllStreamPointFields.
 var (
-	streamF64Fields = []f64FieldDesc{
-		{"altitude_m", "AltitudeM", func(p *model.StreamPoint) **float64 { return &p.AltitudeM }},
-		{"speed_ms", "SpeedMS", func(p *model.StreamPoint) **float64 { return &p.SpeedMS }},
-		{"distance_m", "DistanceM", func(p *model.StreamPoint) **float64 { return &p.DistanceM }},
-		{"grade_pct", "GradePct", func(p *model.StreamPoint) **float64 { return &p.GradePct }},
-		{"vertical_speed_ms", "VerticalSpeedMs", func(p *model.StreamPoint) **float64 { return &p.VerticalSpeedMs }},
-		{"ascent_rate_ms", "AscentRateMs", func(p *model.StreamPoint) **float64 { return &p.AscentRateMs }},
-		{"time_from_course_s", "TimeFromCourseS", func(p *model.StreamPoint) **float64 { return &p.TimeFromCourseS }},
-		{"step_length_mm", "StepLengthMm", func(p *model.StreamPoint) **float64 { return &p.StepLengthMm }},
-		{"vertical_ratio_pct", "VerticalRatioPct", func(p *model.StreamPoint) **float64 { return &p.VerticalRatioPct }},
-		{"stance_time_balance_pct", "StanceTimeBalancePct", func(p *model.StreamPoint) **float64 { return &p.StanceTimeBalancePct }},
-		{"cycle_length_m", "CycleLengthM", func(p *model.StreamPoint) **float64 { return &p.CycleLengthM }},
-		{"fractional_cadence", "FractionalCadence", func(p *model.StreamPoint) **float64 { return &p.FractionalCadence }},
-		{"left_torque_effectiveness_pct", "LeftTorqueEffectivenessPct", func(p *model.StreamPoint) **float64 { return &p.LeftTorqueEffectivenessPct }},
-		{"right_torque_effectiveness_pct", "RightTorqueEffectivenessPct", func(p *model.StreamPoint) **float64 { return &p.RightTorqueEffectivenessPct }},
-		{"left_pedal_smoothness_pct", "LeftPedalSmoothnessPct", func(p *model.StreamPoint) **float64 { return &p.LeftPedalSmoothnessPct }},
-		{"right_pedal_smoothness_pct", "RightPedalSmoothnessPct", func(p *model.StreamPoint) **float64 { return &p.RightPedalSmoothnessPct }},
-		{"combined_pedal_smoothness_pct", "CombinedPedalSmoothnessPct", func(p *model.StreamPoint) **float64 { return &p.CombinedPedalSmoothnessPct }},
-		{"left_power_phase_start_deg", "LeftPowerPhaseStartDeg", func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhaseStartDeg }},
-		{"left_power_phase_end_deg", "LeftPowerPhaseEndDeg", func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhaseEndDeg }},
-		{"left_power_phase_peak_start_deg", "LeftPowerPhasePeakStartDeg", func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhasePeakStartDeg }},
-		{"left_power_phase_peak_end_deg", "LeftPowerPhasePeakEndDeg", func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhasePeakEndDeg }},
-		{"right_power_phase_start_deg", "RightPowerPhaseStartDeg", func(p *model.StreamPoint) **float64 { return &p.RightPowerPhaseStartDeg }},
-		{"right_power_phase_end_deg", "RightPowerPhaseEndDeg", func(p *model.StreamPoint) **float64 { return &p.RightPowerPhaseEndDeg }},
-		{"right_power_phase_peak_start_deg", "RightPowerPhasePeakStartDeg", func(p *model.StreamPoint) **float64 { return &p.RightPowerPhasePeakStartDeg }},
-		{"right_power_phase_peak_end_deg", "RightPowerPhasePeakEndDeg", func(p *model.StreamPoint) **float64 { return &p.RightPowerPhasePeakEndDeg }},
-		{"total_hemoglobin_conc", "TotalHemoglobinConc", func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConc }},
-		{"total_hemoglobin_conc_min", "TotalHemoglobinConcMin", func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConcMin }},
-		{"total_hemoglobin_conc_max", "TotalHemoglobinConcMax", func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConcMax }},
-		{"saturated_hemoglobin_pct", "SaturatedHemoglobinPct", func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPct }},
-		{"saturated_hemoglobin_pct_min", "SaturatedHemoglobinPctMin", func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPctMin }},
-		{"saturated_hemoglobin_pct_max", "SaturatedHemoglobinPctMax", func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPctMax }},
-		{"core_temperature_c", "CoreTemperatureC", func(p *model.StreamPoint) **float64 { return &p.CoreTemperatureC }},
-		{"enhanced_respiration_rate", "EnhancedRespirationRate", func(p *model.StreamPoint) **float64 { return &p.EnhancedRespirationRate }},
-		{"current_stress", "CurrentStress", func(p *model.StreamPoint) **float64 { return &p.CurrentStress }},
-		{"battery_soc_pct", "BatterySocPct", func(p *model.StreamPoint) **float64 { return &p.BatterySocPct }},
-		{"grit", "Grit", func(p *model.StreamPoint) **float64 { return &p.Grit }},
-		{"flow", "Flow", func(p *model.StreamPoint) **float64 { return &p.Flow }},
-		{"gap_speed_ms", "GapSpeedMS", func(p *model.StreamPoint) **float64 { return &p.GapSpeedMS }},
-		{"ball_speed_ms", "BallSpeedMs", func(p *model.StreamPoint) **float64 { return &p.BallSpeedMs }},
-		{"depth_m", "DepthM", func(p *model.StreamPoint) **float64 { return &p.DepthM }},
-		{"next_stop_depth_m", "NextStopDepthM", func(p *model.StreamPoint) **float64 { return &p.NextStopDepthM }},
-		{"pressure_sac", "PressureSac", func(p *model.StreamPoint) **float64 { return &p.PressureSac }},
-		{"volume_sac", "VolumeSac", func(p *model.StreamPoint) **float64 { return &p.VolumeSac }},
-		{"rmv", "Rmv", func(p *model.StreamPoint) **float64 { return &p.Rmv }},
-		{"po2", "Po2", func(p *model.StreamPoint) **float64 { return &p.Po2 }},
-		{"running_smoothness_pct", "RunningSmoothnessPct", func(p *model.StreamPoint) **float64 { return &p.RunningSmoothnessPct }},
-		{"glucose_mg_dl", "GlucoseMgDl", func(p *model.StreamPoint) **float64 { return &p.GlucoseMgDl }},
+	streamF64Fields = []scalarField[float64]{
+		{"altitude_m", "AltitudeM", reading, func(p *model.StreamPoint) **float64 { return &p.AltitudeM }},
+		{"speed_ms", "SpeedMS", reading, func(p *model.StreamPoint) **float64 { return &p.SpeedMS }},
+		{"distance_m", "DistanceM", technical, func(p *model.StreamPoint) **float64 { return &p.DistanceM }},
+		{"grade_pct", "GradePct", technical, func(p *model.StreamPoint) **float64 { return &p.GradePct }},
+		{"vertical_speed_ms", "VerticalSpeedMs", technical, func(p *model.StreamPoint) **float64 { return &p.VerticalSpeedMs }},
+		{"ascent_rate_ms", "AscentRateMs", technical, func(p *model.StreamPoint) **float64 { return &p.AscentRateMs }},
+		{"time_from_course_s", "TimeFromCourseS", technical, func(p *model.StreamPoint) **float64 { return &p.TimeFromCourseS }},
+		{"step_length_mm", "StepLengthMm", reading, func(p *model.StreamPoint) **float64 { return &p.StepLengthMm }},
+		{"vertical_ratio_pct", "VerticalRatioPct", reading, func(p *model.StreamPoint) **float64 { return &p.VerticalRatioPct }},
+		{"stance_time_balance_pct", "StanceTimeBalancePct", reading, func(p *model.StreamPoint) **float64 { return &p.StanceTimeBalancePct }},
+		{"cycle_length_m", "CycleLengthM", reading, func(p *model.StreamPoint) **float64 { return &p.CycleLengthM }},
+		{"fractional_cadence", "FractionalCadence", technical, func(p *model.StreamPoint) **float64 { return &p.FractionalCadence }},
+		{"left_torque_effectiveness_pct", "LeftTorqueEffectivenessPct", reading, func(p *model.StreamPoint) **float64 { return &p.LeftTorqueEffectivenessPct }},
+		{"right_torque_effectiveness_pct", "RightTorqueEffectivenessPct", reading, func(p *model.StreamPoint) **float64 { return &p.RightTorqueEffectivenessPct }},
+		{"left_pedal_smoothness_pct", "LeftPedalSmoothnessPct", reading, func(p *model.StreamPoint) **float64 { return &p.LeftPedalSmoothnessPct }},
+		{"right_pedal_smoothness_pct", "RightPedalSmoothnessPct", reading, func(p *model.StreamPoint) **float64 { return &p.RightPedalSmoothnessPct }},
+		{"combined_pedal_smoothness_pct", "CombinedPedalSmoothnessPct", reading, func(p *model.StreamPoint) **float64 { return &p.CombinedPedalSmoothnessPct }},
+		{"left_power_phase_start_deg", "LeftPowerPhaseStartDeg", reading, func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhaseStartDeg }},
+		{"left_power_phase_end_deg", "LeftPowerPhaseEndDeg", reading, func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhaseEndDeg }},
+		{"left_power_phase_peak_start_deg", "LeftPowerPhasePeakStartDeg", reading, func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhasePeakStartDeg }},
+		{"left_power_phase_peak_end_deg", "LeftPowerPhasePeakEndDeg", reading, func(p *model.StreamPoint) **float64 { return &p.LeftPowerPhasePeakEndDeg }},
+		{"right_power_phase_start_deg", "RightPowerPhaseStartDeg", reading, func(p *model.StreamPoint) **float64 { return &p.RightPowerPhaseStartDeg }},
+		{"right_power_phase_end_deg", "RightPowerPhaseEndDeg", reading, func(p *model.StreamPoint) **float64 { return &p.RightPowerPhaseEndDeg }},
+		{"right_power_phase_peak_start_deg", "RightPowerPhasePeakStartDeg", reading, func(p *model.StreamPoint) **float64 { return &p.RightPowerPhasePeakStartDeg }},
+		{"right_power_phase_peak_end_deg", "RightPowerPhasePeakEndDeg", reading, func(p *model.StreamPoint) **float64 { return &p.RightPowerPhasePeakEndDeg }},
+		{"total_hemoglobin_conc", "TotalHemoglobinConc", reading, func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConc }},
+		{"total_hemoglobin_conc_min", "TotalHemoglobinConcMin", reading, func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConcMin }},
+		{"total_hemoglobin_conc_max", "TotalHemoglobinConcMax", reading, func(p *model.StreamPoint) **float64 { return &p.TotalHemoglobinConcMax }},
+		{"saturated_hemoglobin_pct", "SaturatedHemoglobinPct", reading, func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPct }},
+		{"saturated_hemoglobin_pct_min", "SaturatedHemoglobinPctMin", reading, func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPctMin }},
+		{"saturated_hemoglobin_pct_max", "SaturatedHemoglobinPctMax", reading, func(p *model.StreamPoint) **float64 { return &p.SaturatedHemoglobinPctMax }},
+		{"core_temperature_c", "CoreTemperatureC", reading, func(p *model.StreamPoint) **float64 { return &p.CoreTemperatureC }},
+		{"enhanced_respiration_rate", "EnhancedRespirationRate", reading, func(p *model.StreamPoint) **float64 { return &p.EnhancedRespirationRate }},
+		{"current_stress", "CurrentStress", reading, func(p *model.StreamPoint) **float64 { return &p.CurrentStress }},
+		{"battery_soc_pct", "BatterySocPct", reading, func(p *model.StreamPoint) **float64 { return &p.BatterySocPct }},
+		{"grit", "Grit", reading, func(p *model.StreamPoint) **float64 { return &p.Grit }},
+		{"flow", "Flow", reading, func(p *model.StreamPoint) **float64 { return &p.Flow }},
+		{"gap_speed_ms", "GapSpeedMS", technical, func(p *model.StreamPoint) **float64 { return &p.GapSpeedMS }},
+		{"ball_speed_ms", "BallSpeedMs", reading, func(p *model.StreamPoint) **float64 { return &p.BallSpeedMs }},
+		{"depth_m", "DepthM", reading, func(p *model.StreamPoint) **float64 { return &p.DepthM }},
+		{"next_stop_depth_m", "NextStopDepthM", reading, func(p *model.StreamPoint) **float64 { return &p.NextStopDepthM }},
+		{"pressure_sac", "PressureSac", reading, func(p *model.StreamPoint) **float64 { return &p.PressureSac }},
+		{"volume_sac", "VolumeSac", reading, func(p *model.StreamPoint) **float64 { return &p.VolumeSac }},
+		{"rmv", "Rmv", reading, func(p *model.StreamPoint) **float64 { return &p.Rmv }},
+		{"po2", "Po2", reading, func(p *model.StreamPoint) **float64 { return &p.Po2 }},
+		{"running_smoothness_pct", "RunningSmoothnessPct", reading, func(p *model.StreamPoint) **float64 { return &p.RunningSmoothnessPct }},
+		{"glucose_mg_dl", "GlucoseMgDl", reading, func(p *model.StreamPoint) **float64 { return &p.GlucoseMgDl }},
 	}
 
-	streamF32Fields = []f32FieldDesc{
-		{"stance_time_percent", "StanceTimePercent", func(p *model.StreamPoint) **float32 { return &p.StanceTimePercent }},
-		{"heading", "Heading", func(p *model.StreamPoint) **float32 { return &p.Heading }},
+	streamF32Fields = []scalarField[float32]{
+		{"stance_time_percent", "StanceTimePercent", reading, func(p *model.StreamPoint) **float32 { return &p.StanceTimePercent }},
+		{"heading", "Heading", reading, func(p *model.StreamPoint) **float32 { return &p.Heading }},
 	}
 
-	streamI16Fields = []i16FieldDesc{
-		{"heart_rate", "HeartRate", func(p *model.StreamPoint) **int16 { return &p.HeartRate }},
-		{"power_w", "PowerW", func(p *model.StreamPoint) **int16 { return &p.PowerW }},
-		{"cadence", "Cadence", func(p *model.StreamPoint) **int16 { return &p.Cadence }},
-		{"temperature_c", "TemperatureC", func(p *model.StreamPoint) **int16 { return &p.TemperatureC }},
-		{"respiration_rate", "RespirationRate", func(p *model.StreamPoint) **int16 { return &p.RespirationRate }},
-		{"stress_level", "StressLevel", func(p *model.StreamPoint) **int16 { return &p.StressLevel }},
-		{"ground_contact_time_ms", "GroundContactTimeMs", func(p *model.StreamPoint) **int16 { return &p.GroundContactTimeMs }},
-		{"vertical_oscillation_mm", "VerticalOscillationMm", func(p *model.StreamPoint) **int16 { return &p.VerticalOscillationMm }},
-		{"left_right_balance", "LeftRightBalance", func(p *model.StreamPoint) **int16 { return &p.LeftRightBalance }},
-		{"gps_accuracy_m", "GpsAccuracyM", func(p *model.StreamPoint) **int16 { return &p.GpsAccuracyM }},
-		{"resistance", "Resistance", func(p *model.StreamPoint) **int16 { return &p.Resistance }},
-		{"activity_type", "ActivityType", func(p *model.StreamPoint) **int16 { return &p.ActivityType }},
-		{"device_index", "DeviceIndex", func(p *model.StreamPoint) **int16 { return &p.DeviceIndex }},
-		{"left_pco_mm", "LeftPcoMm", func(p *model.StreamPoint) **int16 { return &p.LeftPcoMm }},
-		{"right_pco_mm", "RightPcoMm", func(p *model.StreamPoint) **int16 { return &p.RightPcoMm }},
-		{"ebike_battery_level_pct", "EbikeBatteryLevelPct", func(p *model.StreamPoint) **int16 { return &p.EbikeBatteryLevelPct }},
-		{"ebike_assist_mode", "EbikeAssistMode", func(p *model.StreamPoint) **int16 { return &p.EbikeAssistMode }},
-		{"ebike_assist_level_pct", "EbikeAssistLevelPct", func(p *model.StreamPoint) **int16 { return &p.EbikeAssistLevelPct }},
-		{"potential_stamina", "PotentialStamina", func(p *model.StreamPoint) **int16 { return &p.PotentialStamina }},
-		{"stamina", "Stamina", func(p *model.StreamPoint) **int16 { return &p.Stamina }},
-		{"stroke_type", "StrokeType", func(p *model.StreamPoint) **int16 { return &p.StrokeType }},
-		{"zone", "Zone", func(p *model.StreamPoint) **int16 { return &p.Zone }},
-		{"cns_load_pct", "CnsLoadPct", func(p *model.StreamPoint) **int16 { return &p.CnsLoadPct }},
-		{"radar_vehicle_count", "RadarVehicleCount", func(p *model.StreamPoint) **int16 { return &p.RadarVehicleCount }},
-		{"radar_nearest_range_m", "RadarNearestRangeM", func(p *model.StreamPoint) **int16 { return &p.RadarNearestRangeM }},
-		{"radar_total_count", "RadarTotalCount", func(p *model.StreamPoint) **int16 { return &p.RadarTotalCount }},
+	streamI16Fields = []scalarField[int16]{
+		{"heart_rate", "HeartRate", positive, func(p *model.StreamPoint) **int16 { return &p.HeartRate }},
+		{"power_w", "PowerW", positive, func(p *model.StreamPoint) **int16 { return &p.PowerW }},
+		{"cadence", "Cadence", positive, func(p *model.StreamPoint) **int16 { return &p.Cadence }},
+		{"temperature_c", "TemperatureC", reading, func(p *model.StreamPoint) **int16 { return &p.TemperatureC }},
+		{"respiration_rate", "RespirationRate", reading, func(p *model.StreamPoint) **int16 { return &p.RespirationRate }},
+		{"stress_level", "StressLevel", reading, func(p *model.StreamPoint) **int16 { return &p.StressLevel }},
+		{"ground_contact_time_ms", "GroundContactTimeMs", reading, func(p *model.StreamPoint) **int16 { return &p.GroundContactTimeMs }},
+		{"vertical_oscillation_mm", "VerticalOscillationMm", reading, func(p *model.StreamPoint) **int16 { return &p.VerticalOscillationMm }},
+		{"left_right_balance", "LeftRightBalance", reading, func(p *model.StreamPoint) **int16 { return &p.LeftRightBalance }},
+		{"gps_accuracy_m", "GpsAccuracyM", technical, func(p *model.StreamPoint) **int16 { return &p.GpsAccuracyM }},
+		{"resistance", "Resistance", reading, func(p *model.StreamPoint) **int16 { return &p.Resistance }},
+		{"activity_type", "ActivityType", technical, func(p *model.StreamPoint) **int16 { return &p.ActivityType }},
+		{"device_index", "DeviceIndex", technical, func(p *model.StreamPoint) **int16 { return &p.DeviceIndex }},
+		{"left_pco_mm", "LeftPcoMm", reading, func(p *model.StreamPoint) **int16 { return &p.LeftPcoMm }},
+		{"right_pco_mm", "RightPcoMm", reading, func(p *model.StreamPoint) **int16 { return &p.RightPcoMm }},
+		{"ebike_battery_level_pct", "EbikeBatteryLevelPct", reading, func(p *model.StreamPoint) **int16 { return &p.EbikeBatteryLevelPct }},
+		{"ebike_assist_mode", "EbikeAssistMode", reading, func(p *model.StreamPoint) **int16 { return &p.EbikeAssistMode }},
+		{"ebike_assist_level_pct", "EbikeAssistLevelPct", reading, func(p *model.StreamPoint) **int16 { return &p.EbikeAssistLevelPct }},
+		{"potential_stamina", "PotentialStamina", reading, func(p *model.StreamPoint) **int16 { return &p.PotentialStamina }},
+		{"stamina", "Stamina", reading, func(p *model.StreamPoint) **int16 { return &p.Stamina }},
+		{"stroke_type", "StrokeType", reading, func(p *model.StreamPoint) **int16 { return &p.StrokeType }},
+		{"zone", "Zone", reading, func(p *model.StreamPoint) **int16 { return &p.Zone }},
+		{"cns_load_pct", "CnsLoadPct", reading, func(p *model.StreamPoint) **int16 { return &p.CnsLoadPct }},
+		{"radar_vehicle_count", "RadarVehicleCount", reading, func(p *model.StreamPoint) **int16 { return &p.RadarVehicleCount }},
+		{"radar_nearest_range_m", "RadarNearestRangeM", reading, func(p *model.StreamPoint) **int16 { return &p.RadarNearestRangeM }},
+		{"radar_total_count", "RadarTotalCount", technical, func(p *model.StreamPoint) **int16 { return &p.RadarTotalCount }},
 	}
 
-	streamI32Fields = []i32FieldDesc{
-		{"calories", "Calories", func(p *model.StreamPoint) **int32 { return &p.Calories }},
-		{"total_cycles", "TotalCycles", func(p *model.StreamPoint) **int32 { return &p.TotalCycles }},
-		{"accumulated_power_w", "AccumulatedPowerW", func(p *model.StreamPoint) **int32 { return &p.AccumulatedPowerW }},
-		{"absolute_pressure_pa", "AbsolutePressurePa", func(p *model.StreamPoint) **int32 { return &p.AbsolutePressurePa }},
-		{"motor_power_w", "MotorPowerW", func(p *model.StreamPoint) **int32 { return &p.MotorPowerW }},
-		{"ebike_travel_range_km", "EbikeTravelRangeKm", func(p *model.StreamPoint) **int32 { return &p.EbikeTravelRangeKm }},
-		{"next_stop_time_s", "NextStopTimeS", func(p *model.StreamPoint) **int32 { return &p.NextStopTimeS }},
-		{"time_to_surface_s", "TimeToSurfaceS", func(p *model.StreamPoint) **int32 { return &p.TimeToSurfaceS }},
-		{"ndl_time_s", "NdlTimeS", func(p *model.StreamPoint) **int32 { return &p.NdlTimeS }},
-		{"n2_load_pct", "N2LoadPct", func(p *model.StreamPoint) **int32 { return &p.N2LoadPct }},
-		{"air_time_remaining_s", "AirTimeRemainingS", func(p *model.StreamPoint) **int32 { return &p.AirTimeRemainingS }},
+	streamI32Fields = []scalarField[int32]{
+		{"calories", "Calories", technical, func(p *model.StreamPoint) **int32 { return &p.Calories }},
+		{"total_cycles", "TotalCycles", technical, func(p *model.StreamPoint) **int32 { return &p.TotalCycles }},
+		{"accumulated_power_w", "AccumulatedPowerW", technical, func(p *model.StreamPoint) **int32 { return &p.AccumulatedPowerW }},
+		{"absolute_pressure_pa", "AbsolutePressurePa", reading, func(p *model.StreamPoint) **int32 { return &p.AbsolutePressurePa }},
+		{"motor_power_w", "MotorPowerW", reading, func(p *model.StreamPoint) **int32 { return &p.MotorPowerW }},
+		{"ebike_travel_range_km", "EbikeTravelRangeKm", reading, func(p *model.StreamPoint) **int32 { return &p.EbikeTravelRangeKm }},
+		{"next_stop_time_s", "NextStopTimeS", reading, func(p *model.StreamPoint) **int32 { return &p.NextStopTimeS }},
+		{"time_to_surface_s", "TimeToSurfaceS", reading, func(p *model.StreamPoint) **int32 { return &p.TimeToSurfaceS }},
+		{"ndl_time_s", "NdlTimeS", reading, func(p *model.StreamPoint) **int32 { return &p.NdlTimeS }},
+		{"n2_load_pct", "N2LoadPct", reading, func(p *model.StreamPoint) **int32 { return &p.N2LoadPct }},
+		{"air_time_remaining_s", "AirTimeRemainingS", reading, func(p *model.StreamPoint) **int32 { return &p.AirTimeRemainingS }},
 	}
 )
 
