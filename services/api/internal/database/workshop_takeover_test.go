@@ -291,7 +291,9 @@ func TestWorkshopTakeoverStaleBetweenPhases(t *testing.T) {
 
 func TestWorkshopTakeoverLockContention(t *testing.T) {
 	db := mapLayerTestDB(t)
-	for _, lock := range []string{"pg_advisory_xact_lock", "pg_advisory_xact_lock_shared"} {
+	// An exclusive holder may be a switch that writes the check row itself, so
+	// the losing run leaves the row alone. A shared holder never is.
+	for lock, recorded := range map[string]int{"pg_advisory_xact_lock": 0, "pg_advisory_xact_lock_shared": 1} {
 		t.Run(lock, func(t *testing.T) {
 			f := newTakeoverFixture(t, db)
 			ctx := t.Context()
@@ -307,6 +309,9 @@ func TestWorkshopTakeoverLockContention(t *testing.T) {
 			result := f.run(t, WorkshopTakeoverOptions{})
 			if result.Skipped != WorkshopTakeoverBusy || time.Since(start) > 5*time.Second || f.takenOver(t) {
 				t.Fatalf("result %+v after %s", result, time.Since(start))
+			}
+			if n, waiting := f.skips(t); n != recorded || waiting != (recorded > 0) {
+				t.Fatalf("recorded %d skips, waiting %v", n, waiting)
 			}
 			if err := tx.Rollback(ctx); err != nil {
 				t.Fatal(err)
