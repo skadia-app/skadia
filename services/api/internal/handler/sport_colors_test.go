@@ -37,7 +37,7 @@ func TestSportColorsRejectInvalidRequestsBeforeStorage(t *testing.T) {
 	for _, body := range []string{
 		`null`, `{}`, `{"colors":null,"reset":true}`, `{"reset":null,"colors":{"running":"#abcdef"}}`,
 		`{"reset":true}{}`, `{"reset":true,"user_id":"other"}`,
-		`{"colors":{"Running":"#abcdef"}}`, `{"colors":{"running:trail":null}}`,
+		`{"colors":{"Running":"#abcdef"}}`, `{"colors":{"running:not_a_subtype":null}}`,
 		`{"colors":{"category:running":"#abcdef"}}`, `{"colors":{"category:run:trail":null}}`,
 		`{"colors":{"category:":null}}`, `{"colors":{"category:RUN":"#abcdef"}}`,
 		`{"colors":{"trail":"#abcdef"}}`, `{"colors":{"invalid":null}}`,
@@ -69,6 +69,8 @@ func TestSportColorsPerAccount(t *testing.T) {
 		}
 	}
 	check(a, "", map[string]string{})
+	check(a, `{"colors":{"cycling:road":"#123456","cycling":"#abcdef"}}`, map[string]string{"cycling:road": "#123456", "cycling": "#abcdef"})
+	check(a, `{"colors":{"cycling:road":null,"cycling":null}}`, map[string]string{})
 	check(a, `{"colors":{"category:run":"#112233","running":"#abcdef"}}`, map[string]string{"category:run": "#112233", "running": "#abcdef"})
 	check(a, `{"colors":{"running":null}}`, map[string]string{"category:run": "#112233"})
 	check(a, "", map[string]string{"category:run": "#112233"})

@@ -52,6 +52,7 @@ type PhotoFeedActivitySummary struct {
 	ID             string   `json:"id"`
 	Title          string   `json:"title"`
 	SportType      string   `json:"sport_type"`
+	SubType        string   `json:"sub_type,omitempty"`
 	StartedAt      *string  `json:"started_at,omitempty"` // RFC3339
 	DistanceM      *float64 `json:"distance_m,omitempty"`
 	MovingTimeS    *int     `json:"moving_time_s,omitempty"`

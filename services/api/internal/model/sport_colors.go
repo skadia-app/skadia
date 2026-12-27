@@ -7,9 +7,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-var ErrInvalidSportColors = errors.New("expected base sport IDs or category:<key> and #RRGGBB colors")
+var ErrInvalidSportColors = errors.New("expected <sport>, <sport>:<subtype> or category:<key> keys and #RRGGBB colors")
 
-// ValidateSportColors accepts canonical sport IDs or namespaced category keys and full hex colors.
+// ValidateSportColors accepts canonical sport IDs, their subtypes as sport:subtype or namespaced
+// category keys, each with a full hex color.
 // A null entry removes an override in a patch, but is never a stored color.
 func ValidateSportColors(colors map[string]any, allowRemoval bool) error {
 	if colors == nil {
@@ -20,7 +21,7 @@ func ValidateSportColors(colors map[string]any, allowRemoval bool) error {
 			if !sport.HasCategory(category) {
 				return ErrInvalidSportColors
 			}
-		} else if _, ok := sport.GetSportDef(key); !ok {
+		} else if !isSportColorKey(key) {
 			return ErrInvalidSportColors
 		}
 		if allowRemoval && value == nil {
@@ -35,4 +36,14 @@ func ValidateSportColors(colors map[string]any, allowRemoval bool) error {
 		}
 	}
 	return nil
+}
+
+func isSportColorKey(key string) bool {
+	sportType, subType, hasSubType := strings.Cut(key, ":")
+	def, ok := sport.GetSportDef(sportType)
+	if !ok || !hasSubType {
+		return ok
+	}
+	_, ok = def.SubTypes[subType]
+	return ok
 }

@@ -102,6 +102,9 @@ func TestCombinedTrackReads_Contract(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := fixture.Exec(t.Context(), `UPDATE activities SET sub_type='road' WHERE id=$1`, children[0]); err != nil {
+		t.Fatal(err)
+	}
 	// An inconsistent cross-account child must never be exposed.
 	foreignChild := combinedTrackReadActivity(t, fixture, b, base.Add(30*time.Second))
 	if _, err := fixture.Exec(t.Context(), `UPDATE activities SET parent_id=$1 WHERE id=$2`, parent, foreignChild); err != nil {
@@ -117,7 +120,11 @@ func TestCombinedTrackReads_Contract(t *testing.T) {
 		t.Fatal(err)
 	}
 	feature := func(i int, title string, coordinates []any) map[string]any {
-		return map[string]any{"type": "Feature", "geometry": map[string]any{"type": "LineString", "coordinates": coordinates}, "properties": map[string]any{"activity_id": children[i], "sport_type": "cycling", "title": title, "child_index": float64(i)}}
+		subType := ""
+		if i == 0 {
+			subType = "road"
+		}
+		return map[string]any{"type": "Feature", "geometry": map[string]any{"type": "LineString", "coordinates": coordinates}, "properties": map[string]any{"activity_id": children[i], "sport_type": "cycling", "sub_type": subType, "title": title, "child_index": float64(i)}}
 	}
 	coords := []any{[]any{12.123456789, 45.987654321}, []any{13.987654321, 46.123456789}}
 	want := map[string]any{"type": "FeatureCollection", "features": []any{feature(0, "raw title", coords), feature(3, "", coords), feature(4, "raw title", []any{})}}

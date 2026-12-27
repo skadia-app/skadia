@@ -25,3 +25,23 @@ func TestSportColorsTaxonomyAndRemoval(t *testing.T) {
 		t.Fatal("snapshot accepted a removal marker")
 	}
 }
+
+func TestSportColorsSubTypeKeys(t *testing.T) {
+	colors := map[string]any{}
+	for _, def := range sport.AllSports() {
+		for subType := range def.SubTypes {
+			colors[def.SportType+":"+subType] = "#001122"
+		}
+	}
+	if err := ValidateSportColors(colors, false); err != nil {
+		t.Fatalf("every subtype of the taxonomy: %v", err)
+	}
+	for _, key := range []string{
+		"cycling:", "cycling:not_a_subtype", "not_a_sport:road", "running:road:extra",
+		"category:bike:road", ":road",
+	} {
+		if err := ValidateSportColors(map[string]any{key: "#001122"}, true); err == nil {
+			t.Errorf("accepted key %q", key)
+		}
+	}
+}
