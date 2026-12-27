@@ -612,6 +612,10 @@ FROM osm_pois p
 WHERE name %% $1 AND name IS NOT NULL%s%s`, distance, category, bbox)
 }
 
+// Ways and route relations have different row ID columns depending on how
+// the tables were created. Only osm_id identifies the object in both layouts.
+const routeWayAndRelationIDsSQL = "osm_id::text AS source_id, osm_id::text AS source_osm_id"
+
 func buildResolveRoutePlaceSQL(query, kind string, near *routePoint, bbox *routeBBox, limit int) (string, []any) {
 	params := []any{query}
 	nearClause, nearOrder := routeNearSQL(near, &params)
@@ -622,7 +626,7 @@ func buildResolveRoutePlaceSQL(query, kind string, near *routePoint, bbox *route
 	if kind == "all" || kind == "street" {
 		selects = append(selects, fmt.Sprintf(`
 SELECT 'street' AS kind, name, highway AS category, highway AS subtype,
-       id::text AS source_id, osm_id::text AS source_osm_id,
+       `+routeWayAndRelationIDsSQL+`,
        ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
        similarity(name, $1) AS similarity, %s AS distance_m, 'osm_ways' AS source,
        NULL::float8 AS ele_m, 'line' AS geometry_kind,
@@ -655,7 +659,7 @@ func buildResolveRouteFeatureSQL(query, featureKind string, near *routePoint, bb
 	if featureKind == "all" || featureKind == "trail" {
 		selects = append(selects, fmt.Sprintf(`
   SELECT 'trail' AS kind, COALESCE(name, ref) AS name, 'trail' AS category, route AS subtype,
-         id::text AS source_id, osm_id::text AS source_osm_id,
+         `+routeWayAndRelationIDsSQL+`,
          ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
          similarity(COALESCE(name, ref, ''), $1) AS similarity, %s AS distance_m, 'osm_routes' AS source,
          NULL::float8 AS ele_m, 'line' AS geometry_kind,

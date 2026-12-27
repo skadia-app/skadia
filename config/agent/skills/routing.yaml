@@ -2,11 +2,11 @@ name: routing
 description: "Route planning, navigation, place/feature resolution, coverage, profiles"
 
 schema_excerpt: |
-  osm_ways: id, osm_id, name, highway, surface, tracktype, sac_scale, mtb_scale,
-    length_m, avg_slope, oneway, bridge, tunnel, is_lift, source, target, cost, reverse_cost, geom
+  osm_ways: osm_id, name, highway, surface, tracktype, sac_scale, mtb_scale,
+    length_m, avg_slope, oneway, bridge, tunnel, is_lift, geom
   osm_pois: id, osm_id, name TEXT, category TEXT, subtype, ele REAL, geom GEOMETRY(Geometry,4326) -- Point, Polygon or MultiPolygon
   # Use ST_PointOnSurface(geom) for POI coordinates and the full geom for distances and areas.
-  osm_routes: id, osm_id, name, ref, route, network, colour, distance, geom
+  osm_routes: osm_id, name, ref, route, network, colour, distance, geom
 
 domain_knowledge: |
   - Never guess place and feature names as coordinates. First use

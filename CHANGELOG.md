@@ -232,6 +232,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The watched folder keeps the source file when an import only fills in missing details, including for multisport recordings.
 - Recordings imported from a gzip-compressed file keep the original file name without the `.gz` suffix.
 - Import history now includes unreadable files from uploads and URL imports.
+- The chat assistant can again search for streets and named trails, alone or together with places and points of interest, on installations where the map importer created the tables.
 - Imports count a replacement recording as updated. When replacing a multisport recording, each leg counts once. The Komoot import also shows the results by category. Its job response includes `module_results` for new imports.
 - Filling missing details keeps your recording unless the new file adds a measurement and preserves the existing measurements, time span, laps and other recorded details. A file with cadence and temperature alone can no longer displace one with heart rate.
 - When you replace a recording by importing a file, Skadia saves that file so you can read it again or split the activity. If saving fails, the existing activity stays unchanged. A Strava entry without a readable file no longer replaces an existing recording.
