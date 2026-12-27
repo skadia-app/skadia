@@ -582,7 +582,7 @@ func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testin
 			errc <- nil
 		})
 
-		// Worker 3: single-activity AssignActivityToTagTx on a middle activity.
+		// Worker 3: single-activity AssignAgentTagTx on a middle activity.
 		wg.Go(func() {
 			<-start
 			tx, err := pool.Begin(ctx)
@@ -591,8 +591,8 @@ func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testin
 				return
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
-			if _, err := db.AssignActivityToTagTx(ctx, tx, tagID, userID, actIDs[len(actIDs)/2], "add"); err != nil {
-				errc <- fmt.Errorf("AssignActivityToTagTx round %d: %w", r, err)
+			if _, _, err := db.AssignAgentTagTx(ctx, tx, tagID, userID, []string{actIDs[len(actIDs)/2]}, "add"); err != nil {
+				errc <- fmt.Errorf("AssignAgentTagTx round %d: %w", r, err)
 				return
 			}
 			errc <- tx.Commit(ctx)
@@ -691,10 +691,11 @@ func activityWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allo
 		reg.Register(tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
-		DB:      db,
-		Audit:   agent.NewAuditWriter(db),
-		Confirm: agent.NewConfirmationManager(5 * time.Minute),
-		Access:  grantedAccess(allowedTools...),
+		DB:       db,
+		Readonly: pool,
+		Audit:    agent.NewAuditWriter(db),
+		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
+		Access:   grantedAccess(allowedTools...),
 	})
 }
 

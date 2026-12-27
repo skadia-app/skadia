@@ -424,6 +424,10 @@
           "format": "uuid",
           "type": "string"
         },
+        "prepared_unchanged": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "selection": {
           "additionalProperties": false,
           "properties": {
@@ -3740,6 +3744,15 @@
             "add",
             "remove"
           ]
+        },
+        "prepared_tag_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "prepared_unchanged": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "required": [

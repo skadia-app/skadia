@@ -174,3 +174,89 @@ func TestTagLocationRefreshEligibility(t *testing.T) {
 		t.Fatalf("enabled: calls=%d, err=%v", probe.calls, err)
 	}
 }
+
+func TestAssignmentLocationAfterPreview(t *testing.T) {
+	ctx := t.Context()
+	pool := backfillTestPool(t)
+	user := backfillTestUser(t, pool)
+	calls := make(locationWeatherCalls, 4)
+	h := &Handler{DB: &database.DB{Pool: pool}, Stage1Deps: &enrichment.Stage1Deps{Weather: calls}}
+	tag := uuid.NewString()
+	ids := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	slices.Sort(ids)
+	if _, err := pool.Exec(ctx, "INSERT INTO tags(id,user_id,name) VALUES($1,$2,'Studio')", tag, user); err != nil {
+		t.Fatal(err)
+	}
+	// In processing order: available, unavailable and missing weather.
+	for i, id := range ids {
+		at := time.Date(2025, 1, 1, 11+i, 0, 0, 0, time.UTC)
+		if _, err := pool.Exec(ctx, `INSERT INTO activities(id,user_id,sport_type,started_at,has_gps,is_virtual)
+ VALUES ($1,$2,'cycling',$3,false,false)`, id, user, at); err != nil {
+			t.Fatal(err)
+		}
+		if i != 2 {
+			if err := h.DB.InsertWeatherReadings(ctx, id, []model.WeatherReading{{ReadingType: "single", RecordedAt: at, TempC: new(3.0)}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, user, ids[1], true, "weather"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry()
+	reg.Register(tools.BulkTagActivitiesTool())
+	settings := agent.DefaultAccessSettings()
+	settings.WriteEnabled = true
+	settings.AllowedWriteTools = []string{"bulk_tag_activities"}
+	confirm := agent.NewConfirmationManager(time.Minute)
+	gateway := tools.NewGateway(reg, &tools.Deps{
+		DB: h.DB, Readonly: pool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), ActivitySync: h.NewActivityReconciler(),
+		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
+	})
+	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities",
+		Args: json.RawMessage(`{"tag_name":"Studio","mode":"add","selection":{"all_history":true}}`)}
+	p, err := gateway.PrepareAction(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.SummaryParams["action"] != "add" || p.SummaryParams["affected"] != 3 {
+		t.Fatal(p.SummaryParams)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE tags SET lat=20,lng=10 WHERE id=$1", tag); err != nil {
+		t.Fatal(err)
+	}
+	if !confirm.ResolveForUser(ctx, user, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true}) {
+		t.Fatal("missing confirmation")
+	}
+	chat, cancel := context.WithCancel(ctx)
+	_, err = gateway.ExecuteConfirmedAction(chat, p.ActionID, user)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hour := range []int{12, 13} {
+		select {
+		case got := <-calls:
+			if got.At.UTC().Hour() != hour {
+				t.Fatalf("request for %v, want hour %d", got.At, hour)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing weather request")
+		}
+	}
+	release, err := h.DB.AcquireActivityPostProcessLock(ctx, ids[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for i, id := range ids {
+		readings, err := h.DB.GetWeatherReadings(ctx, id)
+		want := 12.0
+		if i == 0 {
+			want = 3
+		}
+		if err != nil || len(readings) != 1 || readings[0].TempC == nil || *readings[0].TempC != want {
+			t.Fatalf("recording %d: weather mismatch %v", i, err)
+		}
+	}
+}

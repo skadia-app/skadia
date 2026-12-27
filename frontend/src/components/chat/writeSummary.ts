@@ -32,12 +32,24 @@ export function renderWriteSummary(
   if (tool === 'record_gear_service_event' && resolved.description === '') {
     resolved.description = t('chatPage.confirm.summaryValues.description.empty')
   }
+  if (tool === 'tag_activity' || tool === 'bulk_tag_activities') {
+    return renderTagAssignment(t, key, resolved, params.action)
+  }
   // Earlier cards have only the original impact fields. Keep their wording.
   if (tool === 'delete_tag' && typeof resolved.direct_assignments !== 'number') {
     return renderLegacyTagDeletion(t, i18n, resolved, fallback)
   }
   if (tool === 'merge_tags') return renderTagMerge(t, i18n, resolved, fallback)
   return t(key, resolved)
+}
+
+function renderTagAssignment(t: TFunction, key: string, resolved: WriteSummaryParams, action: string | number): string {
+  if (typeof resolved.affected !== 'number') return t(key, resolved)
+  // One recording always means one planned change, so its card needs no counts.
+  const single = typeof resolved.activity === 'string'
+  const summary = single ? `${t(key, resolved)}.` : t(`${key}WithCounts`, resolved)
+  if (action !== 'add') return summary
+  return [summary, t('chatPage.confirm.preview.tagLocation.assignmentWeather')].join(' ')
 }
 
 function renderTagMerge(

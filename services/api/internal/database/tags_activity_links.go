@@ -195,13 +195,20 @@ func (db *DB) LinkActivityTag(ctx context.Context, activityID, tagID, assignedBy
 }
 
 func linkActivityTagExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID, tagID, assignedBy string) error {
-	if _, err := q.Exec(ctx,
+	_, err := insertActivityTag(ctx, q, activityID, tagID, assignedBy)
+	return err
+}
+
+// Report a conflict as unchanged, including a concurrent insertion.
+func insertActivityTag(ctx context.Context, q systemModifierTagSyncQuerier, activityID, tagID, assignedBy string) (bool, error) {
+	result, err := q.Exec(ctx,
 		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, $3)
 		 ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-		activityID, tagID, assignedBy); err != nil {
-		return fmt.Errorf("link activity tag: %w", err)
+		activityID, tagID, assignedBy)
+	if err != nil {
+		return false, fmt.Errorf("link activity tag: %w", err)
 	}
-	return nil
+	return result.RowsAffected() == 1, nil
 }
 
 // RecordTagRemoval records that a user explicitly removed a system tag from an activity.

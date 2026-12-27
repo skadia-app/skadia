@@ -21,6 +21,25 @@ describe('renderWriteSummary', () => {
     )
   })
 
+  it.each([
+    [
+      'tag_activity',
+      { count: 1, affected: 1, unchanged: 0, activity: 'Ride' },
+      /^Aktivität 'Ride': Tag 'T' hinzufügen\. Hat/,
+    ],
+    [
+      'bulk_tag_activities',
+      { count: 2, affected: 1, unchanged: 1 },
+      /2 ausgewählt, geplante Änderungen 1, 1 unverändert\. Hat/,
+    ],
+  ])('shows planned changes and the weather notice for %s', (tool, counts, text) => {
+    const params = { action: 'add', tag: 'T', ...counts }
+    const add = renderWriteSummary(t, ex, tool, params, 'x')
+    expect(add).toMatch(text)
+    expect(add).toMatch(/Wetterdienst.*vier Nachkommastellen.*UTC/)
+    expect(renderWriteSummary(t, ex, tool, { ...params, action: 'remove' }, 'x')).not.toContain('Wetterdienst')
+  })
+
   it('keeps unknown enum values raw', () => {
     expect(
       renderWriteSummary(t, ex, 'record_health_metric', { metric: 'spo2', value: '', date: '2026-05-12' }, 'x'),

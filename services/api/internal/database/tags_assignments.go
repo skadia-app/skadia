@@ -17,11 +17,7 @@ import (
 // writes, the locked before images needed to reconcile derived activity data.
 func (db *DB) ChangeTagAssignmentsWithSnapshots(ctx context.Context, tagID, userID string, ids []string, assign bool) ([]string, map[string]*model.Activity, error) {
 	before := make(map[string]*model.Activity)
-	change := db.unassignActivitiesFromTag
-	if assign {
-		change = db.assignActivitiesToTag
-	}
-	accepted, err := change(ctx, tagID, userID, ids, before)
+	accepted, err := db.changeTagAssignments(ctx, tagID, userID, ids, assign, before)
 	return accepted, before, err
 }
 
@@ -43,44 +39,43 @@ func (db *DB) ChangeTagAssignmentsWithSnapshots(ctx context.Context, tagID, user
 // effects (RecordTagRemoval clears, file-path refresh, async backfill) to
 // these IDs only.
 func (db *DB) AssignActivitiesToTag(ctx context.Context, tagID, userID string, activityIDs []string) ([]string, error) {
-	return db.assignActivitiesToTag(ctx, tagID, userID, activityIDs, nil)
+	return db.changeTagAssignments(ctx, tagID, userID, activityIDs, true, nil)
 }
 
-func (db *DB) assignActivitiesToTag(ctx context.Context, tagID, userID string, activityIDs []string, before map[string]*model.Activity) ([]string, error) {
+func (db *DB) UnassignActivitiesFromTag(ctx context.Context, tagID, userID string, activityIDs []string) ([]string, error) {
+	return db.changeTagAssignments(ctx, tagID, userID, activityIDs, false, nil)
+}
+
+func (db *DB) changeTagAssignments(ctx context.Context, tagID, userID string, activityIDs []string, assign bool, before map[string]*model.Activity) ([]string, error) {
 	if len(activityIDs) == 0 {
 		return nil, nil
 	}
 
-	m := db.syncMetrics
-	if m == nil {
-		m = defaultSyncMetrics()
-	}
-
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("assign activities to tag: begin: %w", err)
+		return nil, fmt.Errorf("change tag assignments: begin: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	// Level 1: per-user tag/automation lifecycle lock MUST be acquired first.
 	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-		return nil, fmt.Errorf("assign activities to tag: %w", err)
+		return nil, fmt.Errorf("change tag assignments: %w", err)
 	}
 
 	// Unlocked tag metadata lookup (safe under lifecycle lock; preserves Level 2 -> Level 3 order).
-	var tagName, systemCode string
-	var isSystem, hasAutomation bool
+	var systemCode string
+	var isSystem bool
 	if err := tx.QueryRow(ctx,
-		`SELECT name, is_system, COALESCE(system_code, ''), has_automation FROM tags WHERE id = $1 AND user_id = $2`,
+		`SELECT is_system, COALESCE(system_code, '') FROM tags WHERE id = $1 AND user_id = $2`,
 		tagID, userID,
-	).Scan(&tagName, &isSystem, &systemCode, &hasAutomation); err != nil {
-		return nil, fmt.Errorf("assign activities to tag: resolve tag: %w", err)
+	).Scan(&isSystem, &systemCode); err != nil {
+		return nil, fmt.Errorf("change tag assignments: resolve tag: %w", err)
 	}
 
 	// Level 2: lock owned activities in deterministic PK order and read live sport_type under lock.
 	owned, sportByID, err := ownedActivityIDsWithSportLockedTx(ctx, tx, userID, activityIDs)
 	if err != nil {
-		return nil, fmt.Errorf("assign activities to tag: lock activities: %w", err)
+		return nil, fmt.Errorf("change tag assignments: lock activities: %w", err)
 	}
 	if len(owned) == 0 {
 		return nil, nil
@@ -100,63 +95,54 @@ func (db *DB) assignActivitiesToTag(ctx context.Context, tagID, userID string, a
 		if len(eligible) == 0 {
 			return nil, nil
 		}
-		if before != nil {
-			_, snapshots, err := loadAndLockTagSnapshotsTx(ctx, tx, userID, "", "", eligible)
-			if err != nil {
-				return nil, fmt.Errorf("snapshot modifier activities: %w", err)
-			}
-			maps.Copy(before, snapshots)
+		if err := captureModifierSnapshots(ctx, tx, userID, eligible, before); err != nil {
+			return nil, err
 		}
 		gateStart = time.Now()
 		accepted, recheckUsers, resyncRes, err = db.applyModifierFlagToActivities(
-			ctx, tx, userID, eligible, ModifierKey(sync.ModifierKey), sync.OnlySportType, true,
+			ctx, tx, userID, eligible, ModifierKey(sync.ModifierKey), sync.OnlySportType, assign,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("assign activities to tag: system modifier path: %w", err)
+			return nil, fmt.Errorf("change tag assignments: system modifier path: %w", err)
 		}
 	} else {
-		// Level 3: lock target tag UNION all 4 modifier system tags in one sorted query.
-		tagName, _, _, _, err = lockTagWithModifiersTx(ctx, tx, tagID, userID)
-		if err != nil {
-			return nil, fmt.Errorf("assign activities to tag: lock tag: %w", err)
-		}
 		accepted = owned
-		recheckUsers, err = watchValueCheckInputsOfTx(ctx, tx, userID, owned, true, func() error {
-			for _, actID := range owned {
-				if err := linkActivityTagExec(ctx, tx, actID, tagID, "manual"); err != nil {
-					return fmt.Errorf("assign activities to tag: link %s: %w", actID, err)
-				}
-				if _, err := tx.Exec(ctx,
-					`DELETE FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2`,
-					actID, tagID); err != nil {
-					return fmt.Errorf("assign activities to tag: clear removal %s: %w", actID, err)
-				}
-				if _, err := tx.Exec(ctx,
-					`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
-					 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
-					actID, tagName, userID); err != nil {
-					return fmt.Errorf("assign activities to tag: update cache %s: %w", actID, err)
-				}
-			}
-			return nil
-		})
+		_, recheckUsers, err = changePlainTagTx(ctx, tx, tagID, userID, owned, assign, false)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("assign activities to tag: commit: %w", err)
+		return nil, fmt.Errorf("change tag assignments: commit: %w", err)
 	}
 	if resyncRes != nil {
-		if !gateStart.IsZero() {
-			m.skipGateActiveSeconds.Observe(time.Since(gateStart).Seconds())
-		}
-		m.recordResyncMetrics("bulk_modifier_assign", len(accepted),
-			resyncRes.junctionsInserted, resyncRes.junctionsDeleted, resyncRes.tagsPromoted, resyncRes.removalsDropped, resyncRes.systemTagsSeeded)
+		db.recordAssignmentResync(gateStart, len(accepted), resyncRes)
 	}
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return accepted, nil
+}
+
+func captureModifierSnapshots(ctx context.Context, tx pgx.Tx, userID string, eligible []string, before map[string]*model.Activity) error {
+	if before == nil {
+		return nil
+	}
+	_, snapshots, err := loadAndLockTagSnapshotsTx(ctx, tx, userID, "", "", eligible)
+	if err != nil {
+		return fmt.Errorf("snapshot modifier activities: %w", err)
+	}
+	maps.Copy(before, snapshots)
+	return nil
+}
+
+func (db *DB) recordAssignmentResync(start time.Time, count int, result *modifierResyncCounts) {
+	m := db.syncMetrics
+	if m == nil {
+		m = defaultSyncMetrics()
+	}
+
+	m.skipGateActiveSeconds.Observe(time.Since(start).Seconds())
+	m.recordResyncMetrics("bulk_modifier_assign", count, result.junctionsInserted, result.junctionsDeleted, result.tagsPromoted, result.removalsDropped, result.systemTagsSeeded)
 }
 
 // shouldRecordTagRemoval reports whether removing a tag assignment must record
@@ -172,205 +158,127 @@ func shouldRecordTagRemoval(isSystem, hasAutomation bool, assignedBy string) boo
 	return false
 }
 
-func (db *DB) UnassignActivitiesFromTag(ctx context.Context, tagID, userID string, activityIDs []string) ([]string, error) {
-	return db.unassignActivitiesFromTag(ctx, tagID, userID, activityIDs, nil)
-}
+var ErrAmbiguousTagName = errors.New("ambiguous tag name: use the exact spelling")
 
-func (db *DB) unassignActivitiesFromTag(ctx context.Context, tagID, userID string, activityIDs []string, before map[string]*model.Activity) ([]string, error) {
-	if len(activityIDs) == 0 {
-		return nil, nil
-	}
-
-	m := db.syncMetrics
-	if m == nil {
-		m = defaultSyncMetrics()
-	}
-
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: begin: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	// Level 1: per-user tag/automation lifecycle lock MUST be acquired first.
-	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: %w", err)
-	}
-
-	// Unlocked tag metadata lookup (safe under lifecycle lock; preserves Level 2 -> Level 3 order).
-	var tagName, systemCode string
-	var isSystem, hasAutomation bool
-	if err := tx.QueryRow(ctx,
-		`SELECT name, is_system, COALESCE(system_code, ''), has_automation FROM tags WHERE id = $1 AND user_id = $2`,
-		tagID, userID,
-	).Scan(&tagName, &isSystem, &systemCode, &hasAutomation); err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: resolve tag: %w", err)
-	}
-
-	// Level 2: lock owned activities in deterministic PK order and read live sport_type under lock.
-	owned, sportByID, err := ownedActivityIDsWithSportLockedTx(ctx, tx, userID, activityIDs)
-	if err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: lock activities: %w", err)
-	}
-	if len(owned) == 0 {
-		return nil, nil
-	}
-
-	var (
-		accepted     []string
-		recheckUsers []string
-		resyncRes    *modifierResyncCounts
-		gateStart    time.Time
-	)
-
-	if sync, ok := tags.SystemTagSyncByModifierKey(systemCode); ok && isSystem {
-		// Recheck sport_type eligibility INSIDE the locked transaction.
-		eligible := filterActivitiesForModifierAssign(owned, sportByID, sync.OnlySportType)
-		if len(eligible) == 0 {
-			return nil, nil
-		}
-		if before != nil {
-			_, snapshots, err := loadAndLockTagSnapshotsTx(ctx, tx, userID, "", "", eligible)
-			if err != nil {
-				return nil, fmt.Errorf("snapshot modifier activities: %w", err)
-			}
-			maps.Copy(before, snapshots)
-		}
-		gateStart = time.Now()
-		accepted, recheckUsers, resyncRes, err = db.applyModifierFlagToActivities(
-			ctx, tx, userID, eligible, ModifierKey(sync.ModifierKey), sync.OnlySportType, false,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("unassign activities from tag: system modifier path: %w", err)
-		}
-	} else {
-		// Level 3: lock target tag UNION all 4 modifier system tags in one sorted query.
-		var liveIsSystem, liveHasAutomation bool
-		tagName, liveIsSystem, _, liveHasAutomation, err = lockTagWithModifiersTx(ctx, tx, tagID, userID)
-		if err != nil {
-			return nil, fmt.Errorf("unassign activities from tag: lock tag: %w", err)
-		}
-		accepted = owned
-		recheckUsers, err = watchValueCheckInputsOfTx(ctx, tx, userID, owned, true, func() error {
-			for _, actID := range owned {
-				var assignedBy string
-				delErr := tx.QueryRow(ctx,
-					`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2 RETURNING assigned_by`,
-					actID, tagID,
-				).Scan(&assignedBy)
-				if delErr != nil && !errors.Is(delErr, pgx.ErrNoRows) {
-					return fmt.Errorf("unassign activities from tag: delete %s: %w", actID, delErr)
-				}
-				if delErr == nil && shouldRecordTagRemoval(liveIsSystem, liveHasAutomation, assignedBy) {
-					if _, err := tx.Exec(ctx,
-						`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2) ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-						actID, tagID); err != nil {
-						return fmt.Errorf("unassign activities from tag: record removal %s: %w", actID, err)
-					}
-				}
-				if _, err := tx.Exec(ctx,
-					`UPDATE activities SET tags = array_remove(tags, $2)
-					 WHERE id = $1 AND user_id = $3 AND $2 = ANY(COALESCE(tags, '{}'))`,
-					actID, tagName, userID); err != nil {
-					return fmt.Errorf("unassign activities from tag: update cache %s: %w", actID, err)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: commit: %w", err)
-	}
-	if resyncRes != nil {
-		if !gateStart.IsZero() {
-			m.skipGateActiveSeconds.Observe(time.Since(gateStart).Seconds())
-		}
-		m.recordResyncMetrics("bulk_modifier_assign", len(accepted),
-			resyncRes.junctionsInserted, resyncRes.junctionsDeleted, resyncRes.tagsPromoted, resyncRes.removalsDropped, resyncRes.systemTagsSeeded)
-	}
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return accepted, nil
-}
-
-// AssignActivityToTagTx adds a plain (non-system) tag to the user's activity
-// or removes it, in tx. Acquires locks in global lifecycle -> activities -> tags
-// (complete set including all 4 modifier system tags) order before reading live
-// tag name and automation metadata, and maintains activity_tag_removals atomically.
-func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, activityID, mode string) ([]string, error) {
+// AssignAgentTagTx requires the complete bound selection. All activities
+// precede the combined target and modifier lock, even in a mixed batch.
+func (db *DB) AssignAgentTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string, ids []string, mode string) ([]string, []string, error) {
 	if mode != "add" && mode != "remove" {
-		return nil, fmt.Errorf("INVALID_MODE")
+		return nil, nil, fmt.Errorf("INVALID_MODE")
 	}
-	// Level 1: per-user tag/automation lifecycle lock FIRST.
 	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-		return nil, fmt.Errorf("agent tag activity: %w", err)
+		return nil, nil, fmt.Errorf("change tag assignments: %w", err)
 	}
-	// Level 2: lock activity BEFORE tags.
-	var actExists bool
-	if err := tx.QueryRow(ctx,
-		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
-		activityID, userID,
-	).Scan(&actExists); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrActivityNotFound
-		}
-		return nil, fmt.Errorf("agent tag activity: lock activity: %w", err)
-	}
-	// Level 3: lock target tag UNION all 4 modifier system tags in one sorted query.
-	tagName, isSystem, _, hasAutomation, err := lockTagWithModifiersTx(ctx, tx, tagID, userID)
+	owned, _, err := ownedActivityIDsWithSportLockedTx(ctx, tx, userID, ids)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
+		return nil, nil, fmt.Errorf("change tag assignments: lock activities: %w", err)
+	}
+	if len(owned) != len(ids) || len(owned) == 0 {
+		return nil, nil, ErrActivityNotFound
+	}
+	return changePlainTagTx(ctx, tx, tagID, userID, owned, mode == "add", true)
+}
+
+// TagAssignmentChanges returns only recordings whose direct link differs
+// from the request. Both the tag and the IDs have already been scoped.
+func TagAssignmentChanges(ctx context.Context, tx pgx.Tx, tagID string, ids []string, assign bool) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT a.id::text FROM unnest($1::uuid[]) a(id)
+        WHERE EXISTS (SELECT FROM activity_tags WHERE activity_id=a.id AND tag_id=$2) <> $3::boolean
+        ORDER BY a.id`, ids, tagID, assign)
+	if err != nil {
+		return nil, fmt.Errorf("compare tag assignments: %w", err)
+	}
+	changes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("compare tag assignments: %w", err)
+	}
+	return changes, nil
+}
+
+type plainTagChange struct {
+	tagID, userID, name               string
+	system, automation, assign, agent bool
+}
+
+func changePlainTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string, ids []string, assign, agent bool) ([]string, []string, error) {
+	name, system, _, automation, err := lockTagWithModifiersTx(ctx, tx, tagID, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("change tag assignments: lock tag: %w", err)
+	}
+	if agent {
+		if system {
+			return nil, nil, fmt.Errorf("SYSTEM_TAG_NOT_SUPPORTED")
 		}
-		return nil, fmt.Errorf("agent tag activity: lock tag: %w", err)
+		ids, err = TagAssignmentChanges(ctx, tx, tagID, ids, assign)
+		if err != nil || len(ids) == 0 {
+			return ids, nil, err
+		}
 	}
-	if isSystem {
-		return nil, fmt.Errorf("SYSTEM_TAG_NOT_SUPPORTED")
-	}
-	return watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
-		if mode == "add" {
-			if err := linkActivityTagExec(ctx, tx, activityID, tagID, "agent_tool"); err != nil {
+	op := plainTagChange{tagID: tagID, userID: userID, name: name, system: system, automation: automation, assign: assign, agent: agent}
+	changed := make([]string, 0, len(ids))
+	users, err := watchValueCheckInputsOfTx(ctx, tx, userID, ids, !agent || len(ids) > 1, func() error {
+		for _, id := range ids {
+			didChange, err := op.changeDirectLink(ctx, tx, id)
+			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx,
-				`DELETE FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2`,
-				activityID, tagID); err != nil {
-				return fmt.Errorf("agent tag activity: clear removal: %w", err)
+			if didChange {
+				changed = append(changed, id)
 			}
-			if _, err := tx.Exec(ctx,
-				`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
-				 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
-				activityID, tagName, userID); err != nil {
-				return fmt.Errorf("agent tag activity: update cache: %w", err)
-			}
-			return nil
-		}
-		var assignedBy string
-		delErr := tx.QueryRow(ctx,
-			`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2 RETURNING assigned_by`,
-			activityID, tagID,
-		).Scan(&assignedBy)
-		if delErr != nil && !errors.Is(delErr, pgx.ErrNoRows) {
-			return fmt.Errorf("agent tag activity: delete: %w", delErr)
-		}
-		if delErr == nil && shouldRecordTagRemoval(isSystem, hasAutomation, assignedBy) {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2) ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-				activityID, tagID); err != nil {
-				return fmt.Errorf("agent tag activity: record removal: %w", err)
-			}
-		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE activities SET tags = array_remove(tags, $2)
-			 WHERE id = $1 AND user_id = $3 AND $2 = ANY(COALESCE(tags, '{}'))`,
-			activityID, tagName, userID); err != nil {
-			return fmt.Errorf("agent tag activity: update cache: %w", err)
 		}
 		return nil
 	})
+	return changed, users, err
+}
+
+// Manual requests also repair stale names and removal records. Chat only
+// touches that state when the junction changed in this transaction.
+func (op plainTagChange) changeDirectLink(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	exec := func(step, query string, args ...any) error {
+		if _, err := tx.Exec(ctx, query, args...); err != nil {
+			return fmt.Errorf("change tag assignments: %s %s: %w", step, id, err)
+		}
+		return nil
+	}
+	if op.assign {
+		source := "manual"
+		if op.agent {
+			source = "agent_tool"
+		}
+		added, err := insertActivityTag(ctx, tx, id, op.tagID, source)
+		if err != nil {
+			return false, fmt.Errorf("change tag assignments: link %s: %w", id, err)
+		}
+		if op.agent && !added {
+			return false, nil
+		}
+		if err := exec("clear removal", `DELETE FROM activity_tag_removals WHERE activity_id=$1 AND tag_id=$2`, id, op.tagID); err != nil {
+			return false, err
+		}
+		return added, exec("update cache", `UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
+        WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`, id, op.name, op.userID)
+	}
+	var source string
+	err := tx.QueryRow(ctx, `DELETE FROM activity_tags WHERE activity_id=$1 AND tag_id=$2 RETURNING assigned_by`, id, op.tagID).Scan(&source)
+	removed := err == nil
+	if !removed {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("change tag assignments: delete %s: %w", id, err)
+		}
+		if op.agent {
+			return false, nil
+		}
+	}
+	if removed && shouldRecordTagRemoval(op.system, op.automation, source) {
+		if err := exec("record removal", `INSERT INTO activity_tag_removals (activity_id,tag_id) VALUES ($1,$2) ON CONFLICT (activity_id,tag_id) DO NOTHING`, id, op.tagID); err != nil {
+			return false, err
+		}
+	}
+	return removed, exec("update cache", `UPDATE activities SET tags=array_remove(tags,$2)
+        WHERE id=$1 AND user_id=$3 AND $2=ANY(COALESCE(tags,'{}'))`, id, op.name, op.userID)
 }
 
 // ownedActivityIDsWithSportLockedTx locks the owned subset of activityIDs in

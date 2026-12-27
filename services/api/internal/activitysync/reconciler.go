@@ -26,6 +26,9 @@ import (
 // rules, recomputation, or system modifier tag changes. All dependencies are
 // nil-safe.
 type Reconciler struct {
+	// BackfillAssignedTag fills missing sources for newly linked recordings.
+	BackfillAssignedTag func(userID, tagID string, ids []string)
+
 	DB              *database.DB
 	ShadowFS        shadowfs.ShadowFS
 	BestEfforts     *bestefforts.Service

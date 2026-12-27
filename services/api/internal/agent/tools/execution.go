@@ -30,11 +30,13 @@ type ToolExecutionRequest struct {
 }
 
 type PreparedConfirmation struct {
-	Summary       string
-	SummaryParams map[string]any
-	ExpiresAt     time.Time
-	Cached        *json.RawMessage
-	Response      <-chan agent.ConfirmResponse
+	// ImmediateResult is set only for a newly completed, unchanged assignment.
+	ImmediateResult map[string]any
+	Summary         string
+	SummaryParams   map[string]any
+	ExpiresAt       time.Time
+	Cached          *json.RawMessage
+	Response        <-chan agent.ConfirmResponse
 }
 
 type ExecutionEnvelope struct {
@@ -57,6 +59,9 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 	})
 	if err != nil {
 		return nil, err
+	}
+	if prepared.ImmediateResult != nil {
+		return &PreparedConfirmation{ImmediateResult: prepared.ImmediateResult}, nil
 	}
 	if prepared.Status != ActionStatusPending {
 		status, err := e.GetActionStatus(ctx, prepared.ActionID, req.UserID)
@@ -336,7 +341,7 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 			switch toolName {
 			case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods",
-				"bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric":
+				"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric":
 				return schemaInputError(compiled, invalid)
 			}
 		}

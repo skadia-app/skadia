@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -203,6 +204,41 @@ func TestHealthProjectionBudget(t *testing.T) {
 			got := marshalReplay(p)
 			if utf8.RuneCountInString(got) > limit || !strings.Contains(got, `"is_day_value":false`) || p.Outcome != OutcomeSucceeded || p.Source != source {
 				t.Errorf("limit %d: %s", limit, got)
+			}
+		}
+	}
+}
+
+// Results saved before the counts existed still name the recording.
+func TestAssignmentProjectionWithoutCounts(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	data := map[string]any{"completed_at": "2026-01-02T03:04:05Z", "result": map[string]any{"status": "ok", "activity_id": id, "affected_id": id}}
+	p := newProjection("tag_activity", marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded, Source: SourcePriorAction, Coverage: "complete"}).fitBudget("tag_activity", 240)
+	if raw := marshalReplay(p); len(raw) > 240 || !strings.Contains(raw, id) {
+		t.Error(raw)
+	}
+}
+
+func TestAssignmentProjectionBudget(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	for _, tool := range []string{"tag_activity", "bulk_tag_activities"} {
+		for _, source := range []string{SourceLive, SourcePriorAction} {
+			for _, ids := range [][]string{{}, {id}, {id, id, id}} {
+				data := map[string]any{"mode": "remove", "affected": len(ids), "affected_ids": ids, "unchanged": 1, "tag_id": id, "activity_id": id, "status": "ok"}
+				if len(ids) == 0 {
+					data["status"] = "recording_already_set"
+				}
+				if source == SourcePriorAction {
+					data = map[string]any{"result": data, "completed_at": "2026-01-02T03:04:05Z"}
+				}
+				p := newProjection(tool, marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded, Source: source, Coverage: "complete"}).fitBudget(tool, 200)
+				raw := marshalReplay(p)
+				if len(raw) > 200 || !strings.Contains(raw, `"affected":`+strconv.Itoa(len(ids))) || !strings.Contains(raw, `"unchanged":1`) || !strings.Contains(raw, `"mode":"remove"`) {
+					t.Error(raw)
+				}
+				if (len(ids) == 0 && (!strings.Contains(raw, `"affected_ids":[]`) || !strings.Contains(raw, "recording_already_set"))) || (len(ids) == 1 && !strings.Contains(raw, id)) {
+					t.Error(raw)
+				}
 			}
 		}
 	}

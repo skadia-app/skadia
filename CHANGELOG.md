@@ -232,6 +232,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Reversing a segment twice from the same open dialog now changes its direction only once. If the segment has changed, the dialog reloads it and asks you to confirm again. Only the owner can reverse a segment. Owners and admins receive `state` from the segment and versions endpoints. Segment details also include `versions_read_only: true` when no version applies today or a future version exists. `POST /api/v1/segments/{id}/reverse` requires `state`. Reload older pages before reversing.
 - Choosing a sport for a recording group or a merged activity now updates moving time when the movement threshold changes. Records, training load, heatmap and library files catch up after an interruption. Your choice of moving time source stays in effect.
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
+- When you add or remove a tag in chat, the assistant shows how many recordings would change and keeps your selection fixed. It skips unchanged recordings, never substitutes a replacement tag with the same name and only offers to create missing tags when adding them.
+- If the selected recordings already have the requested tags or a tag you want to remove is absent, chat tells you right away and skips confirmation. Other recordings of the same outing keep their tags.
+- After changing tags in chat, the assistant checks file paths for the changed recordings. Adding a tag with a location can fill in missing daylight and weather data. The confirmation explains which data an external weather service may receive.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
 - The chat assistant no longer stops when a tool call contains an extremely large or small number.
 - Saving sleep or HRV in chat now requests a Readiness update. A failed update leaves your measurement saved.
@@ -241,6 +244,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Segment leaderboards across all versions now award each place once per sport and direction, including when a course has been reversed.
 - The segment leaderboard keeps keyboard focus inside the dialog. Escape closes it and returns focus to the button that opened it.
 - Segment times, leaderboards and personal records refresh after a recalculation, even when it finishes between updates or only some activities are processed successfully.
+- When an import cannot save a file, for example because the disk is full, the error now says that file access failed instead of naming a network error.
 - The date range on the segment page uses the days shown in the list. Before, rides recorded in another time zone could be missing on the first or last day.
 - The page of a checkpoint course without a version valid today opens again. Before, it said that the segment was not found.
 - The activity map keeps short sections of the track visible when you zoom out, both in the activity details and in full screen.

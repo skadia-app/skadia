@@ -10633,6 +10633,7 @@
       "preview": {
         "type": "Tipo",
         "tagLocation": {
+          "assignmentWeather": "Se il tag ha un luogo, in base alle impostazioni del tuo account un servizio meteo esterno può ricevere le coordinate arrotondate a quattro decimali e la data UTC della registrazione.",
           "links": "Registrazioni collegate direttamente: {{assignments}}",
           "remove": "Rimuovi luogo",
           "weather": "In base alle impostazioni del tuo account, un servizio meteo esterno può ricevere le coordinate arrotondate a quattro decimali e la data UTC della registrazione.",
@@ -10706,6 +10707,7 @@
           "summary": "Attività '{{activity}}': {{action}} il tag '{{tag}}'"
         },
         "bulk_tag_activities": {
+          "summaryWithCounts": "Tag «{{tag}}» ({{action}}). Selezione: {{count}}, modifiche previste: {{affected}}, invariati: {{unchanged}}.",
           "summary": "Tag '{{tag}}': {{action}} per {{count}} attività",
           "summary_one": "Tag '{{tag}}': {{action}} per {{count}} attività",
           "summary_other": "Tag '{{tag}}': {{action}} per {{count}} attività"

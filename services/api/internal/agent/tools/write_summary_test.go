@@ -280,6 +280,13 @@ type writeSummaryVariantSpec struct {
 }
 
 var writeSummaryVariants = map[string]writeSummaryVariantSpec{
+	"tag_activity": {
+		baseExcludedParams: []string{"count", "affected", "unchanged"},
+	},
+	"bulk_tag_activities": {
+		baseExcludedParams: []string{"affected", "unchanged"},
+		variants:           map[string][]string{"summaryWithCounts": {"action", "affected", "count", "tag", "unchanged"}},
+	},
 	"delete_tag": {
 		variants: map[string][]string{
 			"summaryLegacy":    {"assignments", "removals", "routes", "tag", "zone"},
