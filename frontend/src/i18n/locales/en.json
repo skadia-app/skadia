@@ -4579,6 +4579,8 @@
       },
       "failures": {
         "title": "Not imported, or not completely",
+        "file_download_failed_one": "{{count}} file could not be downloaded. Try importing again later.",
+        "file_download_failed_other": "{{count}} files could not be downloaded. Try importing again later.",
         "file_unreadable_one": "{{count}} file of the export could not be read.",
         "file_unreadable_other": "{{count}} files of the export could not be read.",
         "file_not_stored_one": "{{count}} original file could not be stored. Run the import again later.",

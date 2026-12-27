@@ -54,6 +54,7 @@ func (f recordingFile) store(params ImportParams, tags shadowfs.ActivitySchemaTa
 type rowOutcome struct {
 	activityID, status string
 	created            bool // or its import was completed
+	replaced           bool // the recording has already counted all replaced legs
 	idTaken, editsKept bool
 	plan               recordingPlan
 	gear               model.GearOutcome
@@ -70,14 +71,16 @@ func (o rowOutcome) report(ctx context.Context, params ImportParams, result *Imp
 		warning = importdiag.ErrIDTaken
 	}
 	if o.created {
-		result.Imported++
+		if !o.replaced {
+			result.Imported++
+		}
 		// The result tells it once, as a repeated import would only say it again.
 		warning = cmp.Or(o.plan.tell(ctx, params, result, row, nil), warning)
 		if o.idTaken {
 			importutil.AddReview(&result.Review, importutil.ReviewIDTaken, label())
 		}
-	} else {
-		result.Skipped++ // counts as "not newly created" for import stats
+	} else if !o.replaced {
+		result.Skipped++
 		if o.status == "skipped" && !o.idTaken {
 			tracker.Skipped(ctx, "duplicate", &o.activityID)
 			return

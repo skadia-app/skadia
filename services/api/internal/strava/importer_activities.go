@@ -277,7 +277,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				if msParseErr == nil && len(sessions) > 1 {
 					settleReported(sessions...)
 					importAll(func() (sharedImport, string, error) {
-						return activities.importLegs(ctx, params, account, file, sessions, shared)
+						return activities.importLegs(ctx, params, account, file, sessions, shared, result)
 					})
 					continue
 				}
@@ -358,10 +358,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 		actResult, err := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, storedName, importMeta)
 		if err != nil && !importer.PendingProcessing(err) {
-			failure := importutil.FailedEntryNotSaved
-			if importer.OriginalStorageError(err) != nil {
-				failure = importutil.FailedFileNotStored
-			} else {
+			failure := importutil.ActivitySaveFailure(err)
+			if failure != importutil.FailedFileNotStored {
 				slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
 			}
 			result.Fail(failure, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
@@ -389,7 +387,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	}
 
 	slog.Info("strava activities import done",
-		"imported", result.Imported,
+		"imported", result.Imported, "updated", result.Updated,
 		"skipped", result.Skipped,
 		"errors", len(result.Errors),
 	)

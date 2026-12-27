@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -202,5 +203,42 @@ func TestKomootPassword(t *testing.T) {
 		if rr := serve(handle, `{"email":"someone@example.com","password":"unique-password"}`); rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "ENCRYPTION_KEY") {
 			t.Errorf("%s without a key: got %d %s", name, rr.Code, rr.Body.String())
 		}
+	}
+}
+
+func TestKomootImportResults(t *testing.T) {
+	h, userID := komootImportTestHandler(t)
+	ctx := t.Context()
+	jobID, err := h.DB.InsertBackgroundJob(ctx, userID, "komoot_import", nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() *database.KomootImportJob {
+		t.Helper()
+		job, err := h.DB.GetKomootImportJob(ctx, userID, jobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	if data, err := json.Marshal(read()); err != nil || strings.Contains(string(data), "module_results") {
+		t.Fatalf("job without results: %s, %v", data, err)
+	}
+	var report importutil.RunReport
+	report.AddModule("activities", &importutil.ImportResult{Updated: 3, Skipped: 1}, nil)
+	report.AddModule("routes", &importutil.ImportResult{Imported: 2}, nil)
+	if err := h.finishKomootImport(ctx, userID, jobID, report); err != nil {
+		t.Fatal(err)
+	}
+	job := read()
+	var rows []importutil.KindResult
+	if err := json.Unmarshal(job.ModuleResults, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "completed" || len(rows) != 2 || rows[0].Updated != 3 || rows[0].Skipped != 1 || rows[1].Created != 2 {
+		t.Fatalf("status %s, rows %+v", job.Status, rows)
+	}
+	if _, err := h.DB.GetKomootImportJob(ctx, uuid.NewString(), jobID); err == nil {
+		t.Fatal("job results visible to another account")
 	}
 }

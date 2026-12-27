@@ -4579,6 +4579,8 @@
       },
       "failures": {
         "title": "Non importato o importato solo in parte",
+        "file_download_failed_one": "Non è stato possibile scaricare {{count}} file. Ripeti l'import più tardi.",
+        "file_download_failed_other": "Non è stato possibile scaricare {{count}} file. Ripeti l'import più tardi.",
         "file_unreadable_one": "{{count}} file dell'esportazione non è leggibile.",
         "file_unreadable_other": "{{count}} file dell'esportazione non sono leggibili.",
         "file_not_stored_one": "{{count}} file originale non è stato salvato. Ripeti l'import più tardi.",

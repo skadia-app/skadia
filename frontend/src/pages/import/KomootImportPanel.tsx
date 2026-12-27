@@ -26,6 +26,7 @@ import {
 
 import { ImportJobLog, useImportJobLog } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
+import { ImportResults } from './ImportResults'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
 
 type KomootPhase = 'login' | 'scan' | 'config' | 'import'
@@ -96,7 +97,9 @@ export function KomootImportPanel() {
     }
 
     if (j.status === 'completed') {
-      appendLog(komootCompletionLog(lastProgressRef.current, selectionRef.current, t), 'completed')
+      if (!j.module_results?.length) {
+        appendLog(komootCompletionLog(lastProgressRef.current, selectionRef.current, t), 'completed')
+      }
     }
     if (j.status === 'failed') {
       appendLog(t('importsPage.log.importFailed'), 'error')
@@ -589,6 +592,7 @@ export function KomootImportPanel() {
             }
           >
             <ImportJobLog log={log} compact />
+            {!!job?.module_results?.length && <ImportResults results={job.module_results} />}
 
             {job?.status === 'completed' && (
               <div className="rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 p-3">

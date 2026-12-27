@@ -28,6 +28,7 @@ const REVIEW_LINKS: Record<string, string> = {
 
 /** Reasons why items were not imported that have a text. */
 const FAILURES = new Set([
+  'file_download_failed',
   'file_unreadable',
   'file_not_stored',
   'entry_invalid',

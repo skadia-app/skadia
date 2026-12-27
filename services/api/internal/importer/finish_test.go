@@ -685,7 +685,10 @@ func TestMultisportOriginalRetry(t *testing.T) {
 					}
 					remove()
 					result, err := run(e.ctx, "B", e.original("B"))
-					if err != nil || !result.RecordingStored || result.RecordingReplaced != (replace && step != "complete" && step != "parent") {
+					// Only a failure before beginning the replacement lets
+					// the retry start a new one. Later retries finish it.
+					replaced := replace && (step == "storage" || step == "stored")
+					if err != nil || !result.RecordingStored || result.RecordingReplaced != replaced {
 						t.Fatalf("retry: %+v %v", result, err)
 					}
 					id := e.assertOriginal("B")

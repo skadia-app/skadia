@@ -120,7 +120,7 @@ type legImport struct {
 // recording, by start. The first import creates all legs, so it takes the
 // details of all rows, whatever row it is made for. failure tells why the
 // account has no import if there is an error.
-func (r *activityRows) importLegs(ctx context.Context, params ImportParams, account importutil.AccountGear, file recordingFile, sessions []*model.ActivityData, shared []exportRow) (imported sharedImport, failure string, err error) {
+func (r *activityRows) importLegs(ctx context.Context, params ImportParams, account importutil.AccountGear, file recordingFile, sessions []*model.ActivityData, shared []exportRow, result *ImportResult) (imported sharedImport, failure string, err error) {
 	l := &legImport{legs: map[int]int{}, plans: make([]recordingPlan, len(sessions)), single: shared[0].index, whole: -1}
 	meta := importer.ImportMetadata{
 		SourcePlatform: "strava", ConflictStrategy: params.Options.ConflictStrategy, PreserveExistingSport: true,
@@ -145,11 +145,9 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 	meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, file.name, file.hash, file.content, importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions))
 	l.MultisportResult, err = params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, file.content, file.hash, "fit", file.name, meta)
 	if err != nil {
-		if importer.OriginalStorageError(err) != nil {
-			return nil, importutil.FailedFileNotStored, err
-		}
-		return nil, importutil.FailedEntryNotSaved, err
+		return nil, importutil.ActivitySaveFailure(err), err
 	}
+	result.CountReplacedLegs(l.MultisportResult)
 	for _, session := range sessions {
 		l.gear = append(l.gear, session.ImportGearOutcome)
 	}
@@ -224,6 +222,6 @@ func (l *legImport) report(ctx context.Context, params ImportParams, result *Imp
 	}
 	rowOutcome{
 		activityID: activityID, status: status, created: created, idTaken: taken, editsKept: l.EditsKept,
-		plan: plan, gear: gear, gearOpen: gearOpen,
+		plan: plan, gear: gear, gearOpen: gearOpen, replaced: l.RecordingReplaced,
 	}.report(ctx, params, result, tracker, row)
 }

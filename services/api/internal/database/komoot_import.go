@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -108,18 +109,25 @@ func (db *DB) HasActiveKomootImportJob(ctx context.Context, userID string) (bool
 	return exists, err
 }
 
+// KomootImportJob exposes just the result rows from job metadata.
+// Older jobs have no stored counts.
+type KomootImportJob struct {
+	BackgroundJob
+	ModuleResults json.RawMessage `json:"module_results,omitempty"`
+}
+
 // GetKomootImportJob fetches a single background job by ID, scoped to the user.
-func (db *DB) GetKomootImportJob(ctx context.Context, userID, jobID string) (*BackgroundJob, error) {
-	var j BackgroundJob
+func (db *DB) GetKomootImportJob(ctx context.Context, userID, jobID string) (*KomootImportJob, error) {
+	var j KomootImportJob
 	err := db.Pool.QueryRow(ctx, `
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-		       progress_current, progress_total, started_at, finished_at
+		       progress_current, progress_total, started_at, finished_at, metadata->'module_results'
 		FROM background_jobs
-		WHERE id = $1 AND user_id = $2
+		WHERE id = $1 AND user_id = $2 AND job_type = 'komoot_import'
 	`, jobID, userID).Scan(
 		&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
 		&j.Status, &j.Phase,
-		&j.ProgressCurrent, &j.ProgressTotal, &j.StartedAt, &j.FinishedAt,
+		&j.ProgressCurrent, &j.ProgressTotal, &j.StartedAt, &j.FinishedAt, &j.ModuleResults,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, pgx.ErrNoRows

@@ -1,3 +1,4 @@
+import type { ImportKindResult } from '@/pages/import/exportImportApi'
 import { apiClient } from './client'
 import type { ImportOptions } from './importWizard'
 
@@ -33,6 +34,7 @@ export interface KomootStartRequest {
 export interface KomootJob {
   id: string
   job_type: string
+  module_results?: ImportKindResult[] | null
   status: 'pending' | 'running' | 'completed' | 'failed'
   phase: string | null
   progress_current: number | null

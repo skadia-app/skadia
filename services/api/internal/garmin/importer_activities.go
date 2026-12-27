@@ -231,10 +231,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
 				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "fit", ref.fileName, meta)
 				if msErr != nil {
-					failure := importutil.FailedEntryNotSaved
-					if importer.OriginalStorageError(msErr) != nil {
-						failure = importutil.FailedFileNotStored
-					}
+					failure := importutil.ActivitySaveFailure(msErr)
 					reason := importutil.SafeErrorReason(msErr)
 					slog.Warn("garmin activities: multisport import failed", "module", "activities", "index", current, "format", format, "sessions", len(sessions), "reason", importutil.LogReason(msErr))
 					result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
@@ -289,10 +286,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		actResult, processErr := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, ref.fileName, meta)
 		if processErr != nil && !importer.PendingProcessing(processErr) {
 			reason := importutil.SafeErrorReason(processErr)
-			failure := importutil.FailedEntryNotSaved
-			if importer.OriginalStorageError(processErr) != nil {
-				failure = importutil.FailedFileNotStored
-			} else {
+			failure := importutil.ActivitySaveFailure(processErr)
+			if failure != importutil.FailedFileNotStored {
 				slog.Error("garmin activities: ProcessActivity failed", "module", "activities", "index", current, "format", format, "reason", importutil.LogReason(processErr))
 			}
 			result.Fail(failure, ref.fileName, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
@@ -323,7 +318,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		slog.Warn("garmin activities: cannot link activity IDs", "module", "activities", "reason", importutil.LogReason(err))
 		result.Fail(importutil.FailedProcessing, "", importutil.SafeErrorReason(err))
 	}
-	slog.Info("garmin activities import done", "imported", result.Imported, "skipped", result.Skipped, "errors", len(result.Errors))
+	slog.Info("garmin activities import done", "imported", result.Imported, "updated", result.Updated, "skipped", result.Skipped, "errors", len(result.Errors))
 	return result, nil
 }
 
