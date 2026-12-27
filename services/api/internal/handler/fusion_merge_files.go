@@ -24,28 +24,29 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
-func (h *Handler) writeFusionMeta(cleanupCtx context.Context, freshMerged *model.Activity) {
+// The initial post-commit write can still publish a partial companion on a
+// lookup error. A durable refresh must retry until the snapshots are complete.
+func (h *Handler) writeFusionMeta(cleanupCtx context.Context, freshMerged *model.Activity, requireComplete bool) error {
 	if h.ShadowFS == nil {
-		return
+		return nil
 	}
-	memberships, _ := h.DB.GetFusionMembershipsForMerged(cleanupCtx, freshMerged.ID)
+	memberships, err := h.DB.GetFusionMembershipsForMerged(cleanupCtx, freshMerged.ID)
+	if err != nil {
+		if requireComplete {
+			return err
+		}
+		slog.Warn("fusion companion: missing sources", "id", freshMerged.ID, "error", err)
+	}
 	sourceIDs := make([]string, len(memberships))
 	for i, m := range memberships {
 		sourceIDs[i] = m.SourceID
 	}
-	var titles map[string]string
-	if len(sourceIDs) > 0 {
-		var titlesErr error
-		titles, titlesErr = h.DB.GetActivityTitles(cleanupCtx, sourceIDs)
-		if titlesErr != nil {
-			slog.Warn("post-commit: batch titles failed — sidecar will omit titles",
-				"action", "sidecar_titles_partial",
-				"merged_id", freshMerged.ID,
-				"error", titlesErr)
-			titles = map[string]string{}
+	titles, err := h.DB.GetActivityTitles(cleanupCtx, sourceIDs)
+	if err != nil {
+		if requireComplete {
+			return err
 		}
-	} else {
-		titles = map[string]string{}
+		slog.Warn("fusion companion: missing source titles", "id", freshMerged.ID, "error", err)
 	}
 	snapshots := make([]sidecar.FusionMemberSnapshot, len(memberships))
 	for i, m := range memberships {
@@ -55,9 +56,15 @@ func (h *Handler) writeFusionMeta(cleanupCtx context.Context, freshMerged *model
 			FieldKey:    m.FieldKey,
 		}
 	}
-	editData, _ := h.DB.GetLatestEditData(cleanupCtx, freshMerged.ID, "fusion_merge")
+	editData, err := h.DB.GetLatestEditData(cleanupCtx, freshMerged.ID, "fusion_merge")
+	if err != nil {
+		if requireComplete {
+			return err
+		}
+		slog.Warn("fusion companion: missing edit data", "id", freshMerged.ID, "error", err)
+	}
 	meta := sidecar.GenerateMetaFusion(freshMerged.ID, freshMerged, snapshots, editData)
-	sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, freshMerged.UserID, freshMerged.ID, freshMerged.FileID, meta)
+	return sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, freshMerged.UserID, freshMerged.ID, freshMerged.FileID, meta)
 }
 
 func fusionActivitySchemaTagsInput(format, source string, activity *model.Activity) shadowfs.ActivitySchemaTagsInput {

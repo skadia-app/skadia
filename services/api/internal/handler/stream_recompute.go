@@ -509,7 +509,14 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 		return res, err
 	}
 	defer unlock()
+	return h.recomputeStreamDerivedLocked(ctx, it, userID)
+}
 
+// recomputeStreamDerivedLocked lets a caller keep the post-process lock across
+// related changes to the activity and its derived results.
+func (h *Handler) recomputeStreamDerivedLocked(ctx context.Context, it database.DerivedRecomputeItem, userID string) (streamDerivedResult, error) {
+	var res streamDerivedResult
+	activityID := it.ActivityID
 	act, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil {
 		return res, fmt.Errorf("load activity: %w", err)
@@ -553,6 +560,15 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 	res.SegmentIDs = append(res.SegmentIDs, segments...)
 	errs = append(errs, moduleErrs...)
 
+	errs = append(errs, h.recomputePointSummaries(ctx, act, &res)...)
+	return res, errors.Join(errs...)
+}
+
+// Refresh the summaries even if one of the point detectors failed. Report
+// each failure so the caller can retry the whole recording.
+func (h *Handler) recomputePointSummaries(ctx context.Context, act *model.Activity, res *streamDerivedResult) []error {
+	userID, activityID := act.UserID, act.ID
+	var errs []error
 	if err := h.recomputePointTotals(ctx, act); err != nil {
 		errs = append(errs, fmt.Errorf("totals of the points: %w", err))
 	}
@@ -567,7 +583,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 		}
 	}
 	res.Curve = true
-	return res, errors.Join(errs...)
+	return errs
 }
 
 // recomputeFromPoints detects climbs, stops, intervals, segment efforts and laps

@@ -156,7 +156,9 @@ func (h *Handler) finishFusionResult(ctx context.Context, userID, id string, loa
 		return
 	}
 	if act != nil {
-		h.writeFusionMeta(metaCtx, act)
+		if err := h.writeFusionMeta(metaCtx, act, false); err != nil {
+			slog.Warn("fusion-merge: write companion", "id", id, "error", err)
+		}
 	}
 }
 
