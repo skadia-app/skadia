@@ -18,7 +18,24 @@ export interface RecordingOverlap {
   possible_pairs: number
 }
 
+export interface RecordingSport {
+  sport_type: string
+  sub_type: string | null
+  is_electric: boolean
+  is_indoor: boolean
+}
+
+export interface RecordingSportQuestion {
+  choices: RecordingSport[]
+  suggested: RecordingSport
+}
+
+export interface RecordingGroupDetail extends RecordingGroup {
+  sport_question: RecordingSportQuestion | null
+}
+
 export interface GroupOverview {
+  sport_question?: RecordingSportQuestion | null
   id: string
   recordings: RecordingPreview[]
   overlap: RecordingOverlap
@@ -35,16 +52,8 @@ export function fetchGroupOverview(offset: number, signal: AbortSignal) {
   return apiClient<GroupPage>(`/recording-groups/overview?limit=${GROUP_PAGE_SIZE}&offset=${offset}`, { signal })
 }
 
-export interface RecordingGroupSportPayload {
-  sport_type: string
-  sub_type?: string | null
-  is_electric?: boolean
-  is_indoor?: boolean
-  is_virtual?: boolean
-}
-
-export async function fetchRecordingGroup(id: string): Promise<RecordingGroup> {
-  return apiClient<RecordingGroup>(`/recording-groups/${id}`)
+export function fetchRecordingGroup(id: string) {
+  return apiClient<RecordingGroupDetail>(`/recording-groups/${id}`)
 }
 
 export async function fetchRecordingGroupMembers(id: string): Promise<RecordingGroupMember[]> {
@@ -67,12 +76,17 @@ export async function setGroupPrimaryAuto(groupId: string): Promise<void> {
   return apiClient<void>(`/recording-groups/${groupId}/primary`, { method: 'PATCH', body: { automatic: true } })
 }
 
-export async function setGroupSportType(groupId: string, sport: string | RecordingGroupSportPayload): Promise<void> {
-  const body = typeof sport === 'string' ? { sport_type: sport } : sport
+/** Virtual status belongs to each recording, even when the sport comes from a member. */
+export function setGroupSportType(groupId: string, sport: RecordingSport) {
+  const { sport_type, sub_type, is_electric, is_indoor } = sport
   return apiClient<void>(`/recording-groups/${groupId}/sport-type`, {
     method: 'PATCH',
-    body,
+    body: { sport_type, sub_type, is_electric, is_indoor },
   })
+}
+
+export function keepGroupSports(groupId: string, choices: RecordingSport[]) {
+  return apiClient<void>(`/recording-groups/${groupId}/keep-sports`, { method: 'POST', body: { choices } })
 }
 
 /**

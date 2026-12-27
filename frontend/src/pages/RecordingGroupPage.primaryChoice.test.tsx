@@ -8,10 +8,13 @@ import { ApiError } from '@/api/client'
 import {
   dissolveRecordingGroup,
   fetchRecordingGroup,
+  keepGroupSports,
+  type RecordingGroupDetail,
   setGroupPrimary,
   setGroupPrimaryAuto,
+  setGroupSportType,
 } from '@/api/recordingGroups'
-import type { RecordingGroup, RecordingGroupMember, RecordingGroupPrimaryChoice } from '@/api/types'
+import type { RecordingGroupMember, RecordingGroupPrimaryChoice } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import RecordingGroupPage from './RecordingGroupPage'
 
@@ -30,6 +33,7 @@ vi.mock('@/api/recordingGroups', () => ({
   setGroupPrimary: vi.fn(async () => undefined),
   setGroupPrimaryAuto: vi.fn(async () => undefined),
   setGroupSportType: vi.fn(),
+  keepGroupSports: vi.fn(),
   dissolveRecordingGroup: vi.fn(),
 }))
 
@@ -58,19 +62,21 @@ function member(id: string, device: string): RecordingGroupMember {
   }
 }
 
-function group(primary: string, choice: RecordingGroupPrimaryChoice): RecordingGroup {
+function group(primary: string, choice: RecordingGroupPrimaryChoice): RecordingGroupDetail {
   return {
     id: 'g',
     user_id: 'u',
     primary_activity_id: primary,
     primary_choice: choice,
+    sport_question: null,
+    confirmed: true,
     sport_type: null,
     is_electric: false,
     is_indoor: false,
     is_virtual: false,
     created_at: '2026-05-31T10:00:00Z',
     members: [member('a', 'Device A'), member('b', 'Device B')],
-  } as RecordingGroup
+  }
 }
 
 const label = (choice: RecordingGroupPrimaryChoice) =>
@@ -92,6 +98,55 @@ function renderPage(activities: ReactNode = <div data-testid="activities-page" /
   )
   return queryClient
 }
+
+describe('group sport on the detail page', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('preserves an explicit choice when a primary change reorders the same options', async () => {
+    const team = group('a', 'user')
+    const choices = ['walking', 'hiking', 'running'].map(sport_type => ({
+      sport_type,
+      sub_type: null,
+      is_electric: false,
+      is_indoor: false,
+    }))
+    vi.mocked(fetchRecordingGroup)
+      .mockResolvedValueOnce({ ...team, sport_question: { choices, suggested: choices[0] } })
+      .mockResolvedValue({
+        ...group('b', 'auto'),
+        sport_question: { choices: [...choices].reverse(), suggested: choices[2] },
+      })
+    renderPage()
+    fireEvent.click((await screen.findAllByRole('radio'))[1])
+    fireEvent.click(screen.getByRole('button', automaticButton()))
+    await screen.findByText(label('auto'))
+    expect(screen.getAllByRole('radio')[1]).toBeChecked()
+    expect(screen.getByText(i18n.t('groupSport.unsaved'))).toBeInTheDocument()
+    expect(setGroupSportType).not.toHaveBeenCalled()
+  })
+
+  it('keeps individual sports without asking again even when the recordings still differ', async () => {
+    const team = group('a', 'auto')
+    team.members[0].sport_type = 'walking'
+    team.members[1].sport_type = 'hiking'
+    const choices = team.members.map(({ sport_type }) => ({
+      sport_type,
+      sub_type: null,
+      is_electric: false,
+      is_indoor: false,
+    }))
+    vi.mocked(fetchRecordingGroup)
+      .mockResolvedValueOnce({ ...team, sport_question: { choices, suggested: choices[1] } })
+      .mockResolvedValue(team)
+    renderPage()
+    const radios = await screen.findAllByRole('radio')
+    expect(radios[1]).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('groupSport.keep') }))
+    await waitFor(() => expect(screen.queryByRole('radio')).toBeNull())
+    expect(keepGroupSports).toHaveBeenCalledExactlyOnceWith('g', choices)
+    expect(screen.getByRole('button', { name: i18n.t('workshopOperations.fusion.title') })).toBeEnabled()
+  })
+})
 
 describe('RecordingGroupPage primary choice', () => {
   beforeEach(() => vi.clearAllMocks())

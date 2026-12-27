@@ -11,7 +11,6 @@ import type { SupportedLanguage } from '@/i18n/languages'
 export type { SportModifierKey, SportModifierTSField }
 
 export type SportModifierCapability = keyof (typeof GENERATED_SPORT_MODIFIERS)[number]['capabilities']
-export type SportModifierState = Partial<Record<SportModifierTSField, boolean>>
 
 export const SPORT_MODIFIER_KEYS = [...GENERATED_SPORT_MODIFIER_KEYS] as SportModifierKey[]
 
@@ -52,13 +51,6 @@ export function modifierJSONKey(key: SportModifierKey): string {
 
 export function modifierFromTSField(field: string): SportModifierKey | null {
   return modifierByTSField.get(field) ?? null
-}
-
-export function sportModifierSuffix(state: SportModifierState, language?: SupportedLanguage): string {
-  return modifierKeysForCapability('activity_state')
-    .filter(key => Boolean(state[modifierTSField(key)]))
-    .map(key => modifierLabel(key, language).slice(0, 1).toUpperCase())
-    .join('/')
 }
 
 export function modifierByKey(key: SportModifierKey) {

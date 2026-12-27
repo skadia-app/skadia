@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Sin título"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Se detectaron deportes distintos"
-    },
     "pipeline": {
       "running": "En curso..."
     },
@@ -13368,6 +13365,15 @@
     },
     "ariaLabel": "Leyenda de {{title}}",
     "unscaled": "sin escala"
+  },
+  "groupSport": {
+    "scope": "Este deporte se aplicará a todas las grabaciones del grupo, incluidas las que añadas más adelante. También sustituirá los deportes que hayas cambiado a mano.",
+    "question": "¿Qué deporte practicaste?",
+    "suggested": "La sugerencia aún no se ha guardado.",
+    "unsaved": "Tu selección aún no se ha guardado.",
+    "save": "Guardar deporte",
+    "keep": "Dejar así",
+    "kept": "Cada grabación conserva su deporte."
   },
   "recordingCards": {
     "tooltip_one": "Grupos de grabaciones · {{count}} caso abierto",

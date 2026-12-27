@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Ohne Titel"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Unterschiedliche Sportarten erkannt"
-    },
     "pipeline": {
       "running": "Läuft..."
     },
@@ -13368,6 +13365,15 @@
     },
     "ariaLabel": "Legende für {{title}}",
     "unscaled": "ohne Skala"
+  },
+  "groupSport": {
+    "scope": "Die Sportart gilt für alle Aufnahmen dieser Gruppe und für alle, die später dazukommen. Sie ersetzt auch von Hand geänderte Sportarten.",
+    "question": "Welche Sportart war es?",
+    "suggested": "Der Vorschlag ist noch nicht gespeichert.",
+    "unsaved": "Deine Auswahl ist noch nicht gespeichert.",
+    "save": "Sportart speichern",
+    "keep": "So lassen",
+    "kept": "Die Aufnahmen behalten ihre Sportarten."
   },
   "recordingCards": {
     "tooltip_one": "Aufnahmegruppen · {{count}} offener Fall",

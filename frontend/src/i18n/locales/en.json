@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Untitled"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Different sports detected"
-    },
     "pipeline": {
       "running": "Running..."
     },
@@ -13368,6 +13365,15 @@
     },
     "ariaLabel": "Legend for {{title}}",
     "unscaled": "unscaled"
+  },
+  "groupSport": {
+    "scope": "This sport will apply to all recordings in the group, including those added later. It will replace sports you set manually, too.",
+    "question": "What sport was it?",
+    "suggested": "The suggestion hasn’t been saved yet.",
+    "unsaved": "Your choice hasn’t been saved yet.",
+    "save": "Save sport",
+    "keep": "Keep as is",
+    "kept": "Each recording keeps its sport."
   },
   "recordingCards": {
     "tooltip_one": "Recording groups · {{count}} open case",

@@ -11,16 +11,17 @@ vi.mock('@/api/client', () => ({
 import { setGroupSportType } from '@/api/recordingGroups'
 
 describe('recording group API', () => {
-  it('sends complete sport tuple and modifiers when setting group sport', async () => {
+  it('keeps virtual status local when setting a group sport from a recording', async () => {
     apiClientMock.mockResolvedValueOnce(undefined)
 
-    await setGroupSportType('group-1', {
+    const member = {
       sport_type: 'cycling',
       sub_type: 'mountain',
       is_electric: true,
       is_indoor: false,
       is_virtual: true,
-    })
+    }
+    await setGroupSportType('group-1', member)
 
     expect(apiClientMock).toHaveBeenCalledWith('/recording-groups/group-1/sport-type', {
       method: 'PATCH',
@@ -29,7 +30,6 @@ describe('recording group API', () => {
         sub_type: 'mountain',
         is_electric: true,
         is_indoor: false,
-        is_virtual: true,
       },
     })
   })

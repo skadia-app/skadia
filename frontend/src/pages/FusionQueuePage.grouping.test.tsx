@@ -48,7 +48,8 @@ const fresh = decision(
 fresh.pairs[0].overlap_percent = 92
 
 function Location() {
-  return <output>{useLocation().pathname}</output>
+  const location = useLocation()
+  return <output>{location.pathname + location.search}</output>
 }
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -88,8 +89,115 @@ beforeEach(async () => {
     if (path === '/fusion-queue/cases?limit=100') return cases()
     if (path.startsWith('/recording-groups/overview?limit=50&offset='))
       return overview(Number(path.split('offset=')[1]))
-    if (options?.method === 'POST') return post(path, options.body)
+    if (options?.method === 'POST' || options?.method === 'PATCH') return post(path, options.body)
     throw Error('unexpected read ' + path)
+  })
+})
+
+const cycling = { sport_type: 'cycling', sub_type: null, is_electric: false, is_indoor: false }
+const mountain = { ...cycling, sub_type: 'mountain' }
+const road = { ...cycling, sub_type: 'road', is_electric: true, is_indoor: true }
+const choices = [mountain, road, cycling]
+function questionedGroup(id = 'team') {
+  return {
+    ...group(
+      id,
+      recording(id + 'a', { is_primary: true }),
+      recording(id + 'b', { ...road, is_virtual: true }),
+      recording(id + 'c', mountain),
+    ),
+    sport_question: { choices, suggested: { ...cycling } },
+  }
+}
+
+describe('group sport answers', () => {
+  const save = () => screen.getByRole('button', { name: i18n.t('groupSport.save') })
+  const keep = () => screen.getByRole('button', { name: i18n.t('groupSport.keep') })
+  beforeEach(() => {
+    overview.mockResolvedValue({ total: 1, groups: [questionedGroup()] })
+  })
+
+  it('only asks on the group and keeps the suggestion out of the editor', async () => {
+    show()
+    const radios = await screen.findAllByRole('radio')
+    expect(radios).toHaveLength(3)
+    expect(radios[2]).toBeChecked()
+    expect(radios[1]).toHaveAccessibleName(/Rennrad.*E-Antrieb.*Indoor/)
+    expect(screen.getByText(i18n.t('groupSport.suggested'))).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: /Zu entscheiden/ })).queryByRole('radio')).toBeNull()
+    fireEvent.click(button('merge'))
+    expect(screen.getByText('/fusion?group=team')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('takes an unsaved, explicit selection into the editor', async () => {
+    show()
+    fireEvent.click(await screen.findByRole('radio', { name: /Rennrad/ }))
+    fireEvent.click(button('merge'))
+    expect(
+      screen.getByText('/fusion?group=team&sport_type=cycling&sub_type=road&is_electric=true&is_indoor=true'),
+    ).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('saves the suggestion only on request, then refreshes activities, import questions and counts', async () => {
+    const client = show()
+    const keys = ['recording-groups-badge', 'activity', 'import-queue', 'import-queue-count', 'recording-group-members']
+    for (const key of keys) client.setQueryData([key, 'cached'], {})
+    await screen.findByRole('radio', { name: /Rennrad/ })
+    overview.mockResolvedValue({
+      total: 1,
+      groups: [group('team', recording('a'), recording('b', { is_virtual: true }))],
+    })
+    fireEvent.click(save())
+    await waitFor(() => expect(screen.queryByRole('radio')).toBeNull())
+    expect(post).toHaveBeenCalledExactlyOnceWith('/recording-groups/team/sport-type', cycling)
+    expect(vi.mocked(apiClient).mock.calls.find(([path]) => path.endsWith('/sport-type'))?.[1]?.method).toBe('PATCH')
+    for (const key of keys) expect(client.getQueryState([key, 'cached'])?.isInvalidated).toBe(true)
+    await waitFor(() => expect(button('merge')).toBeEnabled())
+  })
+
+  it('keeps the selection while busy and locks all actions during the retry', async () => {
+    post.mockRejectedValueOnce(conflict('fusion_busy')).mockReturnValueOnce(new Promise(() => {}))
+    show()
+    const chosen = await screen.findByRole('radio', { name: /Rennrad/ })
+    fireEvent.click(chosen)
+    fireEvent.click(save())
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('groupMerge.busy') })),
+    )
+    expect(chosen).toBeChecked()
+    expect(overview).toHaveBeenCalledTimes(1)
+    fireEvent.click(save())
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post).toHaveBeenLastCalledWith('/recording-groups/team/sport-type', road)
+    for (const action of within(screen.getByRole('region', { name: /Zusammengefasst/ })).getAllByRole('button'))
+      expect(action).toBeDisabled()
+  })
+
+  it('removes a group that was dissolved before answering', async () => {
+    post.mockRejectedValueOnce(new ApiError(404, ''))
+    show()
+    await screen.findByRole('radio', { name: /Rennrad/ })
+    overview.mockResolvedValue({ total: 0, groups: [] })
+    fireEvent.click(keep())
+    await waitFor(() => expect(screen.queryByRole('radio')).toBeNull())
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+  })
+
+  it('sends exactly the displayed choices and reloads a changed question', async () => {
+    post.mockRejectedValueOnce(conflict())
+    show()
+    fireEvent.click(await screen.findByRole('radio', { name: /Rennrad/ }))
+    overview.mockResolvedValue({
+      total: 1,
+      groups: [{ ...questionedGroup(), sport_question: { choices: [mountain, road], suggested: mountain } }],
+    })
+    fireEvent.click(keep())
+    await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(2))
+    expect(screen.getAllByRole('radio')[0]).toBeChecked()
+    expect(post).toHaveBeenCalledExactlyOnceWith('/recording-groups/team/keep-sports', { choices })
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') }))
   })
 })
 
@@ -387,10 +495,10 @@ describe('independent sections', () => {
     expect(client.getQueryState(['recording-groups-badge'])?.isInvalidated).toBe(true)
   })
   it('retains the sport and the open question on a failed group refresh, but blocks a stale confirmation', async () => {
-    const team = group('team', recording('first'), recording('second', { sport_type: 'hiking' }))
+    const team = questionedGroup()
     overview.mockResolvedValue({ total: 1, groups: [team] })
     const client = show()
-    const choice = await screen.findByRole('button', { name: /Radfahren/ })
+    const choice = await screen.findByRole('radio', { name: /Rennrad/ })
     fireEvent.click(choice)
     fireEvent.click(screen.getByText(i18n.t('workshopOperations.recordingGroup.dissolveGroup')))
     const confirmDissolve = () => dialog().getByText(i18n.t('workshopOperations.recordingGroup.confirmDissolveYes'))
@@ -398,10 +506,10 @@ describe('independent sections', () => {
     overview.mockRejectedValueOnce(failure)
     await act(refreshGroups)
     await waitFor(() => expect(confirmDissolve()).toBeDisabled())
-    expect(choice).toHaveAttribute('aria-pressed', 'true')
+    expect(choice).toBeChecked()
     await act(refreshGroups)
     await waitFor(() => expect(confirmDissolve()).toBeEnabled())
-    expect(choice).toHaveAttribute('aria-pressed', 'true')
+    expect(choice).toBeChecked()
     expect(post).not.toHaveBeenCalled()
   })
   it('reads the loaded pages again when groups change places under the same total', async () => {

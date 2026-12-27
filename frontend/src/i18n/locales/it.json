@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Senza titolo"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Sport diversi rilevati"
-    },
     "pipeline": {
       "running": "In corso..."
     },
@@ -13368,6 +13365,15 @@
     },
     "ariaLabel": "Legenda per {{title}}",
     "unscaled": "senza scala"
+  },
+  "groupSport": {
+    "scope": "Lo sport si applicherà a tutte le registrazioni del gruppo, anche a quelle che aggiungerai in seguito. Sostituirà anche gli sport che hai cambiato a mano.",
+    "question": "Quale sport hai praticato?",
+    "suggested": "Il suggerimento non è ancora stato salvato.",
+    "unsaved": "La tua scelta non è ancora stata salvata.",
+    "save": "Salva sport",
+    "keep": "Lascia così",
+    "kept": "Ogni registrazione mantiene il proprio sport."
   },
   "recordingCards": {
     "tooltip_one": "Gruppi di registrazioni · {{count}} caso aperto",

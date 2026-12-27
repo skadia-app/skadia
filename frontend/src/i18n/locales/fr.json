@@ -11982,9 +11982,6 @@
     "common": {
       "untitled": "Sans titre"
     },
-    "sportConflict": {
-      "differentSportsDetected": "Sports différents détectés"
-    },
     "pipeline": {
       "running": "En cours..."
     },
@@ -13368,6 +13365,15 @@
     },
     "ariaLabel": "Légende pour {{title}}",
     "unscaled": "sans échelle"
+  },
+  "groupSport": {
+    "scope": "Ce sport s’appliquera à tous les enregistrements du groupe, y compris ceux que tu ajouteras plus tard. Il remplacera aussi les sports que tu as modifiés à la main.",
+    "question": "Quel sport as-tu pratiqué ?",
+    "suggested": "La suggestion n’est pas encore enregistrée.",
+    "unsaved": "Ton choix n’est pas encore enregistré.",
+    "save": "Enregistrer le sport",
+    "keep": "Laisser tel quel",
+    "kept": "Chaque enregistrement conserve son sport."
   },
   "recordingCards": {
     "tooltip_one": "Groupes d’enregistrements · {{count}} cas à trancher",

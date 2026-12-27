@@ -6,13 +6,8 @@ import { createPortal, flushSync } from 'react-dom'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  fetchRecordingGroup,
-  setGroupPrimary,
-  setGroupPrimaryAuto,
-  setGroupSportType,
-  type RecordingGroupSportPayload,
-} from '@/api/recordingGroups'
+import { ApiError } from '@/api/client'
+import { fetchRecordingGroup, setGroupPrimary, setGroupPrimaryAuto } from '@/api/recordingGroups'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import type { RecordingGroup, RecordingGroupPrimaryChoice } from '@/api/types'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
@@ -28,7 +23,7 @@ import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
-import SportConflictBanner, { groupSportChoices } from '@/components/fusion/SportConflictBanner'
+import { GroupSportQuestion, useGroupSport } from '@/components/fusion/RecordingGroupSport'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDateMedium } from '@/lib/format'
 
@@ -207,11 +202,17 @@ export default function RecordingGroupPage() {
   // ── Data loading ──────────────────────────────────────────────────────────
 
   const [dissolved, setDissolved] = useState(false)
-  const { data: group, isLoading: groupLoading } = useQuery({
+  const {
+    data,
+    error,
+    isLoading: groupLoading,
+  } = useQuery({
     queryKey: ['recording-group', groupId],
     queryFn: () => fetchRecordingGroup(groupId!),
     enabled: !!groupId && !dissolved,
   })
+
+  const group = error instanceof ApiError && error.status === 404 ? undefined : data
 
   const streamQueries = useQueries({
     queries: (group?.members ?? []).map(m => ({
@@ -300,16 +301,7 @@ export default function RecordingGroupPage() {
     },
   })
 
-  const setSportTypeMutation = useMutation({
-    mutationFn: (sport: RecordingGroupSportPayload) => setGroupSportType(groupId!, sport),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId] })
-      addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.sportUpdated') })
-    },
-    onError: () => {
-      addToast({ type: 'error', title: t('workshopOperations.recordingGroup.toasts.sportSaveFailed'), duration: 0 })
-    },
-  })
+  const sport = useGroupSport(groupId!, group?.sport_question)
 
   function handleDissolved() {
     // The group is gone. The refresh that follows this call reloads what is on
@@ -318,21 +310,6 @@ export default function RecordingGroupPage() {
     addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.groupDissolved') })
     navigate('/activities')
   }
-
-  // ── Sport type conflict detection ─────────────────────────────────────────
-
-  const uniqueSportChoices = useMemo(() => groupSportChoices(group?.members ?? []), [group])
-
-  const hasSportTypeConflict = uniqueSportChoices.length > 1
-  const selectedSportChoiceKey =
-    uniqueSportChoices.find(
-      choice =>
-        choice.sportType === group?.sport_type &&
-        (choice.subType ?? null) === (group?.sub_type ?? null) &&
-        !!choice.isElectric === !!group?.is_electric &&
-        !!choice.isIndoor === !!group?.is_indoor &&
-        !!choice.isVirtual === !!group?.is_virtual,
-    )?.key ?? null
 
   // ── Header info ───────────────────────────────────────────────────────────
 
@@ -348,7 +325,7 @@ export default function RecordingGroupPage() {
     )
   }
 
-  // A failed reload keeps the group that is on the page.
+  // Keep the last group on a transient error, but never offer actions on a deleted group.
   if (!group) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-8">
@@ -384,23 +361,7 @@ export default function RecordingGroupPage() {
           </span>
         </div>
 
-        {/* Sport type conflict banner */}
-        {hasSportTypeConflict && (
-          <SportConflictBanner
-            choices={uniqueSportChoices}
-            selectedKey={selectedSportChoiceKey}
-            onSelect={choice =>
-              setSportTypeMutation.mutate({
-                sport_type: choice.sportType,
-                sub_type: choice.subType ?? null,
-                is_electric: !!choice.isElectric,
-                is_indoor: !!choice.isIndoor,
-                is_virtual: !!choice.isVirtual,
-              })
-            }
-            isSaving={setSportTypeMutation.isPending}
-          />
-        )}
+        <GroupSportQuestion state={sport} disabled={setPrimaryMutation.isPending} />
 
         {/* Source cards grid */}
         <div
@@ -437,7 +398,7 @@ export default function RecordingGroupPage() {
                 isVirtual={member.is_virtual}
                 onSetPrimary={() => setPrimaryMutation.mutate({ activityId: member.activity_id })}
                 onChooseAutomatically={() => setPrimaryMutation.mutate({ activityId: null })}
-                isSettingPrimary={setPrimaryMutation.isPending}
+                isSettingPrimary={setPrimaryMutation.isPending || sport.saving}
               />
             )
           })}
@@ -501,15 +462,17 @@ export default function RecordingGroupPage() {
         <div className="flex items-center justify-between gap-4 flex-wrap">
           {/* Fuse button (left, primary orange) */}
           <button
-            onClick={() => navigate(`/fusion?group=${groupId}`)}
-            className="bg-accent-DEFAULT hover:bg-accent-600 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
+            disabled={sport.saving}
+            onClick={() => navigate(sport.editorUrl())}
+            className="bg-accent-DEFAULT hover:bg-accent-600 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('workshopOperations.fusion.title')}
           </button>
 
           {/* Dissolve group button (right, red outline) */}
           <button
-            className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
+            className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={sport.saving}
             onClick={() => setShowDissolveDialog(true)}
           >
             {t('workshopOperations.recordingGroup.dissolveGroup')}
