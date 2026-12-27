@@ -101,7 +101,7 @@ func (f *firstFixture) checkRouteMembers(t *testing.T) {
 func (f *firstFixture) prepare(t *testing.T) *importBuild {
 	t.Helper()
 	ctx := t.Context()
-	b := &importBuild{checkSchema: f.CheckSchema, staging: "staging_sample", region: "sample", enrich: true}
+	b := &importBuild{checkSchema: f.CheckSchema, staging: "staging_sample", region: "sample"}
 	if err := pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
 		if err := b.lockInput(ctx, tx); err != nil {
 			return err

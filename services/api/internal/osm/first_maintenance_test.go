@@ -19,7 +19,7 @@ func TestFirstImportMaintenance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFirstFixture(t)
 			f.stage(t)
-			b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+			b := &importBuild{staging: "staging_sample", region: "sample"}
 			table := b.staging + ".osm_ways"
 			if !stage {
 				b = f.build(t)
@@ -141,7 +141,7 @@ func TestFirstImportLockedCleanup(t *testing.T) {
 			}
 			defer reader.Rollback(context.Background())
 			// A zero retry window permits just the first publication attempt.
-			b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+			b := &importBuild{staging: "staging_sample", region: "sample"}
 			probe := &stagingProbe{at: importTotal() - 1, check: func() error {
 				_, err := reader.Exec(ctx, "SELECT FROM "+b.schema+".osm_ways")
 				return err

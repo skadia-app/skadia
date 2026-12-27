@@ -196,7 +196,7 @@ func TestFirstImportLostReplyAfterCommit(t *testing.T) {
 	f := newFirstFixture(t)
 	f.stage(t)
 	ctx := t.Context()
-	b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+	b := &importBuild{staging: "staging_sample", region: "sample"}
 	record := regionRecorder("sample", "", []string{"ways"}, time.Now())
 	// Commit on the server and cut the session before the transaction owner
 	// can receive a successful COMMIT. It must not issue a replacement write.

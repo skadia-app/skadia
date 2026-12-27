@@ -138,24 +138,12 @@ func readBuildTable(ctx context.Context, tx pgx.Tx, table osmtables.Table, stagi
 	if err != nil {
 		return b, err
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT quote_ident(a.attname),format_type(a.atttypid,a.atttypmod),
-		       coalesce(pg_get_expr(d.adbin,d.adrelid),''),a.attcompression::text,col_description(a.attrelid,a.attnum)
-		FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
-		WHERE a.attrelid=$1::text::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, src)
-	if err != nil {
-		return b, err
-	}
-	b.columns, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (importColumn, error) {
-		var c importColumn
-		err := row.Scan(&c.name, &c.typ, &c.def, &c.compression, &c.comment)
-		return c, err
-	})
+	b.columns, err = readImportColumns(ctx, tx, src)
 	if err != nil {
 		return b, err
 	}
 	// The repair's LIKE copies CHECK and NOT NULL. A CTAS needs both.
-	rows, err = tx.Query(ctx, `SELECT quote_ident(conname),pg_get_constraintdef(oid)
+	rows, err := tx.Query(ctx, `SELECT quote_ident(conname),pg_get_constraintdef(oid)
 		FROM pg_constraint WHERE conrelid=$1::text::regclass AND contype IN ('n','c')`, src)
 	if err != nil {
 		return b, err
@@ -199,4 +187,20 @@ func readBuildTable(ctx context.Context, tx pgx.Tx, table osmtables.Table, stagi
 		return b, fmt.Errorf("%w: unexpected sequence ownership on %s", errUseMerge, src)
 	}
 	return b, nil
+}
+
+func readImportColumns(ctx context.Context, q querier, src string) ([]importColumn, error) {
+	rows, err := q.Query(ctx, `
+		SELECT quote_ident(a.attname),format_type(a.atttypid,a.atttypmod),
+		       coalesce(pg_get_expr(d.adbin,d.adrelid),''),a.attcompression::text,col_description(a.attrelid,a.attnum)
+		FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+		WHERE a.attrelid=$1::text::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, src)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (importColumn, error) {
+		var c importColumn
+		err := row.Scan(&c.name, &c.typ, &c.def, &c.compression, &c.comment)
+		return c, err
+	})
 }

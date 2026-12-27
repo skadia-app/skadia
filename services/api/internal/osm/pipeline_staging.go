@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,18 +126,13 @@ func (p *Pipeline) ClearRegionData(ctx context.Context, regionID string) error {
 func clearRegionData(ctx context.Context, q querier, regionID string) error {
 	slog.Info("osm import: clearing region data", "region", regionID)
 
-	// Only remove ways exclusive to the departing region.
-	if _, err := q.Exec(ctx, `DROP TABLE IF EXISTS pg_temp._clear_way_ids`); err != nil {
-		return fmt.Errorf("drop temp _clear_way_ids: %w", err)
-	}
-	if _, err := q.Exec(ctx, `CREATE TEMP TABLE _clear_way_ids ON COMMIT DROP AS
-		SELECT wr.osm_id FROM osm_way_regions wr
-		WHERE wr.region_id = $1
-		  AND NOT EXISTS (
-			SELECT 1 FROM osm_way_regions wr2
-			WHERE wr2.osm_id = wr.osm_id AND wr2.region_id != $1
-		  )`, regionID); err != nil {
-		return fmt.Errorf("clear osm_way_regions: %w", err)
+	// Check ownership before removing the links. No later step needs a
+	// temporary copy of every exclusive way in a large region.
+	if _, err := q.Exec(ctx, `DELETE FROM osm_ways w USING osm_way_regions own
+		WHERE own.region_id=$1 AND w.osm_id=own.osm_id
+		  AND NOT EXISTS (SELECT FROM osm_way_regions other
+			WHERE other.osm_id=own.osm_id AND other.region_id<>$1)`, regionID); err != nil {
+		return fmt.Errorf("remove exclusive ways: %w", err)
 	}
 	for _, jt := range osmtables.Names(osmtables.Junction) {
 		if _, err := q.Exec(ctx,
@@ -145,9 +141,6 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 		}
 	}
 
-	if _, err := q.Exec(ctx, `DELETE FROM osm_ways w WHERE w.osm_id IN (SELECT osm_id FROM _clear_way_ids)`); err != nil {
-		return fmt.Errorf("clear osm_ways: %w", err)
-	}
 	for _, table := range osmtables.Names(osmtables.SourceRegion) {
 		if _, err := q.Exec(ctx,
 			fmt.Sprintf("DELETE FROM %s WHERE source_region = $1", table), regionID); err != nil {
@@ -155,7 +148,6 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 		}
 	}
 
-	// Temp tables are dropped on commit (ON COMMIT DROP).
 	slog.Info("osm import: region data cleared", "region", regionID)
 	return nil
 }
@@ -188,49 +180,8 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		return fmt.Errorf("invalid staging schema name: %q", stagingSchema)
 	}
 
-	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
-	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
-	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
-	// DISTINCT ON collapses duplicates before ON CONFLICT DO UPDATE (SQLSTATE
-	// 21000). Prefer the ferry over the road regardless of physical order.
-	// The outer ORDER BY geom restores the spatial order that the deduplication
-	// destroys: neighbouring ways share heap pages, so bounding-box and
-	// nearest-way reads touch fewer of them.
-	wayCols, err := commonColumns(ctx, q, stagingSchema, "osm_ways")
-	if err != nil {
-		return fmt.Errorf("get way columns: %w", err)
-	}
-	if len(wayCols) > 0 {
-		colList := strings.Join(wayCols, ", ")
-
-		// Build ON CONFLICT update set: all columns except osm_id (conflict key).
-		var updateParts []string
-		for _, col := range wayCols {
-			if col != "osm_id" {
-				updateParts = append(updateParts, col+" = EXCLUDED."+col)
-			}
-		}
-		updateParts = append(updateParts, "length_m = EXCLUDED.length_m")
-		onConflict := strings.Join(updateParts, ", ")
-
-		_, err = q.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO public.osm_ways (%s, length_m)
-			%s
-			ON CONFLICT (osm_id) DO UPDATE SET %s
-		`, colList, wayRows(stagingSchema, colList, false), onConflict))
-		if err != nil {
-			return fmt.Errorf("import osm_ways: %w", err)
-		}
-
-		// Register region ownership in the junction table.
-		_, err = q.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO public.osm_way_regions (osm_id, region_id)
-			%s
-			ON CONFLICT DO NOTHING
-		`, regionRows(stagingSchema, "osm_ways")), regionID)
-		if err != nil {
-			return fmt.Errorf("import osm_way_regions: %w", err)
-		}
+	if err := importWays(ctx, q, stagingSchema, regionID); err != nil {
+		return err
 	}
 
 	// === All other tables: dynamic columns + source_region ===
@@ -256,5 +207,66 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		}
 	}
 	slog.Info("osm import: staging import complete", "region", regionID)
+	return nil
+}
+
+func importWays(ctx context.Context, q querier, stagingSchema, regionID string) error {
+	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
+	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
+	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
+	// DISTINCT ON collapses duplicates before ON CONFLICT DO UPDATE (SQLSTATE
+	// 21000). Prefer the ferry over the road regardless of physical order.
+	// The outer ORDER BY geom restores the spatial order that the deduplication
+	// destroys: neighbouring ways share heap pages, so bounding-box and
+	// nearest-way reads touch fewer of them.
+	wayCols, err := commonColumns(ctx, q, stagingSchema, "osm_ways")
+	if err != nil {
+		return fmt.Errorf("get way columns: %w", err)
+	}
+	if len(wayCols) == 0 {
+		return nil
+	}
+	colList := strings.Join(wayCols, ", ")
+
+	// Build ON CONFLICT update set: all columns except osm_id (conflict key).
+	var updateParts []string
+	for _, col := range wayCols {
+		if col != "osm_id" {
+			updateParts = append(updateParts, col+" = EXCLUDED."+col)
+		}
+	}
+	updateParts = append(updateParts, "length_m = EXCLUDED.length_m")
+	onConflict := strings.Join(updateParts, ", ")
+
+	// Seed new rows from the same file as a first import. Keep flags on
+	// conflict until the final refresh considers every remaining source.
+	columns, err := readImportColumns(ctx, q, "public.osm_ways")
+	if err != nil {
+		return fmt.Errorf("read way defaults: %w", err)
+	}
+	routeCols, err := commonColumns(ctx, q, stagingSchema, "osm_routes")
+	if err != nil {
+		return fmt.Errorf("get route columns: %w", err)
+	}
+	enrich := routeDefaultsMatch(columns) && slices.Contains(routeCols, "network")
+	rows, derived := wayRows(stagingSchema, colList, enrich)
+	_, err = q.Exec(ctx, fmt.Sprintf(`
+			INSERT INTO public.osm_ways (%s, %s)
+			%s
+			ON CONFLICT (osm_id) DO UPDATE SET %s
+		`, colList, strings.Join(derived, ", "), rows, onConflict))
+	if err != nil {
+		return fmt.Errorf("import osm_ways: %w", err)
+	}
+
+	// Register region ownership in the junction table.
+	_, err = q.Exec(ctx, fmt.Sprintf(`
+			INSERT INTO public.osm_way_regions (osm_id, region_id)
+			%s
+			ON CONFLICT DO NOTHING
+		`, regionRows(stagingSchema, "osm_ways")), regionID)
+	if err != nil {
+		return fmt.Errorf("import osm_way_regions: %w", err)
+	}
 	return nil
 }

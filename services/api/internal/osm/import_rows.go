@@ -28,9 +28,24 @@ func commonColumns(ctx context.Context, q querier, schema, table string) ([]stri
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func wayRows(schema, cols string, enrich bool) string {
+// A merge leaves nonmembers at their column defaults. Only precompute
+// flags on tables with the same defaults as the projection.
+func routeDefaultsMatch(columns []importColumn) bool {
+	expected := map[string]string{"is_cycleroute": "false", "is_hikeroute": "false", "cycleroute_network": "", "hikeroute_network": ""}
+	for _, col := range columns {
+		if def, ok := expected[col.name]; ok && def == col.def {
+			delete(expected, col.name)
+		}
+	}
+	return len(expected) == 0
+}
+
+// Keep the target column order with the SELECT used by both load paths.
+func wayRows(schema, cols string, enrich bool) (string, []string) {
+	derived := []string{"length_m"}
 	var flags, join string
 	if enrich {
+		derived = append(derived, "is_cycleroute", "cycleroute_network", "is_hikeroute", "hikeroute_network")
 		flags = `, COALESCE(f.cycle,false) AS is_cycleroute, f.cycle_net AS cycleroute_network,
 			COALESCE(f.hike,false) AS is_hikeroute, f.hike_net AS hikeroute_network`
 		join = " LEFT JOIN (" + routeFlags(schema, "") + ") f ON f.way_osm_id = latest.osm_id"
@@ -38,7 +53,7 @@ func wayRows(schema, cols string, enrich bool) string {
 	return fmt.Sprintf(`SELECT latest.*, ST_Length(latest.geom::geography) AS length_m%s
 		FROM (SELECT DISTINCT ON (osm_id) %s FROM %s.osm_ways
 		      ORDER BY osm_id, (highway = 'ferry') DESC, ctid DESC) latest%s
-		ORDER BY latest.geom`, flags, cols, schema, join)
+		ORDER BY latest.geom`, flags, cols, schema, join), derived
 }
 
 func regionRows(schema, table string) string {

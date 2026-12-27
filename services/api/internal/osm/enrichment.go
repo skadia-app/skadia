@@ -237,20 +237,8 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 
 	// Each argument-free Exec sends one simple query. SET LOCAL lasts only
 	// for that query's implicit transaction, including on error or cancel.
-	// Include previous members so removing the last route clears the flag.
-	// Membership and network are independent: an unranked route still counts.
-	previous := `UNION ALL
-			SELECT w.osm_id, '', NULL FROM osm_ways w
-			WHERE (w.is_cycleroute OR w.is_hikeroute OR w.cycleroute_network IS NOT NULL
-				OR w.hikeroute_network IS NOT NULL)` + bboxClause
-	_, err = conn.Exec(ctx, tuning+`
-		WITH best AS (`+routeFlags("", previous)+`)
-		UPDATE osm_ways w SET is_cycleroute = b.cycle, cycleroute_network = b.cycle_net,
-			is_hikeroute = b.hike, hikeroute_network = b.hike_net
-		FROM best b
-		WHERE w.osm_id = b.way_osm_id
-		  AND (w.is_cycleroute, w.cycleroute_network, w.is_hikeroute, w.hikeroute_network)
-			IS DISTINCT FROM (b.cycle, b.cycle_net, b.hike, b.hike_net)`+bboxClause)
+	previous := "UNION ALL SELECT w.osm_id, '', NULL FROM osm_ways w WHERE " + hasRouteFlags + bboxClause
+	_, err = conn.Exec(ctx, tuning+updateRouteFlags(routeFlags("", previous), bboxClause))
 	if err != nil {
 		return fmt.Errorf("enrichment route_membership: update: %w", err)
 	}
@@ -309,6 +297,18 @@ func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 const nonFerry = "highway <> 'ferry'"
+
+const hasRouteFlags = `(w.is_cycleroute OR w.is_hikeroute OR w.cycleroute_network IS NOT NULL
+	OR w.hikeroute_network IS NOT NULL)`
+
+func updateRouteFlags(best, bboxClause string) string {
+	return `UPDATE osm_ways w SET is_cycleroute = b.cycle, cycleroute_network = b.cycle_net,
+			is_hikeroute = b.hike, hikeroute_network = b.hike_net
+		FROM (` + best + `) b
+		WHERE w.osm_id = b.way_osm_id
+		  AND (w.is_cycleroute, w.cycleroute_network, w.is_hikeroute, w.hikeroute_network)
+			IS DISTINCT FROM (b.cycle, b.cycle_net, b.hike, b.hike_net)` + bboxClause
+}
 
 // The refresh also considers previous memberships, so it clears removed
 // flags. A first import only needs the rows in the staging schema.

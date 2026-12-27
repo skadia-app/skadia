@@ -28,7 +28,7 @@ func (p *Pipeline) mergeStagingRegion(ctx context.Context, conn *pgxpool.Conn, r
 	reporter.SetTotal(importTotal())
 
 	record := regionRecorder(regionID, pbfPath, config.Categories, importStart)
-	b := &importBuild{staging: stagingSchema, region: regionID, enrich: EnrichWays(config.Categories), swapWait: 10 * time.Minute}
+	b := &importBuild{staging: stagingSchema, region: regionID, swapWait: 10 * time.Minute}
 	published, mergeErr := p.publishOrMerge(ctx, conn, b, config.JobID, record, reporter)
 	if mergeErr != nil {
 		msg := "Merge fehlgeschlagen: " + mergeErr.Error()

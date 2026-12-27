@@ -41,7 +41,6 @@ func (b *importBuild) lockInput(ctx context.Context, tx pgx.Tx) error {
 type importBuild struct {
 	checkSchema             func(context.Context, pgx.Tx) error
 	schema, staging, region string
-	enrich                  bool
 	tables                  []buildTable
 	catalog                 importCatalog
 	tuning                  buildTuning
@@ -157,14 +156,12 @@ func (b *importBuild) planLoad(ctx context.Context, tx pgx.Tx, t *buildTable) er
 	var args []any
 	switch t.Name {
 	case "osm_ways":
-		if b.enrich && !t.routeDefaultsMatch() {
+		if !routeDefaultsMatch(t.columns) {
 			return fmt.Errorf("%w: route defaults differ", errUseMerge)
 		}
-		from = wayRows(b.staging, cols, b.enrich)
-		input = append(input, "length_m")
-		if b.enrich {
-			input = append(input, "is_cycleroute", "is_hikeroute", "cycleroute_network", "hikeroute_network")
-		}
+		var derived []string
+		from, derived = wayRows(b.staging, cols, true)
+		input = append(input, derived...)
 	case "osm_route_regions", "osm_way_regions":
 		table := "osm_ways"
 		if t.Name == "osm_route_regions" {
@@ -200,18 +197,6 @@ func (b *importBuild) planLoad(ctx context.Context, tx pgx.Tx, t *buildTable) er
 	t.load = "CREATE TABLE " + b.schema + "." + t.Name + " AS SELECT " + strings.Join(exprs, ",") + source
 	t.args = args
 	return nil
-}
-
-// A merge leaves nonmembers at their column defaults. Only precompute
-// flags on tables with the same defaults as the projection.
-func (t *buildTable) routeDefaultsMatch() bool {
-	expected := map[string]string{"is_cycleroute": "false", "is_hikeroute": "false", "cycleroute_network": "", "hikeroute_network": ""}
-	for _, col := range t.columns {
-		if def, ok := expected[col.name]; ok && def == col.def {
-			delete(expected, col.name)
-		}
-	}
-	return len(expected) == 0
 }
 
 // Do not evaluate defaults while loading. In particular nextval would
