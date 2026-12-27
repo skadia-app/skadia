@@ -122,6 +122,13 @@ func (s Snapshot) Normalized() (snapshot Snapshot, ok bool) {
 // current lacks. The default of a broad sport, such as indoor for training, says
 // nothing about a more specific one; only a machine always stands indoors.
 func (s Snapshot) NamesModifierMissingIn(current Snapshot) bool {
+	named := s.namedModifiers(current)
+	return named.IsElectric && !current.IsElectric ||
+		named.IsIndoor && !current.IsIndoor ||
+		named.IsVirtual && !current.IsVirtual
+}
+
+func (s Snapshot) namedModifiers(current Snapshot) Snapshot {
 	named := s
 	if s.Sport != current.Sport && s.Sport != "fitness_equipment" && s.broaderThan(current) {
 		implied, _ := Snapshot{Sport: s.Sport}.Normalized()
@@ -129,7 +136,5 @@ func (s Snapshot) NamesModifierMissingIn(current Snapshot) bool {
 		named.IsIndoor = s.IsIndoor && !implied.IsIndoor
 		named.IsVirtual = s.IsVirtual && !implied.IsVirtual
 	}
-	return named.IsElectric && !current.IsElectric ||
-		named.IsIndoor && !current.IsIndoor ||
-		named.IsVirtual && !current.IsVirtual
+	return named
 }
