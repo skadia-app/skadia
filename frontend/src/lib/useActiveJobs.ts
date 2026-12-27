@@ -222,7 +222,8 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
-  if (job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import') {
+  if (isActivityImport(job)) {
+    invalidateOpenPairs(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     invalidateGearReads(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
@@ -243,6 +244,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'data_import') {
+    invalidateOpenPairs(queryClient)
     invalidateImportedSportSettings(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     queryClient.invalidateQueries({ queryKey: ['tags'] })
@@ -261,7 +263,6 @@ export function invalidateQueriesForCompletedJob(
  */
 const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
-  'fusion_queue_compute',
   'stream_recompute',
   'activity_recompute',
   'activity_recompute_all',
@@ -270,6 +271,10 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'segment_effort_zones',
   'privacy_tracks',
 ])
+
+function isActivityImport(job: ActiveJob) {
+  return job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
+}
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
 const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
@@ -342,6 +347,8 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       const bulkRunEnded =
         (job.job_type === 'enrichment_backfill' ||
           job.job_type === 'data_import' ||
+          isActivityImport(job) ||
+          job.job_type === 'fusion_queue_compute' ||
           isRuleApplyJob(job) ||
           isSegmentRecalculationJob(job)) &&
         initialized &&

@@ -13,7 +13,8 @@ import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useNavigate, Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { Ban, X } from 'lucide-react'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { apiUpload } from '@/api/client'
@@ -782,6 +783,7 @@ function classifyMediaResult(item: MediaUploadResultItem | undefined): UploadOut
 
 function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
   const runRef = useRef<UploadRun | null>(null)
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -902,10 +904,11 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
           })
         }
       } finally {
+        if (run.entries.some(entry => entry.state === 'imported')) void invalidateOpenPairs(queryClient)
         runRef.current = null
       }
     },
-    [refetchQueueCount, t],
+    [refetchQueueCount, t, queryClient],
   )
 
   const cancelUploads = useCallback((index?: number) => {

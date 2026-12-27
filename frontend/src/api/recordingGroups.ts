@@ -1,5 +1,39 @@
+import type { ActivityPreview } from './activitySummary'
 import { apiClient } from './client'
 import type { RecordingGroup, RecordingGroupMember } from './types'
+
+export interface RecordingPreview extends ActivityPreview {
+  source_device?: string
+  source?: string
+  recording_device_name?: string
+  original_file_format?: string
+  is_primary: boolean
+  is_fused: boolean
+}
+
+export interface RecordingOverlap {
+  min_percent: number | null
+  max_percent: number | null
+  compared_pairs: number
+  possible_pairs: number
+}
+
+export interface GroupOverview {
+  id: string
+  recordings: RecordingPreview[]
+  overlap: RecordingOverlap
+}
+
+export interface GroupPage {
+  groups: GroupOverview[]
+  total: number
+}
+
+export const GROUP_PAGE_SIZE = 50
+
+export function fetchGroupOverview(offset: number, signal: AbortSignal) {
+  return apiClient<GroupPage>(`/recording-groups/overview?limit=${GROUP_PAGE_SIZE}&offset=${offset}`, { signal })
+}
 
 export interface RecordingGroupSportPayload {
   sport_type: string
@@ -7,14 +41,6 @@ export interface RecordingGroupSportPayload {
   is_electric?: boolean
   is_indoor?: boolean
   is_virtual?: boolean
-}
-
-export async function fetchRecordingGroups(limit?: number, offset?: number): Promise<RecordingGroup[]> {
-  const params = new URLSearchParams()
-  if (limit != null) params.set('limit', String(limit))
-  if (offset != null) params.set('offset', String(offset))
-  const qs = params.toString()
-  return apiClient<RecordingGroup[]>(`/recording-groups${qs ? `?${qs}` : ''}`)
 }
 
 export async function fetchRecordingGroup(id: string): Promise<RecordingGroup> {
@@ -63,17 +89,17 @@ export async function createRecordingGroup(activityIds: string[]): Promise<Pick<
 
 /**
  * Add an activity to an existing recording group.
- * Idempotent: 200 if already a member.
+ * With confirmed members a changed set returns 409 groups_changed.
  * Throws ApiError with status 409 if the activity belongs to a different group,
  * with the code multisport_leg if it is a leg of a multisport activity, and with
  * fusion_busy while another fusion operation of the user runs.
  * Status 400 with the code fusion_source means that it was merged into another
  * activity.
  */
-export async function addGroupMember(groupId: string, activityId: string): Promise<void> {
+export async function addGroupMember(groupId: string, activityId: string, confirmed: string[]): Promise<void> {
   return apiClient<void>(`/recording-groups/${groupId}/members`, {
     method: 'POST',
-    body: { activity_id: activityId },
+    body: { activity_id: activityId, activity_ids: confirmed },
   })
 }
 

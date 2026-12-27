@@ -393,13 +393,16 @@ func (h *Handler) MergeRecordingGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 type addGroupMemberRequest struct {
-	ActivityID string `json:"activity_id"`
+	ActivityID  string   `json:"activity_id"`
+	ActivityIDs []string `json:"activity_ids,omitempty"`
 }
 
 // AddGroupMember godoc
 // POST /api/v1/recording-groups/{id}/members
 // Body: {"activity_id": "uuid"}
-// Idempotent: returns 200 OK if the activity is already a member of this group.
+// Optional activity_ids lists the current members before the addition.
+// If supplied, a different membership returns 409 groups_changed.
+// Otherwise returns 200 OK even if the activity is already a member.
 // Returns 409 Conflict if the activity already belongs to a different group, and
 // with the code multisport_leg if it is a leg of a multisport activity. That
 // also applies to a leg that has been a member since before legs were rejected.
@@ -443,7 +446,14 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.DB.JoinRecordingGroup(r.Context(), userID, groupID, body.ActivityID); err != nil {
+	var confirmed []string
+	if body.ActivityIDs != nil {
+		confirmed, ok = recordingActivityIDs(w, r, body.ActivityIDs)
+		if !ok {
+			return
+		}
+	}
+	if _, err := h.DB.JoinConfirmedRecordingGroup(r.Context(), userID, groupID, body.ActivityID, confirmed); err != nil {
 		writeRecordingGroupError(w, r, "add recording group member", err)
 		return
 	}

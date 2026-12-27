@@ -1,152 +1,94 @@
-import { useEffect, useEffectEvent, useId, useRef } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useRef, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { ApiError } from '@/api/client'
-import { fetchRecordingGroup } from '@/api/recordingGroups'
-import type { RecordingGroupMember } from '@/api/types'
+import type { RecordingCase, RecordingCases } from '@/api/importWizard'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
-import { FALLBACK_LANGUAGE, isSupportedLanguage } from '@/i18n/languages'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDate } from '@/lib/format'
-import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { recordingGroupErrorText } from '@/lib/recordingGroupError'
-import { activitySportTuple, sportConflictTupleLabel } from '@/lib/sportConflict'
 import { useToast } from '@/lib/toast'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import type { useGroupRecordings } from './useGroupRecordings'
-
-const MERGE_TOASTS = 'recording-group-merge'
+import { hasBothPrimaries, RecordingComparison, secondaryButton } from './RecordingCard'
+import { useGroupLink, type useGroupRecordings } from './useGroupRecordings'
 
 interface Props {
-  target: string
-  source: string
+  initial: RecordingCase
+  reload: () => Promise<RecordingCases | undefined>
   mergeGroups: ReturnType<typeof useGroupRecordings>['mergeGroups']
   locked: boolean
   onClose: (focus: 'pair' | 'queue') => void
 }
 
-function Recording({ member }: { member: RecordingGroupMember }) {
-  const { t, i18n } = useTranslation()
-  const { formatDistanceCompact, formatElevation } = useUnitFormatters()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
-  return (
-    <li className="py-2 text-sm wrap-anywhere">
-      <p className="font-medium">{displayActivityTitle(member, t('common.untitled'))}</p>
-      <div className="flex flex-wrap justify-between gap-x-3 text-xs text-neutral-600 dark:text-neutral-300">
-        <span>{member.sport_type ? sportConflictTupleLabel(activitySportTuple(member), language) : '—'}</span>
-        <span>
-          {member.started_at
-            ? fmtDate(member.started_at, { dateStyle: 'short', timeStyle: 'short' }, member.timezone, i18n.language)
-            : '—'}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-x-4 text-xs tabular-nums">
-        <span>
-          <span className="sr-only">{t('analyticsTrainingStats.metrics.distance')} </span>
-          {formatDistanceCompact(member.distance_m, 2)}
-        </span>
-        <span>
-          <span className="sr-only">{t('analyticsTrainingStats.metrics.elevationGain')} </span>
-          <span aria-hidden="true">↑ </span>
-          {formatElevation(member.elevation_gain_m)}
-        </span>
-      </div>
-    </li>
-  )
-}
-
-export default function MergeRecordingGroupsDialog({ target, source, mergeGroups, locked, onClose }: Props) {
+export default function MergeRecordingGroupsDialog({ initial, reload, mergeGroups, locked, onClose }: Props) {
   const { t } = useTranslation()
-  const { addToast, clearGroup } = useToast()
-  const navigate = useNavigate()
-  const client = useQueryClient()
+  const { addToast } = useToast()
+  const showGroup = useGroupLink()
   const titleId = useId()
   const descriptionId = useId()
   const list = useRef<HTMLDivElement>(null)
+  // Never update a confirmation from background polling. After a conflict
+  // only the result of a fresh read can replace both sides together.
+  const [snapshot, setSnapshot] = useState<RecordingCase | null>(initial)
+  const [reading, setReading] = useState(false)
+  const [changed, setChanged] = useState(false)
+  const [target, source] = initial.sides.map(side => side.group_id!)
 
-  // Keep the exact confirmation snapshot through background refreshes. A
-  // conflict replaces both sides together, never one side of the old list.
-  const snapshot = useQuery({
-    queryKey: ['recording-group', target, 'merge', source],
-    // An initial error has no static data yet. Refresh the queue without
-    // retrying this request until the user explicitly asks for it.
-    enabled: query => query.state.status !== 'error',
-    queryFn: async () => {
-      const groups = await Promise.all([fetchRecordingGroup(target), fetchRecordingGroup(source)])
-      // The two detail reads may straddle another change. Never offer a
-      // confirmation for a group without its primary in the list.
-      if (groups.some(group => !group.members?.some(m => m.activity_id === group.primary_activity_id))) {
-        throw new Error('Incomplete recording group')
-      }
-      return groups
-    },
-    staleTime: 'static',
-    gcTime: 0,
-    retry: false,
-  })
-  const showError = (error: unknown) => {
-    const gone = error instanceof ApiError && error.status === 404
-    const text = recordingGroupErrorText(
-      error,
-      t,
-      { title: gone ? t('groupMerge.gone') : t('groupMerge.failed') },
-      { title: t('groupMerge.busy') },
-    )
-    addToast({ type: 'error', ...text, duration: 0 })
-    onClose(gone ? 'queue' : 'pair')
+  async function replaceSnapshot() {
+    setSnapshot(null)
+    setReading(true)
+    const page = await reload()
+    if (!list.current) return
+    setReading(false)
+    const next = page?.cases.find(item => item.key === initial.key)
+    if (page && (!next || next.blocked)) {
+      addToast({
+        type: 'warning',
+        title: next?.blocked ? t('recordingCards.blocked') : t('recordingCards.changed'),
+        duration: 0,
+      })
+      onClose('queue')
+      return
+    }
+    if (next) {
+      setSnapshot(next)
+      setChanged(true)
+    }
+    list.current.scrollTop = 0
+    list.current.focus()
   }
-  const onLoadFailed = useEffectEvent((error: Error) => {
-    invalidateAfterFusion(client, {})
-    if (error instanceof ApiError && error.status === 404) showError(error)
-  })
-  useEffect(() => {
-    if (snapshot.isError) onLoadFailed(snapshot.error)
-  }, [snapshot.isError, snapshot.error])
 
   const merge = useMutation({
-    mutationFn: (members: RecordingGroupMember[]) =>
+    mutationFn: (value: RecordingCase) =>
       mergeGroups(
         target,
         source,
-        members.map(m => m.activity_id),
+        value.sides.flatMap(side => side.recordings.map(r => r.id)),
+        replaceSnapshot,
       ),
-    onSuccess: (group, members) => {
-      const primary = members.find(m => m.activity_id === group.primary_activity_id)
-      // The previous link may point to the group that just disappeared.
-      clearGroup(MERGE_TOASTS)
-      addToast({
-        type: 'success',
-        group: MERGE_TOASTS,
-        title: t('groupMerge.success'),
-        message: primary && t('groupMerge.counts', { name: displayActivityTitle(primary, t('common.untitled')) }),
-        // The triggering row disappears. Keep the link available for keyboard navigation.
-        duration: 0,
-        action: {
-          label: t('workshopOperations.duplicateReview.viewGroup'),
-          onClick: () => navigate(`/activities/group/${group.id}`),
-        },
-      })
+    onSuccess: (group, value) => {
+      const primary = value.sides.flatMap(side => side.recordings).find(r => r.id === group.primary_activity_id)
+      showGroup(
+        group.id,
+        t('groupMerge.success'),
+        primary && t('groupMerge.counts', { name: displayActivityTitle(primary, t('common.untitled')) }),
+      )
       onClose('queue')
     },
-    onError: async err => {
+    onError: err => {
       const code = err instanceof ApiError ? err.json?.code : undefined
-      if (code === 'groups_changed') {
-        await snapshot.refetch()
-        if (list.current) {
-          list.current.scrollTop = 0
-          list.current.focus()
-        }
-        return
-      }
-      if (code === 'primary_hidden') return
-      showError(err)
+      if (code === 'groups_changed' || code === 'primary_hidden' || code === 'fusion_busy') return
+      const gone = err instanceof ApiError && err.status === 404
+      const text = recordingGroupErrorText(err, t, { title: gone ? t('groupMerge.gone') : t('groupMerge.failed') })
+      addToast({ type: 'error', ...text, duration: 0 })
+      onClose(gone ? 'queue' : 'pair')
     },
   })
   const code = merge.error instanceof ApiError ? merge.error.json?.code : undefined
-  const ready = snapshot.isSuccess && !snapshot.isFetching && !locked && !merge.isPending
-  const hidden = code === 'primary_hidden'
+  const missingPrimary = snapshot && !hasBothPrimaries(snapshot)
+  const primaryBlocked = missingPrimary || code === 'primary_hidden'
+  const pending = merge.isPending || reading
+  const ready = snapshot && !pending && !locked && !primaryBlocked
 
   return (
     <ModalShell
@@ -155,7 +97,8 @@ export default function MergeRecordingGroupsDialog({ target, source, mergeGroups
       }}
       ariaLabelledBy={titleId}
       ariaDescribedBy={descriptionId}
-      className="flex max-h-[92dvh] w-[calc(100%-1.5rem)] flex-col overflow-hidden p-0"
+      maxWidth="max-w-3xl"
+      className="flex max-h-[92dvh] w-[calc(100%-1.5rem)] flex-col overflow-hidden p-0 wrap-anywhere"
     >
       <h2 id={titleId} className="px-4 pt-4 text-lg font-semibold">
         {t('groupMerge.question')}
@@ -165,80 +108,61 @@ export default function MergeRecordingGroupsDialog({ target, source, mergeGroups
         tabIndex={0}
         role="region"
         aria-label={t('workshopOperations.fusionQueue.title')}
-        className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-DEFAULT"
+        className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-DEFAULT"
       >
-        <p id={descriptionId} className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
+        <p id={descriptionId} className="mt-1 mb-3 text-sm text-neutral-600 dark:text-neutral-300">
           {t('groupMerge.explanation')}
         </p>
-        {snapshot.isError ? (
-          <div className="mt-3 text-sm">
-            <p role="alert" className="text-red-700 dark:text-red-300">
-              {t('groupMerge.loadFailed')}
-            </p>
-            <button
-              type="button"
-              className="mt-2 cursor-pointer text-accent-DEFAULT hover:underline"
-              disabled={snapshot.isFetching}
-              onClick={() => void snapshot.refetch()}
-            >
-              {t('common.retry')}
-            </button>
-          </div>
-        ) : snapshot.isPending || snapshot.isFetching ? (
-          <p role="status" className="mt-4 flex items-center gap-2 text-sm">
+        {reading ? (
+          <p role="status" className="flex items-center gap-2">
             <Spinner />
             {t('common.loading')}
           </p>
+        ) : snapshot ? (
+          <RecordingComparison value={snapshot} />
         ) : (
-          snapshot.data.map((group, index) => (
-            <section key={group.id} className="mt-4">
-              <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 border-b border-neutral-200 pb-1 text-sm font-semibold dark:border-neutral-700">
-                {t('groupMerge.group', { number: index + 1 })}
-                <span className="text-xs font-normal text-neutral-600 dark:text-neutral-400">
-                  {t('workshopOperations.recordingGroup.recordingCount', { count: group.members.length })}
-                </span>
-              </h3>
-              <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {group.members.map(member => (
-                  <Recording key={member.activity_id} member={member} />
-                ))}
-              </ul>
-            </section>
-          ))
+          <div className="text-sm">
+            <p role="alert" className="text-red-700 dark:text-red-300">
+              {t('groupMerge.loadFailed')}
+            </p>
+            <button type="button" className={secondaryButton} disabled={pending} onClick={() => void replaceSnapshot()}>
+              {t('common.retry')}
+            </button>
+          </div>
         )}
       </div>
-      <div className="border-t border-neutral-200 p-4 dark:border-neutral-700">
-        {code === 'groups_changed' && !snapshot.isError && (
-          <p role="alert" className="mb-3 text-sm font-medium">
-            {t('groupMerge.changed')}
+      <div className="max-h-[45dvh] shrink-0 overflow-y-auto border-t border-neutral-200 p-3 dark:border-neutral-700">
+        {changed && snapshot && (
+          <p role="alert" className="mb-2 text-sm font-medium">
+            {t(primaryBlocked ? 'recordingCards.changed' : 'groupMerge.changed')}
           </p>
         )}
-        {hidden && (
-          <div role="alert" className="mb-3 text-sm">
-            {t('groupMerge.hidden')}
+        {code === 'fusion_busy' && (
+          <p role="alert" className="mb-2 text-sm">
+            {t('groupMerge.busy')}
+          </p>
+        )}
+        {primaryBlocked && (
+          <div role="alert" className="mb-2 text-sm">
+            {missingPrimary ? t('groupMerge.noPrimary') : t('groupMerge.hidden')}
             <div className="mt-1 flex gap-4">
-              {[target, source].map((id, index) => (
+              {[target, source].map((id, i) => (
                 <Link key={id} className="text-accent-DEFAULT underline" to={`/activities/group/${id}`}>
-                  {t('groupMerge.group', { number: index + 1 })}
+                  {t('groupMerge.group', { number: i + 1 })}
                 </Link>
               ))}
             </div>
           </div>
         )}
         <div className="flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            disabled={merge.isPending}
-            onClick={() => onClose('pair')}
-            className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
-          >
+          <button type="button" disabled={merge.isPending} onClick={() => onClose('pair')} className={secondaryButton}>
             {t('common.cancel')}
           </button>
           <button
             type="button"
-            disabled={!ready || hidden}
+            disabled={!ready}
             onClick={() => {
-              if (ready) merge.mutate(snapshot.data.flatMap(group => group.members))
+              if (ready) merge.mutate(snapshot)
             }}
             className="flex cursor-pointer items-center gap-2 rounded-lg bg-accent-DEFAULT px-3 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-50"
           >

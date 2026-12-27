@@ -1,80 +1,70 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { dismissFusionCandidate, restoreFusionCandidate } from '@/api/importWizard'
+import { dismissFusionCandidate, restoreFusionCandidate, type CasePair } from '@/api/importWizard'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
 import { useToast } from '@/lib/toast'
 
-/** The messages about the last pair that was kept separate. */
 const UNDO_TOASTS = 'fusion-pair-undo'
 
-/**
- * Keeps the two recordings of an open pair separate and offers undo for the
- * last pair. The message outlives the row and the page, and so does undo.
- * `isSaving` covers both while the page stays open: an undo that is clicked after
- * the page was left and opened again does not lock the rows of the new page. It
- * ends when a visible fusion queue has been reloaded, also when that failed:
- * before that it still lists the old state.
- */
+/** Only the server's displayed pairs, in their original orientation, belong
+ * to this answer. Undo can start before the preceding reload finishes. */
 export function useKeepSeparate() {
-  const queryClient = useQueryClient()
+  const client = useQueryClient()
   const { t } = useTranslation()
   const { addToast, clearGroup } = useToast()
-  // A number, because undo can start while the answer is still being saved.
   const [running, setRunning] = useState(0)
 
-  async function save(action: () => Promise<void>) {
+  function undoAction(pairs: CasePair[]) {
+    return { label: t('common.undo'), onClick: () => void save(pairs, true) }
+  }
+
+  function reportFailure(undo: boolean, failed: CasePair[], saved: CasePair[]) {
+    const title = undo
+      ? t('workshopOperations.fusionQueue.toasts.restoreFailedTitle')
+      : t('workshopOperations.fusionQueue.toasts.dismissFailedTitle')
+    const message = undo
+      ? t('workshopOperations.fusionQueue.toasts.restoreFailedMessage')
+      : t('workshopOperations.fusionQueue.toasts.dismissFailedMessage')
+    // After a partial dismissal undo the saved pairs. After a partial
+    // restore only the pairs still dismissed need another attempt.
+    const dismissed = undo ? failed : saved
+    addToast({
+      type: 'error',
+      title,
+      message: saved.length
+        ? t('recordingCards.partial', { count: failed.length, total: failed.length + saved.length })
+        : message,
+      duration: 0,
+      group: UNDO_TOASTS,
+      action: dismissed.length ? undoAction(dismissed) : undefined,
+    })
+  }
+
+  async function save(pairs: CasePair[], undo: boolean) {
     setRunning(count => count + 1)
-    await action()
-    setRunning(count => count - 1)
-  }
-
-  async function restore(activityIdA: string, activityIdB: string) {
     try {
-      await restoreFusionCandidate(activityIdA, activityIdB)
-    } catch {
-      // The message with undo closed on the click, so this one offers it again.
-      addToast({
-        type: 'error',
-        title: t('workshopOperations.fusionQueue.toasts.restoreFailedTitle'),
-        message: t('workshopOperations.fusionQueue.toasts.restoreFailedMessage'),
-        duration: 0,
-        group: UNDO_TOASTS,
-        action: undoAction(activityIdA, activityIdB),
-      })
-      return
-    }
-    await invalidateOpenPairs(queryClient)
-  }
-
-  function undoAction(activityIdA: string, activityIdB: string) {
-    return { label: t('common.undo'), onClick: () => void save(() => restore(activityIdA, activityIdB)) }
-  }
-
-  async function dismiss(activityIdA: string, activityIdB: string) {
-    try {
-      await dismissFusionCandidate(activityIdA, activityIdB)
-      clearGroup(UNDO_TOASTS)
-      addToast({
-        type: 'info',
-        title: t('workshopOperations.fusionQueue.toasts.dismissed'),
-        duration: 8000,
-        group: UNDO_TOASTS,
-        action: undoAction(activityIdA, activityIdB),
-      })
-      await invalidateOpenPairs(queryClient)
-    } catch {
-      addToast({
-        type: 'error',
-        title: t('workshopOperations.fusionQueue.toasts.dismissFailedTitle'),
-        message: t('workshopOperations.fusionQueue.toasts.dismissFailedMessage'),
-        duration: 0,
-      })
+      const write = undo ? restoreFusionCandidate : dismissFusionCandidate
+      const results = await Promise.allSettled(pairs.map(p => write(p.activity_id_a, p.activity_id_b)))
+      const failed = pairs.filter((_, i) => results[i].status === 'rejected')
+      const saved = pairs.filter((_, i) => results[i].status === 'fulfilled')
+      if (!undo && saved.length) clearGroup(UNDO_TOASTS)
+      if (failed.length) {
+        reportFailure(undo, failed, saved)
+      } else if (!undo) {
+        addToast({
+          type: 'info',
+          title: t('workshopOperations.fusionQueue.toasts.dismissed'),
+          duration: 8000,
+          group: UNDO_TOASTS,
+          action: undoAction(pairs),
+        })
+      }
+      await invalidateOpenPairs(client)
+    } finally {
+      setRunning(count => count - 1)
     }
   }
 
-  return {
-    isSaving: running > 0,
-    keepSeparate: (activityIdA: string, activityIdB: string) => save(() => dismiss(activityIdA, activityIdB)),
-  }
+  return { isSaving: running > 0, keepSeparate: (pairs: CasePair[]) => save(pairs, false) }
 }

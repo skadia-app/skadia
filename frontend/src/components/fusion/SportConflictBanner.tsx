@@ -1,3 +1,4 @@
+import type { RecordingGroupMember } from '@/api/types'
 import { useTranslation } from 'react-i18next'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
@@ -10,6 +11,32 @@ export interface SportConflictChoice {
   isElectric?: boolean
   isIndoor?: boolean
   isVirtual?: boolean
+}
+
+type GroupSport = Pick<RecordingGroupMember, 'sport_type' | 'sub_type' | 'is_electric' | 'is_indoor' | 'is_virtual'>
+
+function sportChoice(member: GroupSport): SportConflictChoice {
+  const suffix = [member.is_electric ? 'e' : '', member.is_indoor ? 'i' : '', member.is_virtual ? 'v' : '']
+    .filter(Boolean)
+    .join('')
+  return {
+    key: `${member.sport_type}:${member.sub_type ?? ''}:${suffix}`,
+    sportType: member.sport_type,
+    subType: member.sub_type,
+    isElectric: member.is_electric,
+    isIndoor: member.is_indoor,
+    isVirtual: member.is_virtual,
+  }
+}
+
+export function groupSportChoices(members: GroupSport[]): SportConflictChoice[] {
+  const choices = new Map<string, SportConflictChoice>()
+  for (const member of members) {
+    if (member.sport_type === 'multisport') continue
+    const choice = sportChoice(member)
+    choices.set(choice.key, choice)
+  }
+  return [...choices.values()]
 }
 
 interface SportConflictBannerProps {
@@ -50,9 +77,10 @@ export default function SportConflictBanner({
           return (
             <button
               key={choice.key}
+              aria-pressed={selectedKey === choice.key}
               onClick={() => onSelect(choice)}
               disabled={isSaving}
-              className={`flex-1 max-md:basis-28 rounded-lg max-md:px-2 py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`min-w-0 wrap-anywhere flex-1 max-md:basis-28 rounded-lg max-md:px-2 py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 selectedKey === choice.key
                   ? 'border-amber-400 bg-amber-100 dark:bg-amber-800/40 text-amber-800 dark:text-amber-300 font-medium'
                   : 'border-transparent bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-amber-300'

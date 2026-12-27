@@ -14,6 +14,8 @@ interface ErrorText {
 export function recordingGroupErrorText(err: unknown, t: TFunction, fallback: ErrorText, busy?: ErrorText): ErrorText {
   if (!(err instanceof ApiError)) return fallback
   switch (err.json?.code) {
+    case 'groups_changed':
+      return { title: t('recordingCards.changed') }
     case 'fusion_busy':
       return (
         busy ?? {

@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import ActivityFilters from '@/components/ActivityFilters'
 import { Pill } from '@/components/ui/Pill'
-import { openPairCountLabel } from '@/lib/openFusionPairs'
 import type { useActivitiesListing } from './useActivitiesListing'
 import { fmtNumber } from '@/lib/format'
 
@@ -16,7 +15,7 @@ interface ActivityListHeaderProps {
     Listing,
     | 'activities'
     | 'total'
-    | 'openPairCount'
+    | 'openCaseCount'
     | 'isFetching'
     | 'searchInput'
     | 'handleSearchChange'
@@ -37,7 +36,7 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
   const {
     activities,
     total,
-    openPairCount,
+    openCaseCount,
     isFetching,
     searchInput,
     handleSearchChange,
@@ -52,16 +51,16 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
     isInfinite,
   } = listing
   return (
-    <div className="flex items-center justify-between mb-4">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('activities.page.title')}</h1>
         {total != null && (
           <span className="text-sm text-neutral-400">
             {t('activities.page.total', { total: fmtNumber(total, {}, i18n.language) })}
           </span>
         )}
-        {openPairCount > 0 && (
-          <Link to="/workshop/fusion">
+        {openCaseCount > 0 && (
+          <Link to="/workshop/fusion" title={t('recordingCards.tooltip', { count: openCaseCount })}>
             {/* active={false} (default): notification badge, not user selection.
                   Appearance is className-only, avoiding accent-border conflicts. */}
             <Pill
@@ -71,8 +70,8 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
               className="whitespace-nowrap bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:hover:bg-orange-900/50 transition-colors"
             >
               {t('activities.page.fusionCandidates', {
-                count: openPairCount,
-                displayCount: openPairCountLabel(openPairCount),
+                count: openCaseCount,
+                displayCount: fmtNumber(openCaseCount),
               })}
             </Pill>
           </Link>

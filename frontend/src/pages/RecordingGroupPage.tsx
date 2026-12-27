@@ -28,7 +28,7 @@ import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
-import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
+import SportConflictBanner, { groupSportChoices } from '@/components/fusion/SportConflictBanner'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDateMedium } from '@/lib/format'
 
@@ -321,26 +321,7 @@ export default function RecordingGroupPage() {
 
   // ── Sport type conflict detection ─────────────────────────────────────────
 
-  const uniqueSportChoices = useMemo<SportConflictChoice[]>(() => {
-    if (!group) return []
-    const choices = new Map<string, SportConflictChoice>()
-    for (const m of group.members) {
-      if (m.sport_type === 'multisport') continue
-      const suffix = [m.is_electric ? 'e' : '', m.is_indoor ? 'i' : '', m.is_virtual ? 'v' : '']
-        .filter(Boolean)
-        .join('')
-      const key = `${m.sport_type}:${m.sub_type ?? ''}:${suffix}`
-      choices.set(key, {
-        key,
-        sportType: m.sport_type,
-        subType: m.sub_type,
-        isElectric: m.is_electric,
-        isIndoor: m.is_indoor,
-        isVirtual: m.is_virtual,
-      })
-    }
-    return [...choices.values()]
-  }, [group])
+  const uniqueSportChoices = useMemo(() => groupSportChoices(group?.members ?? []), [group])
 
   const hasSportTypeConflict = uniqueSportChoices.length > 1
   const selectedSportChoiceKey =

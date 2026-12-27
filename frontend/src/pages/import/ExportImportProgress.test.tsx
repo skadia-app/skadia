@@ -17,14 +17,7 @@ const job: ExportImportJob = {
 
 function show(changes: Partial<ExportImportJob>) {
   return render(
-    <ExportImportProgress
-      jobId="job-1"
-      job={{ ...job, ...changes }}
-      importing={false}
-      importError={null}
-      log={[]}
-      fusionCount={null}
-    />,
+    <ExportImportProgress jobId="job-1" job={{ ...job, ...changes }} importing={false} importError={null} log={[]} />,
   )
 }
 

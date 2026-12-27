@@ -1,10 +1,10 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { getFusionQueue, type ScanResult, type ImportOptions } from '@/api/importWizard'
+import { type ScanResult, type ImportOptions } from '@/api/importWizard'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
-import { ExportImportProgress } from './ExportImportProgress'
+import { ExportImportProgress, ImportCaseSummary } from './ExportImportProgress'
 import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
 import { importReasonLabel, importRequestReason, isImportUploadBusy } from '@/lib/importDiagnostics'
@@ -63,8 +63,6 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   const [uploadBusy, setUploadBusy] = useState(false)
   const { log, appendLog, clearLog } = useImportJobLog()
 
-  const [fusionSummary, setFusionSummary] = useState<{ jobId: string; count: number } | null>(null)
-
   const lastModuleRef = useRef<string | null>(null)
 
   useImportJobPolling(jobId, source.fetchJob, j => {
@@ -100,20 +98,6 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   })
 
   useImportJobCompletion(job, setImporting)
-
-  // A completion lookup belongs only to the job that initiated it.
-  useEffect(() => {
-    if (job?.status !== 'completed') return
-    const lifetime = new AbortController()
-    getFusionQueue(5, lifetime.signal)
-      .then(resp => {
-        if (!lifetime.signal.aborted) setFusionSummary({ jobId: job.id, count: resp.items.length })
-      })
-      .catch(() => {
-        if (!lifetime.signal.aborted) setFusionSummary(null)
-      })
-    return () => lifetime.abort()
-  }, [job])
 
   function reportScanError(error: unknown) {
     const reason = importRequestReason(error)
@@ -170,7 +154,6 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
     setJob(null)
     setJobId(null)
     clearLog()
-    setFusionSummary(null)
     lastModuleRef.current = null
 
     try {
@@ -361,15 +344,10 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
         )}
 
         {phase === 'import' && (
-          <ExportImportProgress
-            jobId={jobId}
-            job={job}
-            importing={importing}
-            importError={importError}
-            log={log}
-            fusionCount={job?.status === 'completed' && fusionSummary?.jobId === job.id ? fusionSummary.count : null}
-          />
+          <ExportImportProgress jobId={jobId} job={job} importing={importing} importError={importError} log={log} />
         )}
+
+        {phase === 'import' && job?.status === 'completed' && <ImportCaseSummary key={job.id} />}
 
         {phase === 'import' && importError && uploadBusy && (
           <button

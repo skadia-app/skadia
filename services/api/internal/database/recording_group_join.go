@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -61,8 +62,68 @@ func lockRecordingGroupCandidatesTx(ctx context.Context, tx pgx.Tx, userID strin
 	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
 }
 
-func lockRecordingGroupJoinTx(ctx context.Context, tx pgx.Tx, userID, groupID string, activityIDs []string) error {
-	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false, activityIDs...); err != nil {
+type confirmedMembers struct {
+	ids    []string
+	origin map[string]string
+}
+
+func (m confirmedMembers) hasPrimary(g *RecordingGroup) bool {
+	return g != nil && g.PrimaryActivityID != nil && m.origin[*g.PrimaryActivityID] == g.ID
+}
+
+// Group locks fence inserts. Lock the memberships against removal as well,
+// and check ownership of every actual member, including ones omitted by the caller.
+func lockConfirmedMembersTx(ctx context.Context, tx pgx.Tx, userID string, groups, confirmed, joining []string) (confirmedMembers, error) {
+	var m confirmedMembers
+	rows, err := tx.Query(ctx, `SELECT activity_id::text, group_id::text FROM recording_group_members
+		WHERE group_id = ANY($1::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`, groups)
+	if err != nil {
+		return m, err
+	}
+	m.origin = make(map[string]string)
+	var activity, group string
+	if _, err := pgx.ForEachRow(rows, []any{&activity, &group}, func() error {
+		m.ids = append(m.ids, activity)
+		m.origin[activity] = group
+		return nil
+	}); err != nil {
+		return m, fmt.Errorf("lock group memberships: %w", err)
+	}
+	// Include the prospective member in the same activity lock order, but
+	// compare only existing members. A retry may already be a member.
+	activities := slices.Clone(m.ids)
+	for _, id := range joining {
+		if _, exists := m.origin[id]; !exists {
+			activities = append(activities, id)
+		}
+	}
+	if err := lockRecordingGroupActivitiesTx(ctx, tx, userID, nil, activities, "FOR UPDATE OF a NOWAIT"); err != nil {
+		// In a merge every activity came from the groups themselves.
+		// A join also has a caller-supplied activity that can disappear.
+		if len(joining) == 0 && errors.Is(err, ErrActivityNotFound) {
+			return m, ErrNotFound
+		}
+		return m, err
+	}
+	if !slices.Equal(m.ids, slices.Sorted(slices.Values(confirmed))) {
+		return m, ErrRecordingGroupsChanged
+	}
+	return m, nil
+}
+
+func lockRecordingGroupJoinTx(ctx context.Context, tx pgx.Tx, userID, groupID string, activityIDs, confirmed []string) error {
+	if confirmed != nil {
+		groups := []string{groupID}
+		if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE"); err != nil {
+			return err
+		}
+		if _, err := lockConfirmedMembersTx(ctx, tx, userID, groups, confirmed, activityIDs); err != nil {
+			if IsRecordingGroupBusy(err) {
+				return ErrFusionOperationInProgress
+			}
+			return err
+		}
+	} else if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false, activityIDs...); err != nil {
 		return err
 	}
 	return checkRecordingGroupCandidatesTx(ctx, tx, activityIDs)
@@ -143,8 +204,14 @@ func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []
 // ErrFusionOperationInProgress, ErrActivityNotFound, ErrFusionSource,
 // ErrMultisportLeg or ErrInOtherRecordingGroup when the activity cannot join.
 func (db *DB) JoinRecordingGroup(ctx context.Context, userID, groupID, activityID string) (bool, error) {
+	return db.JoinConfirmedRecordingGroup(ctx, userID, groupID, activityID, nil)
+}
+
+// JoinConfirmedRecordingGroup compares the displayed members under lock.
+// Only a nil list skips confirmation for callers without a snapshot.
+func (db *DB) JoinConfirmedRecordingGroup(ctx context.Context, userID, groupID, activityID string, confirmed []string) (bool, error) {
 	joined, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
-		if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, []string{activityID}); err != nil {
+		if err := lockRecordingGroupJoinTx(ctx, tx, userID, groupID, []string{activityID}, confirmed); err != nil {
 			return false, err
 		}
 		var isMember bool

@@ -71,7 +71,6 @@ describe('importCurrentModuleLabel and ExportImportProgress', () => {
         importing={true}
         importError={null}
         log={[]}
-        fusionCount={null}
       />,
     )
 

@@ -1,154 +1,94 @@
-import { useEffect, useRef } from 'react'
+import { memo, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { RecordingPreview } from '@/api/recordingGroups'
+import { getSourceColor } from '@/lib/comparisonColors'
+import { lngToWorldX, latToWorldY } from '@/lib/webMercator'
 
-export interface MiniMapTrack {
-  points: Array<{ lat: number; lng: number }>
-  color: string
-  label?: string
-}
-
-interface QueueMiniMapProps {
-  tracks: MiniMapTrack[]
-  height?: number
-  className?: string
-}
-
-// Mercator projection: lng → x, lat → y (pixel space)
-function mercatorX(lng: number): number {
-  return lng
-}
-
-function mercatorY(lat: number): number {
-  // Simple linear approximation is fine for small areas
-  return -lat
-}
-
-function drawTracks(canvas: HTMLCanvasElement, tracks: MiniMapTrack[]) {
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-
-  const dpr = window.devicePixelRatio || 1
-  const w = canvas.offsetWidth
-  const h = canvas.offsetHeight
-  if (w === 0 || h === 0) return
-
-  canvas.width = w * dpr
-  canvas.height = h * dpr
-  ctx.scale(dpr, dpr)
-
-  // Clear with light gray background
-  ctx.fillStyle = '#f1f5f1'
-  ctx.fillRect(0, 0, w, h)
-
-  // Collect all points
-  const allPoints = tracks.flatMap(t => t.points)
-  if (allPoints.length === 0) return
-
-  // Compute bounds in projected space
-  const xs = allPoints.map(p => mercatorX(p.lng))
-  const ys = allPoints.map(p => mercatorY(p.lat))
-  const minX = Math.min(...xs)
-  const maxX = Math.max(...xs)
-  const minY = Math.min(...ys)
-  const maxY = Math.max(...ys)
-
-  const pad = 12
-  const scaleW = maxX === minX ? 1 : (w - pad * 2) / (maxX - minX)
-  const scaleH = maxY === minY ? 1 : (h - pad * 2) / (maxY - minY)
-  const scale = Math.min(scaleW, scaleH)
-
-  // Center the drawing
-  const drawW = (maxX - minX) * scale
-  const drawH = (maxY - minY) * scale
-  const offsetX = (w - drawW) / 2
-  const offsetY = (h - drawH) / 2
-
-  function project(lat: number, lng: number): [number, number] {
-    const px = (mercatorX(lng) - minX) * scale + offsetX
-    const py = (mercatorY(lat) - minY) * scale + offsetY
-    return [px, py]
+function lines(track: string): GeoJSON.Position[][] {
+  try {
+    const geometry: GeoJSON.Geometry = JSON.parse(track)
+    const parts =
+      geometry.type === 'LineString'
+        ? [geometry.coordinates]
+        : geometry.type === 'MultiLineString'
+          ? geometry.coordinates
+          : []
+    return parts.filter(
+      line =>
+        Array.isArray(line) &&
+        line.length >= 2 &&
+        line.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[1]) < 90),
+    )
+  } catch {
+    return []
   }
+}
 
-  // Draw each track
-  tracks.forEach(track => {
-    if (track.points.length < 2) return
-    ctx.beginPath()
-    ctx.strokeStyle = track.color
-    ctx.lineWidth = 2
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    const [x0, y0] = project(track.points[0].lat, track.points[0].lng)
-    ctx.moveTo(x0, y0)
-    for (let i = 1; i < track.points.length; i++) {
-      const [xi, yi] = project(track.points[i].lat, track.points[i].lng)
-      ctx.lineTo(xi, yi)
-    }
-    ctx.stroke()
+// Project all recordings into the same local coordinates. Subtract the
+// origin before handing them to SVG so even short tracks keep their detail.
+function tracks(recordings: RecordingPreview[]) {
+  let west = Infinity,
+    north = Infinity,
+    east = -Infinity,
+    south = -Infinity
+  let origin: GeoJSON.Position | undefined
+  const paths = recordings.map(({ track_geojson }) => {
+    if (!track_geojson) return ''
+    return lines(track_geojson)
+      .map(line =>
+        line
+          .map(([lng, lat], index) => {
+            origin ??= [lng, latToWorldY(lat, 18)]
+            const delta = lng - origin[0]
+            const x = lngToWorldX(delta - 360 * Math.round(delta / 360), 18) - lngToWorldX(0, 18)
+            const y = latToWorldY(lat, 18) - origin[1]
+            west = Math.min(west, x)
+            east = Math.max(east, x)
+            north = Math.min(north, y)
+            south = Math.max(south, y)
+            return `${index ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`
+          })
+          .join(''),
+      )
+      .join('')
   })
-
-  // Legend (bottom right)
-  const tracksWithLabel = tracks.filter(t => t.label)
-  if (tracksWithLabel.length > 0) {
-    const legendPad = 6
-    const dotR = 5
-    const lineH = 16
-    const fontSize = 10
-    ctx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`
-
-    // Measure widths
-    const items = tracksWithLabel.map(t => ({
-      label: t.label!,
-      color: t.color,
-      width: ctx.measureText(t.label!).width + dotR * 2 + 6,
-    }))
-
-    // Lay out items in a row at bottom-right
-    const totalW = items.reduce((acc, it) => acc + it.width + 8, 0) - 8
-    const legendX = w - totalW - legendPad - 4
-    const legendY = h - lineH - legendPad
-
-    // Background
-    ctx.fillStyle = 'rgba(255,255,255,0.82)'
-    ctx.beginPath()
-    ctx.roundRect(legendX - 4, legendY - 2, totalW + 8, lineH + 4, 4)
-    ctx.fill()
-
-    // Draw dots + labels
-    let curX = legendX
-    for (const item of items) {
-      ctx.beginPath()
-      ctx.arc(curX + dotR, legendY + lineH / 2 - 1, dotR, 0, Math.PI * 2)
-      ctx.fillStyle = item.color
-      ctx.fill()
-      ctx.fillStyle = '#374151'
-      ctx.fillText(item.label, curX + dotR * 2 + 4, legendY + lineH / 2 + fontSize / 2 - 1)
-      curX += item.width + 8
-    }
+  if (!origin) return null
+  const padding = Math.max(east - west, south - north, 1) * 0.045
+  return {
+    paths,
+    viewBox: `${west - padding} ${north - padding} ${east - west + 2 * padding} ${south - north + 2 * padding}`,
   }
 }
 
-export default function QueueMiniMap({ tracks, height = 150, className = '' }: QueueMiniMapProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-
-  // Use ResizeObserver so the canvas draws correctly after layout is complete.
-  // clientWidth/offsetWidth is 0 during the initial paint before the browser
-  // has performed layout, so we must wait for the first resize notification.
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const observer = new ResizeObserver(() => {
-      drawTracks(canvas, tracks)
-    })
-    observer.observe(canvas)
-
-    // Also draw immediately in case the ResizeObserver fires synchronously only
-    // on the first observation (Chrome behavior) — this is a no-op if width=0.
-    drawTracks(canvas, tracks)
-
-    return () => observer.disconnect()
-  }, [tracks, height])
-
+export default memo(function QueueMiniMap({ recordings }: { recordings: RecordingPreview[] }) {
+  const { t } = useTranslation()
+  const map = useMemo(() => tracks(recordings), [recordings])
+  if (!map) return null
   return (
-    <canvas ref={canvasRef} style={{ height, display: 'block', width: '100%' }} className={`rounded-lg ${className}`} />
+    <svg
+      role="img"
+      aria-label={t('recordingCards.tracks', { count: map.paths.filter(Boolean).length })}
+      viewBox={map.viewBox}
+      className="block h-40 w-full rounded-lg bg-neutral-100 dark:bg-neutral-800"
+      fill="none"
+      strokeWidth={2.25}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* Paint the first recordings last so the primary stays visible on shared sections. */}
+      {map.paths
+        .map(
+          (path, index) =>
+            path && (
+              <path
+                key={recordings[index].id}
+                d={path}
+                vectorEffect="non-scaling-stroke"
+                stroke={getSourceColor(index)}
+              />
+            ),
+        )
+        .reverse()}
+    </svg>
   )
-}
+})

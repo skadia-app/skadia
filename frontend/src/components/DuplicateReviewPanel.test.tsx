@@ -3,10 +3,11 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { dissolveRecordingGroup } from '@/api/recordingGroups'
-import type { RecordingGroup, RecordingGroupMember } from '@/api/types'
+import type { GroupOverview } from '@/api/recordingGroups'
+import { group, recording } from '@/pages/fusionQueue.test-support'
 import { i18n } from '@/i18n/i18n'
 import DuplicateReviewPanel from './DuplicateReviewPanel'
 
@@ -14,40 +15,12 @@ const addToast = vi.fn()
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
 vi.mock('@/api/recordingGroups', () => ({ dissolveRecordingGroup: vi.fn() }))
-vi.mock('@/api/activities', () => ({ fetchActivityStreams: vi.fn(async () => []) }))
-vi.mock('@/components/fusion/QueueMiniMap', () => ({ default: () => null }))
-
-function member(id: string, isFused = false): RecordingGroupMember {
-  return {
-    activity_id: id,
-    is_fused: isFused,
-    fusion_source_count: isFused ? 2 : 0,
-    is_primary: false,
-    title: `Recording ${id}`,
-    title_auto: null,
-    started_at: '2026-05-31T08:00:00Z',
-    sport_type: 'cycling',
-    is_electric: false,
-    is_indoor: false,
-    is_virtual: false,
-    distance_m: 1000,
-    elapsed_time_s: 600,
-    field_richness: 2,
-    source_device: 'Device A',
-    source: null,
-    original_file_format: 'fit',
-    has_gps: true,
-    elevation_gain_m: null,
-    elevation_loss_m: null,
-  }
-}
-
-const group = (id: string, ...members: RecordingGroupMember[]) => ({ id, members }) as RecordingGroup
+const member = (id: string, isFused = false) => recording(id, { is_fused: isFused })
 
 const text = (key: string) => i18n.t(`workshopOperations.${key}`)
 const button = (key: string) => screen.getByRole('button', { name: text(key) })
 
-const renderPanel = (...groups: RecordingGroup[]) => renderWithClient(<DuplicateReviewPanel groups={groups} />)
+const renderPanel = (...groups: GroupOverview[]) => renderWithClient(<DuplicateReviewPanel groups={groups} />)
 
 function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient()
@@ -70,26 +43,19 @@ function expectMemberDetailsInvalidated(queryClient: QueryClient) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('cards of the recording groups', () => {
   it('highlights no action, also while the editor needs a sport first', () => {
     renderPanel(group('g1', member('a'), { ...member('b'), sport_type: 'hiking' }), group('g2', member('c')))
     const buttons = screen.getAllByRole('button')
     expect(buttons.filter(b => /(^|\s)bg-accent-DEFAULT(\s|$)/.test(b.className))).toEqual([])
-    const [blocked, open] = screen.getAllByRole('button', { name: text('duplicateReview.openEditor') })
+    const [blocked, open] = screen.getAllByRole('button', { name: text('fusionQueue.merge') })
     expect(blocked).toBeDisabled()
     expect(blocked).toHaveAttribute('title', text('duplicateReview.chooseSportFirstTitle'))
     expect(open).toBeEnabled()
-    expect(screen.getByText(text('duplicateReview.groupedHint'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Radfahren|Cycling/ }))
+    expect(blocked).toBeEnabled()
   })
 
   it('names the number of recordings once, next to the time difference', () => {
@@ -97,14 +63,13 @@ describe('cards of the recording groups', () => {
     const count = i18n.t('workshopOperations.duplicateReview.recordingCount', { count: 2 })
     expect(screen.getAllByText(count, { exact: false })).toHaveLength(1)
     expect(
-      screen.getByText(i18n.t('workshopOperations.duplicateReview.timeDifference', { count: 5 })),
+      screen.getByText(i18n.t('recordingCards.difference', { time: '5 min' }), { exact: false }),
     ).toBeInTheDocument()
   })
 
   it('says that there are no groups yet', () => {
     renderPanel()
     expect(screen.getByText(text('duplicateReview.empty'))).toBeInTheDocument()
-    expect(screen.queryByText(text('duplicateReview.groupedHint'))).not.toBeInTheDocument()
   })
 })
 
@@ -122,7 +87,7 @@ describe('dissolving a group in the overview', () => {
     expect(dissolveRecordingGroup).not.toHaveBeenCalled()
 
     fireEvent.click(button('recordingGroup.confirmDissolveYes'))
-    await waitFor(() => expect(screen.queryByText('Recording a')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryAllByText('Recording a')).toHaveLength(0))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(dissolveRecordingGroup).toHaveBeenCalledExactlyOnceWith('g1')
     expect(addToast).not.toHaveBeenCalled()
@@ -143,7 +108,7 @@ describe('dissolving a group in the overview', () => {
     fireEvent.click(button('recordingGroup.dissolveGroup'))
     fireEvent.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByText('Recording a')).toBeInTheDocument()
+    expect(screen.getAllByText('Recording a')[0]).toBeInTheDocument()
     expect(dissolveRecordingGroup).not.toHaveBeenCalled()
   })
 
@@ -182,7 +147,7 @@ describe('dissolving a group in the overview', () => {
       }),
     )
     expect(button('recordingGroup.confirmDissolveYes')).toBeEnabled()
-    expect(screen.getByText('Recording a')).toBeInTheDocument()
+    expect(screen.getAllByText('Recording a')[0]).toBeInTheDocument()
   })
 
   it('drops the card when the refresh shows that the group is gone already', async () => {
@@ -192,17 +157,17 @@ describe('dissolving a group in the overview', () => {
       .mockResolvedValueOnce([group('g1', member('a'), member('b'))])
       .mockResolvedValue([])
     const Overview = () => {
-      const { data } = useQuery<RecordingGroup[]>({ queryKey: ['recording-groups'], queryFn: load })
+      const { data } = useQuery<GroupOverview[]>({ queryKey: ['recording-groups'], queryFn: load })
       return data && <DuplicateReviewPanel groups={data} />
     }
     const client = renderWithClient(<Overview />)
     cacheRecordingDetails(client)
     client.setQueryData(['recording-group', 'g1'], {})
-    await screen.findByText('Recording a')
+    await screen.findAllByText('Recording a')
     fireEvent.click(button('recordingGroup.dissolveGroup'))
     fireEvent.click(button('recordingGroup.confirmDissolveYes'))
     await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
-    await waitFor(() => expect(screen.queryByText('Recording a')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryAllByText('Recording a')).toHaveLength(0))
     expect(load).toHaveBeenCalledTimes(2)
     expect(client.getQueryState(['recording-group', 'g1'])?.isInvalidated).toBe(true)
     expectMemberDetailsInvalidated(client)

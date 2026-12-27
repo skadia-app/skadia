@@ -4,30 +4,29 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
-import type { FusionQueueEntry } from '@/api/importWizard'
+import type { GroupOverview } from '@/api/recordingGroups'
 import { ToastContainer } from '@/components/Toast'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
 import { ActivityListHeader } from './activities/ActivityListControls'
 import { useActivitiesListing } from './activities/useActivitiesListing'
-import { queueEntry } from './fusionQueue.test-support'
+import { decision, group, queueOf, recording, side } from './fusionQueue.test-support'
 import FusionQueuePage from './FusionQueuePage'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
-vi.mock('@/components/fusion/QueueMiniMap', () => ({ default: () => null }))
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: vi.fn(),
 }))
 
-const pairs: FusionQueueEntry[] = [
-  { ...queueEntry, title_a: 'First Ride' },
-  { ...queueEntry, activity_id_a: 'activity-c', activity_id_b: 'activity-d', title_a: 'Second Ride' },
+const pairs = [
+  decision(side(null, recording('activity-a', { title: 'First Ride' })), side(null, recording('activity-b'))),
+  decision(side(null, recording('activity-c', { title: 'Second Ride' })), side(null, recording('activity-d'))),
 ]
 
 /** The server: which pairs are dismissed, the groups, and what happens to the next request for a path. */
 const dismissed = new Set<string>()
-let groups: { id: string; members: [] }[] = []
+let groups: GroupOverview[] = []
 const next = new Map<string, () => Promise<unknown>>()
 
 async function serve(path: string, options?: { body?: unknown }): Promise<unknown> {
@@ -44,12 +43,12 @@ function answerOf(path: string, body: { activity_id_a: string }): () => unknown 
   if (path === '/fusion-candidates/dismiss') return () => void dismissed.add(body.activity_id_a)
   if (path === '/fusion-candidates/restore') return () => void dismissed.delete(body.activity_id_a)
   if (path.startsWith('/fusion-queue')) {
-    const items = pairs.filter(pair => !dismissed.has(pair.activity_id_a))
-    return () => ({ items, computing: false })
+    const items = pairs.filter(pair => !dismissed.has(pair.pairs[0].activity_id_a))
+    return () => queueOf(...items)
   }
   if (path.startsWith('/recording-groups')) {
     const current = groups
-    return () => current
+    return () => ({ groups: current, total: current.length })
   }
   if (path.startsWith('/activities?')) return () => ({ activities: [], next_cursor: null, total: 0 })
   return () => []
@@ -121,7 +120,7 @@ describe('FusionQueuePage undo', () => {
     expect(requests('/fusion-candidates/restore')).toEqual([
       { activity_id_a: 'activity-a', activity_id_b: 'activity-b' },
     ])
-    for (const key of ['groupOnly', 'dismiss', 'merge']) {
+    for (const key of ['groupOnly', 'dismiss']) {
       expect(answers(key)).toHaveLength(2)
       for (const button of answers(key)) expect(button).toBeEnabled()
     }
@@ -146,9 +145,9 @@ describe('FusionQueuePage undo', () => {
   it('stores a double click once and locks all rows until the list is reloaded', async () => {
     await renderQueue()
     let reload = () => {}
-    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
-    const buttons = ['groupOnly', 'dismiss', 'merge'].flatMap(answers)
-    expect(buttons).toHaveLength(6)
+    next.set('/fusion-queue/cases', () => new Promise<void>(resolve => (reload = resolve)))
+    const buttons = ['groupOnly', 'dismiss'].flatMap(answers)
+    expect(buttons).toHaveLength(4)
     const [first] = answers('dismiss')
     fireEvent.click(first)
     fireEvent.click(first)
@@ -166,7 +165,7 @@ describe('FusionQueuePage undo', () => {
   it('keeps a usable row when undo comes before the list is reloaded', async () => {
     await renderQueue()
     let reload = () => {}
-    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+    next.set('/fusion-queue/cases', () => new Promise<void>(resolve => (reload = resolve)))
     keepSeparate()
     await waitFor(() => expect(undoButtons()).toHaveLength(1))
     undo()
@@ -182,7 +181,7 @@ describe('FusionQueuePage undo', () => {
   it.each(['succeeds', 'fails'])('locks the rows until undo %s, also when it starts before the reload', async end => {
     await renderQueue()
     let reload = () => {}
-    next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+    next.set('/fusion-queue/cases', () => new Promise<void>(resolve => (reload = resolve)))
     keepSeparate()
     await waitFor(() => expect(undoButtons()).toHaveLength(1))
     let finish = () => {}
@@ -195,7 +194,7 @@ describe('FusionQueuePage undo', () => {
     await gone('First Ride')
     // The answer is saved and the list reloaded; only undo still runs.
     await act(async () => {})
-    for (const key of ['groupOnly', 'dismiss', 'merge']) expect(answers(key)[0]).toBeDisabled()
+    for (const key of ['groupOnly', 'dismiss']) expect(answers(key)[0]).toBeDisabled()
     keepSeparate()
     expect(requests('/fusion-candidates/dismiss')).toHaveLength(1)
 
@@ -205,11 +204,13 @@ describe('FusionQueuePage undo', () => {
     expect(undoButtons()).toHaveLength(end === 'fails' ? 1 : 0)
   })
 
-  it('unlocks the rows when the list could not be reloaded', async () => {
+  it('does not offer stale answers after a failed reload and unlocks after retry', async () => {
     await renderQueue()
-    next.set('/fusion-queue', fail)
+    next.set('/fusion-queue/cases', fail)
     keepSeparate()
-    expect(await screen.findByText(queueText('loadFailed'))).toBeInTheDocument()
+    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') })
+    expect(answers('dismiss')).toHaveLength(0)
+    fireEvent.click(retry)
     await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
   })
 
@@ -235,6 +236,7 @@ describe('FusionQueuePage undo', () => {
     next.set('/fusion-candidates/restore', fail)
     undo()
     await screen.findByText(queueText('toasts.restoreFailedTitle'))
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
     keepSeparate()
     await gone('Second Ride')
     expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissed'))])
@@ -284,7 +286,7 @@ describe('FusionQueuePage undo', () => {
           disconnect() {}
         },
       )
-      groups = [{ id: 'group-1', members: [] }]
+      groups = [group('group-1', recording('x1'))]
     })
     afterEach(() => {
       vi.unstubAllGlobals()
@@ -306,7 +308,7 @@ describe('FusionQueuePage undo', () => {
 
       // Another tab grouped the first pair.
       dismissed.add('activity-a')
-      groups = [...groups, { id: 'group-2', members: [] }]
+      groups = [...groups, group('group-2', recording('x2'))]
       await reloadLists()
       await gone('First Ride')
       expect(heading()).toHaveTextContent(/1$/)
@@ -320,7 +322,7 @@ describe('FusionQueuePage undo', () => {
       expect(await screen.findByText(i18n.t('workshopOperations.duplicateReview.empty'))).toBeInTheDocument()
 
       dismissed.add('activity-a')
-      groups = [{ id: 'group-1', members: [] }]
+      groups = [group('group-1', recording('x1'))]
       await reloadLists()
       await gone('First Ride')
       await waitFor(() => expect(groupCards()).toHaveLength(1))
@@ -328,12 +330,12 @@ describe('FusionQueuePage undo', () => {
 
     it('keeps the rows locked until the list shows the stored decision', async () => {
       await renderQueue()
-      next.set('/fusion-queue', () => new Promise<void>(() => {}))
+      next.set('/fusion-queue/cases', () => new Promise<void>(() => {}))
       keepSeparate()
       await waitFor(() => expect(undoButtons()).toHaveLength(1))
 
       let reload = () => {}
-      next.set('/fusion-queue', () => new Promise<void>(resolve => (reload = resolve)))
+      next.set('/fusion-queue/cases', () => new Promise<void>(resolve => (reload = resolve)))
       await reloadLists()
       await waitFor(() => expect(next.size).toBe(0))
       await act(async () => {})
@@ -352,6 +354,6 @@ describe('FusionQueuePage undo', () => {
     await waitFor(() => expect(toasts()).toEqual([expect.stringContaining(queueText('toasts.dismissFailedTitle'))]))
     expect(undoButtons()).toHaveLength(0)
     expect(screen.getByText('First Ride')).toBeInTheDocument()
-    expect(answers('dismiss')[0]).toBeEnabled()
+    await waitFor(() => expect(answers('dismiss')[0]).toBeEnabled())
   })
 })
