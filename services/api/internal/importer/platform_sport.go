@@ -39,29 +39,11 @@ type PlatformSport struct {
 
 // Contradicts reports whether s is a different discipline than the reported one.
 func (p *PlatformSport) Contradicts(s SportSnapshot) bool {
-	return (p.AlsoCovers == "" || s.Sport != p.AlsoCovers) && contradict(p.Reported, s)
+	return p.report().Contradicts(s)
 }
 
-func contradict(a, b SportSnapshot) bool {
-	if !a.IsSpecific() || !b.IsSpecific() {
-		return false
-	}
-	if a.broaderThan(b) || b.broaderThan(a) {
-		return false
-	}
-	a, b = a.discipline(), b.discipline()
-	if a.Sport == b.Sport && !a.SubTypesDiffer(b) {
-		return false
-	}
-	return !a.broaderThan(b) && !b.broaderThan(a)
-}
-
-// broaderThan reports whether other names the same sport in more detail.
-func (s SportSnapshot) broaderThan(other SportSnapshot) bool {
-	if s.Sport == other.Sport {
-		return !s.HasSubType() && other.HasSubType() || sport.IsSubTypeRefinement(s.Sport, s.SubType, other.SubType)
-	}
-	return !s.HasSubType() && sport.IsRefinement(s.Sport, other.Sport)
+func (p *PlatformSport) report() sport.Report {
+	return sport.Report{Reported: p.Reported, Corrects: p.Corrects, AlsoCovers: p.AlsoCovers}
 }
 
 // ContradictsRecording is Contradicts for the recorded sport.
@@ -69,42 +51,8 @@ func (p *PlatformSport) ContradictsRecording() bool {
 	return p.Contradicts(p.recorded)
 }
 
-// discipline rewrites tuples that name the same discipline in a different way,
-// so that they compare equal.
-func (s SportSnapshot) discipline() SportSnapshot {
-	switch {
-	case s.Sport == "alpine_skiing" && s.SubType == "backcountry":
-		s.Sport, s.SubType = "backcountry_skiing", ""
-	case s.Sport == "fitness_equipment" && s.SubType == "indoor_rowing":
-		s.Sport = "rowing"
-	}
-	return s
-}
-
-// reconcile returns the sport an activity with sport s has under the rule.
 func (p *PlatformSport) reconcile(s SportSnapshot) SportSnapshot {
-	contradiction := p.Contradicts(s)
-	switch {
-	case contradiction && !p.Corrects:
-		return s
-	case contradiction && s.Sport != p.Reported.Sport:
-		// The other settings belong to the wrong sport. The positions of a
-		// virtual activity stay virtual, and a machine stands indoors.
-		corrected := p.Reported
-		corrected.IsVirtual = corrected.IsVirtual || s.IsVirtual
-		corrected.IsIndoor = corrected.IsIndoor || s.IsIndoor && s.Sport == "fitness_equipment" && sport.HasIndoorForm(corrected.Sport)
-		return corrected
-	case contradiction:
-		s.SubType = p.Reported.SubType
-	case sport.IsUnspecified(s.Sport) || s.broaderThan(p.Reported):
-		s.Sport, s.SubType = p.Reported.Sport, p.Reported.SubType
-	case s.Sport != p.Reported.Sport:
-		return s
-	}
-	s.IsElectric = s.IsElectric || p.Reported.IsElectric
-	s.IsIndoor = s.IsIndoor || p.Reported.IsIndoor
-	s.IsVirtual = s.IsVirtual || p.Reported.IsVirtual
-	return s
+	return p.report().Reconcile(s)
 }
 
 // Apply reconciles the recorded sport in data with the reported one. The
@@ -157,7 +105,7 @@ func (p *PlatformSport) compare(stored *model.Activity, data *model.ActivityData
 				c.conflict.FileSource = source
 			}
 		}
-		c.final = p.reconcile(current).keepModifiers(stored, c.open)
+		c.final = keepModifiers(p.reconcile(current), stored, c.open)
 	}
 	if replaces && p.ContradictsRecording() && (p.Corrects || !p.Contradicts(c.conflict.File)) {
 		// The new recording is what the activity is measured by from now on.
@@ -177,7 +125,7 @@ func (s *Service) settleSport(ctx context.Context, userID, activityID string, st
 		return false, nil
 	}
 	c := p.compare(stored, data, replaces)
-	final := c.final.correction()
+	final := sportCorrection(c.final)
 	if stored != nil && !replaces && !isDifferentFile(stored, data) {
 		final.Recording = data
 	}
@@ -191,7 +139,7 @@ func (s *Service) settleSport(ctx context.Context, userID, activityID string, st
 			final.ParsedSportType, final.ParsedSubType = p.recorded.Sport, p.recorded.SubType
 		}
 		// Parsing the new recording again must not undo a sport it contradicts.
-		keeps := replaces && !c.takenOver && contradict(p.recorded, c.final)
+		keeps := replaces && !c.takenOver && p.recorded.Contradicts(c.final)
 		if !p.Corrects && !keeps {
 			final = nil
 		}
@@ -203,7 +151,7 @@ func (s *Service) settleSport(ctx context.Context, userID, activityID string, st
 			return false, nil
 		}
 		// Less detail than before is no reason to change the sport.
-		if current, _ := StoredSport(stored); c.open == nil && !contradict(current, c.final) {
+		if current, _ := StoredSport(stored); c.open == nil && !current.Contradicts(c.final) {
 			return false, nil
 		}
 		// The reference names another sport if a rule had changed the stored one.
@@ -299,7 +247,7 @@ func (p *PlatformSport) comparesRecording(stored *model.Activity, data *model.Ac
 		return true
 	}
 	current, _ := StoredSport(stored)
-	return contradict(current, p.recorded) && p.Contradicts(current)
+	return current.Contradicts(p.recorded) && p.Contradicts(current)
 }
 
 // measures reports whether data comes from the original of the activity. An
@@ -312,7 +260,7 @@ func (p *PlatformSport) measures(stored *model.Activity, data *model.ActivityDat
 // keepModifiers keeps modifiers that have been changed while a correction was
 // open, and otherwise those of a sport that stays. The positions of a virtual
 // activity stay virtual with any sport.
-func (s SportSnapshot) keepModifiers(stored *model.Activity, open *model.SportConflictMeta) SportSnapshot {
+func keepModifiers(s SportSnapshot, stored *model.Activity, open *model.SportConflictMeta) SportSnapshot {
 	current, _ := StoredSport(stored)
 	if open != nil {
 		written := (&PlatformSport{Reported: platformSide(open), Corrects: true}).reconcile(fileSide(open))
@@ -334,7 +282,7 @@ func (s SportSnapshot) keepModifiers(stored *model.Activity, open *model.SportCo
 	return s
 }
 
-func (s SportSnapshot) correction() *database.SportCorrection {
+func sportCorrection(s SportSnapshot) *database.SportCorrection {
 	return &database.SportCorrection{
 		SportType: s.Sport, SubType: s.SubType,
 		IsElectric: s.IsElectric, IsIndoor: s.IsIndoor, IsVirtual: s.IsVirtual,
