@@ -102,7 +102,8 @@ type RecordingGroupMemberDetail struct {
 // RecordingGroupWithMembers is a RecordingGroup together with its member details.
 type RecordingGroupWithMembers struct {
 	RecordingGroup
-	Members []RecordingGroupMemberDetail `json:"members"`
+	Members       []RecordingGroupMemberDetail `json:"members"`
+	SportQuestion *RecordingSportQuestion      `json:"sport_question"`
 }
 
 // CreateRecordingGroup creates a new recording group with the given member activity IDs.
@@ -327,22 +328,50 @@ const recordingMemberJoin = `
 // GetRecordingGroupsForUser limits groups before joining their members.
 // A nonpositive limit returns all groups, ignoring offset.
 func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	return db.recordingGroups(ctx, userID, nil, limit, offset)
+}
+
+// GetRecordingGroupDetails reads the members and sport question in a single
+// snapshot, preserving the chronological member order of the detail view.
+func (db *DB) GetRecordingGroupDetails(ctx context.Context, userID, groupID string) (*RecordingGroupWithMembers, error) {
+	groups, err := db.recordingGroups(ctx, userID, &groupID, 1, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(groups) == 0 {
+		return nil, ErrNotFound
+	}
+	return &groups[0], nil
+}
+
+func (db *DB) recordingGroups(ctx context.Context, userID string, groupID *string, limit, offset int) ([]RecordingGroupWithMembers, error) {
+	var groups []RecordingGroupWithMembers
+	err := withUserTx(ctx, db.Pool, userID, requestReadSnapshot, func(tx pgx.Tx) error {
+		var err error
+		groups, err = recordingGroupsTx(ctx, tx, userID, groupID, limit, offset)
+		return err
+	})
+	return groups, err
+}
+
+func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *string, limit, offset int) ([]RecordingGroupWithMembers, error) {
 	var pageSize *int
 	if limit > 0 {
 		pageSize = &limit
 	} else {
 		offset = 0
 	}
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := tx.Query(ctx, `
 		WITH limited_groups AS (
 			SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
-			FROM recording_groups WHERE user_id = $1
+			FROM recording_groups WHERE user_id = $1 AND ($4::uuid IS NULL OR id = $4)
 			ORDER BY created_at DESC, id LIMIT $2 OFFSET $3
 		)
 		SELECT rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual,
 			rg.created_at, rg.confirmed, rg.primary_choice, `+recordingMemberColumns()+`
 		FROM limited_groups rg `+recordingMemberJoin+`
-		ORDER BY rg.created_at DESC, rg.id, rgm.activity_id`, userID, pageSize, offset)
+		ORDER BY rg.created_at DESC, rg.id, CASE WHEN $4 IS NOT NULL THEN a.started_at END, rgm.activity_id`,
+		userID, pageSize, offset, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("query recording groups: %w", err)
 	}
@@ -375,8 +404,13 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 		return nil, fmt.Errorf("iterate recording groups: %w", err)
 	}
 
+	sports, err := loadRecordingSports(ctx, tx, userID, groupOrder)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]RecordingGroupWithMembers, 0, len(groupOrder))
 	for _, id := range groupOrder {
+		groupMap[id].SportQuestion = sports[id].question()
 		result = append(result, *groupMap[id])
 	}
 	return result, nil

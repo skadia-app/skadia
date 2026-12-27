@@ -350,3 +350,28 @@ func TestRecordingSportsOlderChoiceAfterRefinement(t *testing.T) {
 	}
 	f.checkSport(`SELECT bool_and(sub_type IS NULL) FROM activities WHERE id IN ($1,$2)`, a, b)
 }
+
+func TestRecordingSportsCountPendingOnly(t *testing.T) {
+	f, other := newRecordingFixture(t), newRecordingFixture(t)
+	other.group(other.recording("running", "", 1), other.recording("walking", "", 0))
+	a, b := f.recording("cycling", "mountain", 1), f.recording("cycling", "road", 0)
+	g := f.group(a, b)
+	f.syncSports(g)
+	h := f.group(f.recording("hiking", "", 1), f.recording("walking", "", 0))
+	f.exec(`UPDATE recording_groups SET sport_retry_at=now()+interval '1 hour' WHERE id=$1`, h)
+	f.group(f.recording("cycling", "", 1), f.recording("cycling", "road", 0))
+	count := func(want int) {
+		t.Helper()
+		for _, limit := range []int{0, 10} {
+			p := f.cases(limit)
+			if p.SportQuestionCount != want || p.Total != 0 || len(p.Cases) != 0 {
+				t.Fatalf("limit %d: %+v, want %d questions", limit, p, want)
+			}
+		}
+	}
+	count(2)
+	f.exec(`UPDATE activities SET sub_type='mountain' WHERE id=$1`, b)
+	count(1)
+	f.exec(`UPDATE recording_group_members SET sport_sync='matched' WHERE group_id=$1`, h)
+	count(0)
+}

@@ -28,8 +28,9 @@ type FusionCase struct {
 }
 
 type FusionCasePage struct {
-	Cases []FusionCase `json:"cases"`
-	Total int          `json:"total"`
+	Cases              []FusionCase `json:"cases"`
+	Total              int          `json:"total"`
+	SportQuestionCount int          `json:"sport_question_count"`
 }
 
 // Canonicalize the sides, not the underlying pairs. For a join the single
@@ -89,39 +90,49 @@ var fusionCasePageSQL = `
 	ORDER BY blocked, best DESC, latest DESC NULLS LAST, kind, first_id, second_id
 	LIMIT $2`
 
-// GetFusionCases counts every decision, but only loads previews for the
-// requested page. Both queries run in the same read-only snapshot.
+// GetFusionCases batches the two independent counts even when no previews
+// are requested. The previews share the same snapshot as the decisions.
 func (db *DB) GetFusionCases(ctx context.Context, userID string, limit int) (FusionCasePage, error) {
 	page := FusionCasePage{Cases: []FusionCase{}}
 	err := withUserTx(ctx, db.Pool, userID, requestReadSnapshot, func(tx pgx.Tx) error {
-		if limit == 0 {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM (`+fusionCasesSQL+`) cases`, userID).Scan(&page.Total)
-		}
-		rows, err := tx.Query(ctx, fusionCasePageSQL, userID, limit)
-		if err != nil {
-			return fmt.Errorf("query fusion cases: %w", err)
-		}
-		defer rows.Close()
+		batch := &pgx.Batch{}
+		batch.Queue(recordingSportsSQL(pendingRecordingSports), userID).Query(page.countSportQuestions)
 		var sides [][2]recordingSide
-		for rows.Next() {
-			var c FusionCase
-			var first, second string
-			if err := rows.Scan(&c.Kind, &first, &second, &c.Pairs, &page.Total, &c.Blocked); err != nil {
-				return fmt.Errorf("scan fusion case: %w", err)
-			}
-			c.Key = c.Kind + ":" + first + ":" + second
-			sides = append(sides, [2]recordingSide{
-				{id: first, group: c.Kind == "merge"},
-				{id: second, group: c.Kind != "pair"},
+		if limit == 0 {
+			batch.Queue(`SELECT count(*) FROM (`+fusionCasesSQL+`) cases`, userID).QueryRow(func(row pgx.Row) error {
+				return row.Scan(&page.Total)
 			})
-			page.Cases = append(page.Cases, c)
+		} else {
+			batch.Queue(fusionCasePageSQL, userID, limit).Query(func(rows pgx.Rows) error {
+				var err error
+				sides, err = page.scanCases(rows)
+				return err
+			})
 		}
-		if err := rows.Err(); err != nil || len(page.Cases) == 0 {
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil || len(page.Cases) == 0 {
 			return err
 		}
 		return page.loadRecordings(ctx, tx, userID, sides)
 	})
 	return page, err
+}
+
+func (page *FusionCasePage) scanCases(rows pgx.Rows) ([][2]recordingSide, error) {
+	var sides [][2]recordingSide
+	for rows.Next() {
+		var c FusionCase
+		var first, second string
+		if err := rows.Scan(&c.Kind, &first, &second, &c.Pairs, &page.Total, &c.Blocked); err != nil {
+			return nil, fmt.Errorf("scan fusion case: %w", err)
+		}
+		c.Key = c.Kind + ":" + first + ":" + second
+		sides = append(sides, [2]recordingSide{
+			{id: first, group: c.Kind == "merge"},
+			{id: second, group: c.Kind != "pair"},
+		})
+		page.Cases = append(page.Cases, c)
+	}
+	return sides, rows.Err()
 }
 
 // Load each recording once even when it occurs in several decisions.
