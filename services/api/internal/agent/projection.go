@@ -184,6 +184,13 @@ func fitTagAssignment(tool string, obj map[string]any, try func(any) bool) bool 
 	ids, _ := obj["affected_ids"].([]any)
 	if resultCount(obj["affected"]) == 0 {
 		summary["affected_ids"] = []any{}
+		if obj["status"] == "recording_already_set" {
+			summary["status"] = obj["status"]
+			if try(summary) {
+				return true
+			}
+			delete(summary, "status")
+		}
 		return try(summary)
 	}
 	if fitPrefix(len(ids), 1, func(n int) bool {

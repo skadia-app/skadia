@@ -47,6 +47,8 @@ type ConfirmableActionRequest struct {
 }
 
 type PreparedAction struct {
+	// ImmediateResult is set only for a newly completed, unchanged assignment.
+	ImmediateResult map[string]any
 	ActionID        string
 	ToolName        string
 	Summary         string
@@ -98,7 +100,13 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	auditRow := auditRowFromAction(actionReq, tool.Name)
-	claimed, existing, err := e.audit().ClaimPendingChecked(ctx, auditRow, preparedPayload.checkPending)
+	var claimed bool
+	var existing *database.AgentAuditRow
+	if result := preparedPayload.ImmediateResult; result != nil {
+		claimed, existing, err = e.audit().ClaimFinishedAssignment(ctx, auditRow, actionDetailJSON(req.Caller, "", "", result))
+	} else {
+		claimed, existing, err = e.audit().ClaimPendingChecked(ctx, auditRow, preparedPayload.checkPending)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -106,12 +114,22 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		return nil, fmt.Errorf("pending audit row missing")
 	}
 	actionID := formatActionID(existing.ID)
+	if claimed && preparedPayload.ImmediateResult != nil {
+		return &PreparedAction{
+			ActionID: actionID, ToolName: tool.Name, Status: ActionStatusExecuted, Caller: req.Caller,
+			ImmediateResult: preparedPayload.ImmediateResult,
+		}, nil
+	}
 	if !claimed {
 		comparable := preparedPayload.Args
 		if existing.ResultStatus == string(ActionStatusPending) {
 			comparable = auditRow.Args
 		}
-		if existing.ToolName != tool.Name || !jsonEqualRaw(existing.Args, comparable) {
+		same := jsonEqualRaw(existing.Args, comparable)
+		if existing.ResultStatus != string(ActionStatusPending) && isTagAssignment(tool.Name) {
+			same = sameFinishedAssignment(existing.Args, comparable)
+		}
+		if existing.ToolName != tool.Name || !same {
 			return nil, fmt.Errorf("audit slot already exists with different arguments (different tool or arguments)")
 		}
 		if existing.ResultStatus == string(ActionStatusPending) {
@@ -515,6 +533,7 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 			out.Preview = prepared.Preview
 			out.RequireManualConfirm = prepared.RequireManualConfirm
 			out.checkPending = prepared.checkPending
+			out.ImmediateResult = prepared.ImmediateResult
 		}
 	}
 	if len(out.Args) == 0 {

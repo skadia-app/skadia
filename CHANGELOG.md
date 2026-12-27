@@ -233,6 +233,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Choosing a sport for a recording group or a merged activity now updates moving time when the movement threshold changes. Records, training load, heatmap and library files catch up after an interruption. Your choice of moving time source stays in effect.
 - Chat now reports a saved tag merge as successful even if a later activity update fails. Updates continue for the remaining activities, including when you close the chat.
 - When you add or remove a tag in chat, the assistant shows how many recordings would change and keeps your selection fixed. It skips unchanged recordings, never substitutes a replacement tag with the same name and only offers to create missing tags when adding them.
+- If the selected recordings already have the requested tags or a tag you want to remove is absent, chat tells you right away and skips confirmation. Other recordings of the same outing keep their tags.
 - Before asking to delete or merge tags, the chat assistant checks for protected tags and conflicting rules. The confirmation shows affected rules, route links and zones. For a merge, it also shows how many activities gain the target tag, already have it or cannot use it for their sport.
 - The chat assistant no longer stops when a tool call contains an extremely large or small number.
 - Saving sleep or HRV in chat now requests a Readiness update. A failed update leaves your measurement saved.

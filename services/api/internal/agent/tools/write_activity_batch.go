@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -152,6 +153,26 @@ func prepareAssignment(ctx context.Context, deps *Deps, userID string, in bulkTa
 	return prepared, nil
 }
 
+func isTagAssignment(tool string) bool {
+	return tool == "tag_activity" || tool == "bulk_tag_activities"
+}
+
+// sameFinishedAssignment compares a repeated call with a finished one. The
+// number of unchanged recordings is left out, because the assignment itself
+// changes it. Older single calls were stored without the ID of the tag.
+func sameFinishedAssignment(stored, repeated json.RawMessage) bool {
+	var a, b map[string]any
+	if json.Unmarshal(stored, &a) != nil || json.Unmarshal(repeated, &b) != nil {
+		return false
+	}
+	delete(a, "prepared_unchanged")
+	delete(b, "prepared_unchanged")
+	if _, bound := a["prepared_tag_id"]; !bound {
+		delete(b, "prepared_tag_id")
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 func assignmentPreview(in bulkTagActivitiesArgs, tagID string, selection *activitySelectionResult, affected int, single bool) (*PreparedWrite, error) {
 	unchanged := selection.Count - affected
 	params := map[string]any{"action": in.Mode, "tag": in.TagName, "count": selection.Count, "affected": affected, "unchanged": unchanged}
@@ -182,8 +203,12 @@ func assignmentPreview(in bulkTagActivitiesArgs, tagID string, selection *activi
 	if err != nil {
 		return nil, err
 	}
-	return &PreparedWrite{Args: raw, Preview: preview, SummaryParams: params,
-		Summary: fmt.Sprintf("Tag '%s' (%s). Selected %d, planned changes %d, unchanged %d.", in.TagName, in.Mode, selection.Count, affected, unchanged)}, nil
+	prepared := &PreparedWrite{Args: raw, Preview: preview, SummaryParams: params,
+		Summary: fmt.Sprintf("Tag '%s' (%s). Selected %d, planned changes %d, unchanged %d.", in.TagName, in.Mode, selection.Count, affected, unchanged)}
+	if affected == 0 {
+		prepared.ImmediateResult = assignmentResult(tagID, selection.IDs, []string{}, in.Mode, single)
+	}
+	return prepared, nil
 }
 
 func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
@@ -224,6 +249,22 @@ func executeAssignment(ctx context.Context, deps *WriteExecutionDeps, userID, ta
 
 func assignmentResult(tagID string, ids, changed []string, mode string, single bool) map[string]any {
 	result := map[string]any{"status": "ok", "tag_id": tagID, "mode": mode, "affected": len(changed), "affected_ids": changed, "unchanged": len(ids) - len(changed)}
+	if len(changed) == 0 {
+		result["status"] = "recording_already_set"
+		result["affected_ids"] = []string{}
+		if mode == "add" {
+			result["message"] = "The tag is already directly assigned to each selected recording."
+		} else {
+			result["message"] = "None of the selected recordings has this tag directly assigned."
+		}
+		if single {
+			if mode == "add" {
+				result["message"] = "The tag is already directly assigned to this recording."
+			} else {
+				result["message"] = "The tag was not directly assigned to this recording."
+			}
+		}
+	}
 	if single {
 		result["activity_id"] = ids[0]
 		if len(changed) > 0 {

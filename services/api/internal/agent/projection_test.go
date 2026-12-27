@@ -225,6 +225,9 @@ func TestAssignmentProjectionBudget(t *testing.T) {
 		for _, source := range []string{SourceLive, SourcePriorAction} {
 			for _, ids := range [][]string{{}, {id}, {id, id, id}} {
 				data := map[string]any{"mode": "remove", "affected": len(ids), "affected_ids": ids, "unchanged": 1, "tag_id": id, "activity_id": id, "status": "ok"}
+				if len(ids) == 0 {
+					data["status"] = "recording_already_set"
+				}
 				if source == SourcePriorAction {
 					data = map[string]any{"result": data, "completed_at": "2026-01-02T03:04:05Z"}
 				}
@@ -233,7 +236,7 @@ func TestAssignmentProjectionBudget(t *testing.T) {
 				if len(raw) > 200 || !strings.Contains(raw, `"affected":`+strconv.Itoa(len(ids))) || !strings.Contains(raw, `"unchanged":1`) || !strings.Contains(raw, `"mode":"remove"`) {
 					t.Error(raw)
 				}
-				if (len(ids) == 0 && !strings.Contains(raw, `"affected_ids":[]`)) || (len(ids) == 1 && !strings.Contains(raw, id)) {
+				if (len(ids) == 0 && (!strings.Contains(raw, `"affected_ids":[]`) || !strings.Contains(raw, "recording_already_set"))) || (len(ids) == 1 && !strings.Contains(raw, id)) {
 					t.Error(raw)
 				}
 			}

@@ -1,12 +1,14 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -159,4 +161,210 @@ func TestAssignmentMixedAndAppRepair(t *testing.T) {
 		t.Fatalf("repair %v %v", accepted, err)
 	}
 	check(true)
+}
+
+func TestAssignmentAlreadySet(t *testing.T) {
+	f := newAssignment(t)
+	ctx := t.Context()
+	f.exec(t, `WITH grp AS (INSERT INTO recording_groups (user_id,primary_activity_id,primary_choice) VALUES ($1,$2,'user') RETURNING id),
+ roles AS (UPDATE activities SET is_group_secondary=true WHERE id=$3)
+ INSERT INTO recording_group_members(group_id,activity_id) SELECT grp.id,m.id FROM grp,unnest(ARRAY[$2,$3]::uuid[]) m(id)`, f.user, f.a, f.b)
+	f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.b, f.tag)
+	for _, req := range []ConfirmableActionRequest{f.request("remove", f.a), f.request("add", f.b)} {
+		p := f.prepare(t, req)
+		if p.Status != ActionStatusExecuted || p.Response != nil {
+			t.Fatalf("expected immediate success: %v", p.Status)
+		}
+		status, source := auditRowSource(t, f.Deps.DB, f.user, req.SessionID, req.ToolCallID)
+		if status != "executed" || source != nil {
+			t.Fatalf("%s source=%v", status, source)
+		}
+		saved, err := f.GetActionStatus(ctx, p.ActionID, f.user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail actionDetail
+		if err := json.Unmarshal(saved.Detail, &detail); err != nil {
+			t.Fatal(err)
+		}
+		result := detail.Result.(map[string]any)
+		if result["affected"] != float64(0) || result["unchanged"] != float64(1) || result["affected_id"] != nil || len(result["affected_ids"].([]any)) != 0 || !strings.Contains(fmt.Sprint(result["message"]), "this recording") {
+			t.Error(result)
+		}
+		repeat := f.prepare(t, req)
+		if repeat.ActionID != p.ActionID || repeat.Status != ActionStatusExecuted {
+			t.Error("wrong repeat")
+		}
+		req.Args = f.request("remove", f.b).Args
+		if _, err := f.PrepareAction(ctx, req); err == nil || !strings.Contains(err.Error(), "different arguments") {
+			t.Fatalf("different args: %v", err)
+		}
+	}
+	assertActivityTagLinked(t, f.Deps.DB.Pool, f.a, f.tag, false)
+	assertActivityTagLinked(t, f.Deps.DB.Pool, f.b, f.tag, true)
+}
+
+// The assignment changes the number of unchanged recordings itself, so the
+// same call finds another number afterwards.
+func TestAssignmentRepeatAfterChange(t *testing.T) {
+	for _, mode := range []string{"add", "remove"} {
+		for _, single := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s single=%v", mode, single), func(t *testing.T) {
+				f := newAssignment(t)
+				if mode == "remove" {
+					f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$3),($2,$3)", f.a, f.b, f.tag)
+				}
+				ids := []string{f.a, f.b}
+				if single {
+					ids = ids[:1]
+				}
+				req := f.request(mode, ids...)
+				p := f.prepare(t, req)
+				if _, err := f.confirm(t, req, p); err != nil {
+					t.Fatal(err)
+				}
+				repeated := func() {
+					t.Helper()
+					call := agent.ToolRuntimeRequest{UserID: f.user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}
+					got, err := f.Execute(t.Context(), call, &toolsCaptureSink{})
+					if err != nil || got.Outcome != agent.OutcomeSucceeded || got.Source != agent.SourcePriorAction || !strings.Contains(got.Summary, fmt.Sprintf(`"affected":%d`, len(ids))) {
+						t.Errorf("repeat: %+v %v", got, err)
+					}
+				}
+				repeated()
+				if single {
+					f.exec(t, "UPDATE agent_audit_log SET args = args - 'prepared_tag_id' WHERE user_id=$1 AND tool_call_id=$2", f.user, req.ToolCallID)
+					repeated()
+				}
+				other := req
+				other.Args = json.RawMessage(strings.Replace(string(req.Args), f.a, f.b, 1))
+				if _, err := f.PrepareAction(t.Context(), other); err == nil || !strings.Contains(err.Error(), "different arguments") {
+					t.Errorf("accepted another recording: %v", err)
+				}
+				if err := f.Deps.DB.DeleteTag(t.Context(), f.tag, f.user); err != nil {
+					t.Fatal(err)
+				}
+				insertActivityToolTag(t, f.Deps.DB.Pool, f.user, "Sample")
+				if _, err := f.PrepareAction(t.Context(), req); !single && (err == nil || !strings.Contains(err.Error(), "different arguments")) {
+					t.Errorf("accepted a replacement tag: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestAssignmentPendingBecomesUnchanged(t *testing.T) {
+	f := newAssignment(t)
+	req := f.request("add", f.a)
+	p := f.prepare(t, req)
+	f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.a, f.tag)
+	if _, err := f.PrepareAction(t.Context(), req); err == nil || !strings.Contains(err.Error(), "different arguments") {
+		t.Fatalf("unexpected repeat: %v", err)
+	}
+	status, source := auditRowSource(t, f.Deps.DB, f.user, req.SessionID, req.ToolCallID)
+	if status != "pending" || source != nil {
+		t.Fatalf("lost pending action: %s %v", status, source)
+	}
+	got, err := f.confirm(t, req, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := got.(map[string]any)
+	if result["affected"] != 0 || result["affected_id"] != nil || result["unchanged"] != 1 || result["status"] != "recording_already_set" {
+		t.Error(result)
+	}
+	status, source = auditRowSource(t, f.Deps.DB, f.user, req.SessionID, req.ToolCallID)
+	if status != "executed" || source == nil || *source != "user" {
+		t.Fatalf("lost confirmation: %s %v", status, source)
+	}
+}
+
+func TestAssignmentConcurrentNoChange(t *testing.T) {
+	f := newAssignment(t)
+	req := f.request("remove", f.a, f.b)
+	f.Deps.Confirm = nil
+	call := agent.ToolRuntimeRequest{UserID: f.user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}
+	start := make(chan struct{})
+	type response struct {
+		result agent.ToolRuntimeResult
+		err    error
+		events int
+	}
+	done := make(chan response, 2)
+	for range 2 {
+		go func() {
+			sink := &toolsCaptureSink{}
+			<-start
+			got, err := f.Execute(t.Context(), call, sink)
+			done <- response{got, err, len(sink.events)}
+		}()
+	}
+	close(start)
+	prior := 0
+	for range 2 {
+		got := <-done
+		if got.err != nil || got.events != 0 || got.result.Outcome != agent.OutcomeSucceeded {
+			t.Errorf("unexpected result %+v", got)
+			continue
+		}
+		if got.result.Source == agent.SourcePriorAction {
+			prior++
+		}
+		if !strings.Contains(got.result.Summary, `"unchanged":2`) || !strings.Contains(got.result.Summary, `"affected_ids":[]`) {
+			t.Error(got.result.Summary)
+		}
+	}
+	if prior != 1 {
+		t.Errorf("prior results %d, want one", prior)
+	}
+}
+
+func TestAssignmentConfirmationResult(t *testing.T) {
+	f := newAssignment(t)
+	req := f.request("remove", f.a)
+	call := ToolExecutionRequest{UserID: f.user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}
+	first, err := f.PrepareConfirmation(t.Context(), call)
+	if err != nil || first.Response != nil || first.Cached != nil || first.ImmediateResult["affected"] != 0 {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	again, err := f.PrepareConfirmation(t.Context(), call)
+	if err != nil || again.Response != nil || again.Cached == nil || again.ImmediateResult != nil || !strings.Contains(string(*again.Cached), "recording_already_set") {
+		t.Fatalf("repeat: %+v %v", again, err)
+	}
+}
+
+func TestAssignmentLateNoChangeKeepsAutoConfirmation(t *testing.T) {
+	f := newAssignment(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := f.request("add", f.a)
+	store := agent.NewMemoryTrustStore()
+	store.AddSession(f.user, req.SessionID)
+	env := writeTrustRuntimeEnv{userID: f.user, sessionID: req.SessionID, store: store}
+	env.setLevel(t, agent.TrustAutoSingle)
+	call := env.request(req.ToolCallID, false)
+	call.ToolName, call.Args = req.ToolName, req.Args
+	sink := &locationSink{onEvent: func(event agent.SSEEvent) {
+		if event.Type != agent.EventToolAutoConfirmed {
+			t.Fatalf("event %s", event.Type)
+		}
+		f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.a, f.tag)
+	}}
+	tool, _ := f.Registry.Get(req.ToolName)
+	write := tool.ExecuteWrite
+	tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, user string, args json.RawMessage) (any, error) {
+		got, err := write(ctx, d, user, args)
+		if len(*d.AfterCommit) != 0 {
+			t.Error("scheduled work for unchanged link")
+		}
+		return got, err
+	}
+	got, err := f.Execute(ctx, call, sink)
+	if err != nil || got.Outcome != agent.OutcomeSucceeded || !strings.Contains(got.Summary, `"affected_ids":[]`) {
+		t.Fatalf("result: %v %v", got, err)
+	}
+	status, source := auditRowSource(t, f.Deps.DB, f.user, req.SessionID, req.ToolCallID)
+	if status != "executed" || source == nil || *source != agent.ConfirmSourceAutoSingle {
+		t.Fatalf("lost automatic confirmation %s %v", status, source)
+	}
 }

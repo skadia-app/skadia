@@ -143,7 +143,9 @@ type WriteSummary struct {
 type PreparedWrite struct {
 	// checkPending checks current state before a new or pending confirmation.
 	// Completed calls replay the result bound to their normalized arguments.
-	checkPending         func(context.Context) error
+	checkPending func(context.Context) error
+	// ImmediateResult is set only for a newly completed, unchanged assignment.
+	ImmediateResult      map[string]any
 	RequireManualConfirm bool
 	Summary              string
 	SummaryParams        map[string]any

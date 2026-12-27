@@ -305,6 +305,9 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		}
 		return refusedCall(err), err
 	}
+	if prepared.ImmediateResult != nil {
+		return runtimeResult(prepared.ImmediateResult, agent.OutcomeSucceeded, ""), nil
+	}
 	if prepared.Status != ActionStatusPending {
 		status, err := r.GetActionStatus(ctx, prepared.ActionID, req.UserID)
 		if err != nil {

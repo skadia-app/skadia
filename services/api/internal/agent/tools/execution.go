@@ -30,11 +30,13 @@ type ToolExecutionRequest struct {
 }
 
 type PreparedConfirmation struct {
-	Summary       string
-	SummaryParams map[string]any
-	ExpiresAt     time.Time
-	Cached        *json.RawMessage
-	Response      <-chan agent.ConfirmResponse
+	// ImmediateResult is set only for a newly completed, unchanged assignment.
+	ImmediateResult map[string]any
+	Summary         string
+	SummaryParams   map[string]any
+	ExpiresAt       time.Time
+	Cached          *json.RawMessage
+	Response        <-chan agent.ConfirmResponse
 }
 
 type ExecutionEnvelope struct {
@@ -57,6 +59,9 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 	})
 	if err != nil {
 		return nil, err
+	}
+	if prepared.ImmediateResult != nil {
+		return &PreparedConfirmation{ImmediateResult: prepared.ImmediateResult}, nil
 	}
 	if prepared.Status != ActionStatusPending {
 		status, err := e.GetActionStatus(ctx, prepared.ActionID, req.UserID)

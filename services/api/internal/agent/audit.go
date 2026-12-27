@@ -22,12 +22,25 @@ func NewAuditWriter(db *database.DB) *AuditWriter {
 }
 
 func (w *AuditWriter) ClaimPending(ctx context.Context, row database.AgentAuditRow) (bool, *database.AgentAuditRow, error) {
-	return w.ClaimPendingChecked(ctx, row, nil)
+	return w.claimWrite(ctx, row, nil, nil)
 }
 
 // ClaimPendingChecked runs the optional check under the slot lock, before
 // publishing any new pending row. A failed check rolls back the claim.
 func (w *AuditWriter) ClaimPendingChecked(ctx context.Context, row database.AgentAuditRow, check func(context.Context) error) (bool, *database.AgentAuditRow, error) {
+	return w.claimWrite(ctx, row, nil, check)
+}
+
+// ClaimFinishedAssignment records an already satisfied request atomically.
+// A conflicting slot, including a pending confirmation, stays untouched.
+func (w *AuditWriter) ClaimFinishedAssignment(ctx context.Context, row database.AgentAuditRow, detail json.RawMessage) (bool, *database.AgentAuditRow, error) {
+	if (row.ToolName != "tag_activity" && row.ToolName != "bulk_tag_activities") || len(detail) == 0 {
+		return false, nil, fmt.Errorf("expected a completed tag assignment")
+	}
+	return w.claimWrite(ctx, row, detail, nil)
+}
+
+func (w *AuditWriter) claimWrite(ctx context.Context, row database.AgentAuditRow, detail json.RawMessage, check func(context.Context) error) (bool, *database.AgentAuditRow, error) {
 	tx, err := w.beginAuditTx(ctx, row.UserID, row.SessionID, row.ToolCallID)
 	if err != nil {
 		return false, nil, err
@@ -42,6 +55,13 @@ func (w *AuditWriter) ClaimPendingChecked(ctx context.Context, row database.Agen
 		if err := check(ctx); err != nil {
 			return false, nil, err
 		}
+	}
+	if claimed && detail != nil {
+		if err := w.DB.CompleteAudit(ctx, tx, auditRow.ID, "executed", detail); err != nil {
+			return false, nil, err
+		}
+		auditRow.ResultStatus = "executed"
+		auditRow.ResultDetail = detail
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, nil, err
