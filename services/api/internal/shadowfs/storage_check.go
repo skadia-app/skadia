@@ -300,7 +300,7 @@ func (u *UnifiedShadowFS) checkSample(ctx context.Context, be StorageBackend, lo
 		if err != nil || len(files) == 0 {
 			return sampleCounts{}, err
 		}
-		cache.probe(probes, be, loc, files)
+		cache.probe(probes, files, 40, func(ctx context.Context, f sampledFile) lookupResult { return lookupFile(ctx, be, loc, f) })
 		stable, err := u.unchangedMissing(ctx, loc, files, cache)
 		if err != nil {
 			return sampleCounts{}, err

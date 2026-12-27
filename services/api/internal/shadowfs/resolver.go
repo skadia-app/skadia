@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -61,7 +62,7 @@ var ErrUserNotFound = errors.New("user not found")
 // The flag only gates the user-facing PUT endpoint, not resolution.
 //
 // Returns ErrUserNotFound (suitable for HTTP 404) when the user row does not exist.
-func ResolveLibraryDirName(ctx context.Context, pool *pgxpool.Pool, userID string) (string, error) {
+func ResolveLibraryDirName(ctx context.Context, pool database.Querier, userID string) (string, error) {
 	var name *string
 	err := pool.QueryRow(ctx,
 		`SELECT library_dir_name FROM users WHERE id = $1`, userID).Scan(&name)

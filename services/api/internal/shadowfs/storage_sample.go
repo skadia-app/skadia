@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // The local library has a single sample. Each S3 group has its own
@@ -23,24 +24,29 @@ type registryInventory map[storageLocation][]string
 
 func (u *UnifiedShadowFS) inventory(ctx context.Context, onlyBackend string) (registryInventory, error) {
 	rows, err := u.pool.Query(ctx, `SELECT DISTINCT storage_backend, file_type
-		FROM user_files WHERE status <> 'purging' AND ($1 = '' OR storage_backend = $1)`, onlyBackend)
+		FROM user_files WHERE `+AvailableFileSQL+` AND ($1 = '' OR storage_backend = $1)`, onlyBackend)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	inventory := registryInventory{}
 	for rows.Next() {
-		var loc storageLocation
-		var kind string
-		if err := rows.Scan(&loc.backend, &kind); err != nil {
+		var backend, kind string
+		if err := rows.Scan(&backend, &kind); err != nil {
 			return nil, err
 		}
-		if loc.backend == "s3" {
-			loc.bucket, loc.group = u.bucketAndGroup(kind)
-		}
+		loc := u.storageLocation(backend, kind)
 		inventory[loc] = append(inventory[loc], kind)
 	}
 	return inventory, rows.Err()
+}
+
+func (u *UnifiedShadowFS) storageLocation(backend, kind string) storageLocation {
+	loc := storageLocation{backend: backend}
+	if backend == "s3" {
+		loc.bucket, loc.group = u.bucketAndGroup(kind)
+	}
+	return loc
 }
 
 type sampledFile struct {
@@ -51,18 +57,21 @@ type sampledFile struct {
 // Each sort returns at most twenty rows but can scan every candidate.
 // UNION removes overlap and the outer order breaks ties consistently.
 func (u *UnifiedShadowFS) sampleFiles(ctx context.Context, loc storageLocation, kinds []string) ([]sampledFile, error) {
-	rows, err := u.pool.Query(ctx, `
+	return selectSample(ctx, u.pool, AvailableFileSQL+` AND status = 'active' AND NOT is_renaming AND storage_path NOT LIKE '/%'`, loc.backend, kinds)
+}
+
+func selectSample(ctx context.Context, q database.Querier, filter string, args ...any) ([]sampledFile, error) {
+	rows, err := q.Query(ctx, `
 		WITH candidates AS NOT MATERIALIZED (
 			SELECT id, storage_path, file_type, updated_at, created_at FROM user_files
 			WHERE storage_backend = $1 AND file_type = ANY($2)
-			  AND status = 'active' AND NOT is_renaming
-			  AND file_type NOT IN ('thumb','preview') AND storage_path NOT LIKE '/%'
+			  AND file_type NOT IN ('thumb','preview') AND (`+filter+`)
 		), sample AS (
 			(SELECT * FROM candidates ORDER BY created_at, id LIMIT 20)
 			UNION
 			(SELECT * FROM candidates ORDER BY created_at DESC, id DESC LIMIT 20)
 		)
-		SELECT id::text, storage_path, file_type, updated_at FROM sample ORDER BY created_at, id`, loc.backend, kinds)
+		SELECT id::text, storage_path, file_type, updated_at FROM sample ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +129,7 @@ type lookupCache map[sampledFile]lookupResult
 
 // Keep the request budget across a redraw. A local stat can block even
 // after cancellation, so it only sends its answer into a buffered channel.
-func (cache lookupCache) probe(ctx context.Context, backend StorageBackend, loc storageLocation, files []sampledFile) {
+func (cache lookupCache) probe(ctx context.Context, files []sampledFile, budget int, lookup func(context.Context, sampledFile) lookupResult) {
 	type answer struct {
 		file   sampledFile
 		result lookupResult
@@ -131,7 +140,7 @@ func (cache lookupCache) probe(ctx context.Context, backend StorageBackend, loc 
 		if _, seen := cache[file]; seen {
 			continue
 		}
-		if len(cache) >= 40 {
+		if len(cache) >= budget {
 			cache[file] = lookupSkipped
 			continue
 		}
@@ -140,7 +149,7 @@ func (cache lookupCache) probe(ctx context.Context, backend StorageBackend, loc 
 			continue
 		}
 		pending++
-		go func() { answers <- answer{file, lookupFile(ctx, backend, loc, file)} }()
+		go func() { answers <- answer{file, lookup(ctx, file)} }()
 	}
 	for range pending {
 		select {
@@ -165,7 +174,7 @@ func (u *UnifiedShadowFS) unchangedMissing(ctx context.Context, loc storageLocat
 		return nil, nil
 	}
 	rows, err := u.pool.Query(ctx, `SELECT id::text, storage_path, file_type, updated_at FROM user_files
-		WHERE id = ANY($1::uuid[]) AND storage_backend = $2 AND status = 'active' AND NOT is_renaming`, ids, loc.backend)
+		WHERE id = ANY($1::uuid[]) AND storage_backend = $2 AND status = 'active' AND NOT is_renaming AND `+AvailableFileSQL, ids, loc.backend)
 	if err != nil {
 		return nil, err
 	}

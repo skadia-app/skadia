@@ -176,19 +176,25 @@ func TestRenderActivityFilePathIncludesCommuteAndRequiresFileOwner(t *testing.T)
 		userID, filepath.Join(userID, DirForType("activity"), "commute.fit"), fileID); err != nil {
 		t.Fatalf("move file to activity owner: %v", err)
 	}
-	rendered, err = RenderActivityFilePath(ctx, ActivityFileRefreshRequest{
+	req := ActivityFileRefreshRequest{
 		Pool:           pool,
 		Renderer:       NewSchemaRenderer(),
 		UserID:         userID,
 		ActivityID:     activityID,
 		SchemaOverride: "{sport}_{modifiers}",
-	})
+	}
+	rendered, err = RenderActivityFilePath(ctx, req)
 	if err != nil {
 		t.Fatalf("RenderActivityFilePath: %v", err)
 	}
 	wantRel := filepath.Join(userID, DirForType("activity"), "cycling_commute.fit")
 	if rendered.NewPath != wantRel {
 		t.Fatalf("NewPath = %q, want %q", rendered.NewPath, wantRel)
+	}
+	storageSQL(t, pool, "UPDATE users SET is_active=false,deleted_at=now(),purge_started_at=now() WHERE id=$1", userID)
+	rendered, err = RenderActivityFilePath(ctx, req)
+	if err != nil || rendered.FileID != "" {
+		t.Fatalf("claimed owner: file=%q error=%v", rendered.FileID, err)
 	}
 }
 

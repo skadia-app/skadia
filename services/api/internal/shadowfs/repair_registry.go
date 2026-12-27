@@ -36,7 +36,7 @@ func RunRepairRegistry(
 	// Count total rows to repair for progress display.
 	var total int64
 	if err := pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_files WHERE size_bytes = 0 OR file_hash IS NULL`,
+		`SELECT COUNT(*) FROM user_files WHERE (size_bytes = 0 OR file_hash IS NULL) AND `+AvailableFileSQL,
 	).Scan(&total); err != nil {
 		return fmt.Errorf("repair-registry: count: %w", err)
 	}
@@ -50,7 +50,7 @@ func RunRepairRegistry(
 		`SELECT id, storage_backend, storage_path, file_type,
 		        size_bytes, COALESCE(file_hash, '')
 		 FROM user_files
-		 WHERE size_bytes = 0 OR file_hash IS NULL
+		 WHERE (size_bytes = 0 OR file_hash IS NULL) AND `+AvailableFileSQL+`
 		 ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("repair-registry: query: %w", err)
@@ -171,15 +171,15 @@ func repairOne(
 	switch {
 	case needsSize && needsHash:
 		_, err = pool.Exec(ctx,
-			`UPDATE user_files SET size_bytes = $1, file_hash = $2, updated_at = NOW() WHERE id = $3`,
+			`UPDATE user_files SET size_bytes = $1, file_hash = $2, updated_at = NOW() WHERE id = $3 AND `+AvailableFileSQL,
 			n, hash, rec.ID)
 	case needsSize:
 		_, err = pool.Exec(ctx,
-			`UPDATE user_files SET size_bytes = $1, updated_at = NOW() WHERE id = $2`,
+			`UPDATE user_files SET size_bytes = $1, updated_at = NOW() WHERE id = $2 AND `+AvailableFileSQL,
 			n, rec.ID)
 	case needsHash:
 		_, err = pool.Exec(ctx,
-			`UPDATE user_files SET file_hash = $1, updated_at = NOW() WHERE id = $2`,
+			`UPDATE user_files SET file_hash = $1, updated_at = NOW() WHERE id = $2 AND `+AvailableFileSQL,
 			hash, rec.ID)
 	}
 	if err != nil {

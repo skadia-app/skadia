@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 // doAdminGetLibraryDir issues GET /admin/users/{id}/library-dir.
@@ -171,5 +175,103 @@ func TestAdminResetUserLibraryDir(t *testing.T) {
 	}
 	if get["effective_name"] != userID {
 		t.Fatalf("expected effective_name=%s, got %v", userID, get["effective_name"])
+	}
+}
+
+func TestLibraryDirAssignments(t *testing.T) {
+	pool := fusionTestPool(t)
+	a, b := insertTestUser(t, pool), insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	h.Config = &HandlerConfig{StorageBackend: "local", LibraryBasePath: t.TempDir(), LibraryDirs: []string{"transfer/out", "uploads/in", "cells", "overview", ".probe/"}}
+	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO server_settings(key,value,encrypted,updated_at) VALUES ('library.user_can_edit_dir_name','true',false,now()) ON CONFLICT(key) DO UPDATE SET value='true'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key='library.user_can_edit_dir_name'`)
+	})
+	if err := h.Settings.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	name := "Café_%" + a
+	other := "CAFE\u0301_%" + a
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_files(user_id,storage_path,storage_backend,file_type,file_name,content_type,size_bytes,status) VALUES ($1,$2,'local','activity','ride.fit','application/octet-stream',1,'archived')`, a, filepath.Join(h.Config.LibraryBasePath, name, "ride.fit")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id, name, want string, admin bool) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"library_dir_name": name})
+		var w *httptest.ResponseRecorder
+		if admin {
+			w = doAdminPutLibraryDir(t, h, id, string(body))
+		} else {
+			req := httptest.NewRequestWithContext(context.WithValue(t.Context(), middleware.UserIDKey, id), http.MethodPut, "/api/v1/settings/library-dir", bytes.NewReader(body))
+			w = httptest.NewRecorder()
+			h.UpdateLibraryDir(w, req)
+		}
+		var reply map[string]string
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply["status"] != want {
+			t.Fatalf("admin=%v name=%q: %d %s, want %s", admin, name, w.Code, w.Body, want)
+		}
+	}
+	for _, admin := range []bool{false, true} {
+		for _, reserved := range []string{"GeAr", "Transfer", "UPLOADS", "cells", "overview", ".probe", ".SKADIA", "_cache", "media-temp", "import-queue", "gear-component", other} {
+			check(b, reserved, "library_dir_name_taken", admin)
+		}
+		check(b, "CaféXX"+a, "ok", admin)
+	}
+	check(a, name, "ok", true)
+	check(b, "New-"+a, "ok", true)
+	check(a, "new-"+a, "library_dir_name_taken", false)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET library_dir_name='gear' WHERE id=$1`, b); err != nil {
+		t.Fatal(err)
+	}
+	check(b, "gear", "ok", false)
+}
+
+func TestLibraryDirConcurrentAssignments(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	a, b := insertTestUser(t, pool), insertTestUser(t, pool)
+	done := make(chan string, 2)
+	assign := func(id, name string) {
+		r := doAdminPutLibraryDir(t, h, id, `{"library_dir_name":"`+name+`"}`)
+		var reply map[string]string
+		_ = json.Unmarshal(r.Body.Bytes(), &reply)
+		done <- reply["status"]
+	}
+	go assign(a, "Field-"+b)
+	go assign(b, "field-"+b)
+	got := []string{<-done, <-done}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"library_dir_name_taken", "ok"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestLibraryDirClaimedAccount(t *testing.T) {
+	pool := fusionTestPool(t)
+	id := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET deleted_at=now(), is_active=false, purge_started_at=now(),library_dir_name='original' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, body string
+		status   int
+	}{
+		{id, `{"library_dir_name":"original"}`, 200},
+		{id, `{"library_dir_name":"invalid\u0000name"}`, 400},
+		{id, `{"library_dir_name":"renamed"}`, 409},
+		{id, `{"library_dir_name":null}`, 409},
+		{"00000000-0000-4000-8000-000000000001", `{"library_dir_name":null}`, 404},
+	} {
+		if w := doAdminPutLibraryDir(t, h, tc.id, tc.body); w.Code != tc.status {
+			t.Errorf("status %d, want %d", w.Code, tc.status)
+		}
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), "SELECT library_dir_name FROM users WHERE id=$1", id).Scan(&got); err != nil || got != "original" {
+		t.Fatalf("name %q, err %v", got, err)
 	}
 }

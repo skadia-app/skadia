@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 const (
@@ -46,9 +47,9 @@ type formatRepairCandidate struct {
 const formatRepairCandidatesSQL = `
 	SELECT a.id::text, a.user_id::text, a.file_id::text, a.original_file_format
 	FROM activities a
-	JOIN user_files uf ON uf.id = a.file_id AND uf.user_id = a.user_id
+	JOIN user_files ON user_files.id = a.file_id AND user_files.user_id = a.user_id
 	WHERE a.original_file_format IS NOT NULL
-	  AND uf.status <> 'purging'`
+	  AND ` + shadowfs.AvailableFileSQL
 
 // RepairActivityFileFormats sets original_file_format of activities with a
 // stored original to the format DetectContentFormat recognises in that file,

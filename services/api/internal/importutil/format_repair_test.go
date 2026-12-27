@@ -202,3 +202,16 @@ func TestRepairActivityFileFormats_SkipsActivityChangedAfterRead(t *testing.T) {
 		t.Fatalf("format = %q, want gpx (relinked activity must not be relabeled)", got)
 	}
 }
+
+func TestRepairActivityFileFormatsSkipsClaimed(t *testing.T) {
+	f := newFormatRepairFixture(t)
+	user := f.addUser(t, t.Context())
+	activity, _ := f.addActivity(t, t.Context(), user, "gpx", syntheticFITHeader())
+	if _, err := f.pool.Exec(t.Context(), `UPDATE users SET is_active=false,deleted_at=now(),purge_started_at=now() WHERE id=$1`, user); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := RepairActivityFileFormats(t.Context(), f.pool, f.files, user, false)
+	if err != nil || stats.Checked != 0 || stats.Errors != 0 || f.format(t, t.Context(), activity) != "gpx" {
+		t.Fatalf("claimed account checked: %+v, %v", stats, err)
+	}
+}

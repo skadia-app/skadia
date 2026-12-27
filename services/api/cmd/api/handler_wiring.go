@@ -54,6 +54,7 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		BRouterProfilesDir:      cfg.BRouterProfilesDir,
 		TilesDir:                cfg.TilesDir,
 		LibraryBasePath:         cfg.LibraryBasePath,
+		LibraryDirs:             reservedLibraryDirs(cfg),
 		StorageBackend:          cfg.StorageBackend,
 		KeepVersions:            cfg.LibraryKeepVersions,
 		AllowStorageMismatch:    cfg.AllowStorageMismatch,

@@ -10,10 +10,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
+
+func reservedLibraryDirs(cfg *config.Config) shadowfs.LibraryDirs {
+	return append(offlinemap.StoragePrefixes(), cfg.S3ExportsPrefix, cfg.S3ImportsPrefix)
+}
 
 type storageBackends struct {
 	local, s3 shadowfs.StorageBackend
@@ -32,10 +37,13 @@ func newStorageBackends(cfg *config.Config) storageBackends {
 }
 
 func (b storageBackends) store(pool *pgxpool.Pool, cfg *config.Config, target string, settingsStore *settings.SettingsStore) *shadowfs.UnifiedShadowFS {
-	return shadowfs.NewUnifiedShadowFS(pool, b.local, b.s3, target,
+	store := shadowfs.NewUnifiedShadowFS(pool, b.local, b.s3, target,
 		cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), settingsStore,
 		cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
 		cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
+	store.LibraryDirs = reservedLibraryDirs(cfg)
+	store.AllowStorageMismatch = cfg.AllowStorageMismatch
+	return store
 }
 
 func seedLibraryDefaults(ctx context.Context, settingsStore *settings.SettingsStore) {

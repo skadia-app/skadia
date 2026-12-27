@@ -30,6 +30,13 @@ type LocalFile struct {
 // leaves at most an unused second name or temporary copy. No other registered
 // file is ever replaced or removed.
 func (f LocalFile) Relocate(ctx context.Context, pool *pgxpool.Pool, wanted, set string, args ...any) (string, error) {
+	// Compare against the original registration, including legacy absolute paths.
+	registered := f.Path
+	rel, ok := libraryPath(f.BasePath, registered, "local")
+	if !ok {
+		return "", errors.New("shadowfs: invalid registered path")
+	}
+	f.Path = rel
 	storage := NewLocalBackend(f.BasePath)
 	newPath, err := f.addName(ctx, storage, wanted, func() (string, error) {
 		return freeName(ctx, pool, f.BasePath, wanted, f.Path)
@@ -40,7 +47,7 @@ func (f LocalFile) Relocate(ctx context.Context, pool *pgxpool.Pool, wanted, set
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE user_files SET storage_path = $1, is_renaming = false, updated_at = NOW()`+set+`
 			WHERE id = $2 AND user_id = $3 AND storage_backend = 'local' AND storage_path = $4`,
-			append([]any{newPath, f.ID, f.UserID, f.Path}, args...)...)
+			append([]any{newPath, f.ID, f.UserID, registered}, args...)...)
 		if err != nil {
 			return err
 		}

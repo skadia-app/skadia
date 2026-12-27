@@ -988,3 +988,67 @@ func TestFinishRenameJobEndsAnUnfinishedRunAsFailed(t *testing.T) {
 		t.Fatalf("job ended as %q with error %q, want failed with %q", status, errText, errRenameUnfinished)
 	}
 }
+
+func TestRenameSkipsClaimedFiles(t *testing.T) {
+	for _, state := range []string{"active", "claimed"} {
+		t.Run(state, func(t *testing.T) {
+			pool := fusionTestPool(t)
+			h := newAdminRenameHandler(t, pool)
+			id := insertTestUser(t, pool)
+			t.Cleanup(func() {
+				cleanupBgJobs(t, pool, id)
+				if _, err := pool.Exec(context.Background(), "DELETE FROM user_files WHERE user_id=$1", id); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx := context.WithValue(t.Context(), middleware.UserIDKey, id)
+			route := chi.NewRouteContext()
+			route.URLParams.Add("type", "document")
+			ctx = context.WithValue(ctx, chi.RouteCtxKey, route)
+			old := filepath.Join(id, shadowfs.DirForType("document"), "old", "note.txt")
+			path := filepath.Join(h.Config.LibraryBasePath, old)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("note"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO user_files(user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes)
+				VALUES($1,'document','local',$2,'text/plain','note.txt',4)`, id, old); err != nil {
+				t.Fatal(err)
+			}
+			job, ok, err := h.registerRenameJob(ctx, id)
+			if err != nil || !ok {
+				t.Fatalf("register: %t %v", ok, err)
+			}
+			want := 1
+			if state == "claimed" {
+				if _, err := pool.Exec(ctx, "UPDATE users SET is_active=false,deleted_at=now(),purge_started_at=now() WHERE id=$1", id); err != nil {
+					t.Fatal(err)
+				}
+				want = 0
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/settings/file-schemas/document/rename-preview", strings.NewReader(`{"schema":"{title}"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.PreviewFileRename(w, req)
+			var preview struct {
+				Renames []json.RawMessage `json:"renames"`
+			}
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &preview) != nil || preview.Renames == nil || len(preview.Renames) != want {
+				t.Errorf("preview: %d %s", w.Code, w.Body)
+			}
+			h.executeFileRenameBackground(ctx, id, "document", h.Config.LibraryBasePath, job, "{title}", id)
+			var current, status string
+			if err := pool.QueryRow(ctx, `SELECT storage_path,j.status FROM user_files f JOIN background_jobs j ON j.user_id=f.user_id::text WHERE j.id=$1`, job).Scan(&current, &status); err != nil {
+				t.Fatal(err)
+			}
+			if status != "completed" || (current == old) != (state == "claimed") {
+				t.Fatalf("job %s, path %s", status, current)
+			}
+			if _, err := os.Stat(filepath.Join(h.Config.LibraryBasePath, current)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

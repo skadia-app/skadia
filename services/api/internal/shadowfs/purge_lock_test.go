@@ -1,10 +1,10 @@
 package shadowfs
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -17,7 +17,7 @@ func TestDeleteAllForUserWaitsForARunningPurge(t *testing.T) {
 	pool := testdb.Open(t)
 	base := t.TempDir()
 	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
-	userID := uuid.NewString()
+	userID := createShadowFSTestUser(t, pool)
 	key := dbutil.AdvisoryLockKey("shadowfs:" + userID)
 
 	holder, err := dbutil.TrySessionLock(ctx, pool, key, "running purge")
@@ -60,4 +60,86 @@ func TestDeleteAllForUserWaitsForARunningPurge(t *testing.T) {
 		t.Fatalf("lock after the purge: %v, %v", again, err)
 	}
 	again.Unlock()
+}
+
+func TestPurgeChecksLockBeforeNextRemoval(t *testing.T) {
+	for _, step := range []string{"file removed", "registrations removed"} {
+		t.Run(step, func(t *testing.T) {
+			u, id, _ := purgeFixture(t, "local", 21)
+			dir := id
+			if step == "registrations removed" {
+				dir = "former"
+				storageSQL(t, u.pool, "UPDATE user_files SET storage_path=replace(storage_path,$1,'former')", id)
+			}
+			for i := 1; i <= 21; i++ {
+				putLibraryFile(t, u.basePath, purgeKey(dir, i))
+			}
+			ctx := t.Context()
+			lock, err := dbutil.AcquireSessionLock(ctx, u.pool, dbutil.AdvisoryLockKey("shadowfs:"+id), "test purge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Unlock()
+			root, err := os.OpenRoot(u.basePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			p := accountPurge{UnifiedShadowFS: u, user: id, root: root, lock: lock, roots: []string{id}, places: map[storageLocation]*purgePlace{}}
+			var removed int
+			p.changed = func(event string) {
+				if event == "file removed" {
+					removed++
+				}
+				if event == step {
+					if _, err := lock.Conn().Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := p.inventoryFiles(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.prepare(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.run(ctx); err == nil || !strings.Contains(err.Error(), "lock failure") {
+				t.Fatalf("lock lost: %v", err)
+			}
+			want := 1
+			if step == "registrations removed" {
+				want = 20
+			}
+			if removed != want {
+				t.Fatalf("removed %d, want %d", removed, want)
+			}
+		})
+	}
+}
+
+func TestPurgeChecksLockBeforeMarkerRename(t *testing.T) {
+	u, id, _ := purgeFixture(t, "local", 1)
+	ctx := t.Context()
+	lock, err := dbutil.AcquireSessionLock(ctx, u.pool, dbutil.AdvisoryLockKey("shadowfs:"+id), "test purge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	root, err := os.OpenRoot(u.basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	p := accountPurge{UnifiedShadowFS: u, user: id, root: root, lock: lock, places: map[storageLocation]*purgePlace{}}
+	p.changed = func(event string) {
+		if event == "marker staged" {
+			if _, err := lock.Conn().Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := p.writeMarker(ctx, p.place("local", "")); err == nil {
+		t.Fatal("published a marker without the account lock")
+	}
+	checkLibraryFile(t, u.basePath, markerDir+"/"+id, false)
 }

@@ -638,10 +638,6 @@ func (r *recordingStatusBackend) Exists(context.Context, string, *shadowfs.Backe
 	return true, nil
 }
 
-func (r *recordingStatusBackend) DeletePrefix(context.Context, string, *shadowfs.BackendOpts) error {
-	return nil
-}
-
 func (r *recordingStatusBackend) ListFunc(_ context.Context, _ string, opts *shadowfs.BackendOpts, fn func(string) error) error {
 	r.ensure()
 	r.listed[bucketFromOpts(opts)]++

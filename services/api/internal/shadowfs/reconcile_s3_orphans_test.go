@@ -8,6 +8,7 @@ import (
 func TestS3OrphanKeys_CompanionOfRegisteredFileIsNotOrphan(t *testing.T) {
 	page := []string{
 		"u1/activities/a.fit",
+		"u1/.meta", "u1/.meta.json",
 		"u1/activities/a.fit.meta",
 		"u1/photos/p.jpg.meta.json",
 		"u1/activity-123.meta",
@@ -22,6 +23,7 @@ func TestS3OrphanKeys_CompanionOfRegisteredFileIsNotOrphan(t *testing.T) {
 
 	known := map[string]struct{}{
 		"u1/activities/a.fit": {},
+		"u1/":                 {},
 		"u1/photos/p.jpg":     {},
 	}
 	got := s3OrphanKeys(page, known)
@@ -39,7 +41,8 @@ func TestCompanionBase(t *testing.T) {
 		{"u1/a.fit.meta", "u1/a.fit", true},
 		{"u1/p.jpg.meta.json", "u1/p.jpg", true},
 		{"u1/a.fit", "", false},
-		{"u1/.meta", "", false},
+		{"u1/.meta", "u1/", true},
+		{"u1/.meta.json", "u1/", true},
 		{".meta", "", false},
 	}
 	for _, tt := range tests {

@@ -230,26 +230,6 @@ func (b *LocalBackend) Exists(ctx context.Context, path string, opts *BackendOpt
 	return false, err
 }
 
-func (b *LocalBackend) DeletePrefix(ctx context.Context, prefix string, opts *BackendOpts) error {
-	if err := ValidateRelPath(b.basePath, prefix); err != nil {
-		return fmt.Errorf("path traversal blocked: %w", err)
-	}
-	cleaned := filepath.Clean(prefix)
-	// Refuse to delete the entire basePath
-	if cleaned == "." || cleaned == "" {
-		return fmt.Errorf("refusing to delete basePath")
-	}
-	root, err := os.OpenRoot(b.basePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	defer root.Close()
-	return root.RemoveAll(cleaned)
-}
-
 func (b *LocalBackend) ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(string) error) error {
 	if err := ValidateRelPath(b.basePath, prefix); err != nil {
 		return fmt.Errorf("path traversal blocked: %w", err)

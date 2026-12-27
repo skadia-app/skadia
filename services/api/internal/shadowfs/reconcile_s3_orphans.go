@@ -20,15 +20,11 @@ const (
 	s3OrphanLogLimit = 1000
 )
 
-// moreLegacyRoots are further directories of earlier versions, laid out as
-// legacyUserRoots.
-var moreLegacyRoots = []string{"gear-component", "import-queue", "media-temp"}
-
 // companionSuffixes are the sidecar suffixes written next to a registered
 // main file (PutCompanion). Sidecars have no user_files row of their own.
 var companionSuffixes = []string{".meta.json", ".meta"}
 
-// ---------- Check 11: S3 orphan warnings ----------
+// ---------- Check 10: S3 orphan warnings ----------
 // S3 objects with no corresponding registry entry. Log only — does NOT delete.
 //
 // Every bucket of the library is listed as a whole: the objects of an account
@@ -105,6 +101,9 @@ func (j *ReconcileJob) checkS3Bucket(ctx context.Context, bucket string, r *Reco
 	}
 
 	err = j.s3.ListFunc(ctx, "", &BackendOpts{Bucket: bucket}, func(key string) error {
+		if strings.HasPrefix(key, ".skadia/") {
+			return nil
+		}
 		listed++
 		if _, _, ok := userPrefix(key); !ok {
 			outside++
@@ -229,7 +228,7 @@ func userPrefix(key string) (prefix, userID string, ok bool) {
 	if isUUID(first) {
 		return first + "/", first, true
 	}
-	if !slices.Contains(legacyUserRoots, first) && !slices.Contains(moreLegacyRoots, first) {
+	if !slices.Contains(legacyUserRoots, first) {
 		return "", "", false
 	}
 	userID, _, found = strings.Cut(rest, "/")
@@ -260,7 +259,7 @@ func (j *ReconcileJob) pathOnlySidecars(ctx context.Context, activityIDs []strin
 	if len(activityIDs) == 0 {
 		return keys, nil
 	}
-	err := forEachPathOnlySidecar(ctx, j.pool, migrateScope{}, activityIDs, func(key string) error {
+	err := forEachPathOnlySidecar(ctx, j.pool, migrateScope{}, activityIDs, false, func(key string) error {
 		keys[key] = struct{}{}
 		return nil
 	})
@@ -270,7 +269,7 @@ func (j *ReconcileJob) pathOnlySidecars(ctx context.Context, activityIDs []strin
 // companionBase returns the main-file key a sidecar key belongs to.
 func companionBase(key string) (string, bool) {
 	for _, suffix := range companionSuffixes {
-		if base, ok := strings.CutSuffix(key, suffix); ok && base != "" && !strings.HasSuffix(base, "/") {
+		if base, ok := strings.CutSuffix(key, suffix); ok && base != "" {
 			return base, true
 		}
 	}

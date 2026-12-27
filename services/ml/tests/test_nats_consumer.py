@@ -580,6 +580,7 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
         "size_bytes": 1234,
     }
     assert "user_files" in conn.calls[0][0]
+    assert "purge_started_at IS NOT NULL" in conn.calls[0][0]
     assert "gear_documents" in conn.calls[0][0]
     assert conn.calls[0][1:] == (FILE_ID, USER_ID, DOC_ID)
 

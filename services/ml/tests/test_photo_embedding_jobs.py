@@ -240,6 +240,19 @@ async def test_last_failure_keeps_sibling_runnable_and_finishes_after_mixed_outc
 
 
 @pytest.mark.asyncio
+async def test_claimed_photo_source_is_skipped(photo_users, monkeypatch):
+    pool, users = photo_users
+    await add_photo(pool, users[0])
+    pending = await add_photo(pool, users[1])
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET is_active=false, deleted_at=now(), purge_started_at=now() WHERE id=$1", users[0]
+        )
+    selected = await scan(pool, monkeypatch)
+    assert [row["photo_id"] for row in selected if row["user_id"] in users] == [pending["photo_id"]]
+
+
+@pytest.mark.asyncio
 async def test_inactive_only_account_finishes_while_another_account_remains_pending(photo_users, monkeypatch):
     pool, users = photo_users
     await add_photo(pool, users[0], active=False)

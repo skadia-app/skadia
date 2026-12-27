@@ -10,6 +10,7 @@ from typing import Any
 
 import aioboto3
 
+from db import ACTIVE_FILE_SQL
 from nats_photo_state import PHOTO_WORK, ensure_photo_job, list_photo_accounts, lock_account, scan_account
 from nats_runtime import (
     _decode_or_ack,
@@ -184,7 +185,7 @@ async def _embed_current_photo(
                 # in this fresh statement; a replaced/archived photo is stale.
                 await conn.fetchrow(
                     "SELECT ap.id FROM activity_photos ap JOIN user_files uf "
-                    "ON uf.id=ap.file_id AND uf.user_id=ap.user_id "
+                    f"ON uf.id=ap.file_id AND uf.user_id=ap.user_id AND {ACTIVE_FILE_SQL} "
                     "WHERE ap.id=$1::uuid AND ap.user_id=$2::uuid AND ap.file_id=$3::uuid "
                     "FOR UPDATE OF ap, uf",
                     photo_id,

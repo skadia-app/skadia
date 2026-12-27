@@ -31,7 +31,7 @@ func findContent(ctx context.Context, q database.Querier, entry FileEntry, hash 
 
 // listRecords queries user_files from the DB. Used by both backends.
 func listRecords(ctx context.Context, pool *pgxpool.Pool, userID string, fileType *string) ([]FileRecord, error) {
-	query := `SELECT ` + fileRecordColumns + ` FROM user_files WHERE user_id = $1`
+	query := `SELECT ` + fileRecordColumns + ` FROM user_files WHERE user_id = $1 AND ` + AvailableFileSQL
 	args := []any{userID}
 	if fileType != nil {
 		query += " AND file_type = $2"

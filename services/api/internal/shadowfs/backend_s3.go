@@ -283,41 +283,43 @@ func (b *S3Backend) exists(ctx context.Context, path string, opts *BackendOpts, 
 	return true, nil
 }
 
-func (b *S3Backend) DeletePrefix(ctx context.Context, prefix string, opts *BackendOpts) error {
-	bkt := b.bucket(opts)
-	paginator := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
-		Bucket: aws.String(bkt),
-		Prefix: aws.String(prefix),
-	})
-	var errs []error
-	for paginator.HasMorePages() {
-		page, err := paginator.NextPage(ctx)
-		if err != nil {
-			return fmt.Errorf("list objects: %w", err)
-		}
-		if len(page.Contents) == 0 {
-			continue
-		}
-		for i := 0; i < len(page.Contents); i += s3DeleteBatch {
-			end := min(i+s3DeleteBatch, len(page.Contents))
-			objects := make([]s3types.ObjectIdentifier, 0, end-i)
-			for _, obj := range page.Contents[i:end] {
-				objects = append(objects, s3types.ObjectIdentifier{Key: obj.Key})
-			}
-			out, err := b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-				Bucket: aws.String(bkt),
-				Delete: &s3types.Delete{Objects: objects, Quiet: aws.Bool(true)},
-			})
-			if err != nil {
-				errs = append(errs, fmt.Errorf("batch delete: %w", err))
-				continue // try remaining batches
-			}
-			for _, e := range out.Errors {
-				errs = append(errs, fmt.Errorf("delete %s: %s", aws.ToString(e.Key), aws.ToString(e.Message)))
-			}
+// A request error affects the whole batch. Otherwise each key needs one
+// explicit confirmation. Never include a response key or message in logs.
+var errUnconfirmed = errors.New("unconfirmed object removal")
+
+func (b *S3Backend) deleteKeys(ctx context.Context, bucket string, keys []string) (map[string]error, error) {
+	objects := make([]s3types.ObjectIdentifier, len(keys))
+	for i, key := range keys {
+		objects[i].Key = aws.String(key)
+	}
+	out, err := b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String(bucket), Delete: &s3types.Delete{Objects: objects, Quiet: aws.Bool(false)}})
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]error{}
+	for _, obj := range out.Deleted {
+		key := aws.ToString(obj.Key)
+		if _, duplicate := result[key]; duplicate {
+			result[key] = errUnconfirmed
+		} else {
+			result[key] = nil
 		}
 	}
-	return errors.Join(errs...)
+	for _, obj := range out.Errors {
+		if obj.Key == nil {
+			return nil, errUnconfirmed
+		}
+		result[*obj.Key] = errUnconfirmed
+		if aws.ToString(obj.Code) == "AccessDenied" {
+			result[*obj.Key] = os.ErrPermission
+		}
+	}
+	for _, key := range keys {
+		if _, ok := result[key]; !ok {
+			result[key] = errUnconfirmed
+		}
+	}
+	return result, nil
 }
 
 func (b *S3Backend) ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(string) error) error {
@@ -330,6 +332,9 @@ func (b *S3Backend) ListFunc(ctx context.Context, prefix string, opts *BackendOp
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return fmt.Errorf("list objects: %w", err)
+		}
+		if aws.ToBool(page.IsTruncated) && aws.ToString(page.NextContinuationToken) == "" {
+			return errors.New("list objects: missing continuation token")
 		}
 		for _, obj := range page.Contents {
 			if err := fn(aws.ToString(obj.Key)); err != nil {

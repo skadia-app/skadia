@@ -26,7 +26,8 @@ package handler
 //	database/recording_group_join.go (TryFusionLockTx) | derived: dbutil.AdvisoryLockKey("fusion:"+userID) | per-user serialization of fusion merge, revert and recording group changes
 //	handler/media_limits.go                      | derived: hashtextextended("activity_photo_limit:"+userID+":"+activityID, 0) | per-activity media-count limit
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
-//	shadowfs/unified.go                         | derived: dbutil.AdvisoryLockKey("shadowfs:"+userID)      | per-user purge of all files (session-level; its statements on user_files run on the locked connection)
+//	handler/library_dir_validation.go           | derived: dbutil.AdvisoryLockKey("shadowfs:library-names") | global serialization of library directory assignments (tx-scoped)
+//	shadowfs/purge.go                           | derived: dbutil.AdvisoryLockKey("shadowfs:"+userID)      | per-user purge of all files (session-level; its statements on user_files run on the locked connection)
 //	shadowfs/relocate.go                        | derived: dbutil.AdvisoryLockKey("shadowfs:register:"+userID) | per-user registration of files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
 //	database/best_efforts.go                    | derived: dbutil.AdvisoryLockKey("best_effort:"+userID)   | per-user best-effort computation
 //	database/workshop_takeover.go (HoldWorkshopRestore) | derived: hashtextextended('workshop_restore:'||userID, 0) | mark of a restore without a job row, read by the automatic workshop takeover (session-level; the server computes the key)

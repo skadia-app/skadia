@@ -30,9 +30,6 @@ type StorageBackend interface {
 	// Exists checks if a file exists.
 	Exists(ctx context.Context, path string, opts *BackendOpts) (bool, error)
 
-	// DeletePrefix removes all objects under a prefix (GDPR purge, legacy cleanup).
-	DeletePrefix(ctx context.Context, prefix string, opts *BackendOpts) error
-
 	// ListFunc iterates all object paths under a prefix, calling fn for each.
 	// Streaming — no unbounded []string. Stops on first fn error.
 	ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(path string) error) error
