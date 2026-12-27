@@ -104,6 +104,47 @@ func TestSetRecordingGroupSportTypePreservesAbsentModifiers(t *testing.T) {
 	}
 }
 
+func TestSetRecordingGroupSportTypeOmittedModifiersOnArrival(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		electric   bool
+	}{
+		{"omitted", `{"sport_type":"cycling","sub_type":"mountain"}`, true},
+		{"explicit false", `{"sport_type":"cycling","sub_type":"mountain","is_electric":false}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := fusionTestPool(t)
+			db := &database.DB{Pool: pool}
+			user := insertTestUser(t, pool)
+			a, b := insertMinimalActivity(t, db, user), insertMinimalActivity(t, db, user)
+			c := insertMinimalActivity(t, db, user)
+			execFusionTestSQL(t, db, `UPDATE activities SET is_electric=true,is_indoor=true WHERE id IN ($1,$2,$3)`, a, b, c)
+			group := mergeTestGroup(t, db, user, []string{a, b})
+			ctx := t.Context()
+			if err := db.ReconcileRecordingSports(ctx, user, group); err != nil {
+				t.Fatal(err)
+			}
+			rr := doSetGroupSportType(t, &Handler{DB: db}, user, group, []byte(tc.body))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("PATCH: %d %s", rr.Code, rr.Body.String())
+			}
+			if added, err := db.JoinRecordingGroup(ctx, user, group, c); err != nil || !added {
+				t.Fatalf("join: %t %v", added, err)
+			}
+			if err := db.ReconcileRecordingSports(ctx, user, group); err != nil {
+				t.Fatal(err)
+			}
+			var valid bool
+			err := pool.QueryRow(ctx, `SELECT count(*)=3 AND bool_and(a.is_electric=$2 AND a.is_indoor AND a.sub_type='mountain'
+				AND m.sport_baseline=jsonb_build_array('cycling','mountain',$2::boolean,true))
+				FROM recording_group_members m JOIN activities a ON a.id=m.activity_id WHERE m.group_id=$1`, group, tc.electric).Scan(&valid)
+			if err != nil || !valid {
+				t.Fatalf("arrival did not inherit the selected sport with its modifiers: %v", err)
+			}
+		})
+	}
+}
+
 func TestSetRecordingGroupSportTypePropagatesToMembers(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()

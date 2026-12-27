@@ -486,7 +486,10 @@ func insertMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, 
 	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
 		return err
 	}
-	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, $3)`
+	// A fusion result already has the selected sport. Adding it must not
+	// settle or reopen a question among its sources.
+	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused, sport_sync)
+		VALUES ($1, $2, $3, CASE WHEN $3 THEN 'matched' ELSE 'new' END)`
 	tag, err := tx.Exec(ctx, query, groupID, activityID, isFused)
 	if err != nil {
 		return fmt.Errorf("add recording group member (tx): %w", err)
@@ -941,8 +944,11 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 	if tuple.SportType == "" && tuple.IsElectric == nil && tuple.IsIndoor == nil {
 		return nil, nil
 	}
+	stored, err := groupChoiceForArrivalsTx(ctx, tx, groupID, tuple)
+	if err != nil {
+		return nil, err
+	}
 	var userID string
-	var err error
 	if tuple.SportType == "" {
 		// Mentioning sport_type in SET would signal a legacy sport choice.
 		err = tx.QueryRow(ctx, `UPDATE recording_groups SET
@@ -953,7 +959,7 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 			sport_type=$2,sub_type=$3,is_electric=COALESCE($4,is_electric),is_indoor=COALESCE($5,is_indoor),
 			sport_choice='chosen',sport_attempts=0,sport_retry_at=NULL
 			WHERE id=$1 RETURNING user_id::text`,
-			groupID, tuple.SportType, tuple.SubType, tuple.IsElectric, tuple.IsIndoor).Scan(&userID)
+			groupID, stored.SportType, stored.SubType, stored.IsElectric, stored.IsIndoor).Scan(&userID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("set recording group sport type: %w", err)

@@ -61,11 +61,6 @@ func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, sour
 		return nil, ErrRecordingGroupsChanged
 	}
 
-	// Moving the rows preserves is_fused and queues no membership trigger
-	// that could choose a different primary at commit.
-	if _, err := tx.Exec(ctx, `UPDATE recording_group_members SET group_id = $1 WHERE group_id = $2`, target, source); err != nil {
-		return nil, fmt.Errorf("move recording group members: %w", err)
-	}
 	if err := setMergedPrimaryTx(ctx, tx, keep, remove, members); err != nil {
 		return nil, err
 	}
@@ -144,6 +139,32 @@ func setMergedPrimaryTx(ctx context.Context, tx pgx.Tx, keep, remove *RecordingG
 	if err := tx.QueryRow(ctx, `SELECT fn_recording_group_pick_primary($1::uuid[])::text`, candidates).Scan(&primary); err != nil {
 		return fmt.Errorf("choose merged primary: %w", err)
 	}
+	origin := members.origin[primary]
+	groups, err := loadRecordingSports(ctx, tx, keep.UserID, []string{origin})
+	if err != nil {
+		return err
+	}
+	winner := groups[origin]
+	if winner == nil {
+		return ErrRecordingGroupsChanged
+	}
+	// The move trigger treats all transferred members as arrivals for
+	// older writers. Restore only the winning side's matched recordings.
+	var matched []string
+	for _, m := range winner.members {
+		if m.state == "matched" {
+			matched = append(matched, m.id)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE recording_group_members SET group_id=$1 WHERE group_id=$2`,
+		keep.ID, remove.ID); err != nil {
+		return fmt.Errorf("move recording group members: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE recording_group_members SET
+		sport_sync=CASE WHEN activity_id=ANY($2::uuid[]) THEN 'matched' ELSE 'new' END
+		WHERE group_id=$1`, keep.ID, matched); err != nil {
+		return fmt.Errorf("restore recording sport comparisons: %w", err)
+	}
 	// Carry both sets together before an automatic change can carry just
 	// one of them. The trigger then finds no further companion file change.
 	if _, err := tx.Exec(ctx, `SELECT public.counting_carry_exclusions($1, $2, $3::uuid[])`,
@@ -153,12 +174,18 @@ func setMergedPrimaryTx(ctx context.Context, tx pgx.Tx, keep, remove *RecordingG
 	// Always write primary_activity_id: even when unchanged its UPDATE
 	// trigger synchronizes secondary flags for the newly added recordings.
 	sport := keep
-	if members.origin[primary] == remove.ID {
+	if origin == remove.ID {
 		sport = remove
 	}
-	_, err := tx.Exec(ctx, `UPDATE recording_groups SET primary_activity_id = $3, primary_choice = $4,
-		sport_type = $5, sub_type = $6, is_electric = $7, is_indoor = $8, is_virtual = $9
+	// A legacy manual choice lives on its members. Only an explicit
+	// group decision can be carried as the sport for future arrivals.
+	if winner.choice != "chosen" {
+		sport.SportType, sport.SubType = nil, nil
+	}
+	_, err = tx.Exec(ctx, `UPDATE recording_groups SET primary_activity_id = $3, primary_choice = $4,
+		sport_type = $5, sub_type = $6, is_electric = $7, is_indoor = $8, is_virtual = $9,
+		sport_choice=$10, sport_retry_at=NULL, sport_attempts=0
 		WHERE id = $1 AND user_id = $2`, keep.ID, keep.UserID, primary, choice,
-		sport.SportType, sport.SubType, sport.IsElectric, sport.IsIndoor, sport.IsVirtual)
+		sport.SportType, sport.SubType, sport.IsElectric, sport.IsIndoor, sport.IsVirtual, winner.choice)
 	return err
 }

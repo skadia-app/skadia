@@ -114,7 +114,7 @@ func TestMergeRecordingGroups_ChoiceAndExclusions(t *testing.T) {
 				db := f.h.DB
 				// An automatic choice can predate an edit of the recording's span.
 				execFusionTestSQL(t, db, `UPDATE recording_groups SET primary_choice=$2,
-					sport_type='cycling',sub_type='mountain',is_electric=true,is_indoor=true,is_virtual=true WHERE id=$1`, f.left, tc.left)
+					sport_choice='chosen',sport_type='cycling',sub_type='mountain',is_electric=true,is_indoor=true,is_virtual=true WHERE id=$1`, f.left, tc.left)
 				execFusionTestSQL(t, db, `UPDATE recording_groups SET primary_choice=$2 WHERE id=$1`, f.right, tc.right)
 				execFusionTestSQL(t, db, `UPDATE activities SET exclude_from_totals=true, exclude_from_load=true,
 					exclude_from_places=true, is_virtual=true, exclude_from_heatmap=true WHERE id=$1`, f.ids[0])
