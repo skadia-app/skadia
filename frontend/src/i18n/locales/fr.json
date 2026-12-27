@@ -4497,8 +4497,8 @@
     "conflict": {
       "title": "Pour les activités déjà présentes :",
       "enrichMissing": {
-        "label": "Compléter les champs manquants",
-        "desc": "Remplir les valeurs vides (HR, Power, etc.) depuis la nouvelle source"
+        "label": "Compléter, garder le meilleur fichier",
+        "desc": "Complète les informations manquantes. Le nouveau fichier remplace l’enregistrement s’il contient toutes les mesures et tous les tours déjà enregistrés et apporte des mesures supplémentaires."
       },
       "replaceAll": {
         "label": "Tout remplacer",
@@ -4673,7 +4673,6 @@
       "tourCount_one": "1 tour",
       "tourCount_other": "{{count}} tours",
       "photoCountHint": "Le nombre n'est connu qu'après l'import — nécessite de récupérer tous les détails des tours",
-      "conflictKomootDesc": "Remplir les valeurs vides depuis Komoot",
       "loginAgain": "← Se reconnecter",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}} %)",
       "alreadyRunning": "Un import est déjà en cours. Tu peux suivre sa progression dans les jobs en cours.",
@@ -6001,7 +6000,7 @@
       "defaultDuplicateBehavior": "Comportement par défaut pour les doublons",
       "defaultDuplicateDescription": "S'applique à l'upload unique et au Hotfolder. Pour l'import en masse, chaque import peut choisir son réglage.",
       "conflict": {
-        "enrichMissingRecommended": "Compléter les champs manquants (recommandé)",
+        "enrichMissingRecommended": "Compléter, garder le meilleur fichier",
         "replaceAlways": "Toujours remplacer",
         "skipAlways": "Toujours ignorer"
       },

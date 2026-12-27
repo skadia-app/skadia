@@ -512,9 +512,7 @@ export function KomootImportPanel() {
                   />
                   <div>
                     <div className="text-sm font-medium">{opt.label}</div>
-                    <div className="text-xs text-neutral-500">
-                      {opt.value === 'enrich_missing' ? t('importsPage.komoot.conflictKomootDesc') : opt.desc}
-                    </div>
+                    <div className="text-xs text-neutral-500">{opt.desc}</div>
                   </div>
                 </label>
               ))}

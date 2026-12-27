@@ -54,7 +54,7 @@ describe('generic import labels', () => {
       'replace_all',
       'skip',
     ])
-    expect(importConflictStrategyOptions(t)[0].label).toBe('Fill missing fields')
+    expect(importConflictStrategyOptions(t)[0].label).toBe('Fill gaps, use the better recording')
   })
 
   it('uses a localized generic label for unknown import job statuses', async () => {

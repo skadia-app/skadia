@@ -90,7 +90,7 @@ export function ImportSettingsSection() {
         <select
           value={s.conflict_strategy}
           onChange={e => mut.mutate({ ...s, conflict_strategy: e.target.value as ConflictStrategy })}
-          className="block w-full max-w-xs border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          className="block w-full max-w-md border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
         >
           {importConflictStrategyOptions(t, 'settings').map(option => (
             <option key={option.value} value={option.value}>
@@ -98,6 +98,9 @@ export function ImportSettingsSection() {
             </option>
           ))}
         </select>
+        {s.conflict_strategy === 'enrich_missing' && (
+          <p className="mt-1 text-xs text-neutral-500">{t('importsPage.conflict.enrichMissing.desc')}</p>
+        )}
         <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.defaultDuplicateDescription')}</p>
       </div>
 

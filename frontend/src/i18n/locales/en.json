@@ -4497,8 +4497,8 @@
     "conflict": {
       "title": "For activities that already exist:",
       "enrichMissing": {
-        "label": "Fill missing fields",
-        "desc": "Fill empty values (HR, Power, etc.) from the new source"
+        "label": "Fill gaps, use the better recording",
+        "desc": "Fills in missing details. The new file replaces the recording if it includes all the stored measurements and laps and adds new measurements."
       },
       "replaceAll": {
         "label": "Replace everything",
@@ -4673,7 +4673,6 @@
       "tourCount_one": "1 tour",
       "tourCount_other": "{{count}} tours",
       "photoCountHint": "Count is known only after import — requires fetching all tour details",
-      "conflictKomootDesc": "Fill empty values from Komoot",
       "loginAgain": "← Log in again",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}}%)",
       "alreadyRunning": "An import is already running. Check its progress in the running jobs.",
@@ -6001,7 +6000,7 @@
       "defaultDuplicateBehavior": "Default duplicate behavior",
       "defaultDuplicateDescription": "Applies to single upload and Hotfolder. For bulk import, each import can choose its own setting.",
       "conflict": {
-        "enrichMissingRecommended": "Fill missing fields (recommended)",
+        "enrichMissingRecommended": "Fill gaps, use the better recording",
         "replaceAlways": "Always replace",
         "skipAlways": "Always skip"
       },

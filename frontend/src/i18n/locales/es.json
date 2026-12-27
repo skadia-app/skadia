@@ -4497,8 +4497,8 @@
     "conflict": {
       "title": "Para actividades que ya existen:",
       "enrichMissing": {
-        "label": "Completar campos faltantes",
-        "desc": "Rellenar valores vacíos (HR, Power, etc.) desde la nueva fuente"
+        "label": "Completar y usar la mejor grabación",
+        "desc": "Completa los datos que faltan. El nuevo archivo sustituye la grabación si contiene todas las mediciones y vueltas guardadas y añade otras mediciones."
       },
       "replaceAll": {
         "label": "Reemplazar todo",
@@ -4673,7 +4673,6 @@
       "tourCount_one": "1 tour",
       "tourCount_other": "{{count}} tours",
       "photoCountHint": "El recuento solo se conoce tras la importación — requiere obtener todos los detalles de los tours",
-      "conflictKomootDesc": "Rellenar valores vacíos desde Komoot",
       "loginAgain": "← Iniciar sesión de nuevo",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}}%)",
       "alreadyRunning": "Ya hay una importación en curso. Puedes seguir su progreso en los jobs en ejecución.",
@@ -6001,7 +6000,7 @@
       "defaultDuplicateBehavior": "Comportamiento predeterminado para duplicados",
       "defaultDuplicateDescription": "Se aplica a subidas individuales y Hotfolder. En bulk import se puede elegir por importación.",
       "conflict": {
-        "enrichMissingRecommended": "Completar campos faltantes (recomendado)",
+        "enrichMissingRecommended": "Completar y usar la mejor grabación",
         "replaceAlways": "Reemplazar siempre",
         "skipAlways": "Saltar siempre"
       },
