@@ -161,6 +161,11 @@ type getActivityDetailArgs struct {
 // part of an excluded multisport activity.
 var excludedFromStatsSQL = "NOT " + database.CountedActivitySQL(database.CountingTotals) + " AS excluded_from_stats"
 
+// A UUID read into a generic row would otherwise encode as 16 numbers.
+func activityRowColumns(pattern, outingID string) string {
+	return "a.id::text, a.start_city, " + titleColumns(pattern, outingID)
+}
+
 func RegisterActivityTools(reg *Registry) {
 	for _, tool := range ActivityTools() {
 		reg.Register(tool)
@@ -390,9 +395,9 @@ func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.T
 	if plan.TitlePattern != "" {
 		prefix = "WITH " + outingTitleMatches(plan.TitlePattern, false) + " "
 	}
-	sql := prefix + "SELECT a.id, " + titleColumns(plan.TitlePattern, "a.id") + ", a.sport_type, a.sub_type, a.started_at, " + otherTag +
+	sql := prefix + "SELECT " + activityRowColumns(plan.TitlePattern, "a.id") + ", a.sport_type, a.sub_type, a.started_at, " + otherTag +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
-		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city " +
+		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + " " +
 		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY a.%s DESC NULLS LAST LIMIT %d", sortCol, args.limit())
 	return sql, plan.Params, plan.CriteriaForResponse, nil
@@ -403,10 +408,10 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid activity_id: %w", err)
 	}
-	sql := "SELECT a.id, " + titleColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
+	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
 		"a.distance_m, a.elevation_gain_m, " +
 		"a.avg_heart_rate, a.max_heart_rate, a.avg_speed_ms, a.avg_power_w, " +
-		"a.start_city, a.start_state, a.start_country, a.visited_country_codes, " +
+		"a.start_state, a.start_country, a.visited_country_codes, " +
 		"a.tss, a.description, w.temp_c AS weather_temp_c, " +
 		"CASE WHEN w.condition = ANY($3::text[]) THEN w.condition END AS weather_condition, " +
 		"g.name AS gear_name, " +

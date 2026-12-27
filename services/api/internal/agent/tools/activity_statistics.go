@@ -165,9 +165,9 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 	}
 	sql := "WITH " + prefix + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
 		fmt.Sprintf("SELECT id,outing_id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
-		"SELECT a.id, " + titleColumns(pattern, "ranked.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
+		"SELECT " + activityRowColumns(pattern, "ranked.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, a.elevation_gain_m, " +
-		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", a.start_city, " +
+		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", " +
 		recordValueSQL[recordType] + " AS record_value " +
 		"FROM ranked JOIN activities a ON a.id = ranked.id ORDER BY ranked.position"
 	return sql, filter.QueryArgs(userID), criteria, nil

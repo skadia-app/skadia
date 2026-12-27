@@ -225,6 +225,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The chat assistant can reuse activity IDs from activity details and route searches to look up the same recording again.
 - The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.
 - Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.
 - The assistant removes invisible characters from activity, place and other names it shows or saves. Flags of regions such as Scotland or Wales stay intact.

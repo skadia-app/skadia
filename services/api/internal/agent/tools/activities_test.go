@@ -317,6 +317,22 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	}
 }
 
+func TestActivityDetailAndRouteIDsAreText(t *testing.T) {
+	f := newActivityFixture(t)
+	id := insertActivityToolActivity(t, f.pool, f.userID, "Morning ride")
+	args := fmt.Sprintf(`{"activity_id":%q}`, id)
+	detail := f.read(t, "get_activity_detail", args)["activity"].(map[string]any)
+	routes := f.read(t, "search_routes", args)["routes"].([]map[string]any)
+	if len(routes) != 1 {
+		t.Fatalf("expected one route, got %d", len(routes))
+	}
+	for name, row := range map[string]map[string]any{"get_activity_detail": detail, "search_routes": routes[0]} {
+		if row["id"] != id {
+			t.Errorf("%s returned id %v (%T), want %q", name, row["id"], row["id"], id)
+		}
+	}
+}
+
 func TestBuildActivityDetailSQLFiltersUserFirst(t *testing.T) {
 	activityID := uuid.New().String()
 	sql, params, err := buildActivityDetailSQL("user-1", getActivityDetailArgs{ActivityID: activityID})

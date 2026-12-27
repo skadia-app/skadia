@@ -610,9 +610,9 @@ func resolveSelectionSport(criteria *activitySelectionCriteria) error {
 }
 
 func activitySelectionSelectSQL(plan *activitySelectionPlan, limit int) string {
-	return "SELECT a.id, " + titleColumns(plan.TitlePattern, "") + ", a.sport_type, a.sub_type, a.started_at, " +
+	return "SELECT " + activityRowColumns(plan.TitlePattern, "") + ", a.sport_type, a.sub_type, a.started_at, " +
 		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
-		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.start_city " +
+		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute " +
 		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", limit)
 }
