@@ -775,10 +775,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 	// see the updated unread count.
 	notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
 	totalNewCandidates, err := h.DB.AnnounceNewFusionCandidates(notifCtx, userID, func(tx pgx.Tx, count int) error {
-		title := fmt.Sprintf("%d possible fusion candidates found", count)
-		if count == 1 {
-			title = "1 possible fusion candidate found"
-		}
+		const title = "New possible recording groups found"
 		return database.NotifyUserKeyed(notifCtx, tx, userID, "fusion", title, "",
 			"notifications.fusion.candidatesFound", map[string]any{"count": count})
 	})

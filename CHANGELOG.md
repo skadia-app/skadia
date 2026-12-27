@@ -224,6 +224,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The English fallback notification for possible recording groups no longer contains the number of matching pairs.
 - Undoing “Keep separate” leaves newer decisions in place and no longer brings back a match ruled out by a later comparison. If there is no current comparison, the match returns once a new one confirms it. A new dismissal returns its `dismissed_at` timestamp. Send it unchanged to `POST /api/v1/fusion-candidates/restore` to detect a newer decision (409).
 - After a failed comparison, recording groups wait before they try again on their own, at first one minute and at most 16. You can still start a new comparison immediately.
 - Statistics can load faster after importing activities, including for a new account.
