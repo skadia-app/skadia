@@ -11,6 +11,7 @@ import { CertaintyNotes } from '../CertaintyNotes'
 import { formatWorkshopTotal } from '../format'
 import { linkClass, mutedClass, secondaryClass } from '../controls'
 import { mountedSpan, startUnknown } from '../mountedSpan'
+import { sectionTakeover, timelinePosition, positionChange, type TimelineSection } from '../timelineLanes'
 import { intervalEvidence, sameInterval } from './historyModel'
 import { ActivityLink, historyTargetName, TargetLink, type FactProps } from './HistoryFacts'
 import type { WorkshopHistoryProps } from './types'
@@ -51,7 +52,7 @@ export function IntervalList({
   takenOverAt,
   ...props
 }: FactProps & {
-  intervals: readonly WorkshopInterval[]
+  intervals: readonly TimelineSection[]
   selected?: WorkshopInterval
   snapshot?: string
   takenOverAt?: string
@@ -61,8 +62,7 @@ export function IntervalList({
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const name = (target: WorkshopTarget) => historyTargetName(target, props.rows, props.targetLabel, t)
-  const place = (interval: WorkshopInterval) =>
-    interval.position ? (props.positionLabel?.(interval.position) ?? interval.position) : ''
+  const place = (interval: WorkshopInterval) => timelinePosition(interval, t, props.positionLabel)
   // Stable order: equipment, then position, then start, so the list matches the parts of each equipment.
   const ordered = [...intervals].sort(
     (a, b) =>
@@ -75,7 +75,8 @@ export function IntervalList({
   return (
     <ul className="@container divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
       {ordered.map(interval => {
-        const chosen = sameInterval(interval, selected)
+        const mounting = interval.mounting ?? interval
+        const chosen = sameInterval(mounting, selected)
         // On an equipment's own page every row would name that equipment.
         const showGear = props.historicalTarget?.kind !== 'gear'
         // Many parts are called after their position, e.g. a front wheel.
@@ -101,7 +102,12 @@ export function IntervalList({
               </div>
               <div className="text-neutral-700 dark:text-neutral-300">
                 {/* The real mounting bounds; the edges of the selected range are no events of the part. */}
-                {mountedSpan(interval, { t, zone: props.zone, locale: i18n.language, takenOverAt })}
+                {mountedSpan(interval, {
+                  t,
+                  zone: props.zone,
+                  locale: i18n.language,
+                  takenOverAt: sectionTakeover(interval, takenOverAt),
+                })}
                 {interval.atAsOf && snapshot && (
                   <span className="block text-xs text-accent-DEFAULT">{t('workshop.parts.timeline.atSnapshot')}</span>
                 )}
@@ -113,7 +119,7 @@ export function IntervalList({
             <button
               type="button"
               className="shrink-0 cursor-pointer rounded text-neutral-400 after:absolute after:inset-0 after:content-[''] focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
-              onClick={() => onSelect(interval)}
+              onClick={() => onSelect(mounting)}
               aria-pressed={chosen}
               aria-label={t('workshop.history.interval.openDetails')}
             >
@@ -177,7 +183,9 @@ export function IntervalDetail({
           </h4>
           <p className={`flex flex-wrap gap-x-1.5 ${mutedClass}`}>
             <TargetLink target={{ kind: 'gear', id: interval.gearId }} {...props} />
-            {interval.position && <span>· {props.positionLabel?.(interval.position) ?? interval.position}</span>}
+            {interval.position && !positionChange(interval, takenOverAt) && (
+              <span>· {props.positionLabel?.(interval.position) ?? interval.position}</span>
+            )}
             <span>
               ·{' '}
               <time dateTime={interval.start}>

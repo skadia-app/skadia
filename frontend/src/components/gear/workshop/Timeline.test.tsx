@@ -12,6 +12,7 @@ import type {
   WorkshopView,
 } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
+import { IntervalList } from './history/IntervalHistory'
 import { Timeline } from './Timeline'
 import { timelineLanes } from './timelineLanes'
 
@@ -694,4 +695,114 @@ it('groups the account-wide chart by equipment, sorted by position, and folds an
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(allBars()).toHaveLength(1)
+})
+
+it.each(['both', 'before', 'missing'])('shows position sections in the history list (%s)', async mode => {
+  const mounting = {
+    ...middle,
+    position: mode === 'missing' ? undefined : middle.position,
+    positionFrom: mode === 'missing' ? undefined : asOf,
+    visible: mode === 'before' ? { start: middle.start, end: asOf } : middle.visible,
+    continuesAfter: mode === 'before',
+  }
+  respond(view({ intervals: [mounting] }))
+  const onSelect = vi.fn()
+  show({
+    renderList: intervals => (
+      <IntervalList intervals={intervals} rows={[tireB]} zone="UTC" onSelect={onSelect} selected={mounting} />
+    ),
+  })
+  await userEvent.click(screen.getByRole('button', { name: /^list$/i }))
+  const unknown = screen.getByText('Unknown position').closest('li')!
+  if (mode === 'both') {
+    expect(screen.getByText('rear').closest('li')).toHaveTextContent('Mar 1, 2026 to Apr 1, 2026')
+  } else expect(screen.queryByText('rear')).toBeNull()
+  if (mode !== 'missing') expect(unknown).toHaveTextContent('Feb 1, 2026 to Mar 1, 2026')
+  await userEvent.click(within(unknown).getByRole('button', { pressed: true }))
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(mounting)
+})
+
+it('hides a partial lane total when an earlier position section has no separate readings', () => {
+  const later = { ...april, partId: middle.partId, position: middle.position, totals: totals({ distance_m: 10000 }) }
+  respond(view({ intervals: [{ ...middle, positionFrom: asOf }, later] }))
+  show()
+  expect(allBars()).toHaveLength(3)
+  expect(screen.queryByText(/Distance 10\.0 km/)).toBeNull()
+})
+
+it('shows a position only from its proof and keeps the original mounting for selection', async () => {
+  const mounting = { ...middle, positionFrom: asOf }
+  respond(view({ intervals: [mounting] }))
+  const onSelect = vi.fn()
+  show({ selection: { onSelect } })
+  expect(allBars()).toHaveLength(2)
+  const before = screen.getByRole('button', { name: /Feb 1, 2026 to Mar 1, 2026 · Trail bike · Unknown position/ })
+  const after = screen.getByRole('button', { name: /Mar 1, 2026 to Apr 1, 2026 · Trail bike · Rear/ })
+  expect(before).not.toHaveAttribute('aria-current')
+  expect(after).toHaveAttribute('aria-current', 'date')
+  expect(parseFloat(after.style.insetInlineStart)).toBeCloseTo((100 * 45) / rangeDays)
+  expect(screen.queryAllByText(/30\.0 km/)).toHaveLength(0)
+  await userEvent.click(before)
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(mounting)
+})
+
+it.each(['rear', 'front'])('respects a recorded %s slot before takeover', slot => {
+  const recorded = { partId: middle.partId, gearId: middle.gearId, start: middle.start, slot, end: asOf }
+  respond(view({ takenOverAt: asOf, intervals: [{ ...middle, recorded, positionFrom: asOf }] }))
+  show()
+  expect(allBars()).toHaveLength(slot === 'rear' ? 1 : 2)
+  if (slot === 'front') {
+    expect(allBars()[0]).toHaveAccessibleName(/Front/)
+    expect(allBars()[1]).toHaveAccessibleName(/Mar 1, 2026 to Apr 1, 2026 · Trail bike · Rear/)
+    expect(allBars()[1].querySelector('[data-open="start"]')).toBeNull()
+  }
+})
+
+it.each([true, false])('omits empty position sections at a clipped boundary (before proof: %s)', before => {
+  const visible = before ? { start: middle.start, end: asOf } : { start: asOf, end: middle.end }
+  respond(
+    view({ intervals: [{ ...middle, visible, positionFrom: asOf, continuesBefore: !before, continuesAfter: before }] }),
+  )
+  show()
+  expect(allBars()).toHaveLength(1)
+  expect(allBars()[0]).toHaveAccessibleName(before ? /Unknown position/ : /Rear/)
+  expect(allBars()[0].querySelector('[data-open]')).toBeNull()
+  expect(screen.getByText(/30\.0 km/)).toBeTruthy()
+})
+
+it('uses the mounting bounds for evidence after selecting the later position in the list', async () => {
+  respond(view({ intervals: [{ ...middle, positionFrom: asOf }] }))
+  show()
+  await userEvent.click(screen.getByRole('button', { name: /^list$/i }))
+  expect(screen.getByText(/Unknown position/)).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: /Mar 1, 2026 to Apr 1, 2026/ }))
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({
+      section: 'evidence',
+      interval: middle.start,
+      position: middle.position,
+    }),
+  )
+})
+
+it.each([
+  ['Europe/Berlin', '2026-03-20T23:00:00Z', '2026-03-29T22:00:00Z', '2026-03-28T23:00:00.000Z', 'Mar 29, 2026'],
+  ['Europe/Berlin', '2026-10-16T22:00:00Z', '2026-10-25T23:00:00Z', '2026-10-24T22:00:00.000Z', 'Oct 25, 2026'],
+  ['UTC', day('2026-03-21'), day('2026-03-30'), '2026-03-29T00:00:00.000Z', 'Mar 29, 2026'],
+])('places the last date tick at the start of the final day in %s ending %s to %s', (zone, start, end, at, label) => {
+  respond(view({ zone, range: { start, end }, intervals: [interval({ partId: 'tire-a', start, end })] }))
+  show()
+  const last = Array.from(document.querySelectorAll('time')).at(-1)
+  expect(last?.lastElementChild?.textContent).toBe(label)
+  expect(last?.dateTime).toBe(at)
+})
+
+it('counts hours over two selected calendar days even when they take 49 hours', () => {
+  const start = '2026-10-23T22:00:00Z'
+  const end = '2026-10-25T23:00:00Z'
+  respond(
+    view({ zone: 'Europe/Berlin', range: { start, end }, intervals: [interval({ partId: 'tire-a', start, end })] }),
+  )
+  show()
+  expect(Array.from(document.querySelectorAll('time')).at(-1)?.lastElementChild?.textContent).toMatch(/^10\/26, /)
 })

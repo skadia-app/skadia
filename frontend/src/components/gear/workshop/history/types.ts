@@ -17,6 +17,7 @@ import type {
   ServiceSeries,
   ServiceTask,
 } from '@/api/workshop'
+import type { TimelineSection } from '../timelineLanes'
 import type { ChangeTimeActivity } from '../changeTimeValue'
 import type { CareRecords } from '../maintenance/careDependents'
 
@@ -80,7 +81,7 @@ interface HistoryTimelineContext {
   selected?: WorkshopInterval
   onSelect: (interval: WorkshopInterval) => void
   /** The page's list of the given sections, as the alternative to the chart. */
-  renderList: (intervals: readonly WorkshopInterval[]) => ReactNode
+  renderList: (intervals: readonly TimelineSection[]) => ReactNode
 }
 
 export interface HistoryPostingContext {

@@ -23,6 +23,7 @@ import {
   type HistoryFilter,
 } from './historyEvents'
 import { anchorDrifts } from '../activityAnchors'
+import { timelineSections, type TimelineSection } from '../timelineLanes'
 import { sameInterval } from './historyModel'
 import { EvidenceList, IntervalDetail, IntervalList } from './IntervalHistory'
 import { legacyActionLabel, legacyPointHelp, legacyPointLabel } from '../review/legacyPoints'
@@ -173,7 +174,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
     }
   }, [activeSection, previousId, props.focusId, audit, operations])
 
-  const intervalList = (shown: readonly WorkshopInterval[]) => (
+  const intervalList = (shown: readonly TimelineSection[]) => (
     <IntervalList
       {...props}
       takenOverAt={view.takenOverAt}
@@ -188,7 +189,12 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         {/* The timeline switches between its chart and this list; without one the list stands alone. */}
         {renderTimeline
           ? renderTimeline({ intervals, selected, onSelect: selectInterval, renderList: intervalList })
-          : intervals.length > 0 && intervalList(intervals)}
+          : intervals.length > 0 &&
+            intervalList(
+              intervals.flatMap(row =>
+                timelineSections(row, props.snapshot ?? view.asOf ?? view.now, view.takenOverAt),
+              ),
+            )}
         {!intervals.length && <p className={mutedClass}>{t('workshop.history.interval.empty')}</p>}
         {selected && (
           <div
