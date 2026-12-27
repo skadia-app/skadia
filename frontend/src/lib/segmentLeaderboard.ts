@@ -1,11 +1,11 @@
 import type { TFunction } from 'i18next'
 import type { SegmentLeaderboardQuery, SegmentLeaderboardSport, SegmentVersions } from '@/api/segments'
-import { fmtDateCompact } from '@/lib/format'
+import { formatVersionRange, type VersionPeriodFormatOptions } from '@/lib/segmentVersionPeriod'
 
 export const ALL_VERSIONS = 'all'
 type Direction = 'forward' | 'reverse'
 type Range = { from: string | null; until: string | null; current: boolean }
-type Period = { id: string; current: boolean; ranges: Range[] }
+type Period = { id: string; current: boolean; ranges: Range[]; versionStarts: (string | null)[] }
 
 export interface LeaderboardChoice {
   sport?: string
@@ -17,11 +17,12 @@ export interface LeaderboardChoice {
 export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, 'versions' | 'sports'>): Period[] {
   // The endpoint returns chronological order. Reinsert on every occurrence
   // so the last appearance determines the position of a recurring group.
+  const versionStarts = versions.map(v => v.valid_from_at)
   const groups = new Map<string, Period>()
   for (const v of versions) {
     const id = v.leaderboard_group_id
     if (!id) continue
-    const period: Period = groups.get(id) ?? { id, current: false, ranges: [] }
+    const period: Period = groups.get(id) ?? { id, current: false, ranges: [], versionStarts }
     period.current ||= v.is_current
     const last = period.ranges.at(-1)
     if (last?.until && last.until === v.valid_from_at) {
@@ -34,23 +35,18 @@ export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, '
   const periods = [...groups.values()].reverse().sort((a, b) => Number(b.current) - Number(a.current))
   // Times whose group has no listed period can only be reached through all versions.
   const unlisted = sports.some(s => s.groups.some(g => !groups.has(g.leaderboard_group_id)))
-  if (periods.length > 1 || unlisted) periods.push({ id: ALL_VERSIONS, current: false, ranges: [] })
+  if (periods.length > 1 || unlisted) periods.push({ id: ALL_VERSIONS, current: false, ranges: [], versionStarts })
   return periods
 }
 
-export function leaderboardPeriodLabel(period: Period, t: TFunction): string {
+export function leaderboardPeriodLabel(period: Period, t: TFunction, opts?: VersionPeriodFormatOptions): string {
   if (period.id === ALL_VERSIONS) return t('segmentsList.leaderboard.overall')
   // A group can return after another course: name its earlier periods as well.
   return [...period.ranges]
     .sort((a, b) => Number(b.current) - Number(a.current))
-    .map(({ from, until, current }) => {
-      if (current) return t('segmentsList.leaderboard.current')
-      // The upper bound is exclusive. At midnight the previous day is the last included date.
-      const end = until && fmtDateCompact(Date.parse(until) - 1)
-      const start = from && fmtDateCompact(from)
-      if (!start) return t('segmentsList.leaderboard.until', { date: end })
-      if (!end) return t('segmentsList.leaderboard.from', { date: start })
-      return t('segmentsList.leaderboard.range', { start, end })
+    .map(range => {
+      if (range.current) return t('segmentsList.leaderboard.current')
+      return formatVersionRange(range, period.versionStarts, t, opts)
     })
     .join(', ')
 }

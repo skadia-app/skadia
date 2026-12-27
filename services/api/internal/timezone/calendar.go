@@ -2,8 +2,30 @@ package timezone
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
+
+// DayStart returns the first instant of calendar day YYYY-MM-DD in the IANA
+// time zone accepted by Load. It handles midnight DST jumps (returns the first
+// valid instant after the gap) and repeated midnights (returns the first one),
+// and rejects invalid calendar dates, time parts, disallowed zones, and days
+// skipped across the date line.
+func DayStart(day, zoneName string) (time.Time, error) {
+	loc, err := Load(zoneName)
+	if err != nil {
+		return time.Time{}, err
+	}
+	parsed, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid calendar day %q", day)
+	}
+	start := DayBoundary(parsed, loc)
+	if start.In(loc).Format(time.DateOnly) != day {
+		return time.Time{}, fmt.Errorf("calendar day %q does not exist in %s", day, zoneName)
+	}
+	return start, nil
+}
 
 // CivilRange returns the half-open interval covering both local dates.
 // A midnight transition can make the first instant of a day later than 00:00.

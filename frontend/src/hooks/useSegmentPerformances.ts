@@ -40,6 +40,7 @@ export interface UseSegmentPerformancesResult {
   allPerformances: ComparedPerformance[]
   visiblePerformances: ComparedPerformance[]
   versionChanges: number[]
+  versionStarts: number[]
   totalActivitiesInSelection: number
   sportOptions: PerformanceSportOption[]
   selectedSport: string | null
@@ -166,6 +167,10 @@ function versionChangesOf(versions: SegmentVersions['versions']): number[] {
   })
 }
 
+function versionStartsOf(versions: SegmentVersions['versions']): number[] {
+  return versions.flatMap(({ valid_from_at: start }) => (start ? [Date.parse(start)] : []))
+}
+
 const NO_RIDES: ComparedPerformance[] = []
 const NO_CHANGES: number[] = []
 
@@ -179,6 +184,7 @@ function useSegmentResults(segmentId: string) {
       return {
         performances: (times.performances ?? []).map(p => ({ ...p, comparable: p.comparable !== false })),
         versionChanges: versionChangesOf(periods.versions),
+        versionStarts: versionStartsOf(periods.versions),
       }
     },
     enabled: !!segmentId,
@@ -186,6 +192,7 @@ function useSegmentResults(segmentId: string) {
   return {
     allPerformances: data?.performances ?? NO_RIDES,
     versionChanges: data?.versionChanges ?? NO_CHANGES,
+    versionStarts: data?.versionStarts ?? NO_CHANGES,
     isLoading,
     isFetching,
     isError,
@@ -209,7 +216,7 @@ export function useSegmentPerformances({
     directionRideId: string | null
   }>({ segmentId, sport: null, direction: null, directionRideId: null })
 
-  const { allPerformances, versionChanges, ...queryState } = useSegmentResults(segmentId)
+  const { allPerformances, versionChanges, versionStarts, ...queryState } = useSegmentResults(segmentId)
   const hasDirection = segmentHasDirection(segment)
 
   const dateFilteredPerformances = useMemo(
@@ -296,6 +303,7 @@ export function useSegmentPerformances({
     allPerformances,
     visiblePerformances,
     versionChanges,
+    versionStarts,
     totalActivitiesInSelection,
     sportOptions,
     selectedSport,

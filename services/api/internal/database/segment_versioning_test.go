@@ -17,14 +17,14 @@ func TestFollowUpSegmentVersionsConsistentAcrossSettingsReverseAndRoute(t *testi
 		ctx := t.Context()
 		segmentID, firstVersionID := insertVersioningTestSegment(t, db, ownerID, "Settings")
 
-		updated, err := db.UpdateSegment(ctx, segmentID, ownerID, false, &model.SegmentUpdate{
+		updated, err := updateSegmentWithState(t, db, segmentID, ownerID, false, model.SegmentUpdate{
 			SegmentType:       new("trail"),
 			AllowedPredicates: json.RawMessage(`[{"sport":"running","sub_type":"trail"}]`),
 			SegmentTypeMeta:   new(json.RawMessage(`{"surface":"gravel"}`)),
-			VersionChange:     newSegmentVersion,
+			VersionChange:     changedSinceDaysAgo(0, false),
 		})
 		if err != nil {
-			t.Fatalf("UpdateSegment new_version: %v", err)
+			t.Fatalf("UpdateSegment changed_since: %v", err)
 		}
 		if updated == nil || updated.SegmentType != "trail" {
 			t.Fatalf("updated segment = %#v, want trail", updated)
@@ -327,10 +327,10 @@ func TestSegmentRecalculationPublicSegmentQueuesAllUsers(t *testing.T) {
 	}
 	insertVersioningTestActivity(t, db, userID, activityAt.Add(-time.Second))
 	insertVersioningTestActivity(t, db, userID, activityAt.Add(2*time.Hour))
-	insertVersioningTestActivity(t, db, userID, activityAt)
-	insertVersioningTestActivity(t, db, otherUserID, activityAt)
+	own := insertVersioningTestActivity(t, db, userID, activityAt)
+	other := insertVersioningTestActivity(t, db, otherUserID, activityAt)
 
-	updated, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+	updated, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{
 		Bidirectional: new(false),
 		VersionChange: segmentCorrection,
 	})
@@ -340,33 +340,34 @@ func TestSegmentRecalculationPublicSegmentQueuesAllUsers(t *testing.T) {
 	if updated.RecalculationRunID == nil {
 		t.Fatal("correction missing recalculation run id")
 	}
-	var queuedUsers, queued int
+	// A public course can also match rides left by other fixtures. Check the
+	// exact rides of both users and the half-open interval for the entire run.
+	var expected, unexpected int
 	if err := db.Pool.QueryRow(ctx, `
-		SELECT count(DISTINCT user_id), count(*)
-		FROM segment_recalculation_run_activities
-		WHERE run_id = $1
-	`, *updated.RecalculationRunID).Scan(&queuedUsers, &queued); err != nil {
-		t.Fatalf("query queued recalculation users: %v", err)
+        SELECT count(*) FILTER (WHERE (q.user_id, q.activity_id) IN (($2::uuid,$3::uuid),($4::uuid,$5::uuid))),
+               count(*) FILTER (WHERE a.started_at < $6 OR a.started_at >= $7 OR
+                  (q.user_id IN ($2,$4) AND q.activity_id NOT IN ($3,$5)))
+        FROM segment_recalculation_run_activities q
+        JOIN activities a ON a.id = q.activity_id
+        WHERE q.run_id = $1
+    `, *updated.RecalculationRunID, userID, own, otherUserID, other, activityAt, activityAt.Add(2*time.Hour)).Scan(&expected, &unexpected); err != nil {
+		t.Fatal(err)
 	}
-	if queued != 2 {
-		t.Errorf("queued %d activities, want just the two within the period", queued)
-	}
-	if queuedUsers != 2 {
-		t.Fatalf("queued users = %d, want owner and second user", queuedUsers)
+	if expected != 2 || unexpected != 0 {
+		t.Fatalf("queued %d expected rides and %d unexpected rides, want 2 and 0", expected, unexpected)
 	}
 }
 
 func TestSegmentFollowUpVersionContinueGroupPromotesVersionSpecificSource(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
 	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Continue Group")
 	oldGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID)
 
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{
 		Bidirectional: new(false),
-		VersionChange: newSegmentVersion,
+		VersionChange: changedSinceDaysAgo(0, true),
 	}); err != nil {
-		t.Fatalf("UpdateSegment new_version: %v", err)
+		t.Fatalf("UpdateSegment changed_since: %v", err)
 	}
 	newVersionID := latestSegmentVersionID(t, db, segmentID)
 	if newVersionID == versionID {
@@ -387,11 +388,11 @@ func TestSegmentFollowUpVersionContinueGroupPreservesFrozenEffortPartition(t *te
 	effortID := insertSegmentRecalculationEffort(t, db, segmentID, versionID, activityID, userID, time.Date(2025, 8, 1, 9, 5, 0, 0, time.UTC), "continue-effort-"+uuid.NewString(), 60)
 	oldGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID)
 
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{
 		Bidirectional: new(false),
-		VersionChange: newSegmentVersion,
+		VersionChange: changedSinceDaysAgo(0, true),
 	}); err != nil {
-		t.Fatalf("UpdateSegment new_version: %v", err)
+		t.Fatalf("UpdateSegment changed_since: %v", err)
 	}
 	newVersionID := latestSegmentVersionID(t, db, segmentID)
 	newGroupID := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, newVersionID)
@@ -430,11 +431,11 @@ func TestSegmentFollowUpVersionContinueGroupBuildsTrustedEvidence(t *testing.T) 
 	ctx := context.Background()
 	segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Trusted Evidence")
 
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{
 		Bidirectional: new(false),
-		VersionChange: newSegmentVersion,
+		VersionChange: changedSinceDaysAgo(0, true),
 	}); err != nil {
-		t.Fatalf("UpdateSegment new_version: %v", err)
+		t.Fatalf("UpdateSegment changed_since: %v", err)
 	}
 	newVersionID := latestSegmentVersionID(t, db, segmentID)
 	if newVersionID == versionID {
@@ -490,7 +491,7 @@ func insertTestFollowUpVersionWithTrack(t *testing.T, db *DB, segmentID, actorUs
 	res, err := db.createSegmentFollowUpVersionTx(t.Context(), tx, segmentFollowUpVersionInput{
 		SegmentID:   segmentID,
 		ActorUserID: actorUserID,
-		Operation:   "test_follow_up", Before: before, At: at,
+		Operation:   "test_follow_up", Before: before, Now: at, ValidFromAt: at,
 		Reason:              "test",
 		TrackGeoJSON:        trackGeoJSON,
 		EquivalenceDecision: "new_group",

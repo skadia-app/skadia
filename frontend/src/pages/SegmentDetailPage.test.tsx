@@ -368,7 +368,9 @@ describe('SegmentDetailPage publish privacy gate', () => {
   })
 
   it('explains why a private zone hid the segment and lets the owner decide', async () => {
-    mocks.fetchSegment.mockResolvedValue(segmentFixture({ zone_hidden_at: '2026-12-01T08:00:00Z' }))
+    mocks.fetchSegment.mockResolvedValue(
+      segmentFixture({ state: 'seg-state-1', zone_hidden_at: '2026-12-01T08:00:00Z' }),
+    )
     mocks.updateSegment.mockRejectedValueOnce(new ApiError(500, '', {})).mockResolvedValueOnce(segmentFixture())
     renderPage()
 
@@ -385,7 +387,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.fetchSegment.mockResolvedValue(segmentFixture())
     fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
     await waitFor(() => expect(screen.queryByText(/weil es eine deiner privaten Zonen/)).not.toBeInTheDocument())
-    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private' })
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private', state: 'seg-state-1' })
   })
 
   it.each(['segment_recompute', 'segment_recalculation'])(

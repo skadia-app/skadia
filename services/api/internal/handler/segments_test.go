@@ -407,7 +407,7 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			}
 			setAccess := func(step, body string, wantStatus int, wantVisibility string) {
 				t.Helper()
-				rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, body, userID)
+				rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, withSegmentStateJSON(t, h, seg.ID, userID, false, body), userID)
 				var visibility string
 				if err := pool.QueryRow(t.Context(), `SELECT visibility FROM segments WHERE id = $1`, seg.ID).Scan(&visibility); err != nil {
 					t.Fatalf("load visibility: %v", err)
@@ -438,7 +438,7 @@ func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
 			publish("publish again", false, database.ErrPrivacyZoneConfirmationRequired)
 			if name == "line" {
 				setAccess("share with a new version",
-					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"version_change":{"kind":"new_version"}}`,
+					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"version_change":`+changedSinceJSON(0, false)+`}`,
 					http.StatusOK, "shared")
 				assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
 			}
@@ -487,7 +487,7 @@ func TestSharingSegmentInPrivacyZoneRequiresOwnerAndConfirmation_DB(t *testing.T
 		return request(step+" confirmed", method, target, confirmed, ownerID, false, wantStatus)
 	}
 
-	request("withdraw", http.MethodPut, path, `{"visibility":"private"}`, ownerID, false, http.StatusOK)
+	request("withdraw", http.MethodPut, path, withSegmentStateJSON(t, h, segmentID, ownerID, false, `{"visibility":"private"}`), ownerID, false, http.StatusOK)
 	scope, err := h.DB.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
 		OwnerUserID: ownerID, CreatedBy: ownerID, ScopeKind: "manual",
 		Grants: []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &adminID}},
@@ -495,7 +495,7 @@ func TestSharingSegmentInPrivacyZoneRequiresOwnerAndConfirmation_DB(t *testing.T
 	if err != nil {
 		t.Fatalf("CreateObjectAccessScope: %v", err)
 	}
-	share := `{"visibility":"shared","access_scope_id":"` + scope.ID + `"}`
+	share := withSegmentStateJSON(t, h, segmentID, ownerID, false, `{"visibility":"shared","access_scope_id":"`+scope.ID+`"}`)
 	request("share as admin", http.MethodPut, path, share, adminID, true, http.StatusForbidden)
 	ask("share", http.MethodPut, path, share, http.StatusOK)
 }
@@ -508,7 +508,7 @@ func TestUpdateSegmentReturnsValidationErrorForIneligiblePredicate_DB(t *testing
 
 	userID := insertTestUser(t, pool)
 	segID := insertTestSegment(t, pool, userID, TestSegmentOpts{SegmentType: "wassersport"})
-	body := `{"allowed_predicates":[{"sport":"diving"}]}`
+	body := withSegmentStateJSON(t, h, segID, userID, false, `{"allowed_predicates":[{"sport":"diving"}]}`)
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/segments/"+segID, bytes.NewReader([]byte(body)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rec := httptest.NewRecorder()
@@ -535,7 +535,7 @@ func TestUpdateSegmentRejectsTypeChangeWithExistingIneligiblePredicate_DB(t *tes
 		t.Fatalf("seed segment predicates: %v", err)
 	}
 
-	body := `{"segment_type":"wintersport"}`
+	body := withSegmentStateJSON(t, h, segID, userID, false, `{"segment_type":"wintersport"}`)
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/segments/"+segID, bytes.NewReader([]byte(body)))
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	rec := httptest.NewRecorder()
@@ -755,11 +755,11 @@ func TestSegmentSharedVisibilityRejectsInvalidAccessScopePairs(t *testing.T) {
 	}
 
 	segID := insertTestSegment(t, pool, ownerID, TestSegmentOpts{})
-	rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, `{"visibility":"shared"}`, ownerID)
+	rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, withSegmentStateJSON(t, h, segID, ownerID, false, `{"visibility":"shared"}`), ownerID)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("update shared without scope status = %d, want 422; body: %s", rec.Code, rec.Body.String())
 	}
-	rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, `{"access_scope_id":"`+scope.ID+`"}`, ownerID)
+	rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, withSegmentStateJSON(t, h, segID, ownerID, false, `{"access_scope_id":"`+scope.ID+`"}`), ownerID)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("update public with scope status = %d, want 422; body: %s", rec.Code, rec.Body.String())
 	}
@@ -854,7 +854,7 @@ func TestSegmentsHandlerLegacyClimbTypeMapsToElevationKind(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
 		t.Fatalf("unmarshal seed response: %v", err)
 	}
-	rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, `{"climb_type":"bergfahrt"}`, userID)
+	rec = performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, withSegmentStateJSON(t, h, seg.ID, userID, false, `{"climb_type":"bergfahrt"}`), userID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update status = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
@@ -892,7 +892,7 @@ func TestSegmentsHandlerRejectsRouteStyleElevationKinds(t *testing.T) {
 	}
 
 	segID := insertTestSegment(t, pool, userID, TestSegmentOpts{})
-	rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, `{"elevation_kind":"variable"}`, userID)
+	rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+segID, withSegmentStateJSON(t, h, segID, userID, false, `{"elevation_kind":"variable"}`), userID)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("update status = %d, want 400; body: %s", rec.Code, rec.Body.String())
 	}

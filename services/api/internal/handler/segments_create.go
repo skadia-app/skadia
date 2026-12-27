@@ -86,7 +86,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	if create.SegmentType == "" {
 		create.SegmentType = "standard"
 	}
-	if !isValidSegmentType(create.SegmentType) {
+	if !database.IsValidSegmentType(create.SegmentType) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid segment_type", r.URL.Path)
 		return
 	}
@@ -102,7 +102,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	if create.TerrainType == "lift" && create.ClimbType == "standard" {
 		create.ClimbType = "bergfahrt"
 	}
-	elevationKind, err := normalizeSegmentElevationKindForCreate(create.SegmentType, create.ClimbType, create.ElevationKind)
+	elevationKind, err := database.SegmentElevationKind(create.SegmentType, create.ClimbType, create.ElevationKind)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid elevation_kind", r.URL.Path)
 		return
@@ -134,7 +134,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(create.SegmentTypeMeta) > 0 {
-		meta, err := normalizeSegmentTypeMeta(create.SegmentTypeMeta, create.SegmentType)
+		meta, err := database.SegmentTypeMetaForType(create.SegmentTypeMeta, create.SegmentType)
 		if err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "segment_type_meta: invalid JSON", r.URL.Path)
 			return

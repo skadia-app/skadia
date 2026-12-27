@@ -398,8 +398,8 @@ func TestCheckpointCourseRejectsLineVersionWorkflows(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, course.ID)
 	})
 
-	if _, err := db.UpdateSegment(ctx, course.ID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err == nil {
-		t.Fatal("UpdateSegment new_version returned nil error for checkpoint course")
+	if _, err := updateSegmentWithState(t, db, course.ID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err == nil {
+		t.Fatal("UpdateSegment changed_since returned nil error for checkpoint course")
 	} else if !strings.Contains(err.Error(), "checkpoint") {
 		t.Fatalf("UpdateSegment error = %v, want checkpoint guard", err)
 	}

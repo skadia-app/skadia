@@ -95,7 +95,7 @@ func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isA
 		if err != nil {
 			return nil, err
 		}
-		s.State, s.VersionsReadOnly = state.token, state.readOnly
+		s.State, s.VersionsReadOnly, s.CurrentVersionValidFromAt = state.token, state.readOnly, state.currentValidFromAt
 	}
 	if opts.IncludeControls {
 		// Without a version valid today there are no controls to show.

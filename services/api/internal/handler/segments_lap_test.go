@@ -190,14 +190,15 @@ func TestUpdateLapCourse_DB(t *testing.T) {
 
 	for _, tc := range []struct{ id, body string }{
 		{lapID, `{"segment_type":"standard"}`},
-		{lapID, `{"segment_type":"standard","version_change":{"kind":"new_version"}}`},
+		{lapID, `{"segment_type":"standard","version_change":` + changedSinceJSON(0, true) + `}`},
 		{standardID, `{"segment_type":"lap"}`},
-		{standardID, `{"segment_type":"lap","version_change":{"kind":"new_version"}}`},
+		{standardID, `{"segment_type":"lap","version_change":` + changedSinceJSON(0, true) + `}`},
 	} {
 		var problem struct {
 			Code string `json:"code"`
 		}
-		if err := json.Unmarshal(s.request(t, http.MethodPut, "/api/v1/segments/"+tc.id, s.userID, tc.body, http.StatusUnprocessableEntity), &problem); err != nil {
+		body := withSegmentStateJSON(t, s.h, tc.id, s.userID, false, tc.body)
+		if err := json.Unmarshal(s.request(t, http.MethodPut, "/api/v1/segments/"+tc.id, s.userID, body, http.StatusUnprocessableEntity), &problem); err != nil {
 			t.Fatal(err)
 		}
 		if problem.Code != "segment_type_change_unsupported" {
@@ -214,14 +215,14 @@ func TestUpdateLapCourse_DB(t *testing.T) {
 		`{"name":"Renamed loop","segment_type":"lap"}`,
 		`{"bidirectional":true,"segment_type_meta":{"surface":"Asphalt","finish_lat":3.5,"finish_lng":4.5}}`,
 	} {
-		s.request(t, http.MethodPut, "/api/v1/segments/"+lapID, s.userID, body, http.StatusOK)
+		s.request(t, http.MethodPut, "/api/v1/segments/"+lapID, s.userID, withSegmentStateJSON(t, s.h, lapID, s.userID, false, body), http.StatusOK)
 		name, segmentType, meta, bidirectional := s.stored(t, lapID)
 		if name != "Renamed loop" || segmentType != "lap" || meta != `{"surface": "Asphalt"}` || bidirectional {
 			t.Fatalf("after %s: %q, %s, %s, bidirectional %v", body, name, segmentType, meta, bidirectional)
 		}
 	}
 	s.request(t, http.MethodPut, "/api/v1/segments/"+lapID, s.userID,
-		`{"version_change":{"kind":"new_version"},"segment_type_meta":{"surface":"Naturweg","finish_lat":3.5}}`, http.StatusOK)
+		withSegmentStateJSON(t, s.h, lapID, s.userID, false, `{"version_change":`+changedSinceJSON(0, false)+`,"segment_type_meta":{"surface":"Naturweg","finish_lat":3.5}}`), http.StatusOK)
 	if _, _, meta, _ := s.stored(t, lapID); meta != `{"surface": "Naturweg"}` {
 		t.Fatalf("meta = %s", meta)
 	}

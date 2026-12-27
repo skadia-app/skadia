@@ -171,18 +171,32 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			return store(ctx, e, db, scope, &claim)
 		},
 	}
-	changeSegment := func(kind string) segmentLockStep {
+	changeSegment := func(change *model.SegmentVersionChange) segmentLockStep {
 		return func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
-			_, err := db.UpdateSegment(ctx, e.drawn, e.userID, false, &model.SegmentUpdate{
+			segment, err := db.GetSegmentWithOptions(ctx, e.drawn, e.userID, false, database.GetSegmentOptions{IncludeState: true})
+			if err != nil {
+				return err
+			}
+			if segment == nil {
+				return database.ErrSegmentNotFound
+			}
+			_, err = db.UpdateSegment(ctx, e.drawn, e.userID, false, &model.SegmentUpdate{
+				State:         segment.State,
 				Bidirectional: new(false),
-				VersionChange: &model.SegmentVersionChange{Kind: kind},
+				VersionChange: change,
 			})
 			return err
 		}
 	}
+	comparable := true
 	others := map[string]segmentLockStep{
-		"change of the segment": changeSegment(model.SegmentVersionChangeCorrection),
-		"new segment version":   changeSegment(model.SegmentVersionChangeNew),
+		"change of the segment": changeSegment(&model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection}),
+		"new segment version": changeSegment(&model.SegmentVersionChange{
+			Kind:         model.SegmentVersionChangeChangedSince,
+			ValidFromDay: time.Now().UTC().Format(time.DateOnly),
+			TimeZone:     "UTC",
+			Comparable:   &comparable,
+		}),
 		"reverse the segment": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			segment, err := db.GetSegmentWithOptions(ctx, e.drawn, e.userID, false, database.GetSegmentOptions{IncludeState: true})
 			if err != nil {

@@ -130,4 +130,20 @@ describe('leaderboard choices', () => {
     }
     expect(resolveLeaderboard({ versions: [], sports: [] }, { mine: false })).toBeNull()
   })
+  it('shows clock time when a period starts off midnight or two versions start on the same day', () => {
+    const periods = leaderboardPeriods({
+      sports: [],
+      versions: [
+        version('a', 'old', null, '2026-12-01T00:00:00'),
+        version('b', 'mid', '2026-12-01T00:00:00', '2026-12-01T14:30:00'),
+        version('c', 'now', '2026-12-01T14:30:00', null, true),
+      ],
+    })
+    const mid = periods.find(p => p.id === 'mid')
+    expect(mid).toBeDefined()
+    expect(leaderboardPeriodLabel(mid!, i18n.t)).toBe('01.12.2026, 00:00 – 01.12.2026, 14:30')
+    const oldPeriod = periods.find(p => p.id === 'old')
+    expect(oldPeriod).toBeDefined()
+    expect(leaderboardPeriodLabel(oldPeriod!, i18n.t)).toBe('bis 30.11.2026')
+  })
 })

@@ -16,9 +16,17 @@ import (
 
 func segmentStateForTest(t *testing.T, h *Handler, id, user string) string {
 	t.Helper()
+	return segmentStateForActorTest(t, h, id, user, false)
+}
+
+func segmentStateForActorTest(t *testing.T, h *Handler, id, user string, isAdmin bool) string {
+	t.Helper()
 	r := chi.NewRouter()
 	r.Get("/segments/{id}", h.GetSegment)
-	rec := performSegmentRequest(t, r, http.MethodGet, "/segments/"+id, "", user)
+	req := httptest.NewRequest(http.MethodGet, "/segments/"+id, nil)
+	req = req.WithContext(withUserAndAdmin(req.Context(), user, isAdmin))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
 	var segment struct {
 		State string `json:"state"`
 	}
@@ -26,6 +34,25 @@ func segmentStateForTest(t *testing.T, h *Handler, id, user string) string {
 		t.Fatalf("get segment: %v, %d %s", err, rec.Code, rec.Body)
 	}
 	return segment.State
+}
+
+func withSegmentStateJSON(t *testing.T, h *Handler, id, user string, isAdmin bool, body string) string {
+	t.Helper()
+	state := segmentStateForActorTest(t, h, id, user, isAdmin)
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "{}" {
+		return `{"state":"` + state + `"}`
+	}
+	return strings.TrimSuffix(trimmed, "}") + `,"state":"` + state + `"}`
+}
+
+func changedSinceJSON(daysAgo int, comparable bool) string {
+	day := time.Now().UTC().AddDate(0, 0, -daysAgo).Format(time.DateOnly)
+	comp := "false"
+	if comparable {
+		comp = "true"
+	}
+	return `{"kind":"changed_since","valid_from_day":"` + day + `","time_zone":"UTC","comparable":` + comp + `}`
 }
 
 func reverseBody(t *testing.T, h *Handler, id, user string) string {
@@ -50,15 +77,17 @@ func TestReverseSegmentWriters_DB(t *testing.T) {
 	}{
 		{"same state twice", "reverse", "reverse", 409, 2, 3},
 		{"settings first", "settings", "reverse", 409, 2, 2},
-		{"reverse first", "reverse", "settings", 200, 3, 3},
+		{"reverse first", "reverse", "settings", 409, 2, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := insertTestSegment(t, pool, owner, TestSegmentOpts{})
-			body := reverseBody(t, h, id, owner)
+			state := segmentStateForTest(t, h, id, owner)
+			body := `{"state":"` + state + `"}`
+			settingsBody := `{"state":"` + state + `","bidirectional":false,"version_change":` + changedSinceJSON(0, true) + `}`
 			path := "/segments/" + id
 			send := func(step string) *httptest.ResponseRecorder {
 				if step == "settings" {
-					return performSegmentRequest(t, r, http.MethodPut, path, `{"bidirectional":false,"version_change":{"kind":"new_version"}}`, owner)
+					return performSegmentRequest(t, r, http.MethodPut, path, settingsBody, owner)
 				}
 				return performSegmentRequest(t, r, http.MethodPost, path+"/reverse", body, owner)
 			}

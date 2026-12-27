@@ -321,7 +321,7 @@ eligible_activity AS (
      AND atp.is_indoor = COALESCE(a.is_indoor, false)
      AND atp.is_virtual = COALESCE(a.is_virtual, false)
      AND atp.is_electric = COALESCE(a.is_electric, false)
-    WHERE ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
+    WHERE ($3::timestamptz IS NULL OR a.started_at >= $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
 ),
 candidate_activity AS (
@@ -407,7 +407,7 @@ candidate_activity AS (
     JOIN audience ON audience.user_id = se.user_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
-      AND ($3::timestamptz IS NULL OR a.started_at >= $3 OR a.ended_at > $3)
+      AND ($3::timestamptz IS NULL OR a.started_at >= $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
 )
 INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)

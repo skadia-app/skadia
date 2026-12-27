@@ -12,10 +12,32 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-var (
-	newSegmentVersion = &model.SegmentVersionChange{Kind: model.SegmentVersionChangeNew}
-	segmentCorrection = &model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection}
-)
+var segmentCorrection = &model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection}
+
+func changedSinceDaysAgo(days int, comparable bool) *model.SegmentVersionChange {
+	return &model.SegmentVersionChange{
+		Kind:         model.SegmentVersionChangeChangedSince,
+		ValidFromDay: time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly),
+		TimeZone:     "UTC", Comparable: &comparable,
+	}
+}
+
+func segmentEditStateForTest(t *testing.T, db *DB, segmentID, userID string, isAdmin bool) string {
+	t.Helper()
+	seg, err := db.GetSegmentWithOptions(t.Context(), segmentID, userID, isAdmin, GetSegmentOptions{IncludeState: true})
+	if err != nil || seg == nil {
+		t.Fatalf("load segment edit state: seg=%v err=%v", seg, err)
+	}
+	return seg.State
+}
+
+func updateSegmentWithState(t *testing.T, db *DB, segmentID, userID string, isAdmin bool, update model.SegmentUpdate) (*model.UpdatedSegment, error) {
+	t.Helper()
+	if update.State == "" {
+		update.State = segmentEditStateForTest(t, db, segmentID, userID, isAdmin)
+	}
+	return db.UpdateSegment(t.Context(), segmentID, userID, isAdmin, &update)
+}
 
 func changeKindRequired(err error) *SegmentChangeKindRequiredError {
 	required, _ := errors.AsType[*SegmentChangeKindRequiredError](err)
@@ -31,12 +53,12 @@ func TestClassifySegmentChange(t *testing.T) {
 	}
 	const wayDetails = `{"surface":"Schotter (grob)","mtb_scale":"2","note":"a"}`
 	for name, tc := range map[string]struct {
-		meta        string
-		change      func(*segmentSettings)
-		fields      []string
-		asks        bool
-		rules       bool
-		equivalence string
+		meta       string
+		change     func(*segmentSettings)
+		fields     []string
+		asks       bool
+		rules      bool
+		comparable bool
 	}{
 		"nothing": {},
 		"surface": {meta: `{"surface":"Asphalt","mtb_scale":"2"}`, fields: []string{"surface way"}, asks: true},
@@ -47,19 +69,19 @@ func TestClassifySegmentChange(t *testing.T) {
 		"order of sports": {change: func(s *segmentSettings) { s.predicates = []sport.Predicate{running, cycling} }},
 		"sports": {
 			change: func(s *segmentSettings) { s.predicates = []sport.Predicate{cycling} },
-			fields: []string{"allowed_predicates rules"}, asks: true, rules: true, equivalence: "continue_group",
+			fields: []string{"allowed_predicates rules"}, asks: true, rules: true, comparable: true,
 		},
 		"no restriction": {
 			change: func(s *segmentSettings) { s.predicates = nil },
-			fields: []string{"allowed_predicates rules"}, asks: true, rules: true, equivalence: "continue_group",
+			fields: []string{"allowed_predicates rules"}, asks: true, rules: true, comparable: true,
 		},
 		"direction": {
 			change: func(s *segmentSettings) { s.bidirectional = false },
-			fields: []string{"bidirectional rules"}, asks: true, rules: true, equivalence: "continue_group",
+			fields: []string{"bidirectional rules"}, asks: true, rules: true, comparable: true,
 		},
 		"type that drops details": {
 			meta: `{"note":"a"}`, change: func(s *segmentSettings) { s.segmentType = "wintersport" },
-			fields: []string{"segment_type rules", "surface rules", "mtb_scale rules"}, asks: true, rules: true, equivalence: "continue_group",
+			fields: []string{"segment_type rules", "surface rules", "mtb_scale rules"}, asks: true, rules: true, comparable: true,
 		},
 		"direction and surface": {
 			meta: `{"surface":"Asphalt","mtb_scale":"2"}`, change: func(s *segmentSettings) { s.bidirectional = false },
@@ -90,12 +112,9 @@ func TestClassifySegmentChange(t *testing.T) {
 			if !slices.Equal(fields, tc.fields) || got.ambiguous != tc.asks || got.rules != tc.rules {
 				t.Errorf("fields %v, asks %v, rules %v, want %v, %v, %v", fields, got.ambiguous, got.rules, tc.fields, tc.asks, tc.rules)
 			}
-			want := tc.equivalence
-			if want == "" {
-				want = "version_specific"
-			}
-			if decision := got.equivalenceDecision(); decision != want {
-				t.Errorf("equivalence %q, want %q", decision, want)
+			wantComparable := tc.comparable
+			if got.comparableDefault() != wantComparable {
+				t.Errorf("comparableDefault %v, want %v", got.comparableDefault(), wantComparable)
 			}
 		})
 	}
@@ -116,7 +135,7 @@ func TestCorrectSegmentDetails(t *testing.T) {
 	segmentID, versionID := insertVersioningTestSegment(t, db, ownerID, "Corrected Details")
 	insertVersioningTestActivity(t, db, ownerID, time.Now().Add(-time.Hour))
 	update := func(meta string, change *model.SegmentVersionChange) (*model.UpdatedSegment, error) {
-		return db.UpdateSegment(t.Context(), segmentID, ownerID, false, &model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(meta)), VersionChange: change})
+		return updateSegmentWithState(t, db, segmentID, ownerID, false, model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(meta)), VersionChange: change})
 	}
 	if _, err := update(`{"surface":"Asphalt"}`, nil); err != nil {
 		t.Fatalf("fill an empty detail: %v", err)
@@ -142,36 +161,43 @@ func TestCorrectSegmentDetails(t *testing.T) {
 	if got := activeTestLeaderboardEquivalenceGroup(t, db, segmentID, versionID); got != group {
 		t.Errorf("leaderboard group = %s, want %s", got, group)
 	}
+	if _, err := update(`{"surface":"Asphalt"}`, &model.SegmentVersionChange{Kind: "new_version"}); !errors.Is(err, ErrSegmentValidation) {
+		t.Errorf("deprecated new_version kind: %v, want ErrSegmentValidation", err)
+	}
 	if _, err := update(`{"surface":"Asphalt"}`, &model.SegmentVersionChange{Kind: "other"}); !errors.Is(err, ErrSegmentValidation) {
 		t.Errorf("unknown kind: %v, want ErrSegmentValidation", err)
 	}
 	if _, err := db.Pool.Exec(t.Context(), `UPDATE segment_versions SET valid_until_at = NOW() - interval '1 day' WHERE segment_id = $1`, segmentID); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []*model.SegmentVersionChange{segmentCorrection, newSegmentVersion} {
-		if _, err := update(`{"surface":"Asphalt"}`, change); !errors.Is(err, ErrSegmentValidation) {
-			t.Errorf("%s without a version of today: %v, want ErrSegmentValidation", change.Kind, err)
-		}
+	if _, err := update(`{"surface":"Asphalt"}`, segmentCorrection); !errors.Is(err, ErrSegmentValidation) {
+		t.Errorf("correction without a version of today: %v, want ErrSegmentValidation", err)
+	}
+	if _, err := update(`{"surface":"Asphalt"}`, changedSinceDaysAgo(0, false)); !errors.Is(err, ErrSegmentVersionsReadOnly) {
+		t.Errorf("changed_since without a version of today: %v, want ErrSegmentVersionsReadOnly", err)
 	}
 }
 
-// Other rules on the same way keep the leaderboard, another way does not.
+// Comparable alone decides whether the new version shares its predecessor's leaderboard.
 func TestNewSegmentVersionLeaderboard(t *testing.T) {
 	for name, tc := range map[string]struct {
 		update model.SegmentUpdate
 		same   bool
 	}{
-		"direction":             {update: model.SegmentUpdate{Bidirectional: new(false)}, same: true},
-		"sports":                {update: model.SegmentUpdate{AllowedPredicates: json.RawMessage(`[{"sport":"cycling"}]`)}, same: true},
-		"surface":               {update: model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`))}},
-		"direction and surface": {update: model.SegmentUpdate{Bidirectional: new(false), SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`))}},
-		"no setting":            {},
+		"direction comparable":  {update: model.SegmentUpdate{Bidirectional: new(false)}, same: true},
+		"direction separate":    {update: model.SegmentUpdate{Bidirectional: new(false)}, same: false},
+		"sports comparable":     {update: model.SegmentUpdate{AllowedPredicates: json.RawMessage(`[{"sport":"cycling"}]`)}, same: true},
+		"surface separate":      {update: model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`))}, same: false},
+		"surface comparable":    {update: model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`))}, same: true},
+		"direction and surface": {update: model.SegmentUpdate{Bidirectional: new(false), SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`))}, same: false},
+		"no setting separate":   {same: false},
+		"no setting comparable": {same: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, ownerID := segmentPRTestDB(t)
 			segmentID, first := insertVersioningTestSegment(t, db, ownerID, "New Version Leaderboard")
-			tc.update.VersionChange = newSegmentVersion
-			if _, err := db.UpdateSegment(t.Context(), segmentID, ownerID, false, &tc.update); err != nil {
+			tc.update.VersionChange = changedSinceDaysAgo(0, tc.same)
+			if _, err := updateSegmentWithState(t, db, segmentID, ownerID, false, tc.update); err != nil {
 				t.Fatalf("UpdateSegment: %v", err)
 			}
 			second := latestSegmentVersionID(t, db, segmentID)
@@ -196,13 +222,16 @@ func TestCorrectSegmentRulesCreatesRun(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	insertVersioningTestActivity(t, db, ownerID, now.AddDate(0, 0, -20))
 	today := insertVersioningTestActivity(t, db, ownerID, now.Add(-time.Hour))
-	if _, err := db.UpdateSegment(t.Context(), segmentID, ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, segmentID, ownerID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(10, false)}); err != nil {
 		t.Fatal(err)
 	}
-	second, boundary := latestSegmentVersionID(t, db, segmentID), now.AddDate(0, 0, -10)
-	moveSegmentVersionBoundary(t, db, first, second, boundary)
+	second := latestSegmentVersionID(t, db, segmentID)
+	var boundary time.Time
+	if err := db.Pool.QueryRow(t.Context(), `SELECT valid_from_at FROM segment_versions WHERE id = $1`, second).Scan(&boundary); err != nil {
+		t.Fatal(err)
+	}
 
-	segment, err := db.UpdateSegment(t.Context(), segmentID, ownerID, false, &model.SegmentUpdate{
+	segment, err := updateSegmentWithState(t, db, segmentID, ownerID, false, model.SegmentUpdate{
 		SegmentType: new("trail"), Bidirectional: new(false), AllowedPredicates: json.RawMessage(`[{"sport":"cycling"}]`), VersionChange: segmentCorrection,
 	})
 	if err != nil || segment.RecalculationRunID == nil {
@@ -230,18 +259,6 @@ func TestCorrectSegmentRulesCreatesRun(t *testing.T) {
 	}
 	if !courseEligibilityPresetExists(t, db, segmentID, second, "trail") || !courseEligibilityPresetExists(t, db, segmentID, first, "standard") {
 		t.Error("the eligibility does not follow the versions")
-	}
-}
-
-func moveSegmentVersionBoundary(t *testing.T, db *DB, first, second string, boundary time.Time) {
-	t.Helper()
-	for _, step := range []struct{ sql, id string }{
-		{`UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, first},
-		{`UPDATE segment_versions SET valid_from_at = $2 WHERE id = $1`, second},
-	} {
-		if _, err := db.Pool.Exec(t.Context(), step.sql, step.id, boundary); err != nil {
-			t.Fatalf("move the boundary: %v", err)
-		}
 	}
 }
 
@@ -278,12 +295,12 @@ func TestSegmentSettingsLimits(t *testing.T) {
 		{"admin changes the direction", line, true, model.SegmentUpdate{Bidirectional: new(false)}, ErrSegmentSettingsOwnerOnly},
 		{"admin corrects the direction", line, true, model.SegmentUpdate{Bidirectional: new(false), VersionChange: segmentCorrection}, ErrSegmentSettingsOwnerOnly},
 		{"admin changes the type", line, true, model.SegmentUpdate{SegmentType: new("trail"), VersionChange: segmentCorrection}, ErrSegmentSettingsOwnerOnly},
-		{"admin adds a version", line, true, model.SegmentUpdate{VersionChange: newSegmentVersion}, ErrSegmentSettingsOwnerOnly},
+		{"admin adds a version", line, true, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}, ErrSegmentSettingsOwnerOnly},
 		{"rename a lift", lift, false, model.SegmentUpdate{Name: new("Renamed"), Description: new("text")}, nil},
 		{"surface of a lift", lift, false, model.SegmentUpdate{SegmentTypeMeta: surface("Asphalt")}, ErrSegmentOSMLift},
 		{"climb type of a lift", lift, true, model.SegmentUpdate{ClimbType: new("bergauf")}, ErrSegmentOSMLift},
 		{"direction of a lift", lift, true, model.SegmentUpdate{Bidirectional: new(false)}, ErrSegmentOSMLift},
-		{"version of a lift", lift, false, model.SegmentUpdate{VersionChange: newSegmentVersion}, ErrSegmentOSMLift},
+		{"version of a lift", lift, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}, ErrSegmentOSMLift},
 		{"rename checkpoints", course.ID, false, model.SegmentUpdate{Name: new("Renamed"), ClimbType: new("bergauf")}, nil},
 		{"fill the surface of checkpoints", course.ID, false, model.SegmentUpdate{SegmentTypeMeta: surface("Asphalt")}, ErrSegmentValidation},
 		{"direction of checkpoints", course.ID, false, model.SegmentUpdate{Bidirectional: new(!course.Bidirectional)}, ErrSegmentValidation},
@@ -293,7 +310,7 @@ func TestSegmentSettingsLimits(t *testing.T) {
 			if tc.asAdmin {
 				userID = adminID
 			}
-			segment, err := db.UpdateSegment(ctx, tc.segmentID, userID, tc.asAdmin, &tc.update)
+			segment, err := updateSegmentWithState(t, db, tc.segmentID, userID, tc.asAdmin, tc.update)
 			if !errors.Is(err, tc.want) || (segment == nil) != (tc.want != nil) {
 				t.Errorf("segment %v, error %v, want %v", segment, err, tc.want)
 			}
@@ -307,10 +324,11 @@ func TestSegmentChangeAndZoneAreAskedInTurn(t *testing.T) {
 	f := newSegmentZoneFixture(t)
 	f.setZone(t, true)
 	segmentID := f.create(t, "private", segmentZoneInside)
-	if _, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(`{"surface":"Asphalt"}`))}); err != nil {
+	if _, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{SegmentTypeMeta: new(json.RawMessage(`{"surface":"Asphalt"}`))}); err != nil {
 		t.Fatal(err)
 	}
 	update := model.SegmentUpdate{
+		State:           segmentEditStateForTest(t, f.db, segmentID, f.ownerID, false),
 		SegmentTypeMeta: new(json.RawMessage(`{"surface":"Naturweg"}`)), Visibility: new("shared"), AccessScopeID: &f.scopeID,
 	}
 	before := f.state(t)

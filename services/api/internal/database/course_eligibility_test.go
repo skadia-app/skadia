@@ -60,7 +60,7 @@ func TestRebuildSegmentCourseEligibilityProjectionEmptyPredicatesDeletesRows(t *
 	}
 
 	emptyPredicates := json.RawMessage(`[]`)
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{AllowedPredicates: emptyPredicates, VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{AllowedPredicates: emptyPredicates, VersionChange: changedSinceDaysAgo(0, true)}); err != nil {
 		t.Fatalf("set empty predicates: %v", err)
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
@@ -95,7 +95,7 @@ func TestRebuildSegmentCourseEligibilityProjectionUpdatesAfterSegmentTypeChange(
 	}
 
 	liftType := "lift"
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{SegmentType: &liftType, VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{SegmentType: &liftType, VersionChange: changedSinceDaysAgo(0, true)}); err != nil {
 		t.Fatalf("UpdateSegment: %v", err)
 	}
 
@@ -152,13 +152,12 @@ func TestRebuildSegmentCourseEligibilityProjectionRebuildsEveryExistingVersion(t
 
 func TestUpdateSegmentNewVersionRebuildsCourseEligibilityProjection(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
 	segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", nil)
 	if got := countProjectedVersions(t, db, segment.ID); got != 1 {
 		t.Fatalf("initial projected versions = %d, want 1", got)
 	}
 
-	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
 		t.Fatalf("UpdateSegment new version: %v", err)
 	}
 	if got := countProjectedVersions(t, db, segment.ID); got != 2 {
@@ -168,12 +167,11 @@ func TestUpdateSegmentNewVersionRebuildsCourseEligibilityProjection(t *testing.T
 
 func TestUpdateSegmentNewVersionSnapshotsEligibilityAtVersionBoundary(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
 	segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", nil)
 
 	liftType := "lift"
-	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{
-		VersionChange: newSegmentVersion,
+	if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, model.SegmentUpdate{
+		VersionChange: changedSinceDaysAgo(0, true),
 		SegmentType:   &liftType,
 	}); err != nil {
 		t.Fatalf("UpdateSegment new lift version: %v", err)
@@ -215,7 +213,7 @@ func TestUpdateSegmentToAllSports(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", tc.before)
 			tc.update.VersionChange = segmentCorrection
-			if _, err := db.UpdateSegment(t.Context(), segment.ID, userID, false, &tc.update); err != nil {
+			if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, tc.update); err != nil {
 				t.Fatal(err)
 			}
 			var groups string
@@ -260,7 +258,7 @@ func TestUpdateSegmentNewVersionRollsBackVersionWhenProjectionRebuildFails(t *te
 		`)
 	})
 
-	if _, err := db.UpdateSegment(ctx, segment.ID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err == nil {
+	if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err == nil {
 		t.Fatalf("UpdateSegment new version succeeded despite forced projection failure")
 	}
 	if got := countSegmentVersions(t, db, segment.ID); got != initialVersions {

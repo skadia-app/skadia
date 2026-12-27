@@ -203,7 +203,7 @@ func TestSegmentExposureAsksInPrivacyZone(t *testing.T) {
 		{"share", func(t *testing.T) func(bool) (string, error) {
 			segmentID := f.create(t, "private", segmentZoneInside)
 			return existing(segmentID, func(confirmed bool) error {
-				_, err := db.UpdateSegment(t.Context(), segmentID, ownerID, false, &model.SegmentUpdate{
+				_, err := updateSegmentWithState(t, db, segmentID, ownerID, false, model.SegmentUpdate{
 					Visibility: new("shared"), AccessScopeID: &f.scopeID, PrivacyZoneConfirmed: confirmed,
 				})
 				return err
@@ -292,7 +292,7 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 	}
 	steps := map[string]func() error{
 		"surface": func() error {
-			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion, Bidirectional: new(true)})
+			_, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false), Bidirectional: new(true)})
 			return err
 		},
 		"description": func() error {
@@ -300,7 +300,7 @@ func TestSegmentChangesWithoutNewCourseDoNotAsk(t *testing.T) {
 			return err
 		},
 		"withdraw": func() error {
-			_, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{Visibility: new("private")})
+			_, err := updateSegmentWithState(t, f.db, segmentID, f.ownerID, false, model.SegmentUpdate{Visibility: new("private")})
 			return err
 		},
 	}
@@ -348,7 +348,7 @@ func TestAdminMayNotExposeSegmentsOfOthers(t *testing.T) {
 			if segment, err := db.UpdateSegment(t.Context(), public, adminID, true, &model.SegmentUpdate{Description: new("checked")}); err != nil || segment == nil {
 				t.Fatalf("edit the description: %v, %v", segment, err)
 			}
-			if segment, err := db.UpdateSegment(t.Context(), public, adminID, true, &model.SegmentUpdate{Visibility: new("private")}); err != nil || segment == nil {
+			if segment, err := updateSegmentWithState(t, db, public, adminID, true, model.SegmentUpdate{Visibility: new("private")}); err != nil || segment == nil {
 				t.Fatalf("withdraw: %v, %v", segment, err)
 			}
 		})
@@ -730,7 +730,7 @@ func TestZoneHiddenMark(t *testing.T) {
 
 	update := func(actorID string, isAdmin bool, change model.SegmentUpdate) {
 		t.Helper()
-		if _, err := db.UpdateSegment(t.Context(), segmentID, actorID, isAdmin, &change); err != nil {
+		if _, err := updateSegmentWithState(t, db, segmentID, actorID, isAdmin, change); err != nil {
 			t.Fatalf("UpdateSegment: %v", err)
 		}
 	}

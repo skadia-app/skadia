@@ -86,7 +86,8 @@ func TestEffortsShowDetailsOfVersion_DB(t *testing.T) {
 	if gotBefore, gotAfter := details(before), details(after); gotBefore != old || gotAfter != `{"mtb_scale": "4"}` {
 		t.Errorf("rides show %s and %s", gotBefore, gotAfter)
 	}
-	s.request(t, http.MethodPut, "/api/v1/segments/"+segmentID, s.userID, `{"segment_type_meta":{"mtb_scale":"5"},"version_change":{"kind":"correction"}}`, http.StatusOK)
+	s.request(t, http.MethodPut, "/api/v1/segments/"+segmentID, s.userID,
+		withSegmentStateJSON(t, s.h, segmentID, s.userID, false, `{"segment_type_meta":{"mtb_scale":"5"},"version_change":{"kind":"correction"}}`), http.StatusOK)
 	if gotBefore, gotAfter := details(before), details(after); gotBefore != old || gotAfter != `{"mtb_scale": "5"}` {
 		t.Errorf("rides show %s and %s after the correction", gotBefore, gotAfter)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,10 +22,17 @@ func TestSegmentVersionRevisionsListAndGet_DB(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{})
 
+	comparable := false
 	if _, err := h.DB.UpdateSegment(t.Context(), segmentID, userID, false, &model.SegmentUpdate{
-		VersionChange: &model.SegmentVersionChange{Kind: model.SegmentVersionChangeNew},
+		State: segmentStateForTest(t, h, segmentID, userID),
+		VersionChange: &model.SegmentVersionChange{
+			Kind:         model.SegmentVersionChangeChangedSince,
+			ValidFromDay: time.Now().UTC().Format(time.DateOnly),
+			TimeZone:     "UTC",
+			Comparable:   &comparable,
+		},
 	}); err != nil {
-		t.Fatalf("UpdateSegment new_version: %v", err)
+		t.Fatalf("UpdateSegment changed_since: %v", err)
 	}
 
 	r := chi.NewRouter()
@@ -70,10 +78,17 @@ func TestSegmentVersionRevisionNamesRevertedRevision_DB(t *testing.T) {
 	h := newTestHandler(t, pool)
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{})
+	comparable := false
 	if _, err := h.DB.UpdateSegment(t.Context(), segmentID, userID, false, &model.SegmentUpdate{
-		VersionChange: &model.SegmentVersionChange{Kind: model.SegmentVersionChangeNew},
+		State: segmentStateForTest(t, h, segmentID, userID),
+		VersionChange: &model.SegmentVersionChange{
+			Kind:         model.SegmentVersionChangeChangedSince,
+			ValidFromDay: time.Now().UTC().Format(time.DateOnly),
+			TimeZone:     "UTC",
+			Comparable:   &comparable,
+		},
 	}); err != nil {
-		t.Fatalf("UpdateSegment new_version: %v", err)
+		t.Fatalf("UpdateSegment changed_since: %v", err)
 	}
 	var revertedID string
 	if err := pool.QueryRow(t.Context(), `

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `ALTER TABLE segment_versions ENABLE TRIGGER trg_segment_versions_validity_defaults`)
 	})
 
-	if _, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion}); err != nil {
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,12 +80,43 @@ func TestCreateNewSegmentVersionUsesActiveVersionBeforeFutureVersion(t *testing.
 		t.Fatalf("insert future version: %v", err)
 	}
 
-	segment, err := db.UpdateSegment(ctx, segmentID, userID, false, &model.SegmentUpdate{VersionChange: newSegmentVersion})
-	if err != nil {
-		t.Fatalf("UpdateSegment(new_version): %v", err)
+	// A segment with a future version is read-only for dated follow-up versions.
+	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); !errors.Is(err, ErrSegmentVersionsReadOnly) {
+		t.Fatalf("UpdateSegment(changed_since) with future version = %v, want ErrSegmentVersionsReadOnly", err)
 	}
-	if segment == nil {
-		t.Fatal("UpdateSegment(new_version) returned nil segment")
+
+	// Internal follow-up writer (used by route publication) still closes the
+	// currently active version up to the future boundary.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, userID, false); err != nil {
+		t.Fatal(err)
+	}
+	now, err := currentDBTimeTx(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+		SegmentID:           segmentID,
+		ActorUserID:         userID,
+		Operation:           "route_publication",
+		Reason:              "route_publication",
+		Now:                 now,
+		ValidFromAt:         now,
+		Before:              before,
+		EquivalenceDecision: "version_specific",
+	}); err != nil {
+		t.Fatalf("createSegmentFollowUpVersionTx: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	var versionNumber int
@@ -177,20 +209,19 @@ func TestListActivityIDsForSegmentBackfillUsesActivityTimeVersion(t *testing.T) 
 
 func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 	db, owner := segmentPRTestDB(t)
-	ctx := t.Context()
 	segment := createCompletedFilterSegment(t, db, owner, "predicate updates")
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
 	})
 	update := func(change model.SegmentUpdate) *model.UpdatedSegment {
 		t.Helper()
-		got, err := db.UpdateSegment(ctx, segment.ID, owner, false, &change)
+		got, err := updateSegmentWithState(t, db, segment.ID, owner, false, change)
 		if err != nil || got == nil {
 			t.Fatalf("update %+v: segment=%v err=%v", change, got, err)
 		}
 		return got
 	}
-	got := update(model.SegmentUpdate{VersionChange: newSegmentVersion, AllowedPredicates: []byte("[]")})
+	got := update(model.SegmentUpdate{VersionChange: changedSinceDaysAgo(3, true), AllowedPredicates: []byte("[]")})
 	if got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
 		t.Fatalf("empty predicates = %#v", got.AllowedPredicates)
 	}
@@ -199,11 +230,11 @@ func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
 		got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
 		t.Fatalf("metadata update lost values: %+v", got)
 	}
-	got = update(model.SegmentUpdate{VersionChange: newSegmentVersion, AllowedPredicates: []byte("null")})
+	got = update(model.SegmentUpdate{VersionChange: changedSinceDaysAgo(2, true), AllowedPredicates: []byte("null")})
 	if got.AllowedPredicates != nil {
 		t.Fatalf("cleared predicates = %#v", got.AllowedPredicates)
 	}
-	got = update(model.SegmentUpdate{VersionChange: newSegmentVersion, SegmentType: new("wintersport"), Bidirectional: new(false)})
+	got = update(model.SegmentUpdate{VersionChange: changedSinceDaysAgo(1, true), SegmentType: new("wintersport"), Bidirectional: new(false)})
 	if got.SegmentType != "wintersport" || got.Bidirectional || len(got.AllowedPredicates) == 0 {
 		t.Fatalf("specialized type defaults: %+v", got)
 	}

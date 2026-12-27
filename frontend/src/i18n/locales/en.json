@@ -6436,7 +6436,17 @@
       "bidirectional": "Match in both directions",
       "allowedSports": "Allowed sport types",
       "newVersion": "The path has changed",
-      "newVersionHint": "A new version of the segment applies from now on. Existing times stay with the old one."
+      "newVersionHint": "When saving, you choose the day from which the new version applies. Earlier times stay with the old one.",
+      "newVersionStartedToday": "The current version started today. Another version cannot be started today."
+    },
+    "conflict": {
+      "title": "The segment has changed since you opened it",
+      "newStart": "A new version applies from {{date}}.",
+      "fromBeginning": "The current version now applies from the beginning.",
+      "resetVersion": "“{{field}}” has therefore been unchecked.",
+      "dropped": "These changes no longer apply to the new segment type and were dropped: {{fields}}.",
+      "keptEdits": "The latest values were loaded. Your edited fields were kept — review them and save again.",
+      "reloadFailed": "Could not load the latest state."
     },
     "toasts": {
       "updated": "Segment updated",
@@ -6460,28 +6470,44 @@
       "allSports": "all sports",
       "noSports": "none",
       "becomes": "becomes",
-      "onlyToday": "This applies only to the current version. Older versions stay as they are.",
+      "yesSince": "Yes, since",
+      "appliesSince": "Applies since",
+      "dateLabel": "Valid from",
+      "newVersionEffect": "Activities from this day on count towards the new version. Earlier times stay with the old one.",
+      "comparable": "Times stay comparable (one shared leaderboard)",
+      "noteLabel": "Note (optional)",
+      "noteTooLong": "The note may be at most 500 characters long.",
+      "startedToday": "The current version started today. Starting another version today is not possible — you can only correct it.",
+      "errors": {
+        "beforeMinimum": "Check the year. The earliest possible start is January 1, 1900.",
+        "dateRequired": "Please choose a valid date.",
+        "future": "The date cannot be in the future.",
+        "notAfterPrevious": "The date must be after the start of the current version ({{date}}). A version cannot be inserted between two older ones.",
+        "notAfterPreviousGeneric": "The date must be after the start of the current version. A version cannot be inserted between two older ones.",
+        "readOnly": "New versions cannot be created for this version history."
+      },
       "way": {
-        "title": "Was the value wrong, or has the path changed?",
-        "wrong": "The value was wrong",
-        "wrongEffect": "The value is corrected. Times and the leaderboard stay as they are.",
-        "new": "The path has changed",
-        "newEffect": "A new version with its own leaderboard applies from now on. Existing times stay with the old one."
+        "title": "Has the path changed?",
+        "wrong": "No, the value was wrong",
+        "wrongFieldEffect": "{{field}} is corrected. Times and the leaderboard stay as they are.",
+        "wrongEffect": "The values are corrected. Times and the leaderboard stay as they are.",
+        "wrongMultiSince": "No, in the version since {{date}} the value was wrong",
+        "wrongMultiFromStart": "No, in the version from the beginning the value was wrong"
       },
       "rules": {
         "title": "From when does this apply?",
         "wrong": "It was set incorrectly",
         "wrongEffect": "The setting is also corrected for past activities. They are evaluated again, so times may disappear or be added. The leaderboard stays the same.",
-        "new": "It applies from now on",
-        "newEffect": "A new version applies from now on. Existing times stay, and the leaderboard continues."
+        "wrongMultiSince": "In the version since {{date}} it was set incorrectly",
+        "wrongMultiFromStart": "In the version from the beginning it was set incorrectly"
       },
       "both": {
-        "title": "Were the values wrong, or has the path changed?",
-        "wrong": "The values were wrong",
+        "title": "Has the path changed?",
+        "wrong": "No, the values were wrong",
         "wrongEffect": "Everything is also corrected for past activities. They are evaluated again, so times may disappear or be added. The leaderboard stays the same.",
-        "new": "The path has changed",
-        "newEffect": "A new version with its own leaderboard applies from now on. Existing times stay with the old one.",
-        "hint": "The answer applies to all changes. If both are true, go back, save only the correction first and then the rest."
+        "wrongMultiSince": "No, in the version since {{date}} the values were wrong",
+        "wrongMultiFromStart": "No, in the version from the beginning the values were wrong",
+        "hint": "If both mean different things, go back and save them one after another, the correction first."
       }
     },
     "errors": {

@@ -6436,7 +6436,17 @@
       "bidirectional": "In beide Richtungen matchen",
       "allowedSports": "Erlaubte Sportarten",
       "newVersion": "Der Weg hat sich verändert",
-      "newVersionHint": "Ab jetzt gilt eine neue Version des Segments. Bisherige Zeiten bleiben bei der alten."
+      "newVersionHint": "Beim Speichern wählst du den Tag, ab dem die neue Version gilt. Frühere Zeiten bleiben bei der alten.",
+      "newVersionStartedToday": "Die aktuelle Version hat heute begonnen. Heute lässt sich keine weitere anlegen."
+    },
+    "conflict": {
+      "title": "Das Segment wurde inzwischen geändert",
+      "newStart": "Seit dem {{date}} gilt eine neue Version.",
+      "fromBeginning": "Die aktuelle Version gilt jetzt von Anfang an.",
+      "resetVersion": "„{{field}}“ ist deshalb nicht mehr angekreuzt.",
+      "dropped": "Diese Änderungen passen nicht mehr zum neuen Segmenttyp und entfallen: {{fields}}.",
+      "keptEdits": "Die neuen Werte wurden geladen. Deine geänderten Felder bleiben stehen — prüfe sie und speichere noch einmal.",
+      "reloadFailed": "Der aktuelle Stand konnte nicht geladen werden."
     },
     "toasts": {
       "updated": "Segment aktualisiert",
@@ -6460,28 +6470,44 @@
       "allSports": "alle Sportarten",
       "noSports": "keine",
       "becomes": "wird zu",
-      "onlyToday": "Das gilt nur für die heutige Version. Ältere Versionen bleiben, wie sie sind.",
+      "yesSince": "Ja, seit",
+      "appliesSince": "Gilt seit",
+      "dateLabel": "Gültig ab",
+      "newVersionEffect": "Fahrten ab diesem Tag zählen zur neuen Version. Frühere Zeiten bleiben bei der alten.",
+      "comparable": "Zeiten bleiben vergleichbar (eine gemeinsame Bestenliste)",
+      "noteLabel": "Notiz (freiwillig)",
+      "noteTooLong": "Die Notiz darf höchstens 500 Zeichen lang sein.",
+      "startedToday": "Die aktuelle Version hat heute begonnen. Eine weitere Version ab heute ist nicht möglich — du kannst sie nur berichtigen.",
+      "errors": {
+        "beforeMinimum": "Prüfe das Jahr. Der früheste mögliche Beginn ist der 01.01.1900.",
+        "dateRequired": "Bitte wähle ein gültiges Datum.",
+        "future": "Der Tag darf nicht in der Zukunft liegen.",
+        "notAfterPrevious": "Der Tag muss nach dem Beginn der aktuellen Version ({{date}}) liegen. Zwischen zwei ältere Versionen lässt sich keine einfügen.",
+        "notAfterPreviousGeneric": "Der Tag muss nach dem Beginn der aktuellen Version liegen. Zwischen zwei ältere Versionen lässt sich keine einfügen.",
+        "readOnly": "Für diesen Versionsverlauf lassen sich keine neuen Versionen anlegen."
+      },
       "way": {
-        "title": "War die Angabe falsch, oder hat sich der Weg verändert?",
-        "wrong": "Angabe war falsch",
-        "wrongEffect": "Die Angabe wird berichtigt. Zeiten und Bestenliste bleiben, wie sie sind.",
-        "new": "Der Weg hat sich verändert",
-        "newEffect": "Ab jetzt gilt eine neue Version mit eigener Bestenliste. Bisherige Zeiten bleiben bei der alten."
+        "title": "Hat sich der Weg verändert?",
+        "wrong": "Nein, die Angabe war falsch",
+        "wrongFieldEffect": "{{field}} wird berichtigt. Zeiten und Bestenliste bleiben, wie sie sind.",
+        "wrongEffect": "Die Angaben werden berichtigt. Zeiten und Bestenliste bleiben, wie sie sind.",
+        "wrongMultiSince": "Nein, in der Version seit {{date}} war die Angabe falsch",
+        "wrongMultiFromStart": "Nein, in der Version von Anfang an war die Angabe falsch"
       },
       "rules": {
         "title": "Ab wann gilt das?",
         "wrong": "War falsch eingestellt",
         "wrongEffect": "Die Einstellung wird auch für bisherige Aktivitäten berichtigt. Sie werden neu ausgewertet, dabei können Zeiten wegfallen oder dazukommen. Die Bestenliste bleibt dieselbe.",
-        "new": "Gilt ab jetzt",
-        "newEffect": "Ab jetzt gilt eine neue Version. Bisherige Zeiten bleiben, und die Bestenliste läuft weiter."
+        "wrongMultiSince": "In der Version seit {{date}} war es falsch eingestellt",
+        "wrongMultiFromStart": "In der Version von Anfang an war es falsch eingestellt"
       },
       "both": {
-        "title": "Waren die Angaben falsch, oder hat sich der Weg verändert?",
-        "wrong": "Angaben waren falsch",
+        "title": "Hat sich der Weg verändert?",
+        "wrong": "Nein, die Angaben waren falsch",
         "wrongEffect": "Alles wird auch für bisherige Aktivitäten berichtigt. Sie werden neu ausgewertet, dabei können Zeiten wegfallen oder dazukommen. Die Bestenliste bleibt dieselbe.",
-        "new": "Der Weg hat sich verändert",
-        "newEffect": "Ab jetzt gilt eine neue Version mit eigener Bestenliste. Bisherige Zeiten bleiben bei der alten.",
-        "hint": "Die Antwort gilt für alle Änderungen. Trifft beides zu, geh zurück, speichere zuerst nur die Berichtigung und danach den Rest."
+        "wrongMultiSince": "Nein, in der Version seit {{date}} waren die Angaben falsch",
+        "wrongMultiFromStart": "Nein, in der Version von Anfang an waren die Angaben falsch",
+        "hint": "Wenn beides Verschiedenes bedeutet, geh zurück und speichere es nacheinander, die Berichtigung zuerst."
       }
     },
     "errors": {
@@ -11162,7 +11188,7 @@
       "matchAllAria": "Segment muss beide Skalen erfüllen",
       "matchAnyAria": "Segment muss nur eine der Skalen erfüllen",
       "difficultyMatchAria": "Schwierigkeits-Kombinationsmodus",
-      "surface": "Oberfläche",
+      "surface": "Belag",
       "elevationProfile": "Höhenprofil",
       "visibility": "Sichtbarkeit",
       "zoneHidden": "Nur wegen privater Zone verborgene"
@@ -11283,7 +11309,7 @@
       },
       "namePlaceholder": "Segmentname",
       "segmentTypeAria": "Segment-Typ",
-      "difficultySurface": "Schwierigkeit & Oberfläche",
+      "difficultySurface": "Schwierigkeit & Belag",
       "sacMtbTrailOnly": "SAC/MTB-Skala nur für Trail-Segmente",
       "bidirectional": "In beide Richtungen matchen",
       "scopeAria": "Segment-Freigabe",
@@ -11291,18 +11317,18 @@
       "fallbackScope": "Freigabe {{id}}",
       "sacScale": "SAC-Skala",
       "mtbScale": "MTB-Skala",
-      "surface": "Oberfläche",
+      "surface": "Belag",
       "difficulty": "Schwierigkeit",
       "officialSingletrailScale": "Offizielle Singletrail-Skala",
       "detailsLink": "(Details ↗)"
     },
     "enrichment": {
       "suggest": "OSM-Vorschlag",
-      "suggestTitle": "Oberfläche, SAC- und MTB-Skala aus OSM-Wegedaten vorschlagen",
+      "suggestTitle": "Belag, SAC- und MTB-Skala aus OSM-Wegedaten vorschlagen",
       "removeSource": "OSM-Quelle entfernen",
       "disabled": {
         "installation": "Nicht verfügbar in dieser Installation",
-        "winter": "Nicht verfügbar — Oberfläche implizit Schnee/Eis",
+        "winter": "Nicht verfügbar — Belag implizit Schnee/Eis",
         "noSelection": "Keine Auswahl",
         "tooFewPoints": "Weniger als 2 Punkte",
         "lap": "Im Rundkurs-Modus nicht verfügbar",
@@ -11314,7 +11340,7 @@
         "lowCoverage": "Keine OSM-Daten für diesen Abschnitt",
         "noGraph": "OSM-Graph nicht verfügbar",
         "noData": "Keine OSM-Daten gefunden",
-        "surfacePart": "Oberfläche {{value}}",
+        "surfacePart": "Belag {{value}}",
         "loaded": "OSM-Daten geladen: {{pct}}% Abdeckung",
         "loadedWithDetails": "OSM-Daten geladen: {{details}}, {{pct}}% Abdeckung"
       }
