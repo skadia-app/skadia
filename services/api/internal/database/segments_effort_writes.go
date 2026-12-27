@@ -228,8 +228,8 @@ func affectedSegmentIDs(ctx context.Context, q Querier, activityID string, withI
 	return ids, nil
 }
 
-// SegmentEffortAttempts is how often a replacement of efforts is tried when
-// another change interferes.
+// SegmentEffortAttempts is how often an operation touching segment efforts is
+// tried when another change causes a deadlock.
 const SegmentEffortAttempts = 3
 
 // RetireActivitySegments replaces all active efforts for an activity whose
@@ -238,6 +238,7 @@ const SegmentEffortAttempts = 3
 func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID string) error {
 	var ids []string
 	retire := func(tx pgx.Tx) error {
+		ids = nil
 		err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID)
 		if err != nil {
 			return err
@@ -252,11 +253,7 @@ func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID str
 		_, err = SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx, tx, activityID, userID, ids, nil, nil, nil)
 		return err
 	}
-	err := pgx.BeginFunc(ctx, db.Pool, retire)
-	for attempt := 1; attempt < SegmentEffortAttempts && IsDeadlock(err); attempt++ {
-		err = pgx.BeginFunc(ctx, db.Pool, retire)
-	}
-	if err != nil {
+	if err := db.beginWithDeadlockRetry(ctx, pgx.TxOptions{}, SegmentEffortAttempts, retire); err != nil {
 		return fmt.Errorf("retire segment efforts of activity: %w", err)
 	}
 	return db.RefreshSegmentResults(ctx, ids...)

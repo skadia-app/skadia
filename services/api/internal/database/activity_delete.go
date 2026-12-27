@@ -69,22 +69,21 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string,
 	}
 	// Activities cannot be deleted under a stricter level, which the database
 	// may have as its default.
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if opt.selectedIDs != nil {
-		if err := lockActivityDeleteSelection(ctx, tx, userID, opt.selectedIDs, opt.expectedIDs); err != nil {
-			return 0, err
+	opts := pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+	var deletion ActivityDeletion
+	err := db.beginWithDeadlockRetry(ctx, opts, SegmentEffortAttempts, func(tx pgx.Tx) error {
+		// Membership and gear may have changed while the aborted attempt waited.
+		if opt.selectedIDs != nil {
+			if err := lockActivityDeleteSelection(ctx, tx, userID, opt.selectedIDs, opt.expectedIDs); err != nil {
+				return err
+			}
 		}
-	}
-	deletion, err := deleteActivitiesTx(ctx, tx, userID, ids, nil)
+		var err error
+		deletion, err = deleteActivitiesTx(ctx, tx, userID, ids, nil)
+		return err
+	})
 	if err != nil {
 		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
 	db.FinishActivityDeletion(ctx, deletion)
 	return int64(len(deletion.deletedIDs)), nil
