@@ -29,6 +29,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
+// ErrOriginalOwnerGone means the activity disappeared while writing its file.
+var ErrOriginalOwnerGone = errors.New("original file owner no longer exists")
+
 var ErrQuotaExceeded = importdiag.ErrQuotaExceeded
 var ErrStorageMaintenance = importdiag.ErrStorageMaintenance
 
@@ -509,7 +512,7 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 	}
 	var rec FileRecord
 	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
-		if err := lockRegistration(ctx, tx, entry.UserID); err != nil {
+		if err := lockFileRegistration(ctx, tx, entry); err != nil {
 			return err
 		}
 		var err error
@@ -540,6 +543,23 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 		return FileRecord{}, err
 	}
 	return rec, nil
+}
+
+func lockFileRegistration(ctx context.Context, tx pgx.Tx, entry FileEntry) error {
+	// The bytes are already written. A concurrent delete must not leave
+	// a registration for an activity that no longer exists.
+	if entry.OncePerContent && entry.FileType == "activity" && entry.ParentID != nil {
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT true FROM activities WHERE user_id = $1 AND id = $2 FOR KEY SHARE`,
+			entry.UserID, entry.ParentID).Scan(&exists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrOriginalOwnerGone
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return lockRegistration(ctx, tx, entry.UserID)
 }
 
 func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file FileRecord) (FileRecord, error) {
@@ -796,15 +816,23 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 	}
 
 	var storagePath, fileType, backend string
-	var hasSidecar bool
+	var hasSidecar, ownerGone, alreadyArchived bool
 	err := u.pool.QueryRow(ctx,
-		`SELECT storage_path, file_type, storage_backend, has_sidecar FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&storagePath, &fileType, &backend, &hasSidecar)
+		`SELECT storage_path, file_type, storage_backend, has_sidecar,
+			COALESCE(f.file_type = 'activity' AND f.parent_type = 'activity'
+				AND f.parent_id IS NOT NULL AND `+database.ActivityOriginalUnownedSQL("f")+`, false),
+			f.file_type = 'activity' AND status = 'archived'
+		 FROM user_files f WHERE id = $1 AND user_id = $2`,
+		fileID, userID).Scan(&storagePath, &fileType, &backend, &hasSidecar, &ownerGone, &alreadyArchived)
 	if err != nil {
 		return fmt.Errorf("shadowfs: file not found: %w", err)
 	}
-
-	if u.keepVersions == 0 {
+	if alreadyArchived {
+		return nil
+	}
+	// A deletion during storage may have missed a just registered file.
+	// The reference check under the file lock still protects a concurrent link.
+	if u.keepVersions == 0 || ownerGone {
 		if fileType == "activity" {
 			_, err := u.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
 			return err
@@ -864,10 +892,9 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 	return nil
 }
 
-func activityLinksFile(ctx context.Context, q database.Querier, fileID string) (bool, error) {
-	var linked bool
-	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activities WHERE file_id = $1)`, fileID).Scan(&linked)
-	return linked, err
+func originalInUse(ctx context.Context, q database.Querier, userID, fileID string) (bool, error) {
+	free, err := database.UnreferencedFileIDs(ctx, q, userID, []string{fileID})
+	return len(free) == 0, err
 }
 
 func (u *UnifiedShadowFS) archiveActivityOriginal(ctx context.Context, be StorageBackend, userID, fileID, replacedByID, storagePath, backend string, hasSidecar bool) error {
@@ -882,7 +909,7 @@ func (u *UnifiedShadowFS) archiveActivityOriginal(ctx context.Context, be Storag
 }
 
 func (u *UnifiedShadowFS) archiveLocalActivityOriginal(ctx context.Context, be StorageBackend, userID, fileID, replacedByID, storagePath string, hasSidecar bool) error {
-	linked, err := activityLinksFile(ctx, u.pool, fileID)
+	linked, err := originalInUse(ctx, u.pool, userID, fileID)
 	if err != nil {
 		return fmt.Errorf("shadowfs: archive: %w", err)
 	}
@@ -894,7 +921,7 @@ func (u *UnifiedShadowFS) archiveLocalActivityOriginal(ctx context.Context, be S
 	wanted := filepath.Join(filepath.Dir(storagePath), "_archive", strings.TrimSuffix(base, ext)+"_v1"+ext)
 	file := LocalFile{BasePath: u.basePath, ID: fileID, UserID: userID, Path: storagePath}
 	guard := func(ctx context.Context, tx pgx.Tx) error {
-		stillLinked, err := activityLinksFile(ctx, tx, fileID)
+		stillLinked, err := originalInUse(ctx, tx, userID, fileID)
 		if err != nil {
 			return err
 		}
@@ -904,7 +931,7 @@ func (u *UnifiedShadowFS) archiveLocalActivityOriginal(ctx context.Context, be S
 		return nil
 	}
 	archived, err := file.relocateChecked(ctx, u.pool, wanted,
-		`, status = 'archived', replaced_by = $5, has_sidecar = false`, guard, replacedByID)
+		`, status = 'archived', replaced_by = NULLIF($5::text, '')::uuid, has_sidecar = false`, guard, replacedByID)
 	if errors.Is(err, errArchiveFileStillLinked) {
 		return nil
 	}
@@ -927,7 +954,7 @@ func (u *UnifiedShadowFS) archiveS3ActivityOriginal(ctx context.Context, be Stor
 		).Scan(&status); err != nil {
 			return err
 		}
-		stillLinked, err := activityLinksFile(ctx, tx, fileID)
+		stillLinked, err := originalInUse(ctx, tx, userID, fileID)
 		if err != nil || stillLinked {
 			return err
 		}
@@ -935,7 +962,7 @@ func (u *UnifiedShadowFS) archiveS3ActivityOriginal(ctx context.Context, be Stor
 			return pgx.ErrNoRows
 		}
 		_, err = tx.Exec(ctx,
-			`UPDATE user_files SET status = 'archived', replaced_by = $1,
+			`UPDATE user_files SET status = 'archived', replaced_by = NULLIF($1::text, '')::uuid,
 			 has_sidecar = false, updated_at = NOW()
 			 WHERE id = $2 AND user_id = $3 AND status = 'active'`,
 			replacedByID, fileID, userID,
