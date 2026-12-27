@@ -72,6 +72,7 @@ var knownJobTypes = []string{
 	"value_transition",
 	"segment_effort_zones",
 	"privacy_tracks",
+	"activity_sport_changes",
 }
 
 func TestJobCompletionNotificationDataPreservesKnownJobTypes(t *testing.T) {

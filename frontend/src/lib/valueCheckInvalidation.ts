@@ -273,6 +273,13 @@ export function invalidateAfterValueRun(qc: QueryClient): void {
 /** Phase of a value re-check job that is a dry run (preview). */
 export const VALUE_CHECK_PREVIEW_PHASE = 'value_check_preview'
 
+/** Runs that commit new totals or results activity by activity. */
+const DERIVED_RUN_JOB_TYPES: ReadonlySet<string> = new Set([
+  'stream_recompute',
+  'recompute_all_tss',
+  'activity_sport_changes',
+])
+
 const VALUE_RUN_JOB_TYPES: ReadonlySet<string> = new Set(['value_check', 'value_bulk'])
 
 /** A real (not dry-run) value re-check or bulk job. */
@@ -287,10 +294,11 @@ function isRealValueRun(job: ActiveJob): boolean {
  *
  * - A real value run that ended, however it ended: account-wide.
  * - A dry run: nothing, it wrote nothing.
- * - A derived recompute (`stream_recompute`), and the recalculation of the
- *   training load of all activities: account-wide only when no real value run
- *   of the user is still going (its end invalidates anyway); at most once per
- *   gap, a completion inside the gap is caught up once at its end.
+ * - A derived recompute (`stream_recompute`), the recalculation of the
+ *   training load of all activities and the refresh after a sport change:
+ *   account-wide only when no real value run of the user is still going (its
+ *   end invalidates anyway); at most once per gap, a completion inside the gap
+ *   is caught up once at its end.
  */
 export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, jobs: readonly ActiveJob[]): boolean {
   if (VALUE_RUN_JOB_TYPES.has(job.job_type)) {
@@ -299,7 +307,7 @@ export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, j
     }
     return true
   }
-  if (job.job_type === 'stream_recompute' || job.job_type === 'recompute_all_tss') {
+  if (DERIVED_RUN_JOB_TYPES.has(job.job_type)) {
     // A run commits row by row: a failed one may have changed activities too.
     if (job.status !== 'completed' && job.status !== 'failed') return true
     // A running dry run invalidates nothing when it ends, so it does not hold this back.

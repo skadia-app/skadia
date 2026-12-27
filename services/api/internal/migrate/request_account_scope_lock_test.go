@@ -80,6 +80,12 @@ func TestRequestAccountScopeGivesUpWaitingForATable(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// A table of a later migration keeps the rule it was created with.
+			var laterRules int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM pg_policy WHERE polname = 'request_account_scope'").Scan(&laterRules); err != nil {
+				t.Fatal(err)
+			}
+
 			// Another session reads a table the migration needs, as a backup
 			// or a long query would. The rollback above does not touch it.
 			reader, err := pool.Begin(ctx)
@@ -129,7 +135,7 @@ func TestRequestAccountScopeGivesUpWaitingForATable(t *testing.T) {
 				t.Fatalf("read the state after the run (%v): %v", err, scanErr)
 			}
 			if released {
-				if err != nil || attempts < 2 || version != m.version || rules == 0 || !checkInstalled {
+				if err != nil || attempts < 2 || version != m.version || rules <= laterRules || !checkInstalled {
 					t.Fatalf("run = %v after %d attempts, version %d, %d rules, check installed %v; want success after a repeated attempt",
 						err, attempts, version, rules, checkInstalled)
 				}
@@ -142,9 +148,9 @@ func TestRequestAccountScopeGivesUpWaitingForATable(t *testing.T) {
 				!strings.Contains(err.Error(), "start again when that session has finished") {
 				t.Fatalf("run = %v, want the lock wait that ran out and the advice to start again", err)
 			}
-			if attempts != deadlockAttempts || version != m.version-1 || rules != 0 || checkInstalled {
-				t.Fatalf("%d attempts, version %d, %d rules, check installed %v; want %d attempts and no change",
-					attempts, version, rules, checkInstalled, deadlockAttempts)
+			if attempts != deadlockAttempts || version != m.version-1 || rules != laterRules || checkInstalled {
+				t.Fatalf("%d attempts, version %d, %d rules, check installed %v; want %d attempts and still %d rules",
+					attempts, version, rules, checkInstalled, deadlockAttempts, laterRules)
 			}
 			if current, err := ReadSchemaVersion(ctx, tx); err != nil || current != m.version-1 {
 				t.Fatalf("ReadSchemaVersion = %d, %v; want the clean version %d", current, err, m.version-1)

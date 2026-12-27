@@ -103,6 +103,8 @@ export function invalidateQueriesForCompletedJob(
   job: ActiveJob,
   jobs: readonly ActiveJob[] = [],
 ) {
+  // Besides the values, a new sport changes tiles, gear usage and segment ranks.
+  if (job.job_type === 'activity_sport_changes') countingRefreshInvalidation.request(queryClient)
   if (invalidateForFinishedValueJob(queryClient, job, jobs)) return
   if (job.job_type === 'counting_refresh') {
     countingRefreshInvalidation.request(queryClient)
@@ -264,6 +266,7 @@ export function invalidateQueriesForCompletedJob(
 const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
   'stream_recompute',
+  'activity_sport_changes',
   'activity_recompute',
   'activity_recompute_all',
   'recompute_all_tss',
@@ -283,10 +286,16 @@ const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
   'segment_effort_zones',
   'privacy_tracks',
   'stream_recompute',
+  'activity_sport_changes',
 ])
 
 /** Follow-up work of the server that it starts again after a failure. */
-const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'segment_effort_zones', 'privacy_tracks'])
+const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set([
+  'counting_refresh',
+  'segment_effort_zones',
+  'privacy_tracks',
+  'activity_sport_changes',
+])
 
 /**
  * Follow-up work of the server is no news for the user when it is done, and no

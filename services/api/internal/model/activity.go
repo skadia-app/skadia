@@ -359,6 +359,22 @@ type Activity struct {
 	GroupTags []GroupTag `json:"group_tags,omitzero"`
 }
 
+// SameSport compares the sport and the modifiers used by activity refreshes.
+func (a *Activity) SameSport(b *Activity) bool {
+	return a.SportType == b.SportType &&
+		(a.SubType == b.SubType || (a.SubType != nil && b.SubType != nil && *a.SubType == *b.SubType)) &&
+		a.IsIndoor == b.IsIndoor && a.IsVirtual == b.IsVirtual && a.IsElectric == b.IsElectric
+}
+
+// MovingThreshold returns the speed at which this recording counts as moving.
+func (a *Activity) MovingThreshold() float64 {
+	sub := ""
+	if a.SubType != nil {
+		sub = *a.SubType
+	}
+	return sport.MovingThresholdForTuple(a.SportType, sub)
+}
+
 // CanRestoreStandalone excludes recordings that need session context or
 // belong to an unfinished import, even when the file hash matches.
 func (a *Activity) CanRestoreStandalone() bool {

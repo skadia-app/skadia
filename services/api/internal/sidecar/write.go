@@ -61,7 +61,7 @@ func WriteMetaCompanionErr(
 		return nil
 	}
 	meta := GenerateMetaFull(activityID, data, activity)
-	return writeMetaToCompanionErr(ctx, fs, db, userID, activityID, fileID, meta)
+	return WriteMetaCompanionFor(ctx, fs, db, userID, activityID, &fileID, meta)
 }
 
 // WriteMetaCompanionFor is the preferred entry point when the caller already
@@ -73,8 +73,6 @@ func WriteMetaCompanionErr(
 //   - fileID == nil or empty    → fusion/manual-entry without a source file;
 //     writes via PutCompanionAt to the path-only key
 //     "{user_id}/activity-{activity_id}.meta" (no user_files row involved).
-//
-// Best-effort: never returns an error, never blocks the caller.
 func WriteMetaCompanionFor(
 	ctx context.Context,
 	fs shadowfs.ShadowFS,
@@ -82,54 +80,42 @@ func WriteMetaCompanionFor(
 	userID, activityID string,
 	fileID *string,
 	meta *MetaFile,
-) {
+) error {
 	if fs == nil || meta == nil {
-		return
+		return nil
 	}
-
-	if fileID != nil && *fileID != "" {
-		// Regular activity: go through PutCompanion so user_files gets the row.
-		writeMetaToCompanion(ctx, fs, db, userID, activityID, *fileID, meta)
-		return
-	}
-
-	// Fusion / manual-entry — path-only write via PutCompanionAt.
-	// Enrich GearName snapshot the same way writeMetaToCompanion does.
-	if meta.GearID != "" && db != nil {
+	// GearName snapshot — informative for manual inspection; restore uses GearID.
+	if meta.GearID != "" && db != nil && db.Pool != nil {
 		var gearName string
 		if err := db.Pool.QueryRow(ctx,
-			`SELECT name FROM gear WHERE id = $1`, meta.GearID,
-		).Scan(&gearName); err == nil {
+			`SELECT name FROM gear WHERE id = $1 AND user_id = $2`, meta.GearID, userID,
+		).Scan(&gearName); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read gear name: %w", err)
+			}
+		} else {
 			meta.GearName = gearName
 		}
 	}
 
-	attachValueDecisions(ctx, db, activityID, meta)
+	if err := attachValueDecisionsErr(ctx, db, activityID, meta); err != nil {
+		return err
+	}
 
 	metaBytes, err := meta.Marshal()
 	if err != nil {
-		slog.Warn("sidecar: WriteMetaCompanionFor marshal failed",
-			"activity_id", activityID, "error", err)
-		return
+		return fmt.Errorf("marshal .meta: %w", err)
 	}
 	if metaBytes == nil {
-		return
+		return nil
 	}
-
-	logicalPath := MetaPath(userID, activityID, nil)
-	if err := fs.PutCompanionAt(ctx, logicalPath, metaBytes); err != nil {
-		slog.Warn("sidecar: WriteMetaCompanionFor PutCompanionAt failed",
-			"activity_id", activityID, "path", logicalPath, "error", err)
+	if fileID == nil || *fileID == "" {
+		return fs.PutCompanionAt(ctx, MetaPath(userID, activityID, nil), metaBytes)
 	}
-}
-
-// attachValueDecisions fills meta.ValueDecisions from the activity's user
-// decisions. The database read happens here, not in GenerateMetaFull, so the
-// generator stays free of queries. A failed read leaves the field as it is.
-func attachValueDecisions(ctx context.Context, db *database.DB, activityID string, meta *MetaFile) {
-	if err := attachValueDecisionsErr(ctx, db, activityID, meta); err != nil {
-		slog.Warn("sidecar: read value decisions failed", "activity_id", activityID, "error", err)
+	if err := fs.PutCompanion(ctx, userID, *fileID, ".meta", metaBytes); err != nil {
+		return fmt.Errorf("put .meta companion: %w", err)
 	}
+	return nil
 }
 
 func attachValueDecisionsErr(ctx context.Context, db *database.DB, activityID string, meta *MetaFile) error {
@@ -155,59 +141,4 @@ func MetaValueDecisionsFrom(rows []database.UserValueDecision) []MetaValueDecisi
 		out = append(out, MetaValueDecision{Metric: r.Metric, Source: r.Source, SourceActivityID: r.SourceActivityID})
 	}
 	return out
-}
-
-// writeMetaToCompanion is the shared best-effort write path for
-// WriteMetaCompanionFor.
-func writeMetaToCompanion(
-	ctx context.Context,
-	fs shadowfs.ShadowFS,
-	db *database.DB,
-	userID, activityID, fileID string,
-	meta *MetaFile,
-) {
-	if err := writeMetaToCompanionErr(ctx, fs, db, userID, activityID, fileID, meta); err != nil {
-		slog.Warn("sidecar: write .meta companion failed",
-			"activity_id", activityID, "file_id", fileID, "error", err)
-	}
-}
-
-// writeMetaToCompanionErr enriches the GearName and ValueDecisions snapshots,
-// marshals meta, and writes the .meta companion via PutCompanion.
-func writeMetaToCompanionErr(
-	ctx context.Context,
-	fs shadowfs.ShadowFS,
-	db *database.DB,
-	userID, activityID, fileID string,
-	meta *MetaFile,
-) error {
-	// GearName snapshot — informative for manual inspection; restore uses GearID.
-	if meta.GearID != "" && db != nil && db.Pool != nil {
-		var gearName string
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT name FROM gear WHERE id = $1`, meta.GearID,
-		).Scan(&gearName); err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read gear name: %w", err)
-			}
-		} else {
-			meta.GearName = gearName
-		}
-	}
-
-	if err := attachValueDecisionsErr(ctx, db, activityID, meta); err != nil {
-		return err
-	}
-
-	metaBytes, err := meta.Marshal()
-	if err != nil {
-		return fmt.Errorf("marshal .meta: %w", err)
-	}
-	if metaBytes == nil {
-		return nil
-	}
-	if err := fs.PutCompanion(ctx, userID, fileID, ".meta", metaBytes); err != nil {
-		return fmt.Errorf("put .meta companion: %w", err)
-	}
-	return nil
 }

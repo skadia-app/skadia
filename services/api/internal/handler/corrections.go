@@ -86,6 +86,10 @@ func (h *Handler) writeActivityMetaCompanion(ctx context.Context, userID, activi
 	if h.ShadowFS == nil {
 		return nil
 	}
+	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil || info == nil || info.UserID != userID {
+		return err
+	}
 	act, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil {
 		return err
@@ -95,10 +99,17 @@ func (h *Handler) writeActivityMetaCompanion(ctx context.Context, userID, activi
 	// write before acknowledging the marker. Defer sustained contention
 	// to the job's retry cycle.
 	for range 2 {
-		if act == nil || act.UserID != userID || act.ParentID != nil || act.FileID == nil || *act.FileID == "" {
+		if act == nil || act.UserID != userID || act.ParentID != nil {
 			return nil
 		}
-		if err := sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act); err != nil {
+		if info.Merged {
+			err = h.writeFusionMeta(ctx, act, true)
+		} else if act.FileID != nil {
+			err = sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act)
+		} else {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		latest, err := h.DB.GetActivity(ctx, activityID)

@@ -215,15 +215,7 @@ func (r *Reconciler) ReconcileBestEffortsAndRunningForm(
 // ValueCheckInputChanged reports whether any activity field that feeds
 // effective totals plausibility changed between before and after.
 func ValueCheckInputChanged(before, after *model.Activity) bool {
-	return sportContextChanged(before, after)
-}
-
-func sportContextChanged(before, after *model.Activity) bool {
-	return before.SportType != after.SportType ||
-		!samePtr(before.SubType, after.SubType) ||
-		before.IsIndoor != after.IsIndoor ||
-		before.IsVirtual != after.IsVirtual ||
-		before.IsElectric != after.IsElectric
+	return !before.SameSport(after)
 }
 
 // HeatmapInputChanged reports whether any field affecting heatmap rows or
@@ -241,7 +233,7 @@ func HeatmapInputChanged(before, after *model.Activity) bool {
 // Leaving an activity out of the records is none: the rankings check that when
 // they are read.
 func BestEffortInputChanged(before, after *model.Activity) bool {
-	return sportContextChanged(before, after)
+	return !before.SameSport(after)
 }
 
 // RunningFormInputChanged reports whether an activity entered or left the
@@ -253,7 +245,7 @@ func RunningFormInputChanged(before, after *model.Activity) bool {
 // SidecarInputChanged reports whether any field persisted by
 // sidecar.GenerateMetaFull changed between before and after.
 func SidecarInputChanged(before, after *model.Activity) bool {
-	return sportContextChanged(before, after) ||
+	return !before.SameSport(after) ||
 		!samePtr(before.Title, after.Title) ||
 		before.TitleIsManual != after.TitleIsManual ||
 		!samePtr(before.Description, after.Description) ||
@@ -278,7 +270,7 @@ func SidecarInputChanged(before, after *model.Activity) bool {
 // FilePathInputChanged reports whether any field that can affect the ShadowFS
 // activity file path schema changed.
 func FilePathInputChanged(before, after *model.Activity) bool {
-	return sportContextChanged(before, after) ||
+	return !before.SameSport(after) ||
 		!samePtr(before.Title, after.Title) ||
 		!slices.Equal(before.Tags, after.Tags)
 }

@@ -890,27 +890,38 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 	return result, nil
 }
 
-// SetRecordingGroupSportType updates the persisted sport tuple of a recording
-// group owned by userID. The caller reconciles the returned members, see
-// SetRecordingGroupSportTypeTx.
-func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID string, tuple RecordingGroupSportTuple) (map[string]*model.Activity, error) {
-	tx, err := db.Pool.Begin(ctx)
+// SetRecordingGroupSportType returns the activities queued for refresh.
+func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
+	var changed []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := LockSportChoiceTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := requireFusionLockTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		groups := []string{groupID}
+		if err := lockOwnedRecordingGroupsTx(ctx, tx, userID, groups, "FOR UPDATE NOWAIT"); err != nil {
+			return err
+		}
+		if err := lockRecordingGroupActivitiesTx(ctx, tx, userID, groups, nil, "FOR UPDATE OF a NOWAIT"); err != nil {
+			return err
+		}
+		var err error
+		changed, err = db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple)
+		if err != nil {
+			return err
+		}
+		return CheckGroupRestoreTx(ctx, tx, userID)
+	})
+	if IsRecordingGroupBusy(err) {
+		return nil, ErrFusionOperationInProgress
+	}
 	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
-		return nil, err
-	}
-	before, err := db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	db.StartQueuedRecompute(ctx, userID)
-	return before, nil
+	return changed, nil
 }
 
 // SetRecordingGroupSportTypeTx updates a group's sport tuple and propagates the
@@ -920,10 +931,9 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, userID, groupID st
 // members' totals, so a tuple that sets any of them queues a re-check of the
 // members in tx; the caller calls StartQueuedRecompute after the commit.
 //
-// The caller holds the locks of the group and its members. It returns the
-// affected members as they were before the change, so that after the commit
-// the caller can bring their heatmap, records and library files in line.
-func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) (map[string]*model.Activity, error) {
+// The caller holds the locks of the group and its members. Only changed
+// members need a refresh, committed together with the sport choice.
+func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) ([]string, error) {
 	var sportTypeArg any
 	if tuple.SportType != "" {
 		sportTypeArg = tuple.SportType
@@ -950,7 +960,7 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 		FROM recording_group_members rgm
 		JOIN recording_groups rg ON rg.id = rgm.group_id
 		JOIN activities a ON a.id = rgm.activity_id AND a.user_id = rg.user_id
-		WHERE rgm.group_id = $1 AND a.sport_type <> 'multisport' AND a.parent_id IS NULL`, groupID)
+		WHERE rgm.group_id = $1 AND a.sport_type <> 'multisport' AND a.parent_id IS NULL ORDER BY a.id`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("set recording group sport type: list members: %w", err)
 	}
@@ -1011,5 +1021,23 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 			return nil, err
 		}
 	}
-	return before, nil
+	return queueGroupSportChangesTx(ctx, tx, ids, before)
+}
+
+func queueGroupSportChangesTx(ctx context.Context, tx pgx.Tx, ids []string, before map[string]*model.Activity) ([]string, error) {
+	var changed []string
+	for _, id := range ids {
+		after, err := getActivity(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		queued, err := queueSportChangeTx(ctx, tx, before[id], after, false)
+		if err != nil {
+			return nil, err
+		}
+		if queued {
+			changed = append(changed, id)
+		}
+	}
+	return changed, nil
 }

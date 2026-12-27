@@ -1,22 +1,18 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"math"
 	"net/http"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -271,27 +267,16 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 		tuple.IsVirtual = body.IsVirtual
 	}
 
-	before, err := h.DB.SetRecordingGroupSportType(r.Context(), userID, groupID, tuple)
+	changed, err := h.DB.SetRecordingGroupSportType(r.Context(), userID, groupID, tuple)
 	if err != nil {
 		writeRecordingGroupError(w, r, "set recording group sport type", err)
 		return
 	}
-	if err := h.reconcileGroupSportChange(r.Context(), userID, before, deferActivityFileRefresh(r)); err != nil {
-		slog.Error("set recording group sport type: reconcile members failed", "group_id", groupID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "sport type set, but updating the members failed", r.URL.Path)
-		return
+	if err := h.refreshChosenSports(r.Context(), userID, changed, deferActivityFileRefresh(r)); err != nil {
+		slog.Warn("group sport saved, refresh pending", "group_id", groupID, "error", err)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// reconcileGroupSportChange updates the derived data of the members returned by
-// SetRecordingGroupSportTypeTx. The change is committed and a repeated request
-// finds nothing left to do, so it outlives the request.
-func (h *Handler) reconcileGroupSportChange(ctx context.Context, userID string, before map[string]*model.Activity, skipFilePath bool) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	defer cancel()
-	return h.reconcileActivitySnapshots(ctx, userID, slices.Sorted(maps.Keys(before)), before, skipFilePath)
 }
 
 type createRecordingGroupRequest struct {

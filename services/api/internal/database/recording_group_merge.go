@@ -35,7 +35,7 @@ func (db *DB) MergeRecordingGroups(ctx context.Context, userID, target, source s
 // The fusion lock is held. A restore writes the group, its members and its
 // primary separately, so check both the job and the command-line restore mark.
 func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, source string, confirmed []string) (*RecordingGroup, error) {
-	if err := checkGroupRestoreTx(ctx, tx, userID); err != nil {
+	if err := CheckGroupRestoreTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
 	groups := []string{target, source}
@@ -108,10 +108,11 @@ func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, sour
 		return nil, ErrRecordingPrimaryHidden
 	}
 	// A restore can start without the fusion lock while we are working.
-	return saved, checkGroupRestoreTx(ctx, tx, userID)
+	return saved, CheckGroupRestoreTx(ctx, tx, userID)
 }
 
-func checkGroupRestoreTx(ctx context.Context, tx pgx.Tx, userID string) error {
+// CheckGroupRestoreTx checks both the import job and the command-line restore mark.
+func CheckGroupRestoreTx(ctx context.Context, tx Querier, userID string) error {
 	var restoring bool
 	if err := tx.QueryRow(ctx, "SELECT "+workshopTakeoverDeferredSQL("$1::uuid::text", "$2"),
 		userID, []string{"data_import"}).Scan(&restoring); err != nil {

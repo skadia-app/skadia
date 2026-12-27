@@ -112,6 +112,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeSegmentEffortZones: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runSegmentEffortZonesJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypeSportChanges: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runSportChangeJob(ctx, job, workerID, ttl)
+	},
 	database.JobTypePrivacyTracks: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runPrivacyTracksJob(ctx, job, workerID, ttl)
 	},
@@ -337,6 +340,15 @@ func (h *Handler) failUserLeaseJob(ctx context.Context, job *database.LeaseJob, 
 		database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silentLeaseJob})
 }
 
+// startUserLeaseRun starts a job that needs no progress counters. A nil
+// run means that the invalid job has already been handled.
+func (h *Handler) startUserLeaseRun(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) (*database.LeaseRun, error) {
+	if problem := userLeaseJobProblem(job); problem != "" {
+		return nil, h.failUserLeaseJob(ctx, job, workerID, problem)
+	}
+	return h.DB.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState { return database.LeaseState{} }), nil
+}
+
 // userLeaseJobProblem returns why a job with database.UserLeaseJobParams
 // cannot run, or "".
 func userLeaseJobProblem(job *database.LeaseJob) string {
@@ -362,6 +374,7 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	r.ensureJobsOf(ctx, database.JobTypeCountingRefresh, r.db.EnsureCountingRefreshJobs)
 	r.ensureJobsOf(ctx, database.JobTypeValueTransition, r.db.EnsureValueTransitionJobs)
 	r.ensureJobsOf(ctx, database.JobTypeSegmentEffortZones, r.db.EnsureEffortZoneJobs)
+	r.ensureJobsOf(ctx, database.JobTypeSportChanges, r.db.EnsureSportChangeJobs)
 	r.ensureJobsOf(ctx, database.JobTypePrivacyTracks, r.db.EnsurePrivacyTrackJobs)
 	r.ensureWorkshopTakeoverJobs(ctx)
 }

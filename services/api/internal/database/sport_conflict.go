@@ -322,9 +322,22 @@ func (db *DB) settleReportedSport(ctx context.Context, userID, activityID string
 // correctMovingTimeTx applies the sport to the moving time of the recording, or
 // of the part of it that an edited activity covers.
 func (db *DB) correctMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, sport *SportCorrection) (TotalsChange, error) {
-	file, edited, err := windowMovingTimeTx(ctx, tx, userID, activityID, sport.SportType, sport.SubType)
+	file, _, err := recordingMovingTimeTx(ctx, tx, userID, activityID, sport)
 	if err != nil {
 		return TotalsChange{}, err
+	}
+	if file == nil {
+		return TotalsChange{}, nil
+	}
+	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+}
+
+// recordingMovingTimeTx gives an edit window precedence over the full recording.
+// Even an empty window must never fall back to points outside the edit.
+func recordingMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, sport *SportCorrection) (*FileTotals, bool, error) {
+	file, edited, err := windowMovingTimeTx(ctx, tx, userID, activityID, sport.SportType, sport.SubType)
+	if err != nil {
+		return nil, edited, err
 	}
 	if !edited && sport.Recording != nil {
 		recording := *sport.Recording
@@ -332,10 +345,7 @@ func (db *DB) correctMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activi
 		file = FileTotalsFromData(&recording)
 		file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
 	}
-	if file == nil {
-		return TotalsChange{}, nil
-	}
-	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	return file, edited, nil
 }
 
 // openSportQuestionSQL selects the sport questions nobody has answered yet.

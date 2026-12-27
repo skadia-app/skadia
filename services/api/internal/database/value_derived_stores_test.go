@@ -82,6 +82,7 @@ var activityStores = map[string]struct {
 	"activity_tags":                        {valueCheckInput, "tag links; a removed modifier tag clears its flag"},
 	"activity_time_in_zone":                {derivedFromFile, "time in heart rate and power zones; neither is a governed value"},
 	"activity_tracks":                      {derivedFromGeometry, "the route geometry"},
+	"activity_sport_changes":               {notDerived, "pending refreshes after a change of sport"},
 	"activity_value_check_cache":           {valueCheckState, "check results keyed by a hash of the check inputs"},
 	"activity_value_decisions":             {valueCheckState, "the persisted decisions, written with the totals"},
 	"activity_value_transitions":           {valueCheckState, "pending source transitions"},

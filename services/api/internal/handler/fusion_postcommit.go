@@ -50,7 +50,10 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 	// Runs last on every return: it can take minutes and must not use up the
 	// time of the steps for the merged activity.
 	defer func() {
-		if err := h.reconcileGroupSportChange(ctx, p.userID, p.sportChanged, false); err != nil {
+		if ctx.Err() != nil {
+			return
+		} // The durable requests remain for the worker.
+		if err := h.refreshChosenSports(ctx, p.userID, p.sportChanged, false); err != nil {
 			slog.Warn("fusion-merge: reconcile group members failed", "merged_id", id, "error", err)
 		}
 	}()
@@ -156,7 +159,9 @@ func (h *Handler) finishFusionResult(ctx context.Context, userID, id string, loa
 		return
 	}
 	if act != nil {
-		h.writeFusionMeta(metaCtx, act)
+		if err := h.writeFusionMeta(metaCtx, act, false); err != nil {
+			slog.Warn("fusion-merge: write companion", "id", id, "error", err)
+		}
 	}
 }
 

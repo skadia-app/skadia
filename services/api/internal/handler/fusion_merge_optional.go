@@ -18,6 +18,10 @@ func optionalFusionStep(ctx context.Context, tx pgx.Tx, action string, step func
 	if err != nil {
 		return false, err
 	}
+	// Retrying a blocked merge preserves data a warning cannot recover.
+	if database.IsRecordingGroupBusy(stepErr) {
+		return false, stepErr
+	}
 	if stepErr != nil {
 		slog.Warn("fusion-merge: optional step failed",
 			append([]any{"action", action, "error", stepErr}, logAttrs...)...)
