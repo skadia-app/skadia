@@ -15,7 +15,7 @@ func TestOSMStatusCoversImportTables(t *testing.T) {
 	// POIs are counted exactly by category. The status has no separate
 	// count for water polygons, region links or route members.
 	osmtest.CheckImportTables(t, names, "osm_pois", "osm_waters",
-		"osm_way_regions", "osm_route_regions", "osm_route_way_members")
+		"osm_way_regions", "osm_route_regions", "osm_route_members")
 }
 
 func TestOSMDiskUsageCoversImportTables(t *testing.T) {
@@ -28,5 +28,5 @@ func TestOSMDiskUsageCoversImportTables(t *testing.T) {
 			names = append(names, table)
 		}
 	}
-	osmtest.CheckImportTables(t, names, "osm_way_regions", "osm_route_regions", "osm_route_way_members")
+	osmtest.CheckImportTables(t, names, "osm_way_regions", "osm_route_regions", "osm_route_members")
 }

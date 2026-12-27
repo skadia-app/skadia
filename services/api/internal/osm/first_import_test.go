@@ -82,19 +82,26 @@ func (f *firstFixture) stage(t *testing.T) {
 		INSERT INTO staging_sample.osm_routes(osm_id,route,network,geom)
 		SELECT 5,route,network,ST_GeomFromText('MULTILINESTRING((1 1,1.2 1))',4326)
 		FROM (VALUES ('bicycle','lcn'),('bicycle','ncn'),('foot','iwn')) AS routes(route,network);
-		INSERT INTO staging_sample.osm_route_way_members VALUES
+		INSERT INTO staging_sample.osm_route_members VALUES
 			(5,1,'forward','relation'),(5,1,'forward','relation'),(5,1,'backward','relation'),
-			(5,2,'','relation'),(5,99,'','relation');
+			(5,2,'','relation'),(5,99,'','relation'),
+			(8,1,'','relation'); -- Missing route, unlike the missing way above.
 		INSERT INTO staging_sample.osm_forests(osm_id,geom) VALUES
 			(6,ST_GeomFromText('POLYGON((0 0,1 1,0 1,1 0,0 0))',4326));
 		INSERT INTO staging_sample.osm_pois(osm_id,osm_type,category,type,geom)
 			VALUES (7,'N','summit','peak',ST_SetSRID(ST_Point(1,1),4326))`)
 }
 
+func (f *firstFixture) checkRouteMembers(t *testing.T) {
+	t.Helper()
+	f.check(t, `(SELECT bool_and(route_osm_id=5 AND source_region='sample')
+		AND array_agg(way_osm_id ORDER BY way_osm_id)=ARRAY[1,1,2,99]::bigint[] FROM osm_route_members)`)
+}
+
 func (f *firstFixture) prepare(t *testing.T) *importBuild {
 	t.Helper()
 	ctx := t.Context()
-	b := &importBuild{checkSchema: f.CheckSchema, staging: "staging_sample", region: "sample", enrich: true}
+	b := &importBuild{checkSchema: f.CheckSchema, staging: "staging_sample", region: "sample"}
 	if err := pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
 		if err := b.lockInput(ctx, tx); err != nil {
 			return err

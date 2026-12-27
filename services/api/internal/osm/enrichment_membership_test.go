@@ -37,11 +37,11 @@ func TestRouteWorkMemSettingsTimeout(t *testing.T) {
 		_, err := conn.Exec(ctx, `
 			CREATE TEMP TABLE osm_ways (osm_id bigint, is_cycleroute boolean CHECK(current_setting('work_mem')='7MB'),
 				is_hikeroute boolean, cycleroute_network text, hikeroute_network text);
-			CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text);
-			CREATE TEMP TABLE osm_route_way_members (route_osm_id bigint, way_osm_id bigint);
+			CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text, source_region text DEFAULT 'a');
+			CREATE TEMP TABLE osm_route_members (route_osm_id bigint, way_osm_id bigint, source_region text DEFAULT 'a');
 			INSERT INTO osm_ways(osm_id) VALUES (1);
 			INSERT INTO osm_routes VALUES (1,'bicycle','lcn');
-			INSERT INTO osm_route_way_members VALUES (1,1)`)
+			INSERT INTO osm_route_members VALUES (1,1)`)
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -83,11 +83,11 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
  is_hikeroute boolean default false, hikeroute_network text,
  forest_pct real, protected_area boolean, landuse_class int, noise_score real,
  traffic_class int, urbanization real, river_proximity real);
- CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text);
- CREATE TEMP TABLE osm_route_way_members (route_osm_id bigint, way_osm_id bigint);
+ CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text, source_region text DEFAULT 'a');
+ CREATE TEMP TABLE osm_route_members (route_osm_id bigint, way_osm_id bigint, source_region text DEFAULT 'a');
  INSERT INTO osm_ways(osm_id,landuse_class) VALUES (1,2),(2,NULL),(3,NULL);
  INSERT INTO osm_routes VALUES (1,'bicycle','lcn'),(2,'bicycle','ncn'),(3,'foot',NULL);
- INSERT INTO osm_route_way_members VALUES (1,1),(2,1),(3,1);
+ INSERT INTO osm_route_members VALUES (1,1),(2,1),(3,1);
  CREATE TEMP TABLE writes (id bigint, memory bigint DEFAULT pg_size_bytes(current_setting('work_mem')));
  CREATE FUNCTION pg_temp.capture() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO writes(id) VALUES (NEW.osm_id); RETURN NEW; END $$;
@@ -122,7 +122,7 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 		checkMemory()
 		check(want, "landuse_class=2 AND is_cycleroute AND cycleroute_network='ncn' AND is_hikeroute AND hikeroute_network IS NULL")
 	}
-	exec("DELETE FROM osm_route_way_members WHERE route_osm_id != 1")
+	exec("DELETE FROM osm_route_members WHERE route_osm_id != 1")
 	if err := EnrichRouteMembership(ctx, pool, " AND w.osm_id = 2"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1, "NOT is_hikeroute AND cycleroute_network='lcn'")
-	exec("DELETE FROM osm_route_way_members")
+	exec("DELETE FROM osm_route_members")
 	if err := EnrichRouteMembership(ctx, pool, ""); err != nil {
 		t.Fatal(err)
 	}

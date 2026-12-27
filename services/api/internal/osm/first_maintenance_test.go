@@ -19,7 +19,7 @@ func TestFirstImportMaintenance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFirstFixture(t)
 			f.stage(t)
-			b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+			b := &importBuild{staging: "staging_sample", region: "sample"}
 			table := b.staging + ".osm_ways"
 			if !stage {
 				b = f.build(t)
@@ -141,7 +141,7 @@ func TestFirstImportLockedCleanup(t *testing.T) {
 			}
 			defer reader.Rollback(context.Background())
 			// A zero retry window permits just the first publication attempt.
-			b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+			b := &importBuild{staging: "staging_sample", region: "sample"}
 			probe := &stagingProbe{at: importTotal() - 1, check: func() error {
 				_, err := reader.Exec(ctx, "SELECT FROM "+b.schema+".osm_ways")
 				return err
@@ -160,7 +160,7 @@ func TestFirstImportLockedCleanup(t *testing.T) {
 			if swapped || err != nil || probe.err != nil || !b.retryDiscard {
 				t.Fatalf("swapped=%t, err=%v, reader=%v, deferred=%t", swapped, err, probe.err, b.retryDiscard)
 			}
-			f.check(t, "(SELECT count(*)=2 FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_way_members) AND (SELECT status='imported' FROM osm_import_regions)")
+			f.check(t, "(SELECT count(*)=2 FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_members) AND (SELECT status='imported' FROM osm_import_regions)")
 			if !release {
 				f.sweepWhileLocked(t, ctx, b, reader)
 			}

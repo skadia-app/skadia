@@ -64,19 +64,19 @@ func TestMigration_OsmTablesStagingParity_AllowsMixedGeomsAndMultiRegionOsmIDs(t
 		}
 	}
 
-	// Verify osm_route_way_members has no PK and has a non-unique route_osm_id index.
+	// Verify osm_route_members has no PK and has a non-unique route_osm_id index.
 	var rwmPKCount int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*)
 		FROM pg_constraint c
 		JOIN pg_class cl ON cl.oid = c.conrelid
 		JOIN pg_namespace n ON n.oid = cl.relnamespace
-		WHERE n.nspname = 'public' AND cl.relname = 'osm_route_way_members' AND c.contype = 'p'
+		WHERE n.nspname = 'public' AND cl.relname = 'osm_route_members' AND c.contype = 'p'
 	`).Scan(&rwmPKCount); err != nil {
-		t.Fatalf("query osm_route_way_members PK: %v", err)
+		t.Fatalf("query osm_route_members PK: %v", err)
 	}
 	if rwmPKCount != 0 {
-		t.Errorf("osm_route_way_members still has %d PK constraint(s)", rwmPKCount)
+		t.Errorf("osm_route_members still has %d PK constraint(s)", rwmPKCount)
 	}
 	var rwmIdxCount int
 	if err := pool.QueryRow(ctx, `
@@ -85,7 +85,7 @@ func TestMigration_OsmTablesStagingParity_AllowsMixedGeomsAndMultiRegionOsmIDs(t
 		JOIN pg_class cl ON cl.oid = i.indrelid
 		JOIN pg_namespace n ON n.oid = cl.relnamespace
 		WHERE n.nspname = 'public'
-		  AND cl.relname = 'osm_route_way_members'
+		  AND cl.relname = 'osm_route_members'
 		  AND NOT i.indisunique
 		  AND i.indisvalid
 		  AND i.indnatts = 1
@@ -94,10 +94,10 @@ func TestMigration_OsmTablesStagingParity_AllowsMixedGeomsAndMultiRegionOsmIDs(t
 		      WHERE a.attrelid = cl.oid AND a.attnum = i.indkey[0] AND a.attname = 'route_osm_id'
 		  )
 	`).Scan(&rwmIdxCount); err != nil {
-		t.Fatalf("query osm_route_way_members index: %v", err)
+		t.Fatalf("query osm_route_members index: %v", err)
 	}
 	if rwmIdxCount == 0 {
-		t.Errorf("osm_route_way_members has no valid non-unique index on route_osm_id")
+		t.Errorf("osm_route_members has no valid non-unique index on route_osm_id")
 	}
 
 	// 2. Verify area tables accept mixed geometries via search_path-independent PostGIS typmod helpers.
@@ -165,6 +165,10 @@ func TestMigration_OsmTablesStagingParity_AllowsMixedGeomsAndMultiRegionOsmIDs(t
 		t.Fatalf("begin tx: %v", err)
 	}
 	defer tx.Rollback(ctx)
+	// Replay the historical migration against its own table layout.
+	if _, err := tx.Exec(ctx, "ALTER TABLE osm_route_members RENAME TO osm_route_way_members; ALTER TABLE osm_route_way_members DROP COLUMN source_region"); err != nil {
+		t.Fatal(err)
+	}
 
 	poly := "POLYGON((7.0 47.0, 7.1 47.0, 7.1 47.1, 7.0 47.1, 7.0 47.0))"
 	mpoly := "MULTIPOLYGON(((7.2 47.2, 7.3 47.2, 7.3 47.3, 7.2 47.3, 7.2 47.2)))"

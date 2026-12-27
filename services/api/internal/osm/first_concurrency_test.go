@@ -253,7 +253,7 @@ func TestFirstImportProtectsStagingDuringBuild(t *testing.T) {
 		_, err := writer.Exec(ctx, "LOCK TABLE staging_sample.osm_ways IN ROW EXCLUSIVE MODE NOWAIT")
 		return err
 	}}
-	b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+	b := &importBuild{staging: "staging_sample", region: "sample"}
 	ok, err := f.firstImport(ctx, f.publisher, b, f.job, regionRecorder("sample", "", []string{"ways"}, time.Now()), probe)
 	if !ok || err != nil || !isLockTimeout(probe.err) {
 		t.Fatalf("published=%t err=%v staging lock=%v", ok, err, probe.err)

@@ -264,3 +264,28 @@ func TestInventoryPass_Throttle(t *testing.T) {
 		t.Fatalf("dem rows = %+v %v", dem, err)
 	}
 }
+
+func TestStorageUnknownRouteSources(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := t.Context()
+	volumes := Volumes{Dirs: inventoryTestDirs(t), Probe: fakeProbe(123)}
+	before, err := Storage(ctx, tx, volumes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO osm_routes(osm_id,route,geom,source_region)
+		SELECT i,'foot',ST_GeomFromText('MULTILINESTRING((1 1,1 2))',4326),''
+		FROM generate_series(810001,810002)i;
+		INSERT INTO osm_route_members(route_osm_id,way_osm_id,source_region) VALUES (810001,1,''),(810002,2,'');
+		INSERT INTO osm_route_regions VALUES (810001,'owned')`); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Storage(ctx, tx, volumes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := after.UnassignedOSMRows - before.UnassignedOSMRows; n != 2 {
+		t.Fatalf("unassigned rows %d, want one route and its member", n)
+	}
+}

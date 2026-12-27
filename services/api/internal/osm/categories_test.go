@@ -58,7 +58,7 @@ func categoryTargets(id string) []string {
 	case "pistes":
 		return []string{"osm_piste_areas", "osm_pistes"}
 	case "routes":
-		return []string{"osm_route_way_members", "osm_routes"}
+		return []string{"osm_route_members", "osm_routes"}
 	default:
 		return []string{"osm_" + id}
 	}

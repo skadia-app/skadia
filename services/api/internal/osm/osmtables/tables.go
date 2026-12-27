@@ -6,14 +6,14 @@ type Region int
 
 const (
 	SourceRegion Region = iota + 1 // source_region on the row
-	ViaJunction                    // ways and routes can belong to several regions
+	ViaJunction                    // ways can belong to several regions
 	Junction                       // region_id links a way or route to a region
-	ViaRoute                       // members belong to their route
 )
 
 type Table struct {
 	Name         string
 	Region       Region
+	RouteID      string // relation key on rows supplied by a route owner
 	ValidateArea bool
 	TileServer   bool
 	SQLAgent     bool
@@ -41,10 +41,10 @@ func All() []Table {
 		{Name: "osm_pistes", RepairReadonly: true, Region: SourceRegion, SQLAgent: true},
 		{Name: "osm_piste_areas", RepairReadonly: true, Region: SourceRegion, ValidateArea: true},
 		{Name: "osm_lifts", RepairReadonly: true, Region: SourceRegion},
-		{Name: "osm_routes", RepairReadonly: true, Region: ViaJunction, SQLAgent: true},
+		{Name: "osm_routes", RouteID: "osm_id", RepairReadonly: true, Region: SourceRegion, SQLAgent: true},
 		{Name: "osm_way_regions", RepairReadonly: true, Region: Junction},
 		{Name: "osm_route_regions", RepairReadonly: true, Region: Junction},
-		{Name: "osm_route_way_members", RepairReadonly: true, Region: ViaRoute},
+		{Name: "osm_route_members", RouteID: "route_osm_id", RepairReadonly: true, Region: SourceRegion},
 	}
 }
 

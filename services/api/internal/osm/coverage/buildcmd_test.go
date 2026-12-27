@@ -14,6 +14,6 @@ func TestCoverageTileSourcesCoverImportTables(t *testing.T) {
 	// Route membership, winter sports and ice/wetland features do not
 	// contribute to any of the coverage grids.
 	osmtest.CheckImportTables(t, names,
-		"osm_way_regions", "osm_route_regions", "osm_routes", "osm_route_way_members",
+		"osm_way_regions", "osm_route_regions", "osm_routes", "osm_route_members",
 		"osm_lifts", "osm_pistes", "osm_piste_areas", "osm_glaciers", "osm_wetlands")
 }

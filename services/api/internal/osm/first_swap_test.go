@@ -183,10 +183,11 @@ func TestFirstImportPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.check(t, `(SELECT count(*)=2 AND min(id)=61 AND min(way_id)=42 AND bool_and(is_cycleroute AND is_hikeroute AND cycleroute_network='ncn' AND hikeroute_network='iwn') FROM osm_ways)
-		AND (SELECT count(*)=3 FROM osm_routes) AND (SELECT count(*)=3 FROM osm_route_way_members)
+		AND (SELECT count(*)=3 FROM osm_routes)
 		AND (SELECT name='latest' FROM osm_ways WHERE osm_id=1) AND (SELECT highway='ferry' FROM osm_ways WHERE osm_id=2)
 		AND (SELECT ST_IsValid(geom) FROM osm_forests) AND (SELECT id=79 FROM osm_pois)
 		AND obj_description('osm_ways'::regclass)='map' AND to_regclass('osm_ways_geom_idx') IS NOT NULL`)
+	f.checkRouteMembers(t)
 	f.exec(t, "INSERT INTO osm_ways_noded DEFAULT VALUES")
 	f.check(t, "(SELECT way_id=44 FROM osm_ways_noded) AND nextval('osm_ways_way_id_seq')=45 AND nextval('osm_trails_id_seq')=63 AND nextval('osm_pois_id_seq')=80")
 }
@@ -195,7 +196,7 @@ func TestFirstImportLostReplyAfterCommit(t *testing.T) {
 	f := newFirstFixture(t)
 	f.stage(t)
 	ctx := t.Context()
-	b := &importBuild{staging: "staging_sample", region: "sample", enrich: true}
+	b := &importBuild{staging: "staging_sample", region: "sample"}
 	record := regionRecorder("sample", "", []string{"ways"}, time.Now())
 	// Commit on the server and cut the session before the transaction owner
 	// can receive a successful COMMIT. It must not issue a replacement write.

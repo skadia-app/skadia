@@ -658,17 +658,19 @@ func buildResolveRouteFeatureSQL(query, featureKind string, near *routePoint, bb
 	}
 	if featureKind == "all" || featureKind == "trail" {
 		selects = append(selects, fmt.Sprintf(`
-  SELECT 'trail' AS kind, COALESCE(name, ref) AS name, 'trail' AS category, route AS subtype,
+  (SELECT DISTINCT ON (osm_id) 'trail' AS kind, COALESCE(name, ref) AS name, 'trail' AS category, route AS subtype,
          `+routeWayAndRelationIDsSQL+`,
          ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-         similarity(COALESCE(name, ref, ''), $1) AS similarity, %s AS distance_m, 'osm_routes' AS source,
+         GREATEST(similarity(name, $1), similarity(ref, $1)) AS similarity, %s AS distance_m, 'osm_routes' AS source,
          NULL::float8 AS ele_m, 'line' AS geometry_kind,
          jsonb_build_object('min_lat', ST_YMin(ST_Envelope(geom)), 'min_lng', ST_XMin(ST_Envelope(geom)), 'max_lat', ST_YMax(ST_Envelope(geom)), 'max_lng', ST_XMax(ST_Envelope(geom))) AS bbox,
          COALESCE(distance::float8 * 1000.0, ST_Length(geom::geography)) AS length_m,
          NULL::float8 AS area_m
   FROM osm_routes
   WHERE (name %% $1 OR ref %% $1)
-    AND route IN ('hiking','bicycle','mtb','foot','running','via_ferrata')%s`, nearOrder.distanceExpr, bboxClause))
+    AND route IN ('hiking','bicycle','mtb','foot','running','via_ferrata')%s
+  ORDER BY osm_id, similarity DESC, distance_m NULLS LAST, ST_Length(geom::geography) DESC,
+           name, subtype, lat, lng, bbox, length_m)`, nearOrder.distanceExpr, bboxClause))
 	}
 	sql := fmt.Sprintf(`
 SELECT * FROM (

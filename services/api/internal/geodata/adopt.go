@@ -1,7 +1,6 @@
 package geodata
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -405,19 +404,19 @@ func sourceRegionTables(ctx context.Context, q Querier) ([]string, error) {
 	return append(tables, present...), nil
 }
 
-// regionHasRows reports whether any source_region table or osm_way_regions
-// has a row of the region.
+// A region may own only routes, including ones whose original rows
+// have no known source yet.
 func regionHasRows(ctx context.Context, q Querier, tables []string, id string) (bool, error) {
-	for _, t := range append(slices.Clone(tables), "") {
-		var sql string
-		if t == "" {
-			sql = `SELECT EXISTS (SELECT 1 FROM osm_way_regions WHERE region_id = $1)`
-		} else {
-			sql = `SELECT EXISTS (SELECT 1 FROM ` + pgx.Identifier{"public", t}.Sanitize() + ` WHERE source_region = $1)`
+	junctions := osmtables.Names(osmtables.Junction)
+	for _, t := range slices.Concat(junctions, tables) {
+		column := "source_region"
+		if slices.Contains(junctions, t) {
+			column = "region_id"
 		}
+		sql := `SELECT EXISTS (SELECT 1 FROM ` + pgx.Identifier{"public", t}.Sanitize() + ` WHERE ` + column + ` = $1)`
 		var ok bool
 		if err := q.QueryRow(ctx, sql, id).Scan(&ok); err != nil {
-			return false, fmt.Errorf("rows of region %s in %s: %w", id, cmp.Or(t, "osm_way_regions"), err)
+			return false, fmt.Errorf("rows of region %s in %s: %w", id, t, err)
 		}
 		if ok {
 			return true, nil
