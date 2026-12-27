@@ -12100,7 +12100,7 @@
     },
     "fusionQueue": {
       "title": "Grupos de grabaciones",
-      "description": "Agrupa las grabaciones de una misma salida. Las conservas todas, pero solo cuenta la primaria. Después puedes fusionarlas en una nueva grabación.",
+      "description": "Agrupa las grabaciones de una misma salida. Las conservas todas. La salida cuenta una sola vez, en los ámbitos activados para la grabación primaria. Después puedes fusionarlas en una nueva grabación.",
       "groupBadge": "Grupo",
       "merge": "Fusionar",
       "mergeGroups": "Sí, unir grupos",
@@ -12236,8 +12236,8 @@
       "closeEsc": "Cerrar (Esc)",
       "metric": "Métrica",
       "dissolveQuestion": "¿Separar el grupo?",
-      "dissolveWithoutFusion": "Las grabaciones se conservan y después cuentan por separado.",
-      "dissolveWithFusion": "El resultado de la fusión se conserva. Sus fuentes siguen ocultas y no cuentan. Las demás grabaciones del grupo cuentan después por separado.",
+      "dissolveWithoutFusion": "Las grabaciones se conservan y después cuentan por separado, cada una en sus ámbitos activados.",
+      "dissolveWithFusion": "El resultado de la fusión se conserva. Sus fuentes siguen ocultas y no cuentan. Las demás grabaciones del grupo cuentan después por separado, cada una en sus ámbitos activados.",
       "confirmDissolveYes": "Sí, separar",
       "dissolveGroup": "Separar grupo",
       "toasts": {
@@ -13360,7 +13360,7 @@
   },
   "groupMerge": {
     "question": "¿Unir los grupos de grabaciones?",
-    "explanation": "Se conservarán todas las grabaciones. Solo contará una. No podrás recuperar los dos grupos originales.",
+    "explanation": "Se conservarán todas las grabaciones. La salida contará una sola vez, en los ámbitos activados para la grabación primaria. No podrás recuperar los dos grupos originales.",
     "group": "Grupo {{number}}",
     "loadFailed": "No se han podido cargar todas las grabaciones de los dos grupos.",
     "changed": "Las grabaciones han cambiado. Revisa la nueva lista y vuelve a confirmar.",
@@ -13370,7 +13370,7 @@
     "gone": "Un grupo ya no está disponible.",
     "failed": "No se han podido unir los grupos. Inténtalo de nuevo.",
     "success": "Grupos unidos",
-    "counts": "Ahora cuenta «{{name}}»."
+    "counts": "La grabación primaria ahora es «{{name}}»."
   },
   "fusionGroupContext": {
     "toasts": {

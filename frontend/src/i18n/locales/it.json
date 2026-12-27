@@ -12100,7 +12100,7 @@
     },
     "fusionQueue": {
       "title": "Gruppi di registrazioni",
-      "description": "Raggruppa le registrazioni della stessa uscita. Le conservi tutte, ma conta solo quella primaria. In seguito puoi fonderle in una nuova registrazione.",
+      "description": "Raggruppa le registrazioni della stessa uscita. Le conservi tutte. L’uscita conta una sola volta, negli ambiti attivati per la registrazione primaria. In seguito puoi fonderle in una nuova registrazione.",
       "groupBadge": "Gruppo",
       "merge": "Fondi",
       "mergeGroups": "Sì, unisci i gruppi",
@@ -12236,8 +12236,8 @@
       "closeEsc": "Chiudi (Esc)",
       "metric": "Metrica",
       "dissolveQuestion": "Separare il gruppo?",
-      "dissolveWithoutFusion": "Le registrazioni restano e poi contano singolarmente.",
-      "dissolveWithFusion": "Il risultato della fusione resta. Le sue sorgenti rimangono nascoste e non contano. Le altre registrazioni del gruppo poi contano singolarmente.",
+      "dissolveWithoutFusion": "Le registrazioni restano e poi contano singolarmente, ciascuna nei propri ambiti attivati.",
+      "dissolveWithFusion": "Il risultato della fusione resta. Le sue sorgenti rimangono nascoste e non contano. Le altre registrazioni del gruppo poi contano singolarmente, ciascuna nei propri ambiti attivati.",
       "confirmDissolveYes": "Sì, separa",
       "dissolveGroup": "Separa gruppo",
       "toasts": {
@@ -13360,7 +13360,7 @@
   },
   "groupMerge": {
     "question": "Unire i gruppi di registrazioni?",
-    "explanation": "Tutte le registrazioni saranno conservate. Ne conterà solo una. Non potrai ripristinare i due gruppi originali.",
+    "explanation": "Tutte le registrazioni saranno conservate. L’uscita conterà una sola volta, negli ambiti attivati per la registrazione primaria. Non potrai ripristinare i due gruppi originali.",
     "group": "Gruppo {{number}}",
     "loadFailed": "Non è stato possibile caricare tutte le registrazioni dei due gruppi.",
     "changed": "Le registrazioni sono cambiate. Controlla il nuovo elenco e conferma di nuovo.",
@@ -13370,7 +13370,7 @@
     "gone": "Un gruppo non è più disponibile.",
     "failed": "Impossibile unire i gruppi. Riprova.",
     "success": "Gruppi uniti",
-    "counts": "Ora conta «{{name}}»."
+    "counts": "La registrazione primaria ora è «{{name}}»."
   },
   "fusionGroupContext": {
     "toasts": {

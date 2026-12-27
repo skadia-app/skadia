@@ -12100,7 +12100,7 @@
     },
     "fusionQueue": {
       "title": "Recording groups",
-      "description": "Group recordings of the same trip. You keep them all, and only the primary recording counts. You can fuse them into a new recording later.",
+      "description": "Group recordings of the same trip. You keep them all. The trip counts once, in the areas enabled for the primary recording. You can fuse them into a new recording later.",
       "groupBadge": "Group",
       "merge": "Fuse",
       "mergeGroups": "Yes, merge groups",
@@ -12236,8 +12236,8 @@
       "closeEsc": "Close (Esc)",
       "metric": "Metric",
       "dissolveQuestion": "Dissolve group?",
-      "dissolveWithoutFusion": "The recordings are kept and then count individually.",
-      "dissolveWithFusion": "The result of the fusion is kept. Its sources stay hidden and do not count. Other recordings of the group then count individually.",
+      "dissolveWithoutFusion": "The recordings are kept and then count individually in the areas enabled for each.",
+      "dissolveWithFusion": "The result of the fusion is kept. Its sources stay hidden and do not count. Other recordings of the group then count individually in the areas enabled for each.",
       "confirmDissolveYes": "Yes, dissolve",
       "dissolveGroup": "Dissolve group",
       "toasts": {
@@ -13360,7 +13360,7 @@
   },
   "groupMerge": {
     "question": "Merge recording groups?",
-    "explanation": "All recordings will be kept. Only one will count. You cannot restore the two original groups later.",
+    "explanation": "All recordings will be kept. The trip will count once, in the areas enabled for the primary recording. You cannot restore the two original groups later.",
     "group": "Group {{number}}",
     "loadFailed": "Could not load all recordings from both groups.",
     "changed": "The recordings have changed. Check the updated list and confirm again.",
@@ -13370,7 +13370,7 @@
     "gone": "One group is no longer available.",
     "failed": "Could not merge the groups. Try again.",
     "success": "Groups merged",
-    "counts": "“{{name}}” now counts."
+    "counts": "The primary recording is now “{{name}}”."
   },
   "fusionGroupContext": {
     "toasts": {

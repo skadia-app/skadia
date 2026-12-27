@@ -12100,7 +12100,7 @@
     },
     "fusionQueue": {
       "title": "Groupes d’enregistrements",
-      "description": "Regroupe les enregistrements d’une même sortie. Tu les gardes tous, mais seul l’enregistrement primaire compte. Tu peux ensuite les fusionner pour en créer un nouveau.",
+      "description": "Regroupe les enregistrements d’une même sortie. Tu les gardes tous. La sortie ne compte qu’une fois, dans les domaines activés pour l’enregistrement primaire. Tu peux ensuite les fusionner pour en créer un nouveau.",
       "groupBadge": "Groupe",
       "merge": "Fusionner",
       "mergeGroups": "Oui, réunir les groupes",
@@ -12236,8 +12236,8 @@
       "closeEsc": "Fermer (Esc)",
       "metric": "Métrique",
       "dissolveQuestion": "Dissoudre le groupe ?",
-      "dissolveWithoutFusion": "Les enregistrements sont conservés et comptent ensuite séparément.",
-      "dissolveWithFusion": "Le résultat de la fusion est conservé. Ses sources restent masquées et ne comptent pas. Les autres enregistrements du groupe comptent ensuite séparément.",
+      "dissolveWithoutFusion": "Les enregistrements sont conservés et comptent ensuite séparément, chacun dans ses domaines activés.",
+      "dissolveWithFusion": "Le résultat de la fusion est conservé. Ses sources restent masquées et ne comptent pas. Les autres enregistrements du groupe comptent ensuite séparément, chacun dans ses domaines activés.",
       "confirmDissolveYes": "Oui, dissoudre",
       "dissolveGroup": "Dissoudre le groupe",
       "toasts": {
@@ -13360,7 +13360,7 @@
   },
   "groupMerge": {
     "question": "Réunir les groupes d’enregistrements ?",
-    "explanation": "Tous les enregistrements seront conservés. Un seul comptera. Tu ne pourras pas rétablir les deux groupes d’origine.",
+    "explanation": "Tous les enregistrements seront conservés. La sortie ne comptera qu’une fois, dans les domaines activés pour l’enregistrement primaire. Tu ne pourras pas rétablir les deux groupes d’origine.",
     "group": "Groupe {{number}}",
     "loadFailed": "Impossible de charger tous les enregistrements des deux groupes.",
     "changed": "Les enregistrements ont changé. Vérifie la nouvelle liste et confirme à nouveau.",
@@ -13370,7 +13370,7 @@
     "gone": "Un groupe n’est plus disponible.",
     "failed": "Impossible de réunir les groupes. Réessaie.",
     "success": "Groupes réunis",
-    "counts": "« {{name}} » compte désormais."
+    "counts": "L’enregistrement primaire est désormais « {{name}} »."
   },
   "fusionGroupContext": {
     "toasts": {

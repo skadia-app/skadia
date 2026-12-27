@@ -12100,7 +12100,7 @@
     },
     "fusionQueue": {
       "title": "Aufnahmegruppen",
-      "description": "Gruppiere Aufnahmen derselben Tour. Alle bleiben erhalten, nur die Primär-Aufnahme zählt. Aus einer Gruppe kannst du später eine neue Aufnahme fusionieren.",
+      "description": "Gruppiere Aufnahmen derselben Tour. Alle bleiben erhalten. Die Tour zählt nur einmal, und zwar in den Bereichen, die bei der Primär-Aufnahme aktiviert sind. Aus einer Gruppe kannst du später eine neue Aufnahme fusionieren.",
       "groupBadge": "Gruppe",
       "merge": "Fusionieren",
       "mergeGroups": "Ja, zusammenlegen",
@@ -12236,8 +12236,8 @@
       "closeEsc": "Schließen (Esc)",
       "metric": "Metrik",
       "dissolveQuestion": "Gruppe auflösen?",
-      "dissolveWithoutFusion": "Die Aufnahmen bleiben erhalten und zählen danach einzeln.",
-      "dissolveWithFusion": "Das Fusionsergebnis bleibt erhalten. Seine Quellen bleiben verborgen und zählen nicht. Weitere Aufnahmen der Gruppe zählen danach einzeln.",
+      "dissolveWithoutFusion": "Die Aufnahmen bleiben erhalten und zählen danach einzeln in ihren jeweils aktivierten Bereichen.",
+      "dissolveWithFusion": "Das Fusionsergebnis bleibt erhalten. Seine Quellen bleiben verborgen und zählen nicht. Weitere Aufnahmen der Gruppe zählen danach einzeln in ihren jeweils aktivierten Bereichen.",
       "confirmDissolveYes": "Ja, auflösen",
       "dissolveGroup": "Gruppe auflösen",
       "toasts": {
@@ -13360,7 +13360,7 @@
   },
   "groupMerge": {
     "question": "Aufnahmegruppen zusammenlegen?",
-    "explanation": "Alle Aufnahmen bleiben erhalten. Danach zählt nur noch eine. Du kannst die beiden bisherigen Gruppen später nicht wiederherstellen.",
+    "explanation": "Alle Aufnahmen bleiben erhalten. Danach zählt die Tour nur noch einmal, und zwar in den Bereichen, die bei der Primär-Aufnahme aktiviert sind. Du kannst die beiden bisherigen Gruppen später nicht wiederherstellen.",
     "group": "Gruppe {{number}}",
     "loadFailed": "Die Aufnahmen beider Gruppen konnten nicht vollständig geladen werden.",
     "changed": "Die Aufnahmen haben sich geändert. Prüfe die neue Liste und bestätige noch einmal.",
@@ -13370,7 +13370,7 @@
     "gone": "Eine Gruppe ist nicht mehr verfügbar.",
     "failed": "Die Gruppen konnten nicht zusammengelegt werden. Versuche es noch einmal.",
     "success": "Gruppen zusammengelegt",
-    "counts": "Jetzt zählt „{{name}}“."
+    "counts": "Primär-Aufnahme ist jetzt „{{name}}“."
   },
   "fusionGroupContext": {
     "toasts": {
