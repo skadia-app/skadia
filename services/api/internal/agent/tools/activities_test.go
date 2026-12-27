@@ -423,7 +423,7 @@ func TestActivityWritesRejectEmptyCleanedTitle(t *testing.T) {
 	for _, tool := range []*Tool{RenameActivityTool(), UpdateActivityMetadataTool()} {
 		t.Run(tool.Name, func(t *testing.T) {
 			env := activityWriteEnvelope(t, pool, user, tool.Name)
-			for _, title := range []string{" \n\u202e", "\t"} {
+			for _, title := range []string{" \n\u202e", "\t", "\u200b"} {
 				fields := fmt.Sprintf(`"title":%q`, title)
 				if tool.Name == "update_activity_metadata" {
 					fields = `"fields":{` + fields + `}`

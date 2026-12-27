@@ -11,6 +11,7 @@ import (
 
 func TestSanitizePlaceName(t *testing.T) {
 	long := strings.Repeat("ä", 150)
+	const flag = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
 	cases := []struct {
 		name string
 		in   string
@@ -24,6 +25,11 @@ func TestSanitizePlaceName(t *testing.T) {
 		{"control characters removed", "Muster\x00\x1b[31mstadt\x7f", "Muster [31mstadt"},
 		{"line separator", "Muster\u2028stadt", "Muster stadt"},
 		{"direction override", "Muster\u202estadt\u2066", "Muster stadt"},
+		{"invisible format characters", "Mu\u200bster\u2060stadt\ufeff\U000e0001\U000e0061\U000e007f", "Musterstadt"},
+		{"subdivision flag", "Trail " + flag + " A", "Trail " + flag + " A"},
+		{"unterminated tags", "\U0001f3f4\U000e0067\U000e0062", "\U0001f3f4"},
+		{"interrupted tags", "\U0001f3f4\U000e0067x\U000e0062\U000e007f", "\U0001f3f4x"},
+		{"script joiners", "می\u200cروم ک\u200d", "می\u200cروم ک\u200d"},
 		{"trims edges", "  \n Musterstadt \n ", "Musterstadt"},
 		{"invalid utf8", "Muster\xffstadt", "Muster stadt"},
 		{"truncated to 100 runes", long, strings.Repeat("ä", 100)},
