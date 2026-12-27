@@ -117,7 +117,7 @@ type activitySelectionResult struct {
 func PreviewActivitySelectionTool() *Tool {
 	return &Tool{
 		Name:           "preview_activity_selection",
-		Description:    "Preview matching activities without writing.",
+		Description:    "Preview matching activities (default 30 days). Distance/ascent exclude lifts, filters include them.",
 		InputSchema:    previewActivitySelectionInputSchema,
 		Permission:     PermissionRead,
 		AuditMode:      AuditPreview,
@@ -611,9 +611,9 @@ func resolveSelectionSport(criteria *activitySelectionCriteria) error {
 
 func activitySelectionSelectSQL(plan *activitySelectionPlan, limit int) string {
 	return "SELECT " + activityRowColumns(plan.TitlePattern, "") + ", a.sport_type, a.sub_type, a.started_at, " +
-		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.elevation_gain_m, " +
+		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, " +
 		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute " +
-		"FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
+		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", limit)
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -169,8 +170,9 @@ func TestToolSummaryIsShortFirstSentence(t *testing.T) {
 	reg := catalogTestRegistry()
 	catalog := reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true, IsAdmin: true}, defaultRights(writeToolNames(reg)...), nil)
 	for _, info := range catalog.Visible {
-		if info.Summary == "" {
-			t.Errorf("%s has an empty summary", info.Name)
+		words := strings.Fields(info.Summary)
+		if len(words) < 4 || slices.Contains([]string{"incl.", "excl.", "e.g.", "i.e.", "etc."}, words[len(words)-1]) {
+			t.Errorf("%s has an incomplete summary: %q", info.Name, info.Summary)
 		}
 		if n := utf8.RuneCountInString(info.Summary); n > toolSummaryMaxRunes {
 			t.Errorf("%s summary has %d runes", info.Name, n)

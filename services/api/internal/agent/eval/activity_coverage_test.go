@@ -232,3 +232,52 @@ func TestActivityTitleRelatedReplyBudgets(t *testing.T) {
 		})
 	}
 }
+
+func TestActivityLiftReplyBudgets(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	id := seed.Activities["skiing"]
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title='Snow day',lift_descent_m=50 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+	const day = `{"date_from":"2026-02-14","date_to":"2026-02-14"}`
+	const stats = `{"metric":"total_distance","date_from":"2026-02-14","date_to":"2026-02-14"}`
+	for _, tc := range []struct{ name, key, args, fields string }{
+		{"aggregate_stats", "data", stats, "value"},
+		{"aggregate_time_series", "data", stats, "value"},
+		{"compare_periods", "period1", `{"period1_start":"2026-02-14","period1_end":"2026-02-14","period2_start":"2026-03-10","period2_end":"2026-03-10"}`, "total_distance_km total_elevation_m"},
+		{"query_activities", "activities", day, "km elevation_m"},
+		{"query_records", "records", day, "km elevation_m"},
+		{"preview_activity_selection", "sample_activities", day, "km elevation_m"},
+		{"resolve_entity", "matches", `{"entity_type":"activity","query":"Snow day"}`, "distance_m"},
+		{"get_activity_detail", "activity", `{"activity_id":"` + id + `"}`, "distance_km elevation_gain_m"},
+		{"search_routes", "routes", `{"activity_id":"` + id + `","days":36500}`, "distance_km elevation_gain_m"},
+		{"query_activity_terrain_summary", "activities", day, "distance_m elevation_gain_m elevation_loss_m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			views := activityViews(t, runtime, seed.UserID, tc.name, tc.args)
+			for _, budget := range []int{10000, 1000, 500, 400, 200} {
+				p := views[budget]
+				if p.Data == nil && p.DetailsLimited && budget < 10000 {
+					continue
+				}
+				item := p.Data[tc.key]
+				row, _ := item.(map[string]any)
+				if rows, ok := item.([]any); ok && len(rows) == 1 {
+					row = rows[0].(map[string]any)
+				}
+				for field := range strings.FieldsSeq(tc.fields) {
+					if row[field] == nil || row[field+"_with_lifts"] == nil {
+						t.Errorf("%d: missing pair for %s: %v", budget, field, p)
+					}
+				}
+				if tc.name != "get_activity_detail" && !reflect.DeepEqual(p.Data, views[10000].Data) {
+					t.Errorf("%d: incomplete row: %v", budget, p)
+				}
+			}
+		})
+	}
+}

@@ -118,7 +118,7 @@ func RouteTools() []*Tool {
 	return []*Tool{
 		{
 			Name:        "search_routes",
-			Description: "Search the user's historical routes by place, sport, modifiers, and date range.",
+			Description: "Search activities by place or sport (default 365 days). Distance/ascent exclude lifts.",
 			Permission:  PermissionRead,
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"location_name":{"type":"string"},"activity_id":{"type":"string","format":"uuid"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}},"days":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
 			IsUserOwned: true,
@@ -430,9 +430,9 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 	}
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
 	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
-		"ROUND((a.distance_m / 1000.0)::numeric, 1)::float8 AS distance_km, " +
-		"a.elevation_gain_m " +
-		"FROM activities a WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
+		liftValuesSQL("distance_km", "net.net_distance_m", "a.distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
+		activityAscent + " " +
+		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
 	return sql, params, limit, nil
 }
 

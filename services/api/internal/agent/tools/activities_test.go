@@ -70,7 +70,7 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
+		activityNetJoin + " WHERE a.user_id = $1",
 		"a.started_at >= $2",
 		"a.sport_type = $3",
 		"a.is_virtual = $4",
@@ -123,7 +123,7 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"FROM activities a WHERE a.user_id = $1",
+		activityNetJoin + " WHERE a.user_id = $1",
 		"a.started_at >= $2",
 		"a.started_at < $3",
 		"a.distance_m <= $4",
@@ -837,7 +837,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 		}
 	}
 	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
-	_, where, _ := strings.Cut(sql, "FROM activities a WHERE")
+	_, where, _ := strings.Cut(sql, activityNetJoin+" WHERE a.user_id = $1")
 	check("search", where, err)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownRecording)
 	if err != nil {

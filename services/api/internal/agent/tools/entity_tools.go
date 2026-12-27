@@ -44,7 +44,7 @@ func RegisterEntityTools(reg *Registry) {
 func ResolveEntityTool() *Tool {
 	return &Tool{
 		Name:        "resolve_entity",
-		Description: "Find IDs by literal substring. Entered and automatic activity titles match. matched_title gives alternate hits.",
+		Description: "Find IDs by literal substring. Both activity titles, alternate in matched_title. Activity distance excludes lifts.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["entity_type","query"],"properties":{"entity_type":{"type":"string","enum":["activity","gear","tag","route","segment"]},"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
@@ -86,12 +86,12 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 	switch args.EntityType {
 	case "activity":
 		sql = `
-			SELECT id::text, ` + titleColumns("$2", "") + `, 'activity' AS entity_type,
-			       started_at, sport_type, distance_m
-			FROM activities a
+			SELECT a.id::text, ` + titleColumns("$2", "") + `, 'activity' AS entity_type,
+			       a.started_at, a.sport_type, ` + activityDistance + `
+			FROM activities a ` + activityNetJoin + `
 			WHERE a.user_id = $1 AND ` + ownTitleMatches("$2") + `
 			  AND ` + database.VisibleActivitySQL() + `
-			ORDER BY started_at DESC
+			ORDER BY a.started_at DESC
 			LIMIT $3`
 		params = []any{userID, query, limit}
 	case "gear":

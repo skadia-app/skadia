@@ -68,10 +68,10 @@ func TestAssistantCountsOutings(t *testing.T) {
 		count       int
 	}{
 		{`"metric":"count"`, "7", 7},
-		{`"metric":"total_distance"`, "184", 7},   // the assistant includes the lifts
+		{`"metric":"total_distance"`, "176", 7},
 		{`"metric":"total_duration"`, "10.52", 7}, // 37,860 s with the gaps between the legs
-		{`"metric":"total_elevation"`, "2240", 7},
-		{`"metric":"avg_distance"`, "26.29", 7},
+		{`"metric":"total_elevation"`, "1340", 7},
+		{`"metric":"avg_distance"`, "25.14", 7},
 		{`"metric":"avg_heart_rate"`, "142.5", 7}, // of the ride and the counted legs of the triathlons
 		{`"metric":"avg_speed"`, "27", 7},
 		{`"metric":"avg_power"`, "150", 7},
@@ -94,7 +94,7 @@ func TestAssistantCountsOutings(t *testing.T) {
 		{`"metric":"total_distance","is_electric":false,"sport_type":"cycling"`, "95", 3},
 		{`"metric":"total_distance","is_commute":true`, "30", 1},
 		{`"metric":"total_distance","country_codes":["ch"]`, "82", 2},
-		{`"metric":"total_distance","date_from":"2026-02-01","date_to":"2026-02-28"`, "20", 1},
+		{`"metric":"total_distance","date_from":"2026-02-01","date_to":"2026-02-28"`, "12", 1},
 	} {
 		// The last of two equal keys applies.
 		args := `{"date_from":"2026-01-01",` + tt.args + `}`
@@ -115,7 +115,7 @@ func TestAssistantCountsOutings(t *testing.T) {
 		{"aggregate_stats", `{"all_history":true,"metric":"avg_distance","group_by":"sport_tuple","sport_type":"cycling"}`, seed.UserID,
 			map[string]string{"cycling": "25", "cycling/road": "40"}},
 		{"aggregate_stats", `{"all_history":true,"metric":"total_distance","group_by":"month"}`, seed.UserID,
-			map[string]string{"2026-01-01": "52", "2026-02-01": "20", "2026-03-01": "60", "2026-04-01": "27", "2026-05-01": "25"}},
+			map[string]string{"2026-01-01": "52", "2026-02-01": "12", "2026-03-01": "60", "2026-04-01": "27", "2026-05-01": "25"}},
 		{"aggregate_time_series", `{"date_from":"2026-01-01","metric":"total_duration","bucket":"month"}`, seed.UserID,
 			map[string]string{"2026-01-01": "2.778", "2026-02-01": "2", "2026-03-01": "2.672", "2026-04-01": "2.067", "2026-05-01": "1"}},
 		{"aggregate_stats", `{"all_history":true,"metric":"avg_heart_rate","group_by":"sport"}`, seed.UserID,
@@ -143,7 +143,7 @@ func TestAssistantCountsOutings(t *testing.T) {
 	compared := call("compare_periods", `{"period1_start":"2026-01-01","period1_end":"2026-01-31","period2_start":"2026-02-01","period2_end":"2026-04-30"}`, seed.UserID)
 	for period, want := range map[string]map[string]any{
 		"period1": {"range": "2026-01-01 - 2026-01-31", "count": int64(1), "total_distance_km": 52.0, "total_duration_s": int64(10000), "avg_heart_rate": 145.0, "total_elevation_m": 450.0},
-		"period2": {"range": "2026-02-01 - 2026-04-30", "count": int64(5), "total_distance_km": 107.0, "total_duration_s": int64(24260), "avg_heart_rate": 140.0, "total_elevation_m": 1590.0},
+		"period2": {"range": "2026-02-01 - 2026-04-30", "count": int64(5), "total_distance_km": 99.0, "total_distance_km_with_lifts": 107.0, "total_duration_s": int64(24260), "avg_heart_rate": 140.0, "total_elevation_m": 690.0, "total_elevation_m_with_lifts": 1590.0},
 	} {
 		if got := compared[period].(map[string]any); !maps.Equal(got, want) {
 			t.Errorf("%s = %v, want %v", period, got, want)

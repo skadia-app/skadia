@@ -21,20 +21,33 @@ type activityMetric struct {
 	outings, units string
 }
 
+func activitySumSQL(name, alias, column string, threshold int, format string) string {
+	sum := func(prefix string) string { return "COALESCE(SUM(" + alias + "." + prefix + column + "), 0)" }
+	return liftValuesSQL(name, sum("net_"), sum(""), threshold, format)
+}
+
+func sumMetric(column string, threshold int, format string) activityMetric {
+	return activityMetric{activitySumSQL("value", "o", column, threshold, format), activitySumSQL("value", "u", column, threshold, format)}
+}
+
+// Only outings with known distance enter the average. A sport may have
+// several legs in one outing, so count that outing only once.
+func averageDistanceSQL(alias, count string) string {
+	average := func(prefix string) string {
+		return fmt.Sprintf("SUM(%[1]s.%[2]sdistance_m) / NULLIF(%[3]s FILTER (WHERE %[1]s.distance_m IS NOT NULL), 0)", alias, prefix, count)
+	}
+	return liftValuesSQL("value", average("net_"), average(""), distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 2)::float8")
+}
+
 var activityMetrics = map[string]activityMetric{
-	"total_distance":  {"COALESCE(SUM(o.distance_m), 0) / 1000.0", "COALESCE(SUM(u.distance_m), 0) / 1000.0"},
-	"total_duration":  {"COALESCE(SUM(o.elapsed_time_s), 0) / 3600.0", "COALESCE(SUM(u.elapsed_time_s), 0) / 3600.0"},
-	"count":           {"COUNT(*)", "COUNT(DISTINCT u.outing_id)"},
-	"total_elevation": {"COALESCE(SUM(o.elevation_gain_m), 0)", "COALESCE(SUM(u.elevation_gain_m), 0)"},
-	// In a sport group the sum spans all legs, but only outings with
-	// at least one known distance contribute to the denominator.
-	"avg_distance": {
-		"ROUND((AVG(o.distance_m) / 1000.0)::numeric, 2)::float8",
-		"ROUND((SUM(u.distance_m) / NULLIF(COUNT(DISTINCT u.outing_id) FILTER (WHERE u.distance_m IS NOT NULL), 0) / 1000.0)::numeric, 2)::float8",
-	},
-	"avg_heart_rate": {units: "ROUND(AVG(u.avg_heart_rate)::numeric, 1)::float8"},
-	"avg_speed":      {units: "ROUND((AVG(u.avg_speed_ms) * 3.6)::numeric, 2)::float8"},
-	"avg_power":      {units: "ROUND(AVG(u.avg_power_w)::numeric, 1)::float8"},
+	"total_distance":  sumMetric("distance_m", distanceThresholdM, "%s / 1000.0"),
+	"total_elevation": sumMetric("elevation_gain_m", elevationThresholdM, "%s"),
+	"avg_distance":    {averageDistanceSQL("o", "COUNT(*)"), averageDistanceSQL("u", "COUNT(DISTINCT u.outing_id)")},
+	"total_duration":  {"COALESCE(SUM(o.elapsed_time_s), 0) / 3600.0 AS value", "COALESCE(SUM(u.elapsed_time_s), 0) / 3600.0 AS value"},
+	"count":           {"COUNT(*) AS value", "COUNT(DISTINCT u.outing_id) AS value"},
+	"avg_heart_rate":  {units: "ROUND(AVG(u.avg_heart_rate)::numeric, 1)::float8 AS value"},
+	"avg_speed":       {units: "ROUND((AVG(u.avg_speed_ms) * 3.6)::numeric, 2)::float8 AS value"},
+	"avg_power":       {units: "ROUND(AVG(u.avg_power_w)::numeric, 1)::float8 AS value"},
 }
 
 // overTime returns the parts of a query for the metric that is not grouped by
@@ -57,10 +70,10 @@ func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string)
 			keys += ", u.sub_type"
 			order += ", u.sport_type, u.sub_type NULLS LAST"
 		}
-		return sql + fmt.Sprintf("SELECT %s, %s AS value, COUNT(DISTINCT u.outing_id) AS activity_count FROM units u WHERE %s GROUP BY %s ORDER BY %s", label, m.units, filter.UnitWithSportSQL(), keys, order)
+		return sql + fmt.Sprintf("SELECT %s, %s, COUNT(DISTINCT u.outing_id) AS activity_count FROM units u WHERE %s GROUP BY %s ORDER BY %s", label, m.units, filter.UnitWithSportSQL(), keys, order)
 	}
 	from, start, value, count := m.overTime(filter)
-	values := fmt.Sprintf("%s AS value, %s AS activity_count FROM %s", value, count, from)
+	values := fmt.Sprintf("%s, %s AS activity_count FROM %s", value, count, from)
 	if group == "none" {
 		return sql + "SELECT " + values
 	}
@@ -164,22 +177,22 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 		prefix = outingTitleMatches(pattern, true) + ", "
 	}
 	sql := "WITH " + prefix + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
-		fmt.Sprintf("SELECT id,outing_id, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
-		"SELECT " + activityRowColumns(pattern, "ranked.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
-		"a.distance_m, a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, a.elevation_gain_m, " +
+		fmt.Sprintf("SELECT id, outing_id, net_distance_m, net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
+		"SELECT " + activityRowColumns(pattern, "net.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
+		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, " +
 		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", " +
 		recordValueSQL[recordType] + " AS record_value " +
-		"FROM ranked JOIN activities a ON a.id = ranked.id ORDER BY ranked.position"
+		"FROM ranked net JOIN activities a ON a.id = net.id ORDER BY net.position"
 	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
 func buildComparePeriodSQL(userID string, period activityDates, criteria activitySelectionCriteria) (string, []any) {
 	filter, _ := outingFilterForPeriod(database.CountingTotals, criteria, period.bounds(nil))
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
-		"ROUND((COALESCE(SUM(o.distance_m), 0) / 1000.0)::numeric, 1)::float8 AS total_distance_km, " +
+		activitySumSQL("total_distance_km", "o", "distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +
 		"(SELECT ROUND(AVG(u.avg_heart_rate)::numeric, 1)::float8 FROM units u WHERE " + filter.UnitWithSportSQL() + ") AS avg_heart_rate, " +
-		"ROUND(COALESCE(SUM(o.elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
+		activitySumSQL("total_elevation_m", "o", "elevation_gain_m", elevationThresholdM, "ROUND(%s::numeric, 0)::float8") + " " +
 		"FROM outings o"
 	return sql, filter.QueryArgs(userID)
 }

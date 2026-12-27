@@ -148,6 +148,51 @@ func (f OutingFilter) UnitWithSportSQL() string {
 	return "u" + hasSportSQL
 }
 
+// Only a real leg inherits the switch of its parent. A fusion source does not.
+const outingParentJoinSQL = `
+		LEFT JOIN LATERAL (
+			SELECT parent.id, parent.started_at, parent.exclude_lift_subtraction FROM activities parent
+			WHERE a.parent_id IS NOT NULL AND parent.id = a.parent_id AND parent.user_id IS NOT DISTINCT FROM a.user_id
+			  AND ` + multisportParentIDSQL + ` IS NOT NULL
+			OFFSET 0
+		) whole ON true`
+
+type liftMeasure struct {
+	value, lift string
+}
+
+var liftMeasures = []liftMeasure{
+	{"distance_m", "lift_distance_m"},
+	{"elevation_gain_m", "lift_ascent_m"},
+	{"elevation_loss_m", "lift_descent_m"},
+}
+
+// The deduction is bounded per unit, including a leg with no measurement.
+func (m liftMeasure) deductionSQL() string {
+	return fmt.Sprintf(`CASE WHEN a.exclude_lift_subtraction OR whole.exclude_lift_subtraction THEN 0
+ ELSE LEAST(COALESCE(a.%s, 0), COALESCE(a.%s, 0)) END`, m.value, m.lift)
+}
+
+// ActivityNetJoinSQL adds net values for an individual activity a, including
+// excluded recordings. Unlike statistics, a whole starts with its own totals.
+// Deduct the lifts of all its legs, or its own lifts if it has no legs.
+func ActivityNetJoinSQL() string {
+	var legs, values []string
+	for _, m := range liftMeasures {
+		legs = append(legs, "SUM("+m.deductionSQL()+") AS "+m.value)
+		values = append(values, fmt.Sprintf(`CASE WHEN a.%[1]s IS NOT NULL THEN
+  GREATEST(0, a.%[1]s - COALESCE(legs.%[1]s, %[2]s)) END AS net_%[1]s`, m.value, m.deductionSQL()))
+	}
+	return outingParentJoinSQL + `
+ CROSS JOIN LATERAL (
+  SELECT ` + strings.Join(legs, ", ") + `
+  FROM (SELECT a.id, a.user_id, a.exclude_lift_subtraction) whole
+  JOIN activities a ON a.parent_id = whole.id AND a.user_id = whole.user_id
+  WHERE ` + multisportParentIDSQL + ` IS NOT NULL
+ ) legs
+ CROSS JOIN LATERAL (SELECT ` + strings.Join(values, ", ") + `) net `
+}
+
 // CountedOutingsSQL returns the common table expressions, without WITH, on which
 // all statistics are based. $1 is the id of the user, the arguments of the
 // filter follow.
@@ -171,10 +216,6 @@ func (f OutingFilter) UnitWithSportSQL() string {
 // after a large import the planner expects a single row and would compare every
 // activity with every other.
 func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
-	const (
-		keepsLifts = `(COALESCE(a.exclude_lift_subtraction, false) OR COALESCE(whole.exclude_lift_subtraction, false))`
-		net        = `GREATEST(0, COALESCE(a.%s, 0) - CASE WHEN ` + keepsLifts + ` THEN 0 ELSE COALESCE(a.%s, 0) END) AS %s`
-	)
 	zone := "a.timezone"
 	if f.unknownZones != "" {
 		zone = "CASE WHEN a.timezone <> ALL(" + f.unknownZones + "::text[]) THEN a.timezone END"
@@ -197,10 +238,11 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.total_calories, a.tss,
 		       a.lift_count, a.lift_distance_m, a.lift_ascent_m, a.lift_descent_m,
-		       ` + fmt.Sprintf(net, "distance_m", "lift_distance_m", "net_distance_m") + `,
-		       ` + fmt.Sprintf(net, "elevation_gain_m", "lift_ascent_m", "net_elevation_gain_m") + `,
-		       ` + fmt.Sprintf(net, "elevation_loss_m", "lift_descent_m", "net_elevation_loss_m") + `,
-		       (((a.id, COALESCE(whole.id, a.id)) IN (
+`)
+	for _, m := range liftMeasures {
+		fmt.Fprintf(&sql, "\t\t       GREATEST(0, COALESCE(a.%[1]s, 0) - %[2]s) AS net_%[1]s,\n", m.value, m.deductionSQL())
+	}
+	sql.WriteString(`		       (((a.id, COALESCE(whole.id, a.id)) IN (
 		           SELECT counted.activity_id, counted.outing_id FROM skadia_counted_activities counted
 		           WHERE counted.user_id = $1 AND counted.is_unit AND counted.` + countingAreaColumns[area] + countedOnly + `
 		       ))`)
@@ -215,13 +257,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	}
 	// The gate on parent_id keeps other activities from looking for a parent.
 	sql.WriteString(`
-		FROM activities a
-		LEFT JOIN LATERAL (
-			SELECT parent.id, parent.started_at, parent.exclude_lift_subtraction FROM activities parent
-			WHERE a.parent_id IS NOT NULL AND parent.id = a.parent_id AND parent.user_id IS NOT DISTINCT FROM a.user_id
-			  AND ` + multisportParentIDSQL + ` IS NOT NULL
-			OFFSET 0
-		) whole ON true
+		FROM activities a` + outingParentJoinSQL + `
 		WHERE a.user_id = $1` + activitiesOnly + `
 	), outings AS MATERIALIZED (
 		SELECT * FROM (

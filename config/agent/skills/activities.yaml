@@ -17,6 +17,7 @@ domain_knowledge: |
   - Moving time: moving_time_s, without standstill
   - Device timer: timer_time_s, without paused recording; NULL = unknown, 0 = timer never ran
   - Distance: distance_m / 1000 = km
+  - Activity tools subtract lifts from distance/ascent by default. Raw SQL columns, time, filters, records and *_with_lifts include lifts.
   - Sport types: running, cycling, hiking, walking, swimming,
     skiing, alpine_skiing, cross_country_skiing, strength_training,
     mountaineering, paddling, canoeing
@@ -54,3 +55,7 @@ few_shot_examples:
     tool: query_activities
     args: '{"title_search": "Lake Loop", "date_from": "2026-04-01", "date_to": "2026-04-30"}'
     answer: "Morning Ride on April 6 matched the title Lake Loop."
+  - q: "How far did I ski downhill on March 2, 2026?"
+    tool: aggregate_stats
+    args: '{"metric":"total_distance","sport_type":"alpine_skiing","date_from":"2026-03-02","date_to":"2026-03-02"}'
+    answer: "You skied 32 km, or 40 km including lifts."

@@ -83,6 +83,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The chat assistant now shows distance and climbing without lift rides unless you keep them in your totals. It also shows recorded values when the difference reaches 100 m of distance or 1 m of elevation. Distance filters, sorting, records and duration still include lifts.
 - The import settings now explain when Skadia suggests two recordings as the same trip and when it groups them automatically. Notifications and background jobs use the same terms as the Recording groups page, and the notification no longer shows a count.
 - New FIT recordings can fill empty profile fields however you import them. New recordings and Garmin or Strava exports no longer raise a maximum heart rate already in your profile. Weight, heart rate and power thresholds come only from the last 12 months. Birth year uses your age at the time of recording. Account imports use the newest recording available for each missing value after importing the export profile. Deselecting that profile also skips values from recordings.
 - Before you change a tag location in chat, the confirmation shows how many recordings are directly linked, the proposed changes and what an external weather service may receive. Removing the location is shown separately.
