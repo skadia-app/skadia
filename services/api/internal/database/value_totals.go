@@ -155,6 +155,8 @@ func (f *FileTotals) finite() *FileTotals {
 
 // TotalsOptions control one ApplyActivityTotals call.
 type TotalsOptions struct {
+	// Recording identifies a recheck that this totals pass fulfills.
+	Recording RecordingWrite
 	// File carries new file values; nil re-evaluates the stored ones.
 	File *FileTotals
 	// ReplacedFile: File comes from a different file (re-import); auto and
@@ -259,6 +261,9 @@ func (db *DB) ApplyActivityTotals(ctx context.Context, activityID string, opt To
 		return err
 	})
 	if err != nil {
+		if !opt.Recording.requestedAt.IsZero() {
+			db.resumeRecordingRecheck(ctx, activityID, opt.Recording.requestedAt)
+		}
 		return TotalsChange{}, err
 	}
 	if err := db.AfterTotalsChange(ctx, ch); err != nil {
@@ -371,6 +376,13 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 		return ch, err
 	}
 	ch.UserID, ch.ParentID = p.Act.UserID, p.Act.ParentID
+	// Enqueuing derived results below advances requested_at. Retire only
+	// the recording request we checked before that change, in this transaction.
+	if !opt.Recording.requestedAt.IsZero() {
+		if err := finishValueRecheckTx(ctx, tx, activityID, opt.Recording.requestedAt); err != nil {
+			return ch, err
+		}
+	}
 	if p.Act.IsParent {
 		return ch, nil
 	}

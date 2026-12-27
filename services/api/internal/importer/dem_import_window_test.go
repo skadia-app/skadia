@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -182,7 +183,7 @@ func TestImportValueDecisions_TotalsCallAfterInterleavedStreamWrite(t *testing.T
 		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other, other.Streams); err != nil {
 			t.Fatalf("interleaved stream write: %v", err)
 		}
-		if err := e.svc.applyImportedTotals(e.ctx, id, data); err != nil {
+		if err := e.svc.applyImportedTotals(e.ctx, id, data, database.RecordingWrite{}); err != nil {
 			t.Fatalf("applyImportedTotals: %v", err)
 		}
 		e.iwdWantModel(id, "after the import's totals call", demElev)
@@ -216,7 +217,7 @@ func TestImportValueDecisions_TotalsCallAfterInterleavedStreamWrite(t *testing.T
 		if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, other, other.Streams); err != nil {
 			t.Fatalf("interleaved stream write: %v", err)
 		}
-		if err := e.svc.applyImportedTotals(e.ctx, id, data); err != nil {
+		if err := e.svc.applyImportedTotals(e.ctx, id, data, database.RecordingWrite{}); err != nil {
 			t.Fatalf("applyImportedTotals: %v", err)
 		}
 		e.iwdWantRecorded(id, "after the import's totals call", recorded, ref)
@@ -240,6 +241,18 @@ func TestImportValueDecisions_DEMTotalsFailureStoresRecordedAltitude(t *testing.
 	}
 	e.iwdWantModel(id, "dem applied", demElev)
 
+	t.Cleanup(func() { replaceStreamsTotalsFault = nil })
+	replaceStreamsTotalsFault = func(st database.DEMStreamState) error {
+		if st != database.DEMStreamApplied {
+			t.Fatalf("deadlock triggered elevation fallback: %v", st)
+		}
+		return &pgconn.PgError{Code: "40P01"}
+	}
+	blocked, _ := e.iwdReimport(id, ref)
+	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, blocked, blocked.Streams); !database.IsDeadlock(err) {
+		t.Fatalf("expected deadlock after retries: %v", err)
+	}
+	e.iwdWantModel(id, "after exhausted retries", demElev)
 	var calls []database.DEMStreamState
 	fail := map[database.DEMStreamState]bool{database.DEMStreamApplied: true}
 	replaceStreamsTotalsFault = func(st database.DEMStreamState) error {
@@ -249,8 +262,6 @@ func TestImportValueDecisions_DEMTotalsFailureStoresRecordedAltitude(t *testing.
 		}
 		return nil
 	}
-	t.Cleanup(func() { replaceStreamsTotalsFault = nil })
-
 	data, recorded := e.iwdReimport(id, ref)
 	if err := e.svc.replaceParsedStreams(e.ctx, id, e.user, data, data.Streams); err != nil {
 		t.Fatalf("replaceParsedStreams: %v", err)

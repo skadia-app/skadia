@@ -28,8 +28,12 @@ func (db *DB) InsertDeveloperApps(ctx context.Context, activityID string, apps [
 	if len(apps) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueDeveloperApps(batch, activityID, apps)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueDeveloperApps(batch *pgx.Batch, activityID string, apps []model.DeveloperAppRecord) {
 	for _, app := range apps {
 		batch.Queue(`
 			INSERT INTO activity_developer_apps (activity_id, application_id, app_name, app_category, serial_number)
@@ -44,16 +48,6 @@ func (db *DB) InsertDeveloperApps(ctx context.Context, activityID string, apps [
 			nilIfEmpty(app.SerialNumber),
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range apps {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert developer app: %w", err)
-		}
-	}
-	return nil
 }
 
 // DeleteDeveloperApps removes all developer app records for an activity.

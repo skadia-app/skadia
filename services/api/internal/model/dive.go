@@ -13,8 +13,8 @@ type DiveSettings struct {
 	Po2Critical           float64 `json:"po2_critical"`
 	Po2Deco               float64 `json:"po2_deco"`
 	SafetyStopEnabled     bool    `json:"safety_stop_enabled"`
-	SafetyStopTimeS       int     `json:"safety_stop_time_s"`
-	RepeatDiveIntervalS   int     `json:"repeat_dive_interval_s"`
+	SafetyStopTimeS       *int    `json:"safety_stop_time_s,omitempty"`
+	RepeatDiveIntervalS   *int    `json:"repeat_dive_interval_s,omitempty"`
 	CcrLowSetpoint        float64 `json:"ccr_low_setpoint"`
 	CcrLowSetpointDepthM  float64 `json:"ccr_low_setpoint_depth_m"`
 	CcrHighSetpoint       float64 `json:"ccr_high_setpoint"`

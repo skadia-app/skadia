@@ -148,22 +148,20 @@ func (db *DB) InsertRRIntervals(ctx context.Context, activityID string, interval
 		return nil
 	}
 
-	if _, err := db.Pool.Exec(ctx,
-		`DELETE FROM activity_rr_intervals WHERE activity_id = $1`, activityID,
-	); err != nil {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return replaceRRIntervalsTx(ctx, tx, activityID, intervals)
+	})
+}
+
+func replaceRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, intervals []uint16) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_rr_intervals WHERE activity_id = $1`, activityID); err != nil {
 		return fmt.Errorf("delete rr intervals: %w", err)
 	}
-
-	rows := make([][]any, len(intervals))
-	for i, rr := range intervals {
-		rows[i] = []any{activityID, i, int16(rr)}
+	if len(intervals) == 0 {
+		return nil
 	}
-
-	_, err := db.Pool.CopyFrom(ctx,
-		pgx.Identifier{"activity_rr_intervals"},
-		[]string{"activity_id", "seq", "rr_ms"},
-		pgx.CopyFromRows(rows),
-	)
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"activity_rr_intervals"}, []string{"activity_id", "seq", "rr_ms"},
+		pgx.CopyFromSlice(len(intervals), func(i int) ([]any, error) { return []any{activityID, i, int16(intervals[i])}, nil }))
 	if err != nil {
 		return fmt.Errorf("copy rr intervals: %w", err)
 	}

@@ -26,6 +26,14 @@ func intPtr[To int16 | int32, From fitInteger](raw, invalid From) *To {
 	return new(To(raw))
 }
 
+// detailInt omits unsigned values that would wrap in a signed detail column.
+func detailInt[To int16 | int32, From fitInteger](raw, invalid From) *To {
+	if int64(To(raw)) != int64(raw) {
+		return nil
+	}
+	return intPtr[To](raw, invalid)
+}
+
 // scaledPtr takes a converted value that is NaN if the raw value was the
 // invalid marker, as Scaled accessors and semicircles.ToDegrees return it, and
 // returns nil in that case.
@@ -86,14 +94,19 @@ func enumName[T interface {
 	return strings.ToLower(value.String())
 }
 
-// widenInts converts an array of raw values. Elements are not checked for the
-// invalid marker. A missing array stays nil, an empty one stays empty.
-func widenInts[To int16 | int32, From uint8 | uint16](raw []From) []To {
+// Preserve positions in parallel arrays. Use the unknown marker for an
+// element that cannot fit in the destination type.
+// A missing array stays nil, an empty one stays empty.
+func widenInts[To int16 | int32, From ~uint8 | ~uint16](raw []From) []To {
 	if raw == nil {
 		return nil
 	}
 	out := make([]To, len(raw))
 	for i, v := range raw {
+		if int64(To(v)) != int64(v) {
+			out[i] = -1
+			continue
+		}
 		out[i] = To(v)
 	}
 	return out

@@ -1290,8 +1290,8 @@ export interface DiveSettings {
   po2_critical: number
   po2_deco: number
   safety_stop_enabled: boolean
-  safety_stop_time_s: number
-  repeat_dive_interval_s: number
+  safety_stop_time_s?: number
+  repeat_dive_interval_s?: number
   ccr_low_setpoint: number
   ccr_low_setpoint_depth_m: number
   ccr_high_setpoint: number

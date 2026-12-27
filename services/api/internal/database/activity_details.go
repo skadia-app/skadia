@@ -35,12 +35,19 @@ func writeLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model
 		return nil
 	}
 	batch := &pgx.Batch{}
+	if replace {
+		batch.Queue("DELETE FROM activity_laps WHERE activity_id = $1", activityID)
+	}
+	queueLaps(batch, activityID, laps, replace)
+	return tx.SendBatch(ctx, batch).Close()
+}
+
+func queueLaps(batch *pgx.Batch, activityID string, laps []model.LapRecord, replace bool) {
 	conflict := ` ON CONFLICT (activity_id,message_index) DO UPDATE SET
    start_time=EXCLUDED.start_time, end_time=EXCLUDED.end_time,
    total_elapsed_time_s=EXCLUDED.total_elapsed_time_s,
    total_timer_time_s=EXCLUDED.total_timer_time_s`
 	if replace {
-		batch.Queue(`DELETE FROM activity_laps WHERE activity_id = $1`, activityID)
 		conflict = ""
 	}
 	insert := `INSERT INTO activity_laps (` + lapColumnsSQL + `, activity_id)
@@ -48,16 +55,6 @@ func writeLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model
 	for i := range laps {
 		batch.Queue(insert, append(lapInsertValues(&laps[i]), activityID)...)
 	}
-
-	br := tx.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range batch.Len() {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert lap: %w", err)
-		}
-	}
-	return nil
 }
 
 func (db *DB) GetLaps(ctx context.Context, activityID string) ([]model.LapResponse, error) {
@@ -94,22 +91,18 @@ func getLaps(ctx context.Context, q Querier, activityID string) ([]model.LapResp
 	return result, nil
 }
 
-func (db *DB) DeleteLaps(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_laps WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete laps: %w", err)
-	}
-	return nil
-}
-
 // --- Splits ---
 
 func (db *DB) InsertSplits(ctx context.Context, activityID string, splits []model.SplitRecord) error {
 	if len(splits) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueSplits(batch, activityID, splits)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueSplits(batch *pgx.Batch, activityID string, splits []model.SplitRecord) {
 	for _, s := range splits {
 		batch.Queue(`
 			INSERT INTO activity_splits (
@@ -133,22 +126,12 @@ func (db *DB) InsertSplits(ctx context.Context, activityID string, splits []mode
 			activityID, s.MessageIndex, nilIfEmpty(s.SplitType),
 			nilIfZeroTime(s.StartTime), nilIfZeroTime(s.EndTime),
 			nilIfZeroF64(s.TotalElapsedTimeS), nilIfZeroF64(s.TotalTimerTimeS), nilIfZeroF64(s.TotalMovingTimeS),
-			nilIfZeroF64(s.TotalDistanceM), nilIfZeroInt(s.TotalAscentM), nilIfZeroInt(s.TotalDescentM), nilIfZeroInt(s.TotalCalories),
+			nilIfZeroF64(s.TotalDistanceM), nilIfZeroInt(s.TotalAscentM), nilIfZeroInt(s.TotalDescentM), recordingCount(s.TotalCalories),
 			nilIfZeroF64(s.AvgSpeedMS), nilIfZeroF64(s.MaxSpeedMS), nilIfZeroF64(s.AvgVertSpeedMS),
 			nilIfZeroF64(s.StartLat), nilIfZeroF64(s.StartLng), nilIfZeroF64(s.EndLat), nilIfZeroF64(s.EndLng),
 			nilIfZeroF64(s.StartElevationM),
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range splits {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert split: %w", err)
-		}
-	}
-	return nil
 }
 
 func (db *DB) GetSplits(ctx context.Context, activityID string) ([]model.SplitResponse, error) {
@@ -218,22 +201,18 @@ func (db *DB) UpdateSplitClimbingGrade(ctx context.Context, activityID, splitID 
 	return tag.RowsAffected() > 0, nil
 }
 
-func (db *DB) DeleteSplits(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_splits WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete splits: %w", err)
-	}
-	return nil
-}
-
 // --- Split Summaries ---
 
 func (db *DB) InsertSplitSummaries(ctx context.Context, activityID string, summaries []model.SplitSummaryRecord) error {
 	if len(summaries) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueSplitSummaries(batch, activityID, summaries)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueSplitSummaries(batch *pgx.Batch, activityID string, summaries []model.SplitSummaryRecord) {
 	for _, s := range summaries {
 		batch.Queue(`
 			INSERT INTO activity_split_summaries (
@@ -251,21 +230,11 @@ func (db *DB) InsertSplitSummaries(ctx context.Context, activityID string, summa
 			)`,
 			activityID, s.MessageIndex, nilIfEmpty(s.SplitType), nilIfZeroInt(s.NumSplits),
 			nilIfZeroF64(s.TotalTimerTimeS), nilIfZeroF64(s.TotalMovingTimeS),
-			nilIfZeroF64(s.TotalDistanceM), nilIfZeroInt(s.TotalAscentM), nilIfZeroInt(s.TotalDescentM), nilIfZeroInt(s.TotalCalories),
+			nilIfZeroF64(s.TotalDistanceM), nilIfZeroInt(s.TotalAscentM), nilIfZeroInt(s.TotalDescentM), recordingCount(s.TotalCalories),
 			nilIfZeroF64(s.AvgSpeedMS), nilIfZeroF64(s.MaxSpeedMS), nilIfZeroF64(s.AvgVertSpeedMS),
 			nilIfZeroInt(s.AvgHeartRate), nilIfZeroInt(s.MaxHeartRate),
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range summaries {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert split summary: %w", err)
-		}
-	}
-	return nil
 }
 
 func (db *DB) GetSplitSummaries(ctx context.Context, activityID string) ([]model.SplitSummaryResponse, error) {
@@ -316,22 +285,18 @@ func getSplitSummaries(ctx context.Context, q Querier, activityID string) ([]mod
 	return result, nil
 }
 
-func (db *DB) DeleteSplitSummaries(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_split_summaries WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete split summaries: %w", err)
-	}
-	return nil
-}
-
 // --- Lengths ---
 
 func (db *DB) InsertLengths(ctx context.Context, activityID string, lengths []model.LengthRecord) error {
 	if len(lengths) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueLengths(batch, activityID, lengths)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueLengths(batch *pgx.Batch, activityID string, lengths []model.LengthRecord) {
 	for _, l := range lengths {
 		batch.Queue(`
 			INSERT INTO activity_lengths (
@@ -357,16 +322,6 @@ func (db *DB) InsertLengths(ctx context.Context, activityID string, lengths []mo
 			l.StrokeCount,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range lengths {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert length: %w", err)
-		}
-	}
-	return nil
 }
 
 func getLengths(ctx context.Context, tx pgx.Tx, activityID string) ([]model.LengthResponse, error) {
@@ -416,22 +371,18 @@ func getLengths(ctx context.Context, tx pgx.Tx, activityID string) ([]model.Leng
 	return result, nil
 }
 
-func (db *DB) DeleteLengths(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_lengths WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete lengths: %w", err)
-	}
-	return nil
-}
-
 // --- ClimbPro Events ---
 
 func (db *DB) InsertClimbProEvents(ctx context.Context, activityID string, events []model.ClimbProEventRecord) error {
 	if len(events) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueClimbProEvents(batch, activityID, events)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueClimbProEvents(batch *pgx.Batch, activityID string, events []model.ClimbProEventRecord) {
 	for _, e := range events {
 		batch.Queue(`
 			INSERT INTO activity_climb_pro_events (
@@ -444,16 +395,6 @@ func (db *DB) InsertClimbProEvents(ctx context.Context, activityID string, event
 			nilIfZeroF64(e.Lat), nilIfZeroF64(e.Lng),
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range events {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert climb pro event: %w", err)
-		}
-	}
-	return nil
 }
 
 func getClimbProEvents(ctx context.Context, tx pgx.Tx, activityID string) ([]model.ClimbProEventResponse, error) {
@@ -494,14 +435,6 @@ func getClimbProEvents(ctx context.Context, tx pgx.Tx, activityID string) ([]mod
 		result = []model.ClimbProEventResponse{}
 	}
 	return result, nil
-}
-
-func (db *DB) DeleteClimbProEvents(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_climb_pro_events WHERE activity_id = $1`, activityID)
-	if err != nil {
-		return fmt.Errorf("delete climb pro events: %w", err)
-	}
-	return nil
 }
 
 // UpdateLapPower replaces the power of the stored laps and segment laps of an

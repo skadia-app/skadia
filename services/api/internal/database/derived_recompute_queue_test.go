@@ -532,10 +532,15 @@ func TestDerivedRecompute_FusionDelay(t *testing.T) {
 	recheck()
 	waits("check of a member", true)
 	setWait(0, "1 minute")
-	if it, err := e.db.StartFusionRecompute(e.ctx, e.user, merged); err != nil || it == nil || !it.RecheckTotals {
+	it, err := e.db.StartFusionRecompute(e.ctx, e.user, merged)
+	if err != nil || it == nil || !it.RecheckTotals {
 		t.Fatalf("start: %+v, %v", it, err)
 	}
 	waits("process started", true)
+	if _, err := e.db.RecheckQueuedTotals(e.ctx, *it); err != nil {
+		t.Fatal(err)
+	}
+	waits("totals checked during the merge", true)
 	if err := e.db.EndFusionDelay(e.ctx, e.user, merged); err != nil {
 		t.Fatal(err)
 	}

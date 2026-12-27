@@ -28,9 +28,14 @@ const (
 // (StartFusionRecompute). Normally both are done long before.
 const fusionRecomputeDelay = 10 * time.Minute
 
-// fusionDelaySQL is the wait that a merge set for the queue row q, or NULL. Every
-// other wait follows a failure and comes with attempts.
-const fusionDelaySQL = `CASE WHEN q.attempts = 0 THEN q.retry_at END`
+// A recording writer defers its recheck until the same recovery deadline
+// as an interrupted import. Anchor it to the request so a merge can keep
+// its own delay and a newer request can drop the recording delay.
+const recordingRecoverySQL = `q.requested_at + interval '1 hour'`
+
+// A merge sets its own deadline from the wall clock. Other waits after
+// a failure come with attempts.
+const fusionDelaySQL = `CASE WHEN q.attempts = 0 AND q.retry_at <> ` + recordingRecoverySQL + ` THEN q.retry_at END`
 
 // DerivedRecomputeItem is a claimed queue row. RequestedAt identifies the
 // request: FinishDerivedRecompute and RecheckQueuedTotals act only on a row

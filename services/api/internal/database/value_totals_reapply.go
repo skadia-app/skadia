@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -49,8 +50,9 @@ func (db *DB) notifyValueTotalsChanged(ctx context.Context, ch TotalsChange) {
 // RecheckQueuedTotals before the derived recompute. A crash or restart
 // between the commit and the re-check loses nothing: the row stays, and the
 // lease runner's sweep (EnsureDerivedRecomputeJobs) starts the job in any
-// API process. After the commit the caller calls StartQueuedRecompute,
-// which only shortens the wait.
+// API process. Most callers use StartQueuedRecompute after commit to
+// shorten the wait. Recording writers apply totals themselves and wake
+// the job only if that transaction fails.
 
 // enqueueValueRecheckTx queues a re-check of the governed totals of the
 // activities whose ids the query sel returns (sel takes args), in tx. A
@@ -360,19 +362,7 @@ func (db *DB) RecheckQueuedTotals(ctx context.Context, item DerivedRecomputeItem
 				return fmt.Errorf("record re-check: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM activity_derived_recompute_queue
-			WHERE activity_id = $1 AND requested_at = $2 AND NOT recompute_derived`,
-			item.ActivityID, item.RequestedAt); err != nil {
-			return fmt.Errorf("record re-check: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE activity_derived_recompute_queue SET recheck_totals = false
-			WHERE activity_id = $1 AND requested_at = $2`,
-			item.ActivityID, item.RequestedAt); err != nil {
-			return fmt.Errorf("record re-check: %w", err)
-		}
-		return nil
+		return finishValueRecheckTx(ctx, tx, item.ActivityID, item.RequestedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Deleted meanwhile; the delete cascaded to the queue row.
@@ -403,4 +393,36 @@ func (db *DB) recordingGroupMemberIDs(ctx context.Context, q Querier, groupID st
 		return nil, fmt.Errorf("load recording group members: %w", err)
 	}
 	return ids, nil
+}
+
+// Clear only the request observed by this writer. A later request, or a
+// separate request for derived results, must survive the totals pass.
+func finishValueRecheckTx(ctx context.Context, tx pgx.Tx, id string, at time.Time) error {
+	if _, err := tx.Exec(ctx, `
+			DELETE FROM activity_derived_recompute_queue
+			WHERE activity_id = $1 AND requested_at = $2 AND NOT recompute_derived`,
+		id, at); err != nil {
+		return fmt.Errorf("record re-check: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+			UPDATE activity_derived_recompute_queue q SET recheck_totals = false,
+			    retry_at = NULLIF(q.retry_at, `+recordingRecoverySQL+`)
+			WHERE activity_id = $1 AND requested_at = $2`,
+		id, at); err != nil {
+		return fmt.Errorf("record re-check: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) resumeRecordingRecheck(ctx context.Context, id string, at time.Time) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var user string
+	err := db.Pool.QueryRow(ctx, `UPDATE activity_derived_recompute_queue SET retry_at=NULL
+ WHERE activity_id=$1 AND requested_at=$2 RETURNING user_id`, id, at).Scan(&user)
+	if err == nil {
+		db.StartQueuedRecompute(ctx, user)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("could not resume recording check; the sweep will retry")
+	}
 }

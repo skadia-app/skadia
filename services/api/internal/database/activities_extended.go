@@ -72,12 +72,15 @@ func getTimeInZones(ctx context.Context, q dbQueryer, activityID string, lapID *
 // of the recording keeps that of the activity: the recording has it only as a
 // whole (model.PartOfRecording).
 func (db *DB) DeleteRecordedTimeInZones(ctx context.Context, activityID string, partial bool) error {
-	if _, err := db.Pool.Exec(ctx, `
+	batch := &pgx.Batch{}
+	queueDeleteRecordedTimeInZones(batch, activityID, partial)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueDeleteRecordedTimeInZones(batch *pgx.Batch, activityID string, partial bool) {
+	batch.Queue(`
 		DELETE FROM activity_time_in_zone
-		WHERE activity_id = $1 AND (NOT $2 OR lap_id IS NOT NULL OR segment_lap_id IS NOT NULL)`, activityID, partial); err != nil {
-		return fmt.Errorf("delete time in zones: %w", err)
-	}
-	return nil
+		WHERE activity_id = $1 AND (NOT $2 OR lap_id IS NOT NULL OR segment_lap_id IS NOT NULL)`, activityID, partial)
 }
 
 // SaveTimeInZones replaces time-in-zone data for a given scope (activity + optional lap/segment_lap).
@@ -96,7 +99,11 @@ func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *str
 		activityID, lapID, segmentLapID,
 	)
 
-	// INSERT new zones.
+	queueTimeInZones(batch, activityID, lapID, segmentLapID, zones)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueTimeInZones(batch *pgx.Batch, activityID string, lapID, segmentLapID *string, zones []model.TimeInZoneData) {
 	for _, z := range zones {
 		var zoneHigh *float64
 		if z.ZoneHigh > 0 {
@@ -109,17 +116,6 @@ func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *str
 			activityID, z.ZoneType, z.ZoneIndex, zoneHigh, z.Seconds, lapID, segmentLapID,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	// Exec DELETE + all INSERTs.
-	for range 1 + len(zones) {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("save time in zone: %w", err)
-		}
-	}
-	return nil
 }
 
 // ForEachPowerStream calls fn with the time-ordered samples of every

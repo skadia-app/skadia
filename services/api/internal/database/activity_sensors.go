@@ -18,8 +18,12 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 	if len(sensors) == 0 {
 		return nil
 	}
-
 	batch := &pgx.Batch{}
+	queueSensors(batch, activityID, sensors)
+	return db.Pool.SendBatch(ctx, batch).Close()
+}
+
+func queueSensors(batch *pgx.Batch, activityID string, sensors []model.SensorRecord) {
 	for _, s := range sensors {
 		batch.Queue(`
 			INSERT INTO activity_sensors (
@@ -35,19 +39,9 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 			nilIfEmpty(s.GarminProduct), nilIfZeroI32(s.GarminProductID),
 			nilIfEmpty(s.ProductName), nilIfZeroF64(s.SoftwareVersion),
 			nilIfZeroI16(s.HardwareVersion),
-			nilIfEmpty(s.BatteryStatus), nilIfZeroF64(s.BatteryVoltage),
+			nilIfEmpty(s.BatteryStatus), recordingVoltage(s.BatteryVoltage),
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range sensors {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert sensor: %w", err)
-		}
-	}
-	return nil
 }
 
 func (db *DB) GetSensors(ctx context.Context, activityID string) ([]model.SensorResponse, error) {

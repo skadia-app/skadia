@@ -52,36 +52,10 @@ func ExtractSets(sets []*mesgdef.Set) []model.SetRecord {
 			rec.WeightKg = &v
 		}
 
-		// WeightDisplayUnit
-		if s.WeightDisplayUnit != typedef.FitBaseUnitInvalid {
-			v := int16(s.WeightDisplayUnit)
-			rec.WeightDisplayUnit = &v
-		}
-
-		// ExerciseCategories
-		if len(s.Category) > 0 {
-			cats := make([]int16, len(s.Category))
-			for i, c := range s.Category {
-				cats[i] = int16(c)
-			}
-			rec.ExerciseCategories = cats
-		}
-
-		// ExerciseSubtypes
-		if len(s.CategorySubtype) > 0 {
-			subs := make([]int16, len(s.CategorySubtype))
-			for i, v := range s.CategorySubtype {
-				subs[i] = int16(v)
-			}
-			rec.ExerciseSubtypes = subs
-		}
-
-		// WktStepIndex
-		if s.WktStepIndex != typedef.MessageIndexInvalid {
-			v := int16(s.WktStepIndex)
-			rec.WktStepIndex = &v
-		}
-
+		rec.WeightDisplayUnit = detailInt[int16](s.WeightDisplayUnit, typedef.FitBaseUnitInvalid)
+		rec.ExerciseCategories = widenInts[int16](s.Category)
+		rec.ExerciseSubtypes = widenInts[int16](s.CategorySubtype)
+		rec.WktStepIndex = detailInt[int16](s.WktStepIndex, typedef.MessageIndexInvalid)
 		result = append(result, rec)
 	}
 

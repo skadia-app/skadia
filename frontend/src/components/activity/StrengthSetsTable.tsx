@@ -49,7 +49,7 @@ interface StrengthSetTranslator {
 }
 
 function exerciseLabel(categories: number[] | undefined, t: StrengthSetTranslator): string {
-  if (!categories?.length) return t('activityDetail.strengthSets.unknown')
+  if (!categories?.length || categories[0] < 0) return t('activityDetail.strengthSets.unknown')
   const key = EXERCISE_LABEL_KEYS[categories[0]]
   return key
     ? t(`activityDetail.strengthSets.exercises.${key}`)
