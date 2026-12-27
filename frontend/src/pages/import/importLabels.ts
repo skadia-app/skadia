@@ -200,21 +200,29 @@ export function importJobErrorLabel(message: string, t: TFunction): string {
 
 export function importConflictStrategyOptions(
   t: TFunction,
+  context: 'import' | 'settings' = 'import',
 ): Array<{ value: ConflictStrategy; label: string; desc: string }> {
   return [
     {
       value: 'enrich_missing',
-      label: t('importsPage.conflict.enrichMissing.label'),
+      label:
+        context === 'settings'
+          ? t('settingsPage.import.conflict.enrichMissingRecommended')
+          : t('importsPage.conflict.enrichMissing.label'),
       desc: t('importsPage.conflict.enrichMissing.desc'),
     },
     {
       value: 'replace_all',
-      label: t('importsPage.conflict.replaceAll.label'),
+      label:
+        context === 'settings'
+          ? t('settingsPage.import.conflict.replaceAlways')
+          : t('importsPage.conflict.replaceAll.label'),
       desc: t('importsPage.conflict.replaceAll.desc'),
     },
     {
       value: 'skip',
-      label: t('importsPage.conflict.skip.label'),
+      label:
+        context === 'settings' ? t('settingsPage.import.conflict.skipAlways') : t('importsPage.conflict.skip.label'),
       desc: t('importsPage.conflict.skip.desc'),
     },
   ]
