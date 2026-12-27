@@ -13,11 +13,11 @@ import (
 // A run rebuilds one account from the beginning. A newer request gets its
 // own run, including when it arrives between the last write and completion.
 func (h *Handler) runPrivacyTracksJob(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-	if problem := userLeaseJobProblem(job); problem != "" {
-		return h.failUserLeaseJob(ctx, job, workerID, problem)
+	run, err := h.startUserLeaseRun(ctx, job, workerID, ttl)
+	if run == nil {
+		return err
 	}
 	db := h.DB
-	run := db.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState { return database.LeaseState{} })
 	defer run.Close()
 	at, exhausted, err := db.PrivacyTrackRequest(run.Ctx(), job.UserID)
 	if err != nil {

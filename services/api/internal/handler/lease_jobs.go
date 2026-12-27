@@ -337,6 +337,15 @@ func (h *Handler) failUserLeaseJob(ctx context.Context, job *database.LeaseJob, 
 		database.LeaseJobCompletion{Failed: true, Error: msg, Notify: silentLeaseJob})
 }
 
+// startUserLeaseRun starts a job that needs no progress counters. A nil
+// run means that the invalid job has already been handled.
+func (h *Handler) startUserLeaseRun(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) (*database.LeaseRun, error) {
+	if problem := userLeaseJobProblem(job); problem != "" {
+		return nil, h.failUserLeaseJob(ctx, job, workerID, problem)
+	}
+	return h.DB.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState { return database.LeaseState{} }), nil
+}
+
 // userLeaseJobProblem returns why a job with database.UserLeaseJobParams
 // cannot run, or "".
 func userLeaseJobProblem(job *database.LeaseJob) string {
