@@ -101,10 +101,18 @@ migrations_fingerprint_for_root() {
 	local repo_root="$1"
 	(
 		cd "$repo_root" || exit
-		find services/api/internal/migrate \
+    {
+      find services/api/internal/migrate \
       \( -name '*.up.sql' -o -name '*.down.sql' \
       -o -name 'migrate.go' -o -name 'migrations.go' -o -name 'role_bootstrap.go' -o -name 'role_bootstrap_test.go' \
-      -o -name 'migration_*_test.go' \) -print0 \
+      -o -name 'migration_*_test.go' \) -print0
+      # Shared table rules are assembled from the application predicates.
+      local src
+      for src in account_shared account_state governance object_access segments_create_delete target_overlays target_places_regions; do
+        src="services/api/internal/database/$src.go"
+        if [ -f "$src" ]; then printf '%s\0' "$src"; fi
+      done
+    } \
       | LC_ALL=C sort -z \
       | while IFS= read -r -d '' f; do
           printf '%s\0' "$f"

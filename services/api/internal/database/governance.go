@@ -875,9 +875,13 @@ func governanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr s
 }
 
 func governanceEffectiveReportPermissionsSQL(targetKind, targetIDExpr, actorUserExpr string) string {
+	return governanceReportPermissionsExprSQL(targetKindLiteral(targetKind), targetIDExpr, actorUserExpr)
+}
+
+func governanceReportPermissionsExprSQL(targetKindExpr, targetIDExpr, actorUserExpr string) string {
 	return `COALESCE(ARRAY(
 		SELECT DISTINCT permission.permission
-		` + governanceGrantedPermissionsSQL(targetKindLiteral(targetKind), targetIDExpr, actorUserExpr) + `
+		` + governanceGrantedPermissionsSQL(targetKindExpr, targetIDExpr, actorUserExpr) + `
 		  AND permission.permission = 'manage_reports'
 		ORDER BY permission.permission
 	), '{}'::text[])`
@@ -1090,7 +1094,7 @@ func governanceTargetOwnerSQL(kindExpr, idExpr string, current bool) string {
 		WHEN 'course' THEN (SELECT o.created_by FROM segments o WHERE o.id = ` + idExpr + `)
 		WHEN 'route_publication' THEN (SELECT o.actor_user_id FROM route_course_publications o WHERE o.id = ` + idExpr + retired + `)
 		WHEN 'privacy_zone' THEN (SELECT o.user_id FROM user_privacy_zones o WHERE o.id = ` + idExpr + `)
-		WHEN 'tag_zone' THEN (SELECT t.user_id FROM tag_zones o JOIN tags t ON t.id = o.tag_id WHERE o.id = ` + idExpr + `)
+		WHEN 'tag_zone' THEN (SELECT tag.user_id FROM tag_zones o JOIN tags tag ON tag.id = o.tag_id WHERE o.id = ` + idExpr + `)
 	END`
 }
 

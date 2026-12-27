@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -262,7 +263,10 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 
 	if len(pending) == 0 {
 		slog.Info("migrations up to date", "version", current)
-		return nil
+		if len(all) == 0 || current > all[len(all)-1].version {
+			return nil
+		}
+		return registerTables(ctx, db)
 	}
 
 	slog.Info("pending migrations", "current", current, "pending", len(pending))
@@ -274,6 +278,23 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 	}
 
 	slog.Info("all migrations applied", "version", pending[len(pending)-1].version)
+	return registerTables(ctx, db)
+}
+
+// Load the application's visibility predicates only after all tables have
+// their final shape and while the installer still holds the migration lock.
+func registerTables(ctx context.Context, db migrationDB) error {
+	shared, err := database.SharedAccountRules()
+	if err != nil {
+		return fmt.Errorf("encode shared table predicates: %w", err)
+	}
+	var issues []string
+	if err := db.QueryRow(ctx, "SELECT skadia_rules.register_tables($1::jsonb)", shared).Scan(&issues); err != nil {
+		return fmt.Errorf("register account tables: %w", err)
+	}
+	if len(issues) != 0 {
+		slog.Warn("Some database objects were skipped while applying access rules. Check local schema changes.", "details", issues)
+	}
 	return nil
 }
 

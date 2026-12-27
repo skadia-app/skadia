@@ -240,6 +240,15 @@ test_fingerprint_changes_on_content_edit() {
       return 1
     fi
   done
+  mkdir -p "$fixture/services/api/internal/database"
+  echo "package database" > "$fixture/services/api/internal/database/account_shared.go"
+  fp1="$(migrations_fingerprint_for_root "$fixture")"
+  echo "// changed" >> "$fixture/services/api/internal/database/account_shared.go"
+  fp2="$(migrations_fingerprint_for_root "$fixture")"
+  if [ "$fp1" = "$fp2" ]; then
+    echo "  FAIL: fingerprint ignores shared account rules"
+    return 1
+  fi
   echo "  PASS: fingerprint reacts to file add"
 }
 

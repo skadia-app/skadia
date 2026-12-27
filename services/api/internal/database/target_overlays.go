@@ -248,28 +248,27 @@ func (db *DB) validateTargetOverlayAccessScopeForSubject(ctx context.Context, ac
 		return err
 	}
 	var exists bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM object_access_scopes s
-			WHERE s.id = $1
-			  AND s.owner_kind = 'user'
-			  AND (
-			      s.owner_user_id = $2::uuid
-			      OR (
-			          s.owner_user_id = NULLIF($3, '')::uuid
-			          AND `+activeViewGrantSQL("s.id", userPrincipalSQL("$2::uuid"))+`
-			      )
-			  )
-			  AND `+openAccessScopeSQL("s", noDeletedAccountSQL("s.owner_user_id"), "")+`
-		)
-	`, *accessScopeID, strings.TrimSpace(actorUserID), strings.TrimSpace(ownerUserID)).Scan(&exists); err != nil {
+	if err := db.Pool.QueryRow(ctx, "SELECT "+overlayScopeSQL("$1", "$2::uuid", "NULLIF($3, '')::uuid"),
+		*accessScopeID, strings.TrimSpace(actorUserID), strings.TrimSpace(ownerUserID)).Scan(&exists); err != nil {
 		return fmt.Errorf("validate target overlay access scope: %w", err)
 	}
 	if !exists {
 		return fmt.Errorf("%w: access_scope_id is not valid for this overlay subject", ErrTargetOverlayValidation)
 	}
 	return nil
+}
+
+// A contribution can use its author's scope or a grant to the author
+// from the owner of the subject. Neither changes access to the subject.
+func overlayScopeSQL(scope, author, owner string) string {
+	return `EXISTS (
+        SELECT FROM object_access_scopes s
+        WHERE s.id = ` + scope + `
+          AND s.owner_kind = 'user'
+          AND (s.owner_user_id = ` + author + ` OR (
+              s.owner_user_id = ` + owner + ` AND ` + activeViewGrantSQL("s.id", userPrincipalSQL(author)) + `))
+          AND ` + openAccessScopeSQL("s", noDeletedAccountSQL("s.owner_user_id"), "") + `
+    )`
 }
 
 func (db *DB) targetOverlaySubjectOwnerUserID(ctx context.Context, subjectKind, subjectID string) (string, error) {
@@ -1407,13 +1406,17 @@ func overlayVisibilitySQL(alias, userColumn, userID string, visibleScopes []stri
 	userRef := fmt.Sprintf("$%d::uuid", len(*args))
 	*args = append(*args, visibleScopes)
 	scopeRef := fmt.Sprintf("$%d::uuid[]", len(*args))
-	return fmt.Sprintf(` AND (
-		%[1]s.%[4]s = %[2]s
+	return " AND " + overlayAccessSQL(alias, userColumn, userRef, scopeRef, noDeletedAccountSQL(alias+"."+userColumn))
+}
+
+func overlayAccessSQL(alias, userColumn, userRef, scopeRef, kept string) string {
+	return fmt.Sprintf(`(
+        %[1]s.%[4]s = %[2]s
 		OR ((
 			%[1]s.visibility = 'public'
 			OR (%[1]s.visibility = 'shared' AND %[1]s.access_scope_id = ANY(%[3]s))
 		) AND %[5]s)
-	)`, alias, userRef, scopeRef, userColumn, noDeletedAccountSQL(alias+"."+userColumn))
+	)`, alias, userRef, scopeRef, userColumn, kept)
 }
 
 func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any) string {
