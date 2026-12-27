@@ -12121,8 +12121,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} registrazione",
       "recordingCount_other": "{{count}} registrazioni",
-      "chooseSportFirstTitle": "Scegli prima uno sport",
-      "chooseSportHint": "Scegli uno sport per aprire l'editor oppure decidi nella vista gruppo.",
       "empty": "Ancora nessun gruppo di registrazioni.",
       "groupedTitle": "Raggruppate",
       "refreshList": "Aggiorna lista",
@@ -12165,6 +12163,9 @@
       "addSource": "Aggiungi altra sorgente",
       "maxSources": "(max. 6 sorgenti)",
       "chooseFieldSources": "Scegli le sorgenti dati per campo",
+      "selectedSport": "La fusione applicherà «{{sport}}» a tutte le registrazioni attuali e future del gruppo, anche se hai cambiato lo sport a mano.",
+      "primarySport": "Se non scegli uno sport, l’attività fusa usa quello della registrazione primaria.",
+      "multisportOnly": "Le registrazioni multisport da sole non determinano uno sport. La tua scelta vale per la registrazione fusa e per tutto il gruppo, anche per le registrazioni aggiunte in seguito. Sostituisce anche gli sport che hai cambiato a mano. Solo le registrazioni multisport restano invariate.",
       "gpsConfig": "Configurazione GPS Fusion",
       "primaryGpsSource": "Sorgente GPS primaria:",
       "extendTrack": "Estendi traccia (collega intervalli temporali esterni)",

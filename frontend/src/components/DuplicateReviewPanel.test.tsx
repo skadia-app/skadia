@@ -46,16 +46,13 @@ beforeEach(() => {
 })
 
 describe('cards of the recording groups', () => {
-  it('highlights no action, also while the editor needs a sport first', () => {
+  it('lets a group open the editor without choosing a sport', () => {
     renderPanel(group('g1', member('a'), { ...member('b'), sport_type: 'hiking' }), group('g2', member('c')))
     const buttons = screen.getAllByRole('button')
     expect(buttons.filter(b => /(^|\s)bg-accent-DEFAULT(\s|$)/.test(b.className))).toEqual([])
-    const [blocked, open] = screen.getAllByRole('button', { name: text('fusionQueue.merge') })
-    expect(blocked).toBeDisabled()
-    expect(blocked).toHaveAttribute('title', text('duplicateReview.chooseSportFirstTitle'))
-    expect(open).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: /Radfahren|Cycling/ }))
-    expect(blocked).toBeEnabled()
+    for (const merge of screen.getAllByRole('button', { name: text('fusionQueue.merge') })) {
+      expect(merge).toBeEnabled()
+    }
   })
 
   it('names the number of recordings once, next to the time difference', () => {

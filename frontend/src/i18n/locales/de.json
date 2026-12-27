@@ -12121,8 +12121,6 @@
     "duplicateReview": {
       "recordingCount_one": "{{count}} Aufnahme",
       "recordingCount_other": "{{count}} Aufnahmen",
-      "chooseSportFirstTitle": "Sportart muss zuerst gewählt werden",
-      "chooseSportHint": "Sportart wählen, um den Editor zu öffnen, oder in der Gruppenansicht entscheiden.",
       "empty": "Noch keine Aufnahmegruppen.",
       "groupedTitle": "Zusammengefasst",
       "refreshList": "Liste aktualisieren",
@@ -12165,6 +12163,9 @@
       "addSource": "Weitere Quelle hinzufügen",
       "maxSources": "(max. 6 Quellen)",
       "chooseFieldSources": "Datenquellen pro Feld wählen",
+      "selectedSport": "Beim Fusionieren wird „{{sport}}“ für alle bisherigen und künftigen Aufnahmen der Gruppe gespeichert. Das ersetzt auch von Hand geänderte Sportarten.",
+      "primarySport": "Ohne eigene Wahl übernimmt die Fusion die Sportart der primären Aufnahme.",
+      "multisportOnly": "Multisport-Aufnahmen allein geben keine Sportart vor. Deine Wahl gilt für die fusionierte Aufnahme und die ganze Gruppe, auch für spätere Aufnahmen. Sie ersetzt auch von Hand geänderte Sportarten. Nur Multisport-Aufnahmen bleiben unverändert.",
       "gpsConfig": "GPS-Fusion-Konfiguration",
       "primaryGpsSource": "Primäre GPS-Quelle:",
       "extendTrack": "Track verlängern (Zeitbereiche außerhalb verbinden)",

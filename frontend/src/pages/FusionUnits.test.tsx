@@ -268,11 +268,44 @@ describe('Fusion into a recording group', () => {
 
     const fuse = await screen.findByRole('button', { name: i18n.t('workshopOperations.fusion.merge') })
     await waitFor(() => expect(fuse).toBeEnabled())
+    expect(screen.getByText(i18n.t('workshopOperations.fusion.primarySport'))).toBeInTheDocument()
     fireEvent.click(fuse)
 
     expect(await screen.findByText(i18n.t('workshopOperations.fusion.toasts.primarySetMessage'))).toBeInTheDocument()
     expect(mocks.executeFusionMerge).toHaveBeenCalledWith(expect.objectContaining({ group_id: 'group-1' }))
+    expect(mocks.executeFusionMerge.mock.calls[0][0]).not.toHaveProperty('sport')
     expect(screen.queryByRole('button', { name: i18n.t('common.no') })).not.toBeInTheDocument()
+  })
+
+  it('explains and passes an explicit group choice without transferring virtual status', async () => {
+    await i18n.changeLanguage('de')
+    render(<FusionPage />, {
+      wrapper: wrapper('/fusion?group=group-1&sport_type=cycling&sub_type=road&is_electric=true&is_virtual=true'),
+    })
+    const button = await screen.findByRole('button', { name: i18n.t('workshopOperations.fusion.merge') })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(screen.queryByText(i18n.t('workshopOperations.fusion.primarySport'))).not.toBeInTheDocument()
+    expect(screen.getByText(/Rennrad.*E-Antrieb.*künftigen Aufnahmen/)).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(mocks.executeFusionMerge.mock.calls[0][0].sport).toEqual({
+      sport_type: 'cycling',
+      sub_type: 'road',
+      is_electric: true,
+      is_indoor: false,
+    })
+  })
+
+  it('requires a choice for multisport sources only', async () => {
+    mocks.fetchRecordingGroupMembers.mockResolvedValue(groupMembers.map(m => ({ ...m, sport_type: 'multisport' })))
+    render(<FusionPage />, { wrapper: wrapper('/fusion?group=group-1') })
+    const select = await screen.findByRole('combobox', { name: i18n.t('sportFilter.sportType') })
+    const button = screen.getByRole('button', { name: i18n.t('workshopOperations.fusion.merge') })
+    expect(button).toBeDisabled()
+    expect(screen.getByText(i18n.t('workshopOperations.fusion.multisportOnly'))).toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'cycling:road' } })
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(mocks.executeFusionMerge.mock.calls[0][0].sport).toMatchObject({ sport_type: 'cycling', sub_type: 'road' })
   })
 
   async function fuse() {

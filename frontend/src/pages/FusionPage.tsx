@@ -7,6 +7,7 @@ import { fetchRecordingGroup, fetchRecordingGroupMembers } from '@/api/recording
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
 import { selectableSportTupleOptions, sportLabel } from '@/lib/sportTaxonomy'
+import { activitySportTuple, sportConflictTupleLabel } from '@/lib/sportConflict'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { deviceLabel } from '@/lib/deviceUtils'
 import { getSourceColor } from '@/lib/comparisonColors'
@@ -17,6 +18,7 @@ import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
 import FusionFieldTable, { FUSION_FIELDS } from '@/components/fusion/FusionFieldTable'
 import { useToast } from '@/lib/toast'
+import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { fusionFailureText, fusionWarningTexts } from '@/lib/fusionMessages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -60,6 +62,25 @@ function groupLabel(group: RecordingGroup | undefined, language: SupportedLangua
   return `${sportLabel(primary.sport_type, primary.sub_type, { language })} · ${fmtDateCompact(primary.started_at)}`
 }
 
+/** Says which sport the merged recording gets and what that changes in the group. */
+function GroupSportNotice({
+  needsSport,
+  chosen,
+}: {
+  needsSport: boolean
+  chosen?: Parameters<typeof activitySportTuple>[0]
+}) {
+  const { t, i18n } = useTranslation()
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
+  let text = t('workshopOperations.fusion.primarySport')
+  if (needsSport) text = t('workshopOperations.fusion.multisportOnly')
+  else if (chosen)
+    text = t('workshopOperations.fusion.selectedSport', {
+      sport: sportConflictTupleLabel(activitySportTuple(chosen), language),
+    })
+  return <p className="text-sm text-neutral-700 dark:text-neutral-300">{text}</p>
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function FusionPage() {
@@ -83,7 +104,7 @@ export default function FusionPage() {
           sub_type: subTypeParam || undefined,
           is_electric: searchParams.get('is_electric') === 'true',
           is_indoor: searchParams.get('is_indoor') === 'true',
-          is_virtual: searchParams.get('is_virtual') === 'true',
+          ...(groupId ? {} : { is_virtual: searchParams.get('is_virtual') === 'true' }),
         }
       : undefined
 
@@ -403,7 +424,7 @@ export default function FusionPage() {
           fieldMap[FUSION_FIELDS.GPS] === 'fuse'
             ? { primary_source: gpsPrimarySource || selectedSources[0], extend_track: gpsExtendTrack }
             : undefined,
-        sport: sportSelection,
+        ...(sportSelection && { sport: sportSelection }),
         title_source: titleSource ?? undefined,
         tags_merge: tagsSelection === 'fuse',
         tags_source: tagsSelection && tagsSelection !== 'fuse' ? tagsSelection : undefined,
@@ -415,6 +436,8 @@ export default function FusionPage() {
         recordingGroupId: groupId,
         activityIds: [...selectedSources, result.id],
       })
+
+      if (groupId && sportSelection) invalidateAfterSportAnswer(queryClient)
 
       // Surface non-fatal backend warnings (gear copy failed, title nil, etc.)
       // defensively — absent field means no warnings (backward-compatible with
@@ -541,7 +564,7 @@ export default function FusionPage() {
                 <select
                   value={id}
                   onChange={e => handleSourceChange(index, e.target.value)}
-                  className="flex-1 text-sm border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-1.5 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT/40"
+                  className="min-w-0 flex-1 text-sm border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-1.5 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT/40"
                 >
                   {poolIds.length > 0 ? (
                     poolIds
@@ -586,13 +609,14 @@ export default function FusionPage() {
         )}
       </div>
 
+      {groupId && selectedSources.length >= 2 && <GroupSportNotice needsSport={needsSport} chosen={requestedSport} />}
       {needsSport && (
-        <label className="flex items-center gap-3 text-sm">
+        <label className="flex flex-wrap items-center gap-3 text-sm">
           {t('sportFilter.sportType')}
           <select
             value={pickedSport}
             onChange={event => setPickedSport(event.target.value)}
-            className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5"
+            className="max-w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5"
           >
             <option value="">{t('ruleEditor.actionParams.chooseSport')}</option>
             {sportOptions.map(option => {
@@ -671,13 +695,13 @@ export default function FusionPage() {
 
       {/* Execute-Button */}
       {selectedSources.length >= 2 && (
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="text-xs text-neutral-400">
             {Object.keys(fieldMap).length === 0
               ? t('workshopOperations.fusion.selectFieldHint')
               : t('workshopOperations.fusion.configuredFields', { count: Object.keys(fieldMap).length })}
           </p>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {groupId && (
               <Link
                 to={`/activities/group/${groupId}`}

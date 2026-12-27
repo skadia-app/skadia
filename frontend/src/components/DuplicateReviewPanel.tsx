@@ -16,7 +16,6 @@ const GroupItem = memo(function GroupItem({ group, unavailable }: { group: Group
 
   const choices = groupSportChoices(group.recordings)
   const selected = choices.find(choice => choice.key === selectedSport)
-  const needsSport = choices.length > 1 && !selected
 
   function openEditor() {
     const params = new URLSearchParams({ group: group.id })
@@ -25,7 +24,6 @@ const GroupItem = memo(function GroupItem({ group, unavailable }: { group: Group
       if (selected.subType) params.set('sub_type', selected.subType)
       params.set('is_electric', String(!!selected.isElectric))
       params.set('is_indoor', String(!!selected.isIndoor))
-      params.set('is_virtual', String(!!selected.isVirtual))
     }
     navigate(`/fusion?${params.toString()}`)
   }
@@ -44,13 +42,7 @@ const GroupItem = memo(function GroupItem({ group, unavailable }: { group: Group
           <button type="button" onClick={() => navigate(`/activities/group/${group.id}`)} className={secondaryButton}>
             {t('workshopOperations.duplicateReview.viewGroup')}
           </button>
-          <button
-            type="button"
-            onClick={openEditor}
-            disabled={needsSport || !!unavailable}
-            title={needsSport ? t('workshopOperations.duplicateReview.chooseSportFirstTitle') : undefined}
-            className={secondaryButton}
-          >
+          <button type="button" onClick={openEditor} disabled={!!unavailable} className={secondaryButton}>
             {t('workshopOperations.fusionQueue.merge')}
           </button>
           <button
@@ -62,11 +54,6 @@ const GroupItem = memo(function GroupItem({ group, unavailable }: { group: Group
             {t('workshopOperations.recordingGroup.dissolveGroup')}
           </button>
         </div>
-        {needsSport && (
-          <p className="mt-2 text-sm text-amber-800 dark:text-amber-300">
-            {t('workshopOperations.duplicateReview.chooseSportHint')}
-          </p>
-        )}
       </RecordingCard>
       {showDissolveDialog && (
         <DissolveGroupDialog
