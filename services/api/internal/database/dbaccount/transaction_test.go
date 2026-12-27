@@ -8,8 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-
-	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 func TestTransactionIdentity(t *testing.T) {
@@ -23,7 +21,7 @@ func TestTransactionIdentity(t *testing.T) {
 	defer tx.Rollback(t.Context())
 	base := accountStamp(a)
 	base.link, base.admin = digest, true
-	purpose := stamp{role: dbrole.Tiles, path: "public"}
+	purpose := stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"}
 	check := func(ctx context.Context, want stamp) {
 		t.Helper()
 		if err := checkSession(ctx, tx, db, want); err != nil {
@@ -38,6 +36,12 @@ func TestTransactionIdentity(t *testing.T) {
 		}
 		if err := s.InAccount(c, tx, a, func(inner context.Context) error {
 			check(inner, accountStamp(a))
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := s.InSystem(c, tx, Jobs, func(inner context.Context) error {
+			check(inner, stamp{role: roleSystem + "jobs", path: "skadia_task, public, pg_temp"})
 			return nil
 		}); err != nil {
 			return err

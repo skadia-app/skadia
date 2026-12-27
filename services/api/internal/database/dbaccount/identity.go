@@ -35,10 +35,10 @@ const (
 
 // A role base leaves room for the database suffix (up to 47 bytes).
 const (
-	roleAccount = "skadia_acct"
-	roleReader  = "skadia_reader"
-	roleAgent   = "skadia_agent"
-	roleSystem  = "skadia_p"
+	roleAccount = "skadia_account"
+	roleReader  = "skadia_tool_ro"
+	roleAgent   = "skadia_tool_rw"
+	roleSystem  = "sk_task_"
 )
 
 type identityKey struct{}
