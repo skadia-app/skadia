@@ -471,8 +471,8 @@ function MapFilters({
                                         }
                                         aria-label={
                                           isExpanded
-                                            ? t('map.filters.collapseColorGroup')
-                                            : t('map.filters.expandColorGroup')
+                                            ? t('map.filters.collapseColorGroup', { name: opt.label })
+                                            : t('map.filters.expandColorGroup', { name: opt.label })
                                         }
                                         aria-expanded={isExpanded}
                                         className="p-0.5 text-neutral-400 hover:text-neutral-600 cursor-pointer"

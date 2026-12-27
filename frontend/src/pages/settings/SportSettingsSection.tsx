@@ -162,6 +162,7 @@ export function SportSettingsSection() {
                               onClick={() => toggle(sport.sportType)}
                               aria-label={t(
                                 isExpanded ? 'map.filters.collapseColorGroup' : 'map.filters.expandColorGroup',
+                                { name: localizeString(sport.labels) },
                               )}
                               aria-expanded={isExpanded}
                               className="p-0.5 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"

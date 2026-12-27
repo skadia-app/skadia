@@ -129,7 +129,9 @@ describe('sport color editors', () => {
   it('colors one subtype without touching its sport or its siblings', async () => {
     const { preview } = renderEditor(null, ['cycling', 'cycling:road', 'cycling:mountain'])
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    await user.click(
+      screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup', { name: 'Radfahrten' }) }),
+    )
     const row = screen.getByText('Rennrad').parentElement!
     await startPreview(within(row).getByTitle('#654321'))
     expect(preview).toHaveBeenLastCalledWith({ 'cycling:road': '#ABCDEF' })
@@ -228,7 +230,9 @@ describe('sport color editors', () => {
     fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
     expect(screen.queryByText('Rennrad')).toBeNull()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    await user.click(
+      screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup', { name: 'Radfahren' }) }),
+    )
     expect(screen.queryByText('MTB')).toBeNull()
     await startPreview(within(screen.getByText('Rennrad').parentElement!).getByTitle('#654321'))
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }))
@@ -278,7 +282,9 @@ describe('sport color editors', () => {
     customColors['cycling:mountain'] = '#00FF00'
     renderEditor(null, ['cycling', 'cycling:road'], true)
     fireEvent.click(screen.getByText(i18n.t('settingsPage.sports.title')))
-    await userEvent.setup().click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup') }))
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: i18n.t('map.filters.expandColorGroup', { name: 'Radfahren' }) }))
     expect(screen.getByText('MTB')).toBeInTheDocument()
   })
 })
