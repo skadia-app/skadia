@@ -1,7 +1,15 @@
+import type { TFunction } from 'i18next'
 import type { Segment, SegmentFieldChange, UpdateSegmentPayload } from '@/api/segments'
 import type { SportPredicate } from '@/lib/sportSelection'
 import { sportSelectionForType } from './segmentSportSelection'
-import { CLIMB_TYPE_LABELS, SEGMENT_TYPES, SURFACE_SEGMENT_TYPES, type ClimbType, type SegType } from './constants'
+import {
+  CLIMB_TYPE_LABELS,
+  SEGMENT_TYPES,
+  SURFACE_DROPDOWN_OPTIONS,
+  SURFACE_SEGMENT_TYPES,
+  type ClimbType,
+  type SegType,
+} from './constants'
 
 const META_SEGMENT_TYPES = {
   surface: SURFACE_SEGMENT_TYPES,
@@ -155,7 +163,16 @@ export function mergeSegmentEdits(previous: Snapshot, next: Snapshot, local: Upd
   return { fresh, meta, retained, conflict: { ...versionConflict(previous, next, manual), dropped } }
 }
 
-function versionConflict(previous: Snapshot, next: Snapshot, manual: boolean) {
+export function formatSurfaceLabel(surface: string | null | undefined, t: TFunction): string | null {
+  if (!surface) return null
+  return SURFACE_DROPDOWN_OPTIONS.includes(surface) ? t(`segmentsList.surfaces.${surface}`) : surface
+}
+
+export function versionConflict(
+  previous: Pick<Segment, 'current_version_valid_from_at'>,
+  next: Pick<Segment, 'current_version_valid_from_at'>,
+  manual: boolean,
+) {
   const before = previous.current_version_valid_from_at ?? null
   const after = next.current_version_valid_from_at ?? null
   const changed = before !== after && (!before || !after || Date.parse(before) !== Date.parse(after))
