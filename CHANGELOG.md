@@ -86,6 +86,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Before you change a tag location in chat, the confirmation shows how many recordings are directly linked, the proposed changes and what an external weather service may receive. Removing the location is shown separately.
 - Setting a tag location in chat now refreshes daylight and weather for eligible linked activities, just as editing the tag in the app does. Saving the same location again also refreshes them.
 - The chat assistant asks you to confirm a location change or removal for a tag linked to activities, even when automatic confirmation is on. If the first activity is linked while the request is open, ask again to review the change.
+- Reading map data can take less time during both imports and updates. Existing areas do not need to be imported again.
 - The first map import can finish faster once the source file has been read. This also applies after you remove all map data. Updates and additional areas use the same process as before.
 - Map imports can run faster and use less temporary database space when the file fits in memory. The in-memory mode accounts for container limits and database buffers, reserves 2 GiB and sets a hard limit on the importer’s data allocations. If it runs out of memory, the import retries once using database storage. Cancelling the job stops either mode.
 - When a map feature is tagged as both a road and a ferry, importing both categories keeps the ferry.
