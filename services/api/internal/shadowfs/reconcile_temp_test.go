@@ -117,7 +117,7 @@ func TestReconcileArchiveRemovalFailure(t *testing.T) {
 	}
 	for _, path := range []string{blocked, filepath.Join(base, "ready"), "gone"} {
 		storageSQL(t, pool, `INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,status,parent_id)
-		 VALUES($1,'local',$2,'activity','sample.fit','application/octet-stream',6,'archived',$1)`, id, path)
+		 VALUES($1,'local',$2,'media','sample.jpg','image/jpeg',6,'archived',$1)`, id, path)
 	}
 	job := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, 0)
 	var report ReconcileResult
@@ -148,7 +148,7 @@ func TestReconcileArchiveChangedOrClaimed(t *testing.T) {
 	storageSQL(t, pool, `CREATE TEMP TABLE users(id uuid PRIMARY KEY,purge_started_at timestamptz);
  INSERT INTO users VALUES(gen_random_uuid(),now()),(gen_random_uuid(),NULL);
  INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,status,parent_id)
- SELECT id,'local',CASE WHEN purge_started_at IS NULL THEN 'changed' ELSE 'claimed' END,'activity','sample.fit','application/octet-stream',6,'archived',id FROM users;
+ SELECT id,'local',CASE WHEN purge_started_at IS NULL THEN 'changed' ELSE 'claimed' END,'media','sample.jpg','image/jpeg',6,'archived',id FROM users;
  CREATE FUNCTION pg_temp.skip_changed() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF OLD.storage_path='changed' THEN RETURN NULL; END IF; RETURN OLD; END $$;
  CREATE TRIGGER skip_changed BEFORE DELETE ON user_files FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_changed()`)
