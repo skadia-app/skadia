@@ -1,11 +1,16 @@
 package tools
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -51,13 +56,13 @@ var activityMetrics = map[string]activityMetric{
 }
 
 // overTime returns the parts of a query for the metric that is not grouped by
-// sport: the source of the rows with its condition, their start, the value and
+// sport: the source of the rows with its condition, the value and
 // the number of activities.
-func (m activityMetric) overTime(filter database.OutingFilter) (from, start, value, count string) {
+func (m activityMetric) overTime(filter database.OutingFilter) (from, value, count string) {
 	if m.outings != "" {
-		return "outings o", "o.started_at", m.outings, "COUNT(*)"
+		return "outings o", m.outings, "COUNT(*)"
 	}
-	return "units u WHERE " + filter.UnitWithSportSQL(), "u.outing_started_at", m.units, "COUNT(DISTINCT u.outing_id)"
+	return "units u WHERE " + filter.UnitWithSportSQL(), m.units, "COUNT(DISTINCT u.outing_id)"
 }
 
 func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string) string {
@@ -72,12 +77,12 @@ func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string)
 		}
 		return sql + fmt.Sprintf("SELECT %s, %s, COUNT(DISTINCT u.outing_id) AS activity_count FROM units u WHERE %s GROUP BY %s ORDER BY %s", label, m.units, filter.UnitWithSportSQL(), keys, order)
 	}
-	from, start, value, count := m.overTime(filter)
+	from, value, count := m.overTime(filter)
 	values := fmt.Sprintf("%s, %s AS activity_count FROM %s", value, count, from)
 	if group == "none" {
 		return sql + "SELECT " + values
 	}
-	return sql + fmt.Sprintf("SELECT to_char(date_trunc('%s', %s), 'YYYY-MM-DD') AS period, %s GROUP BY period ORDER BY period", group, start, values)
+	return sql + fmt.Sprintf("SELECT to_char(%s::timestamp, 'YYYY-MM-DD') AS period, %s GROUP BY period ORDER BY period", database.OutingPeriodSQL(group), values)
 }
 
 // activityOutingFilter translates the criteria for the statistics. They mean the
@@ -155,13 +160,86 @@ func activityMetricName(name string) string {
 	return name
 }
 
-func (a activityAggregate) query(userID string, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, _, err := activityOutingFilter(database.CountingTotals, a.criteria, now, a.defaultDays)
-	if err != nil {
-		return "", nil, nil, err
+// A direct tool call has no turn to carry the profile. Read it only
+// when needed, using the existing account reader, never the statistics role.
+func statisticsToday(ctx context.Context, deps *Deps, userID string) (time.Time, error) {
+	if day, ok := agent.TurnDay(ctx); ok {
+		if day.IsZero() {
+			return time.Time{}, fmt.Errorf("account day unavailable")
+		}
+		return day, nil
 	}
-	sql := activityMetrics[a.metric].aggregateSQL(filter, a.group)
-	return sql, filter.QueryArgs(userID), criteria, nil
+	if deps == nil || deps.DB == nil || deps.DB.Pool == nil {
+		return time.Time{}, fmt.Errorf("account profile unavailable")
+	}
+	user, err := deps.DB.GetUserByID(ctx, userID)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read account profile: %w", err)
+	}
+	return calendar.AccountDay(time.Now(), user.Timezone), nil
+}
+
+type statisticsSelection struct {
+	filter   database.OutingFilter
+	criteria map[string]any
+	dates    calendar.Range
+}
+
+func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsSelection, error) {
+	c, err := normalizeActivityFilters(a.criteria)
+	if err != nil {
+		return statisticsSelection{}, err
+	}
+	dates, err := calendar.ParseFields(c.DateFrom, c.DateTo, "date_from", "date_to", false)
+	if err != nil {
+		return statisticsSelection{}, agent.ToolInputError(err.Error())
+	}
+	applied := c.applyPeriodDefault(a.defaultDays)
+	if c.Days != nil {
+		day, err := today()
+		if err != nil {
+			return statisticsSelection{}, err
+		}
+		window, err := calendar.LastDays(day, *c.Days)
+		if err != nil {
+			return statisticsSelection{}, agent.ToolInputError(err.Error())
+		}
+		dates = dates.Intersect(window)
+	}
+	filter, _ := outingFilterForPeriod(database.CountingTotals, c, nil)
+	filter.LocalDates(dates)
+	return statisticsSelection{filter, activitySelectionCriteriaResponse(c, applied), dates}, nil
+}
+
+func (a activityAggregate) query(userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
+	filter := cal.Apply(s.filter)
+	return activityMetrics[a.metric].aggregateSQL(filter, a.group), filter.QueryArgs(userID)
+}
+
+func withStatistics(ctx context.Context, deps *Deps, userID string, read func(pgx.Tx, database.OutingCalendar) error) error {
+	if strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("RLS context not initialized: userID is required")
+	}
+	pool, err := readonlyPool(deps)
+	if err != nil {
+		return err
+	}
+	return withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		cal, err := database.ReadOutingCalendar(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		return read(tx, cal)
+	})
+}
+
+func statisticsRows(ctx context.Context, tx pgx.Tx, sql string, args []any) ([]map[string]any, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return collectToolRows(rows)
 }
 
 func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
@@ -186,8 +264,10 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 	return sql, filter.QueryArgs(userID), criteria, nil
 }
 
-func buildComparePeriodSQL(userID string, period activityDates, criteria activitySelectionCriteria) (string, []any) {
-	filter, _ := outingFilterForPeriod(database.CountingTotals, criteria, period.bounds(nil))
+func buildComparePeriodSQL(userID string, period calendar.Range, criteria activitySelectionCriteria, cal database.OutingCalendar) (string, []any) {
+	filter, _ := outingFilterForPeriod(database.CountingTotals, criteria, nil)
+	filter.LocalDates(period)
+	filter = cal.Apply(filter)
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +
 		activitySumSQL("total_distance_km", "o", "distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
 		"COALESCE(SUM(o.elapsed_time_s), 0)::bigint AS total_duration_s, " +

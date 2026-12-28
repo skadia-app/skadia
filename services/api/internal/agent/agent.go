@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -71,12 +72,30 @@ func (a *Agent) DefaultProfile() string {
 	return a.defaultProfile
 }
 
+type turnDayKey struct{}
+
+// TurnDay returns the trusted account day. A zero day within a turn
+// records a failed profile read and must never trigger another lookup.
+func TurnDay(ctx context.Context) (time.Time, bool) {
+	day, ok := ctx.Value(turnDayKey{}).(time.Time)
+	return day, ok
+}
+
+func (a *Agent) turnContext(ctx context.Context, req ChatRequest) (context.Context, TurnContext) {
+	turn := TurnContext{Locale: req.Locale, DayUnavailable: req.AccountZone == nil}
+	if req.AccountZone != nil {
+		turn.Today = calendar.AccountDay(a.now(), *req.AccountZone)
+	}
+	return context.WithValue(ctx, turnDayKey{}, turn.Today), turn
+}
+
 // Stream runs one chat turn. All mutable conversation state belongs to this call.
 func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error {
 	if sink == nil {
 		return fmt.Errorf("sse sink is nil")
 	}
 
+	ctx, current := a.turnContext(ctx, req)
 	setting, hasSetting := loadUserProfileSetting(ctx, a.profileStore, req.UserID)
 	if hasSetting && setting.Enabled != nil && !*setting.Enabled {
 		sendChatError(sink, req.MessageID, ErrChatProfileDisabled)
@@ -101,7 +120,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	contextWindow := effectiveContextWindow(profile, cfg)
 	catalog := a.toolCatalog(ctx, req.UserID, req.IsAdmin, profile)
 	exposure, err := selectExposure(catalog, a.skills, profile, contextWindow, BaseSystemPrompt(*profile),
-		TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
+		current, a.firstStep)
 	if err != nil {
 		sendChatError(sink, req.MessageID, err)
 		return err

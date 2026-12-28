@@ -49,11 +49,11 @@
     },
     "aggregate_stats": {
       "area": "activities",
-      "summary": "Activity stats (default 30 days or all_history)."
+      "summary": "Stats by local start day, inclusive."
     },
     "aggregate_time_series": {
       "area": "activities",
-      "summary": "Activity trends (default 365 days)."
+      "summary": "Trends by local start day, inclusive."
     },
     "analyze_route_points": {
       "area": "routing",
@@ -89,7 +89,7 @@
     },
     "compare_periods": {
       "area": "activities",
-      "summary": "Compare activity totals and heart rate for two inclusive UTC ranges."
+      "summary": "Compare activity totals and heart rate for two inclusive ranges of local start days."
     },
     "create_automation_rule": {
       "area": "automation_tags",

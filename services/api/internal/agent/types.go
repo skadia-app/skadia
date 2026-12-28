@@ -21,6 +21,8 @@ type ChatRequest struct {
 	// Locale is the user's interface language (users.locale); the model uses
 	// it as the default answer language.
 	Locale string `json:"-"`
+	// AccountZone is server supplied. Nil means the profile could not be read.
+	AccountZone *string `json:"-"`
 }
 
 type ChatHistoryMessage struct {

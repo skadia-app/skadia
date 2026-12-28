@@ -54,7 +54,7 @@ func measureExposure(t *testing.T, mode, promptMode string) exposureRequestSize 
 	a := newHarnessAgent(run, stream)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := a.Stream(ctx, agent.ChatRequest{UserID: "u", SessionID: "s", MessageID: "m", Message: "hi"}, &captureSink{}); err != nil {
+	if err := a.Stream(ctx, agent.ChatRequest{UserID: "u", SessionID: "s", MessageID: "m", Message: "hi", AccountZone: new("UTC")}, &captureSink{}); err != nil {
 		t.Fatalf("%s/%s: %v", mode, promptMode, err)
 	}
 	if len(captured.Messages) == 0 || captured.Messages[0].Role != "system" {

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 )
@@ -185,16 +188,16 @@ func ActivityTools() []*Tool {
 		PreviewActivitySelectionTool(),
 		{
 			Name:        "aggregate_stats",
-			Description: "Activity stats (default 30 days or all_history). Skip excluded. Multisport once/group. Search both titles across legs/recordings. Elapsed hours. Net km/ascent, limits include lifts.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
+			Description: "Stats by local start day, inclusive. days=N through today (default 30) or all_history. Skip excluded. Multisport once/group. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"sport_query":{"type":"string","description":"Sport key or user wording"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeAggregateStats,
 		},
 		{
 			Name:        "aggregate_time_series",
-			Description: "Activity trends (default 365 days). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"bucket":{"type":"string","enum":["day","week","month","year"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
+			Description: "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"bucket":{"type":"string","enum":["day","week","month","year"]},"sport_query":{"type":"string","description":"Sport key or user wording"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeAggregateTimeSeries,
@@ -209,7 +212,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "compare_periods",
-			Description: "Compare activity totals and heart rate for two inclusive UTC ranges. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
+			Description: "Compare activity totals and heart rate for two inclusive ranges of local start days. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["period1_start","period1_end","period2_start","period2_end"],"properties":{"period1_start":{"type":"string","format":"date"},"period1_end":{"type":"string","format":"date"},"period2_start":{"type":"string","format":"date"},"period2_end":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -247,9 +250,17 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	return map[string]any{"activities": activities, "criteria": criteria}, nil
 }
 
+func decodeAggregate(raw json.RawMessage, args any) error {
+	err := json.Unmarshal(raw, args)
+	if invalid, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && invalid.Field == "days" {
+		return agent.ToolInputError("days outside representable calendar range")
+	}
+	return err
+}
+
 func executeAggregateStats(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args aggregateStatsArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode aggregate_stats args: %w", err)
 	}
 	return args.aggregate().read(ctx, deps, userID)
@@ -257,28 +268,38 @@ func executeAggregateStats(ctx context.Context, deps *Deps, userID string, raw j
 
 func executeAggregateTimeSeries(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args aggregateTimeSeriesArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode aggregate_time_series args: %w", err)
 	}
 	return args.aggregate().read(ctx, deps, userID)
 }
 
 func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) (any, error) {
-	sql, params, criteria, err := a.query(userID, time.Now().UTC())
+	selection, err := a.prepare(func() (time.Time, error) { return statisticsToday(ctx, deps, userID) })
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	var rows []map[string]any
+	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		sql, params := a.query(userID, selection, cal)
+		var err error
+		rows, err = statisticsRows(ctx, tx, sql, params)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"metric":   a.metric,
-		"unit":     metricUnits[a.metric],
-		"criteria": criteria,
-		a.groupKey: a.group,
-		"data":     rows,
-	}, nil
+	result := map[string]any{
+		"metric": a.metric, "unit": metricUnits[a.metric], "criteria": selection.criteria,
+		a.groupKey: a.group, "data": rows,
+	}
+	if selection.criteria["days"] != nil {
+		result["effective_range"] = nil
+		if !selection.dates.Empty() {
+			result["effective_range"] = selection.dates
+		}
+	}
+	return result, nil
 }
 
 func executeQueryRecords(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -318,27 +339,46 @@ func executeComparePeriods(ctx context.Context, deps *Deps, userID string, raw j
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode compare_periods args: %w", err)
 	}
-	first, err := parseActivityDates(args.Period1Start, args.Period1End, "period1_start", "period1_end", true)
+	first, err := comparisonDates(args.Period1Start, args.Period1End, "period1")
 	if err != nil {
 		return nil, err
 	}
-	second, err := parseActivityDates(args.Period2Start, args.Period2End, "period2_start", "period2_end", true)
+	second, err := comparisonDates(args.Period2Start, args.Period2End, "period2")
 	if err != nil {
 		return nil, err
 	}
-	criteria, err := normalizeActivitySelectionCriteria(args.criteria())
+	criteria, err := normalizeActivityFilters(args.criteria())
 	if err != nil {
 		return nil, err
 	}
-	p1, err := queryPeriodStats(ctx, deps, userID, first, criteria)
+	result := map[string]any{"criteria": activitySelectionCriteriaResponse(criteria, false)}
+	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		for i, period := range []calendar.Range{first, second} {
+			sql, params := buildComparePeriodSQL(userID, period, criteria, cal)
+			rows, err := statisticsRows(ctx, tx, sql, params)
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 {
+				return fmt.Errorf("expected one comparison row")
+			}
+			rows[0]["range"] = period.From + " - " + period.To
+			result[fmt.Sprintf("period%d", i+1)] = rows[0]
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	p2, err := queryPeriodStats(ctx, deps, userID, second, criteria)
+	return result, nil
+}
+
+func comparisonDates(from, to, name string) (calendar.Range, error) {
+	period, err := calendar.ParseFields(from, to, name+"_start", name+"_end", true)
 	if err != nil {
-		return nil, err
+		return calendar.Range{}, agent.ToolInputError(err.Error())
 	}
-	return map[string]any{"criteria": activitySelectionCriteriaResponse(criteria, false), "period1": p1, "period2": p2}, nil
+	return period, nil
 }
 
 func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -425,19 +465,6 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 		"ORDER BY CASE aw.reading_type WHEN 'single' THEN 0 WHEN 'start' THEN 1 ELSE 2 END, aw.created_at LIMIT 1) w ON true " +
 		"WHERE a.user_id = $1 AND a.id = $2"
 	return sql, []any{userID, activityID, enrichment.WeatherConditionLabels()}, nil
-}
-
-func queryPeriodStats(ctx context.Context, deps *Deps, userID string, period activityDates, criteria activitySelectionCriteria) (map[string]any, error) {
-	sql, params := buildComparePeriodSQL(userID, period, criteria)
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return map[string]any{}, nil
-	}
-	rows[0]["range"] = period.start.Format(time.DateOnly) + " - " + period.end.Format(time.DateOnly)
-	return rows[0], nil
 }
 
 func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {

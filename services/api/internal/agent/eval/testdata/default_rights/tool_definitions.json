@@ -56,7 +56,7 @@
   },
   "aggregate_stats": {
     "name": "aggregate_stats",
-    "description": "Activity stats (default 30 days or all_history). Skip excluded. Multisport once/group. Search both titles across legs/recordings. Elapsed hours. Net km/ascent, limits include lifts.",
+    "description": "Stats by local start day, inclusive. days=N through today (default 30) or all_history. Skip excluded. Multisport once/group. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -75,7 +75,7 @@
         },
         "sport_query": {
           "type": "string",
-          "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"
+          "description": "Sport key or user wording"
         },
         "sport_type": {
           "type": "string"
@@ -151,7 +151,7 @@
   },
   "aggregate_time_series": {
     "name": "aggregate_time_series",
-    "description": "Activity trends (default 365 days). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
+    "description": "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -179,7 +179,7 @@
         },
         "sport_query": {
           "type": "string",
-          "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"
+          "description": "Sport key or user wording"
         },
         "sport_type": {
           "type": "string"
@@ -511,7 +511,7 @@
   },
   "compare_periods": {
     "name": "compare_periods",
-    "description": "Compare activity totals and heart rate for two inclusive UTC ranges. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
+    "description": "Compare activity totals and heart rate for two inclusive ranges of local start days. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
     "input_schema": {
       "type": "object",
       "required": [

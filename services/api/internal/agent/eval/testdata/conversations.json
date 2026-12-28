@@ -55,7 +55,7 @@
       {"id": "44444444-4444-4444-8444-000000000011", "date": "12.04.2025", "title": "Spring Ride", "sport": "cycling", "km": 61.0},
       {"id": "44444444-4444-4444-8444-000000000012", "date": "21.06.2025", "title": "Club Ride", "sport": "cycling", "km": 88.4}
     ]},
-    "aggregate_stats": {"metric": "total_distance", "unit": "km", "group_by": "none", "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2026-01-01"}, "data": [{"value": 4210.7, "activity_count": 151}]},
+    "aggregate_stats": {"metric": "total_distance", "unit": "km", "group_by": "none", "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2026-01-01", "date_to": "2026-12-28"}, "data": [{"value": 4210.7, "activity_count": 151}]},
     "query_records": {"record_type": "longest_distance", "unit": "km", "criteria": {"days": 365, "default_days_applied": true}, "records": [], "count": 0},
     "resolve_entity": {"status": "ok", "matches": [
       {"type": "gear", "id": "11111111-1111-4111-8111-000000000001", "name": "Aero One"},
@@ -263,9 +263,9 @@
             "es": "¿Cuántos kilómetros he hecho en bici este año?"
           },
           "script": [
-            [{"tool": "aggregate_stats", "args": {"metric": "total_distance", "sport_query": "cycling", "date_from": "2026-01-01"}}]
+            [{"tool": "aggregate_stats", "args": {"metric": "total_distance", "sport_query": "cycling", "date_from": "2026-01-01", "date_to": "2026-12-28"}}]
           ],
-          "expect": {"any_tool": ["aggregate_stats", "query_activities", "aggregate_time_series"], "sport_prefix": "cycling"}
+          "expect": {"any_tool": ["aggregate_stats"], "sport_prefix": "cycling"}
         }
       ]
     },

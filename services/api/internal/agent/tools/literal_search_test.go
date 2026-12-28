@@ -39,9 +39,8 @@ func TestLiteralActivitySearch(t *testing.T) {
 }
 
 func TestLiteralToolSearch(t *testing.T) {
-	fx := newGearToolFixture(t)
+	fx := newActivityFixture(t)
 	ctx := reading(t.Context(), agent.ScopeDocumentsText)
-	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
 	// Segment search includes public rows even when another account owns them.
 	t.Cleanup(func() {
 		for _, sql := range []string{"DELETE FROM segments WHERE created_by=$1", "DELETE FROM planned_routes WHERE user_id=$1"} {
@@ -52,7 +51,7 @@ func TestLiteralToolSearch(t *testing.T) {
 	})
 	literal := `100% a_b c\d` + fx.userID[:8]
 	for i, name := range []string{literal, "1000 axb cd" + fx.userID[:8]} {
-		gear := fx
+		gear := fx.gearToolFixture
 		gear.gearID = fx.insertGear(t, name, name+".road", "bike", false)
 		gear.insertComponent(t, "Wheel", "wheel")
 		insertSearchDocument(t, gear, fmt.Sprintf("sample%d.pdf", i), name, "")
@@ -67,8 +66,6 @@ func TestLiteralToolSearch(t *testing.T) {
 			}
 		}
 	}
-	reg := NewRegistry()
-	RegisterAll(reg)
 	// The second row would match if the percent or underscore were wildcards
 	// and the backslash escaped the following letter.
 	for _, tc := range []struct {
@@ -92,11 +89,11 @@ func TestLiteralToolSearch(t *testing.T) {
 		{"query_records", `{"title_search":%q}`, "records", "title", literal},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
-			tool, ok := reg.Get(tc.tool)
+			tool, ok := fx.reg.Get(tc.tool)
 			if !ok {
 				t.Fatal("missing tool")
 			}
-			result, err := tool.ExecuteRead(ctx, deps, fx.userID, fmt.Appendf(nil, tc.args, literal))
+			result, err := tool.ExecuteRead(ctx, fx.deps, fx.userID, fmt.Appendf(nil, tc.args, literal))
 			if err != nil {
 				t.Fatal(err)
 			}

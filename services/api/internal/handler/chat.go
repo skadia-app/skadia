@@ -291,7 +291,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Build history slice for the agent, excluding only the just-added user message.
 	historyPayload := chatHistoryPayload(history, req.Message)
 	previousTools := previousTurnTools(history)
-	locale := h.chatUserLocale(r.Context(), userID)
+	locale, zone := h.chatUserProfile(r.Context(), userID)
 
 	// SSE response setup
 	flusher, ok := w.(http.Flusher)
@@ -357,6 +357,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 		PreviousTurnTools: previousTools,
 		Locale:            locale,
+		AccountZone:       zone,
 	}, sink)
 
 	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
@@ -737,18 +738,19 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	return s.SSESink.Send(event)
 }
 
-// chatUserLocale returns the user's interface language for the chat prompt,
-// or "" when it cannot be read; the chat then works without it.
-func (h *Handler) chatUserLocale(ctx context.Context, userID string) string {
+// A nil zone marks an unreadable profile. An empty stored zone is valid
+// and uses the same UTC fallback as the account settings.
+func (h *Handler) chatUserProfile(ctx context.Context, userID string) (string, *string) {
 	user, err := h.DB.GetUserByID(ctx, userID)
 	if err != nil || user == nil {
-		slog.Debug("chat: user locale unavailable", "error", err)
-		return ""
+		slog.Debug("chat: profile unavailable", "error", err)
+		return "", nil
 	}
-	if !model.IsSupportedUserLocale(user.Locale) {
-		return ""
+	locale := user.Locale
+	if !model.IsSupportedUserLocale(locale) {
+		locale = ""
 	}
-	return user.Locale
+	return locale, &user.Timezone
 }
 
 // previousTurnTools returns the tools called in the most recent assistant turn
