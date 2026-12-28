@@ -24,7 +24,7 @@ func TestAccountDirectory(t *testing.T) {
 	if _, err := fixture.Exec(ctx, `INSERT INTO users(id,username,library_dir_name) VALUES($1,$2,NULL),($3,$4,$5)`, me, "self-"+me, other, "peer-"+other, "folder-"+other); err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.Exec(ctx, "DELETE FROM users WHERE id IN ($1,$2)", me, other)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, me, other)
 	if _, err := db.GetUserProfile(ctx, me); err != nil {
 		t.Fatal(err)
 	}

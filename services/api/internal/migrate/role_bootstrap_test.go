@@ -64,7 +64,10 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		}
 		defer tx.Rollback(ctx)
 		testdb.LockForRoleReplay(ctx, t, tx)
-		testdb.UndoRoleDependencies(t, tx, "migrations", "account_rules", "assistant_title_preferences", "time_series_read_grants")
+		if err := testdb.UndoAccountRules(ctx, tx, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+		testdb.UndoRoleDependencies(t, tx, "migrations", "assistant_title_preferences", "time_series_read_grants")
 		set := "REVOKE CONNECT ON DATABASE %I FROM PUBLIC"
 		if want {
 			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"

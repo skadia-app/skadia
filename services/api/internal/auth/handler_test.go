@@ -25,9 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
-// testHandler creates a Handler with test config and no DB (nil).
-// Only usable for tests that don't hit database paths.
-func testHandler(t *testing.T, cfg *config.Config) *Handler {
+func initTestDummyHash(t *testing.T) {
 	t.Helper()
 	// Ensure dummyHash is set with a real argon2id hash (normally done by ValidateConfig at startup).
 	if dummyHash == "" {
@@ -37,6 +35,13 @@ func testHandler(t *testing.T, cfg *config.Config) *Handler {
 			t.Fatal("failed to create test dummy hash: " + err.Error())
 		}
 	}
+}
+
+// testHandler creates a Handler with test config and no DB (nil).
+// Only usable for tests that don't hit database paths.
+func testHandler(t *testing.T, cfg *config.Config) *Handler {
+	t.Helper()
+	initTestDummyHash(t)
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = strings.Repeat("ab", 32) // 64 hex chars
 	}

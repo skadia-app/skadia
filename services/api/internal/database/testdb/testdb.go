@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
@@ -365,19 +366,36 @@ func UndoRoleDependencies(t testing.TB, tx pgx.Tx, dir string, prerequisites ...
 	topics := append(prerequisites, "recording_group_sports", "sql_agent_data_areas",
 		"activity_zone_profile", "activity_measurement_reads", "contribution_outings",
 		"segments_of_counting_activities", "workshop_receipt_times_reader", "workshop_maintenance_reader")
+	if err := undoTopics(t.Context(), tx, dir, topics); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type executor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+// UndoAccountRules removes the dependent routines and directory policies
+// before replaying grants from migrations predating account roles.
+func UndoAccountRules(ctx context.Context, q executor, dir string) error {
+	return undoTopics(ctx, q, dir, []string{"governance_projection", "finish_account_deletion", "account_directory", "account_management", "account_rules"})
+}
+
+func undoTopics(ctx context.Context, q executor, dir string, topics []string) error {
 	for _, topic := range topics {
 		paths, err := filepath.Glob(filepath.Join(dir, "*_"+topic+".down.sql"))
 		if err != nil || len(paths) != 1 {
-			t.Fatalf("find %s downgrade: %v %v", topic, paths, err)
+			return fmt.Errorf("find %s downgrade: %v %v", topic, paths, err)
 		}
 		raw, err := os.ReadFile(paths[0])
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		if _, err := tx.Exec(t.Context(), string(raw)); err != nil {
-			t.Fatalf("roll back %s: %v", topic, err)
+		if _, err := q.Exec(ctx, string(raw)); err != nil {
+			return fmt.Errorf("roll back %s: %v", topic, err)
 		}
 	}
+	return nil
 }
 
 // SetRequestAccount assumes the installation's request role for the current

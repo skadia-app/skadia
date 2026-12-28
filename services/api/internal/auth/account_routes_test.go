@@ -48,7 +48,7 @@ func TestAdministrativeCreationIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.Exec(context.Background(), "DELETE FROM users WHERE id=$1", u.ID)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, u.ID)
 	if !u.MustChangePassword || !u.EmailVerified {
 		t.Fatal("temporary password flags")
 	}
@@ -58,7 +58,7 @@ func TestAdministrativeCreationIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.Exec(context.Background(), "DELETE FROM users WHERE id=$1", invited.ID)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, invited.ID)
 	id, err := db.ConsumeEmailToken(dbaccount.AsGuest(t.Context()), token, "reset")
 	if err != nil || id.String() != invited.ID {
 		t.Fatal(id, err)
@@ -66,6 +66,7 @@ func TestAdministrativeCreationIdentity(t *testing.T) {
 }
 
 func TestSignInRoutes(t *testing.T) {
+	initTestDummyHash(t)
 	stubHIBP(t)
 	db := routeDB(t)
 	fixture := testdb.Open(t)
@@ -95,7 +96,7 @@ func TestSignInRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.Exec(guest, "DELETE FROM users WHERE id=$1", u.ID)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, u.ID)
 	ctx := dbaccount.As(guest, u.ID)
 	login := `{"email":"` + email + `","password":"` + password + `"}`
 	post(h.Login, login, 403)
@@ -116,6 +117,14 @@ func TestSignInRoutes(t *testing.T) {
 	if err := db.CreateAuthCode(ctx, uuid.MustParse(u.ID), HashToken(code), computeS256Challenge("verifier"), "", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	for _, mode := range []dbaccount.Mode{dbaccount.Report, dbaccount.Strict} {
+		probe, sw := strict.OpenProbe(t, mode, map[string]uint64{"invalid identity": 1})
+		other := &database.DB{Pool: probe, Accounts: sw}
+		req := httptest.NewRequestWithContext(dbaccount.As(guest, uuid.NewString()), http.MethodPost, "/auth/exchange-code", nil)
+		if _, _, _, err := other.ConsumeAuthCode(req.Context(), HashToken(code)); !errors.Is(err, dbaccount.ErrCrossed) {
+			t.Fatal("crossed account", err)
+		}
+	}
 	exchange := post(h.MobileExchange, `{"code":"`+code+`","code_verifier":"verifier"}`, 200)
 	post(h.MobileLogout, body(exchange), 200)
 	post(h.MobileRefresh, body(exchange), 401)
@@ -130,13 +139,27 @@ func TestSignInRoutes(t *testing.T) {
 		t.Fatal("email change")
 	}
 	post(h.ConfirmEmailChange, `{"token":"`+change+`"}`, 400)
+	nextLogin := strings.Replace(login, email, "next-"+email, 1)
+	current := post(h.MobileLogin, nextLogin, 200)
+	if _, err := fixture.Exec(ctx, "UPDATE users SET failed_login_count=4,login_delay_until=now()+interval '1 hour' WHERE id=$1", u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := post(h.Login, nextLogin, 429); got["error"] != "account_delayed" {
+		t.Fatal("expected account delay")
+	}
 	reset := uuid.NewString()
 	if err := db.CreateEmailToken(ctx, uuid.MustParse(u.ID), HashToken(reset), "reset", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	post(h.ResetPassword, `{"token":"`+reset+`","new_password":"`+password+`"}`, 200)
+	if got, err := db.GetUserByID(ctx, u.ID); err != nil || got.LoginDelayUntil != nil || got.FailedLoginCount != 0 {
+		t.Fatal("reset login delay", err)
+	}
+	post(h.MobileRefresh, body(current), 401)
 	guest = context.WithValue(ctx, middleware.UserIDKey, u.ID)
 	post(h.DeleteAccount, `{"password":"`+password+`"}`, 200)
+	testdb.WaitForResult(t, ctx, fixture, `SELECT count(DISTINCT event_type)=5 FROM auth_audit_log WHERE user_id=$1
+        AND event_type IN ('login_failure','login_success','email_changed','password_reset','account_deletion_requested')`, u.ID)
 	var deleted bool
 	if err := fixture.QueryRow(ctx, "SELECT deleted_at IS NOT NULL AND NOT is_active FROM users WHERE id=$1", u.ID).Scan(&deleted); err != nil || !deleted {
 		t.Fatal("deletion", err)
@@ -173,6 +196,7 @@ func TestRegistrationRoutes(t *testing.T) {
 		if err := pool.QueryRow(ctx, "SELECT system_artifacts_version FROM users WHERE id=$1", u.ID).Scan(&version); err != nil || version != automation.SystemArtifactsVersion {
 			t.Fatal(version, err)
 		}
+		testdb.WaitForResult(t, dbaccount.System(guest, dbaccount.Admin), pool, "SELECT EXISTS(SELECT FROM auth_audit_log WHERE user_id=$1 AND event_type='register')", u.ID)
 		if i == 0 {
 			req = httptest.NewRequestWithContext(context.WithValue(ctx, middleware.UserIDKey, u.ID), http.MethodDelete, "/", strings.NewReader(`{"password":"correct horse battery staple"}`))
 			rec = httptest.NewRecorder()
@@ -182,17 +206,14 @@ func TestRegistrationRoutes(t *testing.T) {
 			}
 			continue
 		}
-		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			var ready bool
-			if err := pool.QueryRow(dbaccount.System(guest, dbaccount.Admin), "SELECT EXISTS(SELECT FROM email_outbox WHERE user_id=$1)", u.ID).Scan(&ready); err != nil {
-				t.Fatal(err)
-			}
-			if ready {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("missing verification mail")
-			}
+		testdb.WaitForResult(t, dbaccount.System(guest, dbaccount.Jobs), pool, "SELECT EXISTS(SELECT FROM email_outbox WHERE user_id=$1)", u.ID)
+		delivered := false
+		h.Mailer.SetDeliverRawForTest(func(to, _, template, _, _ string) error {
+			delivered = to == email && template == string(EmailTemplateVerification)
+			return nil
+		})
+		if err := NewEmailWorker("test", h.Mailer, 1).ProcessOnce(guest); err != nil || !delivered {
+			t.Fatal("mail delivery", err)
 		}
 	}
 }
@@ -214,7 +235,7 @@ func TestExternalAccountRoutes(t *testing.T) {
 	if err != nil || !created {
 		t.Fatal(err)
 	}
-	defer fixture.Exec(guest, "DELETE FROM users WHERE id=$1", id)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, id)
 	if got, fresh, err := lookup(nil); got != id || fresh || err != nil {
 		t.Fatal(got, fresh, err)
 	}

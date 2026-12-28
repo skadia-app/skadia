@@ -16,6 +16,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -235,8 +236,8 @@ func TestSocialLoginClearsStaleLocaleCookie(t *testing.T) {
 // stubbed provider and returns the stored locale plus the response.
 func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *http.Response) {
 	t.Helper()
-	ctx := context.Background()
-	db := &database.DB{Pool: testdb.Open(t)}
+	ctx := dbaccount.AsGuest(t.Context())
+	db := routeDB(t)
 	h := newDBBackedAuthHandler(t, db, map[string]string{
 		"social.google_client_id":     "client-id",
 		"social.google_client_secret": "client-secret",
@@ -264,7 +265,7 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 	router := chi.NewRouter()
 	router.Get("/auth/social/{provider}/callback", h.SocialCallback)
 	req := httptest.NewRequest(http.MethodGet, "/auth/social/google/callback?state=state-1&code=code-1", nil)
-	req = req.WithContext(context.WithValue(req.Context(), oauth2.HTTPClient, provider))
+	req = req.WithContext(context.WithValue(ctx, oauth2.HTTPClient, provider))
 	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: "state-1"})
 	if localeCookie != nil {
 		req.AddCookie(localeCookie)
@@ -276,10 +277,14 @@ func socialCallbackResult(t *testing.T, localeCookie *http.Cookie) (string, *htt
 		t.Fatalf("SocialCallback redirected to %q, want the frontend callback with an auth code", loc)
 	}
 
-	user, err := db.GetUserByEmail(ctx, email)
+	user, err := db.GetSignInUserByEmail(ctx, email)
 	if err != nil {
 		t.Fatalf("get social user: %v", err)
 	}
+	fixture := testdb.Open(t)
+	testdb.CleanupAccountsWithoutStreams(t, fixture, user.ID)
+	testdb.WaitForResult(t, ctx, fixture, `SELECT EXISTS(SELECT FROM auth_audit_log WHERE user_id=$1 AND event_type='login_success')`, user.ID)
+	ctx = dbaccount.As(ctx, user.ID)
 	var providerID string
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT provider_id FROM oauth_connections
