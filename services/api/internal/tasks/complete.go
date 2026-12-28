@@ -103,13 +103,11 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 		return outcome{kind: outcomeSkipped, skip: se}
 	}
 	if ctx.Err() != nil {
-		switch cause := context.Cause(ctx); {
-		case errors.Is(cause, ErrCauseShutdown):
+		switch code := knownStopCode(context.Cause(ctx)); code {
+		case CodeShutdown:
 			return outcome{kind: outcomeShutdown}
-		case errors.Is(cause, ErrCauseOwnershipLost):
-			return outcome{kind: outcomeFailed, code: CodeInterrupted}
-		case errors.Is(cause, ErrCauseCancelled):
-			return outcome{kind: outcomeFailed, code: CodeCancelled}
+		case CodeInterrupted, CodeCancelled:
+			return outcome{kind: outcomeFailed, code: code}
 		}
 	}
 	return outcome{kind: outcomeFailed, text: runErr.Error(), permanent: IsPermanent(runErr), notified: IsNotified(runErr)}

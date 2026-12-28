@@ -29,15 +29,7 @@ func (e *Engine) startRun(cr claimedRun) {
 	j := &localJob{id: cr.jobID, engineRun: true, cancel: cancel, maxRuntime: cr.def.MaxRuntime}
 	j.beginUnit("", 0, e.now())
 	e.addJob(j)
-	if e.closing.Load() {
-		cancel(ErrCauseShutdown)
-	}
-	e.spawner.Go(cr.jobID, func(sctx context.Context) {
-		stop := e.bindSpawnerContext(sctx, cancel)
-		defer stop()
-		defer e.removeJob(j)
-		defer cancel(nil)
-
+	e.spawnLocalJob(j, ctx, func(ctx context.Context) {
 		rep := &runReporter{e: e, mapProgress: cr.def.MapProgress, jobID: cr.jobID, job: j}
 		rc := RunContext{
 			JobID:          cr.jobID,

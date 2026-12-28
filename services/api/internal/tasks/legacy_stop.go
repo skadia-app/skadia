@@ -11,14 +11,24 @@ func LegacyJobStopCode(ctx context.Context) string {
 	if ctx.Err() == nil {
 		return ""
 	}
-	cause := context.Cause(ctx)
+	if code := knownStopCode(context.Cause(ctx)); code != "" {
+		return code
+	}
+	return CodeCancelled
+}
+
+// knownStopCode maps the cancellation causes shared by scheduled and legacy
+// jobs. Each runner decides when these causes take precedence over its result.
+func knownStopCode(cause error) string {
 	switch {
 	case errors.Is(cause, ErrCauseShutdown):
 		return CodeShutdown
 	case errors.Is(cause, ErrCauseOwnershipLost):
 		return CodeInterrupted
-	default:
+	case errors.Is(cause, ErrCauseCancelled):
 		return CodeCancelled
+	default:
+		return ""
 	}
 }
 

@@ -63,6 +63,9 @@ func (e *Engine) addJob(j *localJob) {
 	e.mu.Lock()
 	e.jobs[j.id] = j
 	e.mu.Unlock()
+	if e.closing.Load() {
+		j.cancel(ErrCauseShutdown)
+	}
 }
 
 func (e *Engine) removeJob(j *localJob) {
@@ -135,6 +138,18 @@ func (e *Engine) bindSpawnerContext(sctx context.Context, cancel context.CancelC
 	})
 }
 
+// spawnLocalJob starts an already registered local job and handles its
+// cancellation and removal when the callback returns.
+func (e *Engine) spawnLocalJob(j *localJob, ctx context.Context, fn func(context.Context)) {
+	e.spawner.Go(j.id, func(sctx context.Context) {
+		stop := e.bindSpawnerContext(sctx, j.cancel)
+		defer stop()
+		defer e.removeJob(j)
+		defer j.cancel(nil)
+		fn(ctx)
+	})
+}
+
 // GoJob runs fn for the legacy job row jobID (status running, inserted by
 // the caller): it registers the id in the local job set, marks the row
 // cancellable and runs fn through the shutdown manager. fn's context carries
@@ -144,22 +159,13 @@ func (e *Engine) GoJob(jobID string, fn func(ctx context.Context)) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	j := &localJob{id: jobID, cancel: cancel}
 	e.addJob(j)
-	if e.closing.Load() {
-		cancel(ErrCauseShutdown)
-	}
 	uctx, ucancel := e.stmtCtx(context.Background())
 	if _, err := e.pool.Exec(uctx,
 		`UPDATE background_jobs SET cancellable = true WHERE id = $1::uuid AND status = 'running'`, jobID); err != nil {
 		slog.Warn("tasks: could not mark job cancellable", "job_id", jobID, "error", err)
 	}
 	ucancel()
-	e.spawner.Go(jobID, func(sctx context.Context) {
-		stop := e.bindSpawnerContext(sctx, cancel)
-		defer stop()
-		defer e.removeJob(j)
-		defer cancel(nil)
-		fn(ctx)
-	})
+	e.spawnLocalJob(j, ctx, fn)
 }
 
 // runReporter is the Reporter of an engine run.
