@@ -364,29 +364,37 @@ func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, ema
 	return db.createPasswordUser(ctx, email, username, passwordHash, registrationSrc, ipAddress, isActive, pendingApproval,
 		userInitialization{
 			opts: opts, seeder: seeder,
-			attach: func(own context.Context, tx pgx.Tx, userID string) error {
-				return CreateEmailTokenTx(own, tx, uuid.MustParse(userID), tokenHash, tokenType, expiresAt)
-			},
+			attach: initialEmailToken(tokenHash, tokenType, expiresAt),
 		})
 }
 
-func (db *DB) createPasswordUser(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive, pendingApproval bool, init userInitialization) (*model.User, error) {
-	ctx = dbaccount.System(ctx, dbaccount.SignIn)
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("create user with password: begin tx: %w", err)
+func initialEmailToken(hash, kind string, expiresAt time.Time) func(context.Context, pgx.Tx, string) error {
+	return func(ctx context.Context, tx pgx.Tx, id string) error {
+		return CreateEmailTokenTx(ctx, tx, uuid.MustParse(id), hash, kind, expiresAt)
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck
+}
 
-	u, err := db.insertAndLoadUser(ctx, tx,
+func (db *DB) createPasswordUser(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive, pendingApproval bool, init userInitialization) (*model.User, error) {
+	return db.createSeededUser(ctx, "create user with password",
 		`INSERT INTO users (username, email, password_hash, registration_source, email_verified, is_active, pending_approval, created_by_ip)
 		 VALUES ($1, $2, $3, $4, false, $5, $6, $7)`,
 		[]any{username, email, passwordHash, registrationSrc, isActive, pendingApproval, ipAddress}, init)
+}
+
+func (db *DB) createSeededUser(ctx context.Context, operation, insert string, args []any, init userInitialization) (*model.User, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("create user with password: %w", err)
+		return nil, fmt.Errorf("%s: begin tx: %w", operation, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	u, err := db.insertAndLoadUser(ctx, tx, insert, args, init)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("create user with password: commit: %w", err)
+		return nil, fmt.Errorf("%s: commit: %w", operation, err)
 	}
 	return u, nil
 }
@@ -788,60 +796,23 @@ func (db *DB) CreateUserWithoutPassword(ctx context.Context, email, username, re
 // CreateAdminPasswordUserSeeded creates an admin-provisioned password account
 // with required account flags and seed data in one transaction.
 func (db *DB) CreateAdminPasswordUserSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder) (*model.User, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("create admin password user: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	u, err := scanUser(tx.QueryRow(ctx,
+	return db.createSeededUser(ctx, "create admin password user",
 		`INSERT INTO users (
 			username, email, password_hash, registration_source,
 			email_verified, is_active, pending_approval, must_change_password, created_by_ip
 		)
-		 VALUES ($1, $2, $3, 'admin', true, true, false, true, $4)
-		 RETURNING `+allUserColumns,
-		username, email, passwordHash, ipAddress))
-	if err != nil {
-		return nil, fmt.Errorf("create admin password user: %w", err)
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("create admin password user: commit: %w", err)
-	}
-	return u, nil
+		 VALUES ($1, $2, $3, 'admin', true, true, false, true, $4)`,
+		[]any{username, email, passwordHash, ipAddress}, userInitialization{seeder: seeder})
 }
 
 // CreateInvitedUserSeeded creates an admin-invited account, reset token, and
 // seed data in one transaction.
 func (db *DB) CreateInvitedUserSeeded(ctx context.Context, email, username, registrationSrc string, ipAddress net.IP, isActive bool, tokenHash string, expiresAt time.Time, seeder UserCreateSeeder) (*model.User, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("create invited user: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	u, err := scanUser(tx.QueryRow(ctx,
+	return db.createSeededUser(ctx, "create invited user",
 		`INSERT INTO users (username, email, registration_source, created_by_ip,
 			is_active, email_verified, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, true, NOW(), NOW())
-		 RETURNING `+allUserColumns,
-		username, email, registrationSrc, ipAddress, isActive))
-	if err != nil {
-		return nil, fmt.Errorf("create invited user: %w", err)
-	}
-	if err := CreateEmailTokenTx(ctx, tx, uuid.MustParse(u.ID), tokenHash, "reset", expiresAt); err != nil {
-		return nil, err
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("create invited user: commit: %w", err)
-	}
-	return u, nil
+		 VALUES ($1, $2, $3, $4, $5, true, NOW(), NOW())`,
+		[]any{username, email, registrationSrc, ipAddress, isActive}, userInitialization{seeder: seeder, attach: initialEmailToken(tokenHash, "reset", expiresAt)})
 }
 
 // CheckUsernameCollision returns true if a user with the given username already
