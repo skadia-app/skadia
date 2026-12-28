@@ -93,6 +93,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The storage dashboard API adds `keep_versions_setting` and returns `keep_versions: null` for an unknown choice. An unreadable `LIBRARY_KEEP_VERSIONS_FILE` now keeps the field locked and prevents fallback to `LIBRARY_KEEP_VERSIONS`.
 - Compose now passes `LIBRARY_KEEP_VERSIONS` and `LIBRARY_KEEP_VERSIONS_FILE` to the API. Nonempty values in `.env` that Compose previously ignored now override the saved choice and lock the field. Check them before upgrading.
 - When a database operation fails, API responses and background jobs show a fixed error message and the server log contains the details.
+- On phones, the question about when a segment changed opens at the bottom of the screen and adjusts to the on-screen keyboard.
 - Segment revision records now contain the length and checksum of each course. Earlier records keep their original format. Privacy zone confirmation expires when the current course changes, even for private segments or when publishing a route again.
 - New and imported segments need a course longer than 40 m with at least two distinct points and at most 100,000 points. The editor and file import explain invalid courses, including files with only one track point. Lap courses still have stricter limits.
 - Importing a corrected segment keeps the first version open to earlier rides even when the original version has been retired.
