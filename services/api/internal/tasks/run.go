@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // claimedRun is a run inserted by a claim pass, ready to start.
@@ -15,6 +17,7 @@ type claimedRun struct {
 	def            *Definition
 	scheduleID     string
 	userID         string
+	accountOwned   bool // established owner from the claimed user schedule
 	triggeredBy    string
 	params         json.RawMessage
 	event          json.RawMessage
@@ -31,16 +34,6 @@ func (e *Engine) startRun(cr claimedRun) {
 	e.addJob(j)
 	e.spawnLocalJob(j, ctx, func(ctx context.Context) {
 		rep := &runReporter{e: e, mapProgress: cr.def.MapProgress, jobID: cr.jobID, job: j}
-		rc := RunContext{
-			JobID:          cr.jobID,
-			UserID:         cr.userID,
-			Params:         cr.params,
-			Event:          cr.event,
-			Reporter:       rep,
-			TriggeredBy:    cr.triggeredBy,
-			Period:         cr.period,
-			ContinuesSince: cr.continuesSince,
-		}
 		var peak int64
 		guardDone := make(chan struct{})
 		guardCtx, guardCancel := context.WithCancel(ctx)
@@ -52,7 +45,7 @@ func (e *Engine) startRun(cr claimedRun) {
 		} else {
 			close(guardDone)
 		}
-		runErr, panicked := safeRun(ctx, cr.def, rc)
+		runErr, panicked := cr.run(ctx, rep)
 		guardCancel()
 		<-guardDone
 
@@ -80,6 +73,23 @@ func (e *Engine) startRun(cr claimedRun) {
 			progress:       progress,
 			meta:           meta,
 		})
+	})
+}
+
+// run passes the claimed run's metadata and established owner to its callback.
+func (cr claimedRun) run(ctx context.Context, reporter Reporter) (error, bool) {
+	if cr.accountOwned {
+		ctx = dbaccount.As(ctx, cr.userID)
+	}
+	return safeRun(ctx, cr.def, RunContext{
+		JobID:          cr.jobID,
+		UserID:         cr.userID,
+		Params:         cr.params,
+		Event:          cr.event,
+		Reporter:       reporter,
+		TriggeredBy:    cr.triggeredBy,
+		Period:         cr.period,
+		ContinuesSince: cr.continuesSince,
 	})
 }
 
