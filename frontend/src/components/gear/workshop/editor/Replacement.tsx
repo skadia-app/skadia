@@ -8,7 +8,7 @@ import { fieldValueText } from '../partFields'
 import { acceptsReplacement, parentKey, removalDisposition } from './catalog'
 import type { WorkshopRow } from '@/api/workshop'
 import { Destination } from './Destination'
-import { OccupiedPositions, PositionSelect, type SwapOther } from './PositionFields'
+import { BikeSide, OccupiedPositions, PositionSelect, type SwapOther } from './PositionFields'
 import { Choice, placedTitle, Section, SelectField, type FieldsProps } from './fields'
 
 export function Replacement({
@@ -24,7 +24,6 @@ export function Replacement({
   const rows = [...equipment, ...inventory]
   const stock = t('workshop.editor.stock')
   const others = inventory.filter(p => acceptsReplacement(schema, plan.srcParent, plan.source, p))
-  const mounted = !!plan.existing && !!parentKey(plan.existing)
   const free = others.filter(p => p.at.free)
   const swappable = others.filter(p => !p.at.free)
   const selected = others.find(r => r.target.id === draft.replacement)
@@ -41,6 +40,8 @@ export function Replacement({
       disposition: next && parentKey(next) ? 'exchange' : removalDisposition(schema, plan.source),
       slot: '',
       swapSlot: '',
+      bikePosition: undefined,
+      departurePosition: undefined,
       setupConfirmed: false,
     })
   }
@@ -95,15 +96,19 @@ export function Replacement({
           </Collapsible>
         )}
       </div>
-      {plan.positions.length > 1 && plan.positions.some(position => !position.occupant) && (
+      {(plan.bike || (plan.positions.length > 1 && plan.positions.some(position => !position.occupant))) && (
         <div data-error="slot occupied">
           <PositionSelect
             schema={schema}
             holder={plan.parent}
             positions={plan.positions}
+            allowOccupied={!!plan.bike}
             value={plan.slotKey ?? ''}
             onChange={swapSlot => update({ swapSlot })}
           />
+          {plan.bike?.chooseSide && (
+            <BikeSide value={plan.bike.bikePosition} onChange={bikePosition => update({ bikePosition })} />
+          )}
         </div>
       )}
       {plan.occupied && (
@@ -116,12 +121,30 @@ export function Replacement({
           onSwap={onSwap}
         />
       )}
-      {!plan.sourceFill && (
+      <DepartureFields schema={schema} plan={plan} draft={draft} update={update} rows={rows} />
+    </>
+  )
+}
+
+/** The old part either waits for review or leaves for the chosen destination. */
+function DepartureFields({ schema, plan, draft, update, rows }: FieldsProps & { rows: readonly WorkshopRow[] }) {
+  const { t } = useTranslation()
+  const mounted = !!plan.existing && !!parentKey(plan.existing)
+  return (
+    <>
+      {plan.previewOld && (
+        <p>
+          {t('workshop.bike.previewOld', { defaultValue: 'Choose what happens to the previous part during review.' })}
+        </p>
+      )}
+      {!plan.sourceFill && !plan.previewOld && (
         <div data-error="exchange">
           <SelectField
             label={t('workshop.editor.departure', { name: plan.source?.name })}
             value={draft.disposition}
-            onChange={disposition => update({ disposition: disposition as typeof draft.disposition, slot: '' })}
+            onChange={disposition =>
+              update({ disposition: disposition as typeof draft.disposition, slot: '', departurePosition: undefined })
+            }
           >
             <option value="store">{t('gearPages.statusActions.store')}</option>
             <option value="retire">
@@ -144,24 +167,33 @@ export function Replacement({
           typeKey={plan.source?.typeKey}
           selected={draft.parent}
           positions={plan.departure.positions}
+          bike={plan.departure.bike}
+          onBikePosition={departurePosition => update({ departurePosition })}
           occupantOf={plan.departure.occupantOf}
           slotKey={plan.departure.slotKey}
           errors="departure departureOccupied"
           currentSlot={plan.source?.at.slot}
-          onParent={(parent, slot) => update({ parent, slot })}
+          onParent={(parent, slot) => update({ parent, slot, departurePosition: undefined })}
           onSlot={slot => update({ slot })}
         />
       )}
       {/* A mounted part without a position leaves none behind, so the old part gets one of its own there. */}
-      {plan.departure && draft.disposition === 'exchange' && !plan.existing?.at.slot && (
+      {plan.departure && draft.disposition === 'exchange' && (plan.departure.bike || !plan.existing?.at.slot) && (
         <div data-error="departure departureOccupied">
           {plan.departure.positions.length > 0 && (
             <PositionSelect
               schema={schema}
               holder={plan.departure.destination}
               positions={plan.departure.positions}
+              allowOccupied={!!plan.departure.bike}
               value={plan.departure.slotKey ?? ''}
               onChange={slot => update({ slot })}
+            />
+          )}
+          {plan.departure.bike?.chooseSide && (
+            <BikeSide
+              value={plan.departure.bike.bikePosition}
+              onChange={departurePosition => update({ departurePosition })}
             />
           )}
         </div>

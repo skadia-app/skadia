@@ -40,6 +40,80 @@ function preview(operations: WorkshopOperation[]): WorkshopPreview {
 }
 
 describe('ChangePreviewContent', () => {
+  it('names both conflicting parts and carriers for the overlap even without a possible answer', () => {
+    const target = { kind: 'part', id: 'target-id' }
+    render(
+      <ChangePreviewContent
+        zone="UTC"
+        preview={{
+          ...preview([]),
+          names: {
+            [target.id]: { name: 'Trigger' },
+            'other-id': { name: 'Shift lever' },
+            'parent-id': { name: 'Flat bar' },
+            'other-parent-id': { name: 'Drop bar' },
+            'bike-id': { name: 'Road bike' },
+          },
+          issues: [
+            {
+              key: 'collision',
+              code: 'bikeConflict',
+              severity: 'blocking',
+              target,
+              parameters: {
+                other: 'other-id',
+                parentId: 'parent-id',
+                otherParentId: 'other-parent-id',
+                gearId: 'bike-id',
+                position: 'shift_lever_right',
+                start: '2026-04-01T00:00:00Z',
+                end: '2026-05-01T00:00:00Z',
+              },
+            },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getByText('Trigger on Flat bar (Road bike)')).toBeInTheDocument()
+    expect(screen.getByText('Shift lever on Drop bar (Road bike)')).toBeInTheDocument()
+    expect(screen.getByText('Position concerned · Right shifter')).toBeInTheDocument()
+    expect(screen.getByText('Apr 1, 2026 – May 1, 2026')).toBeInTheDocument()
+    expect(screen.queryByText(/shift_lever_right|other-id/)).toBeNull()
+  })
+
+  it('states that a dated position clarification keeps the part on its carrier', () => {
+    const target = { kind: 'part', id: 'lever-id' }
+    render(
+      <ChangePreviewContent
+        zone="UTC"
+        preview={{
+          ...preview([
+            operation(1, {
+              kind: 'move',
+              target,
+              data: {
+                moves: [
+                  {
+                    partId: target.id,
+                    parentId: 'bar-id',
+                    slot: 'Controls',
+                    bikePosition: 'shift_lever_left',
+                    positionReason: 'precision',
+                  },
+                ],
+              },
+            }),
+          ]),
+          names: { [target.id]: { name: 'Trigger' }, 'bar-id': { name: 'Flat bar' } },
+        }}
+      />,
+    )
+    expect(
+      screen.getByText('Clarify the position of Trigger on Flat bar · Controls · Left shifter'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Apr 1, 2026, 07:30 AM')).toBeInTheDocument()
+  })
+
   it('names a registered receipt by its title and shows a booking recorded at midnight with its date only', () => {
     const booking = {
       ...operation(1, {

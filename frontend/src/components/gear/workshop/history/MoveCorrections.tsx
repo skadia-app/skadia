@@ -2,13 +2,16 @@ import { useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopMove, WorkshopOperation, WorkshopRow } from '@/api/workshop'
 import { useGearSchema, type EffectiveGearSchema } from '@/lib/gearSchema'
-import { definitionOf } from '../editor/catalog'
+import { definitionOf, layoutOf } from '../editor/catalog'
 import { Destination } from '../editor/Destination'
 import { placePart, placeProblem, type Placement } from '../editor/placement'
 import { InventoryAt, inventoryQuery } from '../InventoryAt'
 import { ReadState } from '../readState'
 import { holderOf, lookup, targetKey } from '../rows'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { bikeMountPositionLabel } from '../partPresentation'
 import { useRecords } from '../useRecords'
+import { documentsSide } from './historyEvents'
 import { historyTargetName, type FactProps } from './HistoryFacts'
 
 /** The text keys of what keeps corrected parts from their places, by part. */
@@ -43,14 +46,24 @@ function withMoves(rows: readonly WorkshopRow[], recorded: readonly WorkshopMove
   const ids = new Set(recorded.map(move => move.partId))
   return rows.map(row => {
     if (row.target.kind !== 'part' || !ids.has(row.target.id)) return row
-    const { gearId, parentId, slot } = moves.find(move => move.partId === row.target.id) ?? {}
+    const { gearId, parentId, slot, bikePosition, positionReason } =
+      moves.find(move => move.partId === row.target.id) ?? {}
     const holder = parentId ? lookup(rows, { kind: 'part', id: parentId }) : undefined
-    return { ...row, at: { ...row.at, gearId: gearId ?? holder?.at.gearId, parentId, slot } }
+    return {
+      ...row,
+      at: { ...row.at, gearId: gearId ?? holder?.at.gearId, parentId, slot, bikePosition, positionReason },
+    }
   })
 }
 
 function samePlace(a: WorkshopMove, b: WorkshopMove) {
-  return a.partId === b.partId && a.gearId === b.gearId && a.parentId === b.parentId && a.slot === b.slot
+  return (
+    a.partId === b.partId &&
+    a.gearId === b.gearId &&
+    a.parentId === b.parentId &&
+    (a.slot ?? '') === (b.slot ?? '') &&
+    (a.bikePosition ?? '') === (b.bikePosition ?? '')
+  )
 }
 
 function placeMove(schema: EffectiveGearSchema, inventory: readonly WorkshopRow[], move: WorkshopMove) {
@@ -63,9 +76,34 @@ function placeMove(schema: EffectiveGearSchema, inventory: readonly WorkshopRow[
       equipment: inventory.filter(row => row.target.kind === 'gear'),
       inventory: inventory.filter(row => row.target.kind === 'part'),
     },
-    { parent: holder ? targetKey(holder) : '', slot: move.slot ?? '' },
+    { parent: holder ? targetKey(holder) : '', slot: move.slot ?? '', bikePosition: move.bikePosition },
     { swap: false, primary: part, part },
   )
+}
+
+function correctedMove(
+  schema: EffectiveGearSchema,
+  inventory: readonly WorkshopRow[],
+  original: WorkshopMove,
+  key: string,
+  slot: string,
+  bikePosition?: string,
+) {
+  const [kind, id] = key.split(':')
+  const next = {
+    ...original,
+    gearId: kind === 'gear' ? id : undefined,
+    parentId: kind === 'part' ? id : undefined,
+    slot: (key && slot) || undefined,
+    bikePosition,
+  }
+  if (samePlace(next, original)) return original
+  const bike = key ? placeMove(schema, inventory, next)?.bike : undefined
+  const corrected = bike ? { ...next, slot: bike.slot?.key, bikePosition: bike.bikePosition } : next
+  if (samePlace(corrected, original)) return original
+  // Confirmation applies only to the recorded destination and side.
+  const { positionReason: _reason, correctSide: _confirmed, ...changed } = corrected
+  return changed
 }
 
 /** What keeps the corrected parts from their places at the time the inventory shows. */
@@ -92,6 +130,24 @@ function positionsFor({ positions, parent }: Placement, slot: string | undefined
   if (!slot || !positions.length || positions.some(position => position.slot.key === slot)) return positions
   const recorded = parent && definitionOf(parent)?.template?.slots?.find(item => item.key === slot)
   return [...positions, { slot: recorded ?? { key: slot, componentType: '' } }]
+}
+
+function RecordedSidePlace({
+  move,
+  name,
+  holder,
+  schema,
+}: {
+  move?: WorkshopMove
+  name?: string
+  holder?: WorkshopRow
+  schema: EffectiveGearSchema
+}) {
+  const { i18n } = useTranslation()
+  if (!move) return null
+  const template = holder && layoutOf(schema, holder)
+  const position = bikeMountPositionLabel(move, template, supportedLanguageFrom(i18n.language), schema)
+  return <p className="text-sm">{[name, position].filter(Boolean).join(' · ')}</p>
 }
 
 function MoveFields({
@@ -133,15 +189,10 @@ function MoveFields({
     const holder = move && holderOf(move)
     const placement = move && placeMove(schema, placed, move)
     const selected = holder ? targetKey(holder) : ''
-    const place = (key: string, slot: string) => {
-      const [kind, id] = key.split(':')
-      update(original.partId, {
-        ...original,
-        gearId: kind === 'gear' ? id : undefined,
-        parentId: kind === 'part' ? id : undefined,
-        slot: (key && slot) || undefined,
-      })
-    }
+    const holderName = holder && historyTargetName(holder, rows, targetLabel, t)
+    const recordedSide = move && documentsSide(move)
+    const place = (key: string, slot: string, bikePosition?: string) =>
+      update(original.partId, correctedMove(schema, placed, original, key, slot, bikePosition))
     return (
       <fieldset
         key={original.partId}
@@ -150,25 +201,30 @@ function MoveFields({
         <legend className="px-1 text-sm font-medium wrap-anywhere">
           {historyTargetName(target, rows, targetLabel, t)}
         </legend>
-        {move && (
+        {recordedSide && (
+          <RecordedSidePlace move={move} name={holderName} holder={lookup(placed, holder)} schema={schema} />
+        )}
+        {move && !recordedSide && (
           <Destination
             schema={schema}
             parents={placement?.parents ?? []}
             rows={placed}
             typeKey={lookup(placed, target)?.typeKey}
             selected={selected}
-            selectedLabel={holder && historyTargetName(holder, rows, targetLabel, t)}
+            selectedLabel={holderName}
             currentSlot={move.slot ?? original.slot}
             positions={placement ? positionsFor(placement, move.slot) : []}
             occupantOf={placement?.occupantOf ?? (() => undefined)}
             slotKey={move.slot}
+            bike={placement?.bike && { ...placement.bike, bikePosition: move.bikePosition }}
             stock
             onParent={place}
             onPlace={place}
-            onSlot={slot => place(selected, slot)}
+            onSlot={slot => place(selected, slot, move.bikePosition)}
+            onBikePosition={side => place(selected, move.slot ?? '', side)}
           />
         )}
-        {recorded.length > 1 && !worked.has(original.partId) && (
+        {recorded.length > 1 && !recordedSide && !worked.has(original.partId) && (
           <label className="flex cursor-pointer items-start gap-2 text-sm">
             <input
               type="checkbox"

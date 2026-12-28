@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,7 +61,8 @@ type WorkshopRequest struct {
 	source string
 	// asked names the parts whose mountings the findings of planned changes
 	// ask about.
-	asked map[string]bool
+	asked     map[string]bool
+	mountings []workshop.Mounting
 }
 
 type WorkshopRef struct {
@@ -867,28 +869,23 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 			}
 		}
-		switch op.Kind {
-		case "move", "catalog", "service", "rotation":
-			e, err := workshop.DecodeEffects(op)
-			if err != nil || e.LimitsElapsedTime() {
-				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
-			}
-			for _, m := range e.Moves {
-				if len(m.Positions) > 0 || m.BikePosition != "" || m.PositionReason != "" || m.CorrectSide {
-					return preview, p, invalidWorkshop(WorkshopInvalidData, nil)
-				}
-			}
-			if op.Kind != "catalog" {
-				break
-			}
-			if s.catalog, err = resolveGearCatalog(s.base, e.Catalog); err != nil {
-				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
-			}
+		if err := s.checkRequestEffects(op); err != nil {
+			return preview, p, err
 		}
 		preview.Operations = append(preview.Operations, op)
 		history = append(history, op)
 	}
 	if err := validateWorkshopCostDocuments(ctx, tx, s.owner, s.history, preview.Operations); err != nil {
+		return preview, p, err
+	}
+	if err := s.prepareBikeMoves(&r, &preview, history); err != nil {
+		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+			return s.dependentPreview(preview, history, refs, dep, hash)
+		}
+		return preview, p, err
+	}
+	if len(preview.blocking()) > 0 && slices.ContainsFunc(preview.Issues, func(i WorkshopIssue) bool { return strings.HasPrefix(i.Key, "bike:") }) {
+		preview.Digest, err = s.digest(hash, preview)
 		return preview, p, err
 	}
 	p, err = s.previewRotations(history, &preview, r.Decisions)
@@ -912,6 +909,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			return preview, p, err
 		}
 	}
+	preview.Issues = append(preview.Issues, s.bikeHistoryIssues(p, preview.Operations)...)
 	var entered []workshop.Operation // what the request states itself
 	planned := workshop.PlannedEntries{IDs: map[string]bool{}, Asked: r.asked, Recorded: s.projection.Timeline}
 	for i, op := range preview.Operations {
@@ -989,4 +987,26 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	}
 	preview.Digest, err = s.digest(hash, preview)
 	return preview, p, err
+}
+
+func (s *workshopSnapshot) checkRequestEffects(op workshop.Operation) error {
+	switch op.Kind {
+	case "move", "catalog", "service", "rotation":
+		e, err := workshop.DecodeEffects(op)
+		if err != nil || e.LimitsElapsedTime() {
+			return invalidWorkshop(WorkshopInvalidData, err)
+		}
+		for _, m := range e.Moves {
+			if len(m.Positions) > 0 {
+				return invalidWorkshop(WorkshopInvalidData, nil)
+			}
+		}
+		if op.Kind == "catalog" {
+			s.catalog, err = resolveGearCatalog(s.base, e.Catalog)
+			if err != nil {
+				return invalidWorkshop(WorkshopInvalidData, err)
+			}
+		}
+	}
+	return nil
 }

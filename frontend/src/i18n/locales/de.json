@@ -6930,6 +6930,74 @@
     }
   },
   "workshop": {
+    "bike": {
+      "mountSide": "Seite des Schalthebels",
+      "mountLeft": "Links",
+      "mountRight": "Rechts",
+      "chooseSide": "Wähle die Seite des Schalthebels.",
+      "previewOld": "Bei der Prüfung entscheidest du, was mit dem bisherigen Teil geschieht.",
+      "preciseSide": "Seite ergänzen",
+      "precisionChooseSide": "Wähle eine Seite.",
+      "precisionTimeRange": "Wähle einen Zeitpunkt innerhalb des Montageabschnitts.",
+      "precisionFromStart": "Ab Montagebeginn",
+      "precisionAt": "Seite bekannt ab",
+      "precisionPositionFrom": "{{position}} seit {{at}}",
+      "chooseTransfer": "Wähle aus, wo das Teil bleiben soll.",
+      "pairContinued": "Hebel aus dem Paar weitergeführt",
+      "sideSpecified": "Seite ergänzt",
+      "positions": {
+        "shift_lever_left": "Schaltung links",
+        "shift_lever_right": "Schaltung rechts",
+        "crank_arms": "Kurbelgarnitur",
+        "bottom_bracket": "Tretlager"
+      },
+      "unknownSide": "Seite ungeklärt",
+      "currentCarrier": "der bisherigen Baugruppe",
+      "newCarrier": "die neue Baugruppe",
+      "otherPart": "das andere Teil",
+      "outgoingCarrier": "Ausgebaute Baugruppe · {{name}}",
+      "incomingCarrier": "Neue Baugruppe · {{name}}",
+      "affectedPosition": "Betroffener Platz · {{name}}",
+      "carrierOnBike": "{{carrier}} ({{gear}})",
+      "partAt": "{{name}} an {{where}}",
+      "period": "{{from}} – {{through}}",
+      "from": "Ab {{from}}",
+      "until": "Bis {{through}}",
+      "issues": {
+        "bikeHandlebar": "Die Baugruppe wird getauscht. Entscheide, was mit dem daran montierten Teil passiert.",
+        "bikeDirect": "Die Baugruppe wird getauscht. Dieses Teil ist direkt am Fahrrad montiert.",
+        "bikeUnclear": "Kläre die bisherige Montage, bevor das neue Teil eingebaut werden kann.",
+        "bikeSideMismatch": "Die am Teil erfasste Seite weicht vom gewählten Platz ab.",
+        "bikeConflict": "Beide Teile belegen in diesem Zeitraum denselben Platz.",
+        "bikePlace": "Wähle einen zulässigen Einbauplatz und gib bei Bedarf die Seite an.",
+        "bikePair": "Berichtige den Wechsel und den verbleibenden Hebel des Paars gemeinsam."
+      },
+      "questions": {
+        "bikeHandlebar": "Was soll beim Tausch der Baugruppe mit {{name}} passieren?",
+        "bikeDirect": "Wo soll {{name}} nach dem Umbau montiert sein?",
+        "bikeUnclear": "Was soll mit der bisherigen Montage von {{name}} passieren?",
+        "bikeSideMismatch": "Die Seite von {{name}} ab diesem Zeitpunkt berichtigen?",
+        "bikeConflict": "Welches Teil soll ins Lager?"
+      },
+      "choices": {
+        "stay": "An {{current}} belassen (Voreinstellung)",
+        "transferLeft": "Links an {{next}} montieren",
+        "transferRight": "Rechts an {{next}} montieren",
+        "transfer": "Auf {{next}} übernehmen",
+        "store": "{{name}} ausbauen und einlagern",
+        "left": "{{name}} als linken Hebel belassen",
+        "right": "{{name}} als rechten Hebel belassen",
+        "pairLeft": "Paar bestätigen und linken Hebel weiterführen",
+        "pairRight": "Paar bestätigen und rechten Hebel weiterführen",
+        "correct": "Seite am Teil ab diesem Zeitpunkt berichtigen",
+        "storeOther": "{{other}} ausbauen und einlagern"
+      },
+      "moves": {
+        "precision": "Position von {{part}} an {{destination}} ergänzen",
+        "pair": "Einen Hebel von {{part}} an {{destination}} weiterführen",
+        "transfer": "{{part}} auf {{destination}} übernehmen"
+      }
+    },
     "apply": {
       "template": "Vorlage",
       "changed": "Die Vorlage hat sich geändert. Den angezeigten Stand verwenden.",

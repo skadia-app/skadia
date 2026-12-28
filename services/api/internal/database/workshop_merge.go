@@ -192,9 +192,11 @@ func (s *workshopSnapshot) planMerge(ctx context.Context, tx pgx.Tx, preview Wor
 		if err != nil {
 			block("mergeIncompatible", "", map[string]any{"detail": err.Error()})
 		} else if parts := mergedMountDifference(p.Timeline.Direct, after.Timeline.Direct, source, primary); len(parts) > 0 {
+			preview.Issues = append(preview.Issues, s.bikeHistoryIssues(after, preview.Operations)...)
 			block("mergeMounts", "", map[string]any{"partIds": parts})
 		} else {
 			p = after
+			preview.Issues = append(preview.Issues, s.bikeHistoryIssues(p, preview.Operations)...)
 			applyEffectiveOrder(preview.Operations, p)
 			if current, err = s.evaluateImpact(&preview, p, old); err != nil {
 				return preview, p, err

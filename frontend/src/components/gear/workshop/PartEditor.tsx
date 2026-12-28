@@ -14,7 +14,7 @@ import { fieldClass, FormActions, inputClass, mutedClass, secondaryClass } from 
 import { reportInvalidField, revealField } from '../formValidity'
 import { IdentityFields } from './editor/IdentityFields'
 import type { CatalogChange } from './editor/OwnType'
-import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
+import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext, type Plan } from './editor/plan'
 import { OccupiedPositions, type SwapOther } from './editor/PositionFields'
 import { ContradictedEntry } from './ContradictedEntry'
 import { refusalMessages, type Refusal } from './refusal'
@@ -57,6 +57,27 @@ function Refused({ messages, children }: { messages?: readonly string[]; childre
       ))}
       {children}
     </div>
+  )
+}
+
+function EditorProblem({ plan }: { plan: Plan }) {
+  const { t } = useTranslation()
+  const { problem, source } = plan
+  if (!problem) return null
+  const sideMissing =
+    (problem === 'slot' && plan.bike && !plan.bike.bikePosition) ||
+    (problem === 'departure' && plan.departure?.bike && !plan.departure.bike.bikePosition)
+  return (
+    <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
+      {sideMissing
+        ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the shifter side.' })
+        : t('workshop.editor.errors.' + problem, {
+            name: source && nameOf(source),
+            other:
+              (problem === 'exchange' ? plan.existing : plan.departure?.occupant)?.name ||
+              t('workshop.editor.replacement'),
+          })}
+    </p>
   )
 }
 
@@ -146,11 +167,13 @@ function EditorForm(props: PartEditorProps) {
         typeKey={plan.typeKey}
         selected={draft.parent}
         positions={plan.positions}
+        bike={plan.bike}
+        onBikePosition={bikePosition => update({ bikePosition })}
         occupantOf={plan.occupantOf}
         slotKey={plan.slotKey}
         stock={registering && !plan.fill}
         currentSlot={source?.at.slot}
-        onParent={(parent, slot) => update({ parent, slot, children: {} })}
+        onParent={(parent, slot) => update({ parent, slot, bikePosition: undefined, children: {} })}
         onSlot={slot => update({ slot, children: {} })}
         onPlace={(parent, slot) => update({ parent, slot, children: {} })}
       />
@@ -249,14 +272,7 @@ function EditorForm(props: PartEditorProps) {
         {swapping && !plan.discardOnly && renderExtras && <CopyIntervals {...fields} />}
         {renderExtras?.(context)}
         {problem && problem !== 'occupied' && (attempted || problem === 'replaceSet' || problem === 'history') && (
-          <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
-            {t('workshop.editor.errors.' + problem, {
-              name: source && nameOf(source),
-              other:
-                (problem === 'exchange' ? plan.existing : plan.departure?.occupant)?.name ||
-                t('workshop.editor.replacement'),
-            })}
-          </p>
+          <EditorProblem plan={plan} />
         )}
         {problem === 'history' && editing && row?.identity && (
           <button type="button" className={secondaryClass} onClick={() => setDraft(initialDraft(schema, props))}>

@@ -30,6 +30,8 @@ import {
 import { compareChangeInstants, resolveLocalInstant } from './changeTimeValue'
 import { formatWorkshopReading, sumReadings } from './format'
 import { nameOf } from './rows'
+import { IntervalSidePrecision } from './history/SidePrecision'
+import type { WorkshopHistoryProps } from './history/types'
 import { LoadMore, ReadState } from './readState'
 import { useAllPages } from './useRecords'
 import { dateFormat } from '@/lib/format'
@@ -48,6 +50,7 @@ export interface TimelineProps {
   selection?: { selected?: WorkshopInterval; onSelect: (interval: WorkshopInterval) => void }
   /** Replaces the plain list with the page's own, for the sections the group filter leaves. */
   renderList?: (intervals: readonly TimelineSection[]) => ReactNode
+  onReviewPrecision?: WorkshopHistoryProps['onReview']
 }
 
 export interface TimelineGroup {
@@ -130,6 +133,7 @@ export function Timeline({
   groupOf,
   selection,
   renderList,
+  onReviewPrecision,
 }: TimelineProps) {
   const { t } = useTranslation()
   const units = useUnitFormatters()
@@ -575,6 +579,15 @@ export function Timeline({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <IntervalSidePrecision
+                interval={evidence}
+                part={view?.part}
+                holderLabel={target => (target.kind === 'part' ? names.get(target.id) : equipmentName(target.id))}
+                zone={zone}
+                takenOverAt={takenOverAt}
+                revision={first.revision}
+                onReview={onReviewPrecision}
+              />
               {onSnapshot && (
                 <button type="button" className={secondaryClass} onClick={() => onSnapshot(evidence.start)}>
                   {t('workshop.parts.timeline.snapshotAtStart')}

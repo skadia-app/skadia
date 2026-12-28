@@ -30,7 +30,7 @@ func TestWorkshopBikePositionClarifiesNamedMount(t *testing.T) {
 	}
 	q := WorkshopQuery{Part: "p", Gear: "a", Section: "intervals", AsOf: "2025-02-28", Mount: "asOf"}
 	v := workshopViewRead(t, s, q)
-	if len(v.Gear.BikeSlots) != 0 || !v.Part.At.NeedsPosition || v.Part.At.Position != "custom" || v.Part.Group.Position != "custom" {
+	if len(v.Gear.BikeSlots) != 4 || !v.Part.At.NeedsPosition || v.Part.At.Position != "custom" || v.Part.Group.Position != "custom" {
 		t.Fatalf("historic place: %+v, %+v", v.Part.At, v.Part.Group)
 	}
 	today := v.Part.Today
@@ -265,21 +265,5 @@ func TestWorkshopBikePositionExchangeBatch(t *testing.T) {
 		len(view.Exchanges["6"]) != 1 || view.Exchanges["6"][0].RemovedPartID != "" ||
 		len(view.Exchanges["1"][0].IntermediateOperationIDs) != 0 || len(view.Exchanges["6"][0].IntermediateOperationIDs) != 0 {
 		t.Fatalf("combined separate requests: %+v", view.Exchanges)
-	}
-}
-
-func TestWorkshopBikePositionReaderRejectsCancelledNewFormat(t *testing.T) {
-	at := workshopViewDay(1, 1)
-	first := workshop.Operation{ID: "one", RequestID: "install", Sequence: 1, At: at, Kind: "move", Source: "manual", Version: 1,
-		Target: workshopPart("part"), Data: []byte(`{"moves":[{"partId":"part","gearId":"bike","bikePosition":"shift_lever_left","positionReason":"mount"}]}`)}
-	cancel := workshop.Operation{ID: "two", Supersedes: first.ID, RequestID: "cancel", Sequence: 2, At: at, Kind: "cancel", Source: "manual", Version: 1, Target: first.Target, Data: []byte(`{}`)}
-	history := []workshop.Operation{first, cancel}
-	if p, err := workshop.Replay(history); err != nil || len(p.Operations) != 0 {
-		t.Fatalf("cancelled history: %+v, %v", p.Operations, err)
-	}
-	receipts := []WorkshopReceipt{{ID: first.RequestID, Count: 1, RecordedAt: at}, {ID: cancel.RequestID, Count: 1, RecordedAt: at}}
-	_, err := RestoreWorkshopJournal(t.Context(), nil, "target", receipts, history)
-	if condition, _ := WorkshopViolation(err); condition != WorkshopInvalidHistory {
-		t.Fatalf("restore: %v", err)
 	}
 }

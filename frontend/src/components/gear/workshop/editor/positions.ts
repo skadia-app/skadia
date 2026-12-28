@@ -10,7 +10,11 @@ export interface Position {
 }
 
 /** Finds the part that keeps another one from a position on a holder. */
-export type OccupantOf = (holder: WorkshopRow | undefined, slotKey: string | undefined) => WorkshopRow | undefined
+export type OccupantOf = (
+  holder: WorkshopRow | undefined,
+  slotKey: string | undefined,
+  standardBikeSlot?: boolean,
+) => WorkshopRow | undefined
 
 interface Claim {
   key: string
@@ -44,10 +48,22 @@ export function occupancy(rows: readonly WorkshopRow[], leaving: readonly (strin
     return own
   }
 
+  // The documented position can be known even when the local name is empty.
+  const bikeHeld = new Map<string, WorkshopRow>()
+  function recordBikePosition(holder: WorkshopRow, row: WorkshopRow) {
+    const { bikePosition, gearId } = row.at
+    if (!bikePosition) return
+    bikeHeld.set(targetKey(holder.target) + '/' + bikePosition, row)
+    if (gearId && !gone.has(holder.target.id))
+      bikeHeld.set(targetKey({ kind: 'gear', id: gearId }) + '/' + bikePosition, row)
+  }
+
   const held = new Map<string, (Claim & { row: WorkshopRow })[]>()
   for (const row of all) {
     const holder = gone.has(row.target.id) ? undefined : byKey.get(parentKey(row))
-    if (!holder || !row.at.slot) continue
+    if (!holder) continue
+    recordBikePosition(holder, row)
+    if (!row.at.slot) continue
     for (const claim of claims(holder, row.at.slot)) {
       const list = held.get(claim.key) ?? []
       list.push({ ...claim, row })
@@ -55,9 +71,16 @@ export function occupancy(rows: readonly WorkshopRow[], leaving: readonly (strin
     }
   }
 
-  return (holder, slotKey) => {
+  return (holder, slotKey, standardBikeSlot) => {
     const name = slotKey?.trim()
     if (!holder || !name) return undefined
+    if (standardBikeSlot) {
+      const local = bikeHeld.get(targetKey(holder.target) + '/' + name)
+      return (
+        local ??
+        (holder.at.gearId ? bikeHeld.get(targetKey({ kind: 'gear', id: holder.at.gearId }) + '/' + name) : undefined)
+      )
+    }
     for (const claim of claims(holder, name)) {
       // Alternatives exclude each other, not the parts at the same one.
       const rival = held
@@ -71,7 +94,9 @@ export function occupancy(rows: readonly WorkshopRow[], leaving: readonly (strin
 
 /** The positions with the parts that hold them. */
 export function withOccupants(holder: WorkshopRow | undefined, slots: readonly WorkshopSlot[], occupantOf: OccupantOf) {
-  return slots.map((slot): Position => ({ slot, occupant: occupantOf(holder, slot.key) }))
+  return slots.map(
+    (slot): Position => ({ slot, occupant: occupantOf(holder, slot.key, holder?.bikeSlots?.includes(slot)) }),
+  )
 }
 
 /** The position asked for, taken or not, else the only free one. A position is never swapped for another silently. */

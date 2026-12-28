@@ -5,6 +5,7 @@ import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
 import it_ from '@/i18n/locales/it.json'
+import { bikeIssueCode, bikeIssueChoices, bikeChoiceIssues } from './issueMessages'
 
 // Assembly and replay checks raise these codes as preview issues; each needs
 // its own message so a blocked preview names the cause instead of a generic hint.
@@ -44,9 +45,23 @@ describe('workshop preview issue messages', () => {
     ['es', es],
   ])('names every assembly issue in %s', (_, catalog) => {
     const messages = catalog.workshop.changes.issues as Record<string, string>
-    const missing = assemblyCodes().filter(code => !messages[code])
+    const bikeMessages = catalog.workshop.bike.issues as Record<string, string>
+    const missing = assemblyCodes().filter(code => !(bikeIssueCode(code) ? bikeMessages[code] : messages[code]))
     expect(missing).toEqual([])
   })
+})
+
+it('offers only the allowed answers and keeps both sides of a legacy pair distinct', () => {
+  expect(bikeChoiceIssues).toContain('bikeConflict')
+  expect(bikeIssueChoices('bikeHandlebar', ['transfer', 'stay'])).toEqual(['stay', 'transfer'])
+  expect(
+    bikeIssueChoices('bikeHandlebar', ['transferLeft:a', 'stay:bad', 'transferRight:b', 'transferLeft:b']),
+  ).toEqual(['transferLeft:a', 'transferLeft:b', 'transferRight:b'])
+  expect(bikeIssueChoices('bikeUnclear', ['pairRight', 'left', 'pairLeft'])).toEqual(['left', 'pairLeft', 'pairRight'])
+  expect(bikeIssueChoices('bikeConflict', ['storeOther'])).toEqual(['storeOther'])
+  expect(bikeIssueChoices('bikeConflict')).toEqual([])
+  expect(bikeIssueChoices('bikePlace', ['store'])).toEqual([])
+  expect(bikeIssueChoices('bikePair', ['correct'])).toEqual([])
 })
 
 // The takeover describes its review points in one table; each point that reaches the user needs a name.

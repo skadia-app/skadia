@@ -524,6 +524,7 @@ func (x *workshopSelection) rows() error {
 			row.Fill = &fill
 		}
 		row.Care = x.care[t]
+		row.BikeSlots = workshop.BikeSlots(x.registry, x.projection.DefinitionAt(t, v.AsOf))
 		row.PhotoDocumentID = x.photos[t]
 		if t.Kind == workshop.GearTarget {
 			row.Notices = x.cards[t.ID]

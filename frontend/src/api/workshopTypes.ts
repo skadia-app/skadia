@@ -1,6 +1,13 @@
 import type { GearDefaultSportPredicate } from '@/api/types'
 import type { PersonalCatalog } from '@/lib/gearSchema'
-import type { Attribute, OptionSet, PartDefaults, UnitGroup, WorkshopTemplate } from '@/lib/generatedGearSchema'
+import type {
+  Attribute,
+  OptionSet,
+  PartDefaults,
+  UnitGroup,
+  WorkshopSlot,
+  WorkshopTemplate,
+} from '@/lib/generatedGearSchema'
 import type { CounterMetric, ReadingMetric, IntervalMetric, RotationMetric } from '@/lib/gearUsageMetrics'
 
 export type WorkshopMetric = ReadingMetric
@@ -83,6 +90,8 @@ export interface WorkshopLocation {
   reminders: boolean
   position?: string
   slot?: string
+  bikePosition?: string
+  positionReason?: string
   /** Mounted without a position although the layout there offers one for the part. */
   needsPosition?: boolean
   since?: string
@@ -140,6 +149,9 @@ export interface WorkshopSpan {
 }
 
 export interface WorkshopRow {
+  /** Additional standard mounting positions offered by this holder at the selected instant. */
+  bikeSlots?: WorkshopSlot[]
+  storedAttachments?: (WorkshopDirectSpan & { carrier: string; end: string })[]
   /** The earliest photo document of the equipment or part, for a thumbnail. */
   photoDocumentId?: string
   classification?: 'componentOnly' | 'ambiguous' | 'unknown' | ''
@@ -197,6 +209,8 @@ export interface WorkshopDirectSpan {
   gearId?: string
   parentId?: string
   slot?: string
+  bikePosition?: string
+  positionReason?: string
   start: string
   end?: string
 }
@@ -206,6 +220,7 @@ export interface WorkshopInterval extends WorkshopSpan {
   recorded?: WorkshopDirectSpan
   /** Set when the position is documented only from this instant; before it the part was on the same gear. */
   positionFrom?: string
+  previousPosition?: string
   visible: WorkshopRange
   continuesBefore: boolean
   continuesAfter: boolean
@@ -226,6 +241,8 @@ export interface WorkshopExchange {
   position?: string
   removedPartId?: string
   mountedPartId?: string
+  /** Moves of temporary occupants already represented by this replacement. */
+  intermediateOperationIds?: string[]
   /** Start and usage of the mounting that ended. */
   removedSince?: string
   removedTotals?: WorkshopTotals
@@ -411,6 +428,9 @@ export interface WorkshopMove {
   gearId?: string
   parentId?: string
   slot?: string
+  bikePosition?: string
+  positionReason?: string
+  correctSide?: boolean
   positions?: Record<string, string>
 }
 
@@ -623,6 +643,7 @@ interface WorkshopTakeoverCosts {
 export interface WorkshopMountUse extends WorkshopSpan {
   /** Set where the position is documented only from that instant. */
   positionFrom?: string
+  previousPosition?: string
   activities?: number
   distanceM?: number
   movingTimeS?: number

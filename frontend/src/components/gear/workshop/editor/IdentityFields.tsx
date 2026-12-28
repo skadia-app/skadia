@@ -151,7 +151,17 @@ export function IdentityFields({
       }) ?? [])
     : []
   function apply(next: WorkshopIdentityInput) {
-    update({ identity: next, children: {}, slot: '', copy: [], copyIntervals: undefined, setupConfirmed: false })
+    update({
+      identity: next,
+      children: {},
+      slot: '',
+      swapSlot: '',
+      bikePosition: undefined,
+      departurePosition: undefined,
+      copy: [],
+      copyIntervals: undefined,
+      setupConfirmed: false,
+    })
     setConfirm(undefined)
   }
   function request(next: WorkshopIdentityInput) {

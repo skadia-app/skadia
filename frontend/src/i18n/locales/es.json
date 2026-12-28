@@ -6930,6 +6930,74 @@
     }
   },
   "workshop": {
+    "bike": {
+      "mountSide": "Lado del mando de cambio",
+      "mountLeft": "Izquierda",
+      "mountRight": "Derecha",
+      "chooseSide": "Elige el lado del mando de cambio.",
+      "previewOld": "Al revisar los cambios, decide qué hacer con la pieza anterior.",
+      "preciseSide": "Añadir lado",
+      "precisionChooseSide": "Elige un lado.",
+      "precisionTimeRange": "Elige un momento dentro del periodo de montaje.",
+      "precisionFromStart": "Desde el montaje",
+      "precisionAt": "Lado conocido desde",
+      "precisionPositionFrom": "{{position}} desde {{at}}",
+      "chooseTransfer": "Elige dónde dejar la pieza.",
+      "pairContinued": "Se conservó una palanca del par",
+      "sideSpecified": "Lado añadido",
+      "positions": {
+        "shift_lever_left": "Mando izquierdo",
+        "shift_lever_right": "Mando derecho",
+        "crank_arms": "Juego de bielas",
+        "bottom_bracket": "Pedalier"
+      },
+      "unknownSide": "Lado sin determinar",
+      "currentCarrier": "el conjunto actual",
+      "newCarrier": "el nuevo conjunto",
+      "otherPart": "la otra pieza",
+      "outgoingCarrier": "Conjunto que se retira · {{name}}",
+      "incomingCarrier": "Conjunto nuevo · {{name}}",
+      "affectedPosition": "Posición afectada · {{name}}",
+      "carrierOnBike": "{{carrier}} ({{gear}})",
+      "partAt": "{{name}} en {{where}}",
+      "period": "{{from}} – {{through}}",
+      "from": "Desde el {{from}}",
+      "until": "Hasta el {{through}}",
+      "issues": {
+        "bikeHandlebar": "Se va a sustituir el conjunto. Decide qué hacer con la pieza que lleva montada.",
+        "bikeDirect": "Se va a sustituir el conjunto. Esta pieza está montada directamente en la bicicleta.",
+        "bikeUnclear": "Aclara el montaje actual antes de montar la pieza nueva.",
+        "bikeSideMismatch": "El lado registrado para la pieza difiere de la posición elegida.",
+        "bikeConflict": "Las dos piezas ocupan la misma posición durante este intervalo.",
+        "bikePlace": "Elige una posición de montaje permitida e indica el lado si es necesario.",
+        "bikePair": "Corrige conjuntamente la sustitución y la palanca restante del par."
+      },
+      "questions": {
+        "bikeHandlebar": "¿Qué quieres hacer con {{name}} al sustituir el conjunto?",
+        "bikeDirect": "¿Dónde quieres montar {{name}} después del cambio?",
+        "bikeUnclear": "¿Qué quieres hacer con el montaje actual de {{name}}?",
+        "bikeSideMismatch": "¿Quieres corregir el lado de {{name}} a partir de esta fecha?",
+        "bikeConflict": "¿Qué pieza quieres almacenar?"
+      },
+      "choices": {
+        "stay": "Dejar en {{current}} (opción predeterminada)",
+        "transferLeft": "Montar a la izquierda en {{next}}",
+        "transferRight": "Montar a la derecha en {{next}}",
+        "transfer": "Transferir a {{next}}",
+        "store": "Desmontar y almacenar {{name}}",
+        "left": "Conservar {{name}} como palanca izquierda",
+        "right": "Conservar {{name}} como palanca derecha",
+        "pairLeft": "Confirmar el par y conservar la palanca izquierda",
+        "pairRight": "Confirmar el par y conservar la palanca derecha",
+        "correct": "Corregir el lado registrado desde esta fecha",
+        "storeOther": "Desmontar y almacenar {{other}}"
+      },
+      "moves": {
+        "precision": "Precisar la posición de {{part}} en {{destination}}",
+        "pair": "Conservar una palanca de {{part}} en {{destination}}",
+        "transfer": "Transferir {{part}} a {{destination}}"
+      }
+    },
     "apply": {
       "template": "Plantilla",
       "changed": "La plantilla ha cambiado. Usar la versión mostrada.",

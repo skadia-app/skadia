@@ -18,6 +18,7 @@ import { useGearSchema } from '@/lib/gearSchema'
 import { CatalogImpact, savedCatalog } from './catalog/CatalogImpact'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { ChangePreview } from './ChangePreview'
+import { compareChangeInstants } from './changeTimeValue'
 import { createWorkshopRequest, movedTo } from './changeRequest'
 import { CostImpactView } from './costs/CostImpactView'
 import { useRowNames } from './equipmentNames'
@@ -30,10 +31,12 @@ import { ReviewImpact } from './review/ReviewImpact'
 import type { ReviewLinks } from './review/reviewTypes'
 import { isOlderRevision, oldestRevision, rebaseChanges, replacesRecords, type DraftBase } from './rebase'
 import type { Refusal } from './refusal'
-import { lookup, mountedOn, uniqueRows, withDetails } from './rows'
+import { holderOf, lookup, mountedOn, targetKey, uniqueRows, withDetails } from './rows'
 import { formatChangeInstant } from './dates'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { markReading } from './format'
+import { bikeFamilyOf, layoutOf } from './editor/catalog'
+import { bikeMountPositionLabel, bikePositionLabel } from './partPresentation'
 
 type Batch = readonly WorkshopChange<object>[]
 type Done = (result: WorkshopResult) => void
@@ -148,6 +151,7 @@ export function useConfirmation(
       request={pending.request}
       zone={view.zone}
       targetLabel={name}
+      rows={shown}
       answers={pending.answers}
       // Only a form has something to close once its change is saved.
       direct={!pending.done}
@@ -244,7 +248,18 @@ export function MountChanges({
 }) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
-  const position = positionLabels(rows, schema, supportedLanguageFrom(i18n.language))
+  const language = supportedLanguageFrom(i18n.language)
+  const position = positionLabels(rows, schema, language)
+  const rowByTarget = new Map(rows.map(row => [targetKey(row.target), row]))
+  const rowFor = (target: WorkshopTarget) => rowByTarget.get(targetKey(target))
+  const directPosition = (mount: WorkshopDirectSpan) => {
+    const part = rowFor({ kind: 'part', id: mount.partId })
+    const unknownSide = !!part && bikeFamilyOf(schema, part) === 'shift_lever'
+    if (!mount.bikePosition && !unknownSide) return mount.slot && position(mount.slot)
+    const holder = holderOf(mount)
+    const carrier = holder && rowFor(holder)
+    return bikeMountPositionLabel(mount, carrier && layoutOf(schema, carrier), language, schema, unknownSide)
+  }
   const created = new Map(
     preview.operations?.flatMap(o => (o.data?.identity ? [[o.target.id, o.data.identity.name] as const] : [])),
   )
@@ -266,19 +281,16 @@ export function MountChanges({
               <h4 className="font-medium">{t(`workshop.changes.preview.${key}`)}</h4>
               <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
                 {data.direct?.map((d, i) => {
-                  // The mounting this attachment continues, where its place is documented only from its start.
-                  const mounting = data.effective?.find(
-                    e =>
-                      e.partId === d.partId && !!e.positionFrom && Date.parse(e.positionFrom) === Date.parse(d.start),
-                  )
+                  const mounting = data.effective?.find(e => takeoverAttachment(d, e))
+                  const place = directPosition(d)
                   return (
                     <li className="py-2 wrap-anywhere" key={i}>
                       {label('part', d.partId)} →{' '}
                       {d.parentId ? label('part', d.parentId) : d.gearId ? label('gear', d.gearId) : '—'}
-                      {d.slot && (
+                      {place && (
                         <span className="text-xs text-neutral-600 dark:text-neutral-400">
                           {' · '}
-                          {position(d.slot)}
+                          {place}
                         </span>
                       )}
                       <p className="text-xs text-neutral-500">
@@ -289,21 +301,29 @@ export function MountChanges({
                           {t('workshop.changes.preview.positionFrom', { at: instant(d.start) })}
                         </p>
                       )}
-                      <MountUsage use={mounting ?? data.effective?.find(e => sameMounting(d, e))} />
+                      <MountUsage use={data.effective?.find(e => sameMounting(d, e))} />
                     </li>
                   )
                 })}
                 {data.effective
-                  ?.filter(e => !data.direct?.some(d => d.gearId === e.gearId && sameMounting(d, e)))
-                  .map((s, i) => (
-                    <li key={'e' + i} className="py-2 wrap-anywhere">
-                      {label('part', s.partId)} → {label('gear', s.gearId)}
-                      <p className="text-xs text-neutral-500">
-                        {instant(s.start)} – {s.end ? instant(s.end) : t('workshop.header.today')}
-                      </p>
-                      <MountUsage use={s} />
-                    </li>
-                  ))}
+                  ?.filter(e => !data.direct?.some(d => sameMounting(d, e)))
+                  .map((s, i) => {
+                    const bike = bikePositionLabel(s.position, language)
+                    const place =
+                      bike && s.positionFrom
+                        ? t('workshop.bike.precisionPositionFrom', { position: bike, at: instant(s.positionFrom) })
+                        : bike
+                    return (
+                      <li key={'e' + i} className="py-2 wrap-anywhere">
+                        {label('part', s.partId)} → {label('gear', s.gearId)}
+                        {place && <span className="text-xs text-neutral-600 dark:text-neutral-400"> · {place}</span>}
+                        <p className="text-xs text-neutral-500">
+                          {instant(s.start)} – {s.end ? instant(s.end) : t('workshop.header.today')}
+                        </p>
+                        <MountUsage use={s} />
+                      </li>
+                    )
+                  })}
               </ul>
               {!data.direct?.length && !data.effective?.length && '—'}
             </div>
@@ -318,7 +338,20 @@ export function MountChanges({
 }
 
 function sameMounting(direct: WorkshopDirectSpan, use: WorkshopMountUse) {
-  return direct.partId === use.partId && direct.start === use.start && direct.end === use.end
+  return (
+    direct.gearId === use.gearId && direct.partId === use.partId && direct.start === use.start && direct.end === use.end
+  )
+}
+
+// Only takeover can date an attachment back to an earlier mounting. A dated side describes
+// its own section, with the usage of the entire mounting shown separately on the equipment.
+function takeoverAttachment(direct: WorkshopDirectSpan, use: WorkshopMountUse) {
+  return (
+    !direct.positionReason &&
+    direct.partId === use.partId &&
+    !!use.positionFrom &&
+    compareChangeInstants(use.positionFrom, direct.start) === 0
+  )
 }
 
 /** What the activities prove for one mounting. */

@@ -4,6 +4,7 @@ import type {
   WorkshopAssemblyAction,
   WorkshopIdentity,
   WorkshopOperation,
+  WorkshopMove,
   WorkshopRow,
   WorkshopTarget,
 } from '@/api/workshop'
@@ -23,11 +24,19 @@ import { ReceiptLinks } from '../costs/ReceiptControls'
 import { linkClass, mutedClass } from '../controls'
 import { measurementText } from '../maintenance/conditionText'
 import { costPayload, operationTargets, serviceKind, servicePayload } from './historyModel'
-import { targetKey, lookup, nameOf } from '../rows'
+import { targetKey, holderOf, lookup, nameOf } from '../rows'
 import { BalanceFacts } from './BalanceFacts'
 import type { HistoryRow, WorkshopHistoryProps } from './types'
 import { useLeaveDialog } from '../WorkshopDialog'
-import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } from '../partPresentation'
+import {
+  bikeMountPositionLabel,
+  partActivityHref,
+  operationKindLabel,
+  statusLabel,
+  targetKindLabel,
+} from '../partPresentation'
+import { layoutOf } from '../editor/catalog'
+import { documentsSide } from './historyEvents'
 import { Link } from 'react-router-dom'
 import { fmtNumber } from '@/lib/format'
 
@@ -153,6 +162,8 @@ export function OperationTitle({ operation }: { operation: WorkshopOperation }) 
   const { t } = useTranslation()
   const service = serviceKind(operation)
   if (service) return <>{t(`workshop.care.recorded.${service}`)}</>
+  if (operation.data?.moves?.length && operation.data.moves.every(move => move.positionReason === 'precision'))
+    return <>{t('workshop.bike.sideSpecified', { defaultValue: 'Side specified' })}</>
   return <>{t(operationKindLabel(operation.kind))}</>
 }
 
@@ -178,20 +189,6 @@ export function HistoryOperationFacts({
   const label = historyTargetName(target, props.rows, props.targetLabel, t)
   const point = servicePayload(operation)?.point
   const measured = point && props.measurementSeries?.[point.seriesId]
-  const cost = costPayload(operation)
-  const posting = cost?.posting
-  // The moves name their parts and places themselves.
-  const named = new Set(
-    (data?.moves ?? []).flatMap(({ partId, parentId, gearId }) => [
-      `part:${partId}`,
-      `part:${parentId}`,
-      `gear:${gearId}`,
-    ]),
-  )
-  const others = moved
-    ? []
-    : operationTargets(operation).filter(item => targetKey(item) !== targetKey(target) && !named.has(targetKey(item)))
-
   return (
     <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
       {!brief && (
@@ -225,31 +222,7 @@ export function HistoryOperationFacts({
       )}
       {operation.kind === 'rotation' && <RotationFact operation={operation} {...props} />}
       {moves}
-      {!moved && !moves && !!data?.moves?.length && (
-        <ul className="space-y-1">
-          {data.moves.map(move => (
-            <li key={move.partId} className="flex flex-wrap items-baseline gap-x-2">
-              {(move.partId !== target.id || (data.moves?.length ?? 0) > 1) && (
-                <TargetLink target={{ kind: 'part', id: move.partId }} {...props} />
-              )}
-              {move.gearId || move.parentId ? (
-                <>
-                  <span>{t('workshop.history.event.mountedAt')}</span>
-                  <TargetLink
-                    target={
-                      move.parentId ? { kind: 'part', id: move.parentId } : { kind: 'gear', id: move.gearId ?? '' }
-                    }
-                    {...props}
-                  />
-                  {move.slot && <span>{props.positionLabel?.(move.slot) ?? move.slot}</span>}
-                </>
-              ) : (
-                <span>{t('workshop.history.event.detached')}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <MoveFacts operation={operation} exchanged={!!moved || !!moves} {...props} />
       {!!data?.actions?.length && (
         <ul className="space-y-2">
           {data.actions.map((action, index) => (
@@ -257,16 +230,46 @@ export function HistoryOperationFacts({
           ))}
         </ul>
       )}
-      {!!others.length && (
-        <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label={t('workshop.history.event.affected')}>
-          {others.map(item => (
-            <li key={targetKey(item)}>
-              <TargetLink target={item} {...props} />
-            </li>
-          ))}
-        </ul>
-      )}
+      {!moved && <OtherTargets operation={operation} {...props} />}
       <ServiceFacts operation={operation} series={measured} />
+      <CostFacts operation={operation} receipts={props.receipts} />
+    </div>
+  )
+}
+
+function OtherTargets({ operation, ...props }: FactProps & { operation: WorkshopOperation }) {
+  const { t } = useTranslation()
+  const { target, data } = operation
+  // The moves name their parts and places themselves.
+  const named = new Set(
+    (data?.moves ?? []).flatMap(({ partId, parentId, gearId }) => [
+      `part:${partId}`,
+      `part:${parentId}`,
+      `gear:${gearId}`,
+    ]),
+  )
+  const others = operationTargets(operation).filter(
+    item => targetKey(item) !== targetKey(target) && !named.has(targetKey(item)),
+  )
+
+  if (!others.length) return null
+  return (
+    <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label={t('workshop.history.event.affected')}>
+      {others.map(item => (
+        <li key={targetKey(item)}>
+          <TargetLink target={item} {...props} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function CostFacts({ operation, receipts }: Pick<FactProps, 'receipts'> & { operation: WorkshopOperation }) {
+  const { t, i18n } = useTranslation()
+  const cost = costPayload(operation)
+  const posting = cost?.posting
+  return (
+    <>
       {posting && (
         <div className="space-y-1">
           <p>
@@ -276,7 +279,7 @@ export function HistoryOperationFacts({
           </p>
           {posting.storage && <p>{t('workshop.history.event.stockCost')}</p>}
           <ReceiptLinks
-            receipts={props.receipts}
+            receipts={receipts}
             ids={
               posting.receiptIds?.length
                 ? posting.receiptIds
@@ -293,9 +296,55 @@ export function HistoryOperationFacts({
         </p>
       )}
       {cost?.duplicate && <p className={mutedClass}>{t('workshop.history.event.mergedCosts')}</p>}
-      {cost?.receipt && <ReceiptLinks ids={[cost.receipt.id]} receipts={props.receipts} />}
-    </div>
+      {cost?.receipt && <ReceiptLinks ids={[cost.receipt.id]} receipts={receipts} />}
+    </>
   )
+}
+
+function MoveFacts({
+  operation: { data, target },
+  exchanged,
+  ...props
+}: FactProps & { operation: WorkshopOperation; exchanged: boolean }) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  const moves = exchanged ? data?.moves?.filter(documentsSide) : data?.moves
+  if (!moves?.length) return null
+  return (
+    <ul className="space-y-1">
+      {moves.map(move => {
+        const holder = holderOf(move)
+        const row = lookup(props.rows, holder)
+        const position = move.bikePosition
+          ? bikeMountPositionLabel(move, row && layoutOf(schema, row), language, schema)
+          : move.slot && (props.positionLabel?.(move.slot) ?? move.slot)
+        return (
+          <li key={move.partId} className="flex flex-wrap items-baseline gap-x-2">
+            {(exchanged || move.partId !== target.id || moves.length > 1) && (
+              <TargetLink target={{ kind: 'part', id: move.partId }} {...props} />
+            )}
+            {holder ? (
+              <>
+                <MoveLabel move={move} exchanged={exchanged} />
+                <TargetLink target={holder} {...props} />
+                {position && <span>{position}</span>}
+              </>
+            ) : (
+              <span>{t('workshop.history.event.detached')}</span>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function MoveLabel({ move, exchanged }: { move: WorkshopMove; exchanged: boolean }) {
+  const { t } = useTranslation()
+  if (move.positionReason === 'pair') return <span>{t('workshop.bike.pairContinued')}</span>
+  if (move.positionReason === 'precision') return exchanged ? <span>{t('workshop.bike.sideSpecified')}</span> : null
+  return <span>{t('workshop.history.event.mountedAt')}</span>
 }
 
 /** What a maintenance entry says: the task, the work with its notes, the measurement series or the reading. */

@@ -11,9 +11,11 @@ import { CertaintyNotes } from '../CertaintyNotes'
 import { formatWorkshopTotal } from '../format'
 import { linkClass, mutedClass, secondaryClass } from '../controls'
 import { mountedSpan, startUnknown } from '../mountedSpan'
+import { lookup } from '../rows'
 import { sectionTakeover, timelinePosition, positionChange, type TimelineSection } from '../timelineLanes'
 import { intervalEvidence, sameInterval } from './historyModel'
 import { ActivityLink, historyTargetName, TargetLink, type FactProps } from './HistoryFacts'
+import { IntervalSidePrecision, hasShifterSide } from './SidePrecision'
 import type { WorkshopHistoryProps } from './types'
 
 function HistoryUsage({ totals }: { totals: WorkshopTotals }) {
@@ -149,6 +151,8 @@ export function IntervalDetail({
   onSnapshot,
   renderEvidence,
   takenOverAt,
+  revision,
+  onReview,
   ...props
 }: FactProps & {
   interval: WorkshopInterval
@@ -167,12 +171,15 @@ export function IntervalDetail({
   onRetroactive?: WorkshopHistoryProps['onRetroactive']
   onSnapshot?: WorkshopHistoryProps['onSnapshot']
   renderEvidence?: WorkshopHistoryProps['renderEvidence']
+  revision?: string
+  onReview?: WorkshopHistoryProps['onReview']
 }) {
   const { t, i18n } = useTranslation()
   const date = (value: string) => formatChangeInstant(value, i18n.language, props.zone)
   // Only then do the usage in the range and the usage of the whole section differ.
   const limited = interval.continuesBefore || interval.continuesAfter
   const visible = intervalEvidence(evidence, interval, whole)
+  const changedPosition = positionChange(interval, takenOverAt)
   return (
     <section className="space-y-3 rounded-xl border border-neutral-200 p-3 dark:border-neutral-800">
       <div className="flex items-start justify-between gap-2">
@@ -183,8 +190,8 @@ export function IntervalDetail({
           </h4>
           <p className={`flex flex-wrap gap-x-1.5 ${mutedClass}`}>
             <TargetLink target={{ kind: 'gear', id: interval.gearId }} {...props} />
-            {interval.position && !positionChange(interval, takenOverAt) && (
-              <span>· {props.positionLabel?.(interval.position) ?? interval.position}</span>
+            {interval.position && !changedPosition && (
+              <span>· {timelinePosition(interval, t, props.positionLabel)}</span>
             )}
             <span>
               ·{' '}
@@ -201,6 +208,7 @@ export function IntervalDetail({
               )}
             </span>
           </p>
+          <DatedSide interval={interval} at={changedPosition?.at} date={date} positionLabel={props.positionLabel} />
           {endReason && (
             <p className={mutedClass}>{t('workshop.history.interval.removalReason', { reason: endReason })}</p>
           )}
@@ -216,6 +224,15 @@ export function IntervalDetail({
       )}
       <HistoryUsage totals={totals} />
       <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <IntervalSidePrecision
+          interval={interval}
+          part={lookup(props.rows, { kind: 'part', id: interval.partId })}
+          holderLabel={holder => historyTargetName(holder, props.rows, props.targetLabel, t)}
+          zone={props.zone}
+          takenOverAt={takenOverAt}
+          revision={revision}
+          onReview={onReview}
+        />
         {onWhole && limited && (
           <button type="button" className={linkClass} onClick={() => onWhole(!whole)}>
             {t(whole ? 'workshop.history.interval.limitToSelection' : 'workshop.history.interval.showWhole')}
@@ -257,6 +274,29 @@ export function IntervalDetail({
         ))}
       {detailAfter}
     </section>
+  )
+}
+
+function DatedSide({
+  interval,
+  at,
+  date,
+  positionLabel,
+}: Pick<FactProps, 'positionLabel'> & {
+  interval: WorkshopInterval
+  at?: string
+  date: (instant: string) => string
+}) {
+  const { t } = useTranslation()
+  if (!at || !hasShifterSide(interval.position)) return null
+  return (
+    <p className={mutedClass}>
+      {t('workshop.bike.precisionPositionFrom', {
+        defaultValue: '{{position}} since {{at}}',
+        position: timelinePosition(interval, t, positionLabel),
+        at: date(at),
+      })}
+    </p>
   )
 }
 

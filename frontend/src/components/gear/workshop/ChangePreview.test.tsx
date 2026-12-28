@@ -43,6 +43,7 @@ const preview: WorkshopPreview = {
 async function setup(
   refreshRequest?: React.ComponentProps<typeof ChangePreview>['refreshRequest'] | null,
   direct = false,
+  targetLabel: React.ComponentProps<typeof ChangePreview>['targetLabel'] = () => 'Kette Nr. 12',
 ) {
   const request = createWorkshopRequest('1', changes)
   const onBack = vi.fn()
@@ -61,7 +62,7 @@ async function setup(
             ? undefined
             : (refreshRequest ?? (() => Promise.resolve({ ...request, revision: '2' })))
         }
-        targetLabel={() => 'Kette Nr. 12'}
+        targetLabel={targetLabel}
       />
     </QueryClientProvider>,
     { wrapper: MemoryRouter },
@@ -373,6 +374,84 @@ it('asks before a recorded mounting yields to the stated one', async () => {
   expect(apiClient).toHaveBeenLastCalledWith(
     '/gear/workshop/preview',
     expect.objectContaining({ body: expect.objectContaining({ decisions: { [overlap.key]: 'confirm' } }) }),
+  )
+})
+
+it('keeps the handlebar decision blocking and submits only the selected server answer', async () => {
+  const issue = {
+    key: 'bike:change:handlebar:part',
+    code: 'bikeHandlebar',
+    severity: 'blocking',
+    target,
+    parameters: {
+      parentId: 'old-bar',
+      gearId: 'bike',
+      other: 'old-bar',
+      nextParentId: 'new-bar',
+      transferSlots: { spare: { de: 'Zusatzklemmung', en: 'Spare clamp' } },
+      start: '2026-03-10T08:00:00Z',
+      position: 'shift_lever_left',
+    },
+    choices: ['stay', 'transfer:spare'],
+  }
+  const create = (id: string, name: string) => ({
+    ...preview.operations![0],
+    id,
+    kind: 'create',
+    target: { kind: 'part', id },
+    data: { identity: { typeKey: 'bike.handlebar', name } },
+  })
+  apiClient
+    .mockResolvedValueOnce({
+      ...preview,
+      operations: [...preview.operations!, create('new-bar', 'Neuer Lenker')],
+      names: { 'old-bar': { name: 'Alter Lenker' }, bike: { name: 'Rad' } },
+      issues: [issue],
+    })
+    .mockResolvedValueOnce({ ...preview, digest: 'answered' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['new-id'] })
+  const { request, onCommitted } = await setup(undefined, false, item =>
+    item.id === target.id ? 'Trigger' : undefined,
+  )
+  expect(screen.getByText('Trigger an Alter Lenker (Rad)')).toBeInTheDocument()
+  expect(screen.getByText('Betroffener Platz · Schaltung links')).toBeInTheDocument()
+  expect(screen.getByText(/^Ab 10\. März 2026, 09:00/)).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: 'An Alter Lenker belassen (Voreinstellung)' })).toBeChecked()
+  expect(screen.queryByRole('radio', { name: /einlagern/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(apiClient).toHaveBeenCalledTimes(1)
+  const transfer = screen.getByRole('radio', { name: 'Auf Neuer Lenker übernehmen · Zusatzklemmung' })
+  fireEvent.click(transfer)
+  expect(transfer).toBeChecked()
+  expect(apiClient).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledTimes(1))
+  expect(apiClient).toHaveBeenLastCalledWith(
+    '/gear/workshop/commit',
+    expect.objectContaining({ body: { ...request, decisions: { [issue.key]: 'transfer:spare' }, digest: 'answered' } }),
+  )
+})
+
+it('waits for explicit confirmation of the preselected direct attachment', async () => {
+  const issue = {
+    key: 'bike:change:direct:part',
+    code: 'bikeDirect',
+    severity: 'blocking',
+    target,
+    parameters: { gearId: 'bike' },
+    choices: ['transfer', 'stay', 'store'],
+  }
+  apiClient.mockResolvedValueOnce({ ...preview, issues: [issue] }).mockResolvedValueOnce(preview)
+  await setup(undefined, false, item => (item.id === 'bike' ? 'Tourenrad' : 'Hebel'))
+  expect(screen.getByRole('radio', { name: 'An Tourenrad belassen (Voreinstellung)' })).toBeChecked()
+  expect(apiClient).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  expect(apiClient).toHaveBeenLastCalledWith(
+    '/gear/workshop/preview',
+    expect.objectContaining({ body: expect.objectContaining({ decisions: { [issue.key]: 'stay' } }) }),
   )
 })
 

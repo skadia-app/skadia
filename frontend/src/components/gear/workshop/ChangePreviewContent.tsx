@@ -1,9 +1,18 @@
 import { useState } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopImpact, WorkshopIssue, WorkshopOperation, WorkshopPreview, WorkshopTarget } from '@/api/workshop'
+import type {
+  WorkshopImpact,
+  WorkshopIssue,
+  WorkshopMove,
+  WorkshopOperation,
+  WorkshopPreview,
+  WorkshopRow,
+  WorkshopTarget,
+} from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { useGearSchema } from '@/lib/gearSchema'
+import type { SupportedLanguage } from '@/i18n/languages'
+import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { gearSchemaLabel } from '@/lib/gearSchemaHelpers'
 import { counterMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -17,9 +26,18 @@ import { serviceKind, servicePayload } from './history/historyModel'
 import { previewIssues } from './previewIssues'
 import { previewLabel } from './previewNames'
 import { collidingMounting } from './IssueChoice'
-import { targetKey } from './rows'
-import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } from './partPresentation'
+import { holderOf, targetKey } from './rows'
+import {
+  bikeMountPositionLabel,
+  partActivityHref,
+  operationKindLabel,
+  statusLabel,
+  targetKindLabel,
+} from './partPresentation'
 import { fmtNumber } from '@/lib/format'
+import { bikeIssueCode } from './issueMessages'
+import { previewBikeIssue } from './previewBikeIssue'
+import { layoutOf } from './editor/catalog'
 
 interface PreviewContentProps {
   preview: WorkshopPreview
@@ -27,10 +45,14 @@ interface PreviewContentProps {
   /** Names of both records when the change merges them. */
   mergeNames?: MergeNames
   targetLabel?: (target: WorkshopTarget) => string | undefined
+  rows?: readonly WorkshopRow[]
 }
 
-export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }: PreviewContentProps) {
+export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel, rows }: PreviewContentProps) {
   const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  const rowByTarget = new Map(rows?.map(row => [targetKey(row.target), row]))
   const { shown: issues, reviewed } = previewIssues(preview)
   const volume = (value: number) => fmtNumber(value, { maximumSignificantDigits: 12 }, i18n.language)
   // The comparison states what happens to both merged records; only effects on others stay in the lists.
@@ -41,11 +63,11 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
     (a, b) => compareChangeInstants(a.at, b.at) || a.order - b.order,
   )
   // Equipment and parts created in this preview are not known to the page yet; their create carries the name.
-  const created = new Map<string, string>()
-  for (const op of operations) {
-    const name = op.data?.identity?.name
-    if (op.kind === 'create' && name && op.target?.id) created.set(targetKey(op.target), name)
-  }
+  const created = new Set(
+    operations
+      .filter(op => op.kind === 'create' && op.data?.identity?.name && op.target.id)
+      .map(op => targetKey(op.target)),
+  )
   const isNew = (id: string) => created.has(targetKey({ kind: 'part', id }))
   // A new part is named once: with its mounting where it is mounted right away, else with its own entry.
   const mountedNew = new Set(operations.flatMap(op => op.data?.moves?.map(move => move.partId) ?? []).filter(isNew))
@@ -64,8 +86,7 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
     return id && (preview.receiptTitles?.[id] ?? t('workshop.costs.receipts.unnamed'))
   }
   const label = previewLabel(preview, targetLabel)
-  const resolveTarget = (target: WorkshopTarget) =>
-    label(target) ?? created.get(targetKey(target)) ?? t(targetKindLabel(target.kind))
+  const resolveTarget = (target: WorkshopTarget) => label(target) ?? t(targetKindLabel(target.kind))
 
   return (
     <>
@@ -76,7 +97,7 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
               key={issue.key}
               issue={issue}
               target={resolveTarget(issue.target)}
-              targetLabel={resolveTarget}
+              targetLabel={label}
               zone={zone}
               titles={preview.activityTitles}
             />
@@ -173,14 +194,9 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
                       {content.data.moves.map(move => {
                         const name = resolveTarget({ kind: 'part', id: move.partId })
                         const part = isNew(move.partId) ? t('workshop.changes.preview.newPart', { name }) : name
-                        const destination = move.parentId
-                          ? resolveTarget({ kind: 'part', id: move.parentId })
-                          : move.gearId && resolveTarget({ kind: 'gear', id: move.gearId })
                         return (
                           <li key={move.partId}>
-                            {destination
-                              ? t('workshop.changes.preview.moveTo', { part, destination })
-                              : t('workshop.changes.preview.removeFrom', { part })}
+                            {moveSummary(move, part, { resolveTarget, rowByTarget, schema, language, t })}
                           </li>
                         )
                       })}
@@ -207,6 +223,38 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }:
       )}
     </>
   )
+}
+
+function moveSummary(
+  move: WorkshopMove,
+  part: string,
+  {
+    resolveTarget,
+    rowByTarget,
+    schema,
+    language,
+    t,
+  }: {
+    resolveTarget: (target: WorkshopTarget) => string
+    rowByTarget: ReadonlyMap<string, WorkshopRow>
+    schema: EffectiveGearSchema
+    language: SupportedLanguage
+    t: TFunction
+  },
+) {
+  const holder = holderOf(move)
+  if (!holder)
+    return move.positionReason === 'storage'
+      ? t('workshop.bike.choices.store', { name: part })
+      : t('workshop.changes.preview.removeFrom', { part })
+  const name = resolveTarget(holder)
+  const carrier = rowByTarget.get(targetKey(holder))
+  const position =
+    move.bikePosition && bikeMountPositionLabel(move, carrier && layoutOf(schema, carrier), language, schema)
+  const destination = position ? `${name} · ${position}` : name
+  const reason = move.positionReason
+  const bikeMove = reason === 'precision' || reason === 'pair' || reason === 'transfer'
+  return t(bikeMove ? `workshop.bike.moves.${reason}` : 'workshop.changes.preview.moveTo', { part, destination })
 }
 
 /** The receipt a cost operation registers, if it registers one. */
@@ -295,7 +343,7 @@ function Issue({
       <p className="font-medium">
         {t(blocked ? 'workshop.changes.preview.blocked' : 'workshop.changes.preview.warning')} · {target}
       </p>
-      <p>{t([`workshop.changes.issues.${code}`, 'workshop.changes.issues.other'])}</p>
+      <IssueSummary issue={issue} code={code} targetLabel={targetLabel} zone={zone} />
       {typeof speeds === 'number' && typeof driveSpeeds === 'number' && issue.code === 'incompatibleSpeed' && (
         <p>{t('workshop.changes.preview.speedMismatch', { speeds, drive: driveSpeeds })}</p>
       )}
@@ -319,6 +367,35 @@ function Issue({
       )}
       {linkedActivity && <ActivityLink activityId={linkedActivity} title={titles?.[linkedActivity]} />}
     </li>
+  )
+}
+
+function IssueSummary({
+  issue,
+  code,
+  targetLabel,
+  zone,
+}: {
+  issue: WorkshopIssue
+  code: string
+  targetLabel: (target: WorkshopTarget) => string | undefined
+  zone: string
+}) {
+  const { t, i18n } = useTranslation()
+  const bikeCode = bikeIssueCode(code)
+  if (!bikeCode) return <p>{t([`workshop.changes.issues.${code}`, 'workshop.changes.issues.other'])}</p>
+  const bike = previewBikeIssue(issue, targetLabel, zone, i18n.language, t)
+  const partAt = (name: string, where?: string) => (where ? t('workshop.bike.partAt', { name, where }) : name)
+  return (
+    <>
+      <p>{t(`workshop.bike.issues.${bikeCode}`)}</p>
+      {bike.where && <p>{partAt(bike.name, bike.where)}</p>}
+      {bike.outgoing && <p>{t('workshop.bike.outgoingCarrier', { name: bike.outgoing })}</p>}
+      {bike.incoming && <p>{t('workshop.bike.incomingCarrier', { name: bike.incoming })}</p>}
+      {bike.other && <p>{partAt(bike.other, bike.otherWhere)}</p>}
+      {bike.position && <p>{t('workshop.bike.affectedPosition', { name: bike.position })}</p>}
+      {bike.period && <p>{bike.period}</p>}
+    </>
   )
 }
 

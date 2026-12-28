@@ -1,4 +1,7 @@
 import type { WorkshopChange, WorkshopSpan, WorkshopTarget } from '@/api/workshop'
+import type { EffectiveGearSchema } from '@/lib/gearSchema'
+import type { TypedPart } from '../editor/catalog'
+import { hasReviewPosition } from './reviewPosition'
 import { compareChangeInstants, isPastInstant } from '../changeTimeValue'
 import type { ReviewChange, ReviewConversionInput, ReviewEventChoice, ReviewMount } from './reviewTypes'
 
@@ -13,15 +16,21 @@ export function reviewChange(
   return { kind, target, at, data }
 }
 
+function mountingPlace({ gearId, parentId, slot, bikePosition }: ReviewMount) {
+  return {
+    ...(parentId ? { parentId } : { gearId }),
+    ...(slot ? { slot } : {}),
+    ...(bikePosition ? { bikePosition } : {}),
+  }
+}
+
 export function reviewMountChanges(part: ReviewTarget, mounts: readonly ReviewMount[]): ReviewChange[] {
   const id = part.id ?? part.localRef
   return mounts
     .slice()
     .sort((a, b) => compareChangeInstants(a.from, b.from))
     .flatMap(mount => {
-      const changes = [
-        reviewChange('move', part, { moves: [{ partId: id, gearId: mount.gearId, slot: mount.slot }] }, mount.from),
-      ]
+      const changes = [reviewChange('move', part, { moves: [{ partId: id, ...mountingPlace(mount) }] }, mount.from)]
       if (mount.until) changes.push(reviewChange('move', part, { moves: [{ partId: id }] }, mount.until))
       return changes
     })
@@ -41,11 +50,10 @@ export interface StatedMounting extends ReviewMount {
 }
 
 export function mountingChange(part: ReviewTarget, stated: StatedMounting) {
-  const { gearId, parentId, slot, from, until, recordedStart, separate } = stated
+  const { from, until, recordedStart, separate } = stated
   const mounting = {
     ...(recordedStart ? { start: recordedStart } : {}),
-    ...(parentId ? { parentId } : { gearId }),
-    ...(slot ? { slot } : {}),
+    ...mountingPlace(stated),
     ...(until ? { until } : {}),
     ...(separate ? { separate } : {}),
   }
@@ -72,8 +80,12 @@ export function pastReviewMounts(mounts: readonly (ReviewMount & { hasEnd: boole
 }
 
 /** What a list of mountings still lacks, as the key of its text. */
-export function reviewMountProblem(mounts: readonly (ReviewMount & { hasEnd: boolean })[]) {
-  if (!mounts.every(mount => mount.gearId && mount.slot) || !pastReviewMounts(mounts))
+export function reviewMountProblem(
+  mounts: readonly (ReviewMount & { hasEnd: boolean })[],
+  schema: EffectiveGearSchema,
+  part: TypedPart,
+) {
+  if (!mounts.every(mount => mount.gearId && hasReviewPosition(schema, part, mount)) || !pastReviewMounts(mounts))
     return 'workshop.review.problems.mounts'
   return validReviewMounts(mounts) ? undefined : 'workshop.review.conversion.overlap'
 }

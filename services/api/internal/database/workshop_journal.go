@@ -3,7 +3,6 @@ package database
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -31,33 +31,9 @@ func loadWorkshopOperations(ctx context.Context, q Querier, userID string) ([]wo
 	})
 }
 
-// Older readers reject new field names even in superseded entries.
-// Inspect the original payload, including explicit empty values.
-func needsBikePositionReader(op workshop.Operation) bool {
-	var fields struct {
-		Moves []struct {
-			BikePosition   json.RawMessage
-			PositionReason json.RawMessage
-			CorrectSide    json.RawMessage
-		}
-	}
-	if err := json.Unmarshal(op.Data, &fields); err != nil {
-		return true
-	}
-	for _, m := range fields.Moves {
-		if m.BikePosition != nil || m.PositionReason != nil || m.CorrectSide != nil {
-			return true
-		}
-	}
-	return false
-}
-
 func appendWorkshopOperations(ctx context.Context, tx pgx.Tx, userID string, ops []workshop.Operation) error {
 	var batch pgx.Batch
 	for _, op := range ops {
-		if needsBikePositionReader(op) {
-			return invalidWorkshop(WorkshopInvalidData, nil)
-		}
 		batch.Queue(`INSERT INTO workshop_operations(user_id,id,request_id,sequence,effective_at,extra_ns,kind,version,source,
  target_kind,target_id,payload,supersedes,before_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -105,17 +81,25 @@ func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, reque
 	if err != nil {
 		return none, err
 	}
-	if projection.Assembly.Blocked() || slices.ContainsFunc(history, needsBikePositionReader) {
+	if projection.Assembly.Blocked() {
 		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}
+	registry := gear.Schema.WorkshopCatalog()
 	if projection.Catalog != nil {
 		base, err := baseGearSchema(ctx, tx, userID)
 		if err != nil {
 			return none, err
 		}
-		if _, err = resolveGearCatalog(base, projection.Catalog); err != nil {
+		resolved, err := resolveGearCatalog(base, projection.Catalog)
+		if err != nil {
 			return none, err
 		}
+		registry = resolved.WorkshopCatalog()
+	}
+	b := bikePlan{after: projection, registry: registry, asked: map[string]bool{}}
+	b.checkRecordedPositions()
+	if len(b.issues) > 0 || projection.HasDuplicateBikePositions(registry) {
+		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}
 	var existing bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_operations WHERE user_id=$1)`, userID).Scan(&existing); err != nil {

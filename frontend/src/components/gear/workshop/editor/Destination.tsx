@@ -8,7 +8,8 @@ import { useGearNameDetails } from '../equipmentNames'
 import { targetKey } from '../rows'
 import { catalogSlots, excluded, slotsFor } from './catalog'
 import { grid, placedTitle, SelectField, useSlotTitle } from './fields'
-import { PositionOption, PositionSelect } from './PositionFields'
+import type { BikeChoice } from './bikePositions'
+import { BikeSide, PositionOption, PositionSelect } from './PositionFields'
 import { suggestedSlot } from './placement'
 import { withOccupants, type OccupantOf, type Position } from './positions'
 
@@ -19,6 +20,8 @@ export function Destination({
   selected,
   selectedLabel,
   currentSlot,
+  bike,
+  onBikePosition,
   positions,
   occupantOf,
   slotKey,
@@ -41,6 +44,8 @@ export function Destination({
   selectedLabel?: string
   /** The position the part has so far, kept on another holder if it is free there. */
   currentSlot?: string
+  bike?: BikeChoice
+  onBikePosition?: (position: string) => void
   positions: readonly Position[]
   occupantOf: OccupantOf
   slotKey?: string
@@ -122,10 +127,12 @@ export function Destination({
             schema={schema}
             holder={parent}
             positions={positions}
+            allowOccupied={!!bike}
             value={slotKey ?? ''}
             onChange={onSlot}
           />
         ) : (
+          !bike &&
           (places.length > 0 || !parent.identity?.definition.template) && (
             <FreeSlot
               key={targetKey(parent.target)}
@@ -145,6 +152,7 @@ export function Destination({
             />
           )
         ))}
+      {parent && bike?.chooseSide && onBikePosition && <BikeSide value={bike.bikePosition} onChange={onBikePosition} />}
     </div>
   )
 }

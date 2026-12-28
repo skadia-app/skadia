@@ -22,7 +22,7 @@ export function positionChange(row: WorkshopInterval, takenOverAt?: string) {
 
   // Only a direct slot on this equipment names its position. An assembly slot can project to a different one.
   const takeover = takenOverAt && compareChangeInstants(at, takenOverAt) === 0
-  const previous = takeover && recorded?.gearId === row.gearId ? recorded.slot : undefined
+  const previous = row.previousPosition ?? (takeover && recorded?.gearId === row.gearId ? recorded.slot : undefined)
   if ((previous || '') !== (row.position || '')) return { at, previous }
 }
 

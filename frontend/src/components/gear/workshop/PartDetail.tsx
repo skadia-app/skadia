@@ -1,7 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, Wrench, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useWorkshop, type WorkshopFilters, type WorkshopRow } from '@/api/workshop'
+import {
+  useWorkshop,
+  type WorkshopFilters,
+  type WorkshopLocation,
+  type WorkshopRow,
+  type WorkshopView,
+} from '@/api/workshop'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -24,11 +30,13 @@ import { alternativeTypes, PartWork } from './PartWork'
 import { usePartActionLabel } from './usePartActionLabel'
 import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
-import { formatLocalDay, partDate, partInstant } from './dates'
+import { formatChangeInstant, formatLocalDay, partDate, partInstant } from './dates'
 import { assemblySetups } from './partFields'
-import { Timeline } from './Timeline'
+import { Timeline, type TimelineProps } from './Timeline'
+import { isShifter, SidePrecision } from './history/SidePrecision'
 import {
   partPositionLabel,
+  bikeMountPositionLabel,
   partStateLabel,
   preferredPartMetrics,
   partTypeLabel,
@@ -47,6 +55,8 @@ import { PartNumber } from './PartNumber'
 import { LoadFailed, ReadState } from './readState'
 import { type AssemblySource, useAssemblyParts } from './useAssemblyParts'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
+import { useConfirmation } from './WorkshopConfirmation'
+import { useWorkshopLinks } from './workshopLinks'
 
 export interface PartDetailProps extends AssemblySource {
   partId: string
@@ -155,11 +165,8 @@ export function PartDetail({
   // A part in an assembly is named with the assembly and its position there, e.g. a tyre on its wheel.
   const parentName = assembly.parentName ?? parent?.name
   const holderTemplate = parent ? assemblyTemplate(schema, parent) : holderGear && layoutOf(schema, holderGear)
-  // On equipment the page names its positions; in an assembly the assembly's layout does.
-  const position =
-    location.slot &&
-    ((!location.parentId && positionLabel?.(location.slot)) ||
-      partPositionLabel(location.slot, holderTemplate, language, schema))
+  const shifter = isShifter(schema, row)
+  const position = partDetailPosition(location, holderTemplate, language, schema, shifter, positionLabel)
   // The history names positions on the equipment, e.g. the rear tyre.
   const timelinePosition = (key: string) =>
     positionLabel?.(key) || partPositionLabel(key, holderGear ? holderTemplate : undefined, language, schema)
@@ -262,7 +269,7 @@ export function PartDetail({
           </span>
         )}
         {/* A part the takeover could not place gets its position where it is. */}
-        {actions && location.needsPosition && (
+        {actions && location.needsPosition && !shifter && (
           <button type="button" className={inlineLinkClass} onClick={() => onChange?.('position', row)}>
             {t('workshop.parts.actions.position')}
           </button>
@@ -278,6 +285,7 @@ export function PartDetail({
       {!isAssembly && assembly.onRetry && <LoadFailed onRetry={assembly.onRetry} />}
       {isAssembly && (
         <PartAssembly
+          template={layoutOf(schema, row)}
           mounted={mounted}
           pending={assembly.pending}
           onRetry={assembly.onRetry}
@@ -421,12 +429,20 @@ export function PartDetail({
           />
         </TabsContent>
         <TabsContent value="history" className="space-y-4 pt-1">
-          <Timeline
+          <PartTimeline
+            key={partId}
             query={partFilters}
             view={detail.data}
             equipmentNames={equipmentNames}
             positionLabel={timelinePosition}
             onSnapshot={selection.setAsOf}
+            row={row}
+            shifter={shifter}
+            canChange={!!onChange}
+            stored={onStoredAssembly}
+            historical={selection.historical}
+            carrier={parent}
+            carrierName={parentName}
           />
           <PartOperations query={partFilters} zone={zone} onSnapshot={selection.setAsOf} />
         </TabsContent>
@@ -447,6 +463,104 @@ export function PartDetail({
         </TabsContent>
       </Tabs>
     </article>
+  )
+}
+
+function partDetailPosition(
+  location: WorkshopLocation,
+  template: Parameters<typeof partPositionLabel>[1],
+  language: Parameters<typeof partPositionLabel>[2],
+  schema: ReturnType<typeof useGearSchema>,
+  shifter: boolean,
+  label?: PartDetailProps['positionLabel'],
+) {
+  if (location.bikePosition || (shifter && (location.gearId || location.parentId)))
+    return bikeMountPositionLabel(location, template, language, schema, shifter)
+  // On equipment the page names its positions; in an assembly the assembly's layout does.
+  return (
+    location.slot &&
+    ((!location.parentId && label?.(location.slot)) || partPositionLabel(location.slot, template, language, schema))
+  )
+}
+
+interface PartTimelineProps extends TimelineProps {
+  row: WorkshopRow
+  carrier?: WorkshopRow
+  carrierName?: string
+}
+
+function PartTimeline({
+  shifter,
+  canChange,
+  stored,
+  historical,
+  row,
+  carrier,
+  carrierName,
+  view,
+  ...props
+}: PartTimelineProps & { shifter: boolean; canChange: boolean; stored: boolean; historical: boolean }) {
+  if (!view || !shifter || !canChange || !confirmed(row)) return <Timeline {...props} view={view} />
+  return (
+    <EditablePartTimeline
+      {...props}
+      view={view}
+      row={row}
+      carrier={carrier}
+      carrierName={carrierName}
+      showStoredAttachment={stored && !historical}
+    />
+  )
+}
+
+function EditablePartTimeline({
+  view,
+  row,
+  carrier,
+  carrierName,
+  showStoredAttachment,
+  ...props
+}: PartTimelineProps & { view: WorkshopView; showStoredAttachment: boolean }) {
+  const links = useWorkshopLinks()
+  const { start, confirmation } = useConfirmation(view, carrier ? [row, carrier] : [row], links.reviewLinks)
+  const { today } = row
+  const { t, i18n } = useTranslation()
+  return (
+    <>
+      {row.storedAttachments?.map(span => (
+        <div key={span.start} className="flex flex-wrap items-center gap-2">
+          <span>{span.carrier}</span>
+          <span>
+            {t('workshop.bike.period', {
+              from: formatChangeInstant(span.start, i18n.language, view.zone),
+              through: formatChangeInstant(span.end, i18n.language, view.zone),
+            })}
+          </span>
+          <SidePrecision
+            part={row}
+            span={span}
+            holderName={span.carrier}
+            zone={view.zone}
+            takenOverAt={view.takenOverAt}
+            revision={view.revision}
+            onReview={start}
+          />
+        </div>
+      ))}
+      {showStoredAttachment && today.directSince && (
+        <SidePrecision
+          part={row}
+          span={{ ...today, partId: row.target.id, start: today.directSince }}
+          holderName={carrierName}
+          zone={view.zone}
+          takenOverAt={view.takenOverAt}
+          revision={view.revision}
+          onReview={start}
+        />
+      )}
+      <Timeline {...props} view={view} onReviewPrecision={start} />
+      {confirmation}
+    </>
   )
 }
 

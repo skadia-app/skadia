@@ -22,8 +22,9 @@ import { PartMaintenance } from './PartMaintenance'
 import type { WorkshopPartMaintenance } from './partPresentation'
 import { useWorkshopSelection } from './selection'
 
-const hooks = vi.hoisted(() => ({ pages: vi.fn(), workshop: vi.fn() }))
+const hooks = vi.hoisted(() => ({ pages: vi.fn(), workshop: vi.fn(), start: vi.fn() }))
 vi.mock('./PartDocuments', () => ({ PartDocuments: () => <p>Documents stub</p> }))
+vi.mock('./WorkshopConfirmation', () => ({ useConfirmation: () => ({ start: hooks.start }) }))
 vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages, useWorkshop: hooks.workshop }))
 vi.mock('@/providers/UserProvider', () => ({
   useCurrentUserId: () => 'synthetic-owner',
@@ -1341,6 +1342,48 @@ it('offers detaching from a stored assembly and bringing a retired part back to 
   expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
   expect(screen.queryByRole('button', { name: /^log maintenance$/i })).toBeNull()
   expect(await items()).toEqual(['Edit'])
+})
+
+it('specifies the side of a shifter fitted to a stored assembly without a bicycle', async () => {
+  const where: WorkshopLocation = {
+    state: 'stored',
+    parentId: 'old-assembly',
+    slot: 'old-handle',
+    directSince: mountedFirst,
+    free: false,
+    active: false,
+    reminders: true,
+  }
+  const shifter = { ...tire, name: 'Trigger shifter', typeKey: 'bike.trigger', today: where, at: where }
+  respond(shifter, [])
+  show('', { onChange: vi.fn() })
+  const user = userEvent.setup()
+  await user.click(tab(/^history$/i))
+  await user.click(screen.getByRole('button', { name: 'Add side' }))
+  const form = within(screen.getByRole('dialog'))
+  await user.selectOptions(form.getByRole('combobox'), 'shift_lever_left')
+  await user.click(form.getByRole('checkbox'))
+  await user.click(form.getByRole('button', { name: 'Review changes' }))
+  expect(hooks.start).toHaveBeenLastCalledWith(
+    [
+      {
+        kind: 'mounting',
+        target: shifter.target,
+        at: mountedFirst,
+        data: {
+          mounting: {
+            start: mountedFirst,
+            parentId: where.parentId,
+            slot: where.slot,
+            bikePosition: 'shift_lever_left',
+            positionReason: 'precision',
+          },
+        },
+      },
+    ],
+    expect.any(Function),
+    view().revision,
+  )
 })
 
 it('mounts a free part as its main action and offers no storage for it', async () => {
