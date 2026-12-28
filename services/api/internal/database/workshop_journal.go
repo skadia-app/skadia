@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -83,14 +84,22 @@ func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, reque
 	if projection.Assembly.Blocked() {
 		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}
+	registry := gear.Schema.WorkshopCatalog()
 	if projection.Catalog != nil {
 		base, err := baseGearSchema(ctx, tx, userID)
 		if err != nil {
 			return none, err
 		}
-		if _, err = resolveGearCatalog(base, projection.Catalog); err != nil {
+		resolved, err := resolveGearCatalog(base, projection.Catalog)
+		if err != nil {
 			return none, err
 		}
+		registry = resolved.WorkshopCatalog()
+	}
+	b := bikePlan{after: projection, registry: registry, asked: map[string]bool{}}
+	b.checkRecordedPositions()
+	if len(b.issues) > 0 || projection.HasDuplicateBikePositions(registry) {
+		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}
 	var existing bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_operations WHERE user_id=$1)`, userID).Scan(&existing); err != nil {

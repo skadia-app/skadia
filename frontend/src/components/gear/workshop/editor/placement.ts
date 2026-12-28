@@ -4,17 +4,20 @@ import type { WorkshopSlot } from '@/lib/generatedGearSchema'
 import { holderOf, lookup, targetKey } from '../rows'
 import {
   acceptsReplacement,
+  bikeFamilyOf,
   catalogSlots,
   configuration,
   contradicted,
   definitionOf,
   excluded,
+  availableSlots,
   parentKey,
   replacementSlot,
   slotsFor,
   targets,
   type TypedPart,
 } from './catalog'
+import { additionalSlots, chooseBikePlace, type BikeChoice } from './bikePositions'
 import type { Draft, EditorInput } from './plan'
 import { occupancy, pickPosition, withOccupants, type OccupantOf, type Position } from './positions'
 
@@ -31,6 +34,7 @@ export interface Placement {
   oldSlot?: WorkshopSlot
   slot?: WorkshopSlot
   slotKey?: string
+  bike?: BikeChoice
   occupantOf: OccupantOf
 }
 
@@ -41,6 +45,30 @@ interface Placed {
   primary?: WorkshopRow
   /** What decides where the part fits. */
   part: TypedPart
+  attributes?: Record<string, unknown>
+}
+
+function bikePlace(
+  schema: EffectiveGearSchema,
+  parent: WorkshopRow | undefined,
+  part: TypedPart,
+  slots: WorkshopSlot[],
+  requested: string | undefined,
+  side: string | undefined,
+  attributes: Record<string, unknown> | undefined,
+  previous?: WorkshopRow,
+) {
+  const family = bikeFamilyOf(schema, part)
+  if (!family || !parent) return
+  const standard = additionalSlots(parent, definitionOf(parent)?.template?.key).length > 0
+  return chooseBikePlace(
+    family,
+    slots,
+    standard,
+    requested || (standard ? undefined : previous?.at.slot),
+    side || previous?.at.bikePosition,
+    attributes,
+  )
 }
 
 /**
@@ -50,8 +78,8 @@ interface Placed {
 export function placePart(
   schema: EffectiveGearSchema,
   { equipment, inventory }: Pick<EditorInput, 'equipment' | 'inventory'>,
-  d: Pick<Draft, 'parent' | 'slot'> & Partial<Pick<Draft, 'swapSlot'>>,
-  { source, swap, primary, part }: Placed,
+  d: Pick<Draft, 'parent' | 'slot'> & Partial<Pick<Draft, 'swapSlot' | 'bikePosition'>>,
+  { source, swap, primary, part, attributes }: Placed,
 ): Placement {
   const rows = [...equipment, ...inventory]
   const destKey = swap && source ? parentKey(source) : d.parent
@@ -59,13 +87,38 @@ export function placePart(
   const parent = parents.find(p => targetKey(p.target) === destKey)
   const fitting = slotsFor(schema, parent, part)
   const occupantOf = occupancy(rows, [primary?.target.id, source?.target.id])
+  const requested = swap ? d.swapSlot : d.slot
+  const available = availableSlots(schema, rows, parent, part, fitting)
+  const bike = bikePlace(
+    schema,
+    parent,
+    part,
+    available,
+    requested,
+    d.bikePosition,
+    attributes ?? primary?.attributes,
+    swap ? source : undefined,
+  )
+  if (bike) {
+    return {
+      parents,
+      destKey,
+      parent,
+      fitting,
+      bike,
+      positions: withOccupants(parent, available, occupantOf),
+      slot: bike.slot,
+      slotKey: bike.slot?.key,
+      occupantOf,
+    }
+  }
   const { current: oldSlot, next } = swap
     ? replacementSlot(schema, lookup(rows, source && holderOf(source.at)), source, part)
     : {}
   // Only a swap between alternatives may change the configuration that excludes a position.
-  const open = next || oldSlot || !parent ? [] : fitting.filter(slot => !excluded(parent, slot))
+  const open = next || oldSlot ? [] : available
   const positions = withOccupants(parent, open, occupantOf)
-  const slot = next ?? pickPosition(positions, swap ? d.swapSlot : d.slot)?.slot
+  const slot = next ?? pickPosition(positions, requested)?.slot
   // Without a layout a position is a free name.
   const named = parent?.identity?.definition.template ? '' : swap ? source?.at.slot : d.slot
   return { parents, destKey, parent, fitting, positions, oldSlot, slot, slotKey: slot?.key ?? named, occupantOf }
@@ -82,6 +135,8 @@ export function suggestedSlot(
   occupantOf: OccupantOf,
   current?: string,
 ): string {
+  // Never infer a shifter side from the only free slot or from a custom slot name.
+  if (bikeFamilyOf(schema, part)) return ''
   const slots = holder && slotsFor(schema, holder, part).filter(slot => !excluded(holder, slot))
   const positions = withOccupants(holder, slots?.length ? slots : catalogSlots(schema, holder, part), occupantOf)
   const same = positions.find(({ slot, occupant }) => slot.key === current && !occupant)
@@ -90,11 +145,13 @@ export function suggestedSlot(
 
 /** What keeps the part from its place. `occupied` comes with the positions it is about. */
 export function placeProblem(
-  { parent, fitting, positions, oldSlot, slot, slotKey, occupantOf }: Placement,
+  { parent, fitting, positions, oldSlot, slot, slotKey, occupantOf, bike }: Placement,
   { source, swap, fill }: { source?: WorkshopRow; swap: boolean; fill: boolean },
 ): { problem?: 'parent' | 'misfit' | 'occupied' | 'excluded' | 'slot'; occupied?: Position[] } {
   if (swap && source && parentKey(source) && (!parent || (oldSlot && !slot))) return { problem: 'misfit' }
   if (!parent) return { problem: 'parent' }
+  // The preview considers the entire bike, including older and indirect mounts.
+  if (bike) return slot && bike.bikePosition ? {} : { problem: 'slot' }
   const occupant = occupantOf(parent, slotKey)
   if (occupant)
     return { problem: 'occupied', occupied: [{ slot: slot ?? { key: slotKey ?? '', componentType: '' }, occupant }] }
@@ -127,6 +184,7 @@ export interface Departure {
   destination?: WorkshopRow
   positions: Position[]
   slotKey?: string
+  bike?: BikeChoice
   occupantOf: OccupantOf
   problem?: 'exchange' | 'departure' | 'departureOccupied'
   occupant?: WorkshopRow
@@ -150,10 +208,36 @@ export function placeOldPart(
   const destination = destinations.find(p => targetKey(p.target) === key)
   const others = inventory.filter(row => row.target.id !== replacement.target.id)
   const occupantOf = occupancy([...equipment, ...others, replacement], [source.target.id])
-  const slots = slotsFor(schema, destination, source).filter(slot => !(destination && excluded(destination, slot)))
+  const slots = availableSlots(
+    schema,
+    [...equipment, ...inventory],
+    destination,
+    source,
+    slotsFor(schema, destination, source),
+  )
   const positions = withOccupants(destination, slots, occupantOf)
+  const departure = { destinations, destination, positions, occupantOf }
+  const exchanged = exchange ? existing : undefined
+  const bike = bikePlace(
+    schema,
+    destination,
+    source,
+    slots,
+    d.slot,
+    d.departurePosition,
+    source.attributes ?? source.identity?.attributes,
+    exchanged,
+  )
+  // Local occupancy is advisory for bike parts. Review resolves conflicts on both sides of the exchange.
+  if (bike)
+    return {
+      ...departure,
+      bike,
+      slotKey: bike.slot?.key,
+      problem: bike.slot && bike.bikePosition ? undefined : 'departure',
+    }
   // The other part's position decides an exchange; the old part takes another one only if that part had none.
-  const left = exchange ? existing?.at.slot : undefined
+  const left = exchanged?.at.slot
   const position = pickPosition(positions, left || d.slot)
   const laidOut =
     !!left && !!(destination && definitionOf(destination))?.template?.slots?.some(slot => slot.key === left)
@@ -161,23 +245,12 @@ export function placeOldPart(
   const slotKey = position?.slot.key ?? (slots.length ? undefined : exchange ? left : d.slot)
   const occupant = occupantOf(destination, slotKey)
   const full = positions.length > 0 && positions.every(p => p.occupant)
-  return {
-    destinations,
-    destination,
-    positions,
-    slotKey,
-    occupantOf,
-    occupant: occupant ?? (full ? positions[0].occupant : undefined),
-    problem: misfit
-      ? 'exchange'
-      : !destination
-        ? 'departure'
-        : occupant || full
-          ? 'departureOccupied'
-          : slots.length && !position
-            ? 'departure'
-            : undefined,
-  }
+  let problem: Departure['problem']
+  if (misfit) problem = 'exchange'
+  else if (!destination) problem = 'departure'
+  else if (occupant || full) problem = 'departureOccupied'
+  else if (slots.length && !position) problem = 'departure'
+  return { ...departure, slotKey, occupant: occupant ?? (full ? positions[0].occupant : undefined), problem }
 }
 
 /** Whether a recorded part can take the place another one holds, i.e. replace it there. */

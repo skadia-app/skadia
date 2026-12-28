@@ -19,7 +19,7 @@ import { Timeline } from '../Timeline'
 import type { useWorkshopSelection } from '../selection'
 import { ReferenceDate, showsReferenceDate } from '../WorkshopRange'
 import { useRecords } from '../useRecords'
-import { lookup, nameOf, targetKey } from '../rows'
+import { holderOf, lookup, nameOf, targetKey, uniqueRows } from '../rows'
 import type { useWorkshopLinks } from '../workshopLinks'
 import type { StartReview } from '../WorkshopConfirmation'
 import type { HistoryIntervalContext, HistorySection, RetroactiveContext, HistoryEdit } from './types'
@@ -147,6 +147,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
     ...(section === 'intervals' ? (intervals.view?.intervals ?? []) : []).flatMap(item => [
       { kind: 'part' as const, id: item.partId },
       { kind: 'gear' as const, id: item.gearId },
+      ...(item.recorded ? [holderOf(item.recorded)].filter(target => target !== undefined) : []),
     ]),
   ]
   const unnamed = shownTargets.some(target => target.kind !== 'account' && target.id && !lookup(rows, target))
@@ -224,7 +225,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         </p>
       )}
       <WorkshopHistory
-        rows={rows}
+        rows={uniqueRows(known, rows)}
         snapshot={range?.asOf}
         positionLabel={positionLabel}
         zone={canonical?.zone ?? zone}
@@ -299,8 +300,12 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
             operations={correction.dialog.orderOperations}
           />
         )}
-        onReview={(changes, done) =>
-          start(changes, done, editor ? (correction.context?.revision ?? canonical?.revision) : canonical?.revision)
+        onReview={(changes, done, revision) =>
+          start(
+            changes,
+            done,
+            revision ?? (editor ? (correction.context?.revision ?? canonical?.revision) : canonical?.revision),
+          )
         }
         hasMore={{
           intervals: !!intervals.more && !intervals.failed,

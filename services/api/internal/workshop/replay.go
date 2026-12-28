@@ -261,10 +261,11 @@ func replayJournal(history []Operation) (Projection, error) {
 			p.shares[key][m] = v
 		}
 	}
-	if err := p.indexIdentities(effects); err != nil {
+	projected, err := p.indexIdentities(effects)
+	if err != nil {
 		return p, err
 	}
-	steps, err := inventorySteps(&p, recorded, effects)
+	steps, err := inventorySteps(&p, recorded, effects, projected)
 	if err != nil {
 		return p, err
 	}
@@ -383,14 +384,14 @@ type identityVersion struct {
 
 // Index the technical state at the effective date, independent of the order
 // in which changes were entered. Legacy metadata supplies a starting value.
-func (p *Projection) indexIdentities(effects map[string]Effects) error {
+func (p *Projection) indexIdentities(effects map[string]Effects) (map[string][]AssemblyDefinition, error) {
 	p.versions = make(map[Target][]identityVersion)
 	if p.Legacy != nil {
 		for i := range p.Legacy.Inventory {
 			item := &p.Legacy.Inventory[i]
 			t := item.Definition.Target
 			if p.Identities[t] != nil || t.ID == "" || item.TypeKey != item.Definition.TypeKey {
-				return fmt.Errorf("invalid original identity")
+				return nil, fmt.Errorf("invalid original identity")
 			}
 			p.versions[t] = []identityVersion{{identity: item}}
 			p.Identities[t] = item
@@ -410,19 +411,43 @@ func (p *Projection) indexIdentities(effects map[string]Effects) error {
 		p.versions[op.Target] = append(p.versions[op.Target], v)
 		p.Identities[op.Target] = item
 	}
+	return p.indexIdentityChanges(effects)
+}
+
+// A move can update several parts at once. Pass their projected definitions
+// to the assembly replay separately so the journal keeps the original data.
+func (p *Projection) indexIdentityChanges(effects map[string]Effects) (map[string][]AssemblyDefinition, error) {
+	projected := make(map[string][]AssemblyDefinition)
+	copies := p.bikeIdentityCopies()
 	for _, op := range p.Operations {
-		item := effects[op.ID].Identity
+		e := effects[op.ID]
+		for _, m := range e.Moves {
+			t := Target{PartTarget, m.PartID}
+			if item := moveIdentity(p.Identities[t], m); item != nil {
+				p.recordIdentity(t, op, item)
+				projected[op.ID] = append(projected[op.ID], item.Definition)
+			}
+		}
+		item := e.Identity
 		if item == nil || op.Kind == "create" || op.Kind == "approve" {
 			continue
 		}
 		t := op.Target
 		if v := p.versions[t]; op.Kind == "edit" && (len(v) == 0 || op.At.Before(v[0].at)) {
-			return contradiction(fmt.Errorf("edit precedes declaration"), op.entry())
+			return nil, contradiction(fmt.Errorf("edit precedes declaration"), op.entry())
 		}
-		p.versions[t] = append(p.versions[t], identityVersion{op.At, item, op.ID})
-		p.Identities[t] = item
+		if fields := copies[op.ID]; fields != (bikeFields{}) {
+			item = fields.inherit(item, p.Identities[t])
+			projected[op.ID] = []AssemblyDefinition{item.Definition}
+		}
+		p.recordIdentity(t, op, item)
 	}
-	return nil
+	return projected, nil
+}
+
+func (p *Projection) recordIdentity(t Target, op Operation, item *Identity) {
+	p.versions[t] = append(p.versions[t], identityVersion{op.At, item, op.ID})
+	p.Identities[t] = item
 }
 
 func (p Projection) IdentityAt(t Target, at time.Time) *Identity {

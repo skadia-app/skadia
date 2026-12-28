@@ -28,7 +28,10 @@ func TestWorkshopExportDeleteRestore(t *testing.T) {
 	}
 	activity := insertActivityForGear(t, pool, source)
 	insertAssignment(t, pool, source, activity, gear)
-	var part, receipt string
+	var part, receipt, shifter string
+	if err := pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,name,type,status) VALUES($1,'Shifter','bike.trigger','stored') RETURNING id`, source).Scan(&shifter); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,name,type,status) VALUES($1,'Chain','bike.chain','stored') RETURNING id`, source).Scan(&part); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +58,7 @@ func TestWorkshopExportDeleteRestore(t *testing.T) {
 		}
 	}
 	commit(source, database.WorkshopChange{Kind: "takeover", At: at, Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"Europe/Berlin"}`)})
-	moves, err := json.Marshal(workshop.Effects{Moves: []workshop.Move{{PartID: part, GearID: gear, Slot: "chain", Exclusive: true}}})
+	moves, err := json.Marshal(workshop.Effects{Moves: []workshop.Move{{PartID: part, GearID: gear, Slot: "chain", Exclusive: true}, {PartID: shifter, GearID: gear, Slot: workshop.BikeLeft}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func TestWorkshopExportDeleteRestore(t *testing.T) {
 		return c
 	}
 	before := count(source)
-	if before != (counts{accounts: 1, requests: 2, operations: 3, reviews: 1, distinct: 1, receiptLinks: 1, parts: 1, documents: 1}) {
+	if before != (counts{accounts: 1, requests: 2, operations: 3, reviews: 1, distinct: 1, receiptLinks: 1, parts: 2, documents: 1}) {
 		t.Fatalf("seeded %+v", before)
 	}
 	var number int64
@@ -148,5 +151,13 @@ func TestWorkshopExportDeleteRestore(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM gear_components c JOIN gear g ON g.id=c.gear_id AND g.user_id=c.user_id
  WHERE c.user_id=$1 AND c.part_number=$2 AND g.name='Tour'`, target, number).Scan(&mounted); err != nil || mounted != 1 {
 		t.Fatalf("restored mount %d: %v", mounted, err)
+	}
+	var restoredID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM gear_components WHERE user_id=$1 AND name='Shifter'`, target).Scan(&restoredID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := db.WorkshopView(ctx, target, database.WorkshopQuery{Part: restoredID})
+	if err != nil || view.Part == nil || view.Part.At.BikePosition != workshop.BikeLeft || !view.Part.At.Since.Equal(at.Add(time.Hour)) {
+		t.Fatalf("restored position %+v: %v", view.Part, err)
 	}
 }

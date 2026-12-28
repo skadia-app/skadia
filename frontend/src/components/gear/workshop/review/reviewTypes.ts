@@ -54,6 +54,7 @@ export interface ReviewMount {
   /** The assembly that holds the part instead of the equipment itself. */
   parentId?: string
   slot: string
+  bikePosition?: string
   from: string
   until?: string
 }

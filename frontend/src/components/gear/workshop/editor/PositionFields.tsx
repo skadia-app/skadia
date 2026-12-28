@@ -5,15 +5,44 @@ import type { WorkshopSlot } from '@/lib/generatedGearSchema'
 import { secondaryClass } from '../controls'
 import { nameOf } from '../rows'
 import { SelectField, useSlotTitle } from './fields'
+import { left, right } from './bikePositions'
 import { canReplace } from './placement'
 import { allowsIntent } from './plan'
 import type { Position } from './positions'
 
-/** A position in a list. One that is taken names the part there and cannot be chosen. */
-export function PositionOption({ value, label, occupant }: { value: string; label: string; occupant?: WorkshopRow }) {
+/** A personal position retains its local name. Its shifter side is a separate choice. */
+export function BikeSide({ value, onChange }: { value?: string; onChange: (side: string) => void }) {
   const { t } = useTranslation()
   return (
-    <option value={value} disabled={!!occupant}>
+    <SelectField
+      label={t('workshop.bike.mountSide', { defaultValue: 'Shifter side' })}
+      value={value ?? ''}
+      onChange={onChange}
+    >
+      <option disabled value="">
+        {t('workshop.editor.choose')}
+      </option>
+      <option value={left}>{t('workshop.bike.mountLeft', { defaultValue: 'Left' })}</option>
+      <option value={right}>{t('workshop.bike.mountRight', { defaultValue: 'Right' })}</option>
+    </SelectField>
+  )
+}
+
+/** A taken position names the part there. Bike conflicts are resolved during review. */
+export function PositionOption({
+  value,
+  label,
+  occupant,
+  allowOccupied,
+}: {
+  value: string
+  label: string
+  occupant?: WorkshopRow
+  allowOccupied?: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <option value={value} disabled={!!occupant && !allowOccupied}>
       {occupant
         ? t('workshop.editor.occupiedBy', {
             position: label,
@@ -30,12 +59,14 @@ export function PositionSelect({
   schema,
   holder,
   positions,
+  allowOccupied,
   value,
   onChange,
 }: {
   schema: EffectiveGearSchema
   holder?: WorkshopRow
   positions: readonly Position[]
+  allowOccupied?: boolean
   value: string
   onChange: (slot: string) => void
 }) {
@@ -47,7 +78,13 @@ export function PositionSelect({
         {t('workshop.editor.choose')}
       </option>
       {positions.map(({ slot, occupant }) => (
-        <PositionOption key={slot.key} value={slot.key} label={title(slot, holder)} occupant={occupant} />
+        <PositionOption
+          key={slot.key}
+          value={slot.key}
+          label={title(slot, holder)}
+          occupant={occupant}
+          allowOccupied={allowOccupied}
+        />
       ))}
     </SelectField>
   )

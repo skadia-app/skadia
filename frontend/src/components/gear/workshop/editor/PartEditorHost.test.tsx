@@ -224,3 +224,64 @@ describe('partPayer', () => {
     expect(preset).toHaveValue('No preset')
   })
 })
+
+describe('Bike mounting review', () => {
+  it('lets the user select an occupied shifter side without silently picking the other one or ejecting a part', () => {
+    const bike = item('bike', 'bike', 'gear')
+    bike.bikeSlots = ['left', 'right'].map(side => ({
+      key: 'shift_lever_' + side,
+      componentType: 'bike.shift_lever',
+      labels: { de: side === 'left' ? 'Links' : 'Rechts', en: side },
+    }))
+    const old = item('incumbent', 'bike.shift_lever')
+    old.at = { ...old.at, slot: 'shift_lever_right', bikePosition: 'shift_lever_right' }
+    const next = item('incoming', 'bike.trigger')
+    next.at = { ...next.at, gearId: undefined, state: 'stored', free: true }
+    const review = show(vi.fn(), { intent: 'transfer', row: next, inventory: [old, next], equipment: [bike] })
+    const slot = screen.getByRole('combobox', { name: 'Position' })
+    expect(slot).toHaveValue('')
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    expect(screen.getByRole('option', { name: /incumbent/ })).toBeEnabled()
+    fireEvent.change(slot, { target: { value: 'shift_lever_right' } })
+    submit()
+    expect(review.mock.calls[0][0][0].data.moves).toEqual([
+      { partId: 'incoming', gearId: 'bike', slot: 'shift_lever_right', bikePosition: 'shift_lever_right' },
+    ])
+  })
+
+  it('sends the chosen side separately from the local name when replacing an unresolved shifter', () => {
+    const bike = item('bike', 'bike', 'gear')
+    bike.identity!.definition.template = {
+      key: 'personal.layout',
+      gearType: 'bike',
+      labels: { de: 'Anordnung', en: 'Layout' },
+      slots: [
+        {
+          key: 'control',
+          componentType: 'bike.trigger',
+          multiple: true,
+          labels: { de: 'Bedienelement', en: 'Control' },
+        },
+      ],
+    }
+    const old = item('pair', 'bike.trigger')
+    old.at = { ...old.at, slot: 'control' }
+    const next = item('incoming', 'bike.trigger')
+    next.at = { ...next.at, gearId: undefined, state: 'stored', free: true }
+    const review = show(vi.fn(), {
+      intent: 'swap',
+      row: old,
+      initialReplacement: 'incoming',
+      inventory: [old, next],
+      equipment: [bike],
+    })
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    change('Shifter side', 'shift_lever_right')
+    submit()
+    expect(review.mock.calls[0][0][0].data.moves).toEqual([
+      { partId: 'incoming', gearId: 'bike', slot: 'control', bikePosition: 'shift_lever_right' },
+    ])
+  })
+})

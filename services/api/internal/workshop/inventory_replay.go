@@ -39,11 +39,11 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 	// earlier mount can be recorded later. Edits keep their date, also one
 	// before the declaration, which then no longer applies at its own. A
 	// fill exists only from its first filling.
-	edited := map[Target]time.Time{}
+	edited := map[Target]Change{}
 	for _, step := range steps {
 		for _, d := range step.Definitions {
-			if at, known := edited[d.Target]; !known || step.At.Before(at) {
-				edited[d.Target] = step.At
+			if first, known := edited[d.Target]; !known || compareBoundary(step.At, step.Order, first.At, first.Order) < 0 {
+				edited[d.Target] = step.Change
 			}
 		}
 	}
@@ -54,7 +54,8 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 				return false
 			}
 			initial[d.Target] = d
-			return edited[d.Target].Before(step.At)
+			first := edited[d.Target]
+			return compareBoundary(first.At, first.Order, step.At, step.Order) < 0
 		})
 	}
 	for i := range p.Statuses {
@@ -85,7 +86,7 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 
 // Declarations and their initial filling use distinct operation IDs but
 // describe a single physical event inside one atomic confirmation.
-func inventorySteps(p *Projection, recorded []Operation, effects map[string]Effects) ([]AssemblyChange, error) {
+func inventorySteps(p *Projection, recorded []Operation, effects map[string]Effects, projected map[string][]AssemblyDefinition) ([]AssemblyChange, error) {
 	var out []AssemblyChange
 	if p.Legacy != nil {
 		for _, c := range p.Legacy.Baseline {
@@ -102,7 +103,9 @@ func inventorySteps(p *Projection, recorded []Operation, effects map[string]Effe
 		// Unactivated archives predate technical snapshots. Keep their
 		// unresolved types as evidence without authorizing new mounts.
 		step := AssemblyChange{Legacy: p.Legacy == nil && len(p.Identities) == 0, ID: op.ID, At: op.At, Order: op.Order, Moves: e.Moves, Actions: e.Actions}
-		if i := e.Identity; i != nil {
+		if defs := projected[op.ID]; defs != nil {
+			step.Definitions = defs
+		} else if i := e.Identity; i != nil {
 			d := i.Definition
 			if d.isFill() && op.Kind != "edit" {
 				fills[fillKey{op.RequestID, op.Target.ID, op.At}] = d

@@ -6930,6 +6930,74 @@
     }
   },
   "workshop": {
+    "bike": {
+      "mountSide": "Shifter side",
+      "mountLeft": "Left",
+      "mountRight": "Right",
+      "chooseSide": "Choose the shifter side.",
+      "previewOld": "Choose what happens to the previous part during review.",
+      "preciseSide": "Add side",
+      "precisionChooseSide": "Choose a side.",
+      "precisionTimeRange": "Choose a time within the installation period.",
+      "precisionFromStart": "From installation",
+      "precisionAt": "Side known from",
+      "precisionPositionFrom": "{{position}} since {{at}}",
+      "chooseTransfer": "Choose where to keep the part.",
+      "pairContinued": "Kept one lever from the pair",
+      "sideSpecified": "Side added",
+      "positions": {
+        "shift_lever_left": "Left shifter",
+        "shift_lever_right": "Right shifter",
+        "crank_arms": "Crankset",
+        "bottom_bracket": "Bottom bracket"
+      },
+      "unknownSide": "Side unknown",
+      "currentCarrier": "the current assembly",
+      "newCarrier": "the new assembly",
+      "otherPart": "the other part",
+      "outgoingCarrier": "Outgoing assembly · {{name}}",
+      "incomingCarrier": "Incoming assembly · {{name}}",
+      "affectedPosition": "Position concerned · {{name}}",
+      "carrierOnBike": "{{carrier}} ({{gear}})",
+      "partAt": "{{name}} on {{where}}",
+      "period": "{{from}} – {{through}}",
+      "from": "From {{from}}",
+      "until": "Until {{through}}",
+      "issues": {
+        "bikeHandlebar": "The assembly is being replaced. Decide what happens to the part attached to it.",
+        "bikeDirect": "The assembly is being replaced. This part is attached directly to the bike.",
+        "bikeUnclear": "The current mounting must be clarified before the new part can be fitted.",
+        "bikeSideMismatch": "The recorded side differs from the selected position.",
+        "bikeConflict": "Both parts occupy the same position during this period.",
+        "bikePlace": "Choose an allowed mounting position and specify the side if required.",
+        "bikePair": "Correct the replacement and the remaining half of the pair together."
+      },
+      "questions": {
+        "bikeHandlebar": "What should happen to {{name}} when the assembly is replaced?",
+        "bikeDirect": "Where should {{name}} be fitted after the change?",
+        "bikeUnclear": "What should happen to the current mounting of {{name}}?",
+        "bikeSideMismatch": "Correct the side of {{name}} from this date?",
+        "bikeConflict": "Which part should be put in storage?"
+      },
+      "choices": {
+        "stay": "Keep on {{current}} (default)",
+        "transferLeft": "Fit on the left of {{next}}",
+        "transferRight": "Fit on the right of {{next}}",
+        "transfer": "Transfer to {{next}}",
+        "store": "Remove {{name}} and put it in storage",
+        "left": "Keep {{name}} as the left lever",
+        "right": "Keep {{name}} as the right lever",
+        "pairLeft": "Confirm the pair and keep its left lever",
+        "pairRight": "Confirm the pair and keep its right lever",
+        "correct": "Correct the recorded side from this date",
+        "storeOther": "Remove {{other}} and put it in storage"
+      },
+      "moves": {
+        "precision": "Clarify the position of {{part}} on {{destination}}",
+        "pair": "Keep one lever of {{part}} on {{destination}}",
+        "transfer": "Transfer {{part}} to {{destination}}"
+      }
+    },
     "apply": {
       "template": "Template",
       "changed": "The template changed. Use the version shown here.",

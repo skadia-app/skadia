@@ -16,7 +16,9 @@ import { metricInput } from '@/lib/gearUsageMetrics'
 import type { UnitSystem } from '@/lib/units'
 import { compareChangeInstants } from '../changeTimeValue'
 import {
+  bikeFamilyOf,
   defaultsFor,
+  isType,
   definitionOf,
   acceptsReplacement,
   layoutOf,
@@ -131,6 +133,8 @@ export interface Draft {
   slot: string
   /** The position a replacement takes when the replaced part had none and several fit. */
   swapSlot: string
+  bikePosition?: string
+  departurePosition?: string
   replacement: string
   disposition: 'store' | 'retire' | 'transfer' | 'exchange'
   children: Record<string, 'stay' | 'take' | 'store'>
@@ -206,12 +210,13 @@ export function renewedAmount(row: WorkshopRow): FillDraft {
   return previousAmount(row.fill, true)
 }
 
-function attach(partId: string, parent?: WorkshopRow, slot?: string): WorkshopMove {
+function attach(partId: string, parent?: WorkshopRow, slot?: string, bikePosition?: string): WorkshopMove {
   if (!parent) return { partId }
   return {
     partId,
     ...(parent.target.kind === 'gear' ? { gearId: parent.target.id } : { parentId: parent.target.id }),
     ...(slot ? { slot } : {}),
+    ...(bikePosition ? { bikePosition } : {}),
   }
 }
 
@@ -315,6 +320,7 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
   if (intent !== 'create' && !source) fail('source')
   if (!typeKey || (creatingOrEditing && !schema.componentTypes?.some(t => t.key === typeKey))) fail('type')
   if (source && !allowsIntent(schema, source, intent)) fail('unavailable')
+  if (swap && source && bikeFamilyOf(schema, source) !== bikeFamilyOf(schema, primary ?? { typeKey })) fail('misfit')
   if (swap && d.replacement && !(existing && acceptsReplacement(schema, srcParent, source, existing)))
     fail('replacement')
   if (identity) {
@@ -351,7 +357,7 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
       identity: { ...metadata(parent), attributes: { ...metadata(parent).attributes, ...setup } },
     })
   if (source) {
-    if (intent === 'retire' || (swap && !sourceFill && d.disposition === 'retire'))
+    if (intent === 'retire' || (swap && !selection.previewOld && !sourceFill && d.disposition === 'retire'))
       add('status', source.target, { state: 'retired', reason })
     if (intent === 'reactivate' || (intent === 'store' && !parentKey(source)))
       add('status', source.target, { state: 'stored', reason })
@@ -368,11 +374,13 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
     changes,
     problem,
     discardOnly: selection.discardOnly,
+    previewOld: selection.previewOld,
     srcParent,
     parents: placement.parents,
     parent,
     /** Positions to choose from, with the parts that hold them. */
     positions: placement.positions,
+    bike: placement.bike,
     slotKey,
     occupantOf: placement.occupantOf,
     oldSlot: placement.oldSlot,
@@ -413,9 +421,7 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
   const srcParent = source && [...inventory, ...equipment].find(p => targetKey(p.target) === parentKey(source))
   // An existing part keeps the type path recorded with it; an edit may choose another type.
   const part = primary && intent !== 'edit' ? primary : { typeKey }
-  const placement = placePart(schema, input, d, { source, swap, primary, part })
   const creatingOrEditing = isNew || intent === 'edit'
-  const mounting = swap || intent === 'transfer' || (intent === 'create' && !!placement.destKey)
   // The old part keeps its own intervals for a later mounting; in storage they do not remind.
   const copyIntervals = swap && (d.copyIntervals ?? takesOverIntervals(schema, source, typeKey, existing))
   const incoming = existing ? metadata(existing) : d.identity
@@ -428,6 +434,22 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
   const copied = copyable.filter(f => d.copy.includes(f.key))
   for (const field of copied) attributes[field.key] = source?.attributes?.[field.key]
   const identity = creatingOrEditing || copied.length ? serializeIdentity({ ...incoming, attributes }) : undefined
+  const placement = placePart(schema, input, d, {
+    source,
+    swap,
+    primary,
+    part,
+    attributes: identity?.attributes ?? primary?.attributes ?? primary?.identity?.attributes,
+  })
+  // Removing an unresolved lever here would prevent the preview from offering to continue half of a pair.
+  const previewOld = !!(
+    swap &&
+    source &&
+    placement.bike &&
+    !source.at.bikePosition &&
+    (!source.at.slot || bikeFamilyOf(schema, source) === 'shift_lever')
+  )
+  const mounting = swap || intent === 'transfer' || (intent === 'create' && !!placement.destKey)
 
   return {
     inventory,
@@ -446,6 +468,7 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
     sourceDefs,
     sourceFill,
     discardOnly,
+    previewOld,
     srcParent,
     placement,
     creatingOrEditing,
@@ -484,7 +507,7 @@ function planSetup({ placement, swap }: Selection, d: Draft, add: Add, fail: Fai
 }
 
 /** The part that takes the place, as it stands there after the change. */
-function arrived({ primary, id, typeKey, placement: { parent, slotKey } }: Selection, name: string): WorkshopRow {
+function arrived({ primary, id, typeKey, placement: { parent, slotKey, bike } }: Selection, name: string): WorkshopRow {
   const at: WorkshopLocation = {
     state: 'mounted',
     active: true,
@@ -492,6 +515,7 @@ function arrived({ primary, id, typeKey, placement: { parent, slotKey } }: Selec
     reminders: true,
     ...(parent?.target.kind === 'gear' ? { gearId: parent.target.id } : { parentId: parent?.target.id }),
     slot: slotKey,
+    bikePosition: bike?.bikePosition,
   }
   const row = primary ?? {
     name,
@@ -508,21 +532,35 @@ function arrived({ primary, id, typeKey, placement: { parent, slotKey } }: Selec
 function planMoves(schema: EffectiveGearSchema, selection: Selection, d: Draft, moves: WorkshopMove[], fail: Fail) {
   const { inventory, intent, source, swap, existing, id, sourceFill, mounting, placement } = selection
   const { parent, slot, slotKey } = placement
-  const remounted = swap && !sourceFill && (d.disposition === 'exchange' || d.disposition === 'transfer')
+  const remounted =
+    swap && !selection.previewOld && !sourceFill && (d.disposition === 'exchange' || d.disposition === 'transfer')
   const departure =
     remounted && source
       ? placeOldPart(schema, selection, d, source, existing, arrived(selection, d.identity.name))
       : undefined
   if (departure?.problem) fail(departure.problem)
-  if (source && (intent === 'swap' || intent === 'retire' || intent === 'store') && parentKey(source))
-    moves.push(attach(source.target.id, departure?.destination, departure?.slotKey?.trim()))
-  if (mounting && parent) moves.push(attach(id, parent, slotKey?.trim()))
-  const children = source ? inventory.filter(p => p.at.parentId === source.target.id) : []
+  if (
+    source &&
+    !selection.previewOld &&
+    (intent === 'swap' || intent === 'retire' || intent === 'store') &&
+    parentKey(source)
+  )
+    moves.push(
+      attach(source.target.id, departure?.destination, departure?.slotKey?.trim(), departure?.bike?.bikePosition),
+    )
+  if (mounting && parent) moves.push(attach(id, parent, slotKey?.trim(), placement.bike?.bikePosition))
+  // The preview binds the decision for each handlebar child to the outgoing assembly.
+  const handlebarSwap = swap && source && isType(schema, source, 'bike.handlebar')
+  const children =
+    source && !handlebarSwap
+      ? inventory.filter(p => p.at.parentId === source.target.id && !(swap && bikeFamilyOf(schema, p)))
+      : []
   const companions = companionsOf(schema, selection)
   const projected =
     mounting && slot?.projects
       ? inventory.filter(
           p =>
+            !bikeFamilyOf(schema, p) &&
             parentKey(p) === placement.destKey &&
             p.target.id !== source?.target.id &&
             p.target.id !== id &&
@@ -571,6 +609,7 @@ function companionsOf(
         row =>
           row.target.id !== id &&
           row.at.slot === outer &&
+          !bikeFamilyOf(schema, row) &&
           parentKey(row) === targetKey(srcParent.target) &&
           defaultsFor(schema, row).behavior !== 'fill' &&
           (!definitionOf(source)?.template || slotsFor(schema, source, row).some(fitting => fitting.key === slot)),

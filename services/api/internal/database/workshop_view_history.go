@@ -170,7 +170,7 @@ func (x *workshopSelection) unplacedPositions() []workshop.LegacyConflict {
 	seen := map[workshop.Target]bool{}
 	for _, span := range x.projection.Timeline.Direct {
 		parent := directParent(span)
-		if !span.End.IsZero() || span.Slot != "" || !workshop.OffersPosition(x.registry, x.projection.Definitions[parent], x.projection.Definitions[workshopPart(span.PartID)]) {
+		if !span.End.IsZero() || !x.needsPosition(span, x.v.Now, false) {
 			continue
 		}
 		// A part inside an assembly is listed with the gear it sits on.

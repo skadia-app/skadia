@@ -9,6 +9,7 @@ import {
   type WorkshopPreview,
   type WorkshopRequest,
   type WorkshopResult,
+  type WorkshopRow,
   type WorkshopTarget,
 } from '@/api/workshop'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -38,6 +39,7 @@ interface ChangePreviewProps {
   /** The batch is known to be built from an older state, so it is prepared for the current one before it is sent. */
   outdated?: boolean
   targetLabel?: (target: WorkshopTarget) => string | undefined
+  rows?: readonly WorkshopRow[]
   /** The changes come straight from a button, so leaving gives them up instead of returning to a form. */
   direct?: boolean
   /** Answers given to earlier previews of the same work, e.g. before the batch was amended. */
@@ -74,6 +76,7 @@ function PreviewDialog({
   refreshRequest,
   outdated: opensOutdated,
   targetLabel,
+  rows,
   direct,
   answers: earlierAnswers,
   children,
@@ -238,7 +241,13 @@ function PreviewDialog({
         )}
         {preview && (
           <div className="space-y-4">
-            <ChangePreviewContent preview={preview} mergeNames={mergeNames} zone={zone} targetLabel={targetLabel} />
+            <ChangePreviewContent
+              preview={preview}
+              mergeNames={mergeNames}
+              zone={zone}
+              targetLabel={targetLabel}
+              rows={rows}
+            />
             {preview.issues?.map(issue =>
               choiceIssues.has(issue.code) && issue.choices?.length ? (
                 <IssueChoice

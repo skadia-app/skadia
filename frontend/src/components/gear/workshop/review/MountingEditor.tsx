@@ -6,11 +6,12 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { compareChangeInstants, isPastInstant } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
-import { layoutOf, partTypeOptions, type TypedPart } from '../editor/catalog'
+import { partTypeOptions } from '../editor/catalog'
 import { partTypeLabel } from '../partPresentation'
 import { inlineLinkClass, inputClass, CareForm } from '../controls'
-import { nameOf } from '../rows'
-import { fittingSlot, placeSlots, ReviewPeriodFields, ReviewPlaceFields, ReviewTimeInput } from './ReviewInputs'
+import { holderOf, lookup, nameOf } from '../rows'
+import { ReviewPeriodFields, ReviewPlaceFields, ReviewTimeInput } from './ReviewInputs'
+import { hasReviewPosition, reviewPosition, type ReviewPlace, type ReviewPart } from './reviewPosition'
 import { mountingChange, retypeChange } from './reviewModel'
 import type { ReviewStart } from './reviewTypes'
 import { WorkshopDialog } from '../WorkshopDialog'
@@ -20,6 +21,17 @@ export function useMountingTitle() {
   const { t } = useTranslation()
   return (row: WorkshopRow, recorded?: WorkshopDirectSpan) =>
     t(recorded ? 'workshop.review.mounting.correctTitle' : 'workshop.review.mounting.addTitle', { name: nameOf(row) })
+}
+
+function periodProblem(period: { from: string; hasEnd: boolean; until?: string }, typeFrom?: string) {
+  if (!isPastInstant(period.from)) return 'workshop.review.problems.start'
+  if (period.hasEnd) {
+    if (!period.until || !isPastInstant(period.until)) return 'workshop.review.problems.end'
+    if (compareChangeInstants(period.until, period.from) <= 0) return 'workshop.review.mounting.reversed'
+  }
+  if (typeFrom !== undefined && !isPastInstant(typeFrom)) return 'workshop.review.problems.typeSince'
+  if (typeFrom !== undefined && compareChangeInstants(typeFrom, period.from) > 0)
+    return 'workshop.review.mounting.typeLate'
 }
 
 /**
@@ -60,11 +72,15 @@ export function MountingEditor({
   const [typeSince, setTypeSince] = useState<'mounting' | 'date'>('mounting')
   const [typeAt, setTypeAt] = useState('')
   const retyped = typeKey !== row.typeKey
-  const typed = (key: string): TypedPart => (key === row.typeKey ? row : { typeKey: key })
-  const [place, setPlace] = useState(() => {
-    if (recorded) return { gearId: recorded.gearId ?? '', parentId: recorded.parentId, slot: recorded.slot ?? '' }
-    const start = { gearId, parentId: undefined as string | undefined }
-    return { ...start, slot: fittingSlot(placeSlots(schema, inventory, start, typed(typeKey)), '') }
+  const typed = (key: string): ReviewPart => (key === row.typeKey ? row : { typeKey: key })
+  const part = typed(typeKey)
+  const [place, setPlace] = useState<ReviewPlace>(() => {
+    if (recorded) {
+      const { gearId = '', parentId, slot = '', bikePosition } = recorded
+      return { gearId, parentId, slot, bikePosition }
+    }
+    const holder = lookup(inventory, holderOf({ gearId }))
+    return { gearId, ...reviewPosition(schema, holder, part, inventory).selection }
   })
   const initial = { from: recorded?.start ?? initialAt, until: recorded?.end }
   const [period, setPeriod] = useState({
@@ -73,43 +89,32 @@ export function MountingEditor({
     hasEnd: !!initial.until,
   })
   const [separate, setSeparate] = useState(false)
-  const holder = inventory.find(item => item.target.id === (place.parentId ?? place.gearId))
-  // Equipment without a known layout takes parts without a position.
-  const placed = !!holder && (!!place.slot || !layoutOf(schema, holder)?.slots?.length)
-  const typeFrom = typeSince === 'date' ? typeAt : period.from
-  const typeLate = retyped && !!typeFrom && !!period.from && compareChangeInstants(typeFrom, period.from) > 0
-  const ends = !period.hasEnd || (!!period.until && isPastInstant(period.until))
-  const reversed =
-    !!period.hasEnd && !!period.until && !!period.from && compareChangeInstants(period.until, period.from) <= 0
-  const unchanged =
+  const holder = lookup(inventory, holderOf(place))
+  const samePlace =
     !!recorded &&
     !retyped &&
     place.gearId === (recorded.gearId ?? '') &&
     place.parentId === recorded.parentId &&
     place.slot === (recorded.slot ?? '') &&
-    compareChangeInstants(period.from, recorded.start) === 0 &&
-    (period.until ?? '') === (recorded.end ?? '')
-  const problem = !typeKey
-    ? 'workshop.editor.errors.type'
-    : !holder
-      ? 'workshop.editor.errors.parent'
-      : !placed
-        ? 'workshop.editor.errors.slot'
-        : !isPastInstant(period.from)
-          ? 'workshop.review.problems.start'
-          : !ends
-            ? 'workshop.review.problems.end'
-            : reversed
-              ? 'workshop.review.mounting.reversed'
-              : retyped && !isPastInstant(typeFrom)
-                ? 'workshop.review.problems.typeSince'
-                : typeLate
-                  ? 'workshop.review.mounting.typeLate'
-                  : unchanged
-                    ? 'workshop.editor.errors.unchanged'
-                    : undefined
+    place.bikePosition === recorded.bikePosition
+  const typeFrom = typeSince === 'date' ? typeAt : period.from
+  const dateProblem = periodProblem(period, retyped ? typeFrom : undefined)
+  function findProblem() {
+    if (!typeKey) return 'workshop.editor.errors.type'
+    if (!holder) return 'workshop.editor.errors.parent'
+    // Date corrections can keep a place even when the current layout no longer offers it.
+    if (!samePlace && !hasReviewPosition(schema, part, place, holder)) return 'workshop.editor.errors.slot'
+    if (dateProblem) return dateProblem
+    if (
+      samePlace &&
+      compareChangeInstants(period.from, recorded.start) === 0 &&
+      (period.until ?? '') === (recorded.end ?? '')
+    )
+      return 'workshop.editor.errors.unchanged'
+  }
+  const problem = findProblem()
   const presumed = !recorded && inventory.find(item => item.target.id === row.today.presumedGearId)
-  const recordedHolder = recorded && inventory.find(item => item.target.id === (recorded.parentId ?? recorded.gearId))
+  const recordedHolder = recorded && lookup(inventory, holderOf(recorded))
   const instant = (at: string) => formatChangeInstant(at, i18n.language, zone, { dayAtMidnight: true })
 
   function submit() {
@@ -172,7 +177,7 @@ export function MountingEditor({
                   setTypeKey(key)
                   setPlace({
                     ...place,
-                    slot: fittingSlot(placeSlots(schema, inventory, place, typed(key)), place.slot),
+                    ...reviewPosition(schema, holder, typed(key), inventory, place.slot).selection,
                   })
                 }}
               />
@@ -209,7 +214,7 @@ export function MountingEditor({
         <ReviewPlaceFields
           place={place}
           inventory={inventory}
-          part={typed(typeKey)}
+          part={part}
           sourceId={row.target.id}
           assemblies
           onChange={setPlace}

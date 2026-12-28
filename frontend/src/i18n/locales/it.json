@@ -6930,6 +6930,74 @@
     }
   },
   "workshop": {
+    "bike": {
+      "mountSide": "Lato del comando del cambio",
+      "mountLeft": "Sinistra",
+      "mountRight": "Destra",
+      "chooseSide": "Scegli il lato del comando del cambio.",
+      "previewOld": "Durante la verifica, decidi cosa fare del componente precedente.",
+      "preciseSide": "Specifica il lato",
+      "precisionChooseSide": "Scegli un lato.",
+      "precisionTimeRange": "Scegli un momento nel periodo di montaggio.",
+      "precisionFromStart": "Dal montaggio",
+      "precisionAt": "Lato noto dal",
+      "precisionPositionFrom": "{{position}} dal {{at}}",
+      "chooseTransfer": "Scegli dove lasciare il componente.",
+      "pairContinued": "Mantenuta una leva della coppia",
+      "sideSpecified": "Lato specificato",
+      "positions": {
+        "shift_lever_left": "Comando sinistro",
+        "shift_lever_right": "Comando destro",
+        "crank_arms": "Guarnitura",
+        "bottom_bracket": "Movimento centrale"
+      },
+      "unknownSide": "Lato da chiarire",
+      "currentCarrier": "gruppo attuale",
+      "newCarrier": "nuovo gruppo",
+      "otherPart": "l’altro componente",
+      "outgoingCarrier": "Gruppo rimosso · {{name}}",
+      "incomingCarrier": "Nuovo gruppo · {{name}}",
+      "affectedPosition": "Posizione interessata · {{name}}",
+      "carrierOnBike": "{{carrier}} ({{gear}})",
+      "partAt": "{{name}} su {{where}}",
+      "period": "{{from}} – {{through}}",
+      "from": "Dal {{from}}",
+      "until": "Fino al {{through}}",
+      "issues": {
+        "bikeHandlebar": "Il gruppo viene sostituito. Decidi cosa fare del componente montato sul gruppo.",
+        "bikeDirect": "Il gruppo viene sostituito. Questo componente è montato direttamente sulla bicicletta.",
+        "bikeUnclear": "Chiarisci il montaggio attuale prima di montare il nuovo componente.",
+        "bikeSideMismatch": "Il lato registrato per il componente è diverso dalla posizione scelta.",
+        "bikeConflict": "Entrambi i componenti occupano la stessa posizione in questo intervallo.",
+        "bikePlace": "Scegli una posizione di montaggio consentita e indica il lato se necessario.",
+        "bikePair": "Correggi insieme la sostituzione e la leva rimasta della coppia."
+      },
+      "questions": {
+        "bikeHandlebar": "Cosa vuoi fare di {{name}} quando sostituisci il gruppo?",
+        "bikeDirect": "Dove vuoi montare {{name}} dopo la modifica?",
+        "bikeUnclear": "Cosa vuoi fare del montaggio attuale di {{name}}?",
+        "bikeSideMismatch": "Vuoi correggere il lato di {{name}} da questa data?",
+        "bikeConflict": "Quale componente vuoi mettere in magazzino?"
+      },
+      "choices": {
+        "stay": "Lascia su {{current}} (predefinito)",
+        "transferLeft": "Monta a sinistra su {{next}}",
+        "transferRight": "Monta a destra su {{next}}",
+        "transfer": "Trasferisci su {{next}}",
+        "store": "Smonta e metti in magazzino {{name}}",
+        "left": "Mantieni {{name}} come leva sinistra",
+        "right": "Mantieni {{name}} come leva destra",
+        "pairLeft": "Conferma la coppia e mantieni la leva sinistra",
+        "pairRight": "Conferma la coppia e mantieni la leva destra",
+        "correct": "Correggi il lato registrato da questa data",
+        "storeOther": "Smonta e metti in magazzino {{other}}"
+      },
+      "moves": {
+        "precision": "Precisa la posizione di {{part}} su {{destination}}",
+        "pair": "Mantieni una leva di {{part}} su {{destination}}",
+        "transfer": "Trasferisci {{part}} su {{destination}}"
+      }
+    },
     "apply": {
       "template": "Modello",
       "changed": "Il modello è cambiato. Usa la versione visualizzata.",

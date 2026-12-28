@@ -402,3 +402,42 @@ describe('Parts mounted without a position', () => {
     })
   })
 })
+
+describe('Bike positions during template application', () => {
+  const left = 'shift_lever_left'
+  const slot = { key: left, componentType: 'bike.shift_lever', labels: { de: 'Schaltung links', en: 'Left shifter' } }
+  it('only adds supplemental slots on request and does not change the stored layout', () => {
+    const target = { ...root, bikeSlots: [slot] }
+    const existing = row('lever', 'bike.trigger')
+    const input = { ...base, target, inventory: [existing] }
+    const fresh = planApplication({ ...input, fresh: true }, {})
+    expect(fresh.nodes.find(n => n.id === left)?.mode).toBe('skip')
+    const plan = planApplication(input, { [left]: { mode: 'existing', id: 'lever' } })
+    expect(plan.errors).toEqual([])
+    expect(plan.changes.find(c => c.kind === 'move')?.data.moves).toEqual([
+      { partId: 'lever', gearId: 'bike', slot: left, bikePosition: left },
+    ])
+    expect(bike.slots.some(s => s.key === left)).toBe(false)
+  })
+  it('does not turn a matching free-text name into a documented side', () => {
+    const target = { ...root, bikeSlots: [slot] }
+    const unknown = row('unknown', 'bike.trigger', 'bike')
+    unknown.at.slot = left
+    const plan = planApplication({ ...base, target, inventory: [unknown] }, {})
+    const place = plan.nodes.find(n => n.id === left)
+    expect(place?.occupant).toBeUndefined()
+    expect(place?.unplaced).toEqual([unknown])
+  })
+  it('requires a side on a custom slot regardless of its key and leaves the incumbent for the preview', () => {
+    const template = { ...bike, key: 'personal.bike', slots: [{ ...slot, multiple: true }] }
+    const incumbent = row('old', 'bike.shift_lever', 'bike')
+    incumbent.at.slot = left
+    const input = { ...base, template, inventory: [incumbent] }
+    expect(planApplication(input, { [left]: { mode: 'new' } }).errors).toContain('chooseSide')
+    const plan = planApplication(input, { [left]: { mode: 'new', bikePosition: 'shift_lever_right' } })
+    expect(plan.errors).toEqual([])
+    expect(plan.changes.find(c => c.kind === 'move')?.data.moves).toEqual([
+      { partId: expect.any(String), gearId: 'bike', slot: left, bikePosition: 'shift_lever_right' },
+    ])
+  })
+})

@@ -437,6 +437,7 @@ function MissingMountEditor({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const schema = useGearSchema()
   const [mount, setMount] = useState<ReviewMountDraft>({
     key: 'preview-mount',
     gearId: '',
@@ -450,7 +451,10 @@ function MissingMountEditor({
         {t('workshop.review.conversion.addMount')}
       </button>
     )
-  const problem = reviewMountProblem([mount])
+  const part = inventory.find(row => row.target.kind === 'part' && row.target.id === conversion.partId) ?? {
+    typeKey: conversion.sourceTypeKey,
+  }
+  const problem = reviewMountProblem([mount], schema, part)
   function apply() {
     if (problem) return
     const index = changes.findIndex(
@@ -477,7 +481,7 @@ function MissingMountEditor({
       <ReviewMountFields
         mount={mount}
         inventory={inventory}
-        type={inventory.find(row => row.target.id === conversion.partId)?.typeKey ?? conversion.sourceTypeKey}
+        part={part}
         zone={zone}
         sourceId={conversion.sourceGearId}
         onChange={setMount}

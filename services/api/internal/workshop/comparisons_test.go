@@ -33,7 +33,7 @@ func TestCostPeriodsMatchLocalBookingsAndActivityStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := ledger.ComparePeriods(gear, CostPeriod{"2026-01-01", "2026-12-31"}, CostPeriod{"2027-01-01", "2027-12-31"}, zone, NewUsageIndex(uses, time.UTC), nil, nil)
+	got, err := ledger.ComparePeriods(CounterQuery{Target: gear}, CostPeriod{"2026-01-01", "2026-12-31"}, CostPeriod{"2027-01-01", "2027-12-31"}, zone, NewUsageIndex(uses, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestCostPeriodBeforeACounterReadingHasNoRate(t *testing.T) {
 	compare := func(value float64) [2]PeriodComparison {
 		t.Helper()
 		openings := map[Metric]Opening{DistanceM: {Target: bike, At: day(3, 25), Value: value, Source: "manual"}}
-		got, err := ledger.ComparePeriods(bike, CostPeriod{"2026-03-01", "2026-03-30"}, CostPeriod{"2026-04-01", "2026-04-30"}, time.UTC, usage, openings, nil)
+		got, err := ledger.ComparePeriods(CounterQuery{Target: bike, Openings: openings}, CostPeriod{"2026-03-01", "2026-03-30"}, CostPeriod{"2026-04-01", "2026-04-30"}, time.UTC, usage)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestCostPeriodOfASkippedDayIsEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 		usage := counterIndex(t, []Assignment{{GearID: bike.ID, ActivityID: "ride", StartedAt: at, DistanceM: new(1000.0)}})
-		got, err := ledger.ComparePeriods(bike, CostPeriod{"2011-12-30", "2011-12-30"}, CostPeriod{"2011-12-31", "2011-12-31"}, zone, usage, nil, nil)
+		got, err := ledger.ComparePeriods(CounterQuery{Target: bike}, CostPeriod{"2011-12-30", "2011-12-30"}, CostPeriod{"2011-12-31", "2011-12-31"}, zone, usage)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

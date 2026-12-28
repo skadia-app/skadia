@@ -171,6 +171,36 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation="same"]')).toHaveTextContent('Keine angezeigte Angabe geändert.')
   })
 
+  it.each(['operations', 'audit'] as const)('keeps the surviving lever beside the pair replacement in %s', section => {
+    const pair = { kind: 'part', id: 'pair' }
+    const spare = { kind: 'part', id: 'spare' }
+    const move = operation({
+      kind: 'move',
+      target: spare,
+      data: {
+        moves: [
+          { partId: pair.id, gearId: gear.id, bikePosition: 'shift_lever_left', positionReason: 'pair' },
+          { partId: spare.id, gearId: gear.id, bikePosition: 'shift_lever_right', positionReason: 'mount' },
+        ],
+      },
+    })
+    const exchanges = {
+      operation: [{ gearId: gear.id, position: 'shift_lever_right', removedPartId: pair.id, mountedPartId: spare.id }],
+    }
+    show({
+      rows: [...rows, { target: pair, name: 'Altes Set' }, { target: spare, name: 'Ersatz' }],
+      section,
+      [section]: [move],
+      positionLabel: () => 'Schaltung rechts',
+      view: { now: later, exchanges },
+    })
+    expect(screen.getByText('ersetzt durch').closest('li')).toHaveTextContent(/Altes Set.*Ersatz.*Schaltung rechts/)
+    expect(screen.getByText('Schaltung links').closest('li')).toHaveTextContent(
+      /Altes Set.*Paar.*Fahrrad.*Schaltung links/,
+    )
+    expect(screen.queryByText('Montiert an')).toBeNull()
+  })
+
   it('shows a part moved between two places as one line from there to here', () => {
     const move = operation({
       kind: 'move',
@@ -532,6 +562,73 @@ describe('Workshop history', () => {
     fireEvent.click(button('Ganzen Abschnitt zeigen'))
     expect(onIntervalSelect.mock.calls).toEqual([[{ interval, whole: false }], [{ interval, whole: true }]])
     expect(onSnapshot).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { typeKey: 'bike.trigger', slot: 'custom-handle-position', end: later },
+    { typeKey: 'bike.shift_brake_lever', slot: '', end: undefined },
+  ])('specifies the side of a recorded $typeKey without changing its attachment', ({ typeKey, slot, end }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2025-06-02T10:00:00Z'))
+    try {
+      const precision = { partId: target.id, parentId: parent.id, start: instant, end, slot }
+      const interval: WorkshopInterval = {
+        partId: target.id,
+        gearId: gear.id,
+        start: '2025-05-01T10:00:00Z',
+        end,
+        position: slot,
+        recorded: precision,
+        visible: {},
+        totals: {},
+        continuesBefore: false,
+        continuesAfter: false,
+        atAsOf: false,
+      }
+      const { onReview } = show({
+        view: { revision: 'mountings' },
+        rows: [{ ...rows[0], typeKey }, ...rows.slice(1)],
+        intervals: [interval],
+      })
+      fireEvent.click(button('Abschnitt öffnen'))
+      fireEvent.click(button('Seite ergänzen'))
+      const side = dialog().getByRole('combobox')
+      expect(side).toHaveValue('')
+      fireEvent.change(side, { target: { value: 'shift_lever_right' } })
+      if (end) {
+        expect(confirm()).toBeDisabled()
+        const date = dialog().getByLabelText(/^(Side known from|Seite bekannt ab)$/)
+        const time = dialog().getByLabelText(/Uhrzeit/)
+        fireEvent.change(date, { target: { value: '2025-05-02' } })
+        fireEvent.change(time, { target: { value: '12:00' } })
+        expect(confirm()).toBeDisabled()
+        fireEvent.click(dialog().getByRole('checkbox'))
+      }
+      fireEvent.click(confirm())
+      expect(onReview).toHaveBeenCalledExactlyOnceWith(
+        [
+          {
+            kind: 'mounting',
+            target,
+            at: end ? instant : '2025-06-02T10:00:00.000Z',
+            data: {
+              mounting: {
+                start: instant,
+                parentId: parent.id,
+                until: end,
+                slot,
+                bikePosition: 'shift_lever_right',
+                positionReason: 'precision',
+              },
+            },
+          },
+        ],
+        expect.any(Function),
+        'mountings',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('lists mountings in a stable order with real bounds and marks the snapshot only when one is chosen', () => {

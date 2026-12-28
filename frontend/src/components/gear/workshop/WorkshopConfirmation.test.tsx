@@ -21,6 +21,125 @@ beforeEach(async () => {
 })
 
 describe('MountChanges', () => {
+  it('keeps the effective shifter side distinct from local slots with the same key', () => {
+    const position = 'shift_lever_left'
+    const bike = row('gear', 'Bike', 'bike.road')
+    const bar = row('part', 'Bar', 'bike.handlebar')
+    for (const [holder, labels] of [
+      [bike, { de: 'Eigener Platz', en: 'Personal slot' }],
+      [bar, { de: 'Griff', en: 'Grip' }],
+    ] as const) {
+      holder.definition = {
+        target: holder.target,
+        typeKey: holder.typeKey,
+        template: {
+          key: 'personal.' + holder.target.id,
+          labels,
+          slots: [{ key: position, componentType: 'bike.shift_lever', labels }],
+        },
+      }
+    }
+    const mount = { partId: 'Lever', start: '2026-03-01T10:00:00Z' }
+    const preview: WorkshopPreview = {
+      revision: '1',
+      digest: 'digest',
+      operations: [],
+      impact: null,
+      issues: null,
+      mountImpact: {
+        before: { direct: [], effective: [] },
+        after: {
+          direct: [{ ...mount, parentId: 'Bar', slot: position, bikePosition: position }],
+          effective: [{ ...mount, gearId: 'Bike', position }],
+        },
+      },
+    }
+    render(<MountChanges preview={preview} zone="UTC" name={target => target.id} rows={[bike, bar]} />)
+    const [attachment, effective] = screen.getAllByRole('listitem')
+    expect(attachment).toHaveTextContent('Lever → Bar · Grip · Left shifter')
+    expect(effective).toHaveTextContent('Lever → Bike · Left shifter')
+    expect(effective).not.toHaveTextContent('Personal slot')
+  })
+
+  it.each(['precision', 'pair'])('counts the whole mounting once and dates the side separately for %s', reason => {
+    const lever = row('part', 'Lever', 'bike.shift_lever')
+    const direct = { partId: 'Lever', gearId: 'Bike', start: '2026-01-01T10:00:00Z' }
+    const use = { ...direct, activities: 3, distanceM: 1900000 }
+    const at = '2026-03-01T10:00:00Z'
+    const position = 'shift_lever_left'
+    const preview: WorkshopPreview = {
+      revision: '1',
+      digest: 'digest',
+      operations: [],
+      impact: null,
+      issues: null,
+      mountImpact: {
+        before: { direct: [direct], effective: [use] },
+        after: {
+          direct: [
+            { ...direct, end: at },
+            { ...direct, start: at, bikePosition: position, positionReason: reason },
+          ],
+          effective: [{ ...use, position, positionFrom: at }],
+        },
+      },
+    }
+    render(<MountChanges preview={preview} zone="UTC" name={target => target.id} rows={[lever]} />)
+    const [before, earlier, clarified, mounting] = screen.getAllByRole('listitem')
+    expect(before).toHaveTextContent('3 activities')
+    expect(earlier).toHaveTextContent(/Side unknown.*Jan 1, 2026.*Mar 1, 2026/)
+    expect(clarified).toHaveTextContent(/Left shifter.*Mar 1, 2026/)
+    expect(clarified).not.toHaveTextContent(/Jan 1|activities/)
+    expect(mounting).toHaveTextContent('Left shifter since Mar 1, 2026')
+    expect(mounting).toHaveTextContent(/Jan 1, 2026.*3 activities/)
+    expect(screen.getAllByText(/3 activities/)).toHaveLength(2)
+  })
+
+  it('distinguishes a dated side clarification on the same stored assembly in the before and after comparison', () => {
+    const bar = row('part', 'Spare handlebar', 'bike.handlebar')
+    bar.definition = {
+      target: bar.target,
+      typeKey: bar.typeKey,
+      template: {
+        key: 'personal.controls',
+        labels: { de: 'Bedienung' },
+        slots: [{ key: 'shared_place', componentType: 'bike.shift_lever', labels: { de: 'Griff', en: 'Grip' } }],
+      },
+    }
+    const lever = row('part', 'Lever', 'bike.shift_lever')
+    const direct = {
+      partId: lever.target.id,
+      parentId: bar.target.id,
+      slot: 'shared_place',
+      start: '2026-03-01T10:00:00Z',
+    }
+    const at = '2026-04-01T10:00:00Z'
+    const preview: WorkshopPreview = {
+      revision: '1',
+      digest: 'digest',
+      operations: [],
+      impact: null,
+      issues: null,
+      mountImpact: {
+        before: { direct: [direct], effective: [] },
+        after: {
+          direct: [
+            { ...direct, end: at },
+            { ...direct, start: at, bikePosition: 'shift_lever_right', positionReason: 'precision' },
+          ],
+          effective: [],
+        },
+      },
+    }
+    render(<MountChanges preview={preview} zone="UTC" name={target => target.id} rows={[bar, lever]} />)
+    const [before, earlier, clarified] = screen.getAllByRole('listitem')
+    for (const item of [before, earlier]) {
+      expect(item).toHaveTextContent('Lever → Spare handlebar · Grip · Side unknown')
+    }
+    expect(clarified).toHaveTextContent('Lever → Spare handlebar · Grip · Right shifter')
+    expect(clarified).toHaveTextContent('Apr 1, 2026')
+  })
+
   it('names the slot of a mounting with its position label instead of the raw key', () => {
     const mount = { partId: 'tyre', gearId: 'vehicle', start: '2026-04-01T07:30:00Z' }
     const preview = {
@@ -67,6 +186,31 @@ describe('MountChanges', () => {
     } as WorkshopPreview
     render(<MountChanges preview={preview} zone="UTC" name={() => undefined} rows={[]} />)
     expect(screen.getByRole('listitem')).toHaveTextContent(/^Unknown part → Unknown equipment/)
+  })
+
+  it('dates the transferred attachment from the new bar even when the bike mounting continues', () => {
+    const start = '2026-01-01T10:00:00Z'
+    const at = '2026-03-01T10:00:00Z'
+    const position = 'shift_lever_left'
+    const preview: WorkshopPreview = {
+      revision: '1',
+      digest: 'digest',
+      operations: [],
+      impact: null,
+      issues: null,
+      mountImpact: {
+        before: { direct: [], effective: [] },
+        after: {
+          direct: [{ partId: 'Lever', parentId: 'Bar', start: at, bikePosition: position, positionReason: 'transfer' }],
+          effective: [{ partId: 'Lever', gearId: 'Bike', start, position, positionFrom: at }],
+        },
+      },
+    }
+    render(<MountChanges preview={preview} zone="UTC" name={target => target.id} rows={[]} />)
+    const [bar, bike] = screen.getAllByRole('listitem')
+    expect(bar).toHaveTextContent(/Lever → Bar.*Mar 1, 2026/)
+    expect(bar).not.toHaveTextContent('Jan 1, 2026')
+    expect(bike).toHaveTextContent(/Lever → Bike.*Jan 1, 2026/)
   })
 
   it('dates an attachment documented only from the takeover from the mounting it continues', () => {

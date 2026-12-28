@@ -6930,6 +6930,74 @@
     }
   },
   "workshop": {
+    "bike": {
+      "mountSide": "Côté de la commande de vitesses",
+      "mountLeft": "Gauche",
+      "mountRight": "Droite",
+      "chooseSide": "Choisis le côté de la commande de vitesses.",
+      "previewOld": "Lors de la vérification, choisis ce que devient la pièce précédente.",
+      "preciseSide": "Préciser le côté",
+      "precisionChooseSide": "Choisis un côté.",
+      "precisionTimeRange": "Choisis un moment dans la période de montage.",
+      "precisionFromStart": "Dès le montage",
+      "precisionAt": "Côté connu depuis le",
+      "precisionPositionFrom": "{{position}} depuis le {{at}}",
+      "chooseTransfer": "Choisis où laisser la pièce.",
+      "pairContinued": "Un levier de la paire conservé",
+      "sideSpecified": "Côté précisé",
+      "positions": {
+        "shift_lever_left": "Commande gauche",
+        "shift_lever_right": "Commande droite",
+        "crank_arms": "Pédalier",
+        "bottom_bracket": "Boîtier de pédalier"
+      },
+      "unknownSide": "Côté indéterminé",
+      "currentCarrier": "l’ensemble actuel",
+      "newCarrier": "le nouvel ensemble",
+      "otherPart": "l’autre pièce",
+      "outgoingCarrier": "Ensemble retiré · {{name}}",
+      "incomingCarrier": "Nouvel ensemble · {{name}}",
+      "affectedPosition": "Position concernée · {{name}}",
+      "carrierOnBike": "{{carrier}} ({{gear}})",
+      "partAt": "{{name}} sur {{where}}",
+      "period": "{{from}} – {{through}}",
+      "from": "À partir du {{from}}",
+      "until": "Jusqu’au {{through}}",
+      "issues": {
+        "bikeHandlebar": "L’ensemble est remplacé. Choisis ce que devient la pièce fixée dessus.",
+        "bikeDirect": "L’ensemble est remplacé. Cette pièce est montée directement sur le vélo.",
+        "bikeUnclear": "Clarifie le montage actuel avant de monter la nouvelle pièce.",
+        "bikeSideMismatch": "Le côté indiqué pour la pièce diffère de la position choisie.",
+        "bikeConflict": "Les deux pièces occupent la même position pendant cette période.",
+        "bikePlace": "Choisis une position de montage autorisée et précise le côté si nécessaire.",
+        "bikePair": "Corrige ensemble le remplacement et le levier restant de la paire."
+      },
+      "questions": {
+        "bikeHandlebar": "Que faire de {{name}} lors du remplacement de l’ensemble ?",
+        "bikeDirect": "Où monter {{name}} après la modification ?",
+        "bikeUnclear": "Que faire du montage actuel de {{name}} ?",
+        "bikeSideMismatch": "Corriger le côté de {{name}} à partir de cette date ?",
+        "bikeConflict": "Quelle pièce mettre en stock ?"
+      },
+      "choices": {
+        "stay": "Laisser sur {{current}} (par défaut)",
+        "transferLeft": "Monter à gauche sur {{next}}",
+        "transferRight": "Monter à droite sur {{next}}",
+        "transfer": "Transférer sur {{next}}",
+        "store": "Démonter {{name}} et mettre en stock",
+        "left": "Conserver {{name}} comme levier gauche",
+        "right": "Conserver {{name}} comme levier droit",
+        "pairLeft": "Confirmer la paire et conserver le levier gauche",
+        "pairRight": "Confirmer la paire et conserver le levier droit",
+        "correct": "Corriger le côté indiqué à partir de cette date",
+        "storeOther": "Démonter {{other}} et mettre en stock"
+      },
+      "moves": {
+        "precision": "Préciser la position de {{part}} sur {{destination}}",
+        "pair": "Conserver un levier de {{part}} sur {{destination}}",
+        "transfer": "Transférer {{part}} sur {{destination}}"
+      }
+    },
     "apply": {
       "template": "Modèle",
       "changed": "Le modèle a changé. Utiliser la version affichée.",

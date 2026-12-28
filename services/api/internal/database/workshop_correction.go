@@ -21,11 +21,13 @@ const (
 
 type workshopMountingInput struct {
 	// Start is the start of the recorded mounting this one corrects.
-	Start    time.Time `json:"start,omitzero"`
-	GearID   string    `json:"gearId,omitempty"`
-	ParentID string    `json:"parentId,omitempty"`
-	Slot     string    `json:"slot,omitempty"`
-	Until    time.Time `json:"until,omitzero"`
+	Start          time.Time `json:"start,omitzero"`
+	GearID         string    `json:"gearId,omitempty"`
+	ParentID       string    `json:"parentId,omitempty"`
+	Slot           string    `json:"slot,omitempty"`
+	BikePosition   string    `json:"bikePosition,omitempty"`
+	PositionReason string    `json:"positionReason,omitempty"`
+	Until          time.Time `json:"until,omitzero"`
 	// Separate leaves the other part of a swap where it is recorded.
 	Separate bool `json:"separate,omitempty"`
 }
@@ -123,6 +125,7 @@ func (s *workshopSnapshot) planCorrections(r WorkshopRequest) (WorkshopRequest, 
 	for i := range changes {
 		changes[i].Order = int64(i)
 	}
+	r.mountings = stated
 	r.Changes = changes
 	return r, issues, false, nil
 }
@@ -165,6 +168,7 @@ func (s *workshopSnapshot) statedMounting(change WorkshopChange) (workshop.Mount
 		_, err = s.resolve(workshop.PartTarget, m.ParentID)
 	}
 	return workshop.Mounting{PartID: change.Target.ID, Start: m.Start, GearID: m.GearID, ParentID: m.ParentID, Slot: m.Slot,
+		BikePosition: m.BikePosition, PositionReason: m.PositionReason,
 		From: change.At, Until: m.Until, Separate: m.Separate}, err
 }
 

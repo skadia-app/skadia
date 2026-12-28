@@ -68,7 +68,7 @@ export function useAssemblyParts(request: AssemblyRequest) {
   return {
     location,
     mounted,
-    isAssembly: !!(row && definitionOf(row)?.template?.slots?.length) || mounted.length > 0,
+    isAssembly: !!row?.bikeSlots?.length || !!(row && definitionOf(row)?.template?.slots?.length) || mounted.length > 0,
     pending: needsParts && !rows && !onRetry,
     onRetry: needsParts ? onRetry : undefined,
     parentName: parentId && rows?.find(item => item.target.id === parentId)?.name,

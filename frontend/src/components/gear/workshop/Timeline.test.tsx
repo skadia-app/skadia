@@ -758,6 +758,19 @@ it.each(['rear', 'front'])('respects a recorded %s slot before takeover', slot =
   }
 })
 
+it('keeps the previous group before a documented position and the original period for selection', async () => {
+  const mounting = { ...middle, previousPosition: 'custom-lever', positionFrom: asOf, position: 'shift_lever_left' }
+  respond(view({ intervals: [mounting] }))
+  const onSelect = vi.fn()
+  show({ selection: { onSelect }, positionLabel: key => key })
+  expect(allBars()).toHaveLength(2)
+  await userEvent.click(screen.getByRole('button', { name: /Feb 1, 2026 to Mar 1, 2026 · Trail bike · custom-lever/ }))
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(mounting)
+  expect(
+    screen.getByRole('button', { name: /Mar 1, 2026 to Apr 1, 2026 · Trail bike · shift_lever_left/ }),
+  ).toBeVisible()
+})
+
 it.each([true, false])('omits empty position sections at a clipped boundary (before proof: %s)', before => {
   const visible = before ? { start: middle.start, end: asOf } : { start: asOf, end: middle.end }
   respond(

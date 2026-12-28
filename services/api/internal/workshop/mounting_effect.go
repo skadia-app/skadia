@@ -76,7 +76,7 @@ func MountingEffects(before, after Projection, added []Operation) ([]MountingEff
 			changed = changed || !same(m.PartID)
 		}
 		for _, m := range moves[i] {
-			place := mountPlace{m.GearID, m.ParentID, m.Slot}
+			place := mountPlace{m.GearID, m.ParentID, m.Slot, m.BikePosition, m.PositionReason}
 			if place.free() {
 				continue
 			}
@@ -93,7 +93,7 @@ func MountingEffects(before, after Projection, added []Operation) ([]MountingEff
 			var until time.Time
 			placed := false
 			for _, s := range next[m.PartID] {
-				if s.place == place && s.window().Contains(at) {
+				if s.place.sameSlot(place) && s.window().Contains(at) {
 					until, placed = s.end, true
 				}
 			}
@@ -108,7 +108,7 @@ func MountingEffects(before, after Projection, added []Operation) ([]MountingEff
 			}
 			for _, s := range old[m.PartID] {
 				switch {
-				case s.place == place:
+				case s.place.sameSlot(place):
 				case s.window().Contains(at) && !s.end.IsZero():
 					meet(MountingShortens, m.PartID, s)
 				case !until.IsZero() && s.start.Equal(until):
@@ -120,7 +120,7 @@ func MountingEffects(before, after Projection, added []Operation) ([]MountingEff
 					continue
 				}
 				for _, s := range old[part] {
-					if !met && !until.IsZero() && s.start.Equal(until) && s.place == place {
+					if !met && !until.IsZero() && s.start.Equal(until) && s.place.sameSlot(place) {
 						meet(MountingLimited, part, s)
 					}
 				}

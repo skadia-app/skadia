@@ -14,6 +14,7 @@ import {
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type { LocalizedString, WorkshopSlot, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { position as catalogPosition } from './catalog/model'
+import { left, right } from './editor/bikePositions'
 import { gearTemplate } from './editor/catalog'
 import type { PartEditorIntent } from './editor/plan'
 
@@ -153,6 +154,21 @@ function projectedPosition(schema: EffectiveGearSchema, assemblyPosition: string
   return undefined
 }
 
+/** The name of a bike position independent of the immediate carrier's layout. */
+export function bikePositionLabel(position: string | undefined, language: SupportedLanguage): string | undefined {
+  switch (position) {
+    case left:
+    case right:
+    case 'crank_arms':
+    case 'bottom_bracket':
+      return i18n.t(`workshop.bike.positions.${position}`, { lng: language })
+  }
+}
+
+function bikeSideLabel(position: string, language: SupportedLanguage) {
+  return position === left || position === right ? bikePositionLabel(position, language) : undefined
+}
+
 /** Prefer applied layouts, then catalog layouts, then names for stored free positions. */
 export function knownPositionLabel(
   position: string,
@@ -162,7 +178,10 @@ export function knownPositionLabel(
 ): string | undefined {
   const applied = Array.isArray(template) ? template : template ? [template] : []
   if (!schema)
-    return localizeString(applied[0]?.slots.find(slot => slot.key === position)?.labels, language) || undefined
+    return (
+      localizeString(applied[0]?.slots.find(slot => slot.key === position)?.labels, language) ||
+      bikeSideLabel(position, language)
+    )
   for (const templates of [applied, schema.templates ?? []]) {
     for (const item of templates) {
       const slot = item.slots?.find(s => s.key === position)
@@ -185,7 +204,7 @@ export function knownPositionLabel(
   // These free keys have part names but no slots. Adding slots would change mounting rules.
   if (['crank_arms', 'shift_lever', 'bottom_bracket'].includes(position))
     return componentTypeLabel(schema, `bike.${position}`, language)
-  return undefined
+  return bikeSideLabel(position, language)
 }
 
 /** Names a position; one a user typed stays as it is, while an unknown code is not shown. */
@@ -202,6 +221,24 @@ export function partPositionLabel(
       ? i18n.t('workshop.parts.positions.unknown', { lng: language })
       : position)
   )
+}
+
+/** Show a recorded bike position alongside the local place when it has its own name. */
+export function bikeMountPositionLabel(
+  { slot, bikePosition }: Pick<WorkshopLocation, 'slot' | 'bikePosition'>,
+  template: WorkshopTemplate | undefined,
+  language: SupportedLanguage,
+  schema: EffectiveGearSchema,
+  unknownSide = false,
+) {
+  const bike = bikePositionLabel(bikePosition, language)
+  const local = slot && partPositionLabel(slot, template, language, schema)
+  if (!bike) {
+    const side = unknownSide ? i18n.t('workshop.bike.unknownSide', { lng: language }) : undefined
+    return [local, side].filter(Boolean).join(' · ')
+  }
+  const applied = template?.slots.some(place => place.key === slot)
+  return local && local !== bike && (slot !== bikePosition || applied) ? `${local} · ${bike}` : bike
 }
 
 /** Names a position offered on equipment or an assembly, e.g. "Brake rotor, front" for the rotor of a front wheel. */

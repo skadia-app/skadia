@@ -45,7 +45,7 @@ func (s *workshopSnapshot) projectCurrent(ctx context.Context, q Querier, p work
 	mounts := mountsByPart(p, effectiveByPart(p))
 	for part, list := range mounts {
 		for _, m := range list {
-			if d, ok := last[part]; ok && !m.PositionFrom.IsZero() && m.PositionFrom.Equal(d.Start) {
+			if d, ok := last[part]; ok && d.PositionReason == "" && !m.PositionFrom.IsZero() && m.PositionFrom.Equal(d.Start) {
 				installed[part] = m.Start
 			}
 		}
@@ -92,7 +92,8 @@ func (s *workshopSnapshot) projectCurrent(ctx context.Context, q Querier, p work
 		}
 		row.Gear = a.GearID
 		if d, ok := last[t.ID]; ok {
-			row.Installed = &d.Start
+			since := d.MountedSince()
+			row.Installed = &since
 			if start, ok := installed[t.ID]; ok {
 				row.Installed = &start
 			}

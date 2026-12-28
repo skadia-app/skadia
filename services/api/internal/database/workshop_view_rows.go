@@ -219,11 +219,18 @@ func (x *workshopSelection) include(section string, count *int) bool {
 	return true
 }
 
-// spanAt finds the span that covers an instant. The spans do not overlap and
-// are ordered by start.
-func spanAt[T interface{ Window() workshop.Window }](spans []T, at time.Time) (T, bool) {
+// The spans do not overlap and are ordered by start, then journal order.
+func spanIndexAt[T interface{ Window() workshop.Window }](spans []T, at time.Time) int {
 	i := sort.Search(len(spans), func(i int) bool { return spans[i].Window().Start.After(at) }) - 1
 	if i < 0 || !spans[i].Window().Contains(at) {
+		return -1
+	}
+	return i
+}
+
+func spanAt[T interface{ Window() workshop.Window }](spans []T, at time.Time) (T, bool) {
+	i := spanIndexAt(spans, at)
+	if i < 0 {
 		var none T
 		return none, false
 	}
@@ -253,12 +260,36 @@ func (x *workshopSelection) location(t workshop.Target, at time.Time) WorkshopLo
 	// Since dates the mounting, which outlasts a position documented later.
 	loc.Since = x.mountAt(t.ID, at).Start
 	if span, ok := spanAt(x.direct[t.ID], at); ok {
-		loc.DirectSince = span.Start
+		loc.DirectSince = span.MountedSince()
 		loc.Slot = span.Slot
-		loc.NeedsPosition = span.Slot == "" && workshop.AcceptsPosition(x.registry,
-			x.projection.DefinitionAt(directParent(span), at), x.projection.DefinitionAt(t, at))
+		loc.BikePosition, loc.PositionReason = span.BikePosition, span.PositionReason
+		loc.NeedsPosition = x.needsPosition(span, at, true)
 	}
 	return loc
+}
+
+// A legacy local name does not prove a side. A dated clarification can
+// leave that name empty, even when a template would normally require one.
+func (x *workshopSelection) needsPosition(span workshop.DirectSpan, at time.Time, includeCatalog bool) bool {
+	if span.BikePosition != "" {
+		return false
+	}
+	part := x.projection.DefinitionAt(workshopPart(span.PartID), at)
+	family := workshop.BikePart(x.registry, part)
+	if family == workshop.BikeShifter {
+		return true
+	}
+	if span.Slot != "" {
+		return false
+	}
+	parent := x.projection.DefinitionAt(directParent(span), at)
+	if family != "" && slices.ContainsFunc(workshop.BikeSlots(x.registry, parent), func(s catalog.WorkshopSlot) bool { return s.Key == family }) {
+		return true
+	}
+	if includeCatalog {
+		return workshop.AcceptsPosition(x.registry, parent, part)
+	}
+	return workshop.OffersPosition(x.registry, parent, part)
 }
 
 func directParent(span workshop.DirectSpan) workshop.Target {
@@ -278,8 +309,9 @@ func (x *workshopSelection) matchSpan(s workshop.Span) bool {
 
 func (x *workshopSelection) group(part string) *workshop.Span {
 	var group *workshop.Span
-	for _, m := range x.mounts[part] {
-		s := m.Span
+	// Select by the position in effect during the requested time. A later
+	// clarification must not assign earlier usage to the new position.
+	for _, s := range x.effective[part] {
 		if !x.matchSpan(s) {
 			continue
 		}
@@ -298,6 +330,10 @@ func (x *workshopSelection) group(part string) *workshop.Span {
 			}
 		}
 		group = &s
+	}
+	if group != nil && x.q.Position == "" {
+		m := x.mountAt(part, group.Start)
+		group.Start, group.End = m.Start, m.End
 	}
 	return group
 }
@@ -488,6 +524,7 @@ func (x *workshopSelection) rows() error {
 			row.Fill = &fill
 		}
 		row.Care = x.care[t]
+		row.BikeSlots = workshop.BikeSlots(x.registry, x.projection.DefinitionAt(t, v.AsOf))
 		row.PhotoDocumentID = x.photos[t]
 		if t.Kind == workshop.GearTarget {
 			row.Notices = x.cards[t.ID]
@@ -506,6 +543,7 @@ func (x *workshopSelection) rows() error {
 			if t.Kind == workshop.GearTarget {
 				v.Gear = &row
 			} else {
+				row.StoredAttachments = x.storedAttachments(t)
 				v.Part = &row
 			}
 		}
@@ -582,16 +620,29 @@ func (x *workshopSelection) mountStarts() (*workshopMountStarts, error) {
 	starts := &workshopMountStarts{at: legacy.At, places: map[workshopMountPlace]bool{}}
 	for _, span := range baseline.Effective {
 		if span.Start.Equal(legacy.At) {
-			starts.places[workshopMountPlace{span.PartID, workshopGear(span.GearID), span.Position}] = true
+			// A clarification dated exactly to takeover can replace the
+			// initial position without proving the date of installation.
+			position := x.position(span.PartID, legacy.At)
+			if x.projection.Timeline.ContinuesAt(span.PartID, legacy.At, position == span.Position) {
+				starts.places[workshopMountPlace{span.PartID, workshopGear(span.GearID), position}] = true
+			}
 		}
 	}
 	for _, span := range baseline.Direct {
-		if span.Start.Equal(legacy.At) {
+		if span.Start.Equal(legacy.At) && x.projection.Timeline.ContinuesAt(span.PartID, legacy.At, true) {
 			starts.places[workshopMountPlace{span.PartID, directParent(span), span.Slot}] = true
 		}
 	}
 	x.legacyStarts = starts
 	return starts, nil
+}
+
+func (q WorkshopQuery) periodCounters(t workshop.Target, openings map[workshop.Metric]workshop.Opening) workshop.CounterQuery {
+	period := workshop.CounterQuery{Target: t, Mode: workshop.Period, Openings: openings}
+	if t.Kind == workshop.PartTarget {
+		period.GearID, period.Position = q.Gear, q.Position
+	}
+	return period
 }
 
 func (x *workshopSelection) totals(row *WorkshopRow) error {
@@ -601,11 +652,8 @@ func (x *workshopSelection) totals(row *WorkshopRow) error {
 		return err
 	}
 	row.Lifetime = lifetime
-	period := workshop.CounterQuery{Target: t, Mode: workshop.Period, Start: x.v.Range.Start, End: x.v.Range.End, Openings: x.projection.Openings[t]}
-	if t.Kind == workshop.PartTarget {
-		period.GearID = x.q.Gear
-		period.Position = x.q.Position
-	}
+	period := x.q.periodCounters(t, x.projection.Openings[t])
+	period.Start, period.End = x.v.Range.Start, x.v.Range.End
 	if period.Start.IsZero() && (t.Kind == workshop.GearTarget || x.q.View == "inventory" && period.GearID == "" && period.Position == "") {
 		row.Totals = lifetime
 	} else if row.Totals, err = x.usage.index.Counters(period); err != nil {
@@ -674,7 +722,7 @@ func (x *workshopSelection) intervals() error {
 		if !x.include("intervals", &v.Counts.Intervals) {
 			continue
 		}
-		bar := WorkshopInterval{Span: s, PositionFrom: m.PositionFrom, Visible: v.Range.Clip(s.Window()), AtAsOf: s.Window().Contains(v.AsOf)}
+		bar := WorkshopInterval{Span: s, PositionFrom: m.PositionFrom, PreviousPosition: m.PreviousPosition, Visible: v.Range.Clip(s.Window()), AtAsOf: s.Window().Contains(v.AsOf)}
 		bar.ContinuesBefore = !bar.Visible.Start.Equal(s.Start)
 		bar.ContinuesAfter = !bar.Visible.End.Equal(s.End)
 		totals, err := x.usage.index.Counters(workshop.CounterQuery{Target: workshopPart(s.PartID), Mode: workshop.Period,
@@ -683,26 +731,39 @@ func (x *workshopSelection) intervals() error {
 			return err
 		}
 		bar.Totals = totals
-		if i := slices.IndexFunc(x.direct[s.PartID], func(d workshop.DirectSpan) bool { return d.Window().Contains(s.Start) }); i >= 0 {
-			bar.Recorded = &x.direct[s.PartID][i]
-		}
+		bar.Recorded = recordedMount(x.direct[s.PartID], s.Start)
 		v.Intervals = append(v.Intervals, bar)
 	}
 	return nil
 }
 
-// WorkshopMount is an uninterrupted mounting of a part at one gear. Two
-// effective spans in a row at the same gear are one mounting where the
-// later one only documents the position: the earlier position is unknown,
-// or the later span starts at the takeover. The takeover records where the
-// older records place a part today, inside an assembly or at a typed
-// position, without dating when it got there; before it the part was on
-// the same gear at the position the older records implied, if any.
-// Position is the documented one and PositionFrom the instant it is
-// documented from.
+// A correction addresses the whole attachment, even when the displayed
+// interval is filtered to one position within it. Keep the dated sections
+// in the timeline untouched for historical locations and usage.
+func recordedMount(spans []workshop.DirectSpan, at time.Time) *workshop.DirectSpan {
+	i := spanIndexAt(spans, at)
+	if i < 0 {
+		return nil
+	}
+	first, last := i, i
+	for first > 0 && spans[first].ContinuesMount() {
+		first--
+	}
+	for last+1 < len(spans) && spans[last+1].ContinuesMount() {
+		last++
+	}
+	d := spans[last]
+	d.Start, d.StartOrder = spans[first].Start, spans[first].StartOrder
+	return &d
+}
+
+// WorkshopMount is an uninterrupted mounting of a part at one gear.
+// A clarification can replace an unknown or locally named position without
+// resetting the mounting. PositionFrom dates that change.
 type WorkshopMount struct {
 	workshop.Span
-	PositionFrom time.Time `json:"positionFrom,omitzero"`
+	PositionFrom     time.Time `json:"positionFrom,omitzero"`
+	PreviousPosition string    `json:"previousPosition,omitempty"`
 }
 
 // effectiveByPart groups the effective spans, ordered by start, by part.
@@ -715,14 +776,18 @@ func effectiveByPart(p workshop.Projection) map[string][]workshop.Span {
 }
 
 // workshopMounts joins the effective spans of one part, ordered by start.
-// legacy is the account's takeover, nil without one.
-func workshopMounts(spans []workshop.Span, legacy *workshop.Takeover) []WorkshopMount {
+func workshopMounts(spans []workshop.Span, p *workshop.Projection) []WorkshopMount {
+	var takeover time.Time
+	if p.Legacy != nil {
+		takeover = p.Legacy.At
+	}
 	out := make([]WorkshopMount, 0, len(spans))
 	for _, s := range spans {
 		if n := len(out); n > 0 {
 			last := &out[n-1]
-			documents := last.Position == "" && s.Position != "" || legacy != nil && s.Start.Equal(legacy.At)
-			if documents && last.GearID == s.GearID && last.End.Equal(s.Start) {
+			legacy := last.Position == "" && s.Position != "" || s.Start.Equal(takeover)
+			if last.GearID == s.GearID && last.End.Equal(s.Start) && p.Timeline.ContinuesAt(s.PartID, s.Start, legacy) {
+				last.PreviousPosition = last.Position
 				last.End, last.Position, last.PositionFrom = s.End, s.Position, s.Start
 				continue
 			}
@@ -736,7 +801,7 @@ func workshopMounts(spans []workshop.Span, legacy *workshop.Takeover) []Workshop
 func mountsByPart(p workshop.Projection, effective map[string][]workshop.Span) map[string][]WorkshopMount {
 	out := make(map[string][]WorkshopMount, len(effective))
 	for part, spans := range effective {
-		out[part] = workshopMounts(spans, p.Legacy)
+		out[part] = workshopMounts(spans, &p)
 	}
 	return out
 }
@@ -751,4 +816,24 @@ func sortedMounts(byPart map[string][]WorkshopMount) []WorkshopMount {
 		return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.PartID, b.PartID))
 	})
 	return list
+}
+
+// A mounting on a stored carrier has no riding interval from which to
+// clarify its side. Include it only in the part detail, within the range.
+func (x *workshopSelection) storedAttachments(t workshop.Target) []WorkshopStoredAttachment {
+	var out []WorkshopStoredAttachment
+	spans := x.direct[t.ID]
+	rides := x.effective[t.ID]
+	for i, d := range spans {
+		if d.ParentID == "" || d.BikePosition != "" || d.End.IsZero() || !d.Start.Before(d.End) || !x.v.Range.Overlaps(d.Window()) ||
+			i+1 < len(spans) && spans[i+1].ContinuesMount() || !workshop.IsBikeShifter(x.registry, x.projection.DefinitionAt(t, d.Start)) {
+			continue
+		}
+		j := sort.Search(len(rides), func(j int) bool { return rides[j].End.IsZero() || rides[j].End.After(d.Start) })
+		if j < len(rides) && rides[j].Start.Before(d.End) {
+			continue
+		}
+		out = append(out, WorkshopStoredAttachment{d, x.byTarget[workshopPart(d.ParentID)].Name})
+	}
+	return out
 }

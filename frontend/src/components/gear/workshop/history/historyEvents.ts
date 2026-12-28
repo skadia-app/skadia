@@ -1,4 +1,4 @@
-import type { WorkshopExchange, WorkshopMetric, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
+import type { WorkshopExchange, WorkshopMetric, WorkshopMove, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import { compareChangeInstants } from '../changeTimeValue'
 import { chronological, servicePayload } from './historyModel'
 
@@ -45,14 +45,49 @@ export function historyEvents(operations: readonly WorkshopOperation[], relation
         key,
         at: sorted[0].at,
         operations: sorted,
-        exchanges: sorted.flatMap(operation => relations.exchanges?.[operation.id] ?? []),
-        moved: new Set(sorted.flatMap(({ id }) => (relations.exchanges?.[id]?.length ? [id] : []))),
+        ...eventExchanges(sorted, relations.exchanges),
       }
     })
 }
 
+// A page containing only the arrival also carries the full replacement. After
+// loading the departure's page the event still has only one exchange there.
+function eventExchanges(entries: WorkshopOperation[], byId: HistoryRelations['exchanges']) {
+  const moved = new Set(entries.filter(op => byId?.[op.id]?.length).map(op => op.id))
+  const { exchanges, installed } = uniqueExchanges(entries.flatMap(op => byId?.[op.id] ?? []))
+  const intermediate = new Set(exchanges.flatMap(exchange => exchange.intermediateOperationIds ?? []))
+  for (const { id, data } of entries) {
+    if (
+      data?.moves?.length &&
+      (intermediate.has(id) || data.moves.every(move => (move.gearId || move.parentId) && installed.has(move.partId)))
+    )
+      moved.add(id)
+  }
+  return { exchanges, moved }
+}
+
+function uniqueExchanges(items: WorkshopExchange[]) {
+  const replacements = new Set<string>()
+  const installed = new Set<string>()
+  const exchanges = items.filter(item => {
+    const { gearId, position, removedPartId, mountedPartId, removedSince } = item
+    if (!gearId || !removedPartId || !mountedPartId) return true
+    const key = JSON.stringify([gearId, position, removedPartId, mountedPartId, removedSince])
+    if (replacements.has(key)) return false
+    replacements.add(key)
+    installed.add(mountedPartId)
+    return true
+  })
+  return { exchanges, installed }
+}
+
 function latest(operations: readonly WorkshopOperation[]) {
   return operations.reduce((last, operation) => (chronological(last, operation) < 0 ? operation : last))
+}
+
+/** These statements describe the part that stays, even when an exchange names it as outgoing. */
+export function documentsSide(move: WorkshopMove) {
+  return move.positionReason === 'precision' || move.positionReason === 'pair'
 }
 
 /** The entries that add to the old and new part: neither the bare move nor the creation of a moved part does. */
@@ -60,7 +95,7 @@ export function eventFacts({ operations, exchanges, moved }: HistoryEvent) {
   const parts = new Set(exchanges.flatMap(item => [item.removedPartId, item.mountedPartId]))
   return operations.filter(({ id, kind, target, data }) =>
     moved.has(id)
-      ? data?.reason || data?.anchor || data?.actions?.length
+      ? data?.reason || data?.anchor || data?.actions?.length || data?.moves?.some(documentsSide)
       : !((kind === 'create' || kind === 'edit') && parts.has(target.id)),
   )
 }

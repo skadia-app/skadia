@@ -49,6 +49,7 @@ export interface Decisions {
   lastDone?: Record<string, string>
 }
 export interface PickSlot {
+  bikePosition?: string
   mode?: 'keep' | 'new' | 'existing' | 'skip' | 'store'
   name?: string
   id?: string

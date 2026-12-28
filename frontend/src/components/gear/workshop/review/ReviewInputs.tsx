@@ -1,13 +1,15 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
+import { useGearSchema } from '@/lib/gearSchema'
 import { isPastInstant, resolveLocalInstant, withSeconds } from '../changeTimeValue'
 import { formatChangeInstant, atLocalMidnight, changeLocalFields } from '../dates'
-import { openSlots, type TypedPart } from '../editor/catalog'
+import { openSlots } from '../editor/catalog'
+import { BikeSide } from '../editor/PositionFields'
+import { reviewPosition, type ReviewPlace, type ReviewPart } from './reviewPosition'
 import { positionLabels } from '../positionLabels'
 import { slotLabel } from '../partPresentation'
-import { confirmed, nameOf, holderOf, targetKey } from '../rows'
+import { confirmed, nameOf, holderOf, lookup, targetKey } from '../rows'
 import type { ReviewMount } from './reviewTypes'
 import type { WorkshopRow } from '@/api/workshop'
 import { inputClass } from '../controls'
@@ -107,34 +109,13 @@ export function ReviewTimeInput({
   )
 }
 
-/** Positions a part of this type can take in the chosen equipment or assembly; none are known without a choice. */
-export function placeSlots(
-  schema: EffectiveGearSchema,
-  inventory: readonly WorkshopRow[],
-  place: Pick<ReviewMount, 'gearId' | 'parentId'>,
-  part: TypedPart,
-) {
-  const holder = inventory.find(row =>
-    place.parentId
-      ? row.target.kind === 'part' && row.target.id === place.parentId
-      : row.target.kind === 'gear' && row.target.id === place.gearId,
-  )
-  return holder && openSlots(schema, holder, part)
-}
-
-/** The position kept or, where the holder offers a single one, chosen by itself. */
-export function fittingSlot(slots: readonly { key: string }[] | undefined, slot: string) {
-  if (slots?.some(item => item.key === slot)) return slot
-  return slots?.length === 1 ? slots[0].key : ''
-}
-
 /** Whether equipment or a part is confirmed as what it is, so that parts can be recorded on it. */
 function usable(row: WorkshopRow) {
   return confirmed(row) && !row.classification
 }
 
 /** Where a part was: the equipment, or with `assemblies` also an assembly with a position for it, and the position. */
-export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parentId' | 'slot'>>({
+export function ReviewPlaceFields<P extends ReviewPlace>({
   place,
   inventory,
   part,
@@ -144,7 +125,7 @@ export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parent
 }: {
   place: P
   inventory: readonly WorkshopRow[]
-  part: TypedPart
+  part: ReviewPart
   /** The record the place is entered for; it cannot hold itself. */
   sourceId?: string
   assemblies?: boolean
@@ -160,14 +141,16 @@ export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parent
           row.target.kind === 'part' &&
           row.target.id !== sourceId &&
           usable(row) &&
-          (row.target.id === place.parentId || openSlots(schema, row, part).length > 0),
+          (row.target.id === place.parentId || openSlots(schema, row, part, inventory).length > 0),
       )
     : []
-  const slots = placeSlots(schema, inventory, place, part)
+  const holder = holderOf(place)
+  const row = lookup(inventory, holder)
+  const { slots, chooseSide } = reviewPosition(schema, row, part, inventory)
   // A recorded position the layout does not list stays selectable.
   const positions = [
-    ...(slots ?? []).map(slot => ({ key: slot.key, label: slotLabel(schema, slot, language) })),
-    ...(place.slot && !slots?.some(slot => slot.key === place.slot)
+    ...slots.map(slot => ({ key: slot.key, label: slotLabel(schema, slot, language) })),
+    ...(place.slot && !slots.some(slot => slot.key === place.slot)
       ? [{ key: place.slot, label: positionLabels(inventory, schema, language)(place.slot) }]
       : []),
   ]
@@ -178,11 +161,11 @@ export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parent
     </option>
   ))
 
-  const holder = holderOf(place)
   function choose(value: string) {
     const [kind, id = ''] = value.split(':')
     const next = kind === 'part' ? { gearId: '', parentId: id } : { gearId: id, parentId: undefined }
-    onChange({ ...place, ...next, slot: fittingSlot(placeSlots(schema, inventory, next, part), '') })
+    const { selection } = reviewPosition(schema, lookup(inventory, holderOf(next)), part, inventory)
+    onChange({ ...place, ...next, ...selection })
   }
 
   return (
@@ -216,7 +199,17 @@ export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parent
         <select
           className={inputClass}
           value={place.slot}
-          onChange={event => onChange({ ...place, slot: event.target.value })}
+          onChange={event => {
+            const { selection } = reviewPosition(
+              schema,
+              row,
+              part,
+              inventory,
+              event.target.value,
+              chooseSide ? place.bikePosition : undefined,
+            )
+            onChange({ ...place, ...selection })
+          }}
         >
           <option value="">{t('workshop.review.select')}</option>
           {positions.map(slot => (
@@ -225,12 +218,15 @@ export function ReviewPlaceFields<P extends Pick<ReviewMount, 'gearId' | 'parent
             </option>
           ))}
         </select>
-        {part.typeKey && slots && positions.length === 0 && (
+        {part.typeKey && row && positions.length === 0 && (
           <span className="text-xs font-normal text-neutral-600 dark:text-neutral-400">
             {t('workshop.review.noSlots')}
           </span>
         )}
       </label>
+      {chooseSide && (
+        <BikeSide value={place.bikePosition} onChange={bikePosition => onChange({ ...place, bikePosition })} />
+      )}
     </div>
   )
 }
@@ -292,27 +288,21 @@ export interface ReviewMountDraft extends ReviewMount {
 export function ReviewMountFields({
   mount,
   inventory,
-  type,
+  part,
   zone,
   sourceId,
   onChange,
 }: {
   mount: ReviewMountDraft
   inventory: readonly WorkshopRow[]
-  type: string
+  part: ReviewPart
   zone: string
   sourceId?: string
   onChange: (value: ReviewMountDraft) => void
 }) {
   return (
     <div className="space-y-2">
-      <ReviewPlaceFields
-        place={mount}
-        inventory={inventory}
-        part={{ typeKey: type }}
-        sourceId={sourceId}
-        onChange={onChange}
-      />
+      <ReviewPlaceFields place={mount} inventory={inventory} part={part} sourceId={sourceId} onChange={onChange} />
       <ReviewPeriodFields period={mount} zone={zone} onChange={onChange} />
     </div>
   )

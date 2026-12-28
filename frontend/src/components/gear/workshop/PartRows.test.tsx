@@ -144,6 +144,46 @@ it('names the assembly of a mounted part in the table', () => {
   expect(screen.getByText('Tire · Stored · Front wheel')).toBeInTheDocument()
 })
 
+it('shows the local place and recorded side on a stored handlebar', () => {
+  const bar = part('bar', 'Spare handlebar', 'bike.handlebar', { state: 'stored', free: true })
+  bar.definition = {
+    target: bar.target,
+    typeKey: bar.typeKey,
+    template: {
+      key: 'personal.controls',
+      labels: { de: 'Bedienung', en: 'Controls' },
+      slots: [{ key: 'shared_levers', componentType: 'bike.shift_lever', labels: { de: 'Griff', en: 'Cockpit' } }],
+    },
+  }
+  const lever = part('shifter', 'Trigger', 'bike.trigger', {
+    state: 'stored',
+    parentId: 'bar',
+    slot: 'shared_levers',
+    bikePosition: 'shift_lever_left',
+  })
+  const unclear = part('legacy', 'Legacy lever', 'bike.shift_lever', {
+    state: 'stored',
+    parentId: 'bar',
+    slot: 'shared_levers',
+  })
+  unclear.attributes = { 'position.left_right': 'right' }
+  render(
+    <PartTable
+      rows={[bar, lever, unclear]}
+      onSelect={vi.fn()}
+      metrics={[]}
+      types={types}
+      zone="UTC"
+      mount="current"
+      template={undefined}
+      onSort={vi.fn()}
+    />,
+  )
+  expect(screen.getByText(/Stored · Spare handlebar · .*Cockpit · Left shifter/)).toBeInTheDocument()
+  expect(screen.getByText(/Stored · Spare handlebar · .*Cockpit · Side unknown/)).toBeInTheDocument()
+  expect(screen.queryByText(/Right shifter|shared_levers/)).toBeNull()
+})
+
 it('names a position from the template that has it on lists across equipment', () => {
   show([part('tire', 'Front tire', 'bike.tire', { gearId: 'trail', position: 'tire_front', slot: 'tire_front' })])
   expect(screen.getByText(/^Trail bike · Tire · Front tire$/)).toBeInTheDocument()

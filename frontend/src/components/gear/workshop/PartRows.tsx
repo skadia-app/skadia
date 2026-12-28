@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopMetric, WorkshopMount, WorkshopRow } from '@/api/workshop'
@@ -12,8 +13,10 @@ import { PartFacts } from './PartFacts'
 import { countTexts } from './maintenance/noticeState'
 import { PartIcon, resolvePartIcon } from './PartIcon'
 import { offersSwap } from './editor/plan'
+import { bikeFamilyOf, layoutOf } from './editor/catalog'
 import { PartMaintenance } from './PartMaintenance'
 import {
+  bikeMountPositionLabel,
   partPositionLabel,
   partStateLabel,
   partTypeLabel,
@@ -52,7 +55,7 @@ interface RowProps {
 
 /** What the rows ask about the whole list, answered without searching it again for each of them. */
 function listNames({ rows, template }: RowProps, schema: EffectiveGearSchema, language: SupportedLanguage) {
-  const parts = new Map(rows.map(row => [row.target.id, row.name]))
+  const parts = new Map(rows.map(row => [row.target.id, row]))
   const positions = new Map<string, string>()
   return {
     part: (id: string | undefined) => (id ? parts.get(id) : undefined),
@@ -330,23 +333,7 @@ function PartName({
   const units = useUnitFormatters()
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
-  const location = props.mount === 'asOf' ? row.at : row.today
-  const position = props.names.position(row.group?.position ?? location.position)
-  // The type is named when no icon shows it, and in place of a position a mounted part does not have yet.
-  const mountedWithout = !position && location.state === 'mounted'
-  const typeLabel =
-    mountedWithout || (!row.definition?.defaults?.icon && !resolvePartIcon(row.typeKey, props.types))
-      ? partTypeLabel(schema, row, language)
-      : undefined
-  // Where a mounted part is: its equipment on the account's lists (an equipment page names
-  // another equipment of a former part on its own), and its assembly.
-  const holderId = location.gearId ?? location.presumedGearId
-  const gearName = !props.gearId && holderId && props.equipmentNames?.get(holderId)
-  const assemblyName = !nested && props.names.part(location.parentId)
-  const place =
-    position || mountedWithout
-      ? [gearName, !position && assemblyName, typeLabel, position]
-      : [typeLabel, t(partStateLabel(location)), gearName, assemblyName]
+  const place = rowPlace(row, props, { schema, language, nested, t })
   const historicalLocation = row.group && props.gearId && row.today.gearId !== props.gearId
   const oldDates =
     historicalLocation &&
@@ -383,6 +370,63 @@ function PartName({
       </div>
     </div>
   )
+}
+
+/** The bike place belongs to the shown mounting, including when its immediate carrier is stored. */
+function rowBikePlace(
+  row: WorkshopRow,
+  props: ListProps,
+  location: WorkshopRow['at'],
+  parent: WorkshopRow | undefined,
+  schema: EffectiveGearSchema,
+  language: SupportedLanguage,
+) {
+  const group = row.group
+  const period = props.mount === 'period' || props.mount === 'former'
+  if (period && group && (group.gearId !== location.gearId || group.position !== location.position)) return
+  const attached = !!(location.gearId || location.parentId)
+  const unknownSide = attached && bikeFamilyOf(schema, row) === 'shift_lever'
+  if (!location.bikePosition && !unknownSide) return
+  const template = parent ? layoutOf(schema, parent) : location.parentId ? undefined : props.template
+  return bikeMountPositionLabel(location, template, language, schema, unknownSide)
+}
+
+function rowPlace(
+  row: WorkshopRow,
+  props: ListProps,
+  {
+    schema,
+    language,
+    nested,
+    t,
+  }: {
+    schema: EffectiveGearSchema
+    language: SupportedLanguage
+    nested?: boolean
+    t: TFunction
+  },
+) {
+  const location = props.mount === 'asOf' ? row.at : row.today
+  const parent = props.names.part(location.parentId)
+  const bikePlace = rowBikePlace(row, props, location, parent, schema, language)
+  const position = bikePlace || props.names.position(row.group?.position ?? location.position)
+  // The type is named when no icon shows it, and in place of a position a mounted part does not have yet.
+  const mountedWithout = !position && location.state === 'mounted'
+  const typeLabel =
+    mountedWithout || (!row.definition?.defaults?.icon && !resolvePartIcon(row.typeKey, props.types))
+      ? partTypeLabel(schema, row, language)
+      : undefined
+  // Where a mounted part is: its equipment on the account's lists (an equipment page names
+  // another equipment of a former part on its own), and its assembly.
+  const holderId = location.gearId ?? location.presumedGearId
+  const gearName = !props.gearId && holderId && props.equipmentNames?.get(holderId)
+  const assemblyName = !nested && parent?.name
+  if (bikePlace) {
+    const stored = !location.gearId && location.parentId && t(partStateLabel(location))
+    return [stored, gearName, assemblyName, typeLabel, position]
+  }
+  if (position || mountedWithout) return [gearName, !position && assemblyName, typeLabel, position]
+  return [typeLabel, t(partStateLabel(location)), gearName, assemblyName]
 }
 
 /** Replaces a part mounted on this equipment, straight from its row. */

@@ -1,3 +1,4 @@
+import { additionalSlots, bikeFamily, type BikeFamily } from './bikePositions'
 import type { TFunction } from 'i18next'
 import { defaultsForType as partDefaults } from '../catalog/defaults'
 import type { WorkshopIdentity, WorkshopIdentityInput, WorkshopRow, WorkshopTarget } from '@/api/workshop'
@@ -22,7 +23,7 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import { localizeString } from '@/i18n/localizedString'
 import type { Attribute, ComponentType, GearType, WorkshopSlot, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { isIdentityCodeKey } from '../identityCodes'
-import { usable, holderOf, targetKey } from '../rows'
+import { usable, holderOf, lookup, targetKey } from '../rows'
 import { comparePartGroups, partGroup, partGroupNamer } from '../partGroups'
 
 /** The key of a type, known or not, followed by those of the types above it. */
@@ -352,9 +353,26 @@ export function fittingSlots<S extends { componentType: string }>(
   return template?.slots?.filter(s => isType(schema, part, s.componentType)) ?? []
 }
 
+export function bikeFamilyOf(schema: EffectiveGearSchema, part: TypedPart) {
+  return bikeFamily([part.typeKey, ...(definitionOf(part)?.typePath ?? path(schema.componentTypes, part.typeKey))])
+}
+
+export function fitsAdditionalSlot(family: BikeFamily | undefined, slot: WorkshopSlot) {
+  return !!family && slot.componentType === 'bike.' + family
+}
+
+/** Positions the outer layout rules out where this holder is mounted. */
+function omittedSlots(row: WorkshopRow, outer: WorkshopRow | undefined) {
+  return outer && definitionOf(outer)?.template?.slots?.find(slot => slot.key === row.at.slot)?.omits
+}
+
 /** Positions of the recorded layout that a part fits, including those the configuration excludes. */
 export function slotsFor(schema: EffectiveGearSchema, parent: WorkshopRow | undefined, part: TypedPart) {
-  return fittingSlots(schema, parent && definitionOf(parent)?.template, part)
+  const layout = parent && definitionOf(parent)?.template
+  const family = bikeFamilyOf(schema, part)
+  if (family && !(layout && isPersonalKey(layout.key)))
+    return additionalSlots(parent, layout?.key).filter(slot => fitsAdditionalSlot(family, slot))
+  return fittingSlots(schema, layout, part)
 }
 
 /** The recorded layout of equipment or a part, else the one the catalog knows for its type. */
@@ -377,9 +395,29 @@ export function gearTemplate(schema: EffectiveGearSchema, typeKey: string) {
   return undefined
 }
 
+export function availableSlots(
+  schema: EffectiveGearSchema,
+  rows: readonly WorkshopRow[],
+  holder: WorkshopRow | undefined,
+  part: TypedPart,
+  fitting: WorkshopSlot[],
+) {
+  if (!holder) return []
+  const omitted = bikeFamilyOf(schema, part) && omittedSlots(holder, lookup(rows, holderOf(holder.at)))
+  return fitting.filter(slot => !excluded(holder, slot) && !omitted?.includes(slot.key))
+}
+
 /** Positions a part fits that the configuration allows, by the recorded layout or else the catalog's. */
-export function openSlots(schema: EffectiveGearSchema, parent: WorkshopRow, part: TypedPart) {
-  return fittingSlots(schema, layoutOf(schema, parent), part).filter(slot => !excluded(parent, slot))
+export function openSlots(
+  schema: EffectiveGearSchema,
+  parent: WorkshopRow,
+  part: TypedPart,
+  rows: readonly WorkshopRow[] = [],
+) {
+  const slots = bikeFamilyOf(schema, part)
+    ? slotsFor(schema, parent, part)
+    : fittingSlots(schema, layoutOf(schema, parent), part)
+  return availableSlots(schema, rows, parent, part, slots)
 }
 
 /** Whether one part type is the other or a subtype of it, e.g. a front tire and a tire. */
@@ -434,7 +472,7 @@ function catalogTemplate(schema: EffectiveGearSchema, typeKey: string) {
  * e.g. a brake rotor on a wheel, gets the positions the assemblies have there.
  */
 export function catalogSlots(schema: EffectiveGearSchema, parent: WorkshopRow | undefined, part: TypedPart) {
-  if (!parent || !part.typeKey || definitionOf(parent)?.template) return []
+  if (!parent || !part.typeKey || definitionOf(parent)?.template || bikeFamilyOf(schema, part)) return []
   const direct = openSlots(schema, parent, part)
   return direct.length ? direct : assemblySlots(schema, layoutOf(schema, parent), part)
 }
@@ -467,19 +505,23 @@ export function partHolders(
     }
     return false
   }
+  /** A bike position must actually be offered, even on an otherwise empty carrier. */
+  function offersPlace(row: WorkshopRow, part: TypedPart, source?: WorkshopRow) {
+    const holder = byId.get(row.at.parentId ?? row.at.gearId ?? '')
+    if (bikeFamilyOf(schema, part)) return openSlots(schema, row, part, holder ? [holder] : []).length > 0
+    if (row.target.kind !== 'part') return true
+    const omits = omittedSlots(row, holder)
+    if (!isAssembly(schema, row, holding)) return false
+    // An assembly taken over without a template still holds only what its kind of part has positions for.
+    const all = (assemblyTemplate(schema, row) ?? catalogTemplate(schema, row.typeKey))?.slots ?? []
+    // Where the assembly is mounted can rule out a position, e.g. the cassette of a front wheel.
+    const slots = source?.at.parentId === row.target.id ? all : all.filter(slot => !omits?.includes(slot.key))
+    return !part.typeKey || !all.length || slots.some(slot => isType(schema, part, slot.componentType))
+  }
   return (row: WorkshopRow, part: TypedPart, source?: WorkshopRow, defs = defaultsFor(schema, source ?? part)) => {
-    if (!usable(row)) return false
+    if (!usable(row) || !offersPlace(row, part, source)) return false
     if (row.target.kind === 'part') {
       if (source && within(row, source)) return false
-      // A part holds only what its template has a position for; a pedal takes no tire.
-      if (!isAssembly(schema, row, holding)) return false
-      // An assembly taken over without a template still holds only what its kind of part has positions for.
-      const all = (assemblyTemplate(schema, row) ?? catalogTemplate(schema, row.typeKey))?.slots ?? []
-      const holder = byId.get(row.at.parentId ?? row.at.gearId ?? '')
-      const omits = holder && definitionOf(holder)?.template?.slots.find(slot => slot.key === row.at.slot)?.omits
-      // Where the assembly is mounted can rule out a position, e.g. the cassette of a front wheel.
-      const slots = source?.at.parentId === row.target.id ? all : all.filter(slot => !omits?.includes(slot.key))
-      if (part.typeKey && all.length && !slots.some(slot => isType(schema, part, slot.componentType))) return false
       const p = defaultsFor(schema, row)
       if (
         p.behavior === 'fill' ||
@@ -523,7 +565,7 @@ export function replacementSlot(
   part: TypedPart,
 ) {
   const slots = slotsFor(schema, parent, part)
-  const current = parent?.identity?.definition.template?.slots?.find(s => s.key === source?.at.slot)
+  const current = parent && definitionOf(parent)?.template?.slots?.find(s => s.key === source?.at.slot)
   const next =
     slots.find(s => s.key === source?.at.slot) ??
     slots.find(s => s.alternative && s.alternative === current?.alternative)
@@ -546,10 +588,12 @@ export function acceptsReplacement(
   if (!usable(candidate) || (!candidate.at.free && !parentKey(candidate))) return false
   const defs = defaultsFor(schema, candidate)
   if (defs.behavior === 'fill') return false
+  const family = bikeFamilyOf(schema, candidate)
+  if (family !== bikeFamilyOf(schema, source) || (family && !openSlots(schema, parent, candidate).length)) return false
   const { current, next } = replacementSlot(schema, parent, source, candidate)
-  if (current && !next) return false
+  if (!family && current && !next) return false
   // Without a typed position the replacement must be a part of the same kind.
-  if (!next && !typesFit(schema, source.typeKey, candidate.typeKey)) return false
+  if (!family && !next && !typesFit(schema, source.typeKey, candidate.typeKey)) return false
   const expected = next?.speedAttribute && parent.identity?.definition.numbers?.[next.speedAttribute]
   const actual = defs.speedAttribute && candidate.identity?.definition.numbers?.[defs.speedAttribute]
   if (expected && actual && expected !== actual) return false

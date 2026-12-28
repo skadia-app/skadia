@@ -18,8 +18,9 @@ function summarize(nodes: readonly Node[]) {
       undecided.set(group, [...(undecided.get(group) ?? []), node])
   }
   return {
-    created: added.filter(node => !node.occupant),
-    replaced: added.filter(node => node.occupant),
+    // Bike conflicts are decided during review. A second side can share a local slot.
+    created: added.filter(node => !node.occupant || node.bike),
+    replaced: added.filter(node => node.occupant && !node.bike),
     kept: slots.filter(node => node.mode === 'keep' && node.occupant),
     removed: slots.filter(node => node.mode === 'store'),
     fromStock: added.filter(node => node.mode === 'existing' && node.existing),

@@ -1,8 +1,12 @@
 import { ChevronRight, PackageOpen, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopRow } from '@/api/workshop'
-import type { ComponentType } from '@/lib/generatedGearSchema'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
+import type { ComponentType, WorkshopTemplate } from '@/lib/generatedGearSchema'
+import { bikeFamilyOf } from './editor/catalog'
 import type { AssemblySetup } from './partFields'
+import { bikeMountPositionLabel } from './partPresentation'
 import { ReadState } from './readState'
 import { PartIcon } from './PartIcon'
 import { inlineLinkClass } from './controls'
@@ -14,6 +18,8 @@ export interface PartAssemblyProps {
   onRetry?: () => void
   setups: readonly AssemblySetup[]
   types: ReadonlyMap<string, ComponentType>
+  /** The assembly's layout, including its own slot names. */
+  template?: WorkshopTemplate
   onSelectPart?: (partId: string) => void
   /** Mounts a stored part in this assembly. */
   onAttach?: () => void
@@ -28,11 +34,14 @@ export function PartAssembly({
   onRetry,
   setups,
   types,
+  template,
   onSelectPart,
   onAttach,
   onCreate,
 }: PartAssemblyProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
   return (
     <section
       className="space-y-1 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-800/50"
@@ -70,10 +79,19 @@ export function PartAssembly({
       ) : mounted.length ? (
         <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
           {mounted.map(child => {
+            const unknownSide = bikeFamilyOf(schema, child) === 'shift_lever'
+            // These rows come from the assembly snapshot at the displayed date.
+            const location = child.at
+            const position =
+              (location.bikePosition || unknownSide) &&
+              bikeMountPositionLabel(location, template, language, schema, unknownSide)
             const content = (
               <>
                 <PartIcon typeKey={child.typeKey} types={types} size={28} illustrated className="shrink-0" />
-                <span className="min-w-0 flex-1 wrap-anywhere">{child.name}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {child.name}
+                  {position && <span className="block text-xs text-neutral-600 dark:text-neutral-400">{position}</span>}
+                </span>
                 {onSelectPart && <ChevronRight className="size-4 shrink-0" aria-hidden="true" />}
               </>
             )

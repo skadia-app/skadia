@@ -14,7 +14,9 @@ import { defaultsForType } from '../catalog/defaults'
 import { position, type Slot, type Template } from '../catalog/model'
 import {
   awaitsSetting,
+  bikeFamilyOf,
   defaultsFor,
+  fitsAdditionalSlot,
   isType,
   metadata,
   parentKey,
@@ -22,12 +24,14 @@ import {
   slotAvailability,
   takesOverIntervals,
 } from '../editor/catalog'
+import { additionalSlots, chooseBikePlace, type BikeChoice, type BikeFamily } from '../editor/bikePositions'
 import { workProblem } from '../editor/workRules'
 import { usable, targetKey } from '../rows'
 import { transfer, type TransferResult } from './transfer'
 import { type Application, type Picks, type PickSlot } from './types'
 
 type ErrorCode =
+  | 'chooseSide'
   | 'time'
   | 'target'
   | 'name'
@@ -58,6 +62,8 @@ export interface Node {
   label: string
   depth: number
   slot?: Slot
+  additional?: boolean
+  bike?: BikeChoice
   template?: Template
   pick: PickSlot
   mode: NonNullable<PickSlot['mode']>
@@ -166,6 +172,35 @@ export function planApplication(input: Application, picks: Picks) {
     if (rival != null && rival !== id) fail('occupied', rival, id)
     else claims.set(key, id)
   }
+  /** A shared bike slot or an unresolved pair needs a decision in the preview before any removal. */
+  function prepareSlot(
+    node: Node,
+    slot: Slot,
+    family: BikeFamily | undefined,
+    occupants: WorkshopRow[],
+    parentId: string,
+    partId: string,
+  ) {
+    const { id, pick, fill, occupant } = node
+    if (family) {
+      node.bike = chooseBikePlace(
+        family,
+        [slot],
+        !!node.additional,
+        slot.key,
+        pick.bikePosition,
+        node.identity?.attributes,
+      )
+      if (!node.bike.bikePosition) fail('chooseSide', id)
+      return
+    }
+    if (!occupant) return
+    if (occupants.length > 1) fail('multiple', id)
+    if (!pick.store) fail('store', id)
+    moves.push({ partId: occupant.target.id })
+    if (fill) actions.push({ kind: 'renewFill', partId: occupant.target.id, parentId, replacementPartId: partId })
+  }
+
   function visit(
     id: string,
     depth: number,
@@ -173,25 +208,36 @@ export function planApplication(input: Application, picks: Picks) {
     parent?: Node,
     slot?: Slot,
     oldParent?: WorkshopRow,
+    additional = false,
   ) {
     const pick = picks[id] ?? {}
     const owner = parent?.existing
     const mounted = owner ? (byParent.get(targetKey(owner.target)) ?? []) : []
     const prior = oldParent ? (byParent.get(targetKey(oldParent.target)) ?? []) : []
-    const occupants = slot ? mounted.filter(r => r.at.slot === slot.key && !taken.has(r.target.id)) : []
+    const fits = (r: WorkshopRow) =>
+      !!slot && (additional ? fitsAdditionalSlot(bikeFamilyOf(schema, r), slot) : isType(schema, r, slot.componentType))
+    // A manually entered name is not evidence that a part occupies a standard bike position.
+    const holds = (r: WorkshopRow) =>
+      additional ? fits(r) && r.at.bikePosition === slot?.key : r.at.slot === slot?.key
+    const occupants = slot ? mounted.filter(r => holds(r) && !taken.has(r.target.id)) : []
     const projection = slot && parent?.slot?.projects?.[slot.key]
     const direct = projection && parent?.parent?.existing
     const projected = direct ? (byParent.get(targetKey(direct.target)) ?? []).filter(r => r.at.slot === projection) : []
     const occupant = occupants[0]
     const below = slot && !occupant && owner ? nestedOn(owner) : []
-    const nested = below.filter(r => r.at.position === slot?.key && !!parts.get(r.at.parentId ?? '')?.at.slot)
-    const fits = (r: WorkshopRow) => !!slot && isType(schema, r, slot.componentType)
+    const nested = below.filter(r =>
+      additional ? holds(r) : r.at.position === slot?.key && !!parts.get(r.at.parentId ?? '')?.at.slot,
+    )
     // Without a position of its own, or inside an assembly without one, a part may be the one meant here.
     const unplaced =
       slot && !occupant && !nested.length
         ? [
-            ...mounted.filter(r => !r.at.slot && !taken.has(r.target.id) && fits(r)),
-            ...below.filter(r => !parts.get(r.at.parentId ?? '')?.at.slot && fits(r)),
+            ...mounted.filter(
+              r => (additional ? !r.at.bikePosition : !r.at.slot) && !taken.has(r.target.id) && fits(r),
+            ),
+            ...below.filter(
+              r => (additional ? !r.at.bikePosition : !parts.get(r.at.parentId ?? '')?.at.slot) && fits(r),
+            ),
           ]
         : []
     const settings = parent?.identity?.attributes ?? {}
@@ -222,7 +268,7 @@ export function planApplication(input: Application, picks: Picks) {
       ? (pick.mode ??
         (occupant
           ? 'keep'
-          : starts && !cover && (inherits || required(slot, depth, available, fill, definition))
+          : !additional && starts && !cover && (inherits || required(slot, depth, available, fill, definition))
             ? 'new'
             : 'skip'))
       : root
@@ -232,7 +278,7 @@ export function planApplication(input: Application, picks: Picks) {
       slot && !fill
         ? inventory.filter(row => {
             if (forbidden.has(row.target.id) || row === occupant || !usable(row)) return false
-            if (mounted.includes(row) && row.at.slot === slot.key) return false
+            if (mounted.includes(row) && holds(row)) return false
             if (!row.at.free && !mounted.includes(row) && !prior.includes(row) && !projected.includes(row)) return false
             if (!fits(row) || defaultsFor(schema, row).behavior === 'fill') return false
             return !definition || applies(schema, definition, row)
@@ -253,6 +299,7 @@ export function planApplication(input: Application, picks: Picks) {
       label: parent?.slot ? `${title} (${parent.title})` : title,
       depth,
       slot,
+      additional,
       parent,
       template: definition,
       mode,
@@ -329,7 +376,7 @@ export function planApplication(input: Application, picks: Picks) {
       attributes: { ...base, ...pick.attributes },
     }
     if (!initial.name) fail('name', id)
-    const source = occupant ?? prior.find(p => p.at.slot === slot?.key)
+    const source = occupant ?? prior.find(holds)
     const result = transfer(
       {
         ...input,
@@ -379,27 +426,24 @@ export function planApplication(input: Application, picks: Picks) {
       } else changes.push(edit)
     }
     if (parent && parentId && slot) {
+      const family = bikeFamilyOf(schema, existing ?? { typeKey })
       if (slot.alternative) claim(parentId + '/alternative/' + slot.alternative, id)
       if (!slot.multiple) {
         claim(parentId + '/slot/' + slot.key, id)
         const project = parent.slot?.projects?.[slot.key]
-        if (project && parent.parent?.target) claim(targetId(parent.parent.target) + '/slot/' + project, id)
+        if (!family && project && parent.parent?.target) claim(targetId(parent.parent.target) + '/slot/' + project, id)
       }
       const expected = slot.speedAttribute && parent.identity?.attributes?.[slot.speedAttribute]
       const speed = defaultsForType(schema, typeKey).speedAttribute
       const actual = speed && identity.attributes[speed]
       if (expected && actual && expected !== actual) fail('speed', id)
       if (mode !== 'keep') {
-        if (occupants.length > 1) fail('multiple', id)
-        if (occupant) {
-          if (!pick.store) fail('store', id)
-          moves.push({ partId: occupant.target.id })
-          if (fill) actions.push({ kind: 'renewFill', partId: occupant.target.id, parentId, replacementPartId: partId })
-        }
+        prepareSlot(node, slot, family, occupants, parentId, partId)
         moves.push({
           partId,
           ...(parent.target?.kind === 'gear' ? { gearId: parentId } : { parentId }),
           slot: slot.key,
+          ...(node.bike?.bikePosition ? { bikePosition: node.bike.bikePosition } : {}),
         })
         if (fill) {
           const work: WorkshopAssemblyAction = {
@@ -425,7 +469,9 @@ export function planApplication(input: Application, picks: Picks) {
     }
     const held = new Set((existing ? (byParent.get(targetKey(existing.target)) ?? []) : []).map(row => row.at.slot))
     // Assemblies come first: whether a direct position is needed depends on them. The order of the template stays.
-    const slots = definition.slots ?? []
+    const recorded = definition.slots ?? []
+    const extras = additionalSlots(existing, definition.key).filter(extra => !recorded.some(s => s.key === extra.key))
+    const slots = [...recorded, ...extras]
     const begin = nodes.length
     const visited = new Map<Slot, Node[]>()
     for (const child of [...slots].sort((a, b) => Number(!!b.projects) - Number(!!a.projects))) {
@@ -433,7 +479,15 @@ export function planApplication(input: Application, picks: Picks) {
       if (slot?.omits?.includes(child.key) && !held.has(child.key)) continue
       const nested = child.template ? schema.templates?.find(t => t.key === child.template) : undefined
       const first = nodes.length
-      visit(childId(id, child.key), depth + 1, nested, node, child, source !== existing ? source : undefined)
+      visit(
+        childId(id, child.key),
+        depth + 1,
+        nested,
+        node,
+        child,
+        source !== existing ? source : undefined,
+        extras.includes(child),
+      )
       visited.set(child, nodes.slice(first))
     }
     nodes.splice(begin, nodes.length - begin, ...slots.flatMap(child => visited.get(child) ?? []))

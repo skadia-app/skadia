@@ -248,9 +248,20 @@ func TestGearImporterProposesUnknownPartType(t *testing.T) {
 		t.Fatalf("stored part still unproven: %+v", rows)
 	}
 
-	// So does recording when it was mounted.
-	if err := commit(owner, database.WorkshopChange{Kind: "move", At: past, Target: target,
-		Data: json.RawMessage(`{"moves":[{"partId":"` + part + `","gearId":"` + bike + `"}]}`)}); err != nil {
+	// Approving the type did not assign a place. A later installation
+	// requires the crankset slot even when the import suggested the bike.
+	mount := func(slot string) error {
+		data, err := json.Marshal(workshop.Effects{Moves: []workshop.Move{{PartID: part, GearID: bike, Slot: slot}}})
+		if err != nil {
+			return err
+		}
+		return commit(owner, database.WorkshopChange{Kind: "move", At: past, Target: target, Data: data})
+	}
+	if condition, issues := database.WorkshopViolation(mount("")); condition != database.WorkshopInvalidUnsettled ||
+		len(issues) != 1 || issues[0].Code != "bikePlace" || issues[0].Target.ID != part {
+		t.Fatalf("mount without a slot: %s %+v", condition, issues)
+	}
+	if err := mount(workshop.BikeCrank); err != nil {
 		t.Fatal(err)
 	}
 	var mountedAt string

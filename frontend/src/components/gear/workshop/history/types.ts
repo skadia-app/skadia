@@ -42,6 +42,7 @@ type HistoryView = Partial<
   Pick<
     WorkshopView,
     | 'operations'
+    | 'revision'
     | 'exchanges'
     | 'batches'
     | 'priorIdentities'
@@ -129,7 +130,7 @@ export interface WorkshopHistoryProps {
   onIntervalClose?: () => void
   onServiceCosts?: (operation: WorkshopOperation) => void
   onSectionChange?: (section: HistorySection) => void
-  onReview: (changes: HistoryChange[], onCommitted: () => void) => void
+  onReview: (changes: HistoryChange[], onCommitted: () => void, revision?: string) => void
   onTargetSelect?: (target: WorkshopTarget) => void
   /** Opens the place where a history entry under review is resolved. */
   onLegacyConflict?: (conflict: WorkshopLegacyConflict) => void

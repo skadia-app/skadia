@@ -41,6 +41,7 @@ export function ConversionEditor({
     part => part.target.kind === 'part' && confirmed(part) && isType(schema, part, source.typeKey),
   )
   const target = eligible.find(part => part.target.id === partId)
+  const part = action === 'link' && target ? target : { typeKey: source.typeKey, attributes: source.attributes }
   const modes: ReviewConversionInput['action'][] =
     source.classification === 'componentOnly' ? ['keep', 'convert', 'link'] : ['keep']
   function findProblem() {
@@ -48,7 +49,7 @@ export function ConversionEditor({
     if (action === 'link' && !target)
       return eligible.length ? 'workshop.review.problems.destination' : 'workshop.review.conversion.noTargets'
     if (action === 'link' && !confirmIdentity) return 'workshop.review.problems.sameIdentity'
-    return reviewMountProblem(mounts)
+    return reviewMountProblem(mounts, schema, part)
   }
   const problem = findProblem()
 
@@ -168,7 +169,7 @@ export function ConversionEditor({
                 <ReviewMountFields
                   mount={mount}
                   inventory={inventory}
-                  type={target?.typeKey ?? source.typeKey}
+                  part={part}
                   zone={zone}
                   sourceId={source.target.id}
                   onChange={updateMount}

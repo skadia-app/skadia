@@ -4,7 +4,8 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { gearSchemaLabel, offered } from '@/lib/gearSchemaHelpers'
 import { compareChangeInstants, isPastInstant, resolveLocalInstant } from '../changeTimeValue'
-import { openSlots } from '../editor/catalog'
+import { BikeSide } from '../editor/PositionFields'
+import { hasReviewPosition, reviewPosition, type ReviewPlace } from './reviewPosition'
 import { partTypeLabel, slotLabel } from '../partPresentation'
 import { inputClass, CareForm } from '../controls'
 import { partInstant, changeLocalFields } from '../dates'
@@ -12,7 +13,7 @@ import { usePlaceLabel } from '../usePlaceLabel'
 import { useRecords } from '../useRecords'
 import { confirmed, nameOf } from '../rows'
 import { awaitsType } from './ProposalEditor'
-import { fittingSlot, ReviewTimeInput } from './ReviewInputs'
+import { ReviewTimeInput } from './ReviewInputs'
 import { mountingChange, retypeChange, reviewChange } from './reviewModel'
 import type { ReviewStart } from './reviewTypes'
 import type { WorkshopRow } from '@/api/workshop'
@@ -57,6 +58,8 @@ function localDayStart(at: string, zone: string) {
 interface Candidate {
   row: WorkshopRow
   slots: { key: string; label: string }[]
+  selection: Pick<ReviewPlace, 'slot' | 'bikePosition'>
+  chooseSide: boolean
   /** Start of the recorded mounting that would begin earlier. */
   since?: string
 }
@@ -66,21 +69,33 @@ function candidates(
   language: ReturnType<typeof supportedLanguageFrom>,
   gear: WorkshopRow,
   inventory: readonly WorkshopRow[],
+  choices: Readonly<Record<string, Candidate['selection']>>,
 ): Candidate[] {
   return inventory.flatMap(row => {
     if (row.target.kind !== 'part' || !confirmed(row)) return []
-    if (row.today.presumedGearId === gear.target.id)
+    if (row.today.presumedGearId === gear.target.id) {
+      const choice = choices[row.target.id]
+      const { slots, chooseSide, selection } = reviewPosition(
+        schema,
+        gear,
+        row,
+        inventory,
+        choice?.slot,
+        choice?.bikePosition,
+      )
       return [
         {
           row,
-          slots: openSlots(schema, gear, row).map(slot => ({
-            key: slot.key,
-            label: slotLabel(schema, slot, language),
-          })),
+          chooseSide,
+          selection,
+          slots: slots.map(slot => ({ key: slot.key, label: slotLabel(schema, slot, language) })),
         },
       ]
-    const { gearId, directSince } = row.today
-    return gearId === gear.target.id && directSince ? [{ row, slots: [], since: directSince }] : []
+    }
+    const { gearId, directSince, slot = '', bikePosition } = row.today
+    return gearId === gear.target.id && directSince
+      ? [{ row, slots: [], since: directSince, chooseSide: false, selection: { slot, bikePosition } }]
+      : []
   })
 }
 
@@ -101,27 +116,23 @@ function StartForm({
   const [typeKey, setTypeKey] = useState(gear.typeKey)
   const [active, setActive] = useState(true)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
-  const [slots, setSlots] = useState<Readonly<Record<string, string>>>({})
+  const [choices, setChoices] = useState<Readonly<Record<string, Candidate['selection']>>>({})
   const types = offered(schema.gearTypes, gear.typeKey)
-  const parts = candidates(schema, language, gear, inventory).filter(
+  const parts = candidates(schema, language, gear, inventory, choices).filter(
     part => !part.since || (!!at && compareChangeInstants(part.since, at) > 0),
   )
   const untyped = inventory.filter(row => awaitsType(row) && row.today.presumedGearId === gear.target.id).length
-  const slotOf = (part: Candidate) =>
-    part.since ? (part.row.today.slot ?? '') : fittingSlot(part.slots, slots[part.row.target.id] ?? '')
-  const placed = (part: Candidate) => !!part.since || !!slotOf(part)
+  const placed = ({ since, row, selection }: Candidate) => !!since || hasReviewPosition(schema, row, selection)
   const selected = parts.filter(part => chosen.has(part.row.target.id))
   const selectable = parts.filter(placed)
   const retyped = typeKey !== gear.typeKey
-  const problem = !isPastInstant(at)
-    ? 'start'
-    : !typeKey
-      ? 'gearType'
-      : !retyped && !active && !selected.length
-        ? 'nothing'
-        : !selected.every(placed)
-          ? 'positions'
-          : undefined
+  function findProblem() {
+    if (!isPastInstant(at)) return 'start'
+    if (!typeKey) return 'gearType'
+    if (!retyped && !active && !selected.length) return 'nothing'
+    if (!selected.every(placed)) return 'positions'
+  }
+  const problem = findProblem()
   const date = (value: string) => partInstant(value, zone, i18n.language)
 
   function toggle(ids: readonly string[], value: boolean) {
@@ -145,7 +156,7 @@ function StartForm({
           mountingChange(part.row.target, {
             gearId: gear.target.id,
             parentId: part.since ? part.row.today.parentId : undefined,
-            slot: slotOf(part),
+            ...part.selection,
             from: at,
             recordedStart: part.since,
           }),
@@ -218,7 +229,7 @@ function StartForm({
           )}
           <ul className="mt-1 divide-y divide-neutral-200 dark:divide-neutral-800">
             {parts.map(part => {
-              const { row, since } = part
+              const { row, since, selection, chooseSide } = part
               const id = row.target.id
               const name = nameOf(row)
               return (
@@ -248,19 +259,35 @@ function StartForm({
                       {placeLabel(row.today.slot, name)}
                     </span>
                   ) : part.slots.length ? (
-                    <select
-                      className={inputClass}
-                      aria-label={t('workshop.review.start.positionOf', { name })}
-                      value={slotOf(part)}
-                      onChange={event => setSlots({ ...slots, [id]: event.target.value })}
-                    >
-                      <option value="">{t('workshop.review.select')}</option>
-                      {part.slots.map(slot => (
-                        <option key={slot.key} value={slot.key}>
-                          {slot.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="grid gap-2">
+                      <select
+                        className={inputClass}
+                        aria-label={t('workshop.review.start.positionOf', { name })}
+                        value={selection.slot}
+                        onChange={event =>
+                          setChoices({
+                            ...choices,
+                            [id]: {
+                              slot: event.target.value,
+                              bikePosition: chooseSide ? selection.bikePosition : undefined,
+                            },
+                          })
+                        }
+                      >
+                        <option value="">{t('workshop.review.select')}</option>
+                        {part.slots.map(slot => (
+                          <option key={slot.key} value={slot.key}>
+                            {slot.label}
+                          </option>
+                        ))}
+                      </select>
+                      {chooseSide && (
+                        <BikeSide
+                          value={selection.bikePosition}
+                          onChange={bikePosition => setChoices({ ...choices, [id]: { ...selection, bikePosition } })}
+                        />
+                      )}
+                    </div>
                   ) : (
                     <span className="text-xs text-neutral-600 dark:text-neutral-400">
                       {t('workshop.review.start.noPosition')}

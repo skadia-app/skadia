@@ -217,6 +217,8 @@ function HistoryPanel(props: WorkshopHistoryProps) {
               onClose={closeInterval}
               detailState={props.detailState}
               detailAfter={props.detailAfter}
+              revision={view.revision}
+              onReview={onReview}
             />
           </div>
         )}

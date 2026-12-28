@@ -838,3 +838,180 @@ describe('Changes a part takes', () => {
     expect(retroactiveIntents(gearSchema, tire)).toEqual(['swap', 'transfer', 'store', 'retire', 'edit'])
   })
 })
+
+describe('Bike mounting positions', () => {
+  const shifters = ['shift_lever_left', 'shift_lever_right'].map(key => ({ key, componentType: 'bike.shift_lever' }))
+  const bearings = ['crank_arms', 'bottom_bracket'].map(key => ({ key, componentType: 'bike.' + key }))
+  const standard = { ...bike, bikeSlots: [...shifters, ...bearings] }
+  const bar = { ...row('bar', 'bike.handlebar', { state: 'stored', free: true }), bikeSlots: shifters }
+  const frame = { ...row('frame', 'bike.frame', { state: 'stored', free: true }), bikeSlots: bearings }
+  const create: EditorInput = {
+    ...base,
+    intent: 'create',
+    row: undefined,
+    gearId: 'bike',
+    equipment: [standard],
+    inventory: [bar, frame],
+  }
+  const identity = { typeKey: 'bike.trigger', name: 'Trigger' }
+  const right = 'shift_lever_right'
+  const left = 'shift_lever_left'
+  it('requires a side even with only one vacancy and passes an occupied choice to review without removing anything', () => {
+    const mounted = row('held', 'bike.shift_lever', { gearId: 'bike', slot: right, bikePosition: right })
+    const input = { ...create, inventory: [mounted] }
+    expect(make(input, { identity }).problem).toBe('slot')
+    const plan = make(input, { identity, slot: right })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toEqual([
+      { partId: 'newPart', gearId: 'bike', slot: right, bikePosition: right },
+    ])
+  })
+  it('shows an indirect occupant by its documented side even without a local slot', () => {
+    const mounted = row('held', 'bike.shift_lever', { gearId: 'bike', parentId: 'bar', bikePosition: right })
+    const freeText = row('other', 'bike.brake_lever', { gearId: 'bike', slot: left })
+    const attached = { ...bar, at: { ...bar.at, gearId: 'bike', free: false } }
+    const plan = make({ ...create, inventory: [mounted, freeText, attached] }, { identity, slot: right })
+    expect(plan.positions.map(p => p.occupant?.name)).toEqual([undefined, 'held'])
+    expect(plan.problem).toBeUndefined()
+  })
+  it('fits all shifters on an empty stored handlebar even without a saved layout, leaving other parts unchanged', () => {
+    for (const typeKey of ['bike.trigger', 'bike.shift_brake_lever', 'bike.shift_lever']) {
+      const plan = make(create, {
+        parent: 'part:bar',
+        identity: { ...identity, typeKey, attributes: { 'position.left_right': 'left' } },
+      })
+      expect(plan.problem).toBeUndefined()
+      expect(plan.changes.at(-1)?.data.moves).toEqual([
+        { partId: 'newPart', parentId: 'bar', slot: left, bikePosition: left },
+      ])
+      expect(plan.parents).toEqual([standard, bar])
+    }
+    const brake = row('brake', 'bike.brake_lever', { free: true })
+    const trigger = row('trigger', 'bike.trigger', { free: true })
+    expect(attachable(gearSchema, bar, [standard], [bar, brake, trigger])).toEqual([trigger])
+    expect(make(create, { identity: { ...identity, typeKey: brake.typeKey }, parent: 'part:bar' }).problem).toBe(
+      'parent',
+    )
+  })
+  it('offers the crankset and bottom bracket separately on a stored frame or an old bike without a template', () => {
+    const gear = { ...standard, identity: undefined }
+    for (const { key, componentType } of bearings) {
+      const plan = make({ ...create, equipment: [gear] }, { identity: { name: key, typeKey: componentType } })
+      expect(plan.problem).toBeUndefined()
+      expect(plan.parents).toEqual([gear, frame])
+      expect(plan.changes.at(-1)?.data.moves).toEqual([
+        { partId: 'newPart', gearId: 'bike', slot: key, bikePosition: key },
+      ])
+    }
+  })
+  it('accepts a frozen subtype on a personal assembly but never guesses its side from the local key', () => {
+    const holder = row('holder', 'bike.wheel', { free: true })
+    holder.identity!.definition.template = {
+      key: 'personal.holder',
+      labels: { de: 'Eigener Träger', en: 'Custom holder' },
+      componentType: holder.typeKey,
+      slots: [{ key: right, componentType: 'bike.trigger', multiple: true }],
+    }
+    const sub = row('sub', 'personal.trigger', { free: true })
+    sub.identity!.definition.typePath = [sub.typeKey, 'bike.trigger']
+    const input: EditorInput = {
+      ...create,
+      row: sub,
+      intent: 'transfer',
+      initialParent: 'part:holder',
+      inventory: [sub, holder],
+    }
+    expect(make(input, { slot: right }).problem).toBe('slot')
+    const plan = make(input, { bikePosition: left })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toEqual([
+      { partId: 'sub', parentId: 'holder', slot: right, bikePosition: left },
+    ])
+    expect(make({ ...input, row: row('lever', 'bike.shift_lever') }, { slot: right, bikePosition: left }).problem).toBe(
+      'parent',
+    )
+  })
+  it('never borrows a foreign catalog template or uses a free slot on a personal layout', () => {
+    const personal = row('bike', 'bike')
+    personal.identity!.definition.template = {
+      key: 'personal.custom',
+      labels: { de: 'Eigene Vorlage' },
+      gearType: 'bike',
+      slots: [],
+    }
+    expect(make({ ...create, equipment: [personal] }, { identity, slot: left }).problem).toBe('parent')
+    expect(make(create, { identity, parent: 'part:frame', slot: 'custom' }).problem).toBe('parent')
+  })
+  it('respects disabled and omitted positions even when a personal carrier still has a fitting slot', () => {
+    const holder = row('holder', 'bike.handlebar', { gearId: 'bike', slot: 'bar' }, { style: 'flat' })
+    holder.identity!.definition.template = {
+      key: 'personal.holder',
+      labels: { de: 'Lenker' },
+      componentType: holder.typeKey,
+      slots: [
+        { key: 'omitted', componentType: 'bike.trigger' },
+        { key: 'disabled', componentType: 'bike.trigger', when: [{ ref: 'style', values: ['drop'] }] },
+        { key: 'neutral', componentType: 'bike.trigger' },
+      ],
+    }
+    const owner = row('bike', 'bike')
+    owner.identity!.definition.template = {
+      key: 'personal.bike',
+      labels: { de: 'Rad' },
+      gearType: 'bike',
+      slots: [{ key: 'bar', componentType: holder.typeKey, omits: ['omitted'] }],
+    }
+    const plan = make(
+      { ...create, inventory: [holder], equipment: [owner] },
+      {
+        identity,
+        parent: 'part:holder',
+        bikePosition: left,
+      },
+    )
+    expect(plan.positions.map(p => p.slot.key)).toEqual(['neutral'])
+    expect(plan.problem).toBeUndefined()
+  })
+  it('leaves handlebar children for the joint preview', () => {
+    const mounted = row('mounted', 'bike.handlebar', { gearId: 'bike', slot: 'handlebar' })
+    const lever = row('lever', 'bike.shift_lever', {
+      parentId: 'mounted',
+      gearId: 'bike',
+      slot: left,
+      bikePosition: left,
+    })
+    const plan = make({ ...base, row: mounted, inventory: [mounted, lever, bar] }, { replacement: 'bar' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.children).toEqual([])
+    expect(plan.changes.at(-1)?.data.moves).toEqual([
+      { partId: 'mounted' },
+      { partId: 'bar', gearId: 'bike', slot: 'handlebar' },
+    ])
+  })
+  it('defers unresolved lever and pair decisions while swapping between shifter types', () => {
+    const old = row('old', 'bike.shift_brake_lever', { gearId: 'bike', slot: 'shift_lever' }, { quantity: 2 })
+    const next = row('next', 'bike.trigger', { free: true }, { 'position.left_right': 'left' })
+    const swap = { ...base, row: old, equipment: [standard], inventory: [old, next] }
+    const plan = make(swap, { replacement: 'next', swapSlot: right })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toEqual([
+      { partId: 'next', gearId: 'bike', slot: right, bikePosition: right },
+    ])
+  })
+  it('exchanges the two documented sides even when the shifter types differ', () => {
+    const old = row('old', 'bike.trigger', { parentId: 'bar', slot: left, bikePosition: left })
+    const next = row('next', 'bike.shift_lever', { gearId: 'bike', slot: right, bikePosition: right })
+    const plan = make(
+      { ...base, row: old, equipment: [standard], inventory: [bar, old, next] },
+      {
+        replacement: 'next',
+        disposition: 'exchange',
+      },
+    )
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toEqual([
+      { partId: 'old', gearId: 'bike', slot: right, bikePosition: right },
+      { partId: 'next', parentId: 'bar', slot: left, bikePosition: left },
+    ])
+  })
+})

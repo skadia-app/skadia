@@ -18,6 +18,7 @@ import { Choice, grid, Section, SelectField, rowTitle, useRowTitles, VolumeField
 import { reportInvalidField, revealField } from '../../formValidity'
 import { fieldClass, FormActions, inputClass, linkButtonClass, mutedClass, secondaryClass } from '../controls'
 import { path } from '../editor/catalog'
+import { BikeSide } from '../editor/PositionFields'
 import { type Icon, type Template, title } from '../catalog/model'
 import { useLabels } from '../catalog/controls'
 import { applies, planApplication, staysEmpty, type Node } from './plan'
@@ -312,7 +313,10 @@ function SlotEditor({
           ))}
         </SelectField>
       )}
-      {occupant && active && mode !== 'keep' && (
+      {node.bike?.chooseSide && (
+        <BikeSide value={node.bike.bikePosition} onChange={bikePosition => update({ bikePosition })} />
+      )}
+      {occupant && active && mode !== 'keep' && !node.bike && (
         <Choice checked={!!pick.store} onChange={store => update({ store })}>
           {t(node.fill ? 'workshop.apply.consume' : 'workshop.apply.store', { name: item })}
         </Choice>
@@ -395,7 +399,7 @@ function Form({
   // Empty positions that can simply be created; alternatives and fillings need a choice. A position whose
   // setting is still open, like the shock before the frame design is known, may not exist at all.
   const openIn = (nodes: Node[]) =>
-    nodes.filter(s => staysEmpty(s) && !s.awaitsSetting && !s.slot?.alternative && !s.fill)
+    nodes.filter(s => !s.additional && staysEmpty(s) && !s.awaitsSetting && !s.slot?.alternative && !s.fill)
   const open = openIn(positions)
   const taken = (nodes: Node[]): Picks => Object.fromEntries(nodes.map(s => [s.id, { ...s.pick, mode: 'new' }]))
   function takeAll() {
@@ -488,7 +492,9 @@ function Form({
                   {node.label}
                 </button>
               ))}
-              {t('workshop.apply.errors.' + problem.code)}
+              {problem.code === 'chooseSide'
+                ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the shifter side.' })
+                : t('workshop.apply.errors.' + problem.code)}
             </li>
           ))}
         </ul>
