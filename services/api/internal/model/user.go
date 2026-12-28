@@ -3,6 +3,8 @@ package model
 import (
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 )
 
 // DateOnly is a time.Time that marshals/unmarshals as "YYYY-MM-DD" in JSON.
@@ -66,19 +68,21 @@ type User struct {
 
 // MeResponse is the JSON shape returned by GET /auth/me.
 type MeResponse struct {
-	UserID             string  `json:"user_id"`
-	Username           string  `json:"username"`
-	DisplayName        *string `json:"display_name,omitempty"`
-	Email              *string `json:"email,omitempty"`
-	IsAdmin            bool    `json:"is_admin"`
-	EmailVerified      bool    `json:"email_verified"`
-	HasPassword        bool    `json:"has_password"`
-	MustChangePassword bool    `json:"must_change_password"`
-	RegistrationSource *string `json:"registration_source,omitempty"`
-	Locale             string  `json:"locale"`
-	Units              string  `json:"units"`
-	Currency           *string `json:"currency"`
-	Timezone           string  `json:"timezone"`
+	AccountToday       string                    `json:"account_today"`
+	DatePresets        map[string]calendar.Range `json:"date_presets"`
+	UserID             string                    `json:"user_id"`
+	Username           string                    `json:"username"`
+	DisplayName        *string                   `json:"display_name,omitempty"`
+	Email              *string                   `json:"email,omitempty"`
+	IsAdmin            bool                      `json:"is_admin"`
+	EmailVerified      bool                      `json:"email_verified"`
+	HasPassword        bool                      `json:"has_password"`
+	MustChangePassword bool                      `json:"must_change_password"`
+	RegistrationSource *string                   `json:"registration_source,omitempty"`
+	Locale             string                    `json:"locale"`
+	Units              string                    `json:"units"`
+	Currency           *string                   `json:"currency"`
+	Timezone           string                    `json:"timezone"`
 }
 
 // UserProfile holds physiological data for training zone calculations.

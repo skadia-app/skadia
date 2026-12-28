@@ -5,8 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/currencies"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -104,7 +108,11 @@ func (h *Handler) GetMe(w http.ResponseWriter, r *http.Request) {
 func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID string) {
 	user, err := h.DB.GetUserByID(r.Context(), userID)
 	if err != nil {
-		slog.Error("GetMe: user not found", "error", err)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("GetMe: profile read failed", "error", err)
+			httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return
+		}
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
@@ -112,7 +120,10 @@ func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID 
 	if tz == "" {
 		tz = "UTC"
 	}
+	today := calendar.AccountDay(time.Now(), tz)
 	resp := model.MeResponse{
+		AccountToday:       today.Format(time.DateOnly),
+		DatePresets:        calendar.Presets(today),
 		UserID:             user.ID,
 		Username:           user.Username,
 		DisplayName:        user.DisplayName,
@@ -127,7 +138,7 @@ func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID 
 		Currency:           user.Currency,
 		Timezone:           tz,
 	}
-	httputil.WriteJSON(w, http.StatusOK, resp)
+	httputil.WriteJSONNoCache(w, http.StatusOK, resp)
 }
 
 // GetProfile returns the user's physiological profile.

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -228,9 +229,12 @@ func TestGetAndUpdateMeTimezone(t *testing.T) {
 	if getRR.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/me: expected 200, got %d: %s", getRR.Code, getRR.Body.String())
 	}
-	var getResp struct {
-		Timezone string `json:"timezone"`
+	type profileCalendar struct {
+		Timezone     string                    `json:"timezone"`
+		AccountToday string                    `json:"account_today"`
+		Presets      map[string]calendar.Range `json:"date_presets"`
 	}
+	var getResp profileCalendar
 	if err := json.NewDecoder(getRR.Body).Decode(&getResp); err != nil {
 		t.Fatalf("decode GET response: %v", err)
 	}
@@ -248,14 +252,24 @@ func TestGetAndUpdateMeTimezone(t *testing.T) {
 	if patchRR.Code != http.StatusOK {
 		t.Fatalf("PATCH /api/v1/me: expected 200, got %d: %s", patchRR.Code, patchRR.Body.String())
 	}
-	var patchResp struct {
-		Timezone string `json:"timezone"`
-	}
+	var patchResp profileCalendar
 	if err := json.NewDecoder(patchRR.Body).Decode(&patchResp); err != nil {
 		t.Fatalf("decode PATCH response: %v", err)
 	}
 	if patchResp.Timezone != "Europe/Berlin" {
 		t.Fatalf("response timezone = %q, want Europe/Berlin", patchResp.Timezone)
+	}
+
+	for method, rr := range map[string]*httptest.ResponseRecorder{"GET": getRR, "PATCH": patchRR} {
+		if got := rr.Result().Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s /api/v1/me: Cache-Control = %q, want no-store", method, got)
+		}
+	}
+	for _, resp := range []profileCalendar{getResp, patchResp} {
+		today, err := time.Parse(time.DateOnly, resp.AccountToday)
+		if err != nil || !maps.Equal(resp.Presets, calendar.Presets(today)) {
+			t.Errorf("inconsistent profile calendar: %+v", resp)
+		}
 	}
 
 	var stored string
@@ -529,4 +543,24 @@ func TestUpdateMeTimezoneMovesUnknownActivityZone(t *testing.T) {
 	e.checkQueued(t, e.moving)
 	drainQueuedRecompute(t, t.Context(), e.h, e.uid)
 	e.checkDays(t, 25, 100)
+}
+
+func TestGetMeDistinguishesFailedProfileRead(t *testing.T) {
+	pool := fusionTestPool(t)
+	uid := insertTestUser(t, pool)
+	broken := hookedTestPool(t, queryHook{text: "FROM users WHERE id", fail: func(string) bool { return true }})
+	for _, tc := range []struct {
+		pool *pgxpool.Pool
+		user string
+		want int
+	}{
+		{pool, uuid.NewString(), http.StatusUnauthorized}, {broken, uid, http.StatusInternalServerError},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+		w := httptest.NewRecorder()
+		newTestHandler(t, tc.pool).GetMe(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, tc.user)))
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "account_today") {
+			t.Errorf("want %d without a day, got %d: %s", tc.want, w.Code, w.Body.String())
+		}
+	}
 }

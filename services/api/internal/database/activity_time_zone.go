@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
@@ -181,7 +182,7 @@ func (db *DB) AccountNow(ctx context.Context, userID string) (time.Time, error) 
 // midnight in UTC, the form in which readers compare local days. AccountNow
 // and readRequestAccountProfile give the location of an account.
 func CalendarDay(at time.Time) time.Time {
-	return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+	return calendar.Day(at)
 }
 
 // InAccountZone returns an instant in the zone of the account.
