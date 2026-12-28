@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -21,6 +23,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodySize)
 
 	userID := middleware.GetUserID(r.Context())
+	r = r.WithContext(dbaccount.As(r.Context(), userID))
 	user, err := h.DB.GetUserByID(r.Context(), userID)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -75,13 +78,15 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// order so concurrent self-deletions serialize cleanly without deadlocks.
 	if user.IsAdmin {
 		var otherAdmins int
-		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FILTER (WHERE id != $1) FROM (
-				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`, userID).Scan(&otherAdmins); err != nil {
+		if err := h.DB.Accounts.InSystem(r.Context(), tx, dbaccount.Admin, func(ctx context.Context) error {
+			return tx.QueryRow(ctx,
+				`SELECT count(*) FILTER (WHERE id != $1) FROM (
+					SELECT id FROM users
+					 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+					 ORDER BY id
+					 FOR UPDATE
+				) locked_admins`, userID).Scan(&otherAdmins)
+		}); err != nil {
 			slog.Error("delete account: count other admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
@@ -174,6 +179,8 @@ func (h *Handler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The verified token selects the account; restoration uses its own rights.
+	r = r.WithContext(dbaccount.As(r.Context(), userID.String()))
 	tag, err := h.DB.Pool.Exec(r.Context(),
 		`UPDATE users SET deleted_at = NULL, is_active = true, pending_approval = false WHERE id = $1`, userID)
 	if database.IsUserPurgeStarted(err) {
