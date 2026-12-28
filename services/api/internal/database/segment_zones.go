@@ -3,7 +3,6 @@ package database
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -384,9 +383,8 @@ func confirmSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, before, after 
 			checked = append(checked, visibleBefore...)
 			checked = append(checked, newlyVisible...)
 		}
-		unchanged, err := sameSegmentCourse(checked)
-		if err != nil || unchanged {
-			return err
+		if sameSegmentCourse(checked) {
+			return nil
 		}
 	}
 	return confirmSegmentZoneOverlapTx(ctx, tx, after.SegmentID, actorID, confirmed)
@@ -445,7 +443,7 @@ func sameSegmentVersionCourseAndValidity(a, b SegmentVersionSnapshotRow) bool {
 	return equalTimePtr(a.ValidFromAt, b.ValidFromAt) &&
 		equalTimePtr(a.ValidUntilAt, b.ValidUntilAt) &&
 		a.ValidityBasis == b.ValidityBasis &&
-		a.TrackGeoJSON == b.TrackGeoJSON &&
+		a.TrackSHA256 == b.TrackSHA256 &&
 		slices.EqualFunc(a.Controls, b.Controls, sameCheckpointArea)
 }
 
@@ -456,47 +454,37 @@ func equalTimePtr(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-// sameSegmentLines reports whether all GeoJSON LineStrings share the same
-// coordinate sequence, forwards or exactly reversed.
-func sameSegmentLines(tracks ...string) (bool, error) {
-	var first [][]float64
-	for i, track := range tracks {
-		var line struct {
-			Coordinates [][]float64 `json:"coordinates"`
-		}
-		if err := json.Unmarshal([]byte(track), &line); err != nil {
-			return false, fmt.Errorf("decode segment version track: %w", err)
-		}
-		if i == 0 {
-			first = line.Coordinates
-			continue
-		}
-		reversed := slices.Clone(line.Coordinates)
-		slices.Reverse(reversed)
-		if !reflect.DeepEqual(line.Coordinates, first) && !reflect.DeepEqual(reversed, first) {
-			return false, nil
+func sameSegmentCourse(versions []SegmentVersionSnapshotRow) bool {
+	for i := 1; i < len(versions); i++ {
+		if !versions[0].sameLine(versions[i].segmentLineSummary) || !slices.EqualFunc(versions[i].Controls, versions[0].Controls, sameCheckpointArea) {
+			return false
 		}
 	}
-	return true, nil
+	return true
 }
 
-// sameSegmentCourse reports whether all versions have the same line, forwards
-// or backwards, and the same controls.
-func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
-	tracks := make([]string, len(versions))
-	for i, version := range versions {
-		tracks[i] = version.TrackGeoJSON
-	}
-	same, err := sameSegmentLines(tracks...)
-	if err != nil || !same {
-		return same, err
-	}
-	for i := 1; i < len(versions); i++ {
-		if !slices.EqualFunc(versions[i].Controls, versions[0].Controls, sameCheckpointArea) {
-			return false, nil
+func (s SegmentVersionSnapshot) currentLine(at time.Time) *SegmentVersionSnapshotRow {
+	for i := range s.Versions {
+		v := &s.Versions[i]
+		if v.MatchingContractKey == CourseGPSV1Key && v.MatchingContractVersion == CourseGPSV1Version && v.ValidityBasis != "rollback_retired" &&
+			(v.ValidFromAt == nil || !v.ValidFromAt.After(at)) && (v.ValidUntilAt == nil || v.ValidUntilAt.After(at)) {
+			return v
 		}
 	}
-	return true, nil
+	return nil
+}
+
+// A private course can become visible later. Drop a stale confirmation even
+// when this transaction does not have to ask about a zone.
+func clearChangedCourseConfirmationTx(ctx context.Context, tx pgx.Tx, before, after SegmentVersionSnapshot, at time.Time) error {
+	old, next := before.currentLine(at), after.currentLine(at)
+	if old == nil && next == nil || old != nil && next != nil && old.sameLine(next.segmentLineSummary) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM segment_zone_confirmations WHERE segment_id=$1`, after.SegmentID); err != nil {
+		return fmt.Errorf("clear segment course confirmation: %w", err)
+	}
+	return nil
 }
 
 func sameCheckpointArea(a, b model.CheckpointControl) bool {

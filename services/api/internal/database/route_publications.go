@@ -379,7 +379,7 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
 		return "", "", err
 	}
-	return segmentID, versionID, nil
+	return segmentID, versionID, UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
 }
 
 func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, input RouteDerivedCourseInput, segmentID, continueFromVersionID string) (string, map[string]any, error) {

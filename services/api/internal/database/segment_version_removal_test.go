@@ -125,13 +125,13 @@ func (p *deadlockPauseTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ 
 
 type deadlockPauseKey struct{}
 
-// Forces a real PostgreSQL 40P01 deadlock between RemoveSegmentVersion (holding
+// Forces a real PostgreSQL 40P01 deadlock between a timeline writer (holding
 // segments FOR UPDATE, waiting on segment_efforts FOR NO KEY UPDATE) and a
 // concurrent transaction (holding segment_efforts FOR NO KEY UPDATE, waiting on
 // segments FOR KEY SHARE). Verifies that without retry (attempts=1) the call
-// fails with IsDeadlock, and with RemoveSegmentVersion's retry it succeeds.
+// fails with IsDeadlock, and with the shared retry it succeeds.
 func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
-	runScenario := func(t *testing.T, attempts int) error {
+	runScenario := func(t *testing.T, attempts int, op string) error {
 		t.Helper()
 		ctx := t.Context()
 		adminDB, ownerID := segmentPRTestDB(t)
@@ -148,8 +148,9 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			t.Fatalf("create v2: %v", err)
 		}
 		v2ID := latestSegmentVersionID(t, adminDB, segID)
+		patchDay := changedSinceDaysAgo(3, false).ValidFromDay
 
-		// Seed an active activity and effort on v2 so RemoveSegmentVersion locks it.
+		// Seed an active activity and effort on v2 so timeline writer locks it.
 		actID := uuid.NewString()
 		started := time.Now().UTC().Add(-24 * time.Hour)
 		if _, err := adminDB.Pool.Exec(ctx, `
@@ -166,16 +167,16 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			INSERT INTO segment_efforts (
 				segment_id, segment_version_id, activity_id, user_id,
 				started_at, elapsed_time_s, is_reverse, sport_type, sub_type,
-				leaderboard_sport_type, in_leaderboard
+				leaderboard_sport_type, in_leaderboard, rank_overall
 			)
-			VALUES ($1, $2, $3, $4, $5, 120, false, 'cycling', '', 'cycling', false)
+			VALUES ($1, $2, $3, $4, $5, 120, false, 'cycling', '', 'cycling', false, 7)
 			RETURNING id::text
 		`, segID, v2ID, actID, ownerID, started.Add(5*time.Minute)).Scan(&effortID); err != nil {
 			t.Fatalf("insert effort: %v", err)
 		}
 
-		// Configure the RemoveSegmentVersion pool with a short deadlock_timeout
-		// so PostgreSQL deterministically chooses RemoveSegmentVersion as victim.
+		// Configure the timeline writer pool with a short deadlock_timeout
+		// so PostgreSQL deterministically chooses timeline writer as victim.
 		tracer := &deadlockPauseTracer{
 			targetSQL: "FROM segments s",
 			reached:   make(chan struct{}),
@@ -208,22 +209,31 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Start RemoveSegmentVersion; it acquires segments FOR UPDATE and pauses.
+		// Start timeline writer; it acquires segments FOR UPDATE and pauses.
 		removeDone := make(chan error, 1)
 		go func() {
-			_, err := removeDB.removeSegmentVersion(ctx, segID, v2ID, ownerID, updated.State, attempts)
+			var err error
+			switch op {
+			case "patch":
+				_, err = removeDB.updateSegmentVersion(ctx, segID, v2ID, ownerID, &model.SegmentVersionUpdate{
+					State: updated.State, ValidFromDay: model.OptionalValue(patchDay),
+					TimeZone: model.OptionalValue("UTC"), Note: model.OptionalValue("Moved"),
+				}, attempts)
+			case "remove":
+				_, err = removeDB.removeSegmentVersion(ctx, segID, v2ID, ownerID, updated.State, attempts)
+			}
 			removeDone <- err
 		}()
 
 		select {
 		case <-tracer.reached:
 		case err := <-removeDone:
-			t.Fatalf("RemoveSegmentVersion returned before pausing: %v", err)
+			t.Fatalf("timeline writer returned before pausing: %v", err)
 		case <-time.After(10 * time.Second):
-			t.Fatal("timed out waiting for RemoveSegmentVersion to lock segment")
+			t.Fatal("timed out waiting for timeline writer to lock segment")
 		}
 
-		// Now tx B requests segments FOR KEY SHARE (blocks on RemoveSegmentVersion).
+		// Now tx B requests segments FOR KEY SHARE (blocks on timeline writer).
 		holderPID := txB.Conn().PgConn().PID()
 		txBDone := make(chan error, 1)
 		go func() {
@@ -236,8 +246,8 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 
 		waitForLockWait(t, adminDB, holderPID, "concurrent effort writer")
 
-		// Resume RemoveSegmentVersion -> it reaches lockCurrentEffortsTx, hits
-		// the cycle, and PostgreSQL aborts RemoveSegmentVersion with 40P01.
+		// Resume timeline writer -> it reaches the effort, hits
+		// the cycle, and PostgreSQL aborts timeline writer with 40P01.
 		close(tracer.resume)
 
 		removeErr := <-removeDone
@@ -246,6 +256,15 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 		}
 
 		if attempts > 1 && removeErr == nil {
+			if op == "patch" {
+				var saved bool
+				if err := adminDB.Pool.QueryRow(ctx, `
+					SELECT change_note = 'Moved' AND valid_from_at = $2::date AT TIME ZONE 'UTC'
+					FROM segment_versions WHERE id = $1`, v2ID, patchDay).Scan(&saved); err != nil || !saved {
+					t.Fatalf("retry did not save version start and note: %v", err)
+				}
+				return nil
+			}
 			var basis string
 			if err := adminDB.Pool.QueryRow(ctx, `SELECT validity_basis FROM segment_versions WHERE id = $1`, v2ID).Scan(&basis); err != nil {
 				t.Fatal(err)
@@ -264,18 +283,20 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 		return removeErr
 	}
 
-	t.Run("counter-check without retry fails with deadlock", func(t *testing.T) {
-		err := runScenario(t, 1)
-		if !IsDeadlock(err) {
-			t.Fatalf("attempts=1 error = %v, want PostgreSQL deadlock (40P01)", err)
-		}
-	})
+	for _, op := range []string{"remove", "patch"} {
+		t.Run(op+" counter-check without retry fails with deadlock", func(t *testing.T) {
+			err := runScenario(t, 1, op)
+			if !IsDeadlock(err) {
+				t.Fatalf("attempts=1 error = %v, want PostgreSQL deadlock (40P01)", err)
+			}
+		})
 
-	t.Run("with retry recovers from deadlock and commits cleanly", func(t *testing.T) {
-		if err := runScenario(t, SegmentEffortAttempts); err != nil {
-			t.Fatalf("RemoveSegmentVersion with retry failed: %v", err)
-		}
-	})
+		t.Run(op+" with retry recovers from deadlock and commits cleanly", func(t *testing.T) {
+			if err := runScenario(t, SegmentEffortAttempts, op); err != nil {
+				t.Fatalf("timeline writer with retry failed: %v", err)
+			}
+		})
+	}
 }
 
 // Rejects new version-bound ratings, reports, observations, collection pinned

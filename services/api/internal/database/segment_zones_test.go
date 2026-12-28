@@ -1450,3 +1450,22 @@ func TestConfirmSegmentCourseChangeInPrivacyZone(t *testing.T) {
 		}
 	})
 }
+
+func TestSegmentCourseRepublishedRouteClearsConfirmation(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	f.setZone(t, true)
+	first := f.firstRoute(t, segmentZoneInside, "public")
+	if f.confirmedVersion(t, first.CourseSegmentID) == nil {
+		t.Fatal("missing initial zone confirmation")
+	}
+	input := f.routeVersion(t, first, "private")
+	if _, err := f.db.Pool.Exec(t.Context(), `UPDATE planned_route_snapshots SET geometry=ST_SetSRID(ST_GeomFromGeoJSON($2),4326) WHERE id=$1`, input.RouteSnapshotID, segmentZoneOutside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.PublishRouteSnapshotAsCourse(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	if f.confirmedVersion(t, first.CourseSegmentID) != nil {
+		t.Fatal("confirmation survived a route change")
+	}
+}
