@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"log/slog"
 	"time"
 
@@ -45,30 +44,44 @@ func (h *Handler) RunGDPRArtifactMaintenance(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
+func deferPreviousTransfer(err error, kind, job string) bool {
+	if !errors.Is(err, gdprartifacts.ErrPreviousStore) {
+		return false
+	}
+	slog.Warn("transfer cleanup deferred, restore the original storage configuration to retry", "kind", kind, "job_id", job)
+	return true
+}
+
+func (h *Handler) previousTransferBackend(backend string) bool {
+	return backend != "" && backend != h.gdprArtifactBackendName()
+}
+
+type expiredArtifactJob struct {
+	backend  string
+	id       string
+	userID   string
+	metadata []byte
+	artifact gdprartifacts.Artifact
+}
+
+func (h *Handler) expiredExportJobs(ctx context.Context) ([]expiredArtifactJob, error) {
 	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT id, user_id, metadata
-		FROM background_jobs
-		WHERE job_type = 'gdpr_export'
-		  AND status IN ('completed', 'failed')
-		  AND metadata ? 'artifact'`)
+		SELECT j.id, j.user_id, j.metadata, COALESCE(r.backend,'')
+		FROM background_jobs j
+		LEFT JOIN gdpr_artifact_reservations r ON r.job_id=j.id AND r.user_id::text=j.user_id
+		WHERE j.job_type = 'gdpr_export'
+		  AND j.status IN ('completed', 'failed')
+		  AND j.metadata ? 'artifact'`)
 	if err != nil {
-		return transferDBError("query expired export artifacts failed", "", err)
+		return nil, transferDBError("query expired export artifacts failed", "", err)
 	}
-	type expiredArtifactJob struct {
-		id       string
-		userID   string
-		metadata []byte
-		artifact gdprartifacts.Artifact
-	}
-	var errs []error
 	var expired []expiredArtifactJob
 	now := time.Now()
 	for rows.Next() {
 		var job expiredArtifactJob
-		if err := rows.Scan(&job.id, &job.userID, &job.metadata); err != nil {
+		if err := rows.Scan(&job.id, &job.userID, &job.metadata, &job.backend); err != nil {
 			rows.Close()
-			return transferDBError("read expired exports failed", "", err)
+			return nil, transferDBError("read expired exports failed", "", err)
 		}
 		meta, err := gdprartifacts.DecodeJobMetadata(job.metadata)
 		if err != nil {
@@ -83,11 +96,27 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return transferDBError("read expired exports failed", "", err)
+		return nil, transferDBError("read expired exports failed", "", err)
 	}
+	return expired, nil
+}
+
+func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
+	expired, err := h.expiredExportJobs(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
 	for _, job := range expired {
+		if h.previousTransferBackend(job.backend) {
+			deferPreviousTransfer(gdprartifacts.ErrPreviousStore, "export", job.id)
+			continue
+		}
 		prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: job.userID, JobID: job.id}
 		if err := gdprartifacts.CleanupJob(ctx, h.ArtifactStore, prefix, job.artifact.Objects...); err != nil {
+			if deferPreviousTransfer(err, "export", job.id) {
+				continue
+			}
 			slog.Warn("export cleanup pending", "job_id", job.id, "reason", err)
 			errs = append(errs, err)
 			continue
@@ -207,25 +236,21 @@ func (h *Handler) clearExportArtifactCleanupPending(ctx context.Context, jobID, 
 
 func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Context) error {
 	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT j.id::text, j.user_id::text, COALESCE(j.metadata, '{}'::jsonb)
+		SELECT j.id::text, j.user_id::text, COALESCE(j.metadata, '{}'::jsonb), COALESCE(r.backend,'')
 		FROM background_jobs j
+		LEFT JOIN gdpr_artifact_reservations r ON r.job_id=j.id AND r.user_id::text=j.user_id
 		WHERE j.job_type = 'gdpr_export'
 		  AND j.status IN ('failed', 'cancelled')
 		  AND NOT (COALESCE(j.metadata, '{}'::jsonb) ? 'artifact')
 		  AND (
 		    COALESCE(j.metadata, '{}'::jsonb) ? 'pending_artifact_cleanup'
-		    OR EXISTS (
-		      SELECT 1
-		      FROM gdpr_artifact_reservations r
-		      WHERE r.job_id = j.id::uuid
-		        AND r.user_id = j.user_id::uuid
-		        AND r.released_at IS NULL
-		    )
+		    OR (r.job_id IS NOT NULL AND r.released_at IS NULL)
 		  )`)
 	if err != nil {
 		return transferDBError("query failed exports without metadata failed", "", err)
 	}
 	type staleExport struct {
+		backend  string
 		id       string
 		userID   string
 		metadata []byte
@@ -234,7 +259,7 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 	var jobs []staleExport
 	for rows.Next() {
 		var job staleExport
-		if err := rows.Scan(&job.id, &job.userID, &job.metadata); err != nil {
+		if err := rows.Scan(&job.id, &job.userID, &job.metadata, &job.backend); err != nil {
 			rows.Close()
 			return transferDBError("read failed exports failed", "", err)
 		}
@@ -245,6 +270,10 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 		return transferDBError("read failed exports failed", "", err)
 	}
 	for _, job := range jobs {
+		if h.previousTransferBackend(job.backend) {
+			deferPreviousTransfer(gdprartifacts.ErrPreviousStore, "export", job.id)
+			continue
+		}
 		prefix := pendingArtifactCleanupPrefix(job.metadata, job.userID, job.id)
 		if err := gdprartifacts.CleanupJob(ctx, h.ArtifactStore, prefix); err != nil {
 			slog.Warn("export cleanup pending", "job_id", job.id, "reason", err)

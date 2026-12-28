@@ -598,3 +598,26 @@ func TestExpiredImportArtifactCleanupKeepsMetadataWhenDeleteFails(t *testing.T) 
 		t.Fatalf("staged artifact vanished although its delete failed: %v", err)
 	}
 }
+
+func TestImportMaintenanceRetainsPreviousStore(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := createArtifactExportUser(t, pool)
+	job, store, ref := expiredImportArtifactJobForTest(t, ctx, pool, user)
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store.LocalStore}
+	if _, err := pool.Exec(ctx, `UPDATE background_jobs SET metadata=jsonb_set(metadata,'{artifact,objects,0}',
+ (metadata #> '{artifact,objects,0}') || jsonb_build_object('backend','s3','bucket','previous','key',$2::text))
+ WHERE id=$1`, job, user+"/"+job+"/"+ref.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hasArtifact, expired, released, _ := importArtifactCleanupState(t, ctx, pool, job)
+	if !hasArtifact || expired || released {
+		t.Fatal("retired a reference or reservation for a previous store")
+	}
+	if stat, err := store.Stat(ctx, ref); err != nil || stat.State != gdprartifacts.ObjectPresent {
+		t.Fatalf("current store touched: %v, %v", stat.State, err)
+	}
+}

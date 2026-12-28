@@ -221,3 +221,38 @@ func TestCleanupJobAbortReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanupJobPreviousBucketOrPrefix(t *testing.T) {
+	for _, kind := range []string{"import", "export"} {
+		t.Run(kind, func(t *testing.T) {
+			c := newFakeS3Client()
+			spec := localObjectSpec("example.zip")
+			p := ArtifactPrefix{Kind: kind, UserID: spec.UserID, JobID: spec.JobID}
+			cfg := S3Config{ImportBucket: "current", ImportPrefix: "imports", ExportBucket: "current", ExportPrefix: "exports"}
+			store := newS3StoreForTest(c, cfg)
+			key := kind + "s/" + p.UserID + "/" + p.JobID + "/" + spec.Name
+			ref := ObjectRef{Backend: "s3", Bucket: "current", Key: key, Role: spec.Role, Name: spec.Name, ContentType: spec.ContentType, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: kind, UserID: p.UserID, JobID: p.JobID}
+			c.objects["current/"+key] = []byte("example")
+			prev := ref
+			prev.Bucket = "old"
+			if err := CleanupJob(t.Context(), store, p, ref, prev); !errors.Is(err, ErrPreviousStore) {
+				t.Fatalf("old bucket: %v", err)
+			}
+			prev = ref
+			prev.Key = "old/" + prev.Key
+			if err := CleanupJob(t.Context(), store, p, prev); !errors.Is(err, ErrPreviousStore) {
+				t.Fatalf("old prefix: %v", err)
+			}
+			prev.UserID = localObjectSpec("other.zip").UserID
+			if err := CleanupJob(t.Context(), store, p, prev); err == nil || errors.Is(err, ErrPreviousStore) {
+				t.Fatalf("wrong account: %v", err)
+			}
+			if len(c.objects) != 1 {
+				t.Fatal("object removed before scope confirmation")
+			}
+			if err := CleanupJob(t.Context(), store, p, ref); err != nil || len(c.objects) != 0 {
+				t.Fatalf("matching store: %v", err)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
@@ -151,10 +152,14 @@ func (h *Handler) releaseGDPRArtifactCapacity(ctx context.Context, jobID, userID
 	if h == nil || h.DB == nil || h.DB.Pool == nil {
 		return nil
 	}
+	return releaseArtifactReservation(ctx, h.DB.Pool, jobID, userID, committedBytes)
+}
+
+func releaseArtifactReservation(ctx context.Context, q database.Querier, jobID, userID string, committedBytes int64) error {
 	if committedBytes < 0 {
 		committedBytes = 0
 	}
-	_, err := h.DB.Pool.Exec(ctx, `
+	_, err := q.Exec(ctx, `
 		UPDATE gdpr_artifact_reservations r
 		SET committed_bytes = $3,
 		    released_at = COALESCE(r.released_at, NOW()),
