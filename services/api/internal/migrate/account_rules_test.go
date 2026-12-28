@@ -192,9 +192,11 @@ func registerIntermediateTables(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	var shared []byte
 	err = pool.QueryRow(ctx, `SELECT rules FROM skadia_rules.predicate_revision
-        CROSS JOIN (VALUES
-            ($1::jsonb),
-            (jsonb_set($1::jsonb, '{segment_versions,content}',
+        CROSS JOIN (SELECT replace($1::jsonb::text,'FROM public.skadia_accounts WHERE deleted_at IS NOT NULL',
+            'FROM users WHERE deleted_at IS NOT NULL')::jsonb AS prior) initial
+        CROSS JOIN LATERAL (VALUES
+            ($1::jsonb), (prior),
+            (jsonb_set(prior, '{segment_versions,content}',
                 ($1::jsonb #> '{segment_versions,content}') - 'climb_type' - 'terrain_type'))
         ) AS revisions(rules)
         WHERE md5(rules::text) = digest`, current).Scan(&shared)

@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // LibraryDirs reserves the roots of other stores that can share a bucket.
@@ -27,7 +29,17 @@ func (dirs LibraryDirs) Reserved(name string) bool {
 
 // LibraryDirTaken also considers archived and pending files under earlier
 // names. The caller serializes name assignments through commit.
-func LibraryDirTaken(ctx context.Context, q database.Querier, base, userID, name string) (bool, error) {
+func LibraryDirTaken(ctx context.Context, tx pgx.Tx, base, userID, name string) (bool, error) {
+	var taken bool
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Admin, func(ctx context.Context) error {
+		var err error
+		taken, err = libraryDirTaken(ctx, tx, base, userID, name)
+		return err
+	})
+	return taken, err
+}
+
+func libraryDirTaken(ctx context.Context, q pgx.Tx, base, userID, name string) (bool, error) {
 	rows, err := q.Query(ctx, `SELECT library_dir_name, 'local' FROM users WHERE id <> $1 AND library_dir_name IS NOT NULL
  UNION ALL SELECT storage_path,storage_backend FROM user_files WHERE user_id <> $1`, userID)
 	if err != nil {

@@ -12,7 +12,8 @@ DECLARE
 BEGIN
     INSERT INTO users(id,username,registration_source) SELECT id,id::text,'test' FROM subjects WHERE n<=2;
     SELECT string_agg(quote_literal(id),',') INTO id_list FROM subjects WHERE n<=2;
-    PERFORM pg_temp.check_rows(skadia_db_role('skadia_request'),'SELECT * FROM skadia_accounts WHERE id IN ('||id_list||')',-1);
+    PERFORM pg_temp.check_rows(skadia_db_role('skadia_request'),'SELECT * FROM skadia_accounts WHERE id IN ('||id_list||')',2);
+    PERFORM pg_temp.check_rows(skadia_db_role('skadia_request'),'DELETE FROM skadia_accounts WHERE false',-1);
     FOR a IN SELECT id FROM subjects WHERE n<=2 LOOP
         PERFORM set_config('app.current_user_id',a.id::text,true);
         PERFORM pg_temp.check_rows(actor,'SELECT * FROM skadia_accounts WHERE id IN ('||id_list||')',2);

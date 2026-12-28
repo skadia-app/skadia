@@ -56,7 +56,7 @@ func (db *DB) ForEachUser(ctx context.Context, fn func(userID string) error) err
 
 // ListActiveUserIDs returns the IDs of all active users.
 func (db *DB) ListActiveUserIDs(ctx context.Context) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT id FROM users WHERE is_active = true AND deleted_at IS NULL`)
+	rows, err := db.Pool.Query(ctx, `SELECT id FROM public.skadia_accounts WHERE is_active = true AND deleted_at IS NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("list active user ids: %w", err)
 	}
@@ -820,7 +820,7 @@ func (db *DB) CreateInvitedUserSeeded(ctx context.Context, email, username, regi
 func (db *DB) CheckUsernameCollision(ctx context.Context, username, excludeUserID string) (bool, error) {
 	var exists bool
 	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM users WHERE username = $1 AND id != $2 AND deleted_at IS NULL)`,
+		`SELECT EXISTS(SELECT 1 FROM public.skadia_accounts WHERE username = $1 AND id != $2 AND deleted_at IS NULL)`,
 		username, excludeUserID).Scan(&exists)
 	return exists, err
 }
