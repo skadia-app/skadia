@@ -221,6 +221,14 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 				}, attempts)
 			case "remove":
 				_, err = removeDB.removeSegmentVersion(ctx, segID, v2ID, ownerID, updated.State, attempts)
+			default:
+				change := segmentCorrection
+				if op == "dated" {
+					change = changedSinceDaysAgo(1, false)
+				}
+				_, err = removeDB.changeSegmentCourse(ctx, segID, ownerID, model.SegmentCourseUpdate{
+					State: updated.State, GeoJSONTrack: segmentZoneOutside, VersionChange: change, PrivacyZoneConfirmed: true,
+				}, attempts)
 			}
 			removeDone <- err
 		}()
@@ -269,6 +277,13 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			if err := adminDB.Pool.QueryRow(ctx, `SELECT validity_basis FROM segment_versions WHERE id = $1`, v2ID).Scan(&basis); err != nil {
 				t.Fatal(err)
 			}
+			if op == "dated" {
+				var count int
+				if err := adminDB.Pool.QueryRow(ctx, `SELECT count(*) FROM segment_versions WHERE segment_id=$1 AND validity_basis <> 'rollback_retired'`, segID).Scan(&count); err != nil || count != 3 || basis == "rollback_retired" {
+					t.Fatalf("dated retry: count=%d basis=%s: %v", count, basis, err)
+				}
+				return nil
+			}
 			if basis != "rollback_retired" {
 				t.Fatalf("after retry: v2 validity_basis = %q, want rollback_retired", basis)
 			}
@@ -283,7 +298,7 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 		return removeErr
 	}
 
-	for _, op := range []string{"remove", "patch"} {
+	for _, op := range []string{"remove", "patch", "correction", "dated"} {
 		t.Run(op+" counter-check without retry fails with deadlock", func(t *testing.T) {
 			err := runScenario(t, 1, op)
 			if !IsDeadlock(err) {

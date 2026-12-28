@@ -495,3 +495,13 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 		t.Fatalf("POST /admin/streams/dedup/apply with admin:full key status=%d, want 400 (passed scope gate); body=%s", rrApplyFull.Code, rrApplyFull.Body.String())
 	}
 }
+
+func TestAPIScopePolicy_SegmentCourseFollowsSegmentEdits(t *testing.T) {
+	policy := middleware.DefaultAPIScopePolicy()
+	for _, suffix := range []string{"", "/course"} {
+		key := middleware.RouteKey{Method: http.MethodPut, Pattern: middleware.NormalizeChiPattern("/api/v1/segments/{id}" + suffix)}
+		if _, ok := policy[key]; ok {
+			t.Errorf("%s must stay session only", key.Pattern)
+		}
+	}
+}

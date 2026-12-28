@@ -685,6 +685,7 @@ required      PUT    /api/v1/routes/{id}/photos/reorder
 required      PUT    /api/v1/routes/{id}/tags
 required      PUT    /api/v1/routing/profiles/{id}
 required      PUT    /api/v1/segments/{id}
+required      PUT    /api/v1/segments/{id}/course
 required      PUT    /api/v1/settings/enrichment
 required      PUT    /api/v1/settings/file-schemas/{type}
 required      PUT    /api/v1/settings/heatmap

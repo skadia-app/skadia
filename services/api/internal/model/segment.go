@@ -10,6 +10,8 @@ import (
 )
 
 type Segment struct {
+	CourseEditable            *bool             `json:"course_editable,omitempty"`
+	CourseLockedReason        string            `json:"course_locked_reason,omitempty"`
 	State                     string            `json:"state,omitempty"`
 	VersionsReadOnly          bool              `json:"versions_read_only,omitempty"`
 	CurrentVersionValidFromAt *time.Time        `json:"current_version_valid_from_at,omitempty"`
@@ -136,6 +138,14 @@ type SegmentVersionChange struct {
 	TimeZone     string  `json:"time_zone,omitempty"`
 	Comparable   *bool   `json:"comparable,omitempty"`
 	Note         *string `json:"note,omitempty"`
+}
+
+// SegmentCourseUpdate replaces the whole line in the current or a new period.
+type SegmentCourseUpdate struct {
+	State                string                `json:"state"`
+	GeoJSONTrack         string                `json:"geojson_track"`
+	VersionChange        *SegmentVersionChange `json:"version_change,omitempty"`
+	PrivacyZoneConfirmed bool                  `json:"privacy_zone_confirmed,omitempty"`
 }
 
 // SegmentVersionUpdate changes the start day and/or note of one segment version.

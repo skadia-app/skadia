@@ -50,7 +50,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/object_access.go:validateObjectAccessScopeForShare":                  contentOwn,
 	"internal/database/target_access.go:ValidateObjectAccessScopeForTargetOwner":            contentOwn,
 	"internal/database/segment_versioning.go:trustedSegmentVersionCompatibilityEvidenceTx":  contentOwn,
-	"internal/database/segment_versioning.go:createSegmentFollowUpVersionTx":                contentOwn,
+	"internal/database/segment_versioning.go:insertSegmentVersionTx":                        contentOwn,
 	"internal/database/segment_versioning.go:loadSegmentVersionTimelineTx":                  contentOwn,
 	"internal/database/segment_versioning.go:loadSegmentRemovalOwnerStateTx":                contentOwn,
 	"internal/database/segment_state.go:readSegmentEditState":                               contentOwn,

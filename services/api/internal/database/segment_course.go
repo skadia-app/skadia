@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // SegmentCourseInvalid is also a fixed, translatable file import diagnostic.
@@ -81,4 +84,104 @@ func newSegmentCourse(ctx context.Context, q Querier, raw string) (segmentCourse
 	}
 	err = c.validate(ctx, q)
 	return c, err
+}
+
+type SegmentCourseLocked string
+
+func (e SegmentCourseLocked) Error() string { return "segment course cannot be edited: " + string(e) }
+
+func segmentCourseField(oldM, newM float64) model.SegmentFieldChange {
+	return model.SegmentFieldChange{Field: "course", Concerns: model.SegmentChangeConcernsWay, Old: oldM, New: newM}
+}
+
+func setSegmentCourseDistanceTx(ctx context.Context, tx pgx.Tx, id string, distance float64) error {
+	if _, err := tx.Exec(ctx, `UPDATE segments SET distance_m=$2,elevation_gain_m=NULL WHERE id=$1`, id, distance); err != nil {
+		return fmt.Errorf("save segment course length: %w", err)
+	}
+	return nil
+}
+
+// A nil course means the submitted line is already current. Check that
+// before applying the length and point limits to legacy courses.
+func changedSegmentCourse(ctx context.Context, tx pgx.Tx, raw string, active segmentLineSummary) (*segmentCourse, error) {
+	course, err := decodeSegmentCourse(raw)
+	if err != nil {
+		return nil, err
+	}
+	// Different point counts rule out both directions without asking the
+	// database to parse or hash a potentially oversized submission.
+	if course.points == active.pointCount {
+		var digest string
+		if err := tx.QueryRow(ctx, `SELECT `+segmentTrackHashSQL("ST_SetSRID(ST_GeomFromGeoJSON($1),4326)"), course.track).Scan(&digest); err != nil {
+			return nil, fmt.Errorf("compare segment course: %w", err)
+		}
+		switch digest {
+		case active.TrackSHA256:
+			return nil, nil
+		case active.reverseSHA256:
+			return nil, SegmentCourseInvalid("reversed")
+		}
+	}
+	if err := course.validate(ctx, tx); err != nil {
+		return nil, err
+	}
+	return &course, nil
+}
+
+// ChangeSegmentCourse checks the complete proposed line under the owner lock.
+// A replay of today's line succeeds even for a legacy course below the limit.
+func (db *DB) ChangeSegmentCourse(ctx context.Context, id, user string, request model.SegmentCourseUpdate) (*model.UpdatedSegment, error) {
+	return db.changeSegmentCourse(ctx, id, user, request, SegmentEffortAttempts)
+}
+
+func (db *DB) changeSegmentCourse(ctx context.Context, id, user string, request model.SegmentCourseUpdate, attempts int) (*model.UpdatedSegment, error) {
+	return db.mutateSegmentTimeline(ctx, id, user, attempts, func(tx pgx.Tx) (*string, error) {
+		return db.applySegmentCourseChangeTx(ctx, tx, id, user, request)
+	})
+}
+
+func (db *DB) applySegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, id, user string, request model.SegmentCourseUpdate) (*string, error) {
+	_, state, now, err := lockOwnerSegmentWithStateTx(ctx, tx, id, user, request.State)
+	if err != nil {
+		return nil, err
+	}
+	if state.courseLockedReason != "" {
+		return nil, SegmentCourseLocked(state.courseLockedReason)
+	}
+	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	active := before.currentLine(now)
+	if active == nil {
+		return nil, errNoSegmentVersionToday
+	}
+	course, err := changedSegmentCourse(ctx, tx, request.GeoJSONTrack, active.segmentLineSummary)
+	if err != nil || course == nil {
+		return nil, err
+	}
+	change, err := parseSegmentVersionChange(request.VersionChange)
+	if err != nil {
+		return nil, err
+	}
+	if !change.answered {
+		return nil, segmentChangeKindRequiredTx(ctx, tx, id, state, segmentChange{way: true, fields: []model.SegmentFieldChange{segmentCourseField(active.DistanceM, course.distance)}})
+	}
+	if err := validateNewSegmentVersionStart(state, change, now); err != nil {
+		return nil, err
+	}
+	if err := setSegmentCourseDistanceTx(ctx, tx, id, course.distance); err != nil {
+		return nil, err
+	}
+	operation := "course_change"
+	if !change.newVersion {
+		operation = "course_correction"
+	}
+	res, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+		SegmentID: id, ActorUserID: user, Now: now, Before: before, Operation: operation, Reason: operation,
+		TrackGeoJSON: course.track, CourseOnly: true, Correction: !change.newVersion,
+		ValidFromAt: change.validFromAt, ChangeNote: change.note, EquivalenceDecision: change.equivalenceDecision,
+		Recalculate: true, PrivacyZoneConfirmed: request.PrivacyZoneConfirmed,
+	})
+	return res.RecalculationRunID, err
 }

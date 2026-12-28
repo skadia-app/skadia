@@ -21,6 +21,7 @@ var (
 
 type segmentEditState struct {
 	token              string
+	courseLockedReason string
 	readOnly           bool
 	currentValidFromAt *time.Time
 }
@@ -36,8 +37,16 @@ func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID 
 		SELECT s.allowed_predicates, s.segment_type_meta,
 		       jsonb_build_array(s.segment_type, s.bidirectional, s.terrain_type, s.climb_type, s.elevation_kind,
 		                         s.visibility, s.access_scope_id, periods.versions),
-		       NOT COALESCE(periods.current, false) OR COALESCE(periods.future, false),
+		       periods.read_only,
 		       periods.current_valid_from_at,
+		       CASE WHEN s.segment_type = 'lap' THEN 'lap'
+		            WHEN s.course_kind = 'checkpoint_sequence' THEN 'checkpoint'
+		            WHEN `+ImportedLiftSQL("s")+` THEN 'map_lift'
+		            WHEN EXISTS (SELECT FROM route_course_publications pub
+		                         WHERE pub.course_segment_id = s.id AND pub.publication_state = 'published'
+		                           AND pub.retired_at IS NULL) THEN 'from_route'
+		            WHEN periods.read_only THEN 'read_only'
+		            ELSE '' END,
 		       COALESCE((
 		         SELECT array_agg(sv.id::text ORDER BY sv.id)
 		         FROM segment_versions sv
@@ -49,8 +58,8 @@ func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID 
 		  SELECT jsonb_agg(jsonb_build_array(sv.id, extract(epoch FROM sv.valid_from_at),
 		                     extract(epoch FROM sv.valid_until_at), sv.change_note, gv.group_id,
 		                     sv.reversed, (`+segmentVersionValidAtSQL("instant.at")+`)) ORDER BY sv.id) AS versions,
-		         bool_or(`+segmentVersionValidAtSQL("instant.at")+`) AS current,
-		         bool_or(sv.valid_from_at > instant.at) AS future,
+		         NOT COALESCE(bool_or(`+segmentVersionValidAtSQL("instant.at")+`),false)
+               OR COALESCE(bool_or(sv.valid_from_at > instant.at),false) AS read_only,
 		         MAX(sv.valid_from_at) FILTER (WHERE `+segmentVersionValidAtSQL("instant.at")+`) AS current_valid_from_at
 		  FROM segment_versions sv
 		  CROSS JOIN (SELECT COALESCE($4::timestamptz, NOW()) AS at) instant
@@ -58,7 +67,7 @@ func readSegmentEditState(ctx context.Context, q dbQueryer, segmentID, viewerID 
 		  WHERE sv.segment_id = s.id AND `+segmentTimelineFilterSQL()+`
 		) periods
 		WHERE s.id = $1 AND ($3 OR s.created_by = NULLIF($2,'')::uuid)
-	`, segmentID, viewerID, admin, at).Scan(&rawPredicates, &meta, &values, &state.readOnly, &state.currentValidFromAt, &retiredIDs)
+	`, segmentID, viewerID, admin, at).Scan(&rawPredicates, &meta, &values, &state.readOnly, &state.currentValidFromAt, &state.courseLockedReason, &retiredIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, nil
 	}

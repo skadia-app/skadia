@@ -21,12 +21,11 @@ func mountSegmentRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler
 	r.Post("/segments/import-lifts", h.ImportLiftsFromOSM)
 	r.With(middleware.RateLimitPerUser(authRL, "segment-enrichment:", 30.0/60, 5)).
 		Post("/segments/enrichment-suggest", h.EnrichmentSuggest)
-	r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10)).
-		Put("/segments/{id}", h.UpdateSegment)
-	r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10)).
-		Patch("/segments/{id}/versions/{version}", h.PatchSegmentVersion)
-	r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10)).
-		Delete("/segments/{id}/versions/{version}", h.DeleteSegmentVersion)
+	edit := r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10))
+	edit.Put("/segments/{id}", h.UpdateSegment)
+	edit.Put("/segments/{id}/course", h.UpdateSegmentCourse)
+	edit.Patch("/segments/{id}/versions/{version}", h.PatchSegmentVersion)
+	edit.Delete("/segments/{id}/versions/{version}", h.DeleteSegmentVersion)
 	r.Delete("/segments/{id}", h.DeleteSegment)
 	r.Post("/segments/{id}/recompute", h.RecomputeSegment)
 	r.Post("/segments/{id}/publish", h.PublishSegment)

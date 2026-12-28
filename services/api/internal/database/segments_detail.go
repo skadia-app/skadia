@@ -98,6 +98,10 @@ func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isA
 		if err != nil {
 			return nil, err
 		}
+		if s.CreatedBy == userID {
+			s.CourseLockedReason = state.courseLockedReason
+			s.CourseEditable = new(state.courseLockedReason == "")
+		}
 		s.State, s.VersionsReadOnly, s.CurrentVersionValidFromAt = state.token, state.readOnly, state.currentValidFromAt
 	}
 	if opts.IncludeControls {
