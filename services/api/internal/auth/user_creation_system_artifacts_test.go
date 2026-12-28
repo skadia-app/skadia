@@ -122,7 +122,7 @@ func newDBBackedAuthHandler(t *testing.T, db *database.DB, overrides map[string]
 		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
 		AppURL:         values["app.url"],
 	}
-	return NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxSecrets), middleware.NewRateLimiter(context.Background()), context.Background())
+	return NewHandler(db, cfg, st, NewMailerWithDB(db, st, testOutboxSecrets), middleware.NewRateLimiter(t.Context()), t.Context())
 }
 
 func assertUserSystemArtifacts(t *testing.T, db *database.DB, userID string) {
@@ -385,6 +385,9 @@ func TestTokenFailureRollsBackPasswordUserWithEmailToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("CreateUserWithPasswordAndEmailTokenSeeded succeeded with colliding token hash")
 	}
+	if strings.Contains(err.Error(), "seed user artifacts") {
+		t.Errorf("token failure reported as a seeder failure: %v", err)
+	}
 	if !strings.Contains(err.Error(), "create email token: insert") {
 		t.Fatalf("error = %v, want token insert failure", err)
 	}
@@ -506,6 +509,9 @@ func TestSeedFailureRollsBackOAuthUser(t *testing.T) {
 		true, false, seedArtifactsThenFail(t, &seenUserID))
 	if err == nil {
 		t.Fatal("GetOrCreateUserByOAuthSeeded succeeded with failing seeder")
+	}
+	if strings.Count(err.Error(), "seed user artifacts") != 1 {
+		t.Errorf("expected a single seeder error context, got %v", err)
 	}
 	if isNew {
 		t.Fatal("GetOrCreateUserByOAuthSeeded reported a new user after seeder failure")

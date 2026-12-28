@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -224,6 +225,8 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 		h.socialError(w, r, frontendURL, "internal_error")
 		return
 	}
+
+	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
 
 	// Check is_active (C6).
 	if !user.IsActive {

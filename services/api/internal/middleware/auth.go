@@ -18,6 +18,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -285,7 +286,7 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 	if j.db != nil && j.db.Pool != nil {
 		var active bool
 		var deleted bool
-		err := j.db.Pool.QueryRow(r.Context(),
+		err := j.db.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.SignIn),
 			`SELECT is_active, deleted_at IS NOT NULL, is_admin, email_verified, must_change_password
 			   FROM users
 			  WHERE id = $1`,
@@ -366,7 +367,7 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 		mustChangePW  bool
 	)
 
-	err := j.db.Pool.QueryRow(r.Context(), `
+	err := j.db.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.SignIn), `
 		SELECT k.id::text, k.user_id::text, k.scopes, k.expires_at, k.revoked_at,
 		       u.is_active, u.deleted_at IS NOT NULL, u.is_admin, u.email_verified, u.must_change_password
 		  FROM user_api_keys k

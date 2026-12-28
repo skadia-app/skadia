@@ -37,6 +37,12 @@ func GovernanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr s
 		), '{}'::text[])`
 }
 
+// GovernancePermissionSQL tests one permission using the same effective rights
+// as object updates and generated shared-object rules.
+func GovernancePermissionSQL(targetKind, targetIDExpr, actorUserExpr, permissionExpr string) string {
+	return permissionExpr + " = ANY(" + GovernanceEffectivePermissionsSQL(targetKind, targetIDExpr, actorUserExpr) + ")"
+}
+
 func GovernanceReportPermissionsExprSQL(targetKindExpr, targetIDExpr, actorUserExpr string) string {
 	return `COALESCE(ARRAY(
 		SELECT DISTINCT permission.permission

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ExchangeCode handles POST /auth/exchange-code.
@@ -21,26 +22,20 @@ func (h *Handler) ExchangeCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codeHash := HashToken(req.Code)
+	h.finishCodeExchange(w, r, HashToken(req.Code), h.issueTokensAndRespond)
+}
+
+func (h *Handler) finishCodeExchange(w http.ResponseWriter, r *http.Request, codeHash string, issue func(http.ResponseWriter, *http.Request, *model.User)) {
 	userID, _, _, err := h.DB.ConsumeAuthCode(r.Context(), codeHash)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired code"})
 		return
 	}
 
-	// Check is_active after code consumption (C6).
-	user, err := h.DB.GetUserByID(r.Context(), userID.String())
-	if err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
+	r, user, reason := h.sessionUser(r, userID.String())
+	if reason != "" {
+		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": reason})
 		return
 	}
-	if !user.IsActive {
-		errCode := "account_inactive"
-		if user.PendingApproval {
-			errCode = "account_pending_approval"
-		}
-		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": errCode})
-		return
-	}
-	h.issueTokensAndRespond(w, r, user)
+	issue(w, r, user)
 }

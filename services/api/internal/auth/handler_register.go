@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -40,11 +41,11 @@ func (h *Handler) isBootstrapMode(ctx context.Context) (bool, error) {
 	if h.DB == nil || h.DB.Pool == nil {
 		return false, nil
 	}
-	var count int
-	if err := h.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM users WHERE deleted_at IS NULL").Scan(&count); err != nil {
+	hasUsers, err := h.DB.HasActiveUsers(ctx)
+	if err != nil {
 		return false, err
 	}
-	return count == 0, nil
+	return !hasUsers, nil
 }
 
 // Register handles POST /auth/register.
@@ -346,6 +347,8 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired token"})
 		return
 	}
+
+	r = r.WithContext(dbaccount.As(r.Context(), userID.String()))
 
 	if err := h.DB.SetEmailVerified(r.Context(), userID.String()); err != nil {
 		slog.Error("set email verified failed", "error", err)

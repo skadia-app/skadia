@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // --- Refresh Tokens ---
@@ -32,12 +34,18 @@ func (db *DB) CreateRefreshToken(ctx context.Context, userID, familyID, tokenHas
 // Returns (userID, familyID, createdAt, error).
 // If pgx.ErrNoRows: token was already revoked (reuse) or doesn't exist.
 func (db *DB) RotateRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, string, time.Time, error) {
+	var err error
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM refresh_tokens WHERE token_hash = $1 AND NOT revoked AND expires_at > NOW()`, tokenHash)
+	if err != nil {
+		return uuid.Nil, "", time.Time{}, err
+	}
+
 	var (
 		userID    uuid.UUID
 		familyID  string
 		createdAt time.Time
 	)
-	err := db.Pool.QueryRow(ctx,
+	err = db.Pool.QueryRow(ctx,
 		`UPDATE refresh_tokens SET revoked = true
 		 WHERE token_hash = $1 AND revoked = false AND expires_at > NOW()
 		 RETURNING user_id, family_id, created_at`,
@@ -54,7 +62,16 @@ func (db *DB) RotateRefreshToken(ctx context.Context, tokenHash string) (uuid.UU
 
 // RevokeTokenFamily revokes ALL tokens in a family (reuse detection).
 func (db *DB) RevokeTokenFamily(ctx context.Context, familyID string) error {
-	_, err := db.Pool.Exec(ctx,
+	var err error
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM refresh_tokens WHERE family_id = $1 LIMIT 1`, familyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Pool.Exec(ctx,
 		`UPDATE refresh_tokens SET revoked = true WHERE family_id = $1`,
 		familyID,
 	)
@@ -84,6 +101,7 @@ func (db *DB) RevokeAllUserTokensTx(ctx context.Context, tx pgx.Tx, userID strin
 // ActiveRefreshFamily identifies a session for throttling without consuming
 // the cookie. Revoked tokens must still reach the replay detection path.
 func (db *DB) ActiveRefreshFamily(ctx context.Context, tokenHash string) (string, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var familyID string
 	err := db.Pool.QueryRow(ctx,
 		`SELECT family_id FROM refresh_tokens WHERE token_hash = $1 AND NOT revoked AND expires_at > NOW()`, tokenHash).Scan(&familyID)
@@ -95,6 +113,7 @@ func (db *DB) ActiveRefreshFamily(ctx context.Context, tokenHash string) (string
 
 // GetTokenFamily returns the family_id for a given token hash.
 func (db *DB) GetTokenFamily(ctx context.Context, tokenHash string) (string, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var familyID string
 	err := db.Pool.QueryRow(ctx,
 		"SELECT family_id FROM refresh_tokens WHERE token_hash = $1", tokenHash).Scan(&familyID)
@@ -103,6 +122,7 @@ func (db *DB) GetTokenFamily(ctx context.Context, tokenHash string) (string, err
 
 // IsRevokedToken checks if a specific token hash exists and is revoked (for reuse detection).
 func (db *DB) IsRevokedToken(ctx context.Context, tokenHash string) (bool, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var exists bool
 	err := db.Pool.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM refresh_tokens WHERE token_hash = $1 AND revoked = true)`,
@@ -158,8 +178,14 @@ func CreateEmailTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenH
 // ConsumeEmailToken validates and consumes an email token. Returns userID if valid.
 // Also cleans up expired tokens.
 func (db *DB) ConsumeEmailToken(ctx context.Context, tokenHash, tokenType string) (uuid.UUID, error) {
+	var err error
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM email_tokens WHERE token_hash = $1 AND type = $2 AND expires_at > NOW()`, tokenHash, tokenType)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
 	var userID uuid.UUID
-	err := db.Pool.QueryRow(ctx,
+	err = db.Pool.QueryRow(ctx,
 		`DELETE FROM email_tokens WHERE token_hash = $1 AND type = $2 AND expires_at > NOW()
 		 RETURNING user_id`,
 		tokenHash, tokenType,
@@ -172,7 +198,7 @@ func (db *DB) ConsumeEmailToken(ctx context.Context, tokenHash, tokenType string
 	}
 
 	// Best-effort cleanup of expired tokens.
-	_, _ = db.Pool.Exec(ctx, `DELETE FROM email_tokens WHERE expires_at < NOW()`)
+	_, _ = db.Pool.Exec(dbaccount.System(ctx, dbaccount.Cleanup), `DELETE FROM email_tokens WHERE expires_at < NOW()`)
 
 	return userID, nil
 }
@@ -194,6 +220,7 @@ func (db *DB) CreateAuthCode(ctx context.Context, userID uuid.UUID, codeHash, co
 
 // GetAuthCode validates an auth code without consuming it.
 func (db *DB) GetAuthCode(ctx context.Context, codeHash string) (uuid.UUID, string, string, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var (
 		userID        uuid.UUID
 		codeChallenge string
@@ -216,12 +243,18 @@ func (db *DB) GetAuthCode(ctx context.Context, codeHash string) (uuid.UUID, stri
 
 // ConsumeAuthCode validates and consumes an auth code. Returns userID, codeChallenge, redirectURI.
 func (db *DB) ConsumeAuthCode(ctx context.Context, codeHash string) (uuid.UUID, string, string, error) {
+	var err error
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM auth_codes WHERE code_hash = $1 AND expires_at > NOW()`, codeHash)
+	if err != nil {
+		return uuid.Nil, "", "", err
+	}
+
 	var (
 		userID        uuid.UUID
 		codeChallenge string
 		redirectURI   string
 	)
-	err := db.Pool.QueryRow(ctx,
+	err = db.Pool.QueryRow(ctx,
 		`DELETE FROM auth_codes WHERE code_hash = $1 AND expires_at > NOW()
 		 RETURNING user_id, code_challenge, redirect_uri`,
 		codeHash,

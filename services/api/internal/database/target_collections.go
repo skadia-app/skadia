@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -594,6 +595,12 @@ func rebuildTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx, conditio
 // itself does: then only its owner and administrators see it, with all members.
 // The counting refresh calls this when an account is deleted or restored.
 func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collectionID string) error {
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+		return storeTargetCollectionSummaryTx(part, tx, collectionID)
+	})
+}
+
+func storeTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collectionID string) error {
 	// Changes of the collection hold its row before they get here, and storing
 	// the summary needs it too. So the row comes before the summary's lock.
 	if _, err := tx.Exec(ctx, `SELECT FROM target_collections WHERE id = $1 FOR KEY SHARE`, collectionID); err != nil {
@@ -672,6 +679,7 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 }
 
 func (db *DB) CanEditTarget(ctx context.Context, userID, targetKind, targetID, permission string) (bool, error) {
+	permission = strings.TrimSpace(permission)
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(targetKind) == "" || strings.TrimSpace(targetID) == "" {
 		return false, nil
 	}
@@ -703,19 +711,13 @@ func (db *DB) CanEditTarget(ctx context.Context, userID, targetKind, targetID, p
 	if exists {
 		return true, nil
 	}
-	targets, err := db.ListGovernanceEffectiveTargets(ctx, model.GovernanceActor{
-		ActorType:   "user",
-		ActorUserID: &userID,
-	}, model.GovernanceEffectiveTargetFilter{
-		TargetKind: targetKind,
-		TargetID:   targetID,
-		Permission: permission,
-		Limit:      1,
-	})
-	if err != nil {
-		return false, err
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT `+targetKeptSQL(accesssql.TargetKindLiteral(targetKind), "$1::uuid")+`
+			AND `+accesssql.GovernancePermissionSQL(targetKind, "$1::uuid", "$2::uuid", "$3::text"),
+		strings.TrimSpace(targetID), userID, permission).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check target role edit permission: %w", err)
 	}
-	return len(targets) > 0, nil
+	return exists, nil
 }
 
 func targetCollectionUpdatePermissions(input model.TargetCollectionUpdate) []string {

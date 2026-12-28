@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -126,14 +129,15 @@ func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.DB.SetUserActive(r.Context(), userID, true); err != nil {
+	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
+	if err := h.DB.SetUserActive(adminCtx, userID, true); err != nil {
 		slog.Error("admin activate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
 	// Revoke existing tokens so fresh JWT claims are issued on next login.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
+	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
 		slog.Warn("admin activate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
@@ -158,14 +162,15 @@ func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.DB.SetUserActive(r.Context(), userID, false); err != nil {
+	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
+	if err := h.DB.SetUserActive(adminCtx, userID, false); err != nil {
 		slog.Error("admin deactivate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
 	// Revoke all tokens to force immediate logout.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
+	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
 		slog.Warn("admin deactivate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
@@ -206,7 +211,8 @@ func (h *Handler) AdminListUserSessions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	rows, err := h.DB.Pool.Query(r.Context(),
+	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
+	rows, err := h.DB.Pool.Query(adminCtx,
 		`SELECT family_id, user_agent, ip_address::text, created_at, expires_at, revoked
 		 FROM refresh_tokens WHERE user_id = $1
 		 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
@@ -245,7 +251,8 @@ func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
+	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
+	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
 		slog.Error("admin revoke user sessions failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
@@ -402,7 +409,8 @@ func (h *Handler) AdminAuditLog(w http.ResponseWriter, r *http.Request) {
 		to = &t
 	}
 
-	entries, total, err := h.DB.GetAuditLog(r.Context(), eventType, userID, from, to, limit, offset)
+	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
+	entries, total, err := h.DB.GetAuditLog(adminCtx, eventType, userID, from, to, limit, offset)
 	if err != nil {
 		slog.Error("admin audit log query failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -423,6 +431,23 @@ func parseIntDefault(s string, def int) int {
 		return def
 	}
 	return v
+}
+
+// countOtherActiveAdmins locks the active administrators in the caller's
+// transaction, in ascending ID order, and counts all except the given account.
+// This keeps the account lifecycle checks in one place.
+func (h *Handler) countOtherActiveAdmins(ctx context.Context, tx pgx.Tx, userID string) (int, error) {
+	var count int
+	err := h.DB.Accounts.InSystem(ctx, tx, dbaccount.Admin, func(ctx context.Context) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*) FILTER (WHERE id != $1) FROM (
+				SELECT id FROM users
+				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 ORDER BY id
+				 FOR UPDATE
+			) locked_admins`, userID).Scan(&count)
+	})
+	return count, err
 }
 
 // AdminSetUserAdmin handles POST /admin/users/{id}/set-admin.
@@ -463,15 +488,8 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 	// Lock all active admins in deterministic ascending id order so concurrent
 	// demotions/deletions serialize cleanly without lock-inversion deadlocks.
 	if !req.IsAdmin {
-		var count int
-		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FILTER (WHERE id != $1) FROM (
-				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`,
-			targetID).Scan(&count); err != nil {
+		count, err := h.countOtherActiveAdmins(r.Context(), tx, targetID)
+		if err != nil {
 			slog.Error("admin set-admin: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
@@ -569,15 +587,8 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// Lock all active admins in deterministic ascending id order so concurrent
 	// admin deletions serialize cleanly without lock-inversion deadlocks.
 	if target.IsAdmin {
-		var count int
-		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FILTER (WHERE id != $1) FROM (
-				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`,
-			targetID).Scan(&count); err != nil {
+		count, err := h.countOtherActiveAdmins(r.Context(), tx, targetID)
+		if err != nil {
 			slog.Error("admin delete user: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return

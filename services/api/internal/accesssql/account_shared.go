@@ -72,7 +72,7 @@ func SharedAccountRules() ([]byte, error) {
 	}
 	// The permission of a role in force on an object, as targetUpdateRightsTx and CanEditTarget ask for it.
 	permitted := func(permission, kind, id string) string {
-		return "'" + permission + "' = ANY(" + GovernanceEffectivePermissionsSQL(kind, id, me) + ")"
+		return GovernancePermissionSQL(kind, id, me, "'"+permission+"'")
 	}
 	sharedObject := func(kind string) object {
 		return func(a string) rule {

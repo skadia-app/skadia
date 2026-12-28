@@ -12,6 +12,7 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -132,6 +133,8 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired token"})
 		return
 	}
+
+	r = r.WithContext(dbaccount.As(r.Context(), userID.String()))
 
 	// Hash new password with Argon2id.
 	hash, err := argon2id.CreateHash(req.NewPassword, GetArgon2Params())

@@ -89,18 +89,7 @@ func (db *DB) RulePreviewTx(ctx context.Context, userID string, fn func(pgx.Tx) 
 	if pool == nil {
 		pool = db.Pool
 	}
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id',$1,true)`, userID); err != nil {
-		return err
-	}
-	if err = fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return withUserTx(ctx, pool, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, fn)
 }
 
 // PreviewSegments answers for the segments of stored rules within RulePreviewTx.
