@@ -62,6 +62,52 @@ func TestNextRunTable(t *testing.T) {
 	}
 }
 
+func TestNextRunsDSTFarOffsetAndPartialHour(t *testing.T) {
+	cases := []struct {
+		name, zone, clock string
+		after             time.Time
+		want              [2]time.Time
+	}{
+		{
+			name: "Auckland spring gap", zone: "Pacific/Auckland", clock: "02:30",
+			after: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC),
+			want:  [2]time.Time{time.Date(2026, 9, 26, 14, 0, 0, 0, time.UTC), time.Date(2026, 9, 27, 13, 30, 0, 0, time.UTC)},
+		},
+		{
+			name: "Auckland autumn overlap", zone: "Pacific/Auckland", clock: "02:30",
+			after: time.Date(2026, 4, 4, 0, 0, 0, 0, time.UTC),
+			want:  [2]time.Time{time.Date(2026, 4, 4, 13, 30, 0, 0, time.UTC), time.Date(2026, 4, 5, 14, 30, 0, 0, time.UTC)},
+		},
+		{
+			name: "Chatham spring gap", zone: "Pacific/Chatham", clock: "03:00",
+			after: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC),
+			want:  [2]time.Time{time.Date(2026, 9, 26, 14, 0, 0, 0, time.UTC), time.Date(2026, 9, 27, 13, 15, 0, 0, time.UTC)},
+		},
+		{
+			name: "Lord Howe half-hour spring gap", zone: "Australia/Lord_Howe", clock: "02:15",
+			after: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
+			want:  [2]time.Time{time.Date(2026, 10, 3, 15, 30, 0, 0, time.UTC), time.Date(2026, 10, 4, 15, 15, 0, 0, time.UTC)},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := Timing{Kind: KindCalendar, Frequency: FreqDaily, Time: tc.clock, Timezone: tc.zone}
+			runs, err := NextRuns(spec, tc.after, len(tc.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(runs) != len(tc.want) {
+				t.Fatalf("got %d runs, want %d", len(runs), len(tc.want))
+			}
+			for i, want := range tc.want {
+				if !runs[i].Equal(want) {
+					t.Errorf("run %d = %s, want %s", i, runs[i], want)
+				}
+			}
+		})
+	}
+}
+
 func TestNextRunDSTOverlapFiresOnceThatDay(t *testing.T) {
 	berlin := mustLoc(t, "Europe/Berlin")
 	spec := Timing{Kind: KindCalendar, Frequency: FreqDaily, Time: "02:30", Timezone: "Europe/Berlin"}

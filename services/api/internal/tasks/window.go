@@ -112,13 +112,28 @@ func WindowOpenAt(w settings.MaintenanceWindow, loc *time.Location, t time.Time)
 // NextWindowOpening returns the next instant after t at which the window
 // opens. For a disabled or open window it returns t.
 func NextWindowOpening(w settings.MaintenanceWindow, zone string, t time.Time) time.Time {
-	zone, loc := timezone.Resolve(zone)
+	_, loc := timezone.Resolve(zone)
 	if WindowOpenAt(w, loc, t) {
 		return t
 	}
-	next, err := NextRun(Timing{Kind: KindCalendar, Frequency: FreqDaily, Every: 1, Time: w.Start, Timezone: zone}, t)
-	if err != nil || next.IsZero() {
-		return t.Add(time.Hour)
+	sh, sm, _ := parseClock(w.Start) // WindowOpenAt treats an invalid window as open.
+	// Unlike a calendar run that fires once per date, a window follows the
+	// actual wall clock. It can disappear in a gap or reopen on a backward
+	// jump. Find the next start under the current offset and re-evaluate at
+	// any intervening zone transition.
+	for cursor := t.In(loc); ; {
+		_, offset := cursor.Zone()
+		next := civilOf(cursor).utc().Add(time.Duration(sh*60+sm)*time.Minute - time.Duration(offset)*time.Second)
+		if !next.After(cursor) {
+			next = next.Add(24 * time.Hour)
+		}
+		_, transition := cursor.ZoneBounds()
+		if transition.IsZero() || next.Before(transition) {
+			return next
+		}
+		cursor = transition
+		if WindowOpenAt(w, loc, cursor) {
+			return cursor.UTC()
+		}
 	}
-	return next
 }

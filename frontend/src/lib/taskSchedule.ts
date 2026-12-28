@@ -297,10 +297,10 @@ export function nextMatchingDay(
   time?: string,
 ): string {
   const today = zonedParts(now, zone)
-  const nowTime = `${pad2(today.hour)}:${pad2(today.minute)}`
-  const todayPassed = time !== undefined && TIME_RE.test(time) && time <= nowTime
   const base = Date.UTC(today.year, today.month - 1, today.day)
   const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const todayPassed =
+    time !== undefined && TIME_RE.test(time) && zonedLocalToInstant(fmt(base), time, zone).getTime() <= now.getTime()
   if (frequency === 'daily') return fmt(base + (todayPassed ? 86400000 : 0))
   if (frequency === 'weekly') {
     let delta = (weekday - today.weekday + 7) % 7

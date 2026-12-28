@@ -190,6 +190,16 @@ describe('nextMatchingDay', () => {
     expect(nextMatchingDay('monthly', 1, 8, 'UTC', now, '12:00')).toBe('2026-12-08')
   })
 
+  it.each([
+    ['daily', '2026-10-26'],
+    ['weekly', '2026-11-01'],
+    ['monthly', '2026-11-25'],
+  ] as const)('uses the next %s date after the first occurrence in a repeated hour', (frequency, expected) => {
+    // The second 02:15 in Berlin is already after the first 02:30.
+    const now = new Date('2026-10-25T01:15:00Z')
+    expect(nextMatchingDay(frequency, 7, 25, 'Europe/Berlin', now, '02:30')).toBe(expected)
+  })
+
   it('takes today and the time from the schedule zone near midnight', () => {
     // 23:30 UTC on Tuesday is already 00:30 on Wednesday in Berlin.
     const late = new Date('2026-12-08T23:30:00Z')
