@@ -233,6 +233,38 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
+  it('uses the same button size for course and detail edits', async () => {
+    mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ created_by: 'user-1', course_editable: true }))
+    renderPage()
+    const edit = await screen.findByRole('button', { name: 'Bearbeiten' })
+    expect(screen.getByRole('button', { name: 'Strecke ändern' }).className).toBe(edit.className)
+  })
+
+  it.each([
+    ['owner lift', 'user-1', true, true],
+    ['old server', 'user-1', undefined, false],
+    ['admin', 'other', true, false],
+    ['anonymous', 'user-1', true, false],
+    ['shared', 'other', undefined, false],
+    ...['lap', 'checkpoint', 'map_lift', 'from_route', 'read_only'].map(
+      (reason): [string, string, boolean, boolean] => [reason, 'user-1', false, false],
+    ),
+  ])('gates course editing by owner and server permission: %s', async (kind, owner, editable, visible) => {
+    mocks.getMe.mockResolvedValue(kind === 'anonymous' ? null : { user_id: 'user-1', is_admin: kind === 'admin' })
+    mocks.fetchSegment.mockResolvedValue(
+      segmentFixture({
+        created_by: owner,
+        segment_type: kind === 'owner lift' ? 'lift' : 'standard',
+        course_editable: editable,
+        course_locked_reason: editable ? undefined : kind,
+      }),
+    )
+    renderPage()
+    await screen.findByText('Testsegment')
+    expect(!!screen.queryByRole('button', { name: 'Strecke ändern' })).toBe(visible)
+  })
+
   it('passes the selected version and its period to the segment map and restores focus on close', async () => {
     const old = JSON.stringify({
       type: 'LineString',

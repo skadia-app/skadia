@@ -3,7 +3,7 @@ import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 
 /** In a text field Escape belongs to the field. */
-function isTextField(target: EventTarget | null): boolean {
+export function isTextField(target: EventTarget | null): boolean {
   return hasOwnUndo(target) && !(target instanceof HTMLSelectElement)
 }
 

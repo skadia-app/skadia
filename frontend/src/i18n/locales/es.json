@@ -11464,7 +11464,32 @@
       "title": "Detalles del segmento",
       "close": "Cerrar los detalles"
     },
+    "course": {
+      "switch": "Cambiar marca",
+      "hint": "{{mark}} · Flechas 10 m, con Mayús 100 m",
+      "redraw": "Redibujar",
+      "trim": "Acortar",
+      "extend": "Alargar",
+      "start": "Salida",
+      "end": "Meta",
+      "apply": "Aplicar",
+      "center": "Punto en el centro del mapa",
+      "redrawHint": "Dibuja desde la primera marca hasta la segunda. Sin puntos añadidos, el tramo queda recto.",
+      "startHint": "Dibuja hacia atrás desde la salida.",
+      "endHint": "Sigue dibujando desde la meta.",
+      "review": "Comprueba si la superficie, la dificultad y el perfil de elevación siguen correspondiendo al trazado.",
+      "conflict": "Se conserva tu borrador. Debajo se ve el trazado actual atenuado. Revísalo y vuelve a guardar.",
+      "reversed": "Este trazado es exactamente el inverso. Usa «Invertir» en «Editar».",
+      "locked": {
+        "lap": "No puedes modificar el trazado de un circuito.",
+        "checkpoint": "No puedes modificar un trazado con puntos de control.",
+        "map_lift": "El trazado de este remonte procede de datos cartográficos.",
+        "from_route": "El trazado está vinculado a una ruta publicada.",
+        "read_only": "Las versiones de este segmento son de solo lectura."
+      }
+    },
     "titles": {
+      "course": "Modificar trazado",
       "track": "Segmento desde track",
       "draw": "Dibujar segmento",
       "lap": "Definir vuelta",

@@ -11,6 +11,12 @@ import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from './Toast'
 import { COMPACT_QUERY } from './segment-editor/useDetailsSheet'
 import SegmentEditorModal, { type SegmentEditorModalProps } from './SegmentEditorModal'
+import * as client from '@/api/client'
+import type { Segment } from '@/api/segments'
+import { i18n } from '@/i18n/i18n'
+import { ModalProvider } from '@/lib/modal'
+import { ModalContainer } from './Modal'
+import { CourseEditor } from './segment-editor/CourseEditor'
 
 interface MapEvent {
   lngLat: { lng: number; lat: number; toArray: () => [number, number] }
@@ -1331,6 +1337,571 @@ describe('Saving with something missing', () => {
       expect(css).toContain(`@custom-variant compact (@media ${COMPACT_QUERY});`)
       const opposite = COMPACT_QUERY.replaceAll('<', '>=').replace('or', 'and')
       expect(css).toContain(`@custom-variant roomy (@media ${opposite});`)
+    })
+  })
+})
+
+describe('Changing an existing course', () => {
+  const segment: Segment = {
+    id: 'seg',
+    name: 'Test',
+    state: 'first',
+    course_editable: true,
+    sport_group: 'bike',
+    segment_type: 'standard',
+    segment_type_meta: { surface: 'Asphalt' },
+    effort_count: 0,
+    athlete_count: 0,
+    ridden_count: 0,
+    is_favorite: false,
+    visibility: 'private',
+    created_by: 'test-user',
+    created_at: '2025-01-01',
+    bidirectional: false,
+  }
+  const original = [
+    [12, 47],
+    [12.01, 47],
+    [12.02, 47],
+  ]
+  const geo = (coordinates: number[][]) => JSON.stringify({ type: 'LineString', coordinates })
+  const ask = (state = 'first') =>
+    new ApiError(409, '', {
+      code: 'segment_change_kind_required',
+      state,
+      versions: 1,
+      comparable_default: false,
+      changed: [{ field: 'course', concerns: 'way', old: 2410, new: 2630 }],
+    })
+  const button = (name: string | RegExp) => screen.getByRole('button', { name })
+  const click = (name: string | RegExp) => fireEvent.click(button(name))
+  const submit = () => fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
+  const trim = () => {
+    fireEvent.keyDown(screen.getAllByRole('slider')[0], { key: 'ArrowRight' })
+    click('Kürzen')
+  }
+  const correction = () => screen.findByRole('radio', { name: /Nein, der Verlauf war ungenau/ })
+  function openCourse(coords = original) {
+    maps.length = 0
+    baseMap.style = style
+    const save = vi.spyOn(client, 'apiClient')
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    qc.setQueryData(['me'], { user_id: 'test-user' })
+    const onClose = vi.fn(() => view.rerender(editor(false)))
+    const editor = (open = true) => (
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <ToastProvider>
+            <ModalProvider>
+              {open && <CourseEditor segment={{ ...segment, track_geojson: geo(coords) }} onClose={onClose} />}
+              <ModalContainer />
+              <ToastContainer />
+            </ModalProvider>
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+    const view = render(editor())
+    const map = maps[0]
+    const fit = vi.spyOn(map, 'fitBounds')
+    act(() => {
+      map.emit('style.load')
+      map.emit('load')
+    })
+    return {
+      map,
+      save,
+      qc,
+      onClose,
+      fit,
+      restyle() {
+        baseMap.style = { ...style, name: 'new' }
+        view.rerender(editor())
+        act(() => map.emit('style.load'))
+      },
+    }
+  }
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    setPhone(false)
+  })
+  const marks = () => screen.getAllByRole('slider').map(el => Number(el.getAttribute('aria-valuenow')))
+  const escapeCourse = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+  it('moves a mark to a distant tap across a hairpin', () => {
+    const { map } = openCourse([
+      [12, 47],
+      [12.1, 47],
+      [12.1, 47.005],
+      [12.001, 47.005],
+    ])
+    tap(map, [12.01, 47.005], 12000)
+    expect(marks()[0]).toBeGreaterThan(marks()[1] * 0.9)
+  })
+  it('restores the selected cuts on undo and the redrawn piece on redo', () => {
+    const { map } = openCourse()
+    const [start, end] = screen.getAllByRole('slider')
+    fireEvent.keyDown(start, { key: 'ArrowRight' })
+    fireEvent.keyDown(end, { key: 'ArrowLeft' })
+    const before = marks()
+    click('Neu zeichnen')
+    drawPoints(map, [12.01, 47.004])
+    click('Übernehmen')
+    const after = marks()
+    expect(after[0]).toBeCloseTo(10)
+    expect(after[1]).toBeGreaterThan(before[1])
+    expect(after[1]).toBeCloseTo(Number(screen.getAllByRole('slider')[1].getAttribute('aria-valuemax')) - 10)
+    click('Rückgängig')
+    expect(marks()).toEqual(before)
+    click('Wiederholen')
+    expect(marks()).toEqual(after)
+    click('Kürzen')
+    expect(marks()[0]).toBe(0)
+    expect(marks()[1]).toBeCloseTo(after[1] - after[0])
+    click('Rückgängig')
+    expect(marks()).toEqual(after)
+  })
+  it.each(['Start', 'Ziel'])('selects only the extension at %s', side => {
+    const { map } = openCourse()
+    const length = marks()[1]
+    click('Verlängern')
+    click(side)
+    drawPoints(map, [side === 'Start' ? 11.999 : 12.021, 47])
+    click('Übernehmen')
+    const [a, b] = marks()
+    expect(b - a).toBeCloseTo(length / 20)
+    expect(a).toBe(side === 'Start' ? 0 : length)
+    click('Rückgängig')
+    expect(marks()).toEqual([0, length])
+    click('Wiederholen')
+    expect(marks()).toEqual([a, b])
+  })
+  it('leaves Escape in the place search', () => {
+    const { onClose } = openCourse()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+  it('cancels only the mark drag on Escape', () => {
+    const { map, onClose } = openCourse()
+    startDrag(map, [12, 47], [12.004, 47])
+    expect(marks()[0]).toBeGreaterThan(0)
+    escapeCourse()
+    fireEvent.mouseUp(window)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(marks()[0]).toBe(0)
+  })
+  it('cancels a slider drag on Escape', () => {
+    const { onClose } = openCourse()
+    const [slider] = screen.getAllByRole('slider')
+    slider.setPointerCapture = vi.fn()
+    vi.spyOn(slider.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 30))
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 0 })
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 50 })
+    expect(marks()[0]).toBeGreaterThan(0)
+    escapeCourse()
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 80 })
+    expect(marks()[0]).toBe(0)
+  })
+  it('leaves the restored selection alone when undo interrupts a mark drag', () => {
+    const { map } = openCourse()
+    const [start] = screen.getAllByRole('slider')
+    fireEvent.keyDown(start, { key: 'ArrowRight', shiftKey: true })
+    const before = marks()
+    click('Kürzen')
+    const trimmed = marks()
+    startDrag(map, [12 + 100 / 75834, 47], [12.008, 47])
+    expect(marks()[0]).toBeGreaterThan(100)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'z', ctrlKey: true })
+    fireEvent.mouseUp(window)
+    expect(marks()).toEqual(before)
+    click('Wiederholen')
+    expect(marks()[1]).toBe(trimmed[1])
+  })
+  it('cancels a drag on Escape while the place search has the focus', () => {
+    const { map, onClose } = openCourse()
+    const search = screen.getByRole('combobox')
+    search.focus()
+    startDrag(map, [12, 47], [12.004, 47])
+    expect(marks()[0]).toBeGreaterThan(0)
+    fireEvent.keyDown(search, { key: 'Escape' })
+    fireEvent.mouseUp(window)
+    expect(marks()[0]).toBe(0)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+  it('closes only the choice of the end to extend on Escape', () => {
+    const { onClose } = openCourse()
+    click('Verlängern')
+    escapeCourse()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(button('Neu zeichnen')).toBeEnabled()
+    escapeCourse()
+    expect(onClose).toHaveBeenCalled()
+  })
+  it('changes the selection of the present step only', () => {
+    openCourse()
+    trim()
+    const [, length] = marks()
+    fireEvent.keyDown(screen.getAllByRole('slider')[0], { key: 'ArrowRight', shiftKey: true })
+    const moved = marks()
+    expect(moved[0]).toBeCloseTo(100)
+    click('Rückgängig')
+    expect(marks()[0]).toBeCloseTo(10)
+    expect(marks()[1]).toBeCloseTo(length + 10)
+    click('Wiederholen')
+    expect(marks()).toEqual(moved)
+  })
+  it.each(['Start', 'Ziel'])('focuses the slider of the active mark %s after a step', side => {
+    openCourse()
+    fireEvent.keyDown(screen.getByRole('slider', { name: side }), {
+      key: side === 'Start' ? 'ArrowRight' : 'ArrowLeft',
+    })
+    click('Neu zeichnen')
+    click('Übernehmen')
+    expect(screen.getByRole('slider', { name: side })).toHaveFocus()
+  })
+  it('keeps a placed point through repeated Escape until explicit cancellation', () => {
+    const { map } = openCourse()
+    click('Neu zeichnen')
+    escapeCourse()
+    expect(button('Neu zeichnen')).toBeEnabled()
+    click('Neu zeichnen')
+    drawPoints(map, [12.01, 47.001])
+    escapeCourse()
+    expect(isDrawing()).toBe(false)
+    escapeCourse()
+    escapeCourse()
+    expect(pointPositions(map)).toHaveLength(1)
+    click('Abbrechen')
+    expect(marks()[0]).toBe(0)
+  })
+  it('retires Apply and focuses a slider before another activation can save', async () => {
+    const { map, save } = openCourse()
+    click('Neu zeichnen')
+    drawPoints(map, [12.01, 47.001])
+    const apply = button('Übernehmen')
+    apply.focus()
+    save.mockRejectedValueOnce(ask())
+    fireEvent.click(apply, { detail: 1 })
+    fireEvent.click(button('Speichern'), { detail: 2 })
+    await act(async () => {})
+    expect(save).not.toHaveBeenCalled()
+    expect(apply).not.toBe(button('Speichern'))
+    expect(screen.getAllByRole('slider')[0]).toHaveFocus()
+  })
+  it('resets comparison after a conflict but retains day and note', async () => {
+    const { save } = openCourse()
+    save
+      .mockRejectedValueOnce(ask())
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce({ ...segment, state: 'second', track_geojson: geo(original) })
+      .mockRejectedValueOnce(ask('second'))
+    trim()
+    submit()
+    await correction()
+    fireEvent.change(screen.getByLabelText('Gültig ab'), { target: { value: '2025-02-01' } })
+    fireEvent.change(screen.getByLabelText(/Notiz/), { target: { value: 'Umleitung' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Zeiten bleiben/ }))
+    submit()
+    await screen.findByText(/Dein Entwurf bleibt/)
+    await waitFor(() => expect(button('Speichern')).toBeEnabled())
+    submit()
+    expect(await correction()).not.toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Ja, seit' }))
+    expect(screen.getByRole('checkbox', { name: /Zeiten bleiben/ })).not.toBeChecked()
+    expect(screen.getByLabelText(/Notiz/)).toHaveValue('Umleitung')
+    expect(screen.getByLabelText('Gültig ab')).toHaveValue('2025-02-01')
+  })
+  it.each([
+    [1440, 650],
+    [390, 300],
+    [390, 72],
+  ])('fits both marks clear of map controls within %i by %i', (width, height) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height)
+    const { fit } = openCourse()
+    const [, options] = fit.mock.calls[0] as unknown as [unknown, { padding: number | Record<string, number> }]
+    const padding = options.padding
+    const { top, bottom, left, right } =
+      typeof padding === 'number' ? { top: padding, bottom: padding, left: padding, right: padding } : padding
+    expect(top + bottom).toBeLessThan(height)
+    expect(left + right).toBeLessThan(width)
+    if (height >= 200) {
+      expect(top).toBeGreaterThanOrEqual(72)
+      expect(bottom).toBeGreaterThanOrEqual(56)
+    }
+  })
+  it.each([false, true])('names both sliders and shows arrow hints only with hover %s', hover => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: hover && query === '(any-hover: hover)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    openCourse()
+    expect(screen.getByRole('slider', { name: 'Start' })).toBeVisible()
+    expect(screen.getByRole('slider', { name: 'Ziel' })).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('Start')
+    click('Marke wechseln')
+    expect(screen.getByRole('status')).toHaveTextContent('Ziel')
+    expect(!!screen.queryByText(/Pfeiltasten/)).toBe(hover)
+  })
+  it.each([
+    ['fr', 'toujours'],
+    ['it', 'ancora'],
+    ['es', 'siguen'],
+  ])('asks whether course details still match in %s', (lang, word) => {
+    expect(i18n.getFixedT(lang)('segmentEditor.course.review')).toContain(word)
+  })
+  it('accepts an unchanged course response without another question or recalculation', async () => {
+    const { save, onClose } = openCourse()
+    save.mockResolvedValueOnce({ ...segment, track_geojson: geo(original) })
+    trim()
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByText(i18n.t('segmentEdit.toasts.recalculating'))).toBeNull()
+  })
+  it.each(['de', 'en', 'fr', 'it', 'es'])('edits and answers by keyboard in %s', async language => {
+    await i18n.changeLanguage(language)
+    setPhone(true)
+    const { save, onClose } = openCourse()
+    const t = i18n.getFixedT(language)
+    const [, end] = screen.getAllByRole('slider')
+    fireEvent.keyDown(end, { key: 'ArrowLeft', shiftKey: true })
+    click(t('segmentEditor.course.trim'))
+    save.mockRejectedValueOnce(ask()).mockResolvedValueOnce(segment)
+    click(t('common.save'))
+    const radio = await screen.findByRole('radio', { name: t('segmentEdit.change.yesSince') })
+    fireEvent.click(radio)
+    const question = within(radio.closest('[role=dialog]') as HTMLElement)
+    expect(question.getByText(t('segmentEdit.change.courseWrong'))).toBeVisible()
+    fireEvent.click(question.getByRole('button', { name: t('segmentEdit.actions.save') }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+  it('keeps answers across a repeated question and sends nothing after undo back to the original', async () => {
+    const { save } = openCourse()
+    save.mockRejectedValueOnce(ask()).mockRejectedValueOnce(ask())
+    trim()
+    submit()
+    fireEvent.click(await correction())
+    submit()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(await correction()).toBeChecked()
+    click('Zurück')
+    expect(button('Speichern')).toHaveFocus()
+    click('Rückgängig')
+    expect(button('Speichern')).toBeDisabled()
+    expect(save).toHaveBeenCalledTimes(2)
+  })
+  it('drags a mark on 100000 points without sending the course back to the map', () => {
+    const { map } = openCourse(Array.from({ length: 100000 }, (_, i) => [12 + i * 0.00001, 47]))
+    const draft = mapData(map, 'course-preview')
+    const old = mapData(map, 'course-current')
+    act(() => void map.emit('mousedown', 12, 47))
+    for (let i = 1; i <= 200; i++) {
+      fireEvent.mouseMove(window, { clientX: i + 10, clientY: 0, buttons: 1 })
+    }
+    fireEvent.mouseUp(window)
+    expect(Number(screen.getAllByRole('slider')[0].getAttribute('aria-valuenow'))).toBeGreaterThan(1500)
+    expect(mapData(map, 'course-preview')).toBe(draft)
+    expect(mapData(map, 'course-current')).toBe(old)
+  })
+  it('explains the exact reverse and a new course lock without losing the draft', async () => {
+    const { save, map } = openCourse()
+    trim()
+    const draft = mapData(map, 'course-preview')
+    save
+      .mockRejectedValueOnce(new ApiError(422, '', { code: 'segment_course_invalid', reason: 'reversed' }))
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce({
+        ...segment,
+        course_editable: false,
+        course_locked_reason: 'from_route',
+        track_geojson: geo(original),
+      })
+    submit()
+    expect(await screen.findByText(/Nutze dafür „Umkehren“/)).toBeVisible()
+    submit()
+    expect(await screen.findByText(/an eine veröffentlichte Route/)).toBeVisible()
+    expect(button('Speichern')).toBeDisabled()
+    expect(mapData(map, 'course-preview')).toEqual(draft)
+  })
+  it('supports keyboard drawing, undo and dismissal with an open piece', () => {
+    const { onClose } = openCourse()
+    click('Verlängern')
+    click('Start')
+    const add = button('Punkt in Kartenmitte')
+    add.focus()
+    fireEvent.click(add)
+    fireEvent.keyDown(add, { key: 'ArrowUp', shiftKey: true })
+    fireEvent.keyDown(add, { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(add, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(button('Übernehmen')).toBeEnabled()
+    click('Schließen')
+    expect(discardDialog()).toBeVisible()
+    fireEvent.click(within(discardDialog()!).getByRole('button', { name: 'Abbrechen' }))
+    click('Übernehmen')
+    expect(button('Speichern')).toBeEnabled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+  it('keeps the active pass on drag and tap and switches coincident markers', () => {
+    const { map, fit, restyle } = openCourse([
+      [12, 47],
+      [12.02, 47],
+      [12, 47],
+    ])
+    const [start, end] = screen.getAllByRole('slider')
+    const value = (el: HTMLElement) => Number(el.getAttribute('aria-valuenow'))
+    const max = value(end)
+    click('Marke wechseln')
+    dragPoint(map, [12, 47], [12.004, 47])
+    expect(value(start)).toBe(0)
+    expect(value(end)).toBeCloseTo(max * 0.9, 2)
+    tap(map, [12.008, 47], 12000)
+    expect(value(end)).toBeCloseTo(max * 0.8, 2)
+    fireEvent.keyDown(start, { key: 'ArrowRight', shiftKey: true })
+    expect(value(start)).toBe(100)
+    const draft = coordinates(mapData(map, 'course-preview'))
+    restyle()
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(draft)
+    expect(coordinates(mapData(map, 'course-current'))).toEqual(draft)
+    expect(map.getLayer('course-marks')).toBeDefined()
+    expect(fit).toHaveBeenCalledTimes(1)
+  })
+  it('separates point undo from step undo and cancels just the open piece', () => {
+    const { map, save } = openCourse()
+    click('Neu zeichnen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual([original[0], original[2]])
+    expect(screen.queryByRole('button', { name: 'Umkehren' })).toBeNull()
+    drawPoints(map, [12.01, 47.001])
+    click(/^Rückgängig/)
+    expect(pointPositions(map)).toEqual([])
+    click(/^Wiederholen/)
+    expect(pointPositions(map)).toHaveLength(1)
+    click('Leeren')
+    click('Übernehmen')
+    trim()
+    const cut = coordinates(mapData(map, 'course-preview'))
+    click('Verlängern')
+    click('Start')
+    drawPoints(map, [11.999, 47])
+    click('Abbrechen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(cut)
+    click('Verlängern')
+    click('Ziel')
+    drawPoints(map, [12.021, 47])
+    click('Übernehmen')
+    for (let i = 0; i < 3; i++) click('Rückgängig')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(original)
+    expect(button('Speichern')).toBeDisabled()
+    for (let i = 0; i < 3; i++) click('Wiederholen')
+    expect(coordinates(mapData(map, 'course-preview')).at(-1)).toEqual([12.021, 47])
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('keeps a legacy short course quiet and explains invalid changes before sending', () => {
+    const { save } = openCourse([
+      [12, 47],
+      [12.0003, 47],
+    ])
+    expect(screen.queryByText(/länger als 40/)).toBeNull()
+    trim()
+    expect(button('Speichern')).toBeDisabled()
+    expect(screen.getByText(/länger als 40/)).toBeVisible()
+    click('Rückgängig')
+    expect(screen.queryByText(/länger als 40/)).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('submits wrapped coordinates and preserves correction through zone confirmation and retry', async () => {
+    const { map, save, onClose, qc } = openCourse([
+      [179.99, 47],
+      [-179.999, 47],
+      [-179.99, 47],
+    ])
+    expect(coordinates(mapData(map, 'course-current'))[2][0]).toBeCloseTo(180.01)
+    trim()
+    save
+      .mockRejectedValueOnce(ask())
+      .mockRejectedValueOnce(new ApiError(409, '', { title: 'Privacy Confirmation Required' }))
+      .mockRejectedValueOnce(new ApiError(503, ''))
+      .mockResolvedValueOnce(segment)
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    submit()
+    fireEvent.click(await correction())
+    expect(screen.getByText(/Datenexport/)).toBeVisible()
+    expect(screen.getByText('2,41 km')).toBeVisible()
+    submit()
+    fireEvent.click(await screen.findByRole('button', { name: 'Trotzdem freigeben' }))
+    await screen.findByText('Fehler beim Speichern.')
+    expect(await correction()).toBeChecked()
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toBe('/segments/seg/course')
+    const bodies = save.mock.calls.map(([, opts]) => opts?.body as { geojson_track: string })
+    expect(JSON.parse(bodies[0].geojson_track).coordinates.slice(1)).toEqual([
+      [-179.999, 47],
+      [-179.99, 47],
+    ])
+    expect(bodies[1]).toEqual({ ...bodies[0], version_change: { kind: 'correction' } })
+    expect(bodies[2]).toEqual({ ...bodies[1], privacy_zone_confirmed: true })
+    expect(bodies[3]).toEqual(bodies[2])
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['segment-versions'] })
+    expect(screen.getByText(/Prüfe, ob Belag/)).toBeVisible()
+  })
+  it('reloads the faint course on conflict and requires another save and answer', async () => {
+    setPhone(true)
+    const { map, save, onClose } = openCourse()
+    const fresh = [
+      [12, 47],
+      [12.001, 47.001],
+    ]
+    save
+      .mockRejectedValueOnce(ask())
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+      .mockResolvedValueOnce({ ...segment, state: 'second', track_geojson: geo(fresh) })
+      .mockRejectedValueOnce(ask('second'))
+      .mockResolvedValueOnce(segment)
+    trim()
+    const draft = coordinates(mapData(map, 'course-preview'))
+    submit()
+    fireEvent.click(await correction())
+    submit()
+    await screen.findByText(/Dein Entwurf bleibt/)
+    expect(coordinates(mapData(map, 'course-current'))).toEqual(fresh)
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(draft)
+    expect(save).toHaveBeenCalledTimes(3)
+    submit()
+    expect(await correction()).not.toBeChecked()
+    expect(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: 'Ja, seit' }))
+    expect(screen.getByRole('checkbox', { name: /Zeiten bleiben/ })).not.toBeChecked()
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(save.mock.lastCall![1]?.body).toMatchObject({
+      state: 'second',
+      version_change: { kind: 'changed_since', comparable: false },
+    })
+  })
+  it('keeps the day, note and comparison through date and network errors', async () => {
+    const { save } = openCourse()
+    trim()
+    save
+      .mockRejectedValueOnce(ask())
+      .mockRejectedValueOnce(new ApiError(422, '', { code: 'segment_version_start_invalid', reason: 'future' }))
+      .mockRejectedValueOnce(new Error('offline'))
+    submit()
+    await correction()
+    fireEvent.change(screen.getByLabelText(/Notiz/), { target: { value: 'Umleitung' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Zeiten bleiben/ }))
+    submit()
+    await screen.findByText(/darf nicht in der Zukunft/)
+    fireEvent.change(screen.getByLabelText('Gültig ab'), { target: { value: '2025-02-01' } })
+    submit()
+    await screen.findByText('Fehler beim Speichern.')
+    expect(screen.getByLabelText(/Notiz/)).toHaveValue('Umleitung')
+    expect(save.mock.lastCall![1]?.body).toMatchObject({
+      version_change: { kind: 'changed_since', valid_from_day: '2025-02-01', note: 'Umleitung', comparable: true },
     })
   })
 })

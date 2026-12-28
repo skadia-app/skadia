@@ -11464,7 +11464,32 @@
       "title": "Segment details",
       "close": "Close details"
     },
+    "course": {
+      "switch": "Switch marker",
+      "hint": "{{mark}} · Arrow keys 10 m, with Shift 100 m",
+      "redraw": "Redraw",
+      "trim": "Trim",
+      "extend": "Extend",
+      "start": "Start",
+      "end": "Finish",
+      "apply": "Apply",
+      "center": "Add point at map center",
+      "redrawHint": "Draw from the first marker to the second. Leave them connected by a straight line by adding no points.",
+      "startHint": "Draw back from the start.",
+      "endHint": "Keep drawing from the finish.",
+      "review": "Check that the surface, difficulty and elevation profile still match.",
+      "conflict": "Your draft is intact. The current course is faintly visible underneath. Check it and save again.",
+      "reversed": "This is the exact reverse of the current course. Use “Reverse” under “Edit”.",
+      "locked": {
+        "lap": "You can’t edit the course of a lap segment.",
+        "checkpoint": "You can’t edit the course of a checkpoint segment.",
+        "map_lift": "This lift’s course comes from map data.",
+        "from_route": "The course is tied to a published route.",
+        "read_only": "This segment’s versions are read-only."
+      }
+    },
     "titles": {
+      "course": "Edit course",
       "track": "Segment from track",
       "draw": "Draw segment",
       "lap": "Define lap",

@@ -19,13 +19,13 @@ export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'
 export const LAP_FINISH_LAYER = 'editor:lap-finish'
 
 /** Points on the track, which the arrows must not cover. */
-const TRACK_POINT_LAYERS = ['hover-point-marker', LAP_FINISH_LAYER]
+const TRACK_POINT_LAYERS = ['course-ends', 'hover-point-marker', LAP_FINISH_LAYER]
 
 /** The lowest layer of each mode. */
-const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
+const OVERLAY_LAYERS = ['course-current', 'activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
 
 interface SegmentEditorMapOptions {
-  mode: SegmentEditorModalProps['mode']
+  mode: SegmentEditorModalProps['mode'] | 'course'
   /** In the direction the track is shown in. */
   trackPoints: TrackPoint[]
 }
@@ -33,18 +33,19 @@ interface SegmentEditorMapOptions {
 // ── Arrow+Track layer helper (A2) ─────────────────────────────────────────────
 // Adds direction-chevron symbols on the activity-track source.
 // Called after the track source is added on initial style load and style restores.
-function addArrowLayer(m: maplibregl.Map) {
+export function addArrowLayer(m: maplibregl.Map, source = 'activity-track') {
   if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
   const arrowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 0 L16 8 L8 16 L8 10 L0 10 L0 6 L8 6 Z" fill="#fff" stroke="#333" stroke-width="1"/></svg>`
   const img = new Image(16, 16)
   img.onload = () => {
+    if (!m.getSource(source)) return
     if (!m.hasImage('arrow')) m.addImage('arrow', img)
     if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
     const lowestPoint = TRACK_POINT_LAYERS.find(id => m.getLayer(id))
     const arrows: maplibregl.AddLayerObject = {
       id: ACTIVITY_TRACK_ARROWS_LAYER,
       type: 'symbol',
-      source: 'activity-track',
+      source,
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': 100,
@@ -178,14 +179,22 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
       // Fit bounds to track
       const current = trackPointsRef.current
       if (current && current.length > 1) {
-        const lngs = current.map(p => p.lng)
-        const lats = current.map(p => p.lat)
+        let west = Infinity,
+          east = -Infinity,
+          south = Infinity,
+          north = -Infinity
+        for (const { lng, lat } of current) {
+          west = Math.min(west, lng)
+          east = Math.max(east, lng)
+          south = Math.min(south, lat)
+          north = Math.max(north, lat)
+        }
         map.fitBounds(
           [
-            [Math.min(...lngs), Math.min(...lats)],
-            [Math.max(...lngs), Math.max(...lats)],
+            [west, south],
+            [east, north],
           ],
-          { padding: 40 },
+          { padding: openingPadding(container) },
         )
       }
     })
@@ -239,4 +248,12 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     heatmapOn,
     setHeatmapOn,
   }
+}
+
+// Leave room for the search field and attribution plus the draggable rings.
+// Scale both insets together on a short map, always leaving room for the line.
+function openingPadding({ clientHeight, clientWidth }: HTMLElement) {
+  const scale = Math.min(1, (clientHeight * 0.8) / (80 + 60))
+  const side = Math.min(40, clientWidth * 0.25)
+  return { top: Math.floor(80 * scale), bottom: Math.floor(60 * scale), left: side, right: side }
 }

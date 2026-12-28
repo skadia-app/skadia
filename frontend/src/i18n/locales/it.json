@@ -11464,7 +11464,32 @@
       "title": "Dettagli del segmento",
       "close": "Chiudi i dettagli"
     },
+    "course": {
+      "switch": "Cambia indicatore",
+      "hint": "{{mark}} · Frecce 10 m, con Maiusc 100 m",
+      "redraw": "Ridisegna",
+      "trim": "Accorcia",
+      "extend": "Estendi",
+      "start": "Partenza",
+      "end": "Arrivo",
+      "apply": "Applica",
+      "center": "Punto al centro della mappa",
+      "redrawHint": "Disegna dal primo indicatore al secondo. Senza punti aggiunti il tratto resta rettilineo.",
+      "startHint": "Disegna a ritroso dalla partenza.",
+      "endHint": "Continua a disegnare dall’arrivo.",
+      "review": "Verifica se il fondo, la difficoltà e il profilo altimetrico corrispondono ancora al tracciato.",
+      "conflict": "La bozza è conservata. Sotto vedi il tracciato attuale in tono chiaro. Verificalo e salva di nuovo.",
+      "reversed": "Il tracciato è esattamente invertito. Usa «Inverti» in «Modifica».",
+      "locked": {
+        "lap": "Non puoi modificare il tracciato di un circuito.",
+        "checkpoint": "Non puoi modificare un tracciato con punti di controllo.",
+        "map_lift": "Il tracciato di questo impianto proviene dai dati cartografici.",
+        "from_route": "Il tracciato è legato a un itinerario pubblicato.",
+        "read_only": "Le versioni di questo segmento sono di sola lettura."
+      }
+    },
     "titles": {
+      "course": "Modifica tracciato",
       "track": "Segmento dalla traccia",
       "draw": "Disegna segmento",
       "lap": "Definisci giro",

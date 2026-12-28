@@ -10,6 +10,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor. Paste coordinates into the map search to find the point again. The map also shows a distance scale and optional pointer coordinates.
 - The Workshop tracks cranksets, bottom brackets and left and right shifters on the bike or on a frame or handlebar. Review conflicts and choose which parts to transfer when replacing an assembly. Adding a missing side keeps the original installation date and mileage.
+- On a segment page, owners can redraw a section, trim the course or extend either end on the map. Compare lengths, undo individual steps and save the result as a correction or a change from a chosen day.
 - Each segment version shows its distance. Owners and administrators can compare earlier courses with the current one on the segment map and request the lines with `GET /api/v1/segments/{id}/versions?include=geometry`.
 - Removing the latest segment version can restore a different course. The confirmation shows both distances and asks before showing a restored course inside a privacy zone.
 - Owners can correct a segment course or change it from a chosen day through `PUT /api/v1/segments/{id}/course`. The segment response tells the owner whether this is available. A correction replaces the current course and removes its times until affected rides are checked again. A dated change can keep a shared leaderboard.

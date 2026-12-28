@@ -11464,7 +11464,32 @@
       "title": "Angaben zum Segment",
       "close": "Angaben schließen"
     },
+    "course": {
+      "switch": "Marke wechseln",
+      "hint": "{{mark}} · Pfeiltasten 10 m, mit Umschalt 100 m",
+      "redraw": "Neu zeichnen",
+      "trim": "Kürzen",
+      "extend": "Verlängern",
+      "start": "Start",
+      "end": "Ziel",
+      "apply": "Übernehmen",
+      "center": "Punkt in Kartenmitte",
+      "redrawHint": "Zeichne von der ersten zur zweiten Marke. Ohne Punkt bleibt die Verbindung gerade.",
+      "startHint": "Zeichne vom Start aus zurück.",
+      "endHint": "Zeichne ab dem Ziel weiter.",
+      "review": "Prüfe, ob Belag, Schwierigkeit und Höhenprofil noch stimmen.",
+      "conflict": "Dein Entwurf bleibt erhalten. Der aktuelle Verlauf liegt blass darunter. Prüfe ihn und speichere noch einmal.",
+      "reversed": "Dieser Verlauf ist genau umgekehrt. Nutze dafür „Umkehren“ unter „Bearbeiten“.",
+      "locked": {
+        "lap": "Bei einem Rundkurs kannst du den Verlauf nicht ändern.",
+        "checkpoint": "Bei einer Checkpoint-Strecke kannst du den Verlauf nicht ändern.",
+        "map_lift": "Der Verlauf dieses Lifts stammt aus Kartendaten.",
+        "from_route": "Der Verlauf ist an eine veröffentlichte Route gebunden.",
+        "read_only": "Die Versionen dieses Segments lassen sich nur lesen."
+      }
+    },
     "titles": {
+      "course": "Strecke ändern",
       "track": "Segment aus Track",
       "draw": "Segment zeichnen",
       "lap": "Rundkurs definieren",

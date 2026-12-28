@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
   updateSegment,
+  COURSE_LOCK_REASONS,
   type Segment,
   type SegmentFieldChange,
   type SegmentVersionChange,
@@ -12,6 +13,7 @@ import {
 } from '@/api/segments'
 import { ApiError, refusalDetail } from '@/api/client'
 import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
+import { segmentCourseReason } from '@/lib/segmentCourse'
 import { useToast } from '@/lib/toast'
 import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
@@ -44,12 +46,39 @@ export function saveErrorText(error: Error, t: TFunction): string | null {
     return null
   }
   if (error instanceof ApiError) {
-    if (error.json?.code === 'segment_settings_owner_only') return t('segmentEdit.settingsLocked')
-    if (error.status === 403) return t('segmentEdit.errors.forbidden')
-    if (error.status === 404) return t('segmentDetail.notFound')
+    const message = segmentRefusalText(error, t)
+    if (message) return message
   }
   const detail = refusalDetail(error)
   return detail ? t('segmentEdit.errors.saveWithDetail', { detail }) : t('segmentEdit.errors.save')
+}
+
+function segmentRefusalText(error: ApiError, t: TFunction) {
+  switch (error.json?.code) {
+    case 'segment_course_invalid':
+      return courseInvalidMessage(error.json.reason, t)
+    case 'segment_course_not_editable':
+      return courseLockMessage(error.json.reason, t)
+    case 'segment_versions_read_only':
+      return t('segmentEdit.change.errors.readOnly')
+    case 'segment_settings_owner_only':
+      return t('segmentEdit.settingsLocked')
+  }
+  if (segmentVersionStartError(error) === 'not_before_end')
+    return t('segmentDetail.versions.edit.errors.notBeforeEndGeneric')
+  if (error.status === 403) return t('segmentEdit.errors.forbidden')
+  if (error.status === 404) return t('segmentDetail.notFound')
+}
+
+export function courseInvalidMessage(value: unknown, t: TFunction) {
+  if (value === 'reversed') return t('segmentEditor.course.reversed')
+  const reason = segmentCourseReason(value)
+  return reason ? t(`segmentEditor.validation.${reason}`) : null
+}
+
+export function courseLockMessage(reason: unknown, t: TFunction) {
+  const key = COURSE_LOCK_REASONS.find(value => value === reason)
+  return key ? t(`segmentEditor.course.locked.${key}`) : t('segmentEdit.errors.forbidden')
 }
 
 export function useSegmentConflictReload<T>(load: () => Promise<T>, onLoaded: (fresh: T) => void) {
@@ -101,9 +130,14 @@ function buildManualQuestionState(
   }
 }
 
+function resetComparison(draft: SegmentChangeDraft) {
+  return { ...draft, comparable: false, comparableTouched: false }
+}
+
 interface UseSegmentChangeMutationOptions {
   segmentId: string
   save?: typeof updateSegment
+  keepDraftOnConflict?: boolean
   getState: () => string | undefined
   onSuccess: (updated: UpdatedSegment, request: SegmentSaveRequest) => void
   onConflict: () => void
@@ -121,6 +155,7 @@ interface UseSegmentChangeMutationOptions {
 export function useSegmentChangeMutation({
   segmentId,
   save = updateSegment,
+  keepDraftOnConflict = false,
   getState,
   onSuccess,
   onConflict,
@@ -172,7 +207,11 @@ export function useSegmentChangeMutation({
       }
       if (isPublishPrivacyConfirmationError(error)) {
         if (closeQuestionOnZoneConfirm) setQuestion(null)
-        askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
+        askAboutZone(error, () => {
+          const confirmed = { ...payload, privacy_zone_confirmed: true }
+          if (!closeQuestionOnZoneConfirm && !initialManualBaseline) setQuestion(q => q && { ...q, payload: confirmed })
+          saveMut.mutate({ payload: confirmed, publish })
+        })
       }
     },
   })
@@ -221,7 +260,7 @@ export function useSegmentChangeMutation({
 
   function clearForConflict() {
     setQuestion(null)
-    setQuestionDraft(null)
+    setQuestionDraft(prev => (keepDraftOnConflict && prev ? { ...resetComparison(prev), choice: null } : null))
     setServerDateError(null)
   }
 
@@ -241,11 +280,12 @@ export function useSegmentChangeMutation({
           }
         : prev,
     )
-    setQuestionDraft(prev => (prev ? { ...prev, comparable: false, comparableTouched: false } : prev))
+    setQuestionDraft(prev => (prev ? resetComparison(prev) : prev))
   }
 
   const errorText = saveMut.error ? saveErrorText(saveMut.error, t) : null
-  const questionSaveError = segmentVersionStartError(saveMut.error) ? null : errorText
+  const startError = segmentVersionStartError(saveMut.error)
+  const questionSaveError = startError && startError !== 'not_before_end' ? null : errorText
 
   return {
     question,
