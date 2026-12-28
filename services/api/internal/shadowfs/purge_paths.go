@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 var purgeSuffixes = slices.Concat([]string{""}, companionSuffixes)
@@ -31,7 +32,7 @@ func (p *accountPurge) inSweep(path, backend string) bool {
 	// Only the first component (two for legacy directories) can be a root.
 	part, rest, _ := strings.Cut(path, "/")
 	key := libraryKey(part)
-	if slices.Contains(legacyUserRoots, key) {
+	if slices.Contains(storagecleanup.LegacyUserRoots(), key) {
 		next, _, _ := strings.Cut(rest, "/")
 		part += "/" + next
 		key += "/" + libraryKey(next)

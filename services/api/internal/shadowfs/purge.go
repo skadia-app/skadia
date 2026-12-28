@@ -105,7 +105,7 @@ func (u *UnifiedShadowFS) deleteAccountFiles(ctx context.Context, user string, c
 	if fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, "/\\\x00") && !u.LibraryDirs.Reserved(name) && !isUUID(libraryKey(name)) {
 		p.roots = append(p.roots, name)
 	}
-	for _, dir := range legacyUserRoots {
+	for _, dir := range storagecleanup.LegacyUserRoots() {
 		p.roots = append(p.roots, dir+"/"+user)
 	}
 	p.foldedRoots = registeredNames{}

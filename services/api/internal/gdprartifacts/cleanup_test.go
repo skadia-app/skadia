@@ -177,11 +177,14 @@ func TestAccountTransferSharedBucket(t *testing.T) {
 	cfg := S3Config{ExportBucket: "example", LibraryBuckets: []string{"example"}}
 	key := "example/" + user + "/sample"
 	c.objects[key] = []byte("keep")
-	for _, prefix := range []string{"/", "a/..", user + "/nested"} {
+	for _, prefix := range []string{"/", "a/..", user + "/nested", "./gear", "a/../.skadia", "activity-photos/" + user, "gear/" + user + "/nested"} {
 		cfg.ExportPrefix = prefix
 		if err := newS3StoreForTest(c, cfg).DeleteAccount(t.Context(), "export", user); err == nil {
 			t.Fatal("expected overlap error")
 		}
+	}
+	if len(c.listMultipartPrefixes) != 0 || len(c.deletePrefixes) != 0 {
+		t.Fatal("storage accessed before validation")
 	}
 	cfg.ExportPrefix = "a//b"
 	c.objects["example/a/b/"+user+"/second"] = []byte("sample")

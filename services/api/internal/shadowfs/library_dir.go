@@ -2,12 +2,12 @@ package shadowfs
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 // LibraryDirs reserves the roots of other stores that can share a bucket.
@@ -15,11 +15,11 @@ type LibraryDirs []string
 
 func (dirs LibraryDirs) Reserved(name string) bool {
 	key := libraryKey(name)
-	if key == ".skadia" || slices.Contains(legacyUserRoots, key) {
+	if storagecleanup.ReservedLibraryRoot(key) {
 		return true
 	}
 	for _, prefix := range dirs {
-		first, _, _ := strings.Cut(strings.Trim(prefix, "/"), "/")
+		first, _, _ := strings.Cut(storagecleanup.S3Prefix(prefix), "/")
 		if first != "" && libraryKey(first) == key {
 			return true
 		}

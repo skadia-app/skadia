@@ -272,14 +272,6 @@ func DistinctBuckets(bucketFn func(string) string) []string {
 	return buckets
 }
 
-// legacyUserRoots are the directories in which earlier versions kept the
-// objects of an account, as "{root}/{user_id}/". Newer ones are in
-// "{user_id}/".
-var legacyUserRoots = []string{
-	"_cache", "_temp", "activity-photos", "gear", "route-photos", "marker-images", "tag-covers", "edits",
-	"gear-component", "import-queue", "media-temp",
-}
-
 func readerWithContentPeek(data io.Reader) (io.Reader, []byte, error) {
 	peek := make([]byte, 512)
 	n, err := io.ReadFull(data, peek)

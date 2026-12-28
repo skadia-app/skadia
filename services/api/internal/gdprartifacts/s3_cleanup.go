@@ -22,14 +22,36 @@ func (s *S3Store) accountPrefix(kind, user string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if slices.Contains(s.cfg.LibraryBuckets, bucket) && (base == "" || storagecleanup.NestedAccount("", base)) {
-		return "", "", storagecleanup.Failure("invalid transfer prefix")
+	if err := s.cfg.validatePrefixes(); err != nil {
+		return "", "", err
 	}
-	scoped := path.Join(base, user) + "/"
-	if s.cfg.ExportBucket == s.cfg.ImportBucket && (storagecleanup.NestedAccount(s.cfg.ExportPrefix, s.cfg.ImportPrefix) || storagecleanup.NestedAccount(s.cfg.ImportPrefix, s.cfg.ExportPrefix)) {
-		return "", "", storagecleanup.Failure("overlapping transfer prefixes")
+	return bucket, path.Join(base, user) + "/", nil
+}
+
+// Validate both destinations together before either can be used. The library
+// can reserve a named directory, but always sweeps its account and legacy roots.
+func (cfg S3Config) validatePrefixes() error {
+	if err := cfg.checkPrefix("S3_EXPORTS_PREFIX", cfg.ExportBucket, cfg.ExportPrefix); err != nil {
+		return err
 	}
-	return bucket, scoped, nil
+	if err := cfg.checkPrefix("S3_IMPORTS_PREFIX", cfg.ImportBucket, cfg.ImportPrefix); err != nil {
+		return err
+	}
+	if cfg.ExportBucket != cfg.ImportBucket {
+		return nil
+	}
+	return storagecleanup.ValidateTransferPrefixes(cfg.ExportPrefix, cfg.ImportPrefix)
+}
+
+func (cfg S3Config) checkPrefix(setting, bucket, prefix string) error {
+	root, _, _ := strings.Cut(prefix, "/")
+	if root == ".." {
+		return storagecleanup.Failure(setting + " must stay within the bucket")
+	}
+	if bucket != "" && slices.Contains(cfg.LibraryBuckets, bucket) && storagecleanup.OverlapsLibrary(prefix) {
+		return storagecleanup.Failure(setting + " must use a separate directory in a shared library bucket")
+	}
+	return nil
 }
 
 func (s *S3Store) jobPrefix(p ArtifactPrefix) (string, string, error) {

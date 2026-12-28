@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const (
@@ -80,12 +81,16 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 		Credentials:  credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
 		UsePathStyle: cfg.ForcePathStyle,
 	})
-	return newS3StoreForTest(client, cfg), nil
+	store := newS3StoreForTest(client, cfg)
+	if err := store.cfg.validatePrefixes(); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 func newS3StoreForTest(client s3CoreAPI, cfg S3Config) *S3Store {
-	cfg.ExportPrefix = cleanS3Prefix(cfg.ExportPrefix)
-	cfg.ImportPrefix = cleanS3Prefix(cfg.ImportPrefix)
+	cfg.ExportPrefix = storagecleanup.S3Prefix(cfg.ExportPrefix)
+	cfg.ImportPrefix = storagecleanup.S3Prefix(cfg.ImportPrefix)
 	if cfg.PartSizeBytes <= 0 {
 		cfg.PartSizeBytes = defaultS3ArtifactPartSize
 	} else if cfg.PartSizeBytes < minS3MultipartPartSize {
@@ -469,14 +474,6 @@ func objectKey(prefix, userID, jobID string, role ObjectRole, name string) (stri
 		return "", fmt.Errorf("unsupported object role %q", role)
 	}
 	return path.Join(prefix, userID, jobID, segment), nil
-}
-
-func cleanS3Prefix(prefix string) string {
-	clean := path.Clean(strings.Trim(strings.TrimSpace(prefix), "/"))
-	if clean == "." {
-		return ""
-	}
-	return clean
 }
 
 func defaultContentType(contentType string) string {

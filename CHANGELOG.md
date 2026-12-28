@@ -736,6 +736,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The audit log uses account IDs for administrator actions that create or delete accounts. The upgrade also minimizes account details in existing entries.
 - Account deletion now removes files waiting in the account’s watched folder and clears its export and import files from the configured storage. If cleanup fails, the next scheduled run retries.
+- Before upgrading, check local export and import paths for symbolic links and shared S3 buckets for overlapping account paths. Either condition can prevent startup. Mount the watched folder on each worker, keep local transfer paths separate from the library and allow object listing in both S3 transfer stores.
 - Restricted database roles read protected time series through column grants.
 - The answers to changes of places, areas and collections now follow the same rules as reading them for the signed-in account.
 - The progress of a segment recalculation shows numbers only when it covers just your own activities. For all others, the job list shows only that they are running or have ended, in steps of ten seconds. Publishing a segment no longer returns `total_activities`.

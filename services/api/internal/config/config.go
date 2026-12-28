@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 type Config struct {
@@ -624,8 +625,8 @@ func validateGDPRArtifactConfig(cfg *Config) error {
 	cfg.S3ExportsPrefix = strings.Trim(strings.TrimSpace(cfg.S3ExportsPrefix), "/")
 	cfg.S3ImportsPrefix = strings.Trim(strings.TrimSpace(cfg.S3ImportsPrefix), "/")
 	if cfg.S3BucketExports == cfg.S3BucketImports {
-		if cfg.S3ExportsPrefix == "" || cfg.S3ImportsPrefix == "" || cfg.S3ExportsPrefix == cfg.S3ImportsPrefix {
-			return fmt.Errorf("S3_BUCKET_EXPORTS and S3_BUCKET_IMPORTS may match only with distinct non-empty prefixes")
+		if err := storagecleanup.ValidateTransferPrefixes(storagecleanup.S3Prefix(cfg.S3ExportsPrefix), storagecleanup.S3Prefix(cfg.S3ImportsPrefix)); err != nil {
+			return err
 		}
 	}
 	if cfg.GDPRExportMultipartThresholdBytes <= 0 {
