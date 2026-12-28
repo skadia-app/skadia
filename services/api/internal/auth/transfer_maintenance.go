@@ -74,7 +74,7 @@ func failStaleExportJobs(ctx context.Context, pool *pgxpool.Pool) error {
 		 WHERE job_type = 'gdpr_export' AND status IN ('queued','running')
 		   AND updated_at < NOW() - INTERVAL '30 minutes'
 		   AND `+staleTransferOwnerGoneSQL); err != nil {
-		errs = append(errs, fmt.Errorf("gdpr export cleanup: update stale jobs: %w", err))
+		errs = append(errs, transferDBError("gdpr export cleanup: update stale jobs", "", err))
 	}
 	if _, err := pool.Exec(ctx,
 		`UPDATE background_jobs SET metadata = metadata - 'file_path'
@@ -82,7 +82,7 @@ func failStaleExportJobs(ctx context.Context, pool *pgxpool.Pool) error {
 		   AND updated_at < NOW() - INTERVAL '25 hours'
 		   AND metadata->>'file_path' IS NOT NULL
 		   AND `+fileOwnerGoneSQL); err != nil {
-		errs = append(errs, fmt.Errorf("gdpr export cleanup: clear expired file paths: %w", err))
+		errs = append(errs, transferDBError("gdpr export cleanup: clear expired file paths", "", err))
 	}
 	return errors.Join(errs...)
 }

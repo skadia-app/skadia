@@ -4,18 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"log/slog"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 func transferDBError(action, jobID string, err error) error {
 	reason := importdiag.LogReason(err)
 	slog.Warn(action, "job_id", jobID, "reason", reason)
-	return fmt.Errorf("%s: %s", action, reason)
+	return storagecleanup.Failure(action + ": " + reason)
 }
 
 // RunGDPRArtifactMaintenance is the body of the cluster-wide scheduled job
@@ -67,7 +68,7 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
 		var job expiredArtifactJob
 		if err := rows.Scan(&job.id, &job.userID, &job.metadata); err != nil {
 			rows.Close()
-			return errors.New("read expired exports failed")
+			return transferDBError("read expired exports failed", "", err)
 		}
 		meta, err := gdprartifacts.DecodeJobMetadata(job.metadata)
 		if err != nil {
@@ -81,8 +82,8 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
 		expired = append(expired, job)
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		return errors.New("read expired exports failed")
+	if err := rows.Err(); err != nil {
+		return transferDBError("read expired exports failed", "", err)
 	}
 	for _, job := range expired {
 		prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: job.userID, JobID: job.id}
@@ -235,13 +236,13 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 		var job staleExport
 		if err := rows.Scan(&job.id, &job.userID, &job.metadata); err != nil {
 			rows.Close()
-			return errors.New("read failed exports failed")
+			return transferDBError("read failed exports failed", "", err)
 		}
 		jobs = append(jobs, job)
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		return errors.New("read failed exports failed")
+	if err := rows.Err(); err != nil {
+		return transferDBError("read failed exports failed", "", err)
 	}
 	for _, job := range jobs {
 		prefix := pendingArtifactCleanupPrefix(job.metadata, job.userID, job.id)
@@ -273,12 +274,12 @@ func (h *Handler) cleanupUnpublishedExportArtifacts(ctx context.Context, userID,
 	prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}
 	if err := gdprartifacts.CleanupJob(ctx, h.ArtifactStore, prefix); err != nil {
 		if markErr := h.markExportArtifactCleanupPending(ctx, jobID, userID, prefix); markErr != nil {
-			return errors.Join(err, errors.New("record pending export cleanup failed"))
+			return errors.Join(err, transferDBError("record pending export cleanup failed", jobID, markErr))
 		}
 		return err
 	}
 	if err := h.clearExportArtifactCleanupPending(ctx, jobID, userID); err != nil {
-		return errors.New("clear pending export cleanup failed")
+		return transferDBError("clear pending export cleanup failed", jobID, err)
 	}
 	return nil
 }

@@ -195,3 +195,29 @@ func TestAccountTransferSharedBucket(t *testing.T) {
 		t.Fatal("unexpected object after cleanup")
 	}
 }
+
+type abortStatus int
+
+func (e abortStatus) HTTPStatusCode() int { return int(e) }
+func (e abortStatus) Error() string       { return "example provider detail" }
+
+func TestCleanupJobAbortReasons(t *testing.T) {
+	spec := localObjectSpec("example.zip")
+	p := ArtifactPrefix{Kind: spec.Kind, UserID: spec.UserID, JobID: spec.JobID}
+	c := newFakeS3Client()
+	store := newS3StoreForTest(c, S3Config{ExportBucket: "example", ExportPrefix: "exports"})
+	key := "exports/" + p.UserID + "/" + p.JobID + "/archive"
+	c.multipart["open"] = &fakeMultipartUpload{bucket: "example", key: key}
+	for _, code := range []abortStatus{401, 403, 500} {
+		c.failAbort = code
+		c.objects["example/"+key] = []byte("sample")
+		err := CleanupJob(t.Context(), store, p)
+		if code == 500 {
+			if err == nil || err.Error() != "multipart cleanup failed" || len(c.objects) != 0 {
+				t.Fatalf("temporary failure: %v", err)
+			}
+		} else if err != nil || len(c.objects) != 0 || len(c.multipart) != 1 {
+			t.Fatalf("denied %d: %v", code, err)
+		}
+	}
+}
