@@ -37,8 +37,39 @@ type CostDecision struct {
 	Action    CostCancellation `json:"action"`
 }
 
+// Stock purchases have no item as their subject in the ledger.
+func (op Operation) costSubject() Target {
+	if op.Target.Kind == "account" {
+		return Target{}
+	}
+	return op.Target
+}
+
+func (op Operation) checkPostingTarget(p CostPosting, legacy bool) error {
+	if p.ID != "" && (p.Target == op.costSubject() || legacy && op.Target.Kind == "account") {
+		return nil
+	}
+	return contradiction(fmt.Errorf("unknown or unrelated posting decision"), op.entry())
+}
+
+// Older journals allowed account decisions on individual items. Check new
+// requests here, including references to stock purchases in the same batch.
+func (c Corrections) checkCostDecision(op Operation, change *CostChange, earlier []Operation) error {
+	if change == nil || change.Decision == nil || op.Target.Kind != "account" {
+		return nil
+	}
+	id := change.Decision.PostingID
+	p, ok := c.p.Costs.active[id]
+	if !ok && slices.ContainsFunc(earlier, func(prior Operation) bool {
+		return prior.ID == id && prior.Kind == "cost" && prior.Target == op.Target
+	}) {
+		return nil
+	}
+	return op.checkPostingTarget(p, false)
+}
+
 func (e CostEntry) posting(op Operation) CostPosting {
-	p := CostPosting{ID: op.ID, Target: op.Target, At: op.At.UTC(), Kind: e.Kind, State: e.State,
+	p := CostPosting{ID: op.ID, Target: op.costSubject(), At: op.At.UTC(), Kind: e.Kind, State: e.State,
 		PayerGearID: e.PayerGearID, Storage: e.Storage, Amount: e.Amount, Currency: e.Currency,
 		ServiceID: e.ServiceID, FundingPostingID: e.FundingPostingID, ChargeReceiptID: e.ChargeReceiptID, ReceiptIDs: e.ReceiptIDs}
 	if e.LegacyServiceID != "" {
@@ -46,9 +77,6 @@ func (e CostEntry) posting(op Operation) CostPosting {
 	}
 	if e.Legacy != nil {
 		p.ID = e.Legacy.JournalID()
-	}
-	if op.Target.Kind == "account" {
-		p.Target = Target{}
 	}
 	return p
 }
@@ -111,6 +139,7 @@ func (c *CostChange) Remap(resolve ReferenceMapper) error {
 	if p := c.Posting; p != nil {
 		r.ref(GearTarget, &p.PayerGearID)
 		r.ref(legacyEvent, &p.LegacyServiceID)
+		r.service(&p.ServiceID)
 		if p.Legacy != nil {
 			r.records(p.Legacy)
 		}

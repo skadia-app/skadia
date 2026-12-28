@@ -11,6 +11,7 @@ type reportedIntervals struct {
 	intervals map[string]LegacyServiceInterval
 	parts     map[string]LegacyItem
 	work      map[string]LegacyServiceEvent
+	lastLog   map[string]time.Time
 }
 
 func newReportedIntervals(p Projection) reportedIntervals {
@@ -24,8 +25,12 @@ func newReportedIntervals(p Projection) reportedIntervals {
 		r.intervals[LegacyTaskID(d.ID)] = d
 	}
 	r.work = make(map[string]LegacyServiceEvent, len(p.Legacy.Evidence.Services.Events))
+	r.lastLog = map[string]time.Time{}
 	for _, e := range p.Legacy.Evidence.Services.Events {
 		r.work[e.ID] = e
+		if e.At.After(r.lastLog[e.IntervalID]) {
+			r.lastLog[e.IntervalID] = e.At
+		}
 	}
 	r.parts = map[string]LegacyItem{}
 	for _, item := range p.Legacy.Evidence.Items {
@@ -40,7 +45,7 @@ func newReportedIntervals(p Projection) reportedIntervals {
 // empty when the records stated none or the evaluation predates them.
 func (r reportedIntervals) usage(a ServiceTask, last ServiceEvent, x UsageIndex, asOf time.Time) (map[Metric]float64, error) {
 	d, ok := r.intervals[a.ID]
-	if !ok || asOf.Before(r.at) {
+	if !ok || asOf.Before(r.at) || r.removedLog(d, last) {
 		return nil, nil
 	}
 	// Only the original interval can inherit the reminder. Work already
@@ -82,4 +87,11 @@ func (r reportedIntervals) usage(a ServiceTask, last ServiceEvent, x UsageIndex,
 		return nil, err
 	}
 	return map[Metric]float64{d.Metric: value + counters[d.Metric].Minimum}, nil
+}
+
+// Once a recorded service has been removed or moved, the consumption
+// cached for it cannot stand in for the preceding interval.
+func (r reportedIntervals) removedLog(d LegacyServiceInterval, last ServiceEvent) bool {
+	at := r.lastLog[d.ID]
+	return !at.IsZero() && (last.ID == "" || last.At.Before(at))
 }

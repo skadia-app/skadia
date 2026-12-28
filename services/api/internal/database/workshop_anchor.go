@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -55,7 +56,7 @@ func (s *workshopSnapshot) checkAnchors(ctx context.Context, q Querier, p worksh
 		}
 		// A proposed change with a moved anchor fails above; this one
 		// belongs to a recorded change.
-		issues = append(issues, WorkshopIssue{Key: "anchor:" + a.OperationID, Code: "activity_time_changed", Target: a.Target, Severity: WorkshopWarning, Scope: WorkshopIssueExisting,
+		issues = append(issues, WorkshopIssue{Key: "anchor:" + a.OperationID, Code: "activity_time_changed", Target: cmp.Or(p.Merges[a.Target], a.Target), Severity: WorkshopWarning, Scope: WorkshopIssueExisting,
 			Parameters: map[string]any{"operationId": a.OperationID, "activityId": a.ActivityID, "boundary": a.Boundary, "at": a.At, "current": current}})
 	}
 	return issues, nil

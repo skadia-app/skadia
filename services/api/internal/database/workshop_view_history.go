@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -196,7 +197,22 @@ func (x *workshopSelection) unplacedPositions() []workshop.LegacyConflict {
 	return out
 }
 
-func (x *workshopSelection) operations() {
+// Merged records are absent from the selectable inventory. Supply their
+// names only for entries on the requested page.
+func (s *workshopSnapshot) withOrigin(op workshop.Operation) workshop.Operation {
+	if _, merged := s.projection.Merges[op.Target]; merged {
+		if item, ok := s.byTarget[op.Target]; ok {
+			op.Origin = &WorkshopName{Name: item.Name, Number: item.Number}
+		}
+	}
+	return op
+}
+
+func (x *workshopSelection) operations() error {
+	var edits workshop.Corrections
+	if x.q.Section == "operations" {
+		edits = x.projection.Corrections()
+	}
 	v := x.v
 	moves := map[string][]workshop.Move{}
 	for _, change := range x.projection.Changes {
@@ -208,10 +224,11 @@ func (x *workshopSelection) operations() {
 	}
 	ops := x.projection.Operations
 	for i := range ops {
-		op := ops[i]
+		index := i
 		if x.q.Order == "desc" {
-			op = ops[len(ops)-1-i]
+			index = len(ops) - 1 - i
 		}
+		op := ops[index]
 		if !v.Range.Contains(op.At) || !x.affects(op, moves[op.ID]) {
 			continue
 		}
@@ -223,9 +240,28 @@ func (x *workshopSelection) operations() {
 		if op.Kind == "takeover" {
 			op.Data = json.RawMessage("{}")
 		}
-		op.Final = !op.Correctable()
-		v.Operations = append(v.Operations, op)
+		op, err := edits.History(op)
+		if err != nil {
+			return err
+		}
+		op.DisplayOrder = historyEntryNumber(ops, index)
+		v.Operations = append(v.Operations, x.withOrigin(op))
 	}
+	return nil
+}
+
+// Only materialized rows need a number. Find the start of the instant in
+// the full ascending history, even on a descending page of a single item.
+func historyEntryNumber(ops []workshop.Operation, index int) int {
+	at := ops[index].At
+	if index > 0 && ops[index-1].At.Equal(at) {
+		first := sort.Search(index, func(i int) bool { return !ops[i].At.Before(at) })
+		return index - first + 1
+	}
+	if index+1 < len(ops) && ops[index+1].At.Equal(at) {
+		return 1
+	}
+	return 0
 }
 
 // readings names the measurement series behind the readings of the page. A
@@ -237,12 +273,20 @@ func (x *workshopSelection) readings() error {
 		if op.Kind != "service" {
 			continue
 		}
-		e, err := workshop.DecodeEffects(op)
-		if err != nil {
-			return err
-		}
-		if p := e.Service.Point; p != nil {
-			ids = append(ids, p.SeriesID)
+		// A separate reading can now belong to a combined series. Keep
+		// the original definition for the audit trail on the same page.
+		for _, data := range []json.RawMessage{op.Data, op.EditData} {
+			if data == nil {
+				continue
+			}
+			op.Data = data
+			e, err := workshop.DecodeEffects(op)
+			if err != nil {
+				return err
+			}
+			if p := e.Service.Point; p != nil {
+				ids = append(ids, p.SeriesID)
+			}
 		}
 	}
 	if len(ids) == 0 {
@@ -279,7 +323,7 @@ func (x *workshopSelection) affects(op workshop.Operation, moves []workshop.Move
 			return x.projection.Lifecycle.AtOrder(workshopPart(id), op.At, order)
 		}
 		if q.Part == "" {
-			if x.matchGear(at(op.Target.ID).GearID) {
+			if x.matchGear(at(cmp.Or(x.projection.Merges[op.Target].ID, op.Target.ID)).GearID) {
 				return true
 			}
 			for _, m := range moves {
@@ -359,7 +403,7 @@ func (x *workshopSelection) audit() error {
 	}
 	for _, op := range slices.Backward(x.history) {
 		if included[roots[op.ID]] && x.v.Range.Contains(op.At) && x.include("audit", &x.v.Counts.Audit) {
-			x.v.Audit = append(x.v.Audit, op)
+			x.v.Audit = append(x.v.Audit, x.withOrigin(op))
 		}
 	}
 	return nil
@@ -386,7 +430,7 @@ func (x *workshopSelection) changes() {
 		if v.Cancelled == nil {
 			v.Cancelled = map[string]workshop.Operation{}
 		}
-		v.Cancelled[op.ID] = x.history[i]
+		v.Cancelled[op.ID] = x.withOrigin(x.history[i])
 	}
 	for _, op := range v.entries() {
 		if op.Kind != "edit" {

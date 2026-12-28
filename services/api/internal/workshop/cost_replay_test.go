@@ -27,7 +27,7 @@ func replayCosts(history []Operation, legacy []LegacyCost, zone string, services
 	if err != nil {
 		return CostLedger{}, err
 	}
-	return buildCosts(j, legacy, zone, services, imported...)
+	return (&careReplay{}).buildCosts(j, legacy, zone, services, imported...)
 }
 
 func TestCostReplayServiceCancellation(t *testing.T) {

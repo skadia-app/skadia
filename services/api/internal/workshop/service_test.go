@@ -29,7 +29,7 @@ func replayServices(history []Operation, legacy LegacyServices, takeover time.Ti
 	if err != nil {
 		return ServiceLedger{}, err
 	}
-	return buildServices(j, legacy, takeover, "UTC", nil, transfers)
+	return (&careReplay{}).buildServices(j, legacy, takeover, "UTC", nil, transfers)
 }
 
 func serviceLedgerFor(t *testing.T, history []Operation, legacy LegacyServices) ServiceLedger {

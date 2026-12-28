@@ -125,8 +125,7 @@ func TestWorkshopCompatIntervalWithSeveralLimits(t *testing.T) {
 	}
 }
 
-// Deleting work cancels it with its amount, for imported entries as well,
-// and brings nothing back.
+// A deletion with a charge needs an explicit decision in the workshop.
 func TestWorkshopCompatDeleteServiceEvent(t *testing.T) {
 	db := mapLayerTestDB(t)
 	f := newTakeoverFixture(t, db)
@@ -153,18 +152,22 @@ func TestWorkshopCompatDeleteServiceEvent(t *testing.T) {
 	if _, err := db.DeleteServiceEvent(ctx, insertTestUser(t, db), imported.ID); !errors.Is(err, ErrServiceEventNotFound) {
 		t.Fatalf("work of another account: %v", err)
 	}
-	for _, id := range []string{imported.ID, recorded.ID} {
-		if files, err := db.DeleteServiceEvent(ctx, f.owner, id); err != nil || len(files) > 0 {
-			t.Fatalf("delete: %v %v", files, err)
-		}
-		if _, err := db.DeleteServiceEvent(ctx, f.owner, id); !errors.Is(err, ErrServiceEventNotFound) {
-			t.Fatalf("delete again: %v", err)
-		}
+	before := f.operations(t)
+	_, err = db.DeleteServiceEvent(ctx, f.owner, imported.ID)
+	wantConflict(t, WorkshopConflictHistory, err)
+	if f.operations(t) != before {
+		t.Fatal("declined deletion changed the journal")
 	}
-	if left := f.events(t, part); len(left) != 0 {
+	if files, err := db.DeleteServiceEvent(ctx, f.owner, recorded.ID); err != nil || len(files) > 0 {
+		t.Fatalf("delete: %v %v", files, err)
+	}
+	if _, err := db.DeleteServiceEvent(ctx, f.owner, recorded.ID); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("delete again: %v", err)
+	}
+	if left := f.events(t, part); len(left) != 1 || left[0].ID != imported.ID {
 		t.Fatalf("work left: %+v", left)
 	}
-	if left := f.snapshot(t).projection.Costs.ServicePostings(imported.ID); len(left) != 0 {
+	if left := f.snapshot(t).projection.Costs.ServicePostings(imported.ID); len(left) != 1 {
 		t.Fatalf("amounts left: %+v", left)
 	}
 }

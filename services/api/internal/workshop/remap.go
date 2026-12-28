@@ -1,6 +1,9 @@
 package workshop
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ReferenceMapper returns the ID a record of the kind has in this account.
 type ReferenceMapper func(kind, id string) (string, error)
@@ -35,11 +38,40 @@ func (r *remapper) refs(kind string, ids []string) {
 
 func (r *remapper) target(t *Target) { r.ref(t.Kind, &t.ID) }
 
-// records skips journal entries, which keep their identity in every account.
+// Assembly services combine a stable operation ID with the local part ID.
+func (r *remapper) service(id *string) {
+	op, part, composite := strings.Cut(*id, ":")
+	if !composite || r.err != nil {
+		return
+	}
+	if op == "" || part == "" || strings.Contains(part, ":") {
+		r.err = fmt.Errorf("invalid assembly service reference")
+		return
+	}
+	r.required(PartTarget, &part)
+	if r.err == nil {
+		*id = op + ":" + part
+	}
+}
+
+// GearOrigin identifies historical evidence for the mapper only. Its stored
+// kind stays "gear" even when the item can no longer receive new postings.
+const GearOrigin = "gearOrigin"
+
+func (ref LegacyReference) mappingKind() string {
+	if ref.Kind == GearTarget {
+		return GearOrigin
+	}
+	return ref.Kind
+}
+
+// Native journal entries keep their identity in every account.
 func (r *remapper) records(refs ...*LegacyReference) {
 	for _, ref := range refs {
-		if ref.Kind != operationRecord {
-			r.ref(ref.Kind, &ref.ID)
+		if ref.Kind == operationRecord {
+			r.service(&ref.ID)
+		} else {
+			r.ref(ref.mappingKind(), &ref.ID)
 		}
 	}
 }
@@ -71,7 +103,7 @@ func (r *remapper) journalID(id *string, accepts func(kind string) bool) {
 		r.err = fmt.Errorf("invalid legacy reference")
 		return
 	}
-	if r.required(ref.Kind, &ref.ID); r.err == nil {
+	if r.required(ref.mappingKind(), &ref.ID); r.err == nil {
 		*id = ref.JournalID()
 	}
 }

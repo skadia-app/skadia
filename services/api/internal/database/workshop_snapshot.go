@@ -169,7 +169,7 @@ func (s *workshopSnapshot) usageOf(p workshop.Projection, rows []workshop.Assign
 	if err != nil {
 		return workshopUsage{}, err
 	}
-	return workshopUsage{uses: uses, index: workshop.NewUsageIndex(uses, zone), conflicts: conflicts}, nil
+	return workshopUsage{uses: uses, index: workshop.NewUsageIndex(uses, zone).WithOpeningGaps(p), conflicts: conflicts}, nil
 }
 
 func (u workshopUsage) lifetime(p workshop.Projection, target workshop.Target) (map[workshop.Metric]workshop.Counter, error) {

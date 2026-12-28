@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -172,7 +173,7 @@ func (s *workshopSnapshot) planMerge(ctx context.Context, tx pgx.Tx, preview Wor
 	if preview.Merge, err = s.mergeSummary(m, source, primary, len(shared.activities), events, old); err != nil {
 		return preview, p, err
 	}
-	op.Data, err = json.Marshal(workshop.Effects{Merge: &m})
+	op.Data, err = json.Marshal(m.Effects())
 	if err != nil {
 		return preview, p, err
 	}
@@ -189,7 +190,9 @@ func (s *workshopSnapshot) planMerge(ctx context.Context, tx pgx.Tx, preview Wor
 			}
 		}
 		after, err := workshop.Replay(append(slices.Clone(s.history), op))
-		if err != nil {
+		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+			return s.dependentPreview(preview, s.history, nil, dep, hash, &old.index)
+		} else if err != nil {
 			block("mergeIncompatible", "", map[string]any{"detail": err.Error()})
 		} else if parts := mergedMountDifference(p.Timeline.Direct, after.Timeline.Direct, source, primary); len(parts) > 0 {
 			preview.Issues = append(preview.Issues, s.bikeHistoryIssues(after, preview.Operations)...)
@@ -201,13 +204,10 @@ func (s *workshopSnapshot) planMerge(ctx context.Context, tx pgx.Tx, preview Wor
 			if current, err = s.evaluateImpact(&preview, p, old); err != nil {
 				return preview, p, err
 			}
-			for _, impact := range preview.Impact {
-				for metric, counter := range impact.After {
-					if counter.Conflict && !impact.Before[metric].Conflict {
-						block("mergeCounterConflict", string(metric), map[string]any{"metric": metric, "target": impact.Target})
-					}
-				}
+			if err := p.CheckShares(s.projection, preview.Operations, current.index); err != nil {
+				return s.mergeShareConflict(preview, p, current, hash, err)
 			}
+			preview.checkMergeCounters(block)
 			preview.Issues = append(preview.Issues, s.anchorIssues...)
 		}
 	}
@@ -221,6 +221,26 @@ func (s *workshopSnapshot) planMerge(ctx context.Context, tx pgx.Tx, preview Wor
 	}
 	preview.Digest, err = workshopDigest(hash, s.items, recorded, evidence, preview)
 	return preview, p, err
+}
+
+// Name the share and the combined usage under their prospective holder.
+func (s workshopSnapshot) mergeShareConflict(preview WorkshopPreview, p workshop.Projection, current workshopUsage, hash string, err error) (WorkshopPreview, workshop.Projection, error) {
+	dep, ok := errors.AsType[*workshop.DependentOperationError](err)
+	if !ok {
+		return preview, p, err
+	}
+	s.projection = p
+	return s.dependentPreview(preview, s.history, nil, dep, hash, &current.index)
+}
+
+func (preview WorkshopPreview) checkMergeCounters(block func(string, string, map[string]any)) {
+	for _, impact := range preview.Impact {
+		for _, metric := range slices.Sorted(maps.Keys(impact.After)) {
+			if impact.After[metric].Conflict && !impact.Before[metric].Conflict {
+				block("mergeCounterConflict", string(metric), map[string]any{"metric": metric, "target": impact.Target})
+			}
+		}
+	}
 }
 
 // mergeSummary states both records and what moves, before the merge applies.

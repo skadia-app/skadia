@@ -36,3 +36,24 @@ func TestLegacyIDRemapKeepsDomainsApart(t *testing.T) {
 		t.Error("task accepted as a posting")
 	}
 }
+
+func TestRemapAssemblyServiceReferences(t *testing.T) {
+	resolve := func(kind, id string) (string, error) { return kind + "-" + id, nil }
+	choices := []ConversionChoice{
+		{Source: LegacyReference{legacyEvent, "log"}, Target: LegacyReference{operationRecord, "work:part"}},
+		{Source: LegacyReference{operationRecord, "service"}, Target: LegacyReference{operationRecord, "point"}},
+	}
+	r := remapper{resolve: resolve}
+	r.choices(choices)
+	if r.err != nil || choices[0].Source.ID != "gear_service_events-log" || choices[0].Target.ID != "work:part-part" ||
+		choices[1].Source.ID != "service" || choices[1].Target.ID != "point" {
+		t.Fatalf("mapped choices %+v: %v", choices, r.err)
+	}
+	for _, bad := range []string{":part", "work:", "work:part:extra"} {
+		r := remapper{resolve: resolve}
+		r.service(&bad)
+		if r.err == nil {
+			t.Errorf("accepted malformed assembly reference %q", bad)
+		}
+	}
+}

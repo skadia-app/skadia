@@ -65,6 +65,8 @@ type Projection struct {
 	Identities  map[Target]*Identity
 	Catalog     *gear.PersonalCatalog
 	shares      map[shareKey]map[Metric]float64
+	shareIDs    map[shareKey]map[Metric]string
+	openingSets openingSets
 	Anchors     []AnchoredChange
 	Legacy      *Takeover
 	Operations  []Operation
@@ -123,15 +125,6 @@ func replayJournal(history []Operation) (Projection, error) {
 	var p Projection
 	p.Redirects = map[string]string{}
 	p.Identities = map[Target]*Identity{}
-	p.shares = make(map[shareKey]map[Metric]float64)
-	type share struct {
-		id       string
-		key      shareKey
-		at       time.Time
-		balances map[Metric]float64
-	}
-	var shares []share
-	manual := map[Target]map[Metric]ContradictingEntry{}
 	var err error
 	if p.journal, err = openJournal(history); err != nil {
 		return p, err
@@ -207,59 +200,10 @@ func replayJournal(history []Operation) (Projection, error) {
 		if e.State != "" {
 			p.Statuses = append(p.Statuses, StatusChange{Target: op.Target, At: op.At, Order: op.Order, State: e.State, Source: op.Source})
 		}
-		if op.Kind == "share" {
-			shares = append(shares, share{op.ID, shareKey{op.Target, e.Since.UTC()}, op.At, e.Balances})
-			continue
-		}
-		for metric, value := range e.Balances {
-			if p.Openings[op.Target] == nil {
-				p.Openings[op.Target] = map[Metric]Opening{}
-			}
-			// An explicit opening replaces a carried balance without changing
-			// the archived evidence. Cancellation reveals that balance again.
-			if manual[op.Target] == nil {
-				manual[op.Target] = map[Metric]ContradictingEntry{}
-			}
-			if other, exists := manual[op.Target][metric]; exists {
-				return p, contradiction(fmt.Errorf("conflicting opening for %s on %s", metric, op.Target.ID), op.entry(), other)
-			}
-			manual[op.Target][metric] = op.entry()
-			p.Openings[op.Target][metric] = Opening{Target: op.Target, At: op.At, Value: value, Estimated: e.Estimated, Source: op.Source}
-		}
 	}
 	p.settlePlaces(recorded, effects)
-	ownOpenings := maps.Clone(p.Openings)
-	for _, t := range p.transfers {
-		if err := t.applyOpenings(&p); err != nil {
-			return p, err
-		}
-	}
-	for _, item := range shares {
-		key := item.key
-		for _, t := range p.transfers {
-			if key.Target == t.Source {
-				key.Target = t.Target
-			}
-		}
-		for m, v := range item.balances {
-			// A merge that kept the other record's opening discards the
-			// shares that split the discarded one.
-			if own, ok := ownOpenings[item.key.Target][m]; ok && key != item.key && own.At.Equal(item.at) && !sameOpening(own, p.Openings[key.Target][m]) {
-				continue
-			}
-			if p.shares[key] == nil {
-				p.shares[key] = map[Metric]float64{}
-			}
-			// A share splits the opening recorded at the same instant. Name
-			// the share when that opening was corrected or cancelled.
-			if _, exists := p.shares[key][m]; exists {
-				return p, &DependentOperationError{OperationID: item.id, Reason: fmt.Sprintf("duplicate share for %s on %s", m, key.Target.ID)}
-			}
-			if !p.Openings[key.Target][m].At.Equal(item.at) {
-				return p, &DependentOperationError{OperationID: item.id, Reason: fmt.Sprintf("share for %s on %s has no opening at its time", m, key.Target.ID)}
-			}
-			p.shares[key][m] = v
-		}
+	if err := p.replayOpenings(); err != nil {
+		return p, err
 	}
 	projected, err := p.indexIdentities(effects)
 	if err != nil {
@@ -343,14 +287,17 @@ func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effec
 	})
 }
 
-// CheckShares checks only shares whose value or effective opening changes for
-// a metric. Corrections restate the whole entry, including any older
-// discrepancies, and cancelling an opening can bring back an earlier one.
+// CheckShares checks only shares whose value, effective opening or merged
+// evidence changes. A merge can add earlier uses to an unchanged balance.
 func (p Projection) CheckShares(before Projection, added []Operation, usage UsageIndex) error {
 	if len(p.shares) == 0 || !slices.ContainsFunc(added, func(op Operation) bool {
-		return op.Kind == "share" || op.Kind == "opening" || op.Kind == "cancel"
+		return op.Kind == "share" || op.Kind == "opening" || op.Kind == "cancel" || op.Kind == "merge"
 	}) {
 		return nil
+	}
+	var merged Target
+	if len(added) == 1 && added[0].Kind == "merge" {
+		merged = p.Merges[added[0].Target]
 	}
 	for _, share := range p.Operations {
 		if share.Kind != "share" {
@@ -359,12 +306,11 @@ func (p Projection) CheckShares(before Projection, added []Operation, usage Usag
 		e, target := p.journal.effects[share.ID], p.holder(share.Target)
 		for _, m := range slices.Sorted(maps.Keys(e.Balances)) {
 			opening, value := p.Openings[target][m], e.Balances[m]
-			kept, ok := p.Confirmed(target, e.Since)[m]
-			if !ok || kept != value {
+			if p.shareIDs[shareKey{target, e.Since.UTC()}][m] != share.ID {
 				continue
 			}
 			previous, existed := before.Confirmed(target, e.Since)[m]
-			if existed && previous == value && sameOpening(before.Openings[target][m], opening) {
+			if target != merged && existed && previous == value && sameOpening(before.Openings[target][m], opening) {
 				continue
 			}
 			if usage.coveredUsage(opening, m, e.Since, &value).conflict {
