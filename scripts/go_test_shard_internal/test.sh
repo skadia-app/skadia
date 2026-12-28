@@ -14,8 +14,8 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 database-1 database-2 rest-1 rest-2"
-RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2"
+TEST_SHARDS="handler-1 handler-2 database-1 database-2 rest-3 rest-1 rest-2"
+RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3"
 
 MODULE="example.invalid/api"
 PACKAGES="$MODULE/cmd/server
@@ -45,17 +45,18 @@ case "$*" in
     if [[ "$SHARD" == "${FAKE_FAILING_SHARD:-}" ]]; then
       exit 1
     fi
-    if [[ "${FAKE_PARALLEL_BARRIER:-0}" == 1 ]]; then
+    if [[ -n "${FAKE_PARALLEL_BARRIER:-}" ]]; then
       touch "$FAKE_DB_STATE/$SHARD.started"
-      other="${SHARD%-*}-$((3 - ${SHARD##*-}))"
-      for ((attempt = 0; attempt < 500; attempt++)); do
-        [[ ! -f "$FAKE_DB_STATE/$other.started" ]] || break
-        sleep 0.01
+      for other in $FAKE_PARALLEL_BARRIER; do
+        for ((attempt = 0; attempt < 500; attempt++)); do
+          [[ ! -f "$FAKE_DB_STATE/$other.started" ]] || break
+          sleep 0.01
+        done
+        [[ -f "$FAKE_DB_STATE/$other.started" ]] || {
+          echo "go stub: the test worker of $other never started" >&2
+          exit 1
+        }
       done
-      [[ -f "$FAKE_DB_STATE/$other.started" ]] || {
-        echo "go stub: the other test worker never started" >&2
-        exit 1
-      }
     fi
     sleep 0.3
     echo "$SHARD on $TEST_DATABASE_URL: go $*" >> "$FAKE_GO_TEST_LOG"
@@ -96,7 +97,7 @@ assert_partition() {
 test_packages_of_the_race_shards() {
   assert_eq "$MODULE/internal/database" "$(shard database)" "database packages"
   # Both workflows use the same complementary handler parts checked below.
-  assert_partition "race shards cover every package once" handler-1 database rest-1 rest-2
+  assert_partition "race shards cover every package once" handler-1 database rest-1 rest-2 rest-3
 }
 
 test_packages_of_the_test_shards() {
@@ -108,18 +109,18 @@ test_packages_of_the_test_shards() {
     assert_eq "$MODULE/internal/database" "$(shard "$name")" "$name packages"
   done
   # One part of each split package stands for the package.
-  assert_partition "test shards cover every package once" handler-1 database-1 rest-1 rest-2
+  assert_partition "test shards cover every package once" handler-1 database-1 rest-1 rest-2 rest-3
 }
 
-# The packages with a run time in the script go first, each to the half with
-# less time so far; the others fill up the shorter half. The only package
+# The packages with a run time in the script go first, each to the part with
+# less time so far; the others fill up the shorter parts. The only package
 # here with a run time is internal/migrate.
-test_rest_halves_follow_the_run_times() {
+test_rest_parts_follow_the_run_times() {
   assert_eq "$MODULE/internal/migrate" "$(shard rest-1)" "rest-1 packages"
   assert_eq "$MODULE/cmd/server
-$MODULE/internal/alpha
-$MODULE/internal/bravo
-$MODULE/internal/zulu" "$(shard rest-2)" "rest-2 packages"
+$MODULE/internal/bravo" "$(shard rest-2)" "rest-2 packages"
+  assert_eq "$MODULE/internal/alpha
+$MODULE/internal/zulu" "$(shard rest-3)" "rest-3 packages"
 }
 
 # Entries of the run time table: package and seconds per line.
@@ -130,12 +131,14 @@ rest_seconds() {
 # A package that is new in the middle of the list does not move the packages
 # with a run time.
 test_new_package_keeps_the_long_packages_in_place() {
-  local table before after
+  local table name before after
   table="$(rest_seconds | sed -E "s|^([^ ]+) .*|$MODULE/\\1|" | sort)"
-  before="$(PACKAGES="$table" shard rest-1)"
-  after="$(PACKAGES="$(printf '%s\n%s\n' "$table" "$MODULE/internal/dawn" | sort)" shard rest-1 | grep -vFx "$MODULE/internal/dawn")"
-  [[ -n "$before" ]] || fail "no long packages in rest-1"
-  assert_eq "$before" "$after" "long packages of rest-1 after adding a package"
+  for name in rest-1 rest-2 rest-3; do
+    before="$(PACKAGES="$table" shard "$name")"
+    after="$(PACKAGES="$(printf '%s\n%s\n' "$table" "$MODULE/internal/dawn" | sort)" shard "$name" | grep -vFx "$MODULE/internal/dawn")"
+    [[ -n "$before" ]] || fail "no long packages in $name"
+    assert_eq "$before" "$after" "long packages of $name after adding a package"
+  done
 }
 
 # A renamed or removed package would lose its run time unnoticed.
@@ -178,7 +181,7 @@ test_flags_of_the_parts_are_complements() {
 
 test_whole_shards_have_no_flags() {
   local name out
-  for name in database rest-1 rest-2; do
+  for name in database rest-1 rest-2 rest-3; do
     out="$(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags "$name")"
     assert_eq "" "$out" "$name prints no test flags"
   done
@@ -186,7 +189,8 @@ test_whole_shards_have_no_flags() {
 
 test_usage_errors() {
   local args rc
-  for args in "" "nope" "handler-3" "--test-flags" "--test-flags nope" "handler-1 database"; do
+  for args in "" "nope" "handler-3" "rest-4" "--test-flags" "--test-flags nope" "handler-1 database" \
+    "--shards" "--shards nope" "--shards rest-1" "--shards rest database"; do
     rc=0
     # shellcheck disable=SC2086 # word splitting builds the argument list
     shard $args >/dev/null 2>&1 || rc=$?
@@ -313,9 +317,11 @@ case "$1" in
   ensure)
     [[ "$#" -eq 1 ]] || exit 1
     echo "start $instance" >> "$FAKE_DB_STATE/provision.log"
-    if [[ "$instance" == *-2 ]]; then
-      [[ -f "$FAKE_DB_STATE/${instance%-*}-1.done" ]] || exit 1
-    fi
+    # One replay at a time: every earlier attempt is finished.
+    for started in "$FAKE_DB_STATE"/*.preparing; do
+      [[ ! -e "$started" || -f "${started%.preparing}.done" ]] || exit 1
+    done
+    touch "$FAKE_DB_STATE/$instance.preparing"
     if [[ "$instance" == "${FAKE_FAILING_ENSURE:-}" || "${FAKE_FAILING_ENSURE:-}" == all ]]; then
       echo "failed $instance" >> "$FAKE_DB_STATE/provision.log"
       touch "$FAKE_DB_STATE/$instance.done"
@@ -328,10 +334,11 @@ case "$1" in
   run)
     echo "$instance" >> "$FAKE_DB_STATE/run.log"
     [[ "$2" == -- ]] || exit 1
-    # Both preparation attempts must be finished, and this instance must
+    # All preparation attempts must be finished, and this instance must
     # be ready. Running a failed instance would implicitly retry it.
-    [[ -f "$FAKE_DB_STATE/${instance%-*}-1.done" ]] || exit 1
-    [[ -f "$FAKE_DB_STATE/${instance%-*}-2.done" ]] || exit 1
+    for name in $FAKE_GROUP_SHARDS; do
+      [[ -f "$FAKE_DB_STATE/$name.done" ]] || exit 1
+    done
     [[ -f "$FAKE_DB_STATE/$instance.ready" ]] || exit 1
     shift 2
     TEST_DATABASE_URL="database $instance" exec "$@"
@@ -345,87 +352,152 @@ EOF
   : > "$dir/db-state/run.log"
   (cd "$dir" && PATH="$FAKE_BIN:$PATH" FAKE_GO_MODULE="$MODULE" FAKE_GO_PACKAGES="$PACKAGES" \
     FAKE_GO_TEST_LOG="$dir/log" FAKE_DB_STATE="$dir/db-state" \
-    GITHUB_ACTIONS="" GROUP="$1" RUNNER_TEMP="$dir" bash -e "$dir/step.sh")
+    FAKE_GROUP_SHARDS="$(shard --shards "$1" | paste -sd' ' -)" GITHUB_ACTIONS="" GROUP="$1" RUNNER_TEMP="$dir" bash -e "$dir/step.sh")
 }
 
 # A shard missing from the workflows would silently drop its tests. The test
-# workflow runs the two shards of a group in one job, each with its own
+# workflow runs the shards of a group in one job, each with its own
 # database and with the flags of its part ahead of the packages.
 test_workflows_run_every_shard() {
-  local group name packages flags shards="" expected
+  local group name names packages flags shards="" expected
   for group in $(matrix_names "$REPO_ROOT/.github/workflows/tests.yml" group); do
     run_test_step "$group" >/dev/null || fail "the test step fails for the group $group"
-    for name in "$group-1" "$group-2"; do
+    names="$(shard --shards "$group")"
+    for name in $names; do
       shards="$shards$name "
       packages="$(shard "$name" | paste -sd' ' -)"
       flags="$(shard --test-flags "$name" | paste -sd' ' -)"
       expected="$name on database $name: go test -p 1 -count=1 -cover -coverpkg=./... ${flags:+$flags }$packages -args -test.gocoverdir=$TEST_ROOT/step/go-coverage"
       assert_eq "$expected" "$(grep "^$name " "$TEST_ROOT/step/log")" "test run of the shard $name"
     done
-    assert_eq 2 "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
+    assert_eq "$(printf '%s\n' "$names" | wc -l)" "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
   done
   assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
 }
 
 # Run the actual workflow step: schema preparation is ordered, while a
-# rendezvous in the two go stubs proves that test workers still overlap.
+# rendezvous in the go stubs proves that all test workers still overlap.
 test_step_prepares_databases_before_parallel_tests() {
-  FAKE_PARALLEL_BARRIER=1 run_test_step database >/dev/null || fail "ordered preparation and parallel test workers"
+  FAKE_PARALLEL_BARRIER="database-1 database-2 rest-3" run_test_step database >/dev/null \
+    || fail "ordered preparation and parallel test workers"
   assert_eq "start database-1
 ready database-1
 start database-2
-ready database-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "ordered database preparation"
-  assert_eq 2 "$(wc -l < "$TEST_ROOT/step/log")" "both parallel workers finished"
+ready database-2
+start rest-3
+ready rest-3" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "ordered database preparation"
+  assert_eq 3 "$(wc -l < "$TEST_ROOT/step/log")" "all parallel workers finished"
 }
 
-# A failed schema replay fails the job but the healthy shard still runs.
+# A failed schema replay fails the job but the healthy shards still run.
 # The failed instance is not handed to run, which would retry its replay.
-test_step_runs_healthy_shard_after_either_prepare_fails() {
-  local failing other rc expected
-  for failing in database-1 database-2; do
-    other="database-$((3 - ${failing##*-}))"
+test_step_runs_healthy_shards_after_one_prepare_fails() {
+  local failing name rc others expected
+  for failing in database-1 database-2 rest-3; do
+    others=""
+    expected=""
+    for name in database-1 database-2 rest-3; do
+      if [[ "$name" == "$failing" ]]; then
+        expected+="start $name"$'\n'"failed $name"$'\n'
+      else
+        expected+="start $name"$'\n'"ready $name"$'\n'
+        others+="$name"$'\n'
+      fi
+    done
     rc=0
     FAKE_FAILING_ENSURE="$failing" run_test_step database >/dev/null || rc=$?
     [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing preparation failed"
-    assert_eq "$other" "$(cat "$TEST_ROOT/step/db-state/run.log")" "only the healthy shard is handed to run"
-    assert_eq "$other" "$(cut -d' ' -f1 "$TEST_ROOT/step/log")" "the healthy shard finishes after a failed preparation"
-    if [[ "$failing" == database-1 ]]; then
-      expected="start database-1
-failed database-1
-start database-2
-ready database-2"
-    else
-      expected="start database-1
-ready database-1
-start database-2
-failed database-2"
-    fi
-    assert_eq "$expected" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "both preparations are attempted once in order"
+    assert_eq "${others%$'\n'}" "$(sort "$TEST_ROOT/step/db-state/run.log")" "only the healthy shards are handed to run"
+    assert_eq "${others%$'\n'}" "$(cut -d' ' -f1 "$TEST_ROOT/step/log" | sort)" "the healthy shards finish after a failed preparation"
+    assert_eq "${expected%$'\n'}" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all preparations are attempted once in order"
   done
 }
 
-test_step_runs_no_shard_when_both_preparations_fail() {
+test_step_runs_no_shard_when_all_preparations_fail() {
   local rc=0
   FAKE_FAILING_ENSURE=all run_test_step database >/dev/null || rc=$?
-  [[ "$rc" -ne 0 ]] || fail "the test step passes although both preparations failed"
+  [[ "$rc" -ne 0 ]] || fail "the test step passes although all preparations failed"
   assert_eq 0 "$(wc -l < "$TEST_ROOT/step/db-state/run.log")" "no failed instance is handed to run"
   assert_eq 0 "$(wc -l < "$TEST_ROOT/step/log")" "no tests run with an unprepared database"
   assert_eq "start database-1
 failed database-1
 start database-2
-failed database-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "both failed preparations are attempted once"
+failed database-2
+start rest-3
+failed rest-3" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all failed preparations are attempted once"
 }
 
-# A failed shard fails the job, whichever of the two it is, and the other one
-# still runs to its end.
-test_step_fails_with_either_shard() {
-  local failing other rc
-  for failing in rest-1 rest-2; do
-    other="rest-$((3 - ${failing#rest-}))"
-    rc=0
-    FAKE_FAILING_SHARD="$failing" run_test_step rest >/dev/null || rc=$?
-    [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing failed"
-    assert_eq "$other" "$(cut -d' ' -f1 "$TEST_ROOT/step/log")" "finished shards after $failing failed"
+# A failed shard fails the job, whichever it is, and the others still run to
+# their end.
+test_step_fails_with_any_shard() {
+  local group names failing rc
+  for group in database rest; do
+    names="$(shard --shards "$group")"
+    for failing in $names; do
+      rc=0
+      FAKE_FAILING_SHARD="$failing" run_test_step "$group" >/dev/null || rc=$?
+      [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing failed"
+      assert_eq "$(printf '%s\n' "$names" | grep -vFx "$failing" | sort)" "$(cut -d' ' -f1 "$TEST_ROOT/step/log" | sort)" \
+        "finished shards after $failing failed"
+    done
+  done
+}
+
+# The compile step builds the packages of every shard of the group, and
+# stops when the shard script fails.
+test_compile_step_covers_every_shard() {
+  local dir="$TEST_ROOT/compile" group name expected
+  mkdir -p "$dir/scripts" "$dir/services/api"
+  cp "$SCRIPT_UNDER_TEST" "$dir/scripts/go-test-shard.sh"
+  extract_step tests.yml "Compile the test binaries" "$dir/step.sh"
+  for group in $(matrix_names "$REPO_ROOT/.github/workflows/tests.yml" group); do
+    : > "$dir/log"
+    (cd "$dir" && PATH="$FAKE_BIN:$PATH" FAKE_GO_MODULE="$MODULE" FAKE_GO_PACKAGES="$PACKAGES" \
+      FAKE_GO_TEST_LOG="$dir/log" SHARD=compile TEST_DATABASE_URL=none GROUP="$group" bash -e "$dir/step.sh") >/dev/null
+    expected="$(for name in $(shard --shards "$group"); do shard "$name"; done | sort -u | paste -sd' ' -)"
+    assert_eq "compile on none: go test -exec /bin/true -cover -coverpkg=./... $expected" "$(cat "$dir/log")" "compiled packages of the group $group"
+  done
+
+  # Only the shard script fails here, go would work.
+  local failing
+  for failing in shards packages; do
+    cat > "$dir/scripts/go-test-shard.sh" <<EOF
+#!/usr/bin/env bash
+[[ "\$1" == --shards ]] && part=shards || part=packages
+[[ "\$part" == "$failing" ]] && exit 3
+[[ "\$part" == shards ]] && echo rest-1 || echo "$MODULE/internal/alpha"
+EOF
+    : > "$dir/log"
+    if (cd "$dir" && PATH="$FAKE_BIN:$PATH" FAKE_GO_TEST_LOG="$dir/log" SHARD=compile TEST_DATABASE_URL=none \
+      GROUP=rest bash -e "$dir/step.sh") >/dev/null 2>&1; then
+      fail "the compile step goes on after the shard script failed to print the $failing"
+    fi
+    assert_eq "" "$(cat "$dir/log")" "compile run without the $failing"
+  done
+}
+
+# A condition on a group that no job has would silently drop the check.
+test_restart_check_runs_in_one_group() {
+  local file="$REPO_ROOT/.github/workflows/tests.yml" group
+  group="$(awk '
+    /^      - / { inside = ($0 == "      - name: Verify account reads across a normal API restart") }
+    inside && /^        if: / { print }
+  ' "$file" | sed -nE "s/^ +if: \\$\\{\\{ matrix\\.group == '([a-z]+)' \\}\\}$/\\1/p")"
+  [[ -n "$group" ]] || fail "the API restart check is not tied to one group"
+  [[ " $(matrix_names "$file" group) " == *" $group "* ]] || fail "the API restart check names the unknown group $group"
+}
+
+# Jobs that run a rest shard install the tools of the map import tests and
+# make a missing tool an error: the packages move between these shards.
+test_rest_shards_have_the_osm_tools() {
+  local group file="$REPO_ROOT/.github/workflows/tests.yml" has
+  assert_eq 1 "$(grep -cF "if: \${{ matrix.group != 'handler' }}" "$file")" "condition of the tool installation"
+  assert_eq 1 "$(grep -cF "SKADIA_REQUIRE_OSM_TOOLS: \${{ matrix.group != 'handler' && '1' || '0' }}" "$file")" "condition of the required tools"
+  for group in $(matrix_names "$file" group); do
+    has="$(shard --shards "$group" | grep -c '^rest-' || true)"
+    if [[ "$group" == handler ]]; then
+      assert_eq 0 "$has" "rest shards in the group without the tools"
+    fi
   done
 }
 

@@ -6,11 +6,15 @@
 # of its packages).
 #
 # Usage: scripts/go-test-shard.sh [--test-flags] <shard>
+#        scripts/go-test-shard.sh --shards <group>
 #
-# Shards of the test workflow, two in each job:
-#   handler-1 handler-2 database-1 database-2 rest-1 rest-2
-# Shards of the race detector workflow:
-#   handler-1 handler-2 database rest-1 rest-2
+# --shards prints the shards that one job of the test workflow runs side by
+# side, one per line. The groups and their shards:
+#   handler   handler-1 handler-2
+#   database  database-1 database-2 rest-3
+#   rest      rest-1 rest-2
+# Shards of the race detector workflow, one in each job:
+#   handler-1 handler-2 database rest-1 rest-2 rest-3
 #
 # Both workflows split handler. Only the test workflow splits database.
 # Each split uses one expression on the test name: part 1 runs the tests that
@@ -18,9 +22,9 @@
 # does not, so every test runs in exactly one part, also one added later,
 # and it changes its part only when it is renamed.
 #
-# The other packages are split in two halves of about the same run time:
+# The other packages are split in three parts of about the same run time:
 # the packages listed in rest_seconds first, longest first, then all others,
-# each to the half with less time so far. A new or removed package without an
+# each to the part with less time so far. A new or removed package without an
 # entry moves only packages that take no time worth mentioning. The
 # migrations package is left out: it has its own job.
 # Every test in services/api outside that package lands in exactly one shard
@@ -38,33 +42,47 @@ database_split='^Test[A-K]'
 
 # Seconds in the test workflow of the other packages that take five or more,
 # longest first. A package without an entry counts as one second. Update the
-# numbers when the run times of the two halves drift apart.
+# numbers when the run times of the three parts drift apart.
 rest_seconds='
-internal/importer 155
-internal/strava 67
-internal/dataimport 42
-cmd/api 40
-internal/garmin 36
-internal/osm 34
-internal/agent/eval 33
-internal/auth 21
-internal/agent/tools 20
-internal/enrichment 19
-internal/migrate 18
-internal/geodata 17
-internal/agent/llmstate 16
-internal/shadowfs 16
+internal/osm 332
+internal/migrate 163
+internal/importer 120
+cmd/api 54
+internal/strava 50
+internal/shadowfs 44
+internal/agent/eval 38
+internal/geodata 34
+internal/dataimport 29
+internal/garmin 28
+internal/agent/tools 26
+internal/auth 20
+internal/agent/llmstate 15
+internal/enrichment 15
 internal/enrichment/geocoding 15
-internal/tasks 15
-internal/workshop 15
-internal/valuecheck 8
-internal/automation 7
+internal/tasks 13
+internal/workshop 13
+internal/komoot 7
+internal/automation 6
+internal/valuecheck 6
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3>" >&2
+    echo "       $0 --shards <handler|database|rest>" >&2
     exit 2
 }
+
+if [ "${1:-}" = "--shards" ]; then
+    [ "$#" -eq 2 ] || usage
+    case "$2" in
+        handler) printf '%s\n' handler-1 handler-2 ;;
+        # The database tests are short enough for a third shard next to them.
+        database) printf '%s\n' database-1 database-2 rest-3 ;;
+        rest) printf '%s\n' rest-1 rest-2 ;;
+        *) usage ;;
+    esac
+    exit 0
+fi
 
 test_flags=0
 if [ "${1:-}" = "--test-flags" ]; then
@@ -76,7 +94,7 @@ shard="$1"
 
 select=()
 case "$shard" in
-    database | rest-1 | rest-2) packages="$shard" ;;
+    database | rest-1 | rest-2 | rest-3) packages="$shard" ;;
     handler-1)
         packages=handler
         select=(-run "$handler_split")
@@ -123,20 +141,20 @@ while IFS= read -r pkg; do
     esac
 done <<<"$list"
 
-# Sets half[<package>] to 1 or 2 for every package in rest.
-declare -A half=()
+# Sets part[<package>] to 1, 2 or 3 for every package in rest.
+declare -A part=()
 split_rest() {
-    local pkg name seconds total1=0 total2=0
+    local pkg name seconds
+    local -a total=(0 0 0)
     local -A present=()
     for pkg in "${rest[@]}"; do present["$pkg"]=1; done
     assign() {
-        if [ "$total1" -le "$total2" ]; then
-            half["$1"]=1
-            total1=$((total1 + $2))
-        else
-            half["$1"]=2
-            total2=$((total2 + $2))
-        fi
+        local i least=0
+        for i in 1 2; do
+            if [ "${total[i]}" -lt "${total[least]}" ]; then least="$i"; fi
+        done
+        part["$1"]=$((least + 1))
+        total[least]=$((total[least] + $2))
     }
     while read -r name seconds; do
         if [ -n "$name" ] && [ -n "${present["$module/$name"]:-}" ]; then
@@ -144,7 +162,7 @@ split_rest() {
         fi
     done <<<"$rest_seconds"
     for pkg in "${rest[@]}"; do
-        if [ -z "${half["$pkg"]:-}" ]; then assign "$pkg" 1; fi
+        if [ -z "${part["$pkg"]:-}" ]; then assign "$pkg" 1; fi
     done
 }
 
@@ -152,7 +170,7 @@ case "$packages" in
     rest-*)
         split_rest
         for pkg in "${rest[@]}"; do
-            if [ "rest-${half["$pkg"]}" = "$packages" ]; then selected+=("$pkg"); fi
+            if [ "rest-${part["$pkg"]}" = "$packages" ]; then selected+=("$pkg"); fi
         done
         ;;
 esac

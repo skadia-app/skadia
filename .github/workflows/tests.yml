@@ -229,8 +229,8 @@ jobs:
       # other runs.
       max-parallel: 4
       matrix:
-        # Each job runs two shards side by side, <group>-1 and <group>-2.
-        # Package and test selection: scripts/go-test-shard.sh.
+        # Each job runs the shards of its group side by side. Shards of a
+        # group, package and test selection: scripts/go-test-shard.sh.
         group: [handler, database, rest]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
@@ -277,7 +277,8 @@ jobs:
           fi
 
       - name: Install tools for the OSM import tests
-        if: ${{ matrix.group == 'rest' }}
+        # The packages with these tests can be in any of the rest shards.
+        if: ${{ matrix.group != 'handler' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends lua5.4 osmium-tool osm2pgsql
@@ -290,13 +291,18 @@ jobs:
         # step then runs the packages of a shard one after the other. Same
         # coverage flags as the test step, whose instrumented builds share
         # no cache entries with plain ones. The two shards of a split
-        # package name the same package, which is compiled once: the part
-        # is chosen when the tests run.
+        # package name the same package, which is listed and compiled once:
+        # the part is chosen when the tests run.
         env:
           GROUP: ${{ matrix.group }}
         run: |
-          list="$(scripts/go-test-shard.sh "$GROUP-1" && scripts/go-test-shard.sh "$GROUP-2")"
-          mapfile -t pkgs <<<"$list"
+          shards="$(scripts/go-test-shard.sh --shards "$GROUP")"
+          list=""
+          for shard in $shards; do
+            packages="$(scripts/go-test-shard.sh "$shard")"
+            list+="$packages"$'\n'
+          done
+          mapfile -t pkgs < <(printf '%s' "$list" | sort -u)
           cd services/api
           go test -exec /bin/true -cover -coverpkg=./... "${pkgs[@]}"
 
@@ -306,20 +312,21 @@ jobs:
           mode: wait
 
       - name: Run Go tests
-        # Both shards at the same time, each with its own test database.
+        # All shards at the same time, each with its own test database.
         # Every line of the output starts with the name of its shard, and
-        # one shard goes on when the other one fails.
+        # the other shards go on when one fails.
         env:
           GROUP: ${{ matrix.group }}
-          SKADIA_REQUIRE_OSM_TOOLS: ${{ matrix.group == 'rest' && '1' || '0' }}
+          SKADIA_REQUIRE_OSM_TOOLS: ${{ matrix.group != 'handler' && '1' || '0' }}
         run: |
           set -o pipefail
-          # Historical migrations touch cluster-wide roles. Finish both
-          # initial schema replays before either shard starts testing.
-          # A failed replay must not stop the healthy shard from running.
+          # Historical migrations touch cluster-wide roles. Finish all
+          # initial schema replays before any shard starts testing.
+          # A failed replay must not stop the healthy shards from running.
           status=0
           ready_shards=()
-          for shard in "$GROUP-1" "$GROUP-2"; do
+          shards="$(scripts/go-test-shard.sh --shards "$GROUP")"
+          for shard in $shards; do
             if SKADIA_TEST_DB_INSTANCE="$shard" ./scripts/test_db.sh ensure; then
               ready_shards+=("$shard")
             else
@@ -358,7 +365,7 @@ jobs:
 
       - name: Verify account reads across a normal API restart
         # In the job with the shortest tests.
-        if: ${{ matrix.group == 'database' }}
+        if: ${{ matrix.group == 'handler' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
