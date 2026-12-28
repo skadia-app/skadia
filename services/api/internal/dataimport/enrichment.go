@@ -13,6 +13,24 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
+func (e *Engine) triggerRecalculations(ctx context.Context, userID string, activityCount int, idMap *IDMap, result *ImportResult) {
+	// Restore requires an empty account and loads the profile and zones
+	// before the activities. Recalculate all formats, independently of
+	// the smaller selection that needs its other derived values rebuilt.
+	if activityCount > 0 {
+		db := &database.DB{Pool: e.DB}
+		if err := db.RequestLoadRecompute(ctx, userID); err != nil {
+			result.warnFailure("training load recalculation not started", err)
+			if err := db.QueueAllDerivedRecompute(ctx, userID); err != nil {
+				result.warnFailure("fallback recalculation not queued", err)
+			}
+		}
+	}
+	if err := triggerEnrichment(ctx, e.DB, userID, activityCount, idMap); err != nil {
+		result.warnFailure("recalculation of the imported data not started", err)
+	}
+}
+
 // triggerEnrichment inserts background jobs that process imported activity data.
 // Five jobs are queued: data_import_enrichment (activityCount total), then
 // heatmap_rebuild, pmc_recalc, best_efforts_recalc, and segment_matching
