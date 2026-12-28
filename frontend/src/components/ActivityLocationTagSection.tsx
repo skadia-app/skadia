@@ -1,13 +1,4 @@
-import {
-  useState,
-  useEffect,
-  useId,
-  useRef,
-  useCallback,
-  useTransition,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from 'react'
+import { useState, useEffect, useId, useRef, useCallback, useTransition, type ChangeEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { applyMapStyle } from '@/lib/applyMapStyle'
@@ -21,10 +12,11 @@ import { updateActivity } from '@/api/activities'
 import { useCreateLocationTag } from '@/hooks/useCreateLocationTag'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useToast } from '@/lib/toast'
-import ColorPicker from '@/components/ColorPicker'
+import { LocationTagFields } from '@/components/LocationTagFields'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
-import PlaceSearchList, { placeSearchComboboxProps } from '@/components/PlaceSearchList'
+import { useClickOutside } from '@/hooks/useClickOutside'
+import PlaceSearchList, { placeSearchComboboxProps, handlePlaceSearchKey } from '@/components/PlaceSearchList'
 import { placeSearchZoom } from '@/lib/placeSearchArea'
 
 // ---------------------------------------------------------------------------
@@ -42,20 +34,11 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
     getReference: () => mapRef.current?.getCenter?.() ?? null,
     lang: i18n.language.slice(0, 2),
   })
-  const { query, items, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
-    search
+  const { query, isLoading, changeQuery, choose, clear, setOpen } = search
   const containerRef = useRef<HTMLDivElement>(null)
   const listId = useId()
 
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [setOpen])
+  useClickOutside(containerRef, () => setOpen(false))
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     changeQuery(e.target.value)
@@ -69,27 +52,6 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
     onSelect?.(lat, lng, result.name)
   }
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      dismiss()
-      return
-    }
-    if (!isOpen || items.length === 0) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      moveActive(1)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      moveActive(-1)
-    } else if (e.key === 'Enter' && activeIndex >= 0) {
-      e.preventDefault()
-      const item = items[activeIndex]
-      if (!item) return
-      if (item.kind === 'result') handleSelect(item.result)
-      else search.searchOnline()
-    }
-  }
-
   return (
     <div ref={containerRef} className="relative">
       <div className="relative">
@@ -98,7 +60,7 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
           {...placeSearchComboboxProps(search, listId)}
           value={query}
           onChange={handleChange}
-          onKeyDown={handleKeyDown}
+          onKeyDown={event => handlePlaceSearchKey(event, search, handleSelect)}
           onFocus={() => {
             setOpen(true)
           }}
@@ -434,16 +396,14 @@ export default function ActivityLocationTagSection({
             )}
             {saveAsTag && (
               <div className="space-y-2 pt-1">
-                <div className="flex items-center gap-2">
-                  <ColorPicker value={newTagColor} onChange={setNewTagColor} />
-                  <input
-                    type="text"
-                    value={newTagName}
-                    onChange={e => setNewTagName(e.target.value)}
-                    placeholder={t('activityLocationTags.locationTagNamePlaceholder')}
-                    className="flex-1 px-2 py-1 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
-                  />
-                </div>
+                <LocationTagFields
+                  compact
+                  name={newTagName}
+                  color={newTagColor}
+                  onNameChange={setNewTagName}
+                  onColorChange={setNewTagColor}
+                  placeholder={t('activityLocationTags.locationTagNamePlaceholder')}
+                />
                 <div className="flex gap-2">
                   <button
                     onClick={handleCreateNewTag}
@@ -579,16 +539,14 @@ export default function ActivityLocationTagSection({
       {/* State: location set, user wants to create a new tag */}
       {!hasStandortTag && hasLocation && saveAsTag && !showPicker && !showMapPicker && (
         <div className="space-y-2 mt-1">
-          <div className="flex items-center gap-2">
-            <ColorPicker value={newTagColor} onChange={setNewTagColor} />
-            <input
-              type="text"
-              value={newTagName}
-              onChange={e => setNewTagName(e.target.value)}
-              placeholder={t('activityLocationTags.locationTagNamePlaceholder')}
-              className="flex-1 px-2 py-1 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
-            />
-          </div>
+          <LocationTagFields
+            compact
+            name={newTagName}
+            color={newTagColor}
+            onNameChange={setNewTagName}
+            onColorChange={setNewTagColor}
+            placeholder={t('activityLocationTags.locationTagNamePlaceholder')}
+          />
           <div className="flex gap-2">
             <button
               onClick={handleCreateNewTag}

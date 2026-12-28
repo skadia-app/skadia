@@ -19,6 +19,7 @@ import {
   upsertTagZone,
   type Tag,
 } from '@/api/tags'
+import { refreshTagList } from '@/hooks/useTagList'
 import { i18n } from '@/i18n/i18n'
 import TagsPage from './TagsPage'
 
@@ -68,10 +69,11 @@ function makeTag(overrides: Partial<Tag>): Tag {
   }
 }
 
-function renderTagsPage(initialEntry = '/workshop/tags') {
+function renderTagsPage(initialEntry = '/workshop/tags', confirmed?: Tag) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
   })
+  if (confirmed) refreshTagList(queryClient, confirmed)
   const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
   const rendered = render(
     <QueryClientProvider client={queryClient}>
@@ -113,6 +115,22 @@ describe('TagsPage tag lifecycle flows', () => {
     await act(async () => finishLoad([tag]))
     expect(await screen.findAllByText(after.at(-1)!.name)).not.toHaveLength(0)
     expect(fetchTags).toHaveBeenCalledTimes(loads)
+  })
+
+  it('keeps a confirmed map tag visible until a complete list can be loaded', async () => {
+    const tag = makeTag({ id: 'pin', name: 'Crossing', lat: 0, lng: 0 })
+    const list = [tag, makeTag({ name: 'Other' })]
+    vi.mocked(seedDefaultTags).mockResolvedValueOnce(list)
+    vi.mocked(fetchTags).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(list)
+    const { queryClient } = renderTagsPage('/workshop/tags', tag)
+    expect(await screen.findByText(i18n.t('map.locationMenu.tagsLoadError'))).toBeInTheDocument()
+    expect(within(screen.getByRole('table')).getByText(tag.name)).toBeInTheDocument()
+    expect(queryClient.getQueryData(['tags'])).toBeUndefined()
+    fireEvent.click(screen.getByText(i18n.t('common.retry')))
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('Other')).toBeInTheDocument())
+    expect(within(screen.getByRole('table')).getAllByText(tag.name)).toHaveLength(1)
+    expect(queryClient.getQueryData(['tags'])).toEqual(list)
+    expect(fetchTags).toHaveBeenCalledTimes(2)
   })
 
   it('links a tag without counted activities to the activity list', async () => {

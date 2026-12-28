@@ -48,3 +48,4 @@
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
 - Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.
 - Metric origins — open recording, combined, selected at merge, saved GPS source.
+- Location menu — location tag = location tag, pointer coordinates = Pointer coordinates, map scale = Map scale.

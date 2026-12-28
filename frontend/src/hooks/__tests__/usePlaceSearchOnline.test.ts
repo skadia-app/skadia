@@ -12,12 +12,14 @@ const mockedApiFetch = vi.mocked(apiFetch)
 type Pending = { url: string; signal?: AbortSignal; resolve: (body: unknown) => void }
 
 /** A fetch whose JSON response the test releases explicitly. */
-function deferredFetch(): Pending[] {
+function deferredFetch({ respondsAfterAbort = false } = {}): Pending[] {
   const pending: Pending[] = []
   mockedApiFetch.mockImplementation(
     (url: string, init?: RequestInit) =>
       new Promise<Response>((resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        if (!respondsAfterAbort) {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }
         pending.push({
           url,
           signal: init?.signal ?? undefined,
@@ -156,6 +158,32 @@ describe('usePlaceSearch online', () => {
     expect(result.current.isOnlineLoading).toBe(false)
     expect(result.current.isLoading).toBe(true)
     expect(result.current.endState).toBeNull()
+  })
+
+  it('replaces an in-flight online search with a single coordinate result', async () => {
+    const pending = deferredFetch({ respondsAfterAbort: true })
+    const { result } = renderHook(() => usePlaceSearch({ coordinates: true }))
+
+    act(() => result.current.changeQuery('Exampletown 12'))
+    await advance(PLACE_SEARCH_DEBOUNCE_MS)
+    pending[0].resolve(localBody({ enabled: true, suggested: true }))
+    await flush()
+    expect(result.current.endState).toEqual({ kind: 'searchOnline' })
+    act(() => result.current.searchOnline())
+    expect(result.current.isOnlineLoading).toBe(true)
+
+    act(() => result.current.changeQuery('12, -45'))
+    expect(mockedApiFetch.mock.calls[1][1]?.signal?.aborted).toBe(true)
+    pending[1].resolve({ external_status: 'available', results: [street('Late', 'Exampletown')] })
+    await flush()
+    act(() => result.current.searchOnline())
+    await advance(PLACE_SEARCH_DEBOUNCE_MS)
+    expect(mockedApiFetch).toHaveBeenCalledTimes(2)
+    expect(result.current.onlineResults).toEqual([])
+    expect(result.current.isOnlineLoading).toBe(false)
+    expect(result.current.endState).toBeNull()
+    expect(result.current.items).toHaveLength(1)
+    expect(result.current.coordinateResult).toMatchObject({ lat: 12, lng: -45 })
   })
 
   it('U6: reports nothing new, the limit, an unreachable service and nothing found', async () => {

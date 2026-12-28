@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createTag, assignActivitiesToTag, syncTagLocation } from '../api/tags'
+import { createLocationTag, assignActivitiesToTag, syncTagLocation } from '../api/tags'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 
 interface CreateLocationTagParams {
@@ -15,21 +15,12 @@ export function useCreateLocationTag() {
 
   return useMutation({
     mutationFn: async ({ name, lat, lng, color, activityIds }: CreateLocationTagParams) => {
-      // 1. Create the location tag (backend auto-sets category='standort' when lat/lng present)
-      const tag = await createTag({
-        name,
-        color: color ?? '#EF4444',
-        text_color: '#FFFFFF',
-        lat,
-        lng,
-      })
+      const tag = await createLocationTag({ name, color: color ?? '#EF4444', lat, lng })
 
-      // 2. Assign activities to it
       if (activityIds.length > 0) {
         await assignActivitiesToTag(tag.id, activityIds)
       }
 
-      // 3. Sync coordinates to activities
       await syncTagLocation(tag.id)
 
       return tag

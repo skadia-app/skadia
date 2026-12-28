@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import ColorPicker from '@/components/ColorPicker'
+import { LocationTagFields, DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import { TagListStatus } from '@/components/TagListStatus'
+import { NewLocationTagDialog } from './NewLocationTagDialog'
 import type { useLocationTags } from './useLocationTags'
 
 type DialogProps = ReturnType<typeof useLocationTags>['dialogs']
@@ -13,7 +15,7 @@ function DropLocationDialog({
   const { t } = useTranslation()
 
   const [dropNameInput, setDropNameInput] = useState('')
-  const [dropColorInput, setDropColorInput] = useState('#f97316')
+  const [dropColorInput, setDropColorInput] = useState(DEFAULT_LOCATION_TAG_COLOR)
   const handleDropConfirm = () => confirmDrop(dropNameInput, dropColorInput)
   return (
     <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
@@ -33,35 +35,15 @@ function DropLocationDialog({
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
         {t('map.locationTags.assignmentCount', { count: activityCount })}
       </p>
-      <input
-        type="text"
-        value={dropNameInput}
-        onChange={e => setDropNameInput(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter') handleDropConfirm()
-        }}
+      <LocationTagFields
+        name={dropNameInput}
+        color={dropColorInput}
+        onNameChange={setDropNameInput}
+        onColorChange={setDropColorInput}
         placeholder={t('map.locationTags.locationNamePlaceholder')}
         autoFocus
-        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
+        onEnter={handleDropConfirm}
       />
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f43f5e', '#06b6d4', '#eab308', '#6b7280'].map(c => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setDropColorInput(c)}
-              className="w-5 h-5 rounded-full border-2 cursor-pointer"
-              style={{
-                backgroundColor: c,
-                borderColor: dropColorInput === c ? '#f97316' : 'transparent',
-                transform: dropColorInput === c ? 'scale(1.15)' : 'scale(1)',
-              }}
-            />
-          ))}
-        </div>
-        <ColorPicker value={dropColorInput} onChange={setDropColorInput} />
-      </div>
       <button
         onClick={handleDropConfirm}
         disabled={!dropNameInput.trim()}
@@ -74,6 +56,9 @@ function DropLocationDialog({
 }
 
 export function LocationDialogs({
+  newTag,
+  tagListStatus,
+  partial,
   newLocationPick,
   confirmDrop,
   cancelDrop,
@@ -84,6 +69,12 @@ export function LocationDialogs({
   const { t } = useTranslation()
   return (
     <>
+      {newTag && <NewLocationTagDialog {...newTag} tagListStatus={tagListStatus} />}
+      {!newTag && partial && (
+        <div className="absolute left-1/2 top-1/4 w-max max-w-[90%] -translate-x-1/2 -translate-y-1/2 z-10 rounded-lg bg-white dark:bg-neutral-900 px-3 py-2 shadow-lg">
+          <TagListStatus status={tagListStatus} />
+        </div>
+      )}
       {newLocationPick?.dropLngLat && (
         <DropLocationDialog
           activityCount={newLocationPick.activityIDs.length}

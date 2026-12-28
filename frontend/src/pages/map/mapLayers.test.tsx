@@ -1,3 +1,5 @@
+import { Point } from 'maplibre-gl'
+import { updateCustomMapMarker } from '@/api/customMaps'
 import * as sportSettings from '@/lib/globalSportSettings'
 import * as settings from '@/api/settings'
 import { countingRefreshInvalidation, invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
@@ -26,6 +28,7 @@ import { useSegmentLayer } from './useSegmentLayer'
 import { useCustomMapMarkers } from './useCustomMapMarkers'
 
 vi.mock('@/lib/maplibre', async () => ({
+  Point: (await import('maplibre-gl')).Point,
   LngLatBounds: (await import('maplibre-gl')).LngLatBounds,
   Popup: class {
     remove() {}
@@ -34,6 +37,7 @@ vi.mock('@/lib/maplibre', async () => ({
 
 vi.mock('@/api/customMaps', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/customMaps')>()),
+  updateCustomMapMarker: vi.fn(async () => ({})),
   listCustomMapMarkers: vi.fn(async () => [
     { id: 'marker-1', map_id: 'map-1', name: 'Sample', lat: 2, lng: 1, color: null },
   ]),
@@ -639,6 +643,59 @@ describe('map page layers', () => {
     expect(style.cursor).toBe('crosshair')
     expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
     for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
+  })
+
+  it('saves a custom marker once after a primary drag, never on a context click, jitter or cancellation', () => {
+    const { mapRef, map, client, wrapper } = mapFixture()
+    client.setQueryData(['custom-maps'], [{ id: 'm', is_visible: true }])
+    client.setQueryData(['all-custom-map-markers', 'm'], [{ id: 'a', map_id: 'm', lng: 1, lat: 2 }])
+    const setData = vi.fn()
+    Object.assign(map, {
+      getCanvasContainer: map.getCanvas,
+      getSource: () => ({ setData }),
+      queryRenderedFeatures: () => [{ properties: { id: 'a' } }],
+      project: ([x, y]: number[]) => new Point(x, y),
+      unproject: ({ x, y }: Point) => ({ lng: x, lat: y }),
+    })
+    const { unmount, rerender } = renderHook((enabled: boolean) => useCustomMapMarkers(mapRef, 1, true, enabled), {
+      wrapper,
+      initialProps: true,
+    })
+    const down = (button: number, target: HTMLElement = map.getCanvas()) => {
+      const handler = [...map.on.mock.calls].reverse().find(([event]) => event === 'mousedown')![1]
+      handler({ originalEvent: { button, target }, point: new Point(2, 2), preventDefault: vi.fn() })
+    }
+    const move = (x: number) =>
+      window.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: x, clientY: 2 }))
+    const up = () => window.dispatchEvent(new MouseEvent('mouseup'))
+    down(0, document.createElement('div'))
+    move(10)
+    up()
+    expect(updateCustomMapMarker).not.toHaveBeenCalled()
+    down(0)
+    move(10)
+    rerender(false)
+    up()
+    expect(updateCustomMapMarker).not.toHaveBeenCalled()
+    rerender(true)
+    down(2)
+    move(10)
+    up()
+    down(0)
+    move(6)
+    up()
+    down(0)
+    move(7)
+    window.dispatchEvent(new Event('blur'))
+    up()
+    expect(setData.mock.lastCall?.[0].features[0].geometry.coordinates).toEqual([1, 2])
+    expect(updateCustomMapMarker).not.toHaveBeenCalled()
+    down(0)
+    move(7)
+    up()
+    up()
+    expect(updateCustomMapMarker).toHaveBeenCalledExactlyOnceWith('m', 'a', { lng: 6, lat: 2 })
+    unmount()
   })
 
   it('draws a marker without its own color in the current map color', async () => {

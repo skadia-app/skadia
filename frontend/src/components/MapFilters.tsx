@@ -14,6 +14,7 @@ import { useSportColorEditor } from '@/components/useSportColorEditor'
 import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
 import { filterBySportStats } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
+import Toggle from '@/components/Toggle'
 import TagFilterInput from '@/components/TagFilterInput'
 import GearFilterInput, { gearTypeIcon } from '@/components/GearFilterInput'
 import type { TagFilter } from '@/components/TagFilterInput'
@@ -71,6 +72,7 @@ interface Props {
   showSegmentsOverlay?: boolean
   segmentFilters?: SegmentsOverlayFilters
   onSegmentFiltersChange?: (filters: SegmentsOverlayFilters) => void
+  mouseCoordinates?: { enabled: boolean; setEnabled: (enabled: boolean) => void }
   segmentColors?: Partial<SegmentColorConfig>
   onSegmentColorsChange?: (colors: Partial<SegmentColorConfig>) => void
 }
@@ -89,6 +91,7 @@ function MapFilters({
   onSegmentFiltersChange,
   segmentColors,
   onSegmentColorsChange,
+  mouseCoordinates,
 }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -720,6 +723,18 @@ function MapFilters({
                   </div>
                 </div>
               )}
+
+            {mouseCoordinates && (
+              <div className="flex items-center justify-between gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+                <span>{t('map.locationMenu.mouseCoordinates')}</span>
+                <Toggle
+                  size="sm"
+                  checked={mouseCoordinates.enabled}
+                  onChange={mouseCoordinates.setEnabled}
+                  aria-label={t('map.locationMenu.mouseCoordinates')}
+                />
+              </div>
+            )}
 
             {/* Reset */}
 

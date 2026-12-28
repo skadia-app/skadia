@@ -9,21 +9,7 @@ import {
 import type { MapFilterState } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 
-const TRACK_INSPECTOR_PRIORITY_LAYERS = [
-  'custom-markers-circles',
-  'segments-lines',
-  'segments-overlay-favorites',
-  'segments-overlay-trails',
-  'segments-wintersport',
-  'segments-wassersport',
-  'segments-overlay-lines',
-  'segments-overlay-dots',
-  'segments-overlay-checkpoint-lines',
-  'segments-overlay-checkpoint-points',
-  'suggestion-layer-0',
-  'suggestion-layer-1',
-  'suggestion-layer-2',
-] as const
+import { hitMapObject } from './mapHitTest'
 
 // One stable value, so clearing an empty highlight does not render again.
 const NO_TRACKS: readonly string[] = []
@@ -186,9 +172,6 @@ export function useTrackInspector({
 
     let hoverRafId = 0
 
-    const getExistingPriorityLayers = (): string[] =>
-      TRACK_INSPECTOR_PRIORITY_LAYERS.filter(id => Boolean(map.getLayer(id)))
-
     const clearOwnedCursor = () => {
       if (trackCursorActiveRef.current) {
         if (map.getCanvas().style.cursor === 'pointer') {
@@ -244,11 +227,7 @@ export function useTrackInspector({
       if (hoverRafId) cancelAnimationFrame(hoverRafId)
       hoverRafId = requestAnimationFrame(() => {
         hoverRafId = 0
-        const existingPriority = getExistingPriorityLayers()
-        if (
-          existingPriority.length > 0 &&
-          map.queryRenderedFeatures([pt.x, pt.y], { layers: existingPriority }).length > 0
-        ) {
+        if (hitMapObject(map, [pt.x, pt.y])) {
           // Yield cursor ownership to the priority layer without resetting its cursor style.
           trackCursorActiveRef.current = false
           return
@@ -283,10 +262,7 @@ export function useTrackInspector({
         return
       }
 
-      const existingPriority = getExistingPriorityLayers()
-      if (existingPriority.length > 0 && map.queryRenderedFeatures(e.point, { layers: existingPriority }).length > 0) {
-        return
-      }
+      if (hitMapObject(map, e.point)) return
 
       if (!map.getLayer('heatmap-lines')) return
 

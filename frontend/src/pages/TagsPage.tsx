@@ -1,8 +1,10 @@
 import { useRef, useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { fetchTags, seedDefaultTags, type Tag } from '@/api/tags'
+import { TagListStatus } from '@/components/TagListStatus'
+import { useTagList } from '@/hooks/useTagList'
+import { seedDefaultTags, type Tag } from '@/api/tags'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { TagsTable } from './tags/TagsTable'
 import { OrphanTagsSection } from './tags/OrphanTagsSection'
@@ -50,14 +52,7 @@ export default function TagsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })
 
-  const {
-    data: tags,
-    isLoading,
-    isFetching,
-  } = useQuery({
-    queryKey: ['tags'],
-    queryFn: fetchTags,
-  })
+  const { tags: allTags, completeList: tags, isFetching, status } = useTagList()
 
   // Auto-seed default tags on first load (creates Rundtour, weather tags etc.)
   const hasSeed = useRef(false)
@@ -85,11 +80,14 @@ export default function TagsPage() {
     if (editingId === id) setEditingActivitiesClosed(true)
   }
 
-  const allTags = tags ?? []
   const merge = useTagMerge(allTags)
 
-  if (isLoading) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('tagsPage.loading')}</div>
+  if (!tags && !allTags.length) {
+    return (
+      <div className="flex items-center justify-center h-64 text-neutral-500 dark:text-neutral-400">
+        <TagListStatus status={status} />
+      </div>
+    )
   }
 
   const tagToDelete = deleteConfirmId ? allTags.find(tag => tag.id === deleteConfirmId) : undefined
@@ -144,6 +142,7 @@ export default function TagsPage() {
         </div>
       )}
 
+      <TagListStatus status={status} />
       <TagsTable
         tags={allTags}
         editingId={editingId}

@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
+import { ModalShell } from '@/components/ui/ModalShell'
+import { useDialogFocus } from '@/hooks/useDialogFocus'
 import ColorPicker from '@/components/ColorPicker'
 import { activitiesWithTagPath, getTagBadgeStyle } from '@/lib/tagUtils'
 import { fmtDateCompact, fmtNumber } from '@/lib/format'
@@ -12,6 +14,7 @@ import AuthenticatedImage from '@/components/AuthenticatedImage'
 import AuthenticatedMedia from '@/components/AuthenticatedMedia'
 import { isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import { updateTag, fetchTagActivities, clearTagCoverImage, type Tag, type TagActivity } from '@/api/tags'
+import { updateListedTag } from '@/hooks/useTagList'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 import { useTaggedPhotos } from './useTaggedPhotos'
@@ -38,6 +41,9 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
     queryKey: ['tag-activities', selectedLocationTagId],
     queryFn: () => fetchTagActivities(selectedLocationTagId),
   })
+  function updateCover(tag: Tag) {
+    updateListedTag(queryClient, tag.id, { cover_file_id: tag.cover_file_id })
+  }
   const activityCount = selectedLocationTag.activity_count
   const coverImageBlobUrl = useAuthImage(
     selectedLocationTag.cover_file_id ? `/tags/${selectedLocationTag.id}/cover` : undefined,
@@ -51,17 +57,20 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-        <div
-          className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden flex flex-col max-h-[85vh]"
-          onClick={e => e.stopPropagation()}
-        >
+      <ModalShell
+        onClose={onClose}
+        ariaLabel={selectedLocationTag.name}
+        maxWidth="max-w-sm"
+        className="w-full mx-4 p-0 overflow-hidden"
+      >
+        <div className="flex flex-col max-h-[85vh]">
           {/* GPS Coordinates */}
           <div className="px-4 pt-3 pb-0 flex items-center justify-between flex-shrink-0">
             <span className="text-xs text-neutral-400 font-mono">
               {selectedLocationTag.lat?.toFixed(5)}, {selectedLocationTag.lng?.toFixed(5)}
             </span>
             <button
+              aria-label={t('common.close')}
               onClick={onClose}
               className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
             >
@@ -82,10 +91,7 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
               <button
                 onClick={async () => {
                   const clearedTag = await clearTagCoverImage(selectedLocationTag.id)
-                  queryClient.setQueryData<Tag[]>(
-                    ['tags'],
-                    old => old?.map(t => (t.id === selectedLocationTag.id ? clearedTag : t)) ?? [],
-                  )
+                  updateCover(clearedTag)
                 }}
                 className="absolute top-1.5 right-1.5 bg-black/50 hover:bg-black/70 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs cursor-pointer"
                 title={t('map.locationTags.removeCoverImage')}
@@ -111,10 +117,7 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
                   try {
                     const updatedTag = await uploadTagCoverImage(selectedLocationTag.id, file)
                     // Update cache immediately → live without refetch delay
-                    queryClient.setQueryData<Tag[]>(
-                      ['tags'],
-                      old => old?.map(t => (t.id === selectedLocationTag.id ? updatedTag : t)) ?? [],
-                    )
+                    updateCover(updatedTag)
                   } catch (err) {
                     console.error('Cover image upload failed:', err)
                   }
@@ -273,10 +276,7 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
                               photo.full_url,
                               photo.id,
                             )
-                            queryClient.setQueryData<Tag[]>(
-                              ['tags'],
-                              old => old?.map(t => (t.id === selectedLocationTag.id ? updatedTag : t)) ?? [],
-                            )
+                            updateCover(updatedTag)
                             setTagGallerySelectMode(false)
                           } else {
                             setTagLightboxPhoto(photo)
@@ -292,34 +292,46 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
             </div>
           )}
         </div>
-      </div>
-      {/* Tag photo lightbox */}
-      {tagLightboxPhoto && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
-          onClick={event => {
-            if (event.target === event.currentTarget || !isVideoPhoto(tagLightboxPhoto)) setTagLightboxPhoto(null)
-          }}
-        >
-          <button
-            type="button"
-            aria-label={t('common.close')}
-            onClick={() => setTagLightboxPhoto(null)}
-            className="absolute top-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          {isVideoPhoto(tagLightboxPhoto) ? (
-            <AuthenticatedMedia photo={tagLightboxPhoto} className="max-w-full max-h-full rounded shadow-2xl" />
-          ) : (
-            <AuthenticatedImage
-              src={tagLightboxPhoto.full_url}
-              alt={tagLightboxPhoto.original_filename}
-              className="max-w-full max-h-full object-contain rounded shadow-2xl"
-            />
-          )}
-        </div>
-      )}
+      </ModalShell>
+      {tagLightboxPhoto && <TagLightbox photo={tagLightboxPhoto} onClose={() => setTagLightboxPhoto(null)} />}
     </>
+  )
+}
+
+function TagLightbox({ photo, onClose }: { photo: ActivityPhoto; onClose: () => void }) {
+  const { t } = useTranslation()
+  const { panelRef, handleFocus, handleKeyDown } = useDialogFocus(onClose)
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={photo.original_filename || t('common.dialog')}
+      ref={panelRef}
+      tabIndex={-1}
+      onFocus={handleFocus}
+      onKeyDown={handleKeyDown}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
+      onClick={event => {
+        if (event.target === event.currentTarget || !isVideoPhoto(photo)) onClose()
+      }}
+    >
+      <button
+        type="button"
+        aria-label={t('common.close')}
+        onClick={onClose}
+        className="absolute top-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+      >
+        <X className="h-5 w-5" />
+      </button>
+      {isVideoPhoto(photo) ? (
+        <AuthenticatedMedia photo={photo} className="max-w-full max-h-full rounded shadow-2xl" />
+      ) : (
+        <AuthenticatedImage
+          src={photo.full_url}
+          alt={photo.original_filename}
+          className="max-w-full max-h-full object-contain rounded shadow-2xl"
+        />
+      )}
+    </div>
   )
 }

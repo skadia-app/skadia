@@ -12,18 +12,19 @@ export const DRAG_TOLERANCE_PX = 5
 export const TOUCH_RADIUS_PX = 22
 
 /** A finger that rests on a point for this long and then leaves it means its menu. */
-const LONG_PRESS_MS = 500
+export const LONG_PRESS_MS = 500
 
 export interface PointDragOptions<Id> {
   /** The point at a position of the map in pixels, and where that point is. */
   pointAt: (at: maplibregl.Point, touch: boolean) => { id: Id; lngLat: maplibregl.LngLatLike } | null
+  canStartMouseDrag?: (event: maplibregl.MapMouseEvent) => boolean
   onDragStart: (id: Id) => void
   onDrag: (id: Id, lngLat: maplibregl.LngLat) => void
   onDragEnd: (id: Id) => void
   /** The drag was interrupted; the point belongs where it was before. */
   onDragCancel: (id: Id) => void
   /** A click or tap anywhere on the map, with the point below it. Not the second one of a double click. */
-  onClick: (event: maplibregl.MapMouseEvent, id: Id | null, touch: boolean) => void
+  onClick?: (event: maplibregl.MapMouseEvent, id: Id | null, touch: boolean) => void
   /**
    * A finger has rested on the point without moving it: the counterpart of a right click, which the browser does not
    * report for a finger that may drag. It comes when the finger leaves, so a drag can begin slowly.
@@ -32,6 +33,7 @@ export interface PointDragOptions<Id> {
 }
 
 export interface PointDrag {
+  isPressed: () => boolean
   isDragging: () => boolean
   /** Whether a mouse event only stands for a touch. */
   isFromTouch: (event: maplibregl.MapMouseEvent) => boolean
@@ -127,7 +129,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     if (e.originalEvent.button !== 0) return
     ignoreClick = false
     // Together with Ctrl the map rotates.
-    if (e.originalEvent.ctrlKey) return
+    if (e.originalEvent.ctrlKey || options.canStartMouseDrag?.(e) === false) return
     if (!start(e.point, e.originalEvent.timeStamp, null)) return
     // Keeps the map from moving along.
     e.preventDefault()
@@ -164,7 +166,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
       ignoreClick = false
       return
     }
-    options.onClick(e, options.pointAt(e.point, touch)?.id ?? null, touch)
+    options.onClick?.(e, options.pointAt(e.point, touch)?.id ?? null, touch)
   }
 
   const opensMenu = ({ originalEvent: { buttons, ctrlKey } }: maplibregl.MapMouseEvent) => {
@@ -185,6 +187,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   const clicks = attachClicks(map, onClick)
 
   return {
+    isPressed: () => press !== null,
     isDragging: () => press?.dragging ?? false,
     isFromTouch: clicks.isFromTouch,
     cancel,

@@ -1,75 +1,59 @@
-import { useEffect, useId, useRef, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useId, useRef, type ChangeEvent } from 'react'
 import type * as maplibregl from 'maplibre-gl'
 import { useTranslation } from 'react-i18next'
-import PlaceSearchList, { placeSearchComboboxProps } from '@/components/PlaceSearchList'
+import { useClickOutside } from '@/hooks/useClickOutside'
+import PlaceSearchList, { placeSearchComboboxProps, handlePlaceSearchKey } from '@/components/PlaceSearchList'
 import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
+import { coordinateSearchCamera } from '@/lib/coordinateSearchCamera'
+import type { MapCoordinates } from '@/lib/mapCoordinates'
 import { placeSearchZoom } from '@/lib/placeSearchArea'
 
 export default function GeoSearch({
   mapRef,
   embedded,
   settingsLink,
+  onCoordinateChange,
 }: {
   mapRef: React.RefObject<maplibregl.Map | null>
   embedded?: boolean
   /** Lets the hint about house numbers link to the setting; only where leaving loses no work. */
   settingsLink?: boolean
+  /** Enables coordinate search. Reports the selected point, or null when the user starts another search. */
+  onCoordinateChange?: (point: MapCoordinates | null) => void
 }) {
   const { t, i18n } = useTranslation()
   const search = usePlaceSearch({
     getReference: () => mapRef.current?.getCenter?.() ?? null,
     lang: i18n.language.slice(0, 2),
+    coordinates: Boolean(onCoordinateChange),
   })
-  const { query, items, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
-    search
+  const { query, isLoading, changeQuery, choose, clear, setOpen } = search
   const containerRef = useRef<HTMLDivElement>(null)
   const listId = useId()
 
   // Close dropdown on outside click
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [setOpen])
+  useClickOutside(containerRef, () => setOpen(false))
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     changeQuery(e.target.value)
+    onCoordinateChange?.(null)
   }
 
   const handleSelect = (result: PlaceSearchResult) => {
     const map = mapRef.current
     if (!map) return
-    map.flyTo({ center: [result.lng, result.lat], zoom: placeSearchZoom(result, 14), duration: 1500 })
+    const point = result === search.coordinateResult ? { lat: result.lat, lng: result.lng } : null
+    const camera: maplibregl.FlyToOptions = point
+      ? coordinateSearchCamera(map, point)
+      : { center: [result.lng, result.lat], zoom: placeSearchZoom(result, 14) }
+    map.flyTo({ ...camera, duration: 1500 })
     choose(result)
-  }
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      dismiss()
-      return
-    }
-    if (!isOpen || items.length === 0) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      moveActive(1)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      moveActive(-1)
-    } else if (e.key === 'Enter' && activeIndex >= 0) {
-      e.preventDefault()
-      const item = items[activeIndex]
-      if (!item) return
-      if (item.kind === 'result') handleSelect(item.result)
-      else search.searchOnline()
-    }
+    onCoordinateChange?.(point)
   }
 
   const handleClear = () => {
     clear()
+    onCoordinateChange?.(null)
   }
 
   return (
@@ -83,7 +67,7 @@ export default function GeoSearch({
           {...placeSearchComboboxProps(search, listId)}
           value={query}
           onChange={handleChange}
-          onKeyDown={handleKeyDown}
+          onKeyDown={event => handlePlaceSearchKey(event, search, handleSelect)}
           onFocus={() => {
             setOpen(true)
           }}

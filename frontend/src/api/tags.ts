@@ -1,3 +1,4 @@
+import { getTagTextColor } from '@/lib/tagUtils'
 import { apiClient, apiUpload } from './client'
 
 // ---------------------------------------------------------------------------
@@ -117,6 +118,21 @@ export async function createTag(data: {
   }
   const tag = await apiClient<Tag>('/tags', { method: 'POST', body: payload })
   return normaliseTag(tag)
+}
+
+/** Create only the pin. Assignment and location sync belong to the calling workflow. */
+export function createLocationTag({
+  name,
+  color,
+  lat,
+  lng,
+}: {
+  name: string
+  color: string
+  lat: number
+  lng: number
+}): Promise<Tag> {
+  return createTag({ name: name.trim(), color, text_color: getTagTextColor(color), lat, lng })
 }
 
 export async function updateTag(

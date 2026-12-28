@@ -1,17 +1,12 @@
-import { useRef, useEffect, useState, useMemo } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useRef, useEffect, useState, useMemo, useCallback } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
-import {
-  createTag,
-  fetchTags,
-  updateTag,
-  mergeTags,
-  syncTagLocation,
-  assignActivitiesToTag,
-  type Tag,
-} from '@/api/tags'
+import { createLocationTag, updateTag, mergeTags, syncTagLocation, assignActivitiesToTag, type Tag } from '@/api/tags'
 import { fetchActivity, updateActivity } from '@/api/activities'
-import { findNearbyLocationTag } from '@/lib/geoUtils'
+import { useTagList, updateListedTag } from '@/hooks/useTagList'
+import { DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import type { MapCoordinates } from '@/lib/mapCoordinates'
+import { findNearbyLocationTags } from '@/lib/geoUtils'
 import { invalidateAfterTagAssignment, invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
 import type { MapRef } from './mapRef'
@@ -20,11 +15,11 @@ interface LocationPick {
   name: string
   color: string
   activityIDs: string[]
-  dropLngLat?: { lng: number; lat: number }
+  dropLngLat?: MapCoordinates
 }
 
-async function createLocation({ name, color, activityIDs }: LocationPick, { lat, lng }: { lat: number; lng: number }) {
-  const newTag = await createTag({ name, color, lat, lng })
+async function createAndAssignLocation({ name, color, activityIDs }: LocationPick, { lat, lng }: MapCoordinates) {
+  const newTag = await createLocationTag({ name, color, lat, lng })
 
   await Promise.all(
     activityIDs.map(async actId => {
@@ -80,11 +75,9 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     [],
   )
   // Location Tags
-  const { data: allTags = [] } = useQuery({
-    queryKey: ['tags'],
-    queryFn: fetchTags,
-    enabled: true,
-  })
+  const { tags: allTags, status, partial } = useTagList()
+  const [newTagPoint, setNewTagPoint] = useState<MapCoordinates | null>(null)
+  const openNewTag = useCallback((point: MapCoordinates) => setNewTagPoint({ ...point }), [])
   const locationTags = useMemo(() => allTags.filter(t => t.lat != null && t.lng != null), [allTags])
   locationTagsRef.current = locationTags
 
@@ -96,9 +89,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     mutationFn: ({ id, lat, lng }: { id: string; lat: number; lng: number }) => updateTag(id, { lat, lng }),
     onSuccess: updatedTag => {
       // Optimistic update already done on dragend; sync with server response
-      queryClient.setQueryData<Tag[]>(['tags'], prev =>
-        prev ? prev.map(t => (t.id === updatedTag.id ? updatedTag : t)) : prev,
-      )
+      updateListedTag(queryClient, updatedTag.id, { lat: updatedTag.lat, lng: updatedTag.lng })
     },
   })
 
@@ -200,6 +191,10 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         hasZone: tag.zone != null,
       })
 
+      // The map starts marker drags on any mousedown that bubbles up from the pin.
+      el.addEventListener('mousedown', e => {
+        if (e.button !== 0 || e.ctrlKey) e.stopPropagation()
+      })
       el.addEventListener('click', e => {
         e.stopPropagation()
         setSelectedLocationTagId(tag.id)
@@ -209,28 +204,20 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         .setLngLat([tag.lng, tag.lat])
         .addTo(map)
 
-      // Remember the position at drag start so we can roll back on merge-cancel
-      let originalLngLat = { lng: tag.lng, lat: tag.lat }
-      marker.on('dragstart', () => {
-        const pos = marker.getLngLat()
-        originalLngLat = { lng: pos.lng, lat: pos.lat }
-      })
+      // By dragstart the marker already reports the first moved position.
+      const originalLngLat = { lng: tag.lng, lat: tag.lat }
 
       marker.on('dragend', () => {
         const { lat, lng } = marker.getLngLat()
 
-        // Check for a nearby location tag within 60 m (excluding self)
-        const others = locationTagsRef.current.filter(t => t.id !== tag.id)
-        const nearby = findNearbyLocationTag(lat, lng, others, 60)
+        const nearby = findNearbyLocationTags(lat, lng, locationTagsRef.current, tag.id)[0]?.tag
 
         if (nearby) {
           // Show merge-confirmation dialog; do NOT save new position yet
           setTagMergeDialog({ draggedTag: tag, nearbyTag: nearby, marker, originalLngLat })
         } else {
           // Normal position update
-          queryClient.setQueryData<Tag[]>(['tags'], prev =>
-            prev ? prev.map(t => (t.id === tag.id ? { ...t, lat, lng } : t)) : prev,
-          )
+          updateListedTag(queryClient, tag.id, { lat, lng })
           updateTagLocationMutation.mutate({ id: tag.id, lat, lng })
           // Debounced sync (3s): transfer location_lat/location_lng to linked activities
           const existing = locationSyncTimersRef.current.get(tag.id)
@@ -282,9 +269,9 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     }
   }, [showLocationTags, locationTags, styleVersion])
 
-  async function saveLocation(pick: LocationPick, coordinates: { lat: number; lng: number }) {
+  async function saveLocation(pick: LocationPick, coordinates: MapCoordinates) {
     try {
-      const newTag = await createLocation(pick, coordinates)
+      const newTag = await createAndAssignLocation(pick, coordinates)
       if (pick.dropLngLat) setSelectedLocationTagId(newTag.id)
       syncTagLocation(newTag.id).catch(() => {})
     } catch (err) {
@@ -395,7 +382,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         setShowIndoorAssign(false)
         setNewLocationPick({
           name: '',
-          color: '#f97316',
+          color: DEFAULT_LOCATION_TAG_COLOR,
           activityIDs,
           dropLngLat: { lng: lngLat.lng, lat: lngLat.lat },
         })
@@ -424,7 +411,8 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     showIndoorAssign,
     setShowIndoorAssign,
     picking: Boolean(newLocationPick),
-    dialogOpen: Boolean(newLocationPick?.dropLngLat || tagMergeDialog || selectedLocationTag),
+    openNewTag,
+    dialogOpen: Boolean(newTagPoint || newLocationPick?.dropLngLat || tagMergeDialog || selectedLocationTag),
     indoor: {
       locationTags,
       onClose: () => setShowIndoorAssign(false),
@@ -434,6 +422,18 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       },
     },
     dialogs: {
+      tagListStatus: status,
+      partial,
+      newTag: newTagPoint && {
+        point: newTagPoint,
+        locationTags,
+        showLocationTags,
+        close: () => setNewTagPoint(null),
+        openExisting: (id: string) => {
+          setNewTagPoint(null)
+          setSelectedLocationTagId(id)
+        },
+      },
       newLocationPick,
       cancelDrop: () => setNewLocationPick(null),
       confirmDrop: (name: string, color: string) => {

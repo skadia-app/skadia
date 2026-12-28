@@ -21,18 +21,19 @@ export function cumulativeDistancesM(coords: GeoJSON.Position[]): number[] {
   return out
 }
 
-export function findNearbyLocationTag(lat: number, lng: number, tags: Tag[], thresholdM: number): Tag | null {
-  let nearest: Tag | null = null
-  let nearestDist = Infinity
+// Allow for floating-point roundoff when converting degrees to metres at the inclusive boundary.
+const LOCATION_TAG_RADIUS_M = 60 + Number.EPSILON * EARTH_RADIUS_M
+
+export function findNearbyLocationTags(lat: number, lng: number, tags: readonly Tag[], excludeId?: string) {
+  const nearby: { tag: Tag; distanceM: number }[] = []
   for (const tag of tags) {
-    if (tag.lat == null || tag.lng == null) continue
-    const d = haversineM(lat, lng, tag.lat, tag.lng)
-    if (d <= thresholdM && d < nearestDist) {
-      nearest = tag
-      nearestDist = d
-    }
+    if (tag.id === excludeId || tag.lat == null || tag.lng == null) continue
+    const distanceM = haversineM(lat, lng, tag.lat, tag.lng)
+    if (distanceM <= LOCATION_TAG_RADIUS_M) nearby.push({ tag, distanceM })
   }
-  return nearest
+  return nearby.sort(
+    (a, b) => a.distanceM - b.distanceM || a.tag.name.localeCompare(b.tag.name) || a.tag.id.localeCompare(b.tag.id),
+  )
 }
 
 // ── Geo shape helpers ─────────────────────────────────────────────────────

@@ -2,28 +2,19 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import { createTag, updateTag, upsertTagZone, deleteTagZone, type Tag } from '@/api/tags'
-import { getTagTextColor } from '@/lib/tagUtils'
+import { getTagTextColor, tagColorPalette } from '@/lib/tagUtils'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 import { invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { useTagLocation } from './useTagLocation'
-
-export const colorPalette = [
-  { color: '#f97316', labelKey: 'orange' },
-  { color: '#3b82f6', labelKey: 'blue' },
-  { color: '#10b981', labelKey: 'green' },
-  { color: '#8b5cf6', labelKey: 'purple' },
-  { color: '#f43f5e', labelKey: 'pink' },
-  { color: '#06b6d4', labelKey: 'cyan' },
-  { color: '#eab308', labelKey: 'yellow' },
-  { color: '#6b7280', labelKey: 'gray' },
-]
 
 export function useTagForm(tag: Tag | undefined, onSave: () => void) {
   const queryClient = useQueryClient()
   const isSystemTag = Boolean(tag?.is_system)
   const [name, setName] = useState(tag?.name ?? '')
   // The picker only produces hex colors; a stored value that is not one starts as the default.
-  const [color, setColor] = useState(() => (tag ? safeCssColor(tag.color, DEFAULT_TAG_COLOR) : colorPalette[0].color))
+  const [color, setColor] = useState(() =>
+    tag ? safeCssColor(tag.color, DEFAULT_TAG_COLOR) : tagColorPalette[0].color,
+  )
   const [description, setDescription] = useState(tag?.description ?? '')
   const [createdTagId, setCreatedTagId] = useState<string | null>(null)
 

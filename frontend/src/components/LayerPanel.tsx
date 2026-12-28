@@ -254,7 +254,7 @@ export function LayerPanel(props: LayerPanelProps) {
           id={`layer-panel-${titleId}`}
           role="region"
           aria-labelledby={titleId}
-          className="absolute bottom-full mb-1 left-[max(0px,calc(100%-18rem))] w-[min(18rem,calc(100vw-2rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden"
+          className="absolute bottom-full mb-1 left-[max(0px,calc(100%-18rem))] w-[min(18rem,var(--map-inner-width,calc(100vw-2rem)))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl max-h-[max(0px,min(70vh,calc(var(--map-height,calc(100dvh-3.5rem))-var(--map-controls-bottom,1rem)-var(--map-layer-row-height,2rem)-1rem)))] overflow-y-auto"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-200 dark:border-neutral-700">
             <span
@@ -274,7 +274,7 @@ export function LayerPanel(props: LayerPanelProps) {
               </svg>
             </button>
           </div>
-          <div className="px-2 py-2 space-y-2 max-h-[min(70vh,calc(100dvh-11.5rem-var(--map-controls-bottom,1rem)))] overflow-y-auto">
+          <div className="px-2 py-2 space-y-2">
             <LayerZone zone="above" label={t('map.layers.aboveActivities')} panel={props} dnd={dnd} />
             <LayerZone
               zone="below"

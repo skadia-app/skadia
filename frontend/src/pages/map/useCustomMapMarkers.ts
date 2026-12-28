@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type * as maplibregl from '@/lib/maplibre'
+import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
+import { lngNear, normalizeLng } from '@/lib/catmull-rom'
 import { useModal } from '@/lib/modal'
 import {
   listCustomMaps,
@@ -32,7 +34,7 @@ function markerFeatures(
   }
 }
 
-export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCustomMaps: boolean) {
+export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCustomMaps: boolean, dragEnabled = true) {
   const { t } = useTranslation()
 
   const [addMarkerModeMapID, setAddMarkerModeMapID] = useState<string | null>(null)
@@ -119,75 +121,70 @@ export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCu
     })
   }, [showCustomMaps, allMarkers, styleVersion])
 
-  // Custom Map Marker Drag
+  const markerDrag = useRef<PointDrag | null>(null)
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !showCustomMaps) return
+    if (!map || !showCustomMaps || !dragEnabled || addMarkerModeMapID) return
 
-    let dragging: { id: string; mapId: string } | null = null
-
-    function onMouseDown(e: maplibregl.MapLayerMouseEvent) {
-      const f = e.features?.[0]
-      if (!f) return
-      e.preventDefault()
-      dragging = { id: f.properties?.id as string, mapId: f.properties?.map_id as string }
-      map!.getCanvas().style.cursor = 'grabbing'
-      map!.dragPan.disable()
+    const canvas = map.getCanvas()
+    const draw = (position?: { id: string; lng: number; lat: number }) => {
+      map.getSource<maplibregl.GeoJSONSource>('custom-markers')?.setData(markerFeatures(allMarkers, position))
     }
-
-    function onMouseMove(e: maplibregl.MapMouseEvent) {
-      if (!dragging) return
-      const src = map!.getSource('custom-markers') as maplibregl.GeoJSONSource | undefined
-      if (!src) return
-      const { lng, lat } = e.lngLat
-      src.setData(markerFeatures(allMarkers, { id: dragging.id, lng, lat }))
-    }
-
-    function onMouseUp(e: maplibregl.MapMouseEvent) {
-      if (!dragging) return
-      const { lng, lat } = e.lngLat
-      const d = dragging
-      dragging = null
-      map!.getCanvas().style.cursor = ''
-      map!.dragPan.enable()
-      updateCustomMapMarker(d.mapId, d.id, { lat, lng })
-        .then(() => {
-          queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
-          queryClient.invalidateQueries({ queryKey: ['custom-map-markers', d.mapId] })
-        })
-        .catch(() => {
-          /* silent */
-        })
-    }
-
-    map.on('mousedown', 'custom-markers-circles', onMouseDown)
-    map.on('mousemove', onMouseMove)
-    map.on('mouseup', onMouseUp)
-    let hovering = false
+    let position: { lat: number; lng: number } | null = null
+    const drag = attachPointDrag<CustomMapMarker>(map, {
+      // DOM pins above the canvas own their press even when it bubbles up to the map.
+      canStartMouseDrag: event => event.originalEvent.target === canvas,
+      pointAt(at, touch) {
+        if (touch || !map.getLayer('custom-markers-circles')) return null
+        const hit = map.queryRenderedFeatures(at, { layers: ['custom-markers-circles'] })[0]
+        const marker = hit && allMarkers.find(m => m.id === hit.properties.id)
+        if (!marker) return null
+        return { id: marker, lngLat: [lngNear(marker.lng, map.unproject(at).lng), marker.lat] }
+      },
+      onDragStart() {
+        canvas.style.cursor = 'grabbing'
+      },
+      onDrag(marker, { lng, lat }) {
+        position = { lat, lng: normalizeLng(lng) }
+        draw({ id: marker.id, ...position })
+      },
+      onDragCancel() {
+        position = null
+        canvas.style.cursor = ''
+        draw()
+      },
+      onDragEnd(marker) {
+        canvas.style.cursor = ''
+        if (!position) return
+        const next = position
+        position = null
+        void updateCustomMapMarker(marker.map_id, marker.id, next)
+          .catch(() => {
+            if (markerDrag.current === drag && !drag.isPressed()) draw()
+          })
+          .finally(() => {
+            queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
+            queryClient.invalidateQueries({ queryKey: ['custom-map-markers', marker.map_id] })
+          })
+      },
+    })
+    markerDrag.current = drag
     const onEnter = () => {
-      hovering = true
-      if (!dragging) map.getCanvas().style.cursor = 'grab'
+      if (!drag.isPressed()) canvas.style.cursor = 'grab'
     }
     const onLeave = () => {
-      hovering = false
-      if (!dragging && map.getCanvas().style.cursor === 'grab') map.getCanvas().style.cursor = ''
+      if (canvas.style.cursor === 'grab') canvas.style.cursor = ''
     }
     map.on('mouseenter', 'custom-markers-circles', onEnter)
     map.on('mouseleave', 'custom-markers-circles', onLeave)
-
     return () => {
-      map.off('mousedown', 'custom-markers-circles', onMouseDown)
-      map.off('mousemove', onMouseMove)
-      map.off('mouseup', onMouseUp)
+      markerDrag.current = null
+      drag.detach()
       map.off('mouseenter', 'custom-markers-circles', onEnter)
       map.off('mouseleave', 'custom-markers-circles', onLeave)
-      if (dragging) map.dragPan.enable()
-      const canvas = map.getCanvas()
-      if ((dragging && canvas.style.cursor === 'grabbing') || (hovering && canvas.style.cursor === 'grab')) {
-        canvas.style.cursor = ''
-      }
+      onLeave()
     }
-  }, [showCustomMaps, allMarkers, styleVersion])
+  }, [mapRef, showCustomMaps, allMarkers, styleVersion, queryClient, dragEnabled, addMarkerModeMapID])
 
   // Click handler for adding markers
   const { openPromptModal } = useModal()
@@ -228,5 +225,5 @@ export function useCustomMapMarkers(mapRef: MapRef, styleVersion: number, showCu
       map.getCanvas().style.cursor = ''
     }
   }, [addMarkerModeMapID, openPromptModal])
-  return { addMarkerModeMapID, setAddMarkerModeMapID }
+  return { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag }
 }

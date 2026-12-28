@@ -1,5 +1,16 @@
 import { luminance } from './cssColor'
 
+export const tagColorPalette = [
+  { color: '#f97316', labelKey: 'orange' },
+  { color: '#3b82f6', labelKey: 'blue' },
+  { color: '#10b981', labelKey: 'green' },
+  { color: '#8b5cf6', labelKey: 'purple' },
+  { color: '#f43f5e', labelKey: 'pink' },
+  { color: '#06b6d4', labelKey: 'cyan' },
+  { color: '#eab308', labelKey: 'yellow' },
+  { color: '#6b7280', labelKey: 'gray' },
+]
+
 /**
  * Returns '#000000' or '#ffffff' for a tag background color.
  * Threshold 0.3 (above WCAG crossover ~0.179) so that saturated mid-tones

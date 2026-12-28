@@ -288,3 +288,33 @@ describe('sport color editors', () => {
     expect(screen.getByText('MTB')).toBeInTheDocument()
   })
 })
+
+it('offers mouse coordinates in Terra Incognita and keeps the choice on filter reset', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const onChange = vi.fn()
+  function MapPanel() {
+    const { filters } = useMapFilters()
+    const [enabled, setEnabled] = useState(false)
+    return (
+      <MapFilters
+        filters={{ ...filters, opacity: 55 }}
+        onChange={onChange}
+        previewColors={null}
+        onColorPreview={vi.fn()}
+        viewMode="terra_incognita"
+        mouseCoordinates={{ enabled, setEnabled }}
+      />
+    )
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <MapPanel />
+    </QueryClientProvider>,
+  )
+  const toggle = screen.getByRole('switch', { name: i18n.t('map.locationMenu.mouseCoordinates') })
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.filters.resetFilters') }))
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ opacity: 70 }))
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+})

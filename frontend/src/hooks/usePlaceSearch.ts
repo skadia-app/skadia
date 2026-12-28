@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiFetch } from '@/lib/auth'
+import { type CoordinateSearchError, parseCoordinateSearch } from '@/lib/coordinateSearch'
+import { formatMapCoordinates } from '@/lib/mapCoordinates'
 
 /** Where a result lies; local results carry administrative areas, online ones also postcode and street. */
 export interface PlaceSearchArea {
@@ -73,6 +75,7 @@ export type PlaceSearchEndState =
   | { kind: 'searchOnline' }
   | { kind: 'addressHint' }
   | { kind: 'nothingFound' }
+  | { kind: CoordinateSearchError }
 
 /** A selectable row of the list: a result, or the entry that starts the online search. */
 export type PlaceSearchItem = { kind: 'result'; result: PlaceSearchResult } | { kind: 'searchOnline' }
@@ -86,12 +89,15 @@ export interface UsePlaceSearchOptions {
   getReference?: () => PlaceSearchPoint | null | undefined
   /** Interface language, sent so online results come in it. */
   lang?: string
+  /** Recognizes coordinate inputs locally before starting any place search. */
+  coordinates?: boolean
 }
 
 export interface UsePlaceSearchResult {
   query: string
-  /** Results of the local map data. */
+  /** Results of the local map data, or one coordinate result. */
   results: PlaceSearchResult[]
+  coordinateResult: PlaceSearchResult | null
   /** Online results that no local result already covers. */
   onlineResults: PlaceSearchResult[]
   /** Selectable rows in display order: local results, online results, the online entry. */
@@ -110,6 +116,8 @@ export interface UsePlaceSearchResult {
   choose: (result: PlaceSearchResult) => void
   /** Starts the online search of the current query ("search online"). */
   searchOnline: () => void
+  /** Shows the hint for a malformed or out-of-range coordinate query. */
+  confirmCoordinateError: () => boolean
   clear: () => void
   /** Closes the list and cancels a pending or running search (Escape). */
   dismiss: () => void
@@ -162,7 +170,9 @@ export function dedupeOnlineResults(local: PlaceSearchResult[], online: PlaceSea
  */
 export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSearchResult {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<PlaceSearchResult[]>([])
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([])
+  const [coordinateInput, setCoordinateInput] = useState<ReturnType<typeof parseCoordinateSearch>>(null)
+  const [coordinateError, setCoordinateError] = useState<CoordinateSearchError | null>(null)
   const [onlineRaw, setOnlineRaw] = useState<PlaceSearchResult[]>([])
   const [local, setLocal] = useState<LocalOutcome | null>(null)
   const [onlineState, setOnlineState] = useState<OnlineSearchState>('idle')
@@ -263,7 +273,7 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
           addressDetected: data.address_detected ?? false,
           referenceCountryCode: data.reference_country_code,
         }
-        setResults(data.results ?? [])
+        setPlaceResults(data.results ?? [])
         setLocal(outcome)
         setIsOpen(true)
         setActiveIndex(-1)
@@ -274,7 +284,7 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
           console.error('Geocoding error:', err)
         }
         abortRef.current = null
-        setResults([])
+        setPlaceResults([])
         setLocal(null)
         setIsOpen(false)
         setIsLoading(false)
@@ -284,7 +294,9 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
   )
 
   const resetResults = useCallback(() => {
-    setResults([])
+    setPlaceResults([])
+    setCoordinateInput(null)
+    setCoordinateError(null)
     setOnlineRaw([])
     setLocal(null)
     setOnlineState('idle')
@@ -298,6 +310,13 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
       cancelPending()
       resetResults()
       setIsOpen(false)
+      const coordinate = optionsRef.current.coordinates ? parseCoordinateSearch(value) : null
+      if (coordinate) {
+        setCoordinateInput(coordinate)
+        setIsOpen(coordinate.kind === 'coordinate')
+        setIsLoading(false)
+        return
+      }
       const trimmed = value.trim()
       if (trimmed.length < PLACE_SEARCH_MIN_LENGTH) {
         setIsLoading(false)
@@ -350,9 +369,26 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
 
   const setOpen = useCallback((open: boolean) => setIsOpen(open), [])
 
-  const onlineResults = useMemo(() => dedupeOnlineResults(results, onlineRaw), [results, onlineRaw])
+  const confirmCoordinateError = () => {
+    if (!coordinateInput || coordinateInput.kind === 'coordinate') return false
+    setCoordinateError(coordinateInput.kind)
+    setIsOpen(true)
+    return true
+  }
+
+  const coordinateResult = useMemo((): PlaceSearchResult | null => {
+    if (coordinateInput?.kind !== 'coordinate') return null
+    const point = coordinateInput.point
+    return { type: 'coordinate', name: formatMapCoordinates(point), ...point }
+  }, [coordinateInput])
+  const results = useMemo(
+    () => (coordinateResult ? [coordinateResult] : placeResults),
+    [coordinateResult, placeResults],
+  )
+  const onlineResults = useMemo(() => dedupeOnlineResults(placeResults, onlineRaw), [placeResults, onlineRaw])
 
   const endState = useMemo((): PlaceSearchEndState | null => {
+    if (coordinateError) return { kind: coordinateError }
     if (!local) return null
     switch (onlineState) {
       case 'loading':
@@ -367,9 +403,9 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
     }
     if (local.online.enabled) return { kind: 'searchOnline' }
     if (local.addressDetected) return { kind: 'addressHint' }
-    if (results.length === 0) return { kind: 'nothingFound' }
+    if (placeResults.length === 0) return { kind: 'nothingFound' }
     return null
-  }, [local, onlineState, resetAt, onlineResults.length, results.length])
+  }, [coordinateError, local, onlineState, resetAt, onlineResults.length, placeResults.length])
 
   const items = useMemo((): PlaceSearchItem[] => {
     const rows: PlaceSearchItem[] = [...results, ...onlineResults].map(result => ({ kind: 'result', result }))
@@ -391,6 +427,7 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
   return {
     query,
     results,
+    coordinateResult,
     onlineResults,
     items,
     endState,
@@ -402,6 +439,7 @@ export function usePlaceSearch(options: UsePlaceSearchOptions = {}): UsePlaceSea
     changeQuery,
     choose,
     searchOnline,
+    confirmCoordinateError,
     clear,
     dismiss,
     setOpen,

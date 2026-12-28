@@ -1,4 +1,9 @@
 import { useRef, useState, useCallback, useMemo } from 'react'
+import { useAuthSessionRevision } from '@/lib/authSession'
+import { useModal } from '@/lib/modal'
+import { MapBottomReadout } from './map/MapBottomReadout'
+import { useMouseCoordinatesPreference } from './map/useMouseCoordinatesPreference'
+import { LocationMenu, useLocationMenu } from './map/LocationMenu'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
@@ -49,13 +54,16 @@ export { getAllSportKeys } from '@/lib/sportOptions'
 
 export default function MapPage() {
   const userId = useCurrentUserId()
+  const revision = useAuthSessionRevision()
   const ready = useAccountMapViewport(userId === ANONYMOUS_USER_ID ? undefined : userId)
-  return ready ? <LoadedMapPage /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
+  return ready ? <LoadedMapPage key={revision} /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
 }
 
 function LoadedMapPage() {
   const { t } = useTranslation()
 
+  const { modals, prompts } = useModal()
+  const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   // Cleanup of the shared summit marker images (missing-image resolver).
   const summitImagesCleanupRef = useRef<(() => void) | null>(null)
@@ -74,7 +82,16 @@ function LoadedMapPage() {
     filterPanelVisible,
     toggleFilters,
   } = useMapFilters()
+  const route = useMapPlanner(mapRef, styleVersion, catalog)
+  const mouseCoordinates = useMouseCoordinatesPreference()
   const {
+    mapScaleRef,
+    mouseCoordinatesRef,
+    difficultyLegendRef,
+    readoutLeftPx,
+    showMapScale,
+    showMouseCoordinates,
+    difficultyLegendOffsetPx,
     mapRelativeRef,
     topButtonsRef,
     baseStylesFullRowRef,
@@ -88,7 +105,7 @@ function LoadedMapPage() {
     topButtonsFit,
     baseStylesCollapsed,
     viewModesRaised,
-  } = useMapLayout()
+  } = useMapLayout({ mouseCoordinatesEnabled: mouseCoordinates.enabled, hasDifficultyLegend: !!route.scale })
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [previewColors, setPreviewColors] = useState<SportColorPatch['colors'] | null>(null)
@@ -99,7 +116,6 @@ function LoadedMapPage() {
   const [showCustomMaps, setShowCustomMaps] = useState(false)
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
-  const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
   const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
@@ -120,17 +136,31 @@ function LoadedMapPage() {
     highlightedTrackIds,
     globalSportColors: trackColors,
   })
-  const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
   const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags)
   const { showIndoorAssign, setShowIndoorAssign } = tags
+  const toolsIdle = !plannerActive && !showIndoorAssign && !tags.picking
+  const { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag } = useCustomMapMarkers(
+    mapRef,
+    styleVersion,
+    showCustomMaps,
+    toolsIdle,
+  )
+  const mapFree = toolsIdle && !addMarkerModeMapID
+  const location = useLocationMenu(
+    mapInstance,
+    markerDrag,
+    mapFree && !selectedPhoto && !tags.dialogOpen && !route.dialogOpen && !modals.length && !prompts.length,
+    catalog.styleKey,
+    viewMode,
+  )
   const inspector = useTrackInspector({
     mapRef,
     styleVersion,
     filters,
     teleportThresholdM,
     setHighlightedTrackIds,
-    enabled: viewMode === 'tracks' && !plannerActive && !addMarkerModeMapID && !showIndoorAssign && !tags.picking,
+    enabled: viewMode === 'tracks' && mapFree && !location.selection,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
@@ -159,6 +189,7 @@ function LoadedMapPage() {
               initialCenter={savedViewport ? savedViewport.center : INITIAL_MAP_CENTER}
               initialZoom={savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM}
               onMapReady={map => {
+                setMapInstance(map)
                 mapRef.current = map
                 summitImagesCleanupRef.current?.()
                 summitImagesCleanupRef.current = registerSummitMarkerImages(map)
@@ -166,6 +197,7 @@ function LoadedMapPage() {
               onMapDispose={() => {
                 summitImagesCleanupRef.current?.()
                 summitImagesCleanupRef.current = null
+                setMapInstance(null)
                 mapRef.current = null
               }}
               onStyleLoad={handleMapStyleLoad}
@@ -181,7 +213,22 @@ function LoadedMapPage() {
                 className={`absolute top-27 left-2.5 z-[9] flex-col shadow-md [@media(height<30rem)]:top-2.5 [@media(height<30rem)]:left-12 [@media(height<30rem)]:flex-row ${plannerPanelOpen ? 'max-sm:hidden [@media(height<30rem)]:hidden' : ''}`}
               />
             )}
-            <ScaleLegend kind={route.scale} hasUnknownVf={route.hasUnknownVf} />
+            <ScaleLegend
+              kind={route.scale}
+              hasUnknownVf={route.hasUnknownVf}
+              legendRef={difficultyLegendRef}
+              bottomOffsetPx={difficultyLegendOffsetPx}
+            />
+            <MapBottomReadout
+              map={mapInstance}
+              menuOpen={!!location.selection}
+              mouseCoordinatesEnabled={mouseCoordinates.enabled}
+              mapScaleRef={mapScaleRef}
+              mouseCoordinatesRef={mouseCoordinatesRef}
+              readoutLeftPx={readoutLeftPx}
+              showMapScale={showMapScale}
+              showMouseCoordinates={showMouseCoordinates}
+            />
             <MapLayerPicker
               catalog={catalog}
               setBaseStyle={setBaseStyle}
@@ -210,7 +257,7 @@ function LoadedMapPage() {
               style={{ top: searchTopPx }}
             >
               <div ref={searchRef} className="min-w-0 pointer-events-auto">
-                <GeoSearch mapRef={mapRef} embedded settingsLink />
+                <GeoSearch mapRef={mapRef} embedded settingsLink onCoordinateChange={location.setSearchPoint} />
               </div>
             </div>
 
@@ -284,7 +331,7 @@ function LoadedMapPage() {
             {/* Panels of the toggle buttons: below them, above the pickers at the bottom, each scrolling on its own.
                 Side by side, or one below the other where the map is narrow. */}
             <div
-              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none ${viewModesRaised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+4.75rem)]' : 'bottom-[calc(var(--map-controls-bottom,1rem)+2.5rem)]'} ${topButtonsFit ? '' : 'invisible'}`}
+              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none bottom-[calc(var(--map-controls-bottom,1rem)+var(--map-picker-height,2rem)+8px)] ${topButtonsFit ? '' : 'invisible'}`}
               style={{ top: panelsTopPx }}
             >
               <div className="flex h-full flex-col items-end gap-2 @min-[35rem]:flex-row-reverse @min-[35rem]:items-start">
@@ -298,6 +345,15 @@ function LoadedMapPage() {
                 {showIndoorAssign && <IndoorAssignPanel {...tags.indoor} />}
               </div>
             </div>
+            {location.selection && (
+              <LocationMenu
+                key={JSON.stringify(location.selection)}
+                selection={location.selection}
+                menu={location.menu}
+                close={location.close}
+                openNewTag={tags.openNewTag}
+              />
+            )}
             <PlannerDialogs {...route.dialogs} />
             <LocationDialogs {...tags.dialogs} />
             {tags.selectedLocationTag && (
@@ -354,6 +410,7 @@ function LoadedMapPage() {
             className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
           >
             <MapFilters
+              mouseCoordinates={mouseCoordinates}
               filters={filters}
               onChange={handleFilterChange}
               panelVisible={filterPanelVisible}

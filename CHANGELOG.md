@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor. Paste coordinates into the map search to find the point again. The map also shows a distance scale and optional pointer coordinates.
 - The chat assistant can find activities by their start or destination and tell you where a trip ended, even when the start is unknown. Activity details also show the destination country.
 - URL imports now accept gzip-compressed FIT, GPX and TCX files.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.
@@ -229,6 +230,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Uploads and the hot folder no longer reject gzip-compressed GPX and TCX files as too large just because they unpack to more than ten times their size. They accept them as long as the unpacked file is within the upload limit and no larger than 500 MiB.
 - The chat assistant can reuse activity IDs from activity details and route searches to look up the same recording again.
+- A click or right-click on a custom map marker no longer saves a new position. Move it by dragging with the primary mouse button.
 - The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.
 - Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.
 - The assistant removes invisible characters from activity, place and other names it shows or saves. Flags of regions such as Scotland or Wales stay intact.

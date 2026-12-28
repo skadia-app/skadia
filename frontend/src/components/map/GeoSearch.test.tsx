@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import GeoSearch from './GeoSearch'
 import { apiFetch } from '@/lib/auth'
+import { i18n } from '@/i18n/i18n'
 
 vi.mock('@/lib/auth', () => ({
   apiFetch: vi.fn(),
@@ -134,5 +135,69 @@ describe('GeoSearch', () => {
     // A further Enter without a selection does nothing.
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(mapRef.current.flyTo).not.toHaveBeenCalled()
+  })
+
+  it.each(['Enter', 'click'])('selects a coordinate by %s while retaining its full precision', method => {
+    const flyTo = vi.fn()
+    const onCoordinateChange = vi.fn()
+    const mapRef = {
+      current: {
+        flyTo,
+        getZoom: () => 10,
+        getMaxZoom: () => 22,
+        getContainer: () => ({ clientHeight: 600 }),
+        getPadding: () => ({ top: 0, bottom: 0 }),
+      },
+    } as any
+    render(<GeoSearch mapRef={mapRef} embedded onCoordinateChange={onCoordinateChange} />)
+
+    const input = screen.getByRole('combobox')
+    fireEvent.change(input, { target: { value: '12.3456789, -45.6789012' } })
+    const row = screen.getByRole('option', { name: '12.345679, -45.678901' })
+    expect(flyTo).not.toHaveBeenCalled()
+    expect(onCoordinateChange.mock.calls).toEqual([[null]])
+    expect(mockedApiFetch).not.toHaveBeenCalled()
+
+    if (method === 'Enter') fireEvent.keyDown(input, { key: 'Enter' })
+    else fireEvent.click(row)
+    expect(flyTo).toHaveBeenCalledWith({ center: [-45.6789012, 12.3456789], zoom: 17, duration: 1500 })
+    expect(onCoordinateChange).toHaveBeenLastCalledWith({ lat: 12.3456789, lng: -45.6789012 })
+    expect(input).toHaveValue('12.345679, -45.678901')
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button'))
+    expect(onCoordinateChange).toHaveBeenLastCalledWith(null)
+    expect(input).toHaveValue('')
+  })
+
+  it.each([
+    ['12.34 -45.67', 'map.locationMenu.coordinateSearchFormat'],
+    ['12.34, -181', 'map.locationMenu.coordinateSearchRange'],
+  ])('shows the hint for %s on confirmation and keeps the query local', (value, key) => {
+    const flyTo = vi.fn()
+    const mapRef = { current: { flyTo } } as any
+    render(<GeoSearch mapRef={mapRef} embedded onCoordinateChange={vi.fn()} />)
+    const input = screen.getByRole('combobox')
+
+    fireEvent.change(input, { target: { value } })
+    expect(screen.queryByText(i18n.t(key))).not.toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getAllByText(i18n.t(key))).toHaveLength(2)
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(500))
+    expect(mockedApiFetch).not.toHaveBeenCalled()
+    expect(flyTo).not.toHaveBeenCalled()
+  })
+
+  it('uses the place search for a coordinate-shaped query when not opted in', async () => {
+    const mapRef = { current: { flyTo: vi.fn() } } as any
+    render(<GeoSearch mapRef={mapRef} embedded />)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '12, -45' } })
+    await act(async () => {
+      vi.advanceTimersByTime(500)
+    })
+
+    expect(mockedApiFetch).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('option', { name: 'Synthetic Place' })).toBeInTheDocument()
   })
 })
