@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -213,4 +214,68 @@ func TestWorkshopCompatOneOffLastServiceRoundTrip(t *testing.T) {
 			t.Errorf("%s: unchanged last service must be a no-op: %v", read.Name, err)
 		}
 	}
+}
+
+func TestWorkshopRefusesRepeatOneOffCompletion(t *testing.T) {
+	f, part, imported, native := completedOneOffTasks(t)
+	ctx := t.Context()
+	request := func(t *testing.T, id string, at time.Time, edit bool) WorkshopRequest {
+		t.Helper()
+		draft := workshopDraft{s: f.snapshot(t)}
+		task, ok := draft.task(id)
+		if !ok {
+			t.Fatal("missing task")
+		}
+		change := workshop.ServiceChange{Event: &workshop.ServiceWork{TaskIDs: []string{task.ID}}}
+		var prev string
+		if edit {
+			def := task.Definition()
+			def.UnknownStart, def.StartStated = true, false
+			change = workshop.ServiceChange{Task: &def, Legacy: task.Source()}
+			prev = task.OperationID
+		}
+		if err := draft.service(task.Target, at, prev, change); err != nil {
+			t.Fatal(err)
+		}
+		return WorkshopRequest{RequestID: uuid.NewString(), Revision: draft.s.revision, Changes: draft.changes}
+	}
+	check := func(t *testing.T, id string, hour int) {
+		t.Helper()
+		before := f.operations(t)
+		at := time.Date(2024, 1, 2, hour, 0, 0, 0, time.UTC)
+		r := request(t, id, at, false)
+		refused := func(action string, err error) {
+			t.Helper()
+			if reason, _ := WorkshopViolation(err); !errors.Is(err, ErrWorkshopInvalid) || reason != WorkshopInvalidHistory {
+				t.Errorf("%s: expected a history conflict, got %v", action, err)
+			}
+		}
+		_, err := f.db.PreviewWorkshop(ctx, f.owner, r)
+		refused("preview", err)
+		// Commit rechecks the change before comparing its digest.
+		r.Digest = "unused"
+		_, err = f.db.CommitWorkshop(ctx, f.owner, r)
+		refused("commit", err)
+		_, err = f.db.CreateServiceEvent(ctx, part, &ServiceEventCreate{IntervalID: &id, PerformedAt: at.Format(time.RFC3339)})
+		if hour < 7 {
+			// The compatibility endpoint checks the known start before planning.
+			wantConflict(t, WorkshopConflictHistory, err)
+		} else {
+			refused("compatibility write", err)
+		}
+		if f.operations(t) != before {
+			t.Fatal("duplicate completion was recorded")
+		}
+	}
+	t.Run("native", func(t *testing.T) { check(t, native, 8) })
+	t.Run("imported", func(t *testing.T) { check(t, imported, 8) })
+	if _, err := f.db.UpdateServiceInterval(ctx, f.owner, imported, &model.GearServiceIntervalUpdate{Name: new("Inspect")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("renamed", func(t *testing.T) { check(t, imported, 8) })
+
+	// A correction with an open start must not let backdated work replace
+	// the imported completion as the first evidence for the task.
+	commitWorkshopTest(t, f.db, f.owner, request(t, imported, time.Now().UTC(), true))
+	t.Run("backdated", func(t *testing.T) { check(t, imported, 6) })
 }

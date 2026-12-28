@@ -924,6 +924,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err := p.CheckPlaces(unconverted, preview.Operations, planned); err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}
+	if err := p.CheckCompletions(s.projection); err != nil {
+		return preview, p, s.contradictsHistory(err)
+	}
 	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}

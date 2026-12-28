@@ -335,7 +335,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Creating or changing a service interval through the API answers `500` when the database fails. Before, it answered `400` as if the request were wrong.
 - Requests about a part of equipment answer `500` when the database fails. Before, they answered `404` as if the part did not exist.
 - Creating a chain rotation follows the same rule for the name as renaming it: 1 to 100 characters without surrounding spaces. The limit counts characters, so a name with umlauts is no longer refused too early. The form for a new rotation says when saving it fails.
-- A one-off maintenance task that was done before your equipment moved to the workshop stays done after you rename it. Before, it was open again.
+- A one-off maintenance task that was done before your equipment moved to the workshop stays done after you rename it. The API also rejects a second completion, even if you backdate it.
 - After you cancel the maintenance entry a task's start came from, the start is unknown again, also if you renamed the task in between.
 - You can record maintenance done before your equipment moved to the workshop if the start of the task is unknown. Before, the form refused the date.
 - After you correct the start of a maintenance task, usage from before that start no longer marks it as overdue, also if a later activity lacks a value.

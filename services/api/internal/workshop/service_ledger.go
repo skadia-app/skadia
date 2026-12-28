@@ -84,6 +84,8 @@ type ServiceLedger struct {
 	pairing      servicePairing
 	// origins holds the target of every recorded event, cancelled or not.
 	origins map[string]Target
+	// Capture repeated completions before transfers can combine events.
+	repeats []repeatedCompletion
 	// zone is the current workshop zone; it dates events for pairing.
 	zone *time.Location
 
@@ -267,11 +269,11 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 		l.Events = append(l.Events, ServiceEvent{ServiceWork: work, Legacy: true, ID: e.ID, Target: Target{PartTarget, e.PartID}, At: e.At, Order: int64(i - len(s.Events))})
 	}
 	slices.SortFunc(l.Events, func(a, b ServiceEvent) int { return compareBoundary(a.At, a.Order, b.At, b.Order) })
-	first := map[string]time.Time{}
-	for _, e := range l.Events {
-		for _, id := range e.TaskIDs {
-			if first[id].IsZero() {
-				first[id] = e.At
+	first := map[string]*ServiceEvent{}
+	for i := range l.Events {
+		for _, id := range l.Events[i].TaskIDs {
+			if first[id] == nil {
+				first[id] = &l.Events[i]
 			}
 		}
 	}
@@ -291,7 +293,7 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 			return err
 		} else if omit {
 			if i, ok := corrections[id]; ok {
-				l.Tasks[i].resolveImportedStart(d, first[id], takeover, hasLog[d.ID])
+				l.resolveImportedStart(&l.Tasks[i], d, first[id], takeover, hasLog[d.ID])
 			}
 			continue
 		}
@@ -302,7 +304,7 @@ func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zon
 			l.Conflicts = append(l.Conflicts, LegacyConflict{Target: target, Record: ref, Code: "service_definition_incomplete", Source: ref.Kind})
 		}
 		task := ServiceTask{MaintenanceTask: a, Name: d.Name}
-		task.resolveImportedStart(d, first[id], takeover, hasLog[d.ID])
+		l.resolveImportedStart(&task, d, first[id], takeover, hasLog[d.ID])
 		l.Tasks = append(l.Tasks, task)
 	}
 	if len(replaced) > 0 {
@@ -317,9 +319,15 @@ func (d LegacyServiceInterval) oneOff() bool {
 
 // A correction can name a start or leave it to the surviving work. A cached
 // date is evidence only if the original interval never had its own log.
-func (a *ServiceTask) resolveImportedStart(d LegacyServiceInterval, first, takeover time.Time, hasLog bool) {
+func (l *ServiceLedger) resolveImportedStart(a *ServiceTask, d LegacyServiceInterval, work *ServiceEvent, takeover time.Time, hasLog bool) {
+	var first time.Time
+	if work != nil {
+		first = work.At
+	}
 	cached := !hasLog && !d.LastServiceAt.IsZero()
 	corrected := a.OperationID != ""
+	// Decide from the definition before backdated work can move an inferred start.
+	completed := a.OneOff && cached && (!corrected || d.oneOff() && (a.UnknownStart || a.Start.Equal(d.LastServiceAt)))
 	switch {
 	case corrected && !a.UnknownStart:
 		// Older corrections could name a start without the separate flag.
@@ -331,9 +339,13 @@ func (a *ServiceTask) resolveImportedStart(d LegacyServiceInterval, first, takeo
 	default:
 		a.Start, a.UnknownStart, a.StartStated = takeover, true, false
 	}
-	// Older journals may already have a later completion of the corrected task.
-	a.ImportedCompletion = a.OneOff && cached && (!corrected ||
-		d.oneOff() && first.IsZero() && a.Start.Equal(d.LastServiceAt))
+	// Older journals may already contain work after a correction. Keep that
+	// entry visible and check its identity only when planning a write.
+	if completed && corrected && work != nil {
+		l.repeats = append(l.repeats, repeatedCompletion{a.ID, a.entry(), work.entry()})
+		return
+	}
+	a.ImportedCompletion = completed
 }
 
 func (t ServiceTask) entry() ContradictingEntry {

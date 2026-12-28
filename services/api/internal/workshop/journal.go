@@ -55,12 +55,22 @@ type vacated struct{}
 // returns to an instant the chain left takes its former place there again.
 // Cancelling an anchor does not move the entries that were placed alongside it.
 func ActiveOperations(history []Operation) ([]Operation, error) {
+	return make(correctionRoots).activeOperations(history)
+}
+
+// Only corrections need a mapping. The first version is its own root.
+type correctionRoots map[string]string
+
+func (roots correctionRoots) root(id string) string {
+	return cmp.Or(roots[id], id)
+}
+
+func (roots correctionRoots) activeOperations(history []Operation) ([]Operation, error) {
 	ordered := slices.Clone(history)
 	slices.SortFunc(ordered, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	seen := make(map[string]bool, len(history))
 	live := make(map[string]*list.Element, len(history))
 	byTime := map[time.Time]*list.List{}
-	roots := make(map[string]string, len(history))
 	places := map[string]map[time.Time]*list.Element{}
 	var sequence int64
 	for _, op := range ordered {
@@ -74,9 +84,9 @@ func ActiveOperations(history []Operation) ([]Operation, error) {
 		sequence = op.Sequence
 		root := op.ID
 		if op.Supersedes != "" {
-			root = roots[op.Supersedes]
+			root = roots.root(op.Supersedes)
+			roots[op.ID] = root
 		}
-		roots[op.ID] = root
 		bucket := byTime[op.At]
 		if bucket == nil {
 			bucket = list.New()
@@ -161,12 +171,14 @@ type decodedJournal struct {
 	active   []Operation // Live versions in order of effect.
 	effects  map[string]Effects
 	index    map[string]int // place of each version in recorded
+	roots    correctionRoots
 }
 
 func openJournal(history []Operation) (decodedJournal, error) {
 	j := decodedJournal{recorded: slices.Clone(history), effects: make(map[string]Effects, len(history)), index: make(map[string]int, len(history))}
 	var err error
-	if j.active, err = ActiveOperations(history); err != nil {
+	j.roots = make(correctionRoots)
+	if j.active, err = j.roots.activeOperations(history); err != nil {
 		return j, err
 	}
 	slices.SortFunc(j.recorded, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })

@@ -133,7 +133,10 @@ func (l ServiceLedger) applyTransfer(t identityTransfer, costs CostLedger) (Serv
 	if aliases == nil {
 		aliases = map[string]string{}
 	}
-	out := ServiceLedger{Aliases: aliases, destinations: maps.Clone(l.destinations), pairing: l.pairing, zone: l.zone, Conflicts: slices.Clone(l.Conflicts)}
+	out := ServiceLedger{
+		Aliases: aliases, destinations: maps.Clone(l.destinations), pairing: l.pairing,
+		zone: l.zone, Conflicts: slices.Clone(l.Conflicts), repeats: l.repeats,
+	}
 	delete(out.destinations, source)
 	for i, c := range out.Conflicts {
 		if c.Target == source {
