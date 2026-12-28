@@ -36,7 +36,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segment_zones.go:visibleSegmentsInAreaTx":                            contentOwn,
 	"internal/database/segment_zones.go:authorizeSegmentExposureTx":                         contentOwn,
 	"internal/database/segment_zones.go:confirmSegmentZoneOverlapTx":                        contentOwn,
-	"internal/database/segments_create_delete.go:createSegmentTx":                           contentOwn,
+	"internal/database/segments_create_delete.go:insertSegmentTx":                           contentOwn,
 	"internal/database/segments_create_delete.go:ImportSegment":                             contentOwn,
 	"internal/database/segments_create_delete.go:DeleteSegment":                             contentOwn,
 	"internal/database/segments_publish.go:publishSegmentTx":                                contentOwn,

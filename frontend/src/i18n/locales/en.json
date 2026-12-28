@@ -11522,6 +11522,10 @@
     },
     "validation": {
       "nameRequiredMessage": "Please give the segment a name.",
+      "coordinates": "The course contains invalid coordinates.",
+      "too_few_points": "The course needs at least two distinct points.",
+      "too_many_points": "The course can have at most 100,000 points.",
+      "too_short": "The course must be longer than 40 m.",
       "selectionTooShortTitle": "Selection too short",
       "selectionTooShortMessage": "Select at least 2 track points.",
       "segmentTooShortTitle": "Segment too short",

@@ -11522,6 +11522,10 @@
     },
     "validation": {
       "nameRequiredMessage": "Bitte gib dem Segment einen Namen.",
+      "coordinates": "Der Verlauf enthält ungültige Koordinaten.",
+      "too_few_points": "Der Verlauf braucht mindestens zwei verschiedene Punkte.",
+      "too_many_points": "Der Verlauf darf höchstens 100.000 Punkte haben.",
+      "too_short": "Der Verlauf muss länger als 40 m sein.",
       "selectionTooShortTitle": "Zu kurze Auswahl",
       "selectionTooShortMessage": "Wähle mindestens 2 Trackpunkte aus.",
       "segmentTooShortTitle": "Segment zu kurz",

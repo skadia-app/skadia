@@ -45,6 +45,7 @@
 - Compare recordings to find matches for the same trip. A notification about possible recording groups omits the pair count.
 - Sport in recording groups — Review sports, Keep as is, Change sport.
 - Duplicate activities on import — enrich_missing = Fill gaps, use the better recording, replace_all = Replace everything, skip = Skip.
+- Segment course = the line a segment follows on the map.
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
 - Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.
 - Metric origins — open recording, combined, selected at merge, saved GPS source.

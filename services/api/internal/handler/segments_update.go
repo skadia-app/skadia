@@ -318,14 +318,22 @@ type segmentChangeKindProblem struct {
 	VersionsReadOnly          bool                       `json:"versions_read_only,omitempty"`
 }
 
-type segmentVersionStartProblem struct {
+type segmentReasonProblem struct {
 	model.ProblemDetail
 	Reason string `json:"reason"`
 }
 
-type segmentVersionNotRemovableProblem struct {
-	model.ProblemDetail
-	Reason string `json:"reason"`
+func writeSegmentCourseError(w http.ResponseWriter, r *http.Request, err error) bool {
+	invalid, ok := errors.AsType[database.SegmentCourseInvalid](err)
+	if !ok {
+		return false
+	}
+	const code = "segment_course_invalid"
+	httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
+		Type: "https://skadia.io/errors/" + code, Title: "Invalid Segment Course", Status: http.StatusUnprocessableEntity,
+		Detail: invalid.Error(), Code: code, Instance: r.URL.Path, Reason: string(invalid),
+	})
+	return true
 }
 
 // writeSegmentSettingsError answers a change of the settings of a segment that
@@ -341,7 +349,7 @@ func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error
 	}
 	if startErr, ok := errors.AsType[*database.SegmentVersionStartInvalidError](err); ok {
 		const code = "segment_version_start_invalid"
-		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionStartProblem{
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
 			Type: "https://skadia.io/errors/" + code, Title: "Invalid Version Start Date", Status: http.StatusUnprocessableEntity,
 			Detail: startErr.Error(), Code: code, Instance: r.URL.Path,
 			Reason: startErr.Reason,
@@ -350,7 +358,7 @@ func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error
 	}
 	if removeErr, ok := errors.AsType[*database.SegmentVersionNotRemovableError](err); ok {
 		const code = "segment_version_not_removable"
-		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionNotRemovableProblem{
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
 			Type: "https://skadia.io/errors/" + code, Title: "Version Cannot Be Removed", Status: http.StatusUnprocessableEntity,
 			Detail: removeErr.Error(), Code: code, Instance: r.URL.Path,
 			Reason: removeErr.Reason,

@@ -11522,6 +11522,10 @@
     },
     "validation": {
       "nameRequiredMessage": "Donne un nom au segment.",
+      "coordinates": "Le tracé contient des coordonnées incorrectes.",
+      "too_few_points": "Le tracé doit comporter au moins deux points distincts.",
+      "too_many_points": "Le tracé peut comporter au maximum 100 000 points.",
+      "too_short": "Le tracé doit mesurer plus de 40 m.",
       "selectionTooShortTitle": "Sélection trop courte",
       "selectionTooShortMessage": "Sélectionne au moins 2 points de la trace.",
       "segmentTooShortTitle": "Segment trop court",

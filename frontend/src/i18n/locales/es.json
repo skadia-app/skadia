@@ -11522,6 +11522,10 @@
     },
     "validation": {
       "nameRequiredMessage": "Ponle un nombre al segmento.",
+      "coordinates": "El trazado contiene coordenadas no válidas.",
+      "too_few_points": "El trazado necesita al menos dos puntos distintos.",
+      "too_many_points": "El trazado puede tener como máximo 100.000 puntos.",
+      "too_short": "El trazado debe medir más de 40 m.",
       "selectionTooShortTitle": "Selección demasiado corta",
       "selectionTooShortMessage": "Selecciona al menos 2 puntos del track.",
       "segmentTooShortTitle": "Segmento demasiado corto",

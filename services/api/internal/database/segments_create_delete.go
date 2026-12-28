@@ -59,6 +59,14 @@ func scanCreatedSegment(row pgx.Row) (*model.Segment, error) {
 }
 
 func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, create *model.SegmentCreate) (*model.Segment, error) {
+	course, err := newSegmentCourse(ctx, tx, create.GeoJSONTrack)
+	if err != nil {
+		return nil, err
+	}
+	return db.insertSegmentTx(ctx, tx, userID, create, course)
+}
+
+func (db *DB) insertSegmentTx(ctx context.Context, tx pgx.Tx, userID string, create *model.SegmentCreate, course segmentCourse) (*model.Segment, error) {
 	segmentTypeMeta := create.SegmentTypeMeta
 	if segmentTypeMeta == nil {
 		segmentTypeMeta = json.RawMessage("{}")
@@ -118,11 +126,15 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		return nil, fmt.Errorf("insert segment: %w", err)
 	}
 
-	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, create.SegmentType, create.GeoJSONTrack)
+	trackGeoJSON, err := normalizeSegmentTrackForType(ctx, tx, create.SegmentType, course.track)
 	if err != nil {
 		return nil, err
 	}
 
+	if trackGeoJSON != course.track && course.points == maxSegmentCoursePoints {
+		// Closing a lap adds its first point once more.
+		return nil, SegmentCourseInvalid("too_many_points")
+	}
 	// Insert first version with track geometry
 	var versionID string
 	var returnedTrackGeoJSON string
@@ -194,14 +206,18 @@ func (db *DB) ImportSegment(ctx context.Context, userID string, create *model.Se
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return id, false, err
 	}
-	similar, err := similarSegmentExistsTx(ctx, tx, userID, create.SportGroup, create.GeoJSONTrack)
+	course, err := newSegmentCourse(ctx, tx, create.GeoJSONTrack)
+	if err != nil {
+		return "", false, err
+	}
+	similar, err := similarSegmentExistsTx(ctx, tx, userID, create.SportGroup, course.track)
 	if err != nil {
 		return "", false, fmt.Errorf("find similar segment: %w", err)
 	}
 	if similar {
 		return "", false, nil
 	}
-	s, err := db.createSegmentTx(ctx, tx, userID, create)
+	s, err := db.insertSegmentTx(ctx, tx, userID, create, course)
 	if err != nil {
 		return "", false, err
 	}

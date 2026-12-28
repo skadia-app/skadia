@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { segmentCourseReason } from './segmentCourse'
 import { ApiError } from '@/api/client'
 
 // Only translate registered import diagnostics. Legacy errors and proxy replies
@@ -74,8 +75,13 @@ export function isImportUploadBusy(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.json?.code === 'import_upload_busy'
 }
 
+function courseReason(value: string) {
+  const prefix = 'invalid segment course: '
+  return value.startsWith(prefix) ? segmentCourseReason(value.slice(prefix.length)) : undefined
+}
+
 export function isImportReason(value: unknown): value is string {
-  return typeof value === 'string' && reasonKeys.has(value)
+  return typeof value === 'string' && (reasonKeys.has(value) || !!courseReason(value))
 }
 
 export function importRequestReason(error: unknown): string | undefined {
@@ -99,6 +105,8 @@ export function importSkipReasonLabel(reason: string | undefined, t: TFunction):
 
 export function importReasonLabel(reason: string | undefined, t: TFunction): string {
   if (reason === 'processing timeout — server may have restarted') return t('importsPage.hub.errors.processingTimeout')
+  const course = reason && courseReason(reason)
+  if (course) return t(`segmentEditor.validation.${course}`)
   const key = reason && reasonKeys.get(reason)
   return t(`importsPage.diagnostics.${key || 'failed'}`)
 }
