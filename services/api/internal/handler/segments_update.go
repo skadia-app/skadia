@@ -122,7 +122,6 @@ type segmentVersionMutationMeta struct {
 	logOp        string
 	internalMsg  string
 	recalcReason string
-	checkZone    bool
 }
 
 func (h *Handler) requireOwnedSegmentRequest(w http.ResponseWriter, r *http.Request, forbiddenMsg string, needsVersion bool) (userID, id, versionID string, ok bool) {
@@ -148,7 +147,7 @@ func (h *Handler) requireOwnedSegmentRequest(w http.ResponseWriter, r *http.Requ
 }
 
 func writeSegmentVersionMutationError(w http.ResponseWriter, r *http.Request, id, versionID string, meta segmentVersionMutationMeta, err error) {
-	if meta.checkZone && writeSegmentExposureError(w, r, err) {
+	if writeSegmentExposureError(w, r, err) {
 		return
 	}
 	if errors.Is(err, database.ErrSegmentNotFound) {
@@ -194,7 +193,6 @@ var (
 		logOp:        "patch segment version failed",
 		internalMsg:  "failed to update segment version",
 		recalcReason: "segment-version-start",
-		checkZone:    true,
 	}
 	deleteSegmentVersionMeta = segmentVersionMutationMeta{
 		forbiddenMsg: "only the owner can remove segment versions",
@@ -209,7 +207,7 @@ var (
 func (h *Handler) UpdateSegmentCourse(w http.ResponseWriter, r *http.Request) {
 	meta := segmentVersionMutationMeta{
 		forbiddenMsg: "only the owner can change a segment course", logOp: "change segment course failed",
-		internalMsg: "failed to change segment course", recalcReason: "segment-course", checkZone: true,
+		internalMsg: "failed to change segment course", recalcReason: "segment-course",
 	}
 	user, id, _, ok := h.requireOwnedSegmentRequest(w, r, meta.forbiddenMsg, false)
 	if !ok {
@@ -258,7 +256,7 @@ func (h *Handler) DeleteSegmentVersion(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	segment, err := h.DB.RemoveSegmentVersion(r.Context(), id, versionID, userID, req.State)
+	segment, err := h.DB.RemoveSegmentVersion(r.Context(), id, versionID, userID, req)
 	h.finishSegmentVersionMutation(w, r, id, versionID, deleteSegmentVersionMeta, segment, err)
 }
 

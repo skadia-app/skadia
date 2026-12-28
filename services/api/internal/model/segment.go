@@ -160,7 +160,8 @@ type SegmentVersionUpdate struct {
 // SegmentVersionRemovalRequest carries the edit state for removing the newest
 // version of a segment.
 type SegmentVersionRemovalRequest struct {
-	State string `json:"state"`
+	PrivacyZoneConfirmed bool   `json:"privacy_zone_confirmed,omitempty"`
+	State                string `json:"state"`
 }
 
 // SegmentVersionRemoval describes whether the newest version can be removed

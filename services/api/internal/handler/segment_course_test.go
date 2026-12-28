@@ -362,3 +362,38 @@ func TestSegmentCourseDatedAndCorrection_DB(t *testing.T) {
 		})
 	}
 }
+
+func TestSegmentCourseRemoval_DB(t *testing.T) {
+	s := courseServer(t)
+	id := s.createCourse(t, "public")
+	ride := s.rideAt(t, lapRide([][2]float64{{0, 0}, {400, 0}}), time.Now().UTC().AddDate(0, 0, -1))
+	s.recalculate(t, id)
+	if s.effortVersionNumber(t, id, ride) != 1 {
+		t.Fatal("missing initial time")
+	}
+	insertActivePrivacyZone(t, s.pool, s.userID, "POINT(7 47)", 100)
+	path := "/api/v1/segments/" + id
+	body := courseBody(segmentStateForTest(t, s.h, id, s.userID), courseLine("[7,47],[7.01,47.01]"), changedSinceJSON(3, false))
+	s.request(t, http.MethodPut, path+"/course", s.userID, strings.TrimSuffix(body, "}")+`,"privacy_zone_confirmed":true}`, 200)
+	s.h.processSegmentRecalculationRuns(t.Context())
+	if s.effortCountForActivity(t, id, ride) != 0 {
+		t.Fatal("unexpected time")
+	}
+	if _, err := s.pool.Exec(t.Context(), `UPDATE segments SET elevation_gain_m=33 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	periods := s.fetchVersionsBody(t, id, s.userID, false)
+	var restored model.UpdatedSegment
+	raw := s.request(t, http.MethodDelete, path+"/versions/"+periods.Versions[1].ID, s.userID, fmt.Sprintf(`{"state":%q}`, periods.State), 200)
+	if err := json.Unmarshal(raw, &restored); err != nil || restored.ElevationGainM != nil || restored.DistanceM == nil || *restored.DistanceM < 199 || *restored.DistanceM > 202 {
+		t.Fatalf("restored: %s, %v", raw, err)
+	}
+	var count int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM segment_zone_confirmations WHERE segment_id=$1`, id).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("stale confirmation: %d %v", count, err)
+	}
+	s.h.processSegmentRecalculationRuns(t.Context())
+	if s.effortVersionNumber(t, id, ride) != 1 {
+		t.Fatal("missing recovered time")
+	}
+}

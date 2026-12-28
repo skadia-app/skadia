@@ -89,7 +89,7 @@ func TestReadSegmentEditStateUnchangedWithoutRetiredVersions(t *testing.T) {
 		t.Fatalf("create v2: %v", err)
 	}
 	v2ID := latestSegmentVersionID(t, db, segmentID)
-	removed, err := db.RemoveSegmentVersion(ctx, segmentID, v2ID, ownerID, updated.State)
+	removed, err := db.RemoveSegmentVersion(ctx, segmentID, v2ID, ownerID, model.SegmentVersionRemovalRequest{State: updated.State})
 	if err != nil {
 		t.Fatalf("RemoveSegmentVersion: %v", err)
 	}
@@ -134,11 +134,10 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 	runScenario := func(t *testing.T, attempts int, op string) error {
 		t.Helper()
 		ctx := t.Context()
-		adminDB, ownerID := segmentPRTestDB(t)
-		segID, _ := insertVersioningTestSegment(t, adminDB, ownerID, "Deadlock Removal")
-		t.Cleanup(func() {
-			_, _ = adminDB.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segID)
-		})
+		zones := newSegmentZoneFixture(t)
+		zones.setZone(t, true)
+		adminDB, ownerID := zones.db, zones.ownerID
+		segID := zones.create(t, "public", segmentZoneOutside)
 
 		updated, err := updateSegmentWithState(t, adminDB, segID, ownerID, false, model.SegmentUpdate{
 			SegmentTypeMeta: new(json.RawMessage(`{"surface":"Asphalt"}`)),
@@ -150,6 +149,12 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 		v2ID := latestSegmentVersionID(t, adminDB, segID)
 		patchDay := changedSinceDaysAgo(3, false).ValidFromDay
 
+		if op == "restore" {
+			// The older line to be exposed again runs through a zone.
+			if _, err := adminDB.Pool.Exec(ctx, `UPDATE segment_versions SET track=ST_SetSRID(ST_GeomFromGeoJSON($2),4326) WHERE segment_id=$1 AND version_number=1`, segID, segmentZoneInside); err != nil {
+				t.Fatal(err)
+			}
+		}
 		// Seed an active activity and effort on v2 so timeline writer locks it.
 		actID := uuid.NewString()
 		started := time.Now().UTC().Add(-24 * time.Hour)
@@ -219,15 +224,15 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 					State: updated.State, ValidFromDay: model.OptionalValue(patchDay),
 					TimeZone: model.OptionalValue("UTC"), Note: model.OptionalValue("Moved"),
 				}, attempts)
-			case "remove":
-				_, err = removeDB.removeSegmentVersion(ctx, segID, v2ID, ownerID, updated.State, attempts)
+			case "remove", "restore":
+				_, err = removeDB.removeSegmentVersion(ctx, segID, v2ID, ownerID, model.SegmentVersionRemovalRequest{State: updated.State, PrivacyZoneConfirmed: op == "restore"}, attempts)
 			default:
 				change := segmentCorrection
 				if op == "dated" {
 					change = changedSinceDaysAgo(1, false)
 				}
 				_, err = removeDB.changeSegmentCourse(ctx, segID, ownerID, model.SegmentCourseUpdate{
-					State: updated.State, GeoJSONTrack: segmentZoneOutside, VersionChange: change, PrivacyZoneConfirmed: true,
+					State: updated.State, GeoJSONTrack: segmentZoneInside, VersionChange: change, PrivacyZoneConfirmed: true,
 				}, attempts)
 			}
 			removeDone <- err
@@ -273,6 +278,9 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 				}
 				return nil
 			}
+			if op != "remove" && zones.confirmedVersion(t, segID) == nil {
+				t.Fatal("missing zone consent after retry")
+			}
 			var basis string
 			if err := adminDB.Pool.QueryRow(ctx, `SELECT validity_basis FROM segment_versions WHERE id = $1`, v2ID).Scan(&basis); err != nil {
 				t.Fatal(err)
@@ -298,7 +306,7 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 		return removeErr
 	}
 
-	for _, op := range []string{"remove", "patch", "correction", "dated"} {
+	for _, op := range []string{"remove", "patch", "restore", "correction", "dated"} {
 		t.Run(op+" counter-check without retry fails with deadlock", func(t *testing.T) {
 			err := runScenario(t, 1, op)
 			if !IsDeadlock(err) {
@@ -373,7 +381,7 @@ func TestRemoveSegmentVersionExternalIDRejections(t *testing.T) {
 		t.Fatalf("pre-removal CreateTargetUserContent: %v", err)
 	}
 
-	if _, err := db.RemoveSegmentVersion(ctx, segID, v2ID, ownerID, updated.State); err != nil {
+	if _, err := db.RemoveSegmentVersion(ctx, segID, v2ID, ownerID, model.SegmentVersionRemovalRequest{State: updated.State}); err != nil {
 		t.Fatalf("RemoveSegmentVersion: %v", err)
 	}
 

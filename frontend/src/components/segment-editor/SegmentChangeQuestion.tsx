@@ -11,6 +11,7 @@ import type { SportPredicate } from '@/lib/sportSelection'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { EARLIEST_VERSION_DAY, formatVersionInstant, versionDayLimits } from '@/lib/segmentVersionPeriod'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
 
 export const MAX_VERSION_NOTE_CHARS = 500
@@ -99,6 +100,7 @@ interface Props {
 }
 
 export const FIELD_LABELS: Record<string, string> = {
+  course: 'segmentEdit.change.course',
   segment_type: 'segmentEdit.fields.segmentType',
   allowed_predicates: 'segmentEdit.fields.allowedSports',
   bidirectional: 'segmentEdit.fields.bidirectional',
@@ -274,6 +276,26 @@ export function formatVisibleSegmentChanges(
   })
 }
 
+function ChangeValues({ before, after }: { before: string; after: string }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <span className="text-neutral-500 dark:text-neutral-400">{before}</span>
+      <span aria-hidden> → </span>
+      <span className="sr-only">{t('segmentEdit.change.becomes')}</span>
+      <span className="font-medium">{after}</span>
+    </>
+  )
+}
+
+function CourseChangeValues({ change }: { change: SegmentFieldChange }) {
+  const { t } = useTranslation()
+  const { formatDistanceCompact } = useUnitFormatters()
+  const before = formatDistanceCompact(Number(change.old), 2)
+  const after = formatDistanceCompact(Number(change.new), 2)
+  return before === after ? t('segmentEdit.change.courseChanged') : <ChangeValues before={before} after={after} />
+}
+
 export function ChangedFieldsList({ id, items }: { id: string; items: VisibleSegmentChange[] }) {
   const { t } = useTranslation()
   if (items.length === 0) return null
@@ -285,10 +307,11 @@ export function ChangedFieldsList({ id, items }: { id: string; items: VisibleSeg
           <div key={change.field}>
             <dt className="text-xs text-neutral-500 dark:text-neutral-400">{label ? t(label) : change.field}</dt>
             <dd className="break-words">
-              <span className="text-neutral-500 dark:text-neutral-400">{before}</span>
-              <span aria-hidden> → </span>
-              <span className="sr-only">{t('segmentEdit.change.becomes')}</span>
-              <span className="font-medium">{after}</span>
+              {change.field === 'course' ? (
+                <CourseChangeValues change={change} />
+              ) : (
+                <ChangeValues before={before} after={after} />
+              )}
             </dd>
           </div>
         )

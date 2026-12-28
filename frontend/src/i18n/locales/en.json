@@ -6554,6 +6554,8 @@
       "anySport": "no restriction",
       "allSports": "all sports",
       "noSports": "none",
+      "course": "Course",
+      "courseChanged": "changed",
       "becomes": "becomes",
       "yesSince": "Yes, since",
       "appliesSince": "Applies since",

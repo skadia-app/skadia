@@ -165,6 +165,7 @@ export interface UpdateSegmentVersionPayload {
 
 export interface DeleteSegmentVersionPayload {
   state: string
+  privacy_zone_confirmed?: boolean
 }
 
 export interface SegmentPerformance {

@@ -149,6 +149,16 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 		}
 	}
 
+	restored := makeSegment("roundtrip-restored", "bergab", "trail")
+	newer := changeCourse(restored.ID, corrected, dayAgo(3))
+	var newest string
+	if err := pool.QueryRow(ctx, `SELECT id FROM segment_versions WHERE segment_id=$1 AND version_number=2`, restored.ID).Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RemoveSegmentVersion(ctx, restored.ID, newest, source, model.SegmentVersionRemovalRequest{State: newer.State}); err != nil {
+		t.Fatal(err)
+	}
+
 	type versionSnapshot struct {
 		track       string
 		reversed    bool
@@ -213,7 +223,7 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 		t.Fatalf("RunImport errors: %+v", res.Errors)
 	}
 
-	for _, name := range []string{"roundtrip-newer", "roundtrip-retired-last", "roundtrip-two-active", "roundtrip-corrected", "roundtrip-followup"} {
+	for _, name := range []string{"roundtrip-newer", "roundtrip-retired-last", "roundtrip-two-active", "roundtrip-restored", "roundtrip-corrected", "roundtrip-followup"} {
 		want := loadVersions(source, name)
 		got := loadVersions(target, name)
 		if len(got) != len(want) {

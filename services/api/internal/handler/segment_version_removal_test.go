@@ -962,7 +962,7 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 		}
 		segPath := "/api/v1/segments/" + seg.ID
 
-		// Clear confirmation to prove removal never triggers a zone prompt.
+		// An unchanged line needs no new confirmation.
 		if _, err := s.pool.Exec(t.Context(), `DELETE FROM segment_zone_confirmations WHERE segment_id = $1`, seg.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -983,7 +983,7 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 		s.request(t, http.MethodDelete, segPath+"/versions/"+versions.Versions[1].ID, s.userID,
 			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusOK)
 
-		// Simulated imported route version (no route_course_publications row) with DIFFERENT line -> from_route!
+		// Simulated imported route version (no route_course_publications row) with a different course.
 		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false, fmt.Sprintf(`{
 			"segment_type_meta":{"surface":"Asphalt"},
 			"version_change":{"kind":"changed_since","valid_from_day":%q,"time_zone":"UTC","comparable":false}
@@ -994,16 +994,36 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 			t.Fatal(err)
 		}
 		versions = s.fetchVersionsBody(t, seg.ID, s.userID, false)
-		if versions.Versions[1].Removal == nil || versions.Versions[1].Removal.BlockedReason != "from_route" {
-			t.Fatalf("imported route version with different line = %+v, want from_route", versions.Versions[1].Removal)
+		removal := versions.Versions[1].Removal
+		if removal == nil || removal.BlockedReason != "" {
+			t.Fatalf("imported version: %+v", removal)
 		}
-		raw := s.request(t, http.MethodDelete, segPath+"/versions/"+vImportedID, s.userID,
-			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusUnprocessableEntity)
-		if !strings.Contains(string(raw), `"from_route"`) {
-			t.Fatalf("different-line DELETE = %s, want from_route", raw)
+		var lengths bool
+		for _, c := range removal.Changed {
+			if c.Field == "course" && c.Concerns == model.SegmentChangeConcernsWay {
+				lengths = c.Old.(float64) > 290 && c.New.(float64) > 199 && c.New.(float64) < 202
+			}
+		}
+		if !lengths {
+			t.Fatalf("missing course lengths: %+v", removal)
+		}
+		path := segPath + "/versions/" + vImportedID
+		raw := s.request(t, http.MethodDelete, path, s.userID, fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusConflict)
+		if !strings.Contains(string(raw), "segment_publish_privacy_confirmation_required") {
+			t.Fatalf("zone: %s", raw)
+		}
+		s.request(t, http.MethodDelete, path, s.userID, fmt.Sprintf(`{"state":%q,"privacy_zone_confirmed":true}`, versions.State), http.StatusOK)
+		var confirmed string
+		if err := s.pool.QueryRow(t.Context(), `SELECT segment_version_id FROM segment_zone_confirmations WHERE segment_id=$1`, seg.ID).Scan(&confirmed); err != nil || confirmed != versions.Versions[0].ID {
+			t.Fatalf("confirmation: %s, %v", confirmed, err)
 		}
 
-		// Simulated imported route version with IDENTICAL line (and route-updated name/distance) -> removable, name & distance stay!
+		// An identical imported course preserves the name and distance.
+		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false, fmt.Sprintf(`{
+            "segment_type_meta":{"surface":"Asphalt"},
+            "version_change":{"kind":"changed_since","valid_from_day":%q,"time_zone":"UTC","comparable":false}
+        }`, d2)), http.StatusOK)
+		vImportedID = s.fetchVersionsBody(t, seg.ID, s.userID, false).Versions[1].ID
 		if _, err := s.pool.Exec(t.Context(), `UPDATE segment_versions SET track = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) WHERE id = $1`, vImportedID, insideTrack); err != nil {
 			t.Fatal(err)
 		}

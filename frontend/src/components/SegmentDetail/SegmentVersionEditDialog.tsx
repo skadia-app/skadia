@@ -13,6 +13,7 @@ import {
   type SegmentVersionPeriod,
   type SegmentVersions,
   type UpdateSegmentVersionPayload,
+  type DeleteSegmentVersionPayload,
 } from '@/api/segments'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
@@ -854,18 +855,19 @@ function SegmentVersionEditForm({
   })
 
   const removeMut = useMutation({
-    mutationFn: (state: string) => deleteSegmentVersion(segmentId, versionId, { state }),
+    mutationFn: (payload: DeleteSegmentVersionPayload) => deleteSegmentVersion(segmentId, versionId, payload),
     onSuccess: updated => {
       finishMutationSuccess('segmentDetail.versions.toasts.removed', updated.recalculation_run_id)
       if (onRemoved) onRemoved(previous?.id ?? null)
       else onClose()
     },
-    onError: error => {
+    onError: (error, payload) => {
       if (isSegmentChangedError(error)) return handleMutationConflict()
       if (error instanceof ApiError && error.json?.code === 'segment_versions_read_only') {
         setConfirmingRemove(false)
-        setServerDateError('read_only')
+        return setServerDateError('read_only')
       }
+      askAboutZone(error, () => removeMut.mutate({ ...payload, privacy_zone_confirmed: true }))
     },
   })
 
@@ -926,7 +928,7 @@ function SegmentVersionEditForm({
   function handleConfirmRemove() {
     if (!form.canConfirmRemove) return
     setConflictActive(false)
-    removeMut.mutate(baseline.state)
+    removeMut.mutate({ state: baseline.state })
   }
 
   function handleDialogClose() {

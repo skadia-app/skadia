@@ -881,9 +881,6 @@ func evaluateSegmentVersionRemoval(timeline []segmentTimelineVersion, versionID 
 	if target.FromRoutePublication {
 		return segmentTimelineVersion{}, segmentTimelineVersion{}, &SegmentVersionNotRemovableError{Reason: SegmentVersionNotRemovableFromRoute}
 	}
-	if !prev.sameLine(target.segmentLineSummary) {
-		return segmentTimelineVersion{}, segmentTimelineVersion{}, &SegmentVersionNotRemovableError{Reason: SegmentVersionNotRemovableFromRoute}
-	}
 	return target, prev, nil
 }
 
@@ -907,6 +904,9 @@ func segmentVersionRemovalChanges(current *segmentUpdateState, target, prev segm
 		return nil, err
 	}
 	changed := diff.fields
+	if !prev.sameLine(target.segmentLineSummary) {
+		changed = append(changed, segmentCourseField(target.DistanceM, prev.DistanceM))
+	}
 	if target.Reversed != prev.Reversed {
 		changed = append(changed, model.SegmentFieldChange{
 			Field:    "reversed",
@@ -1045,13 +1045,13 @@ func restoreSegmentSettingsFromVersionTx(ctx context.Context, tx pgx.Tx, segment
 // RemoveSegmentVersion retires the newest version of a segment owned by userID,
 // reopens the previous version, restores its settings on the segment, supersedes
 // active efforts on the removed version, updates ranks and queues recalculation.
-func (db *DB) RemoveSegmentVersion(ctx context.Context, segmentID, versionID, userID, expectedState string) (*model.UpdatedSegment, error) {
-	return db.removeSegmentVersion(ctx, segmentID, versionID, userID, expectedState, SegmentEffortAttempts)
+func (db *DB) RemoveSegmentVersion(ctx context.Context, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest) (*model.UpdatedSegment, error) {
+	return db.removeSegmentVersion(ctx, segmentID, versionID, userID, request, SegmentEffortAttempts)
 }
 
-func (db *DB) removeSegmentVersion(ctx context.Context, segmentID, versionID, userID, expectedState string, attempts int) (*model.UpdatedSegment, error) {
+func (db *DB) removeSegmentVersion(ctx context.Context, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest, attempts int) (*model.UpdatedSegment, error) {
 	return db.mutateSegmentTimeline(ctx, segmentID, userID, attempts, func(tx pgx.Tx) (*string, error) {
-		return db.applySegmentVersionRemovalTx(ctx, tx, segmentID, versionID, userID, expectedState)
+		return db.applySegmentVersionRemovalTx(ctx, tx, segmentID, versionID, userID, request)
 	})
 }
 
@@ -1080,8 +1080,8 @@ func (db *DB) mutateSegmentTimeline(ctx context.Context, segmentID, userID strin
 	return updated, nil
 }
 
-func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segmentID, versionID, userID, expectedState string) (*string, error) {
-	current, editState, now, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, userID, expectedState)
+func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest) (*string, error) {
+	current, editState, now, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, userID, request.State)
 	if err != nil {
 		return nil, err
 	}
@@ -1103,7 +1103,14 @@ func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segme
 	if err := retireAndReopenSegmentVersionTx(ctx, tx, segmentID, target.ID, prev); err != nil {
 		return nil, err
 	}
+	courseChanged := !prev.sameLine(target.segmentLineSummary)
+	if courseChanged {
+		if err := setSegmentCourseDistanceTx(ctx, tx, segmentID, prev.DistanceM); err != nil {
+			return nil, err
+		}
+	}
 	return db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+		CheckCourseZone: courseChanged, PrivacyZoneConfirmed: request.PrivacyZoneConfirmed,
 		Now:              now,
 		SegmentID:        segmentID,
 		ActorUserID:      userID,

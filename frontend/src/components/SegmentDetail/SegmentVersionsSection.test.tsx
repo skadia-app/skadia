@@ -30,6 +30,11 @@ vi.mock('@/api/segments', async () => {
   }
 })
 
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
+
 vi.mock('@/lib/modal', () => ({
   useModal: () => ({ openModal: mocks.openModal }),
 }))
@@ -1006,6 +1011,47 @@ describe('SegmentVersionsSection', () => {
     expect(await dialog.findByText('Dieser Versionsverlauf kann derzeit nur angezeigt werden.')).toHaveFocus()
     expect(dialog.queryByRole('button', { name: 'Version entfernen' })).toBeNull()
     expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it.each([
+    [2410, 2630, '2,41 km'],
+    [2200, 2200, 'geändert'],
+  ] as const)('keeps the course removal question after a zone prompt (%s)', async (oldLength, newLength, label) => {
+    const segment = makeSegment({ state: 'st-1' })
+    const previous = makeVersion({ id: 'v1', is_current: false, valid_until_at: '2026-10-15T00:00:00Z' })
+    const current = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: previous.valid_until_at,
+      removal: { changed: [{ field: 'course', concerns: 'way', old: oldLength, new: newLength }] },
+    })
+    mocks.fetchSegment.mockResolvedValue(segment)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [previous, current] })
+    mocks.deleteSegmentVersion.mockRejectedValue(
+      new ApiError(409, '', { code: 'segment_publish_privacy_confirmation_required' }),
+    )
+    renderSection(segment)
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    const remove = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    remove()
+    expect(within(dialog).getByText('Verlauf')).toBeInTheDocument()
+    expect(within(dialog).getByText(label)).toBeInTheDocument()
+    if (oldLength !== newLength) expect(within(dialog).getByText('2,63 km')).toBeInTheDocument()
+    remove()
+    await waitFor(() => expect(mocks.openModal).toHaveBeenCalledTimes(1))
+    mocks.openModal.mock.calls[0][0].buttons[0].onClick()
+    expect(within(dialog).getByText(label)).toBeInTheDocument()
+    remove()
+    await waitFor(() => expect(mocks.openModal).toHaveBeenCalledTimes(2))
+    mocks.deleteSegmentVersion.mockResolvedValueOnce(segment)
+    mocks.openModal.mock.calls[1][0].buttons[1].onClick()
+    await waitFor(() =>
+      expect(mocks.deleteSegmentVersion).toHaveBeenLastCalledWith('seg-1', 'v2', {
+        state: 'st-1',
+        privacy_zone_confirmed: true,
+      }),
+    )
   })
 
   it('handles 409 segment_changed during removal by reloading and requiring a new confirmation, and reports a vanished version', async () => {
