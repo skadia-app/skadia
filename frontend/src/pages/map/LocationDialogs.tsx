@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocationTagFields, DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import { TagListStatus } from '@/components/TagListStatus'
+import { NewLocationTagDialog } from './NewLocationTagDialog'
 import type { useLocationTags } from './useLocationTags'
 
 type DialogProps = ReturnType<typeof useLocationTags>['dialogs']
@@ -54,6 +56,9 @@ function DropLocationDialog({
 }
 
 export function LocationDialogs({
+  newTag,
+  tagListStatus,
+  partial,
   newLocationPick,
   confirmDrop,
   cancelDrop,
@@ -64,6 +69,12 @@ export function LocationDialogs({
   const { t } = useTranslation()
   return (
     <>
+      {newTag && <NewLocationTagDialog {...newTag} tagListStatus={tagListStatus} />}
+      {!newTag && partial && (
+        <div className="absolute left-1/2 top-1/4 w-max max-w-[90%] -translate-x-1/2 -translate-y-1/2 z-10 rounded-lg bg-white dark:bg-neutral-900 px-3 py-2 shadow-lg">
+          <TagListStatus status={tagListStatus} />
+        </div>
+      )}
       {newLocationPick?.dropLngLat && (
         <DropLocationDialog
           activityCount={newLocationPick.activityIDs.length}

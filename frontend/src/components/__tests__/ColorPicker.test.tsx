@@ -36,6 +36,14 @@ function renderPicker(confirm = true) {
 }
 
 describe('ColorPicker', () => {
+  it('discards a short hex draft on Escape without committing it on blur', async () => {
+    const { user, change, swatch, typeColor } = renderPicker(false)
+    await typeColor('#abc')
+    await user.keyboard('{Escape}')
+    expect(swatch).toHaveFocus()
+    expect(change).not.toHaveBeenCalled()
+  })
+
   it('lets a controlled preview accept all six digits before saving', async () => {
     const { user, save, cancel, typeColor, unmount } = renderPicker()
     await typeColor('#abcdef')

@@ -1,4 +1,7 @@
 import { useRef, useState, useCallback, useMemo } from 'react'
+import { useAuthSessionRevision } from '@/lib/authSession'
+import { useModal } from '@/lib/modal'
+import { LocationMenu, useLocationMenu } from './map/LocationMenu'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
@@ -49,13 +52,16 @@ export { getAllSportKeys } from '@/lib/sportOptions'
 
 export default function MapPage() {
   const userId = useCurrentUserId()
+  const revision = useAuthSessionRevision()
   const ready = useAccountMapViewport(userId === ANONYMOUS_USER_ID ? undefined : userId)
-  return ready ? <LoadedMapPage /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
+  return ready ? <LoadedMapPage key={revision} /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
 }
 
 function LoadedMapPage() {
   const { t } = useTranslation()
 
+  const { modals, prompts } = useModal()
+  const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   // Cleanup of the shared summit marker images (missing-image resolver).
   const summitImagesCleanupRef = useRef<(() => void) | null>(null)
@@ -74,6 +80,7 @@ function LoadedMapPage() {
     filterPanelVisible,
     toggleFilters,
   } = useMapFilters()
+  const route = useMapPlanner(mapRef, styleVersion, catalog)
   const {
     mapRelativeRef,
     topButtonsRef,
@@ -99,7 +106,6 @@ function LoadedMapPage() {
   const [showCustomMaps, setShowCustomMaps] = useState(false)
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
-  const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
   const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
@@ -124,20 +130,27 @@ function LoadedMapPage() {
   const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags)
   const { showIndoorAssign, setShowIndoorAssign } = tags
   const toolsIdle = !plannerActive && !showIndoorAssign && !tags.picking
-  const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(
+  const { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag } = useCustomMapMarkers(
     mapRef,
     styleVersion,
     showCustomMaps,
     toolsIdle,
   )
   const mapFree = toolsIdle && !addMarkerModeMapID
+  const location = useLocationMenu(
+    mapInstance,
+    markerDrag,
+    mapFree && !selectedPhoto && !tags.dialogOpen && !route.dialogOpen && !modals.length && !prompts.length,
+    catalog.styleKey,
+    viewMode,
+  )
   const inspector = useTrackInspector({
     mapRef,
     styleVersion,
     filters,
     teleportThresholdM,
     setHighlightedTrackIds,
-    enabled: viewMode === 'tracks' && mapFree,
+    enabled: viewMode === 'tracks' && mapFree && !location.selection,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
@@ -166,6 +179,7 @@ function LoadedMapPage() {
               initialCenter={savedViewport ? savedViewport.center : INITIAL_MAP_CENTER}
               initialZoom={savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM}
               onMapReady={map => {
+                setMapInstance(map)
                 mapRef.current = map
                 summitImagesCleanupRef.current?.()
                 summitImagesCleanupRef.current = registerSummitMarkerImages(map)
@@ -173,6 +187,7 @@ function LoadedMapPage() {
               onMapDispose={() => {
                 summitImagesCleanupRef.current?.()
                 summitImagesCleanupRef.current = null
+                setMapInstance(null)
                 mapRef.current = null
               }}
               onStyleLoad={handleMapStyleLoad}
@@ -305,6 +320,15 @@ function LoadedMapPage() {
                 {showIndoorAssign && <IndoorAssignPanel {...tags.indoor} />}
               </div>
             </div>
+            {location.selection && (
+              <LocationMenu
+                key={JSON.stringify(location.selection)}
+                selection={location.selection}
+                menu={location.menu}
+                close={location.close}
+                openNewTag={tags.openNewTag}
+              />
+            )}
             <PlannerDialogs {...route.dialogs} />
             <LocationDialogs {...tags.dialogs} />
             {tags.selectedLocationTag && (

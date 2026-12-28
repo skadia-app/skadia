@@ -69,6 +69,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
   const popoverRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const confirmed = useRef(false)
+  const discarding = useRef(false)
   const gradientRef = useRef<HTMLDivElement>(null)
   const hueRef = useRef<HTMLDivElement>(null)
 
@@ -126,6 +127,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
     let top = rect.bottom + 4
     if (top + popH > window.innerHeight - 8) top = rect.top - popH - 4
     setPopoverPos({ top, left })
+    discarding.current = false
     confirmed.current = false
     setTextValue(mixed ? '' : (normalizeHex(value) ?? value))
     setHsv(hexToHsv(value))
@@ -170,6 +172,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
   }
 
   function handleTextBlur() {
+    if (discarding.current) return
     const norm = normalizeHex(textValue)
     if (!norm && confirmMode) return
     setTextValue(norm ?? normalizeHex(value) ?? value)
@@ -191,7 +194,16 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
   const hueColor = hsvToHex(h, 1, 1)
 
   return (
-    <div className={`inline-flex${className ? ` ${className}` : ''}`}>
+    <div
+      className={`inline-flex${className ? ` ${className}` : ''}`}
+      onKeyDown={event => {
+        if (!open || event.key !== 'Escape') return
+        event.stopPropagation()
+        discarding.current = true
+        setOpen(false)
+        swatchRef.current?.focus()
+      }}
+    >
       {/* Swatch — only visible element in normal view */}
       <button
         ref={swatchRef}
@@ -309,7 +321,6 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                   handleTextBlur()
                   save()
                 }
-                if (e.key === 'Escape') setOpen(false)
               }}
               maxLength={7}
               spellCheck={false}

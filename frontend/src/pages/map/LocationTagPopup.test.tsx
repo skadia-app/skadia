@@ -1,16 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { apiDownload } from '@/api/client'
 import { listActivityPhotos } from '@/api/activityPhotos'
-import { fetchTagActivities, type Tag } from '@/api/tags'
+import { clearTagCoverImage, fetchTagActivities, type Tag } from '@/api/tags'
 import { i18n } from '@/i18n/i18n'
 import { LocationTagPopup } from './LocationTagPopup'
 
 vi.mock('@/lib/useUnitFormatters', () => ({ useUnitFormatters: () => ({}) }))
 vi.mock('@/api/client', () => ({ apiDownload: vi.fn() }))
 vi.mock('@/api/tags', () => ({
+  clearTagCoverImage: vi.fn(),
   fetchTagActivities: vi.fn(async () => [
     { id: 'activity', started_at: '2025-01-01T10:00:00Z', tagged_activity_ids: ['activity'] },
   ]),
@@ -27,6 +28,7 @@ vi.mock('@/api/activityPhotos', async importOriginal => ({
     },
     {
       id: 'clip',
+      original_filename: 'clip',
       thumb_url: '/photos/clip/thumb',
       preview_url: '/photos/clip/preview',
       full_url: '/photos/clip/full',
@@ -35,12 +37,15 @@ vi.mock('@/api/activityPhotos', async importOriginal => ({
   ]),
 }))
 
-function renderPopup(tag: Tag) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderPopup(
+  tag: Tag,
+  onClose = vi.fn(),
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <LocationTagPopup selectedLocationTag={tag} onClose={vi.fn()} />
+        <LocationTagPopup selectedLocationTag={tag} onClose={onClose} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -62,6 +67,28 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup()
   vi.mocked(listActivityPhotos).mockClear()
+})
+
+it('drops the previous cover ID when the server omits it after removal', async () => {
+  const client = new QueryClient()
+  const cleared = { id: 'a', name: 'Point', color: '#ffffff', activity_count: 0 } as Tag
+  const zone = { id: 'zone', tag_id: 'a', zone_type: 'circle' as const, radius_m: 50, created_at: '', updated_at: '' }
+  const tag = { ...cleared, zone, cover_file_id: 'photo' }
+  client.setQueryData(['tags'], [tag])
+  vi.mocked(apiDownload).mockRejectedValueOnce(new Error('missing image'))
+  vi.mocked(clearTagCoverImage).mockResolvedValueOnce(cleared)
+  renderPopup(tag, vi.fn(), client)
+  fireEvent.click(screen.getByTitle(i18n.t('map.locationTags.removeCoverImage')))
+  await waitFor(() => expect(client.getQueryData(['tags'])).toEqual([{ ...cleared, zone }]))
+})
+
+it('focuses and dismisses the named location dialog from the keyboard', () => {
+  const close = vi.fn()
+  renderPopup({ id: 'a', name: 'Point', color: '#ffffff', activity_count: 0 } as Tag, close)
+  const dialog = screen.getByRole('dialog', { name: 'Point' })
+  expect(within(dialog).getByRole('button', { name: i18n.t('common.close') })).toHaveFocus()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
 })
 
 it('opens photos and playable videos from the same location gallery through the API client', async () => {
@@ -89,7 +116,9 @@ it('opens photos and playable videos from the same location gallery through the 
     expect(player).toHaveAttribute('controls')
     fireEvent.click(player!)
     expect(player).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.close') }))
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'clip' })).getByRole('button', { name: i18n.t('common.close') }),
+    )
     expect(player).not.toBeInTheDocument()
   } finally {
     vi.unstubAllGlobals()

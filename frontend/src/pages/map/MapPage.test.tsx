@@ -10,6 +10,7 @@ import { i18n } from '@/i18n/i18n'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
+import { ToastContainer } from '@/components/Toast'
 import { resetAuthSession } from '@/lib/authSession'
 import type { StoredViewport } from '@/lib/mapViewport'
 import { UserProvider } from '@/providers/UserProvider'
@@ -37,6 +38,8 @@ vi.mock('@/api/tags', async importOriginal => ({
 function makeMap() {
   const handlers = new Map<string, Set<(event: unknown) => void>>()
   const canvas = document.createElement('canvas')
+  canvas.tabIndex = 0
+  canvas.getBoundingClientRect = () => new DOMRect(10, 20, 600, 400)
   const sources = new Map<string, { tiles?: string[]; setData: ReturnType<typeof vi.fn> }>()
   const layers = new Set<string>()
   const highlighted = new Set<string | number>()
@@ -60,10 +63,11 @@ function makeMap() {
     remove: vi.fn(),
     getCanvas: () => canvas,
     getCenter: () => ({ lng: 1, lat: 2 }),
-    getZoom: () => 8,
+    getZoom: vi.fn(() => 8),
+    isMoving: () => false,
     jumpTo: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
-    unproject: () => ({ lng: 3, lat: 4 }),
+    unproject: vi.fn(() => ({ lng: 3, lat: 4 })),
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
     setStyle: vi.fn(() => {
       sources.clear()
@@ -92,11 +96,19 @@ let mapOptions: unknown
 vi.mock('@/lib/maplibre', async () => ({
   ...(await import('maplibre-gl')),
   Map: class {
-    constructor(options: unknown) {
+    constructor(options: { container: HTMLElement }) {
       mapOptions = options
       map = makeMap()
+      options.container.appendChild(map.getCanvas())
       Object.assign(this, map)
     }
+  },
+  ScaleControl: class {
+    onAdd() {
+      return document.createElement('div')
+    }
+    onRemove() {}
+    setUnit() {}
   },
   Marker: class {
     constructor(private options: { element: HTMLElement }) {}
@@ -175,6 +187,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/map']}>
         <ToastProvider>
+          <ToastContainer />
           <ModalProvider>
             <UserProvider>
               <GlobalSportSettingsProvider>
@@ -326,4 +339,188 @@ it('assigns direct and nearby drops exactly once, and asks before creating a dis
     body: { tags: ['existing', 'New place'] },
   })
   expect(assignActivitiesToTag).toHaveBeenCalledTimes(2)
+})
+
+function contextMenu(x = 75, y = 100) {
+  const canvas = map.getCanvas()
+  fireEvent.mouseDown(canvas, { button: 2 })
+  map.emit('contextmenu', { point: { x, y }, originalEvent: { target: canvas, button: 2 } })
+}
+
+it('uses one normalized location for copying, both editor links and creation without assignment', async () => {
+  await renderPage()
+  map.emit('style.load')
+  map.getZoom.mockReturnValue(16)
+  map.unproject.mockReturnValue({ lat: -0.0000001, lng: 360.12345678 })
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue(undefined)
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    contextMenu()
+    const pair = '0.000000, 0.123457'
+    const copy = screen.getByText(pair)
+    expect(copy.closest('button')).toBe(document.activeElement)
+    for (const [label, editor] of [
+      ['edit', 'id'],
+      ['remote', 'remote'],
+    ]) {
+      const link = screen.getByText(i18n.t('map.locationMenu.' + label)).closest('a')!
+      expect(link.href).toBe('https://www.openstreetmap.org/edit?editor=' + editor + '#map=18/0.000000/0.123457')
+      expect(link.rel).toBe('noopener noreferrer')
+      expect(link.target).toBe('_blank')
+    }
+    fireEvent.click(copy)
+    expect(await screen.findByDisplayValue(pair)).toBe(document.activeElement)
+    expect(screen.queryByText(i18n.t('map.locationMenu.copied'))).toBeNull()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(map.getCanvas())
+    contextMenu()
+    fireEvent.click(screen.getByText(pair))
+    await screen.findByText(i18n.t('map.locationMenu.copied'))
+    expect(writeText).toHaveBeenLastCalledWith(pair)
+    contextMenu()
+    fireEvent.click(screen.getByText(i18n.t('map.locationMenu.newTag')))
+    map.emit('resize')
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('map.locationTags.locationNamePlaceholder')), {
+      target: { value: ' New place ' },
+    })
+    fireEvent.click(screen.getByText(i18n.t('map.locationMenu.createTag')))
+    await waitFor(() =>
+      expect(apiClient).toHaveBeenCalledWith(
+        '/tags',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.objectContaining({ name: 'New place', lat: -0.0000001, lng: expect.closeTo(0.12345678, 8) }),
+        }),
+      ),
+    )
+    expect(assignActivitiesToTag).not.toHaveBeenCalled()
+    expect(syncTagLocation).not.toHaveBeenCalled()
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+it('respects object hits, the keyboard anchor and a collapsed planner', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const menu = () => screen.queryByRole('dialog', { name: i18n.t('map.locationMenu.title') })
+  const canvas = map.getCanvas()
+  const atCenter = vi.fn().mockReturnValue(document.body)
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: atCenter })
+  try {
+    canvas.focus()
+    fireEvent.keyDown(canvas, { key: 'ContextMenu' })
+    expect(menu()).toBeNull()
+    atCenter.mockReturnValue(canvas)
+    map.addLayer({ id: 'segments-lines' })
+    map.queryRenderedFeatures.mockReturnValueOnce([{ properties: { activity_id: 'overlap' } }])
+    contextMenu()
+    expect(menu()).toBeNull()
+    fireEvent.keyDown(canvas, { key: 'F10', shiftKey: true })
+    expect(atCenter).toHaveBeenLastCalledWith(310, 220)
+    expect(map.unproject).toHaveBeenLastCalledWith([300, 200])
+    expect(menu()).toBeTruthy()
+    expect(menu()?.querySelector('a[href]')).toBeNull()
+    const activate = vi.fn()
+    canvas.addEventListener('mousedown', activate)
+    canvas.addEventListener('click', activate)
+    fireEvent.mouseDown(canvas)
+    fireEvent.keyDown(canvas, { key: 'Shift' })
+    fireEvent.mouseUp(canvas)
+    fireEvent.click(canvas)
+    expect(activate).not.toHaveBeenCalled()
+    expect(menu()).toBeNull()
+    fireEvent.mouseDown(canvas)
+    fireEvent.click(canvas)
+    expect(activate).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+    fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
+    canvas.focus()
+    fireEvent.keyDown(canvas, { key: 'ContextMenu' })
+    expect(menu()).toBeNull()
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  }
+})
+
+it('opens only at single-finger release, dismisses stale track details and preserves the next tap', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const canvas = map.getCanvas()
+  const menu = () => screen.queryByRole('dialog', { name: i18n.t('map.locationMenu.title') })
+  const touch = (type: string, time: number, x = 103, count = 1) => {
+    const fingers = Array.from({ length: count }, (_, identifier) => ({ identifier, clientX: x, clientY: 120 }))
+    const e = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperties(e, {
+      timeStamp: { value: time },
+      touches: { value: type === 'touchend' ? [] : fingers },
+      changedTouches: { value: fingers },
+    })
+    fireEvent(canvas, e)
+  }
+  for (const cancel of [
+    () => {
+      touch('touchmove', 530, 108)
+      touch('touchmove', 540)
+    },
+    () => {
+      for (const clientX of [108, 103]) {
+        const move = new MouseEvent('pointermove', { bubbles: true, clientX, clientY: 120 })
+        Object.defineProperty(move, 'pointerType', { value: 'touch' })
+        fireEvent(canvas, move)
+      }
+    },
+    () => touch('touchstart', 530, 103, 2),
+    () => touch('touchcancel', 530),
+    () => map.emit('movestart'),
+    () => map.emit('style.load'),
+    () => fireEvent.blur(window),
+  ]) {
+    touch('touchstart', 10)
+    map.emit('contextmenu', { point: { x: 1, y: 2 }, originalEvent: new MouseEvent('contextmenu') })
+    expect(menu()).toBeNull()
+    cancel()
+    touch('touchend', 600)
+    expect(menu()).toBeNull()
+  }
+  const track = { point: { x: 20, y: 25 }, originalEvent: { button: 0 } }
+  let finish!: (data: TrackPreviewsResponse) => void
+  vi.mocked(fetchTrackPreviews).mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve
+    }),
+  )
+  map.queryRenderedFeatures.mockReturnValueOnce([{ properties: { activity_id: 'track' } }])
+  map.emit('mousedown', track)
+  map.emit('click', track)
+  expect([...map.highlighted]).toEqual(['track'])
+  touch('touchstart', 1000)
+  touch('touchend', 1500, 105)
+  expect(map.unproject).toHaveBeenLastCalledWith([93, 100])
+  expect(menu()).toBeTruthy()
+  expect([...map.highlighted]).toEqual([])
+  await act(async () =>
+    finish({ total: 1, items: [{ id: 'track', track_ids: ['track'] } as TrackPreviewsResponse['items'][number]] }),
+  )
+  expect([...map.highlighted]).toEqual([])
+  fireEvent.click(canvas)
+  expect(menu()).toBeTruthy()
+  touch('touchstart', 1600)
+  touch('touchend', 1620)
+  expect(menu()).toBeNull()
+  const tap = vi.fn()
+  canvas.addEventListener('click', tap)
+  const button = screen.getByTitle(i18n.t('map.routePlanner'))
+  const activate = vi.fn()
+  button.addEventListener('click', activate, { once: true })
+  fireEvent.keyDown(button, { key: 'Enter' })
+  fireEvent.click(button)
+  expect(activate).toHaveBeenCalledOnce()
+  fireEvent.click(button)
+  touch('touchstart', 1700)
+  touch('touchend', 1710)
+  fireEvent.click(canvas)
+  expect(tap).toHaveBeenCalledTimes(1)
 })
