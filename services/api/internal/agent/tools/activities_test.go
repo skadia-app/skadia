@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -185,24 +187,43 @@ func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
 	}
 }
 
+func (a activityAggregate) fixtureQuery(userID string, now time.Time) (string, []any, map[string]any, error) {
+	selection, err := a.prepare(func() (time.Time, error) { return database.CalendarDay(now), nil })
+	if err != nil {
+		return "", nil, nil, err
+	}
+	sql, args := a.query(userID, selection, database.OutingCalendar{})
+	return sql, args, selection.criteria, nil
+}
+
+func fixtureComparison(ctx context.Context, deps *Deps, userID string, now time.Time) (map[string]any, error) {
+	from, to := sinceDate(now, 30).Format(time.DateOnly), sinceDate(now, -1).Format(time.DateOnly)
+	raw, _ := json.Marshal(comparePeriodsArgs{Period1Start: from, Period1End: to, Period2Start: from, Period2End: to})
+	result, err := executeComparePeriods(ctx, deps, userID, raw)
+	if err != nil {
+		return nil, err
+	}
+	return result.(map[string]any)["period1"].(map[string]any), nil
+}
+
 func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 	now := time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC)
 	var stats aggregateStatsArgs
 	stats.SportQuery = "Freiwasserschwimmen"
-	_, params, _, err := stats.aggregate().query("user-1", now)
+	_, params, _, err := stats.aggregate().fixtureQuery("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []any{"user-1", dateOnly(2026, 4, 12), "swimming", "open_water"}; !reflect.DeepEqual(params, want) {
+	if want := []any{"user-1", "swimming", "open_water", "2026-04-13", "2026-05-12"}; !reflect.DeepEqual(params, want) {
 		t.Errorf("aggregate params = %#v, want %#v", params, want)
 	}
 	var series aggregateTimeSeriesArgs
 	series.SportQuery = "Gravel"
-	_, params, criteria, err := series.aggregate().query("user-1", now)
+	_, params, criteria, err := series.aggregate().fixtureQuery("user-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []any{"user-1", dateOnly(2025, 5, 12), "cycling", "gravel_cycling"}; !reflect.DeepEqual(params, want) {
+	if want := []any{"user-1", "cycling", "gravel_cycling", "2025-05-13", "2026-05-12"}; !reflect.DeepEqual(params, want) {
 		t.Errorf("time series params = %#v, want %#v", params, want)
 	}
 	if criteria["days"] != 365 {
@@ -247,7 +268,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	deps := &Deps{Readonly: pool}
 	now := time.Now().UTC()
 
-	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().fixtureQuery(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +276,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Fatalf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, activitySelectionCriteria{})
+	period, err := fixtureComparison(ctx, deps, userID, now)
 	if err != nil || period["count"] != int64(1) {
 		t.Fatalf("period = %v, err = %v; want one activity", period, err)
 	}
@@ -802,7 +823,7 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	query, args, _, err := aggregateStatsArgs{Metric: "total_duration", AllHistory: true}.aggregate().query(user, now)
+	query, args, _, err := aggregateStatsArgs{Metric: "total_duration", AllHistory: true}.aggregate().fixtureQuery(user, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -861,7 +882,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	}
 	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
 	now := time.Now().UTC()
-	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().query(userID, now)
+	sql, params, _, err := aggregateStatsArgs{Metric: "count"}.aggregate().fixtureQuery(userID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,7 +890,7 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
 		t.Errorf("aggregate = %v, err = %v; want one activity", rows, err)
 	}
-	period, err := queryPeriodStats(ctx, deps, userID, activityDates{new(sinceDate(now, 30)), new(sinceDate(now, -1))}, activitySelectionCriteria{})
+	period, err := fixtureComparison(ctx, deps, userID, now)
 	if err != nil || period["count"] != int64(1) {
 		t.Errorf("period = %v, err = %v; want one activity", period, err)
 	}
@@ -893,5 +914,92 @@ func TestActivityToolSumsLeaveOutExcludedActivities(t *testing.T) {
 		if want := row["title"] != "Counted ride"; row["excluded_from_stats"] != want {
 			t.Errorf("%v: excluded = %v, want %t", row["title"], row["excluded_from_stats"], want)
 		}
+	}
+}
+
+// Insert between comparison reads. A second transaction would see two
+// activities in the second half even though the ranges overlap exactly.
+type comparisonTrace struct {
+	reads  int
+	change func()
+}
+
+func (tr *comparisonTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, " AS total_duration_s") {
+		tr.reads++
+		if tr.reads == 2 {
+			tr.change()
+		}
+	}
+	return ctx
+}
+func (*comparisonTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestActivityComparisonSharesCalendarSnapshot(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	insert := func(zone string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO activities(user_id,started_at,sport_type,timezone) VALUES($1,'2025-12-31 23:30:00Z','running',$2)`, user, zone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("Europe/Berlin")
+	insert("Unknown/Zone")
+	insert("+15:00")
+	cfg := testdb.OpenReadonly(t).Config()
+	tr := &comparisonTrace{change: func() { insert("UTC+14:00") }}
+	cfg.ConnConfig.Tracer = tr
+	cfg.ConnConfig.RuntimeParams["timezone"] = "Pacific/Honolulu"
+	reader, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reader.Close)
+	deps := &Deps{Readonly: reader}
+	const args = `{"period1_start":" 2026-01-01 ","period1_end":"2026-01-01","period2_start":"2026-01-01","period2_end":"2026-01-01"}`
+	for _, want := range []int64{1, 2} {
+		result, err := executeComparePeriods(ctx, deps, user, json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"period1", "period2"} {
+			row := result.(map[string]any)[key].(map[string]any)
+			if row["count"] != want || row["range"] != "2026-01-01 - 2026-01-01" {
+				t.Errorf("%s: %+v", key, row)
+			}
+		}
+	}
+	if _, err := executeAggregateStats(ctx, deps, user, json.RawMessage(`{}`)); err == nil {
+		t.Error("defaulted despite missing profile reader")
+	}
+	for _, tc := range []struct{ bucket, key string }{{"day", "2026-01-01"}, {"week", "2025-12-29"}, {"month", "2026-01-01"}, {"year", "2026-01-01"}} {
+		result, err := executeAggregateTimeSeries(ctx, deps, user, fmt.Appendf(nil, `{"date_from":"2026-01-01","metric":"avg_heart_rate","bucket":%q}`, tc.bucket))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := result.(map[string]any)["data"].([]map[string]any)
+		if len(rows) != 1 || rows[0]["period"] != tc.key || rows[0]["activity_count"] != int64(2) || rows[0]["value"] != nil {
+			t.Error(rows)
+		}
+	}
+}
+
+func TestActivityCalendarKeepsUnrelatedParameterError(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	if _, err := pool.Exec(ctx, `INSERT INTO activities(user_id,started_at,sport_type,timezone) VALUES($1,'2026-01-01Z','running','Unknown/Zone')`, user); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := withStatistics(ctx, &Deps{Readonly: testdb.OpenReadonly(t)}, user, func(tx pgx.Tx, _ database.OutingCalendar) error {
+		calls++
+		_, err := tx.Exec(ctx, `SELECT jsonb_array_length('{}'::jsonb)`)
+		return err
+	})
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "22023" || calls != 1 {
+		t.Errorf("%d reads, got %v", calls, err)
 	}
 }

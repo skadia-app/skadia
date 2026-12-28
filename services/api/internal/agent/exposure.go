@@ -825,8 +825,8 @@ func (s *exposureState) disabledWritesHint() string {
 	if s.catalog.DisabledWrites <= 0 {
 		return ""
 	}
-	return "## Disabled write tools\n" + strconv.Itoa(s.catalog.DisabledWrites) +
-		" write tools are disabled in the user's settings. If the user asks for a change that needs one of them, say that it can be enabled in the chat settings; do not claim that changes are impossible."
+	return strconv.Itoa(s.catalog.DisabledWrites) +
+		" write tools are disabled. If needed, explain how to enable them in chat settings."
 }
 
 // closedAreasHint names the data areas that are closed to the model. Without
@@ -879,7 +879,10 @@ func directoryLine(info ToolInfo) string {
 func (s *exposureState) areaDirectory() string {
 	lines := []string{
 		"## Tool areas",
-		"Load the tools of an area with load_tools before using them; loading does not count as a step. Write tools change the user's data; every change is previewed and confirmed by the user.",
+		"Use load_tools before calling area tools. Loading costs no step.",
+	}
+	if slices.ContainsFunc(s.catalog.Visible, func(info ToolInfo) bool { return info.Write }) {
+		lines = append(lines, "Writes change user data and require preview and confirmation.")
 	}
 	if s.routeFirst {
 		lines = append(lines, "Your first step in every answer is to choose areas: call load_tools with the areas the request needs. Tools to follow up on your previous answer are offered in this step and can be called directly. Call answer_without_tools only if the request needs none of the user's data.")

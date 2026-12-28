@@ -2,11 +2,13 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
@@ -109,6 +111,7 @@ func runDeterministicMatrixWith(t *testing.T, firstStep string) []scenarioOutcom
 		for _, scenario := range suite.Scenarios {
 			for _, lang := range model.SupportedUserLocales {
 				run := harnessRun{
+					Now:        scenarioDay,
 					Connection: harnessConnection{BackendType: model.LLMBackendOpenAI, BaseURL: "https://llm.example.invalid/v1", ModelName: "scripted-model", ContextWindow: presetContextWindow(t, preset)},
 					Profile:    preset,
 					Access:     scenarioAccess(reg, scenario),
@@ -314,6 +317,48 @@ func TestToolChoiceStepInConversations(t *testing.T) {
 	for key, want := range reachedPlain {
 		if reached[key] < want {
 			t.Errorf("%s: %d scripted turns reachable with the choice step, %d without", key, reached[key], want)
+		}
+	}
+}
+
+func scenarioDay() time.Time {
+	return time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+}
+
+// Default rights add the disabled-write hint to an already tight window.
+func TestActivityCalendarTinyDefaultRights(t *testing.T) {
+	for _, name := range []string{"aggregate_stats", "aggregate_time_series", "compare_periods"} {
+		scenario := scenarioByID(t, "S8")
+		scenario.WriteTools = "none"
+		turn := &scenario.Turns[0]
+		switch name {
+		case "aggregate_time_series":
+			turn.Script[0][0] = scriptedCall{Tool: name, Args: json.RawMessage(`{"sport_query":"cycling","metric":"total_distance","bucket":"month","date_from":"2026-01-01","date_to":"2026-12-28"}`)}
+		case "compare_periods":
+			turn.Script[0][0] = scriptedCall{Tool: name, Args: json.RawMessage(`{"sport_query":"cycling","period1_start":"2026-01-01","period1_end":"2026-12-28","period2_start":"2025-01-01","period2_end":"2025-12-31"}`)}
+		}
+		turn.Expect.AnyTool = []string{name}
+		for _, lang := range model.SupportedUserLocales {
+			run := replayRun(t, "tiny", scenario)
+			run.Now = scenarioDay
+			run.Connection.ContextWindow = 4096
+			got := runScenario(t.Context(), run, scenario, lang).Turns[0]
+			if !got.ScriptDone || !got.Passed || len(got.Calls) != 1 || !got.Calls[0].Admitted || got.Calls[0].Tool != name {
+				t.Errorf("%s/%s: missing %v, failures %v, error %s", lang, name, got.Missing, got.Failures, got.Error)
+				continue
+			}
+			if !strings.Contains(got.Requests[0].body, "thisYear=2026-01-01") || !strings.Contains(got.Requests[0].body, "2026-12-28") {
+				t.Errorf("%s/%s: missing account dates", lang, name)
+			}
+			if name == "aggregate_stats" {
+				var args struct {
+					From string `json:"date_from"`
+					To   string `json:"date_to"`
+				}
+				if json.Unmarshal(got.Calls[0].Args, &args) != nil || args.From != "2026-01-01" || args.To != "2026-12-28" {
+					t.Errorf("%s: wrong year to date: %s", lang, got.Calls[0].Args)
+				}
+			}
 		}
 	}
 }

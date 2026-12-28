@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -233,5 +234,75 @@ func TestExposureReplayAllowedFollowsCatalog(t *testing.T) {
 		if got := state.replayAllowed(name, json.RawMessage(`{}`)); got != want {
 			t.Errorf("replayAllowed(%s) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// Exercise the first projection saved after context fitting and the actual
+// follow-up message. A replay must never recover discarded rows.
+func TestActivityCalendarReplayBudgets(t *testing.T) {
+	var rows []any
+	for day := 1; day <= 30; day++ {
+		rows = append(rows, map[string]any{"period": fmt.Sprintf("2026-04-%02d", day), "activity_count": 1, "value": day})
+	}
+	for _, tc := range []struct {
+		name, tool string
+		data       map[string]any
+	}{
+		{"series", "aggregate_time_series", map[string]any{
+			"metric": "count", "unit": "activities", "bucket": "day", "criteria": map[string]any{"days": 30, "sport_type": "running"},
+			"effective_range": map[string]any{"from": "2026-04-01", "to": "2026-04-30"}, "data": rows}},
+		{"empty intersection", "aggregate_stats", map[string]any{
+			"metric": "count", "unit": "activities", "group_by": "none", "criteria": map[string]any{"days": 1, "date_to": "2026-04-29"},
+			"effective_range": nil, "data": []any{map[string]any{"activity_count": 0, "value": 0}}}},
+		{"comparison", "compare_periods", map[string]any{
+			"criteria": map[string]any{"sport_type": "running"},
+			"period1":  map[string]any{"range": "2026-04-01 - 2026-04-30", "count": 30, "avg_heart_rate": nil, "total_duration_s": 2000, "total_distance_km": 7, "total_elevation_m": 20},
+			"period2":  map[string]any{"range": "2025-04-01 - 2025-04-30", "count": 0, "avg_heart_rate": nil, "total_duration_s": 0, "total_distance_km": 0, "total_elevation_m": 0}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, budget := range []int{1000, 500, 400, 200} {
+				p := newProjection(tc.tool, marshalReplay(tc.data), ResultStatus{Outcome: OutcomeSucceeded})
+				msg := conversationMessage{tool: tc.tool, Content: marshalReplay(p), projection: &p, replayIndex: 1}
+				msg.reduce(budget)
+				sink := &captureSink{events: []SSEEvent{{Type: EventToolResult, CallIndex: 1, Tool: tc.tool, ToolStep: 1, ResultStatus: p.ResultStatus}}}
+				storeFirstProjections(sink, []conversationMessage{msg})
+				steps := StoredToolSteps(StoreToolEvent(nil, sink.events[0]))
+				replay := replayedSteps(1, steps, func(string, json.RawMessage) bool { return true })
+				if len(replay) != 2 {
+					t.Fatalf("%d: missing replay", budget)
+				}
+				checkCalendarProjection(t, budget, tc.data, msg.Content, replay[1].Content)
+			}
+		})
+	}
+}
+
+func checkCalendarProjection(t *testing.T, budget int, full map[string]any, live, replay string) {
+	t.Helper()
+	var result toolProjection
+	if json.Unmarshal([]byte(live), &result) != nil || result.Source != SourceLive || utf8.RuneCountInString(live) > budget {
+		t.Fatalf("%d: invalid live result %s", budget, live)
+	}
+	result.Source = SourceReplay
+	if replay != marshalReplay(result) || utf8.RuneCountInString(replay) > budget {
+		t.Fatalf("%d: replay changed content: %s vs %s", budget, live, replay)
+	}
+	if result.Data == nil {
+		if !result.DetailsLimited || result.Coverage != "unknown" || budget >= 500 {
+			t.Errorf("%d: unexpected omission %s", budget, live)
+		}
+		return
+	}
+	want := maps.Clone(full)
+	all, _ := full["data"].([]any)
+	part, _ := result.Data.(map[string]any)["data"].([]any)
+	if len(all) > 0 {
+		if len(part) == 0 || len(part) > len(all) {
+			t.Fatalf("%d: bad prefix %s", budget, live)
+		}
+		want["data"] = all[:len(part)]
+	}
+	if result.DetailsLimited != (len(part) < len(all)) || marshalReplay(want) != marshalReplay(result.Data) {
+		t.Errorf("%d: lost calendar context or partial row: %s", budget, live)
 	}
 }

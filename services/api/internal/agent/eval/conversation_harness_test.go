@@ -476,6 +476,7 @@ type harnessConnection struct {
 
 // harnessRun configures one scenario run.
 type harnessRun struct {
+	Now        func() time.Time
 	Connection harnessConnection
 	// Profile is a preset name (tiny, small, medium, large) or "auto"/"" for
 	// no stored chat profile.
@@ -633,6 +634,7 @@ func harnessResolver(conn harnessConnection) *agent.LLMResolver {
 func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 	run.Runtime.setAccess(run.Access)
 	return agent.New(agent.Config{
+		Now:          run.Now,
 		LLMResolver:  harnessResolver(run.Connection),
 		ProfileStore: fixtureProfileStore{setting: run.profileSetting()},
 		Skills:       run.Skills,
@@ -679,7 +681,7 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 			IsAdmin:   run.IsAdmin,
 			// The simulated user's interface language matches the language
 			// of the scenario messages, as for a real user.
-			Locale: language,
+			Locale: language, AccountZone: new("UTC"),
 
 			PreviousTurnTools: slices.Clone(previousTools),
 		}, sink)

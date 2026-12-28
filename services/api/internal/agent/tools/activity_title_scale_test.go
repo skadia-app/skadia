@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -31,8 +32,8 @@ func TestActivityTitlesAtScale(t *testing.T) {
 	exec(`INSERT INTO segment_versions (segment_id, version_number, track, start_point, end_point, valid_from, created_by)
  SELECT id, 1, ST_GeomFromText('LINESTRING(1 1,2 2)',4326), ST_SetSRID(ST_Point(1,1),4326), ST_SetSRID(ST_Point(2,2),4326),CURRENT_DATE,$1 FROM segments WHERE created_by=$1`, user)
 	exec(`SET LOCAL session_replication_role = replica`)
-	exec(`INSERT INTO activities(user_id, sport_type, title, title_auto, started_at)
- SELECT $1,'cycling','Test ride', 'Summit', '2020-01-01Z'::timestamptz + n * interval '4 hours' FROM generate_series(1,2500) n`, user)
+	exec(`INSERT INTO activities(user_id, sport_type, title, title_auto, timezone, started_at)
+ SELECT $1,'cycling','Test ride', 'Summit', 'Europe/Berlin', '2020-01-01Z'::timestamptz + n * interval '4 hours' FROM generate_series(1,2500) n`, user)
 	exec(`INSERT INTO activity_geo_tags(activity_id, category, name, osm_type, osm_id, ele_m)
  SELECT id,'summit','Peak','N',9000000009,2100 FROM activities WHERE user_id=$1`, user)
 	exec(`SET LOCAL session_replication_role = origin`)
@@ -125,12 +126,28 @@ func TestActivityTitlesAtScale(t *testing.T) {
 		t.Errorf("missing multisport parent: %v", rows)
 	}
 	search := activitySearchArgs{TitleSearch: "Relay"}
-	sql, args, _, err = (aggregateStatsArgs{activitySearchArgs: search, AllHistory: true}).aggregate().query(user, fixedAgentToolNow())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rows := measure("statistics", sql, args); len(rows) != 1 || rows[0]["activity_count"] != int64(100) {
-		t.Errorf("unexpected outings: %v", rows)
+	for _, tc := range []struct {
+		day   string
+		count int64
+	}{{"", 100}, {"2024-01-02", 1}} {
+		start := time.Now()
+		filter := search
+		filter.DateFrom, filter.DateTo = tc.day, tc.day
+		a := (aggregateStatsArgs{activitySearchArgs: filter, AllHistory: tc.day == ""}).aggregate()
+		selection, err := a.prepare(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cal, err := database.ReadOutingCalendar(ctx, tx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query, params := a.query(user, selection, cal)
+		rows, err := statisticsRows(ctx, tx, query, params)
+		if err != nil || len(rows) != 1 || rows[0]["activity_count"] != tc.count {
+			t.Fatalf("statistics %q: %v, %v", tc.day, rows, err)
+		}
+		t.Log("statistics including zone checks", tc.day, time.Since(start))
 	}
 	sql, args, _, err = buildQueryRecordsSQL(user, queryRecordsArgs{activitySearchArgs: search, AllHistory: true}, fixedAgentToolNow())
 	if err != nil {

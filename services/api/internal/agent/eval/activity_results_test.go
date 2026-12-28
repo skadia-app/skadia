@@ -37,6 +37,7 @@ func activityReplyWithTrust(t *testing.T, runtime *tools.AgentToolRuntime, user,
 	var reply string
 	a := agent.New(agent.Config{
 		LLMResolver: harnessResolver(titleConnection), TrustStore: store,
+		Now:          func() time.Time { return time.Date(2026, 12, 27, 23, 30, 0, 0, time.UTC) },
 		ProfileStore: fixtureProfileStore{setting: setting}, Tools: runtime,
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			for _, m := range params.Messages {
@@ -52,7 +53,7 @@ func activityReplyWithTrust(t *testing.T, runtime *tools.AgentToolRuntime, user,
 	if store == nil {
 		sessionID = uuid.NewString()
 	}
-	if err := a.Stream(t.Context(), agent.ChatRequest{UserID: user, SessionID: sessionID, MessageID: "m", Message: "Show my activity statistics.", Locale: "en"}, sink); err != nil {
+	if err := a.Stream(t.Context(), agent.ChatRequest{UserID: user, SessionID: sessionID, MessageID: "m", Message: "Show my activity statistics.", Locale: "en", AccountZone: new("Europe/Berlin")}, sink); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range sink.events {
@@ -78,6 +79,9 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 		{"search_routes", `{"location_role":"","location_name":"Bay"}`, "location_role must be a listed value"},
 		{"search_routes", `{"location_role":null,"location_name":"Bay"}`, "location_role must be string"},
 		{"search_routes", `{"location_role":5,"location_name":"Bay"}`, "location_role must be string"},
+		{"aggregate_stats", `{"days":9999999999999999999999999}`, "days outside representable calendar range"},
+		{"aggregate_time_series", `{"date_from":"0000-01-01"}`, "date_from must be YYYY-MM-DD"},
+		{"compare_periods", strings.Replace(periods, "2025-01-02", "0000-01-01", 1), "period1_start must be YYYY-MM-DD"},
 		{"aggregate_stats", `{"days":0}`, "days must be positive"},
 		{"aggregate_time_series", `{"days":-5}`, "days must be positive"},
 		{"query_activities", `{"min_distance_km":-1}`, "min_distance_km must be non-negative"},

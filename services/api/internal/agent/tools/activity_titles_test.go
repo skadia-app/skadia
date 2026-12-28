@@ -10,13 +10,15 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestAssistantTitlePolicy(t *testing.T) {
 	f := newAssignment(t)
 	ctx := t.Context()
-	deps := &Deps{Readonly: testdb.OpenReadonly(t)}
+	deps := &Deps{DB: f.Deps.DB, Readonly: testdb.OpenReadonly(t)}
 	f.exec(t, `UPDATE activities SET title=NULL,title_auto='Seenrunde' WHERE id=$1`, f.a)
 	for _, tc := range []struct {
 		tool, key, field, args string
@@ -120,7 +122,7 @@ func TestAssistantTitleScopes(t *testing.T) {
 		if len(ranked) == 0 || ranked[0]["matched_title"] != query {
 			t.Errorf("%s: %v", query, ranked)
 		}
-		sql, params := buildComparePeriodSQL(f.user, activityDates{}, activitySelectionCriteria{TitleSearch: query})
+		sql, params := buildComparePeriodSQL(f.user, calendar.Range{}, activitySelectionCriteria{TitleSearch: query}, database.OutingCalendar{})
 		compared, err := queryRowsForUser(ctx, f.Deps, f.user, sql, params...)
 		if err != nil || len(compared) != 1 || compared[0]["count"] != int64(1) {
 			t.Errorf("period count %s: %v %v", query, compared, err)

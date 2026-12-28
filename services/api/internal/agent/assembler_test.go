@@ -65,19 +65,19 @@ func TestTurnContextPrompt(t *testing.T) {
 	}
 	got := TurnContext{Today: time.Date(2026, 3, 8, 15, 0, 0, 0, time.UTC)}.Prompt()
 	want := "## Current context\nToday is Sunday, 2026-03-08."
-	if got != want {
+	if !strings.HasPrefix(got, want) || !strings.Contains(got, "6m=2025-09-09") {
 		t.Fatalf("turn context = %q, want %q", got, want)
 	}
 	got = TurnContext{Today: time.Date(2026, 3, 8, 15, 0, 0, 0, time.UTC), Locale: "fr"}.Prompt()
-	want = "## Current context\nToday is Sunday, 2026-03-08.\nThe user's interface language is French (fr). Reply in it unless the current message is in another language."
-	if got != want {
+	want = "The user's interface language is French (fr)."
+	if !strings.HasSuffix(got, want) || !strings.Contains(got, "lastWeek=2026-02-23..2026-03-01") {
 		t.Fatalf("turn context with locale = %q, want %q", got, want)
 	}
 }
 
 func TestTurnContextPromptUnknownLocaleKeepsQuotedCode(t *testing.T) {
 	got := TurnContext{Locale: "xx"}.Prompt()
-	want := "## Current context\nThe user's interface language is \"xx\". Reply in it unless the current message is in another language."
+	want := "## Current context\nThe user's interface language is \"xx\"."
 	if got != want {
 		t.Fatalf("turn context = %q, want %q", got, want)
 	}
@@ -122,5 +122,32 @@ func TestBaseSystemPromptRichForLargeProfile(t *testing.T) {
 	}
 	if strings.Contains(prompt, "## Examples") {
 		t.Fatalf("base prompt contains examples")
+	}
+}
+
+func TestTurnDayIsFrozenForTools(t *testing.T) {
+	now := time.Date(2026, 12, 27, 22, 59, 59, 0, time.UTC)
+	a := New(Config{Now: func() time.Time { return now }})
+	req := ChatRequest{AccountZone: new("Europe/Berlin")}
+	ctx, turn := a.turnContext(t.Context(), req)
+	now = now.Add(time.Minute)
+	nextCtx, next := a.turnContext(t.Context(), req)
+	for _, tc := range []struct {
+		turn TurnContext
+		day  string
+	}{{turn, "2026-12-27"}, {next, "2026-12-28"}} {
+		if !strings.Contains(tc.turn.Prompt(), tc.day) || tc.turn.Today.Format(time.DateOnly) != tc.day {
+			t.Error(tc)
+		}
+	}
+	if day, ok := TurnDay(ctx); !ok || day != turn.Today {
+		t.Error("original day moved")
+	}
+	if day, ok := TurnDay(nextCtx); !ok || day != next.Today {
+		t.Error("new turn did not advance")
+	}
+	failed, unknown := a.turnContext(t.Context(), ChatRequest{})
+	if day, ok := TurnDay(failed); !ok || !day.IsZero() || !strings.Contains(unknown.Prompt(), "Today is unknown") {
+		t.Error("profile failure replaced by a date")
 	}
 }

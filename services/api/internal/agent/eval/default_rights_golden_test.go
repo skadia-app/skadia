@@ -204,7 +204,7 @@ func firstRequest(t *testing.T, reg *tools.Registry, mode string, settings agent
 		},
 	})
 	request := agent.ChatRequest{
-		UserID: harnessUserID, SessionID: harnessSessionID, MessageID: "m", Locale: "en",
+		UserID: harnessUserID, SessionID: harnessSessionID, MessageID: "m", Locale: "en", AccountZone: new("UTC"),
 		Message: "What did I ride last week?", PreviousTurnTools: []string{"query_activities"},
 	}
 	if err := a.Stream(t.Context(), request, &captureSink{}); err != nil {

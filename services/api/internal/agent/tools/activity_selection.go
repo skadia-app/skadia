@@ -466,17 +466,22 @@ type periodBound struct {
 // any it sets the default number of days, unless activities are named or the
 // whole history is wanted.
 func resolveActivityPeriod(criteria *activitySelectionCriteria, now time.Time, defaultDays int) (bounds []periodBound, defaultDaysApplied bool) {
+	defaultDaysApplied = criteria.applyPeriodDefault(defaultDays)
+	if criteria.Days != nil {
+		bounds = append(bounds, periodBound{">=", sinceDate(now.UTC(), *criteria.Days)})
+	}
+	return criteria.dates.bounds(bounds), defaultDaysApplied
+}
+
+func (criteria *activitySelectionCriteria) applyPeriodDefault(defaultDays int) bool {
 	hasExplicitTimeBound := criteria.Days != nil || criteria.DateFrom != "" || criteria.DateTo != ""
 	if hasExplicitTimeBound {
 		criteria.AllHistory = false
 	} else if len(criteria.ActivityIDs) == 0 && !criteria.AllHistory && defaultDays > 0 {
 		criteria.Days = &defaultDays
-		defaultDaysApplied = true
+		return true
 	}
-	if criteria.Days != nil {
-		bounds = append(bounds, periodBound{">=", sinceDate(now.UTC(), *criteria.Days)})
-	}
-	return criteria.dates.bounds(bounds), defaultDaysApplied
+	return false
 }
 
 // Place and segment searches retain a lower bound even with only an end date.
@@ -501,13 +506,10 @@ type activityDates struct {
 	start, end *time.Time
 }
 
-func parseActivityDates(start, end, startField, endField string, required bool) (activityDates, error) {
+func parseRecordingDates(start, end string) (activityDates, error) {
 	parse := func(value, field string) (*time.Time, error) {
 		value = strings.TrimSpace(value)
 		if value == "" {
-			if required {
-				return nil, agent.ToolInputError(field + " is required")
-			}
 			return nil, nil
 		}
 		date, err := parseDateOnly(value)
@@ -516,21 +518,31 @@ func parseActivityDates(start, end, startField, endField string, required bool) 
 		}
 		return &date, nil
 	}
-	from, err := parse(start, startField)
+	from, err := parse(start, "date_from")
 	if err != nil {
 		return activityDates{}, err
 	}
-	to, err := parse(end, endField)
+	to, err := parse(end, "date_to")
 	if err != nil {
 		return activityDates{}, err
 	}
 	if from != nil && to != nil && from.After(*to) {
-		return activityDates{}, agent.ToolInputError(endField + " precedes " + startField)
+		return activityDates{}, agent.ToolInputError("date_to precedes date_from")
 	}
 	return activityDates{from, to}, nil
 }
 
 func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
+	c, err := normalizeActivityFilters(criteria)
+	if err != nil {
+		return c, err
+	}
+	c.dates, err = parseRecordingDates(c.DateFrom, c.DateTo)
+	return c, err
+}
+
+// Normalize shared filters before applying the caller's date contract.
+func normalizeActivityFilters(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
 	criteria.SportType = strings.TrimSpace(criteria.SportType)
 	criteria.SportQuery = strings.TrimSpace(criteria.SportQuery)
 	criteria.DateFrom = strings.TrimSpace(criteria.DateFrom)
@@ -552,16 +564,12 @@ func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (act
 	if criteria.MinDistanceKM != nil && criteria.MaxDistanceKM != nil && *criteria.MinDistanceKM > *criteria.MaxDistanceKM {
 		return criteria, agent.ToolInputError("min_distance_km exceeds max_distance_km")
 	}
-	dates, err := parseActivityDates(criteria.DateFrom, criteria.DateTo, "date_from", "date_to", false)
-	if err != nil {
-		return criteria, err
-	}
-	criteria.dates = dates
 	if criteria.GearID != "" {
-		criteria.gear, err = uuid.Parse(criteria.GearID)
+		gear, err := uuid.Parse(criteria.GearID)
 		if err != nil {
 			return criteria, agent.ToolInputError("gear_id must be a UUID")
 		}
+		criteria.gear = gear
 	}
 	if err := resolveSelectionSport(&criteria); err != nil {
 		return criteria, err

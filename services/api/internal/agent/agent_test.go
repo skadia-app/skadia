@@ -211,6 +211,9 @@ func TestAgentStreamEmitsLoadedToolsAfterContextFit(t *testing.T) {
 	}
 	var captured llmwire.ChatRequest
 	agent := New(Config{
+		// The fixture answers on the first request. Exercise the fitted tool
+		// offer directly, regardless of whether a separate choice step fits.
+		FirstStep:   FirstStepTool,
 		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
 		ProfileStore: fakeProfileStore{value: []byte(`{
 			"base_profile": "small",
@@ -228,10 +231,11 @@ func TestAgentStreamEmitsLoadedToolsAfterContextFit(t *testing.T) {
 	})
 	sink := &captureSink{}
 	if err := agent.Stream(context.Background(), ChatRequest{
-		UserID:    "user-1",
-		SessionID: "session-1",
-		MessageID: "message-1",
-		Message:   "Wie weit ist synthetischer Ort A von synthetischem Ort B entfernt?",
+		AccountZone: new("UTC"),
+		UserID:      "user-1",
+		SessionID:   "session-1",
+		MessageID:   "message-1",
+		Message:     "Wie weit ist synthetischer Ort A von synthetischem Ort B entfernt?",
 	}, sink); err != nil {
 		t.Fatalf("Stream: %v", err)
 	}

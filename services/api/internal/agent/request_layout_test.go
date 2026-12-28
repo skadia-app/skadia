@@ -55,7 +55,7 @@ func TestFullModeFixedPartIsStableAcrossTurnsAndSteps(t *testing.T) {
 			Now:          func() time.Time { return day },
 		})
 		sink := &captureSink{}
-		if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", SessionID: "s1", MessageID: "m1", Message: "zeige meine aktivitaeten"}, sink); err != nil {
+		if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", SessionID: "s1", MessageID: "m1", Message: "zeige meine aktivitaeten", AccountZone: new("UTC")}, sink); err != nil {
 			t.Fatalf("turn %d: %v", turn, err)
 		}
 		if len(lm.requests) != 2 {

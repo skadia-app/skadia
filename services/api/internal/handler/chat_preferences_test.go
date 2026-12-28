@@ -227,7 +227,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
 	pool := fusionTestPool(t)
 	userID := insertTestUser(t, pool)
-	if _, err := pool.Exec(context.Background(), `UPDATE users SET locale = 'fr' WHERE id = $1`, userID); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE users SET locale = 'fr', timezone='Europe/Berlin' WHERE id = $1`, userID); err != nil {
 		t.Fatalf("set locale: %v", err)
 	}
 	h := newTestHandler(t, pool)
@@ -248,6 +248,7 @@ func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
 	}
 	var systemPrompt string
 	h.Agent = agent.New(agent.Config{
+		Now:         func() time.Time { return time.Date(2026, 12, 27, 23, 30, 0, 0, time.UTC) },
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
 		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 			if systemPrompt == "" && len(params.Messages) > 0 {
@@ -266,7 +267,7 @@ func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("send status = %d body=%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(systemPrompt, `The user's interface language is French (fr). Reply in it unless the current message is in another language.`) {
+	if !strings.Contains(systemPrompt, "6m=2026-06-29") || !strings.Contains(systemPrompt, `The user's interface language is French (fr).`) {
 		t.Fatalf("system prompt lacks the interface language:\n%s", systemPrompt)
 	}
 }

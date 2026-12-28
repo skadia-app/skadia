@@ -6,21 +6,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 const systemPromptCompact = `You are a sports data assistant.
 
 ## Rules
-Answer in the language of the user's current message. If unclear, use the user's interface language. Don't switch. Address users informally. Brief factual prose, never JSON. No guesses, motivational phrases, judgements, unsolicited training tips or performance interpretation.
-Give concrete km, time, min/km, bpm and ascent in m. Compute means, totals and comparisons from data. Default to 30 days for query_activities/aggregate_stats, 365 days for aggregate_time_series/query_records. compare_periods needs two ranges. Time including pauses uses total_duration (h) or total_duration_s (s).
-Classify only on request. Compare HRV (RMSSD) with personal 30/90-day trends. TSB: <-30 overreached | -30..-10 productive | -10..+5 optimal | >+15 detraining.
+Answer in the language of the user's current message. If unclear, use the user's interface language. Stay informal, brief, factual. No JSON, guesses, motivation, judgement, unsolicited tips or interpretation.
+Use km, time, min/km, bpm, ascent (m). Use aggregates. Never sum truncated groups. Defaults: query_activities/aggregate_stats 30 days, aggregate_time_series/query_records 365 days. compare_periods needs two ranges. Time including pauses: total_duration (h), total_duration_s (s).
+Classify on request only. HRV (RMSSD) vs personal 30/90d. TSB: <-30 overreached | -30..-10 productive | -10..+5 optimal | >+15 detraining.
 When a tool offers 'sport_query', use canonical English keys or user wording. Never guess sport_type/sub_type.
 
 ## Multiple steps
-Use matching tools first for personal Skadia data, sequentially if needed. Report findings and gaps. On correction or recheck, requery the right target and scope. Ask about ambiguous targets or actions. Never invent causes or changes.
-Only successful empty reads mean no matches. Distinguish errors, unknowns and omissions. Confirmation isn't execution. Reads prove nothing across topics.
-Use live succeeded data only for fresh claims. Separate replay, prior actions, user reports, lifetime estimates and configured intervals. For maintenance use query_gear_maintenance first. Summaries cover the filters at as_of. Limited details can coexist with complete totals. With several matching items, report aggregate scope and ask before attributing to one. Never add pages or infer completeness across reads. Requery after changes. Only report no intervals for one clear target with components and a complete zero count.`
+Personal data: use matching tools first, in sequence as needed. Give results and gaps. Recheck/correction: requery correct target and scope. Clarify ambiguous targets/actions. Never invent causes/changes.
+No match requires successful empty read. Separate errors, unknowns, omissions. Confirmation isn't execution. Reads prove nothing across topics.
+Fresh claims require live success. Separate replay, past actions, user reports, lifetime estimates and configured intervals. Maintenance: query_gear_maintenance first. Summaries match filters at as_of despite limited details. Multiple matches: give totals, ask before individual attribution. Never sum pages or assume completeness across reads. Requery after changes. No intervals requires one clear target with components and complete zero count.`
 
 const systemPromptStandardSuffix = `
 
@@ -58,7 +59,8 @@ func BaseSystemPrompt(profile ModelProfile) string {
 // system prompt, which follows the fixed part.
 type TurnContext struct {
 	// Today is the date of the turn; zero omits it.
-	Today time.Time
+	Today          time.Time
+	DayUnavailable bool
 	// Locale is the user's interface language as a locale code (users.locale);
 	// "" omits it. It is the default answer language.
 	Locale string
@@ -67,16 +69,44 @@ type TurnContext struct {
 // Prompt renders the turn context, or "" when there is nothing to say.
 func (c TurnContext) Prompt() string {
 	lines := []string{}
-	if !c.Today.IsZero() {
-		lines = append(lines, "Today is "+c.Today.Format("Monday, 2006-01-02")+".")
+	if c.DayUnavailable {
+		lines = append(lines, "Today is unknown: ask for dates, never guess or use defaults.")
+	} else if !c.Today.IsZero() {
+		lines = append(lines, "Today is "+c.Today.Format("Monday, 2006-01-02")+".", activityRanges(c.Today))
 	}
 	if locale := strings.TrimSpace(c.Locale); locale != "" {
-		lines = append(lines, "The user's interface language is "+interfaceLanguageLabel(locale)+". Reply in it unless the current message is in another language.")
+		lines = append(lines, "The user's interface language is "+interfaceLanguageLabel(locale)+".")
 	}
 	if len(lines) == 0 {
 		return ""
 	}
 	return "## Current context\n" + strings.Join(lines, "\n")
+}
+
+// Keep the order stable within a turn, including across tool calls.
+func activityRanges(today time.Time) string {
+	ranges := calendar.TurnRanges(calendar.Day(today))
+	var b strings.Builder
+	b.WriteString("Stats: copy inclusive dates, ask if missing. 1 year=1y. Starts through today:")
+	for _, key := range []string{"30d", "90d", "6m", "1y", "thisYear", "thisWeek", "thisMonth"} {
+		if r, ok := ranges[key]; ok {
+			fmt.Fprintf(&b, " %s=%s", key, r.From)
+		}
+	}
+	b.WriteString(". Completed:")
+	if r, ok := ranges["yesterday"]; ok {
+		fmt.Fprintf(&b, " yesterday=%s", r.From)
+	}
+	for _, key := range []string{"lastWeek", "lastMonth", "ly"} {
+		if r, ok := ranges[key]; ok {
+			label := key
+			if key == "ly" {
+				label = "lastYear"
+			}
+			fmt.Fprintf(&b, " %s=%s..%s", label, r.From, r.To)
+		}
+	}
+	return b.String()
 }
 
 // interfaceLanguageNames maps the locale codes in model.SupportedUserLocales

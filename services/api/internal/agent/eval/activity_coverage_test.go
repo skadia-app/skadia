@@ -389,3 +389,53 @@ func TestActivityLiftReplyBudgets(t *testing.T) {
 		})
 	}
 }
+
+func TestActivityCalendarBudgets(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activities(user_id,started_at,sport_type,timezone)
+ SELECT $1,'2026-12-27 23:30:00Z'::timestamptz-i*interval '1 day','running','Europe/Berlin' FROM generate_series(0,30) i`, seed.UserID); err != nil {
+		t.Fatal(err)
+	}
+	views := activityViews(t, runtime, seed.UserID, "aggregate_time_series", `{"bucket":"day","days":30}`)
+	complete := views[10000].Data
+	rows, ok := complete["data"].([]any)
+	if !ok || len(rows) != 30 || !reflect.DeepEqual(complete["effective_range"], map[string]any{"from": "2026-11-29", "to": "2026-12-28"}) {
+		t.Fatal(complete)
+	}
+	for _, budget := range []int{1000, 500, 400, 200} {
+		v := views[budget]
+		if !v.DetailsLimited {
+			t.Errorf("%d: missing truncation notice", budget)
+		}
+		if v.Data == nil {
+			continue
+		}
+		part, _ := v.Data["data"].([]any)
+		if len(part) < 1 || len(part) >= len(rows) || !reflect.DeepEqual(part, rows[:len(part)]) || !reflect.DeepEqual(v.Data["criteria"], complete["criteria"]) || !reflect.DeepEqual(v.Data["effective_range"], complete["effective_range"]) {
+			t.Errorf("%d: %v", budget, v)
+		}
+	}
+	for _, args := range []string{`{"days":1,"date_to":"2026-12-27","all_history":true}`, `{"date_from":" 2026-12-28 ","date_to":"2026-12-28"}`, `{}`} {
+		v := activityViews(t, runtime, seed.UserID, "aggregate_stats", args)[10000].Data
+		count := v["data"].([]any)[0].(map[string]any)["activity_count"]
+		bounds, present := v["effective_range"]
+		criteria := v["criteria"].(map[string]any)
+		switch {
+		case strings.Contains(args, "days"):
+			if count != 0.0 || !present || bounds != nil || criteria["all_history"] != nil || criteria["default_days_applied"] != nil {
+				t.Error(v)
+			}
+		case args == "{}":
+			if count != 30.0 || !reflect.DeepEqual(bounds, complete["effective_range"]) || criteria["default_days_applied"] != true {
+				t.Error(v)
+			}
+		default:
+			if count != 1.0 || present || criteria["days"] != nil || criteria["date_from"] != "2026-12-28" {
+				t.Error(v)
+			}
+		}
+	}
+}
