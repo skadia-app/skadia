@@ -67,12 +67,8 @@ func (h *Handler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 
 	if req.Password != nil {
 		// Direct creation with temporary password.
-		if len(*req.Password) < 10 {
-			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "password_too_short"})
-			return
-		}
-		if len(*req.Password) > 1000 {
-			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "password_too_long"})
+		if errKey := ValidatePasswordLength(*req.Password); errKey != "" {
+			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": errKey})
 			return
 		}
 
