@@ -32,7 +32,7 @@ const (
 // recalculation held the lock. It does not classify pool or query errors.
 var ErrRecalcLockTimeout = errors.New("PMC recalculation lock wait timed out")
 
-// errInputsPending means an import or a reprocess has not finished. Until then
+// errInputsPending means a reprocess has not finished. Until then
 // every attempt of the queue would fail, so the activity is not queued.
 var errInputsPending = errors.New("TSS inputs pending")
 
@@ -53,10 +53,13 @@ type Service struct {
 
 // RecomputeAllTSS recalculates TSS for all activities of a user,
 // then recalculates the PMC. Used after threshold changes or initial migration.
-// What fails is queued: an activity whose load cannot be computed keeps the one
-// it has, and the remaining activities follow later when ctx ends.
+// Queue failed calculations, but leave interrupted runs to the durable job.
+// The next worker repeats the pass with the latest thresholds.
 func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 	ids, err := s.DB.ListActivityIDsForUser(ctx, userID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return errors.Join(err, queueAfterFailure(ctx, userID, nil, func(ctx context.Context) error {
 			return s.DB.QueueAllDerivedRecompute(ctx, userID)
@@ -65,14 +68,14 @@ func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 	var firstErr error
 	var failed []string
 	var computed string
-	for i, id := range ids {
+	for _, id := range ids {
 		stored, err := s.recomputeStoredTSS(ctx, userID, id)
 		if stored {
 			computed = id
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return errors.Join(ctx.Err(), s.queueLoads(ctx, userID, append(failed, ids[i:]...)))
+				return ctx.Err()
 			}
 			if firstErr == nil {
 				firstErr = err
@@ -86,6 +89,9 @@ func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 	// A pending recording must not hold back the rest of the user's curve.
 	// Keep reporting the failed input even if the remaining days publish.
 	curveErr := s.RecalculatePMC(ctx, userID, time.Time{})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if curveErr != nil && computed != "" {
 		// The queue recalculates the curve after an activity that it can
 		// compute.
@@ -129,20 +135,24 @@ func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) (st
 		return false, err
 	}
 	defer unlock()
-	var pending bool
+	var importing, pending bool
 	if err := s.DB.Pool.QueryRow(ctx, `
-        SELECT import_pending_hash IS NOT NULL OR 'totals'=ANY(rule_unavailable_sources)
-        FROM activities WHERE user_id=$1 AND id=$2`, userID, id).Scan(&pending); errors.Is(err, pgx.ErrNoRows) {
+        SELECT import_pending_hash IS NOT NULL, 'totals'=ANY(rule_unavailable_sources)
+        FROM activities WHERE user_id=$1 AND id=$2`, userID, id).Scan(&importing, &pending); errors.Is(err, pgx.ErrNoRows) {
 		return false, nil // deleted since the list was read
 	} else if err != nil {
 		return false, fmt.Errorf("check TSS inputs: %w", err)
 	}
 	// A part of a multisport activity whose own import is done has its final
 	// values, also while other parts are still being imported.
-	if pending {
+	if importing || pending {
 		// The stored load belongs to values that are being replaced.
 		if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, "load"); err != nil {
 			return false, err
+		}
+		if importing {
+			// The import calculates the load when it publishes the recording.
+			return false, nil
 		}
 		return false, fmt.Errorf("%w for activity %s", errInputsPending, id)
 	}

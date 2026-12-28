@@ -2,7 +2,6 @@ package handler
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/muktihari/fit/profile/typedef"
@@ -242,13 +241,6 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.UpsertTrainingZonesManual(r.Context(), zone); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to save training zones: %v", err), r.URL.Path)
 		return
-	}
-
-	// Trigger background TSS recompute so historical PMC values reflect the new thresholds.
-	if h.PMC != nil {
-		if _, _, err := h.startLoadRecompute(r.Context(), userID); err != nil {
-			slog.Error("failed to create TSS recompute job", "err", err, "user_id", userID)
-		}
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})

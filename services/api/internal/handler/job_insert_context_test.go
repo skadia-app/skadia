@@ -16,7 +16,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // The INSERT of a background job survives a client disconnect but not a
@@ -108,8 +107,7 @@ func TestHandlersRegisterJobsIndependentlyOfTheRequest(t *testing.T) {
 }
 
 // A client that goes away while the job is registered must not get an error
-// for a job that exists: the handler still starts the run, and the run ends
-// the job.
+// for a job that exists: the worker can still claim and finish it.
 func TestRecomputeAllTSSStartsRunWhenRequestIsCancelled(t *testing.T) {
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -120,7 +118,6 @@ func TestRecomputeAllTSSStartsRunWhenRequestIsCancelled(t *testing.T) {
 		pool.Exec(ctx, "DELETE FROM notifications WHERE user_id = $1", uid)   //nolint:errcheck
 		pool.Exec(ctx, "DELETE FROM background_jobs WHERE user_id = $1", uid) //nolint:errcheck
 	})
-	t.Cleanup(shutdown.Reset)
 
 	h := &Handler{
 		DB:  &database.DB{Pool: pool},
@@ -137,6 +134,7 @@ func TestRecomputeAllTSSStartsRunWhenRequestIsCancelled(t *testing.T) {
 	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &resp) != nil || resp["job_id"] == "" {
 		t.Fatalf("code = %d body = %s, want 202 with a job id", rec.Code, rec.Body.String())
 	}
+	runLoadJob(t, h, uid)
 	if status := waitForJobEnd(t, pool, resp["job_id"]); status != "completed" {
 		t.Fatalf("job ended as %q, want completed", status)
 	}

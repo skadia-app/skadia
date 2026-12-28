@@ -118,8 +118,8 @@ func (p *UserProfile) EffectiveMaxHR() int {
 // EffectiveLTHR returns the best available LTHR from profile data.
 // Priority: manual > 88% of EffectiveMaxHR.
 func (p *UserProfile) EffectiveLTHR() int {
-	if p.LthrBpm != nil && *p.LthrBpm > 0 {
-		return *p.LthrBpm
+	if v := p.ThresholdHeartRate(); v > 0 {
+		return v
 	}
 	return int(float64(p.EffectiveMaxHR()) * 0.88)
 }
@@ -132,14 +132,33 @@ func (p *UserProfile) EffectiveRestingHR() int {
 	return 60
 }
 
+const DefaultFTP = 200
+
+// ProfileFTP returns the fallback for sports without power zones.
+func (p *UserProfile) ProfileFTP() (watts int, explicit bool) {
+	if p != nil && p.FtpW != nil && *p.FtpW > 0 {
+		return *p.FtpW, true
+	}
+	return DefaultFTP, false
+}
+
+// ThresholdHeartRate returns zero when the sport's maximum must be used
+// to estimate the threshold.
+func (p *UserProfile) ThresholdHeartRate() int {
+	if p.LthrBpm != nil && *p.LthrBpm > 0 {
+		return *p.LthrBpm
+	}
+	return 0
+}
+
 // UserProfileUpdate is the PATCH request body for physiological profile.
 type UserProfileUpdate struct {
-	BirthDate    *DateOnly `json:"birth_date,omitempty"`
-	Gender       *string   `json:"gender,omitempty"`
-	HeightCm     *int      `json:"height_cm,omitempty"`
-	WeightKg     *float32  `json:"weight_kg,omitempty"`
-	FtpW         *int      `json:"ftp_w,omitempty"`
-	LthrBpm      *int      `json:"lthr_bpm,omitempty"`
-	MaxHrBpm     *int      `json:"max_hr_bpm,omitempty"`
-	RestingHrBpm *int      `json:"resting_hr_bpm,omitempty"`
+	BirthDate    Optional[DateOnly] `json:"birth_date"`
+	Gender       *string            `json:"gender,omitempty"`
+	HeightCm     *int               `json:"height_cm,omitempty"`
+	WeightKg     *float32           `json:"weight_kg,omitempty"`
+	FtpW         Optional[int]      `json:"ftp_w"`
+	LthrBpm      Optional[int]      `json:"lthr_bpm"`
+	MaxHrBpm     Optional[int]      `json:"max_hr_bpm"`
+	RestingHrBpm Optional[int]      `json:"resting_hr_bpm"`
 }

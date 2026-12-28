@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -15,7 +17,11 @@ import (
 // to other types of zones, and the maximum heart rate: a device writes them, the
 // editor does not.
 func (db *DB) UpsertTrainingZones(ctx context.Context, zone *model.TrainingZone) error {
-	tag, err := db.Pool.Exec(ctx, `
+	return db.saveTrainingZones(ctx, zone, false)
+}
+
+func upsertTrainingZones(ctx context.Context, tx pgx.Tx, zone *model.TrainingZone) error {
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO training_zones (
 			user_id, sport, sub_sport, zone_type,
 			max_heart_rate, threshold_heart_rate, functional_threshold_power,
@@ -41,7 +47,7 @@ func (db *DB) UpsertTrainingZones(ctx context.Context, zone *model.TrainingZone)
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	_, err = db.Pool.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		UPDATE training_zones SET
 			max_heart_rate             = COALESCE($5, max_heart_rate),
 			threshold_heart_rate       = CASE zone_type WHEN 'hr' THEN threshold_heart_rate ELSE COALESCE($6, threshold_heart_rate) END,
@@ -57,14 +63,67 @@ func (db *DB) UpsertTrainingZones(ctx context.Context, zone *model.TrainingZone)
 // these zones stay unless the user entered them: the training load can depend
 // on them.
 func (db *DB) UpsertTrainingZonesManual(ctx context.Context, zone *model.TrainingZone) error {
-	stored, err := db.GetTrainingZones(ctx, zone.UserID, &zone.Sport, &zone.SubSport)
+	return db.saveTrainingZones(ctx, zone, true)
+}
+
+func (db *DB) saveTrainingZones(ctx context.Context, zone *model.TrainingZone, manual bool) error {
+	return db.withLoadChange(ctx, zone.UserID, func(tx pgx.Tx) (bool, error) {
+		return editZoneThresholds(ctx, tx, zone.UserID, zone.Sport, func(stored []model.TrainingZone) error {
+			if manual {
+				zone = manualZones(zone, stored)
+			}
+			return upsertTrainingZones(ctx, tx, zone)
+		})
+	})
+}
+
+func editZoneThresholds(ctx context.Context, tx pgx.Tx, userID string, sport int16, edit func([]model.TrainingZone) error) (bool, error) {
+	before, err := getTrainingZones(ctx, tx, userID, &sport, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if err := edit(before); err != nil {
+		return false, err
+	}
+	after, err := getTrainingZones(ctx, tx, userID, &sport, nil)
+	if err != nil {
+		return false, err
+	}
+	return zoneThresholdsChanged(before, after, sport), nil
+}
+
+// A sport-wide edit can also change which threshold wins for a sub-sport.
+func zoneThresholdsChanged(before, after []model.TrainingZone, sport int16) bool {
+	type thresholds struct {
+		hr, maxHR int16
+		power     int32
+		speed     float32
+	}
+	values := func(zones []model.TrainingZone, sub int16) thresholds {
+		var v thresholds
+		v.hr, _ = model.ZoneThresholdHeartRate(zones, sport, sub)
+		v.maxHR, _ = model.ZoneMaxHeartRate(zones, sport, sub)
+		v.power, _ = model.ZoneFunctionalThresholdPower(zones, sport, sub)
+		v.speed, _ = model.ZoneThresholdSpeedMps(zones, sport, sub)
+		return v
+	}
+	seen := map[int16]bool{}
+	for _, zones := range [][]model.TrainingZone{before, after} {
+		for _, z := range zones {
+			if !seen[z.SubSport] && values(before, z.SubSport) != values(after, z.SubSport) {
+				return true
+			}
+			seen[z.SubSport] = true
+		}
+	}
+	return false
+}
+
+func manualZones(zone *model.TrainingZone, stored []model.TrainingZone) *model.TrainingZone {
 	manual := *zone
 	manual.SourceType = model.ZoneSourceManual
 	for _, z := range stored {
-		if z.ZoneType != zone.ZoneType {
+		if z.SubSport != zone.SubSport || z.ZoneType != zone.ZoneType {
 			continue
 		}
 		manual.MaxHeartRate = cmp.Or(zone.MaxHeartRate, z.MaxHeartRate)
@@ -74,13 +133,17 @@ func (db *DB) UpsertTrainingZonesManual(ctx context.Context, zone *model.Trainin
 			manual.ThresholdSpeedMps = cmp.Or(zone.ThresholdSpeedMps, z.ThresholdSpeedMps)
 		}
 	}
-	return db.UpsertTrainingZones(ctx, &manual)
+	return &manual
 }
 
 // GetTrainingZones returns the training zones of a user, optionally of one
 // sport and sub-sport. Older rows of device files without a sub-sport hold 255,
 // the FIT value for "not set"; they count for the sport as a whole.
 func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSport *int16) ([]model.TrainingZone, error) {
+	return getTrainingZones(ctx, db.Pool, userID, sport, subSport)
+}
+
+func getTrainingZones(ctx context.Context, q dbQueryer, userID string, sport, subSport *int16) ([]model.TrainingZone, error) {
 	query := `
 		SELECT DISTINCT ON (sport, sub.id, zone_type)
 		       z.id, user_id, sport, sub.id, zone_type,
@@ -103,7 +166,7 @@ func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSpo
 	}
 	query += ` ORDER BY sport, sub.id, zone_type, source_type_priority(source_type) DESC, updated_at DESC`
 
-	rows, err := db.Pool.Query(ctx, query, args...)
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query training zones: %w", err)
 	}

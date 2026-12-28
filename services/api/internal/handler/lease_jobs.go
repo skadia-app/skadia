@@ -103,6 +103,9 @@ type leaseJobDefinition struct {
 // takeover walks an account's whole gear history, starts from the sweep,
 // and also stays off the reserved slot.
 var leaseJobCatalog = map[string]leaseJobDefinition{
+	database.JobTypeLoadRecompute: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runLoadRecompute(ctx, job, workerID, ttl)
+	}},
 	database.JobTypeValueCheck: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.DB.RunValueCheckJob(ctx, job, workerID, ttl)
 	}},

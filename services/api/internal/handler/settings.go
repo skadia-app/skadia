@@ -266,7 +266,9 @@ func (h *Handler) DetectMaxHR(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := h.DB.RaiseDetectedMaxHR(r.Context(), userID, detectedMaxHR)
 	if err != nil {
-		slog.Warn("set max HR detected failed", "error", err)
+		slog.Error("set max HR detected failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save detected max HR", r.URL.Path)
+		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"detected_max_hr": detectedMaxHR, "updated": updated})
 }

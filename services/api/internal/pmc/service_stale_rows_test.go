@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -263,38 +262,6 @@ func TestRecomputeAllTSSQueuesFailedLoads(t *testing.T) {
 	}
 }
 
-// cancelAt ends the caller's context when a statement with the text starts.
-type cancelAt struct {
-	text   string
-	cancel context.CancelFunc
-}
-
-func (c cancelAt) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, c.text) {
-		c.cancel()
-	}
-	return ctx
-}
-
-func (cancelAt) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-func TestRecomputeAllTSSQueuesTheRestWhenStopped(t *testing.T) {
-	pool := testdb.Open(t)
-	user := insertCurveUser(t, pool)
-	insertThresholds(t, pool, user)
-	want := []string{insertPowerRide(t, pool, user, 0, 40), insertPowerRide(t, pool, user, 0, 50)}
-	slices.Sort(want)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	stopping := strictDB(t, cancelAt{"FROM training_zones", cancel})
-	if err := (&Service{DB: stopping}).RecomputeAllTSS(dbaccount.As(ctx, user), user); !errors.Is(err, context.Canceled) {
-		t.Errorf("error = %v, want that the run was stopped", err)
-	}
-	if got := queuedLoads(t, pool, user); !slices.Equal(got, want) {
-		t.Errorf("queued = %v, want all that were not reached: %v", got, want)
-	}
-}
-
 // A failure outside the single activities is repeated as well.
 func TestRecomputeAllTSSQueuesAfterFailedListOrCurve(t *testing.T) {
 	pool := testdb.Open(t)
@@ -337,8 +304,8 @@ func TestRecomputeAllTSSComputesFinishedPartOfAnImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{DB: strictDB(t)}
-	if err := svc.RecomputeAllTSS(dbaccount.As(t.Context(), user), user); !errors.Is(err, errInputsPending) {
-		t.Errorf("error = %v, want that the parent is being imported", err)
+	if err := svc.RecomputeAllTSS(dbaccount.As(t.Context(), user), user); err != nil {
+		t.Errorf("pending parent failed the load job: %v", err)
 	}
 	if got, published := readLoad(t, pool, part); got < 63 || got > 65 || !published {
 		t.Errorf("load of the part = %.1f, published = %v; want about 64", got, published)

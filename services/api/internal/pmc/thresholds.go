@@ -71,8 +71,8 @@ func activityThresholds(ctx context.Context, db *database.DB, userID, activityID
 
 	if v, z := model.ZoneThresholdHeartRate(zones, sport, subSport); z != nil {
 		t.LTHR, t.Sources["lthr"] = int(v), zoneSource(z)
-	} else if profile.LthrBpm != nil && *profile.LthrBpm > 0 {
-		t.LTHR, t.Sources["lthr"] = *profile.LthrBpm, "user_profile"
+	} else if v := profile.ThresholdHeartRate(); v > 0 {
+		t.LTHR, t.Sources["lthr"] = v, "user_profile"
 	}
 	if v, z := model.ZoneMaxHeartRate(zones, sport, subSport); z != nil {
 		t.MaxHR, t.Sources["max_hr"] = int(v), zoneSource(z)
@@ -91,7 +91,7 @@ func activityThresholds(ctx context.Context, db *database.DB, userID, activityID
 	case ftp.Origin == FTPFromProfile:
 		t.Sources["ftp"] = "user_profile"
 	default:
-		t.Sources["ftp"] = fmt.Sprintf("heuristic:%dW", defaultFTP)
+		t.Sources["ftp"] = fmt.Sprintf("heuristic:%dW", model.DefaultFTP)
 	}
 
 	dateStr, err := db.ActivityDay(ctx, userID, activityID, startedAt)
@@ -137,8 +137,6 @@ const (
 	FTPDefault     = "default"
 )
 
-const defaultFTP = 200
-
 // FTP is the functional threshold power the training load of a sport uses.
 type FTP struct {
 	Watts  int    `json:"watts"`
@@ -157,10 +155,11 @@ func EffectiveFTP(zones []model.TrainingZone, profile *model.UserProfile, sport,
 	if v, z := model.ZoneFunctionalThresholdPower(zones, sport, subSport); z != nil {
 		return FTP{Watts: int(v), Origin: FTPFromZones, ZoneType: z.ZoneType, SubSport: z.SubSport, SourceType: z.SourceType, zone: z}
 	}
-	if profile != nil && profile.FtpW != nil && *profile.FtpW > 0 {
-		return FTP{Watts: *profile.FtpW, Origin: FTPFromProfile}
+	watts, explicit := profile.ProfileFTP()
+	if explicit {
+		return FTP{Watts: watts, Origin: FTPFromProfile}
 	}
-	return FTP{Watts: defaultFTP, Origin: FTPDefault}
+	return FTP{Watts: watts, Origin: FTPDefault}
 }
 
 // MeasuredByPower reports whether the FTP matters for a FIT sport that has no

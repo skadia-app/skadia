@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,9 +18,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -337,31 +338,61 @@ func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID str
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start recompute", r.URL.Path)
 }
 
-// startLoadRecompute starts the job that recomputes the training load of all
-// the user's activities and then the curve. created is false when such a job is
-// already running.
-func (h *Handler) startLoadRecompute(ctx context.Context, userID string) (jobID string, created bool, err error) {
-	entityName := "TSS-Neuberechnung"
-	jobID, created, err = h.registerJobGuarded(ctx, userID, "recompute_all_tss", nil, &entityName, 0)
-	if err != nil || !created {
+// A manual request keeps the existing already-running response. Only an
+// actual change of inputs asks an active worker for another pass.
+func (h *Handler) startLoadRecompute(ctx context.Context, userID string) (string, bool, error) {
+	ctx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	params, err := json.Marshal(database.UserLeaseJobParams{UserID: userID})
+	if err != nil {
 		return "", false, err
 	}
-	shutdown.Go(jobID, func(ctx context.Context) {
-		err := h.PMC.RecomputeAllTSS(ctx, userID)
-		// Single activities may have failed; the others have their new load.
-		if h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-				slog.Warn("recompute training load: analytics invalidate failed", "user_id", userID, "error", err)
-			}
+	id, started, err := h.DB.InsertLeaseJob(ctx, userID, database.JobTypeLoadRecompute, params)
+	if started {
+		h.wakeLeaseJobs()
+	}
+	return id, started, err
+}
+
+func (h *Handler) runLoadRecompute(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+	run, err := h.startUserLeaseRun(dbaccount.As(ctx, job.UserID), job, workerID, ttl)
+	if run == nil {
+		return err
+	}
+	defer run.Close()
+	// Imports can write several sets of zones and fill the profile last.
+	// Free the slot. After the backoff the next wake or minute tick can retry.
+	importing, err := h.DB.ImportRunning(run.Ctx(), job.UserID)
+	if err != nil {
+		return err
+	}
+	if importing {
+		return run.RetryLater(10 * time.Second)
+	}
+	if job.Crashed() {
+		err = errors.New(database.LeaseItemCrashedError())
+	} else {
+		err = database.RecoverLeaseItem(job, "training load", func() error {
+			return h.PMC.RecomputeAllTSS(run.Ctx(), job.UserID)
+		})
+	}
+	if run.Ctx().Err() != nil {
+		return run.Stopped()
+	}
+	// Individual activities can fail while others have their new load.
+	if h.AnalyticsInvalidator != nil {
+		if publishErr := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(job.UserID); publishErr != nil {
+			slog.Warn("recompute training load: analytics invalidate failed", "user_id", job.UserID, "error", publishErr)
 		}
-		errText := ""
-		if err != nil {
-			errText = err.Error()
-			slog.Error("recompute training load failed", "user_id", userID, "job_id", jobID, "error", err)
-		}
-		_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, err != nil, errText)
-	})
-	return jobID, true, nil
+	}
+	completion := database.LeaseJobCompletion{IfParams: job.Params}
+	completion.Notify.SuppressSuccessNotification = job.AutomaticLoadRecompute()
+	if err != nil {
+		completion.Failed = true
+		completion.Error = "training load recalculation failed"
+		slog.Error("recompute training load failed", "user_id", job.UserID, "job_id", job.ID, "error", err)
+	}
+	return run.Complete(completion)
 }
 
 // RecomputeAllTSS starts an async background job that recomputes TSS for all
