@@ -5,13 +5,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/alexedwards/argon2id"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -55,8 +55,8 @@ func (h *Handler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 		status = "active"
 	}
 
-	// Escape ILIKE special characters to prevent pattern injection.
-	escapedSearch := strings.NewReplacer("%", "\\%", "_", "\\_").Replace(search)
+	// Search for the literal text; the query supplies the surrounding wildcards.
+	escapedSearch := database.EscapeLike(search)
 
 	const whereClause = `($1 = '' OR username ILIKE '%' || $1 || '%'
        OR email ILIKE '%' || $1 || '%'
