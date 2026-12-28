@@ -299,8 +299,7 @@ func backgroundCaller(caller string) bool {
 		"internal/geodata.RecordSegmentBuild",
 		"internal/tasks.(*Engine).claimOne",
 		"internal/database.(*DB).EnsureWorkshopTakeoverJobs",
-		"internal/tasks.(*Engine).nextLeaseEnd",
-		"internal/tasks.(*Engine).runInstance":
+		"internal/tasks.(*Engine).nextLeaseEnd":
 		allowed = true
 	case "internal/dbutil.TrySessionLock":
 	// Only the asynchronous field reimport may use this shared helper here.
