@@ -143,11 +143,21 @@
           "legal/map-parts/JavaFastPFOR.txt": "73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68",
           "legal/map-parts/IntWrapper-attribution.txt": "a0da68e47dfd03faa2dda24c20eab33d9c4547d4aee4ff3a28d3c78a1603d959"
         }
+      },
+      {
+        "kind": "embedded",
+        "license": "Apache-2.0",
+        "name": "Bazel VarInt",
+        "source": "https://raw.githubusercontent.com/bazelbuild/bazel/a4e46efc72bc4867ad550df023a87d839d5c2746/src/main/java/com/google/devtools/build/lib/util/VarInt.java",
+        "texts": {
+          "legal/map-parts/Bazel-VarInt-license.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "legal/map-parts/Bazel-VarInt-attribution.txt": "2d05bf8f658d4a1a4f49e593e24af30e1136b2087e5a5f8a56c0e6595451795d"
+        }
       }
     ],
-    "reason": "Cover additional attributions in the bundled source maps and aggregate license. The separate triangulation adaptation beyond line 896 of earcut has no generated segments in either map. The production build replaces the segment distance function in both reviewed entries before bundling.",
+    "reason": "Cover additional attributions in the bundled source maps and aggregate license. The separate triangulation adaptation beyond line 896 of earcut has no generated segments in either map. The production build replaces the segment distance function in both reviewed entries before bundling. The nested MLT 1.6.0 source map also identifies Bazel VarInt and pbf adaptations. The Bazel-derived code is emitted in both production bundles; pbf is already catalogued.",
     "entry": "dist/maplibre-gl.mjs",
-    "hash": "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc",
+    "hash": "1ce86186e195e19e7c85ca7245183b3d939bd41d393b2345ba77361ddee72361",
     "files": {
       "LICENSE.txt": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2"
     }
