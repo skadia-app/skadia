@@ -11464,6 +11464,15 @@
       "title": "Segment details",
       "close": "Close details"
     },
+    "ride": {
+      "take": "Use a ride",
+      "reverse": "Reverse",
+      "empty": "No matching rides. You can draw the course.",
+      "noPage": "No matches on this page. Load more rides or draw the course.",
+      "deleted": "The activity was deleted.",
+      "noTrack": "The activity has no track.",
+      "loadError": "Could not load ride data."
+    },
     "course": {
       "switch": "Switch marker",
       "hint": "{{mark}} · Arrow keys 10 m, with Shift 100 m",

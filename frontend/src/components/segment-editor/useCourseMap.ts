@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { boundsOfRange } from '@/hooks/routePlanner/routeLine'
 import { lngNear } from '@/lib/catmull-rom'
 import { attachPointDrag, TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
 import type * as maplibregl from '@/lib/maplibre'
@@ -16,7 +17,7 @@ import {
   type Mark,
   type MeasuredCourse,
 } from './measuredCourse'
-import { addArrowLayer, type useSegmentEditorMap } from './useSegmentEditorMap'
+import { openingPadding, addArrowLayer, type useSegmentEditorMap } from './useSegmentEditorMap'
 
 interface Selection {
   range: CourseRange
@@ -48,6 +49,12 @@ function layers(map: maplibregl.Map) {
     source: 'course-current',
     type: 'line',
     paint: { 'line-color': EDIT_COLOR_ALTERNATE, 'line-opacity': 0.4, 'line-width': 6 },
+  })
+  map.addLayer({
+    id: 'ride-background',
+    source: 'ride-background',
+    type: 'line',
+    paint: { 'line-color': EDIT_COLOR, 'line-opacity': 0.35, 'line-width': 4 },
   })
   for (const layer of editLineLayers('course-preview', 'course-preview')) map.addLayer(layer)
   const [ends, labels] = editPointLayers('course-ends', 'course-labels', 'course-ends')
@@ -122,18 +129,44 @@ function tapLine(
 
 /** Moving a mark updates only the two rings, never the large line sources. */
 export function useCourseMap(
-  { mapRef, styleVersion, hasStyle }: EditorMap,
+  { mapRef, mapContainerRef, styleVersion, hasStyle, takeCamera }: EditorMap,
   current: CoursePoint[],
   preview: MeasuredCourse,
   selection: Selection | null,
   fixed?: FixedEnds,
+  recording?: MeasuredCourse,
+  fit?: [number, number],
 ) {
   const { t } = useTranslation()
   const cancel = useRef<() => boolean>(null)
   const latest = useRef(selection)
   latest.current = selection
   const enabled = !!selection
-  const anchor = preview.coords[0][0]
+  const guide = recording ?? preview
+  const anchor = guide.mapCoords[0][0]
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion) return
+    put(map, 'ride-background', recording ? line(recording.mapCoords) : { type: 'FeatureCollection', features: [] })
+  }, [mapRef, styleVersion, recording])
+  const lastRecording = useRef<MeasuredCourse | undefined>(undefined)
+  const draft = recording ? undefined : preview
+  useEffect(() => {
+    const map = mapRef.current
+    const container = mapContainerRef.current
+    if (!map || !container || !hasStyle) return
+    const previous = lastRecording.current
+    lastRecording.current = recording
+    if (!recording && !previous) return
+    takeCamera()
+    // Read the new grid size before fitting, ahead of the map's resize observer.
+    map.resize()
+    const padding = openingPadding(container)
+    const track = recording ?? draft!
+    const [a, b] = fit && recording ? fit : [0, track.coords.length - 1]
+    const bounds = boundsOfRange({ ...track, coords: track.mapCoords }, track.distancesM[a], track.distancesM[b])
+    if (bounds) map.fitBounds(bounds, { padding, duration: 0 })
+  }, [mapRef, mapContainerRef, hasStyle, takeCamera, recording, fit, draft])
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
@@ -143,7 +176,11 @@ export function useCourseMap(
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
-    put(map, 'course-preview', line(preview.mapCoords))
+    put(
+      map,
+      'course-preview',
+      preview.coords.length > 1 ? line(preview.mapCoords) : { type: 'FeatureCollection', features: [] },
+    )
     put(map, 'course-ends', {
       type: 'FeatureCollection',
       features: [
@@ -158,10 +195,10 @@ export function useCourseMap(
     if (!map || !styleVersion) return
     // A style replacement can start in an earlier effect of this very render.
     if (!map.getSource('course-preview')) return
-    const features = markFeatures(preview, selection, anchor, fixed)
+    const features = markFeatures(guide, selection, anchor, fixed)
     put(map, 'course-marks', { type: 'FeatureCollection', features })
     layers(map)
-  }, [mapRef, styleVersion, selection, preview, anchor, fixed])
+  }, [mapRef, styleVersion, selection, guide, anchor, fixed])
 
   useEffect(() => {
     const map = mapRef.current
@@ -174,7 +211,7 @@ export function useCourseMap(
       pointAt: (at, touch) => {
         const selection = latest.current
         if (!selection) return null
-        const hit = hitMark(map, at, preview, selection)
+        const hit = hitMark(map, at, guide, selection)
         return hit.distance <= (touch ? TOUCH_RADIUS_PX : 20) ? hit : null
       },
       onDragStart: mark => {
@@ -183,7 +220,7 @@ export function useCourseMap(
         restore = move
       },
       onDrag: (mark, at) => {
-        const next = latest.current!.move(mark, followMark(preview, previous, [at.lng, at.lat]))
+        const next = latest.current!.move(mark, followMark(guide, previous, [at.lng, at.lat]))
         previous = next[mark === 'start' ? 0 : 1]
       },
       onDragCancel: mark => restore?.(mark, before),
@@ -195,7 +232,7 @@ export function useCourseMap(
           s.select(id)
           return
         }
-        tapLine(map, e, touch, preview, s)
+        tapLine(map, e, touch, guide, s)
       },
     })
     cancel.current = drag.cancel
@@ -203,6 +240,6 @@ export function useCourseMap(
       cancel.current = null
       drag.detach()
     }
-  }, [mapRef, hasStyle, enabled, preview])
+  }, [mapRef, hasStyle, enabled, guide])
   return () => cancel.current?.()
 }

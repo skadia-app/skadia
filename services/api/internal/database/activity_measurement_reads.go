@@ -15,14 +15,17 @@ import (
 // been authorized, preserving ownership-before-parameter error precedence.
 var ErrInvalidStreamValues = errors.New("values must be effective or stored")
 
-const measurementStoredSQL = `SELECT ` + streamPointColumnsSQL + `
-    FROM public.skadia_activity_measurement_stream WHERE activity_id = $1`
-
-var measurementEffectiveLoad = effectiveLoad{
-	window:   effectiveFullCols + ` FROM public.skadia_activity_measurement_stream` + effectiveWindowFilterSQL,
-	all:      measurementStoredSQL,
-	allOrder: effectiveAllOrderSQL,
+func measurementLoad(columns string) effectiveLoad {
+	const source = " FROM public.skadia_activity_measurement_stream"
+	return effectiveLoad{
+		window:   columns + source + effectiveWindowFilterSQL,
+		all:      columns + source + " WHERE activity_id = $1",
+		allOrder: effectiveAllOrderSQL,
+	}
 }
+
+var measurementEffectiveLoad = measurementLoad(effectiveFullCols)
+var measurementStoredSQL = measurementEffectiveLoad.all
 
 // withOwnedActivityMeasurementTx authorizes the root and reads all dependent
 // rows under one account-bound snapshot. It never uses the pool inside read.

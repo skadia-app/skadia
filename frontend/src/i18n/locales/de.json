@@ -11464,6 +11464,15 @@
       "title": "Angaben zum Segment",
       "close": "Angaben schließen"
     },
+    "ride": {
+      "take": "Aus einer Fahrt übernehmen",
+      "reverse": "Umdrehen",
+      "empty": "Keine passende Fahrt gefunden. Du kannst den Verlauf zeichnen.",
+      "noPage": "Auf dieser Seite passt keine Fahrt. Lade weitere Fahrten oder zeichne den Verlauf.",
+      "deleted": "Die Aktivität wurde gelöscht.",
+      "noTrack": "Die Aktivität hat keine Spur.",
+      "loadError": "Die Fahrtdaten konnten nicht geladen werden."
+    },
     "course": {
       "switch": "Marke wechseln",
       "hint": "{{mark}} · Pfeiltasten 10 m, mit Umschalt 100 m",

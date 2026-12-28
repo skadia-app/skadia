@@ -474,6 +474,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/elevation/query", userScope(ScopeRoutesRead))
 	add(http.MethodPost, "/api/v1/elevation/profile", userScope(ScopeRoutesRead))
 	add(http.MethodPost, "/api/v1/isochrone", userScope(ScopeRoutesRead))
+	add(http.MethodGet, "/api/v1/segments/{id}/course-activities", ScopeRule{AnyOf: []string{ScopeRoutesRead}, AllOf: []string{ScopeActivitiesRead}})
 	add(http.MethodPost, "/api/v1/segments/export", userScope(ScopeRoutesRead))
 
 	// ── routes:write ─────────────────────────────────────────────────────────

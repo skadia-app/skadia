@@ -304,6 +304,7 @@ required      GET    /api/v1/segment-prs
 required      GET    /api/v1/segment-prs/global-top
 optional      GET    /api/v1/segments
 optional      GET    /api/v1/segments/{id}
+required      GET    /api/v1/segments/{id}/course-activities
 optional      GET    /api/v1/segments/{id}/export
 required      GET    /api/v1/segments/{id}/favorite
 optional      GET    /api/v1/segments/{id}/leaderboard

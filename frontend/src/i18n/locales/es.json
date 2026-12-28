@@ -11464,6 +11464,15 @@
       "title": "Detalles del segmento",
       "close": "Cerrar los detalles"
     },
+    "ride": {
+      "take": "Usar una salida",
+      "reverse": "Invertir",
+      "empty": "No hay salidas que coincidan. Puedes dibujar el trazado.",
+      "noPage": "No hay coincidencias en esta página. Carga más salidas o dibuja el trazado.",
+      "deleted": "La actividad se ha eliminado.",
+      "noTrack": "La actividad no tiene recorrido.",
+      "loadError": "No se han podido cargar los datos de la salida."
+    },
     "course": {
       "switch": "Cambiar marca",
       "hint": "{{mark}} · Flechas 10 m, con Mayús 100 m",

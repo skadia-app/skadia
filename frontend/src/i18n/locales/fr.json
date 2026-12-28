@@ -11464,6 +11464,15 @@
       "title": "Détails du segment",
       "close": "Fermer les détails"
     },
+    "ride": {
+      "take": "Reprendre une sortie",
+      "reverse": "Inverser",
+      "empty": "Aucune sortie correspondante. Tu peux dessiner le tracé.",
+      "noPage": "Aucune sortie ne convient sur cette page. Charge la suite ou dessine le tracé.",
+      "deleted": "L’activité a été supprimée.",
+      "noTrack": "L’activité n’a pas de trace.",
+      "loadError": "Impossible de charger les données de la sortie."
+    },
     "course": {
       "switch": "Changer de repère",
       "hint": "{{mark}} · Flèches 10 m, avec Maj 100 m",

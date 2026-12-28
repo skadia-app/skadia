@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
 import { apiClient } from '@/api/client'
@@ -126,6 +126,12 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // ── Camera-restore ref (A4) ────────────────────────────────────────────────
   // Populated just before setStyle(); the style.load handler reads + clears it.
   const pendingCameraRestoreRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
+  const cameraTakenRef = useRef(false)
+  /** Call before moving the map: neither the opening view nor a restored one may follow. */
+  const takeCamera = useCallback(() => {
+    cameraTakenRef.current = true
+    pendingCameraRestoreRef.current = null
+  }, [])
 
   // ── Map Init useEffect ────────────────────────────────────────────────────
   // Fires ONCE. Map style changes are handled by a separate effect (mapStyle dep)
@@ -176,7 +182,8 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
       // B3: resize first so fitBounds works correctly after layout is settled
       map.resize()
 
-      // Fit bounds to track
+      // Fit bounds to track. The map loads only once its tiles are there, so it can have moved on before.
+      if (cameraTakenRef.current) return
       const current = trackPointsRef.current
       if (current && current.length > 1) {
         let west = Infinity,
@@ -242,6 +249,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     mapRef,
     hasStyle,
     styleVersion,
+    takeCamera,
     selectedKey,
     setMapStyle,
     supportedBase,
@@ -252,7 +260,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
 
 // Leave room for the search field and attribution plus the draggable rings.
 // Scale both insets together on a short map, always leaving room for the line.
-function openingPadding({ clientHeight, clientWidth }: HTMLElement) {
+export function openingPadding({ clientHeight, clientWidth }: HTMLElement) {
   const scale = Math.min(1, (clientHeight * 0.8) / (80 + 60))
   const side = Math.min(40, clientWidth * 0.25)
   return { top: Math.floor(80 * scale), bottom: Math.floor(60 * scale), left: side, right: side }

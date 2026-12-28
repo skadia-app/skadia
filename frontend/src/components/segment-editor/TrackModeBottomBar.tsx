@@ -105,8 +105,8 @@ export function useTrackRange({
     // Padding = 5 % of the actual elevation range (min 2 m) so even flat tracks
     // get a sensible band instead of a 40-m fixed window.
     const validElev = elevationSeries.filter((e): e is number => e != null)
-    const rawMin = validElev.length > 0 ? Math.min(...validElev) : 0
-    const rawMax = validElev.length > 0 ? Math.max(...validElev) : 10
+    const rawMin = validElev.length > 0 ? validElev.reduce((a, b) => Math.min(a, b)) : 0
+    const rawMax = validElev.length > 0 ? validElev.reduce((a, b) => Math.max(a, b)) : 10
     const rangePad = Math.max(2, (rawMax - rawMin) * 0.05)
     const yMin = validElev.length > 0 ? Math.floor(rawMin - rangePad) : 0
     const yMax = validElev.length > 0 ? Math.ceil(rawMax + rangePad) : 10

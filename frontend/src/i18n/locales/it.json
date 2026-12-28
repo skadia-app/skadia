@@ -11464,6 +11464,15 @@
       "title": "Dettagli del segmento",
       "close": "Chiudi i dettagli"
     },
+    "ride": {
+      "take": "Usa un’uscita",
+      "reverse": "Inverti",
+      "empty": "Nessuna uscita adatta. Puoi disegnare il tracciato.",
+      "noPage": "Nessuna uscita adatta in questa pagina. Carica altre uscite o disegna il tracciato.",
+      "deleted": "L’attività è stata eliminata.",
+      "noTrack": "L’attività non ha una traccia.",
+      "loadError": "Impossibile caricare i dati dell’uscita."
+    },
     "course": {
       "switch": "Cambia indicatore",
       "hint": "{{mark}} · Frecce 10 m, con Maiusc 100 m",
