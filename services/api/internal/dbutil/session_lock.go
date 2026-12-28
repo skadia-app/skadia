@@ -187,6 +187,7 @@ func (l *SessionLock) Unlock() bool {
 func TrySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string) (*SessionLock, error) {
 	return trySessionLock(ctx, pool, key, name, false)
 }
+
 func trySessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, shared bool) (*SessionLock, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {

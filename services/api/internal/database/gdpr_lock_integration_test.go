@@ -176,6 +176,31 @@ func TestDeleteUserDataLockAttempts(t *testing.T) {
 			t.Fatalf("purge = %v, want ErrPurgeSkipped", err)
 		}
 	})
+	t.Run("watcher starts as the account is marked for deletion", func(t *testing.T) {
+		id := newAccount(t)
+		if _, err := observer.Exec(ctx, `UPDATE users SET deleted_at=NULL, is_active=true, hotfolder_enabled=true WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+		db := &DB{Pool: observer}
+		started := false
+		if err := db.StartHotfolderIfEligible(ctx, id, func() {
+			started = true
+			if _, err := observer.Exec(ctx, `UPDATE users SET deleted_at=NOW(),is_active=false WHERE id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := purge(t, observer, id); !errors.Is(err, ErrPurgeSkipped) {
+				t.Fatalf("concurrent purge: %v", err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !started {
+			t.Fatal("eligible watcher did not start")
+		}
+		if err := db.StartHotfolderIfEligible(ctx, id, func() { t.Error("started after deletion") }); err != nil {
+			t.Fatal(err)
+		}
+	})
 	// That the session of a failed lock statement is closed is a test of
 	// the lock helper.
 	for statement, step := range map[string]string{
