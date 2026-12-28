@@ -13,7 +13,7 @@ import (
 func TestReconcileRunReturnsErrorsOfChecks(t *testing.T) {
 	pool := testdb.OpenOwn(t)
 	done := 0
-	job := NewReconcileJob(pool, nil, nil, t.TempDir(), nil, NewSchemaRenderer(), nil, 1)
+	job := NewReconcileJob(pool, nil, nil, t.TempDir(), nil, NewSchemaRenderer(), nil)
 	if _, err := job.Run(t.Context(), func(current int) { done = current }); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestS3DanglingKeepsRecordsOfUnreadableBucket(t *testing.T) {
 				}))
 			}
 			job := NewReconcileJob(pool, nil, NewS3Backend(srv.URL, "key", "secret", "files", "auto", true), "",
-				func(string) string { return "files" }, nil, nil, 1)
+				func(string) string { return "files" }, nil, nil)
 			var r ReconcileResult
 			err := job.checkS3Dangling(t.Context(), &r)
 			if (err != nil) != tc.kept {
@@ -113,7 +113,7 @@ func TestS3DanglingChecksEveryBucket(t *testing.T) {
 			return "gone"
 		}
 		return "files"
-	}, nil, nil, 1)
+	}, nil, nil)
 	var r ReconcileResult
 	err := job.checkS3Dangling(t.Context(), &r)
 	if err == nil || strings.Count(err.Error(), "bucket ") != 1 || !strings.Contains(err.Error(), "bucket gone, records kept") {

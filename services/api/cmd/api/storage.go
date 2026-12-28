@@ -39,7 +39,7 @@ func newStorageBackends(cfg *config.Config) storageBackends {
 func (b storageBackends) store(pool *pgxpool.Pool, cfg *config.Config, target string, settingsStore *settings.SettingsStore) *shadowfs.UnifiedShadowFS {
 	store := shadowfs.NewUnifiedShadowFS(pool, b.local, b.s3, target,
 		cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), settingsStore,
-		cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
+		cfg.MaxUserStorageBytes,
 		cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
 	store.LibraryDirs = reservedLibraryDirs(cfg)
 	store.AllowStorageMismatch = cfg.AllowStorageMismatch

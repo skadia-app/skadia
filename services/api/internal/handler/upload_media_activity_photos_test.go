@@ -180,7 +180,7 @@ func TestUploadMediaAutoAssignReportsStorageQuotaExceededStatus(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, db, userID)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, "", "", "")
 	h := &Handler{
 		DB:            db,
 		ShadowFS:      fs,

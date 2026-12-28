@@ -47,7 +47,7 @@ type sportImport struct {
 func newSportImport(t *testing.T) *sportImport {
 	db := &database.DB{Pool: testdb.Open(t)}
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	return &sportImport{T: t, db: db, fs: fs, user: insertStravaTestUser(t, db)}
 }
 

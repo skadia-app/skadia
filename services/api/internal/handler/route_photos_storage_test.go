@@ -228,7 +228,7 @@ func newRoutePhotoStorageTestFS(t *testing.T, pool *pgxpool.Pool, target string)
 	default:
 		t.Fatalf("unknown target backend %q", target)
 	}
-	return shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "skadia-originals", "", "skadia-originals")
+	return shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "skadia-originals", "", "skadia-originals")
 }
 
 func newRoutePhotoStreamRequest(userID, routeID, photoID, variant string) *http.Request {

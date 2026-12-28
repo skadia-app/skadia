@@ -76,7 +76,7 @@ func consumeTestEmailCooldown(ctx context.Context, h *Handler, adminID string) (
 // Also includes a "_meta" envelope with read-only server-side context that is
 // env-only (not settable via PUT /settings).
 func (h *Handler) AdminGetSettings(w http.ResponseWriter, r *http.Request) {
-	all := h.Settings.GetAll()
+	all := h.Settings.GetAll(r.Context())
 
 	// Mask encrypted values: replace plaintext with "***" for the API response,
 	// but preserve empty secrets so unauthenticated SMTP relays don't look as if

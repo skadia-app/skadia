@@ -428,7 +428,7 @@ func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) 
 	e := newIVEnv(t)
 	e.setSwitch(false)
 	storeDir := t.TempDir()
-	ufs := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	ufs := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	e.svc.ShadowFS = ufs
 
 	gear, err := e.db.CreateGear(e.ctx, e.user, &model.GearCreate{Name: "Triathlon Bike", Type: "bike"})

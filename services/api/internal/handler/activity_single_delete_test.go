@@ -45,7 +45,7 @@ func newSingleDeleteFixture(t *testing.T, maxConns int32) singleDeleteFixture {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, user) })
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	return singleDeleteFixture{pool, &Handler{DB: &database.DB{Pool: pool}, ShadowFS: fs}, user}
 }
 

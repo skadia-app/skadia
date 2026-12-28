@@ -60,7 +60,7 @@ func TestImportFileBytes_MonitoringFITRoutedToHealthTables(t *testing.T) {
 	// Wire ShadowFS with a local backend — mirrors the pattern from
 	// services/api/internal/shadowfs/shadowfs_test.go.
 	localBackend := shadowfs.NewLocalBackend(filepath.Join(tmpDir, "shadow"))
-	fs := shadowfs.NewUnifiedShadowFS(pool, localBackend, nil, "local", tmpDir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, localBackend, nil, "local", tmpDir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 
 	h := &Handler{DB: db, ShadowFS: fs}
 

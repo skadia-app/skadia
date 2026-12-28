@@ -150,7 +150,7 @@ func TestMetadataSidecarFollowsFinalGear(t *testing.T) {
 				e := newIVEnv(t)
 				e.setSwitch(false)
 				dir := t.TempDir()
-				fs := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+				fs := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 				e.svc.ShadowFS = fs
 				original := detailImportData(false)
 				body := []byte("synthetic original recording")

@@ -79,7 +79,7 @@ func TestUpdateActivityEmptyPUTRefreshesSidecarAndFilePath(t *testing.T) {
 	})
 	localFS := shadowfs.NewUnifiedShadowFS(
 		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
-		basePath, shadowfs.NewSchemaRenderer(), settingsStore, 0, 0, "", "", "",
+		basePath, shadowfs.NewSchemaRenderer(), settingsStore, 0, "", "", "",
 	)
 	h := &Handler{
 		DB:          db,
@@ -188,7 +188,7 @@ func TestApplyRulesToActivityReconcilesPartialFailure(t *testing.T) {
 
 	localFS := shadowfs.NewUnifiedShadowFS(
 		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
-		basePath, shadowfs.NewSchemaRenderer(), nil, 0, 0, "", "", "",
+		basePath, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "",
 	)
 	h := &Handler{
 		DB:          db,
@@ -288,7 +288,7 @@ func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
 	basePath := t.TempDir()
 	localFS := shadowfs.NewUnifiedShadowFS(
 		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
-		basePath, shadowfs.NewSchemaRenderer(), nil, 0, 0, "", "", "",
+		basePath, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "",
 	)
 	h := &Handler{
 		DB:          db,

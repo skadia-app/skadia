@@ -321,7 +321,7 @@ func TestActivitiesImporterMultisportDateFilterGearAndDeferredShadowFS(t *testin
 	}
 
 	storeDir := t.TempDir()
-	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	fs := &countingShadowFS{ShadowFS: ufs}
 	svc := importer.NewService(db, fs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
@@ -608,7 +608,7 @@ func TestActivitiesImporterSkipsNonActivityFITsWithoutImportLogRows(t *testing.T
 	)
 
 	storeDir := t.TempDir()
-	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	svc := importer.NewService(db, ufs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
 	t.Cleanup(svc.Close)

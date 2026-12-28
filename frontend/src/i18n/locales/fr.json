@@ -1816,12 +1816,6 @@
       "title": "Vue d'ensemble du stockage",
       "backend": "Backend",
       "basePath": "Chemin de base",
-      "keepVersions": "Conserver les versions",
-      "keepVersionsValues": {
-        "all": "Tout conserver",
-        "delete": "Supprimer",
-        "latest": "Conserver la dernière"
-      },
       "syncEnabled": "Sync active",
       "yes": "Oui",
       "no": "Non",
@@ -2089,13 +2083,19 @@
         "hint": "Photos par route. 0 = illimité."
       },
       "keepVersions": {
-        "label": "Conservation des versions",
-        "hint": "Détermine combien de versions de fichiers sont conservées.",
-        "warnDelete": "Toutes les anciennes versions seront supprimées définitivement.",
+        "label": "Versions précédentes des fichiers",
+        "unknown": "Inconnu",
+        "env": "Réglage imposé par {{envVar}} (verrouillé)",
+        "db": "Réglage de la base de données",
+        "default": "Valeur par défaut",
+        "noSource": "Source inconnue",
+        "paused": "Le nettoyage automatique des versions est en pause.",
+        "hint": "Ce choix vaut pour tous les comptes et uniquement pour les originaux des activités, les photos, les vidéos et leurs aperçus remplacés à l’avenir. Les versions déjà archivées ou restaurées restent protégées. Le rapprochement quotidien ou manuel n’appliquera ce choix qu’après l’activation du nettoyage.",
+        "warnDelete": "L’enregistrement ne supprime rien. Une fois le nettoyage activé, ce choix peut entraîner la suppression définitive de versions précédentes lors du rapprochement.",
         "options": {
-          "0": "Aucune (supprimer immédiatement)",
-          "1": "Conserver la dernière version",
-          "-1": "Conserver toutes les versions"
+          "0": "N’en conserver aucune",
+          "1": "Conserver uniquement la dernière",
+          "-1": "Tout conserver"
         }
       },
       "validationUpload": {

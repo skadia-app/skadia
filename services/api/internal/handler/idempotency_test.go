@@ -32,7 +32,7 @@ func newIdempotencyTestHandler(t *testing.T) (*Handler, *database.DB) {
 		"limits.max_upload_bytes": "52428800",
 	})
 	dir := t.TempDir()
-	sfs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	sfs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	imp := importer.NewService(db, sfs, nil)
 	h := &Handler{
 		DB:            db,

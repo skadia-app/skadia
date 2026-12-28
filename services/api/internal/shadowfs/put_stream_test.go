@@ -55,7 +55,7 @@ func TestUnifiedShadowFSPutStreamLocalCommitsAfterStorageSuccess(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("streamed restore content")
 
@@ -87,7 +87,7 @@ func TestUnifiedShadowFSPutStreamLocalDeletesTempOnHashMismatch(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("restore content")
 	entry := putStreamActivityEntry(userID, content)
@@ -190,7 +190,7 @@ func TestUnifiedShadowFSPutStreamS3UsesMultipartNotPutBytesForLargeRestore(t *te
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	backend := &recordingStreamingBackend{}
-	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 0, "library", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("large restore placeholder")
 
@@ -217,7 +217,7 @@ func TestUnifiedShadowFSPutDelegatesToPutStream(t *testing.T) {
 	pool := testdb.Open(t)
 	base := t.TempDir()
 	backend := &recordingStreamingBackend{}
-	fs := NewUnifiedShadowFS(pool, backend, nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, backend, nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("small put content")
 	entry := putStreamActivityEntry(userID, content)
@@ -250,7 +250,7 @@ func testDistinctUploads(t *testing.T, entry FileEntry, prehash bool) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
 	backend := &recordingStreamingBackend{}
-	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 0, "library", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("uploaded content")
 	parentType := "marker"
@@ -294,7 +294,7 @@ func TestEditSidecarFollowsTheStorageTarget(t *testing.T) {
 	userID := createPutStreamTestUser(t)
 	parentType, parentID := "activity", uuid.NewString()
 	for _, target := range []string{"s3", "local"} {
-		store := NewUnifiedShadowFS(pool, NewLocalBackend(base), NewLocalBackend(objects), target, base, NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+		store := NewUnifiedShadowFS(pool, NewLocalBackend(base), NewLocalBackend(objects), target, base, NewSchemaRenderer(), nil, 0, "library", "", "")
 		content := []byte("edits stored in " + target)
 		rec, err := store.Put(t.Context(), FileEntry{
 			UserID: userID, FileType: "edit", ContentType: "application/json", FileName: "edits.json",
@@ -320,7 +320,7 @@ func TestUnifiedShadowFSStreamExportFilesDoesNotApplySingleZipCap(t *testing.T) 
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("small blob with large logical metadata")
 
@@ -351,7 +351,7 @@ func TestUnifiedShadowFSStreamToZipKeepsSingleZipCap(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	content := []byte("small blob with large logical metadata")
 
@@ -389,7 +389,7 @@ func TestUnifiedExportUsesCanonicalOriginalAndCompanionPaths(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createPutStreamTestUser(t)
 	firstEntry := putStreamActivityEntry(userID, []byte("archived original"))
 	firstEntry.FileName = "earlier.fit"

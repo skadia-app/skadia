@@ -88,7 +88,7 @@ func TestUploadRoutePhotoQuotaExceededReturns507(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, "", "", "")
 	h := &Handler{DB: db, ShadowFS: fs}
 	routeID := insertTestRoute(t, h, userID)
 

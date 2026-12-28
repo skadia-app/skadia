@@ -21,7 +21,7 @@ func testUnifiedStore(t *testing.T, pool *pgxpool.Pool) (*UnifiedShadowFS, strin
 	t.Helper()
 	dir := t.TempDir()
 	localBE := NewLocalBackend(dir)
-	fs := NewUnifiedShadowFS(pool, localBE, nil, "local", dir, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, localBE, nil, "local", dir, NewSchemaRenderer(), nil, 0, "", "", "")
 	return fs, dir
 }
 
@@ -127,7 +127,7 @@ func TestUnifiedShadowFSLiveQuotaUsesSettingsStore(t *testing.T) {
 	})
 
 	setShadowFSSetting(t, store, "limits.max_user_storage_bytes", "0")
-	fs := NewUnifiedShadowFS(pool, localBE, nil, "local", dir, NewSchemaRenderer(), store, 1, 1, "", "", "")
+	fs := NewUnifiedShadowFS(pool, localBE, nil, "local", dir, NewSchemaRenderer(), store, 1, "", "", "")
 	if _, err := fs.Put(ctx, testQuotaEntry(userID, "activity", "unlimited.fit", "quota-live-1", 5), bytes.NewReader([]byte("hello"))); err != nil {
 		t.Fatalf("Put with live 0 quota should succeed: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestUnifiedShadowFSQuotaErrorIsTyped(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	dir := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(dir), nil, "local", dir, NewSchemaRenderer(), nil, 1, 1, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(dir), nil, "local", dir, NewSchemaRenderer(), nil, 1, "", "", "")
 
 	_, err := fs.Put(ctx, testQuotaEntry(userID, "activity", "too-big.fit", "quota-typed-1", 5), bytes.NewReader([]byte("hello")))
 	if !errors.Is(err, ErrQuotaExceeded) {
@@ -157,7 +157,7 @@ func TestUnifiedShadowFSThumbPreviewStillBypassQuota(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	dir := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(dir), nil, "local", dir, NewSchemaRenderer(), nil, 1, 1, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(dir), nil, "local", dir, NewSchemaRenderer(), nil, 1, "", "", "")
 
 	if _, err := fs.Put(ctx, testQuotaEntry(userID, "thumb", "thumb.jpg", "quota-thumb-1", 5), bytes.NewReader([]byte("thumb"))); err != nil {
 		t.Fatalf("thumb Put should bypass quota: %v", err)

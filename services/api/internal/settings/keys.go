@@ -463,11 +463,10 @@ var AllKeys = []KeyDef{
 		Validate: nonNegativeInt64("limits.max_route_photos_per_route"),
 	},
 	{
-		Key: "library.keep_versions", EnvVar: "LIBRARY_KEEP_VERSIONS", Default: "1", Encrypted: false, Group: "library",
+		Key: keepVersionsKey, EnvVar: "LIBRARY_KEEP_VERSIONS", Default: "1", Encrypted: false, Group: "library",
 		Validate: func(v string) error {
-			n, err := strconv.Atoi(v)
-			if err != nil || (n != -1 && n != 0 && n != 1) {
-				return fmt.Errorf("library.keep_versions must be -1, 0, or 1; got %q", v)
+			if v != "-1" && v != "0" && v != "1" {
+				return fmt.Errorf("library.keep_versions must be -1, 0, or 1")
 			}
 			return nil
 		},

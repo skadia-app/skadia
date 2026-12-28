@@ -47,7 +47,7 @@ func TestRestoredActivityKeepsItsEdits(t *testing.T) {
 		},
 	}))
 	dir := t.TempDir()
-	store := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	store := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	result, err := (&Engine{DB: pool, ShadowFS: store}).RunImport(t.Context(), ImportInput{Source: src, TargetUserID: userID})
 	if err != nil {
 		t.Fatal(err)

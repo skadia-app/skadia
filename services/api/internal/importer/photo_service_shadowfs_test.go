@@ -91,7 +91,7 @@ func TestProcessPhotoReplacementNetsOldOriginalForQuota(t *testing.T) {
 	small := encodeJPEGImage(t, photoPatternImage(120, 120), 90)
 	large := encodeJPEGImage(t, photoPatternImage(240, 240), 90)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, int64(len(large)+1), "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, int64(len(large)+1), "", "", "")
 	svc := NewService(db, fs, nil)
 
 	created, err := svc.ProcessPhoto(ctx, userID, activityID, small, PhotoMetadata{
@@ -1185,19 +1185,17 @@ func TestResolveQueuedPhotoRestoresDuplicateEnrichmentWhenQueueResolveFails(t *t
 func TestResolveQueuedPhotoRestoresReplacementWhenQueueResolveFails(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		keepVersions  int
 		changeQueue   string
 		wantQueue     string
 		wantRejection string
 	}{
-		{"zero_retention", 0, "", "pending", "forced queue resolve failure"},
-		{"keep_version", 1, "", "pending", "forced queue resolve failure"},
-		{"dismissed_before_acknowledgement", 0, "dismissed", "dismissed", "photo queue item is no longer pending"},
-		{"deleted_before_acknowledgement", 0, "deleted", "missing", "photo queue item is no longer pending"},
+		{"failed_acknowledgement", "", "pending", "forced queue resolve failure"},
+		{"dismissed_before_acknowledgement", "dismissed", "dismissed", "photo queue item is no longer pending"},
+		{"deleted_before_acknowledgement", "deleted", "missing", "photo queue item is no longer pending"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			svc, pool, userID, activityID := newPhotoServiceStorageFixtureWithRetention(t, "local", tc.keepVersions)
+			svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
 			setPhotoPhashThreshold(t, pool, userID, 64)
 
 			small := encodeJPEGImage(t, photoPatternImage(2600, 2600), 90)
@@ -1303,7 +1301,7 @@ func TestResolveQueuedPhotoRestoresReplacementWhenQueueResolveFails(t *testing.T
 
 func TestResolveQueuedPhotoReplacementFinishesAfterAcknowledgement(t *testing.T) {
 	ctx := context.Background()
-	svc, pool, userID, activityID := newPhotoServiceStorageFixtureWithRetention(t, "local", 0)
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
 	setPhotoPhashThreshold(t, pool, userID, 64)
 	created, err := svc.ProcessPhoto(ctx, userID, activityID, encodeJPEGImage(t, photoPatternImage(120, 120), 90), PhotoMetadata{
 		OriginalFilename: "ack-small.jpg", ContentType: "image/jpeg",
@@ -1334,9 +1332,9 @@ func TestResolveQueuedPhotoReplacementFinishesAfterAcknowledgement(t *testing.T)
 	if newFileID == oldFileID || !bytes.Equal(readQueuedPhotoFixtureFile(t, svc.ShadowFS, userID, newFileID), large) {
 		t.Fatal("resolved replacement did not keep the new original")
 	}
-	var oldExists bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM user_files WHERE id=$1 AND user_id=$2)`, oldFileID, userID).Scan(&oldExists); err != nil || oldExists {
-		t.Fatalf("zero retention must retire the old original after acknowledgement: exists=%t, err=%v", oldExists, err)
+	var archived bool
+	if err := pool.QueryRow(ctx, `SELECT status = 'archived' AND replaced_by = $3 FROM user_files WHERE id=$1 AND user_id=$2`, oldFileID, userID, newFileID).Scan(&archived); err != nil || !archived {
+		t.Fatalf("old original after acknowledgement: archived=%t, err=%v", archived, err)
 	}
 	if len(publisher.events) != 1 || publisher.events[0].FileID != newFileID {
 		t.Fatalf("replacement must publish exactly one event for its current file, got %v", publisher.events)
@@ -1365,7 +1363,7 @@ func TestResolveQueuedPhotoNetsQueuedFileForQuota(t *testing.T) {
 	activityID := insertImporterPhotoTestActivity(t, db, userID)
 	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 90, G: 120, B: 210, A: 255}, 90)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, int64(len(body)+1), "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, int64(len(body)+1), "", "", "")
 	svc := NewService(db, fs, nil)
 
 	queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, PhotoMetadata{
@@ -1709,11 +1707,6 @@ func newPhotoServiceStorageFixture(t *testing.T) (*Service, *pgxpool.Pool, strin
 
 func newPhotoServiceStorageFixtureForTarget(t *testing.T, target string) (*Service, *pgxpool.Pool, string, string) {
 	t.Helper()
-	return newPhotoServiceStorageFixtureWithRetention(t, target, 1)
-}
-
-func newPhotoServiceStorageFixtureWithRetention(t *testing.T, target string, keepVersions int) (*Service, *pgxpool.Pool, string, string) {
-	t.Helper()
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
 	userID := insertImporterPhotoTestUser(t, pool)
@@ -1729,7 +1722,7 @@ func newPhotoServiceStorageFixtureWithRetention(t *testing.T, target string, kee
 	default:
 		t.Fatalf("unknown target backend %q", target)
 	}
-	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, keepVersions, 0, "skadia-originals", "", "skadia-originals")
+	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "skadia-originals", "", "skadia-originals")
 	return NewService(db, fs, nil), pool, userID, activityID
 }
 

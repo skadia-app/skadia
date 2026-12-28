@@ -42,7 +42,7 @@ func TestReconcileTempKeepsRegistrations(t *testing.T) {
 		}
 	}
 	write("_temp/stale.fit")
-	j := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, -1)
+	j := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil)
 	var report ReconcileResult
 	if err := j.checkTempCleanup(t.Context(), &report); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestReconcileLegacyLocalPaths(t *testing.T) {
 	}
 	insert("track.fit")
 	insert(filepath.Join(t.TempDir(), "outside.fit"))
-	job := NewReconcileJob(pool, u.local, nil, base, nil, NewSchemaRenderer(), nil, -1)
+	job := NewReconcileJob(pool, u.local, nil, base, nil, NewSchemaRenderer(), nil)
 	report, err := job.Run(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -99,73 +99,5 @@ func TestReconcileLegacyLocalPaths(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM user_files WHERE user_id=$1", id).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("registrations = %d, err = %v", count, err)
-	}
-}
-
-func TestReconcileArchiveRemovalFailure(t *testing.T) {
-	pool := testdb.Open(t)
-	u, base := testUnifiedStore(t, pool)
-	id := createShadowFSTestUser(t, pool)
-	blocked := filepath.Join(base, "blocked")
-	if err := os.Mkdir(blocked, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"blocked/child", "ready"} {
-		if err := os.WriteFile(filepath.Join(base, name), []byte("sample"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, path := range []string{blocked, filepath.Join(base, "ready"), "gone"} {
-		storageSQL(t, pool, `INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,status,parent_id)
-		 VALUES($1,'local',$2,'media','sample.jpg','image/jpeg',6,'archived',$1)`, id, path)
-	}
-	job := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, 0)
-	var report ReconcileResult
-	if err := job.checkArchivedVersionCleanup(t.Context(), &report); err == nil || report.ArchivedCleaned != 2 {
-		t.Fatalf("removed %d, error %v", report.ArchivedCleaned, err)
-	}
-	var left string
-	if err := pool.QueryRow(t.Context(), "SELECT storage_path FROM user_files WHERE user_id=$1", id).Scan(&left); err != nil || left != blocked {
-		t.Fatalf("remaining archive = %q, err = %v", left, err)
-	}
-	if _, err := os.Stat(filepath.Join(base, "ready")); !os.IsNotExist(err) {
-		t.Fatalf("archive still present: %v", err)
-	}
-	if err := os.Remove(filepath.Join(blocked, "child")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(blocked); err != nil {
-		t.Fatal(err)
-	}
-	if err := job.checkArchivedVersionCleanup(t.Context(), &report); err != nil || report.ArchivedCleaned != 3 {
-		t.Fatalf("retry: %d, error %v", report.ArchivedCleaned, err)
-	}
-}
-
-func TestReconcileArchiveChangedOrClaimed(t *testing.T) {
-	pool := storageTestPool(t)
-	u, base := testUnifiedStore(t, pool)
-	storageSQL(t, pool, `CREATE TEMP TABLE users(id uuid PRIMARY KEY,purge_started_at timestamptz);
- INSERT INTO users VALUES(gen_random_uuid(),now()),(gen_random_uuid(),NULL);
- INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,status,parent_id)
- SELECT id,'local',CASE WHEN purge_started_at IS NULL THEN 'changed' ELSE 'claimed' END,'media','sample.jpg','image/jpeg',6,'archived',id FROM users;
- CREATE FUNCTION pg_temp.skip_changed() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF OLD.storage_path='changed' THEN RETURN NULL; END IF; RETURN OLD; END $$;
- CREATE TRIGGER skip_changed BEFORE DELETE ON user_files FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_changed()`)
-	file := filepath.Join(base, "claimed")
-	if err := os.WriteFile(file, []byte("sample"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	job := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, 0)
-	var r ReconcileResult
-	if err := job.checkArchivedVersionCleanup(t.Context(), &r); err != nil || r.ArchivedCleaned != 0 {
-		t.Fatalf("cleaned=%d error=%v", r.ArchivedCleaned, err)
-	}
-	if _, err := os.Stat(file); err != nil {
-		t.Fatal(err)
-	}
-	var left int
-	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM user_files").Scan(&left); err != nil || left != 2 {
-		t.Fatalf("remaining=%d error=%v", left, err)
 	}
 }

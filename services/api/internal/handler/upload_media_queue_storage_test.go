@@ -71,5 +71,5 @@ func newUploadMediaQueueStorageFS(t *testing.T, pool *pgxpool.Pool, target strin
 	default:
 		t.Fatalf("unknown target backend %q", target)
 	}
-	return shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "skadia-originals", "", "skadia-originals")
+	return shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "skadia-originals", "", "skadia-originals")
 }

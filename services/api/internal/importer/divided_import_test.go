@@ -80,7 +80,7 @@ func (e *ivEnv) divideNew(meta ImportMetadata) (ids []string) {
 // of the hike.
 func (e *ivEnv) storesFiles() func(context.Context) (string, error) {
 	dir := e.t.TempDir()
-	files := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	files := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	e.svc.ShadowFS = files
 	return func(ctx context.Context) (string, error) {
 		rec, err := files.Put(ctx, shadowfs.FileEntry{

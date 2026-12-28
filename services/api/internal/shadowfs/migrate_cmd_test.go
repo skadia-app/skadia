@@ -716,7 +716,7 @@ func TestUnifiedShadowFSPutRejectsActiveMaintenanceMode(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 
 	setMigrateStorageMaintenance(t, pool, "storage migration in progress")
 
@@ -753,7 +753,7 @@ func TestUnifiedShadowFSDeleteRejectsActiveMaintenanceMode(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	content := []byte("delete me")
 
 	rec, err := fs.Put(ctx, FileEntry{
@@ -797,7 +797,7 @@ func TestUnifiedShadowFSPutCompanionRejectsActiveMaintenanceMode(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	content := []byte("primary bytes")
 
 	rec, err := fs.Put(ctx, FileEntry{
@@ -839,7 +839,7 @@ func TestUnifiedShadowFSPutCompanionAtRejectsActiveMaintenanceMode(t *testing.T)
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 
 	setMigrateStorageMaintenance(t, pool, "storage migration in progress")
 
@@ -857,7 +857,7 @@ func TestUnifiedShadowFSArchiveRejectsActiveMaintenanceMode(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := createShadowFSTestUser(t, pool)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	content := []byte("archive me")
 
 	rec, err := fs.Put(ctx, FileEntry{

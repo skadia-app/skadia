@@ -61,7 +61,7 @@ func newFUEnv(t *testing.T) *fuEnv {
 	e.exec(`INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, threshold_speed_mps) VALUES ($1, 1, 0, 'speed', 3.5)`, e.userID)
 	e.exec(`UPDATE users SET ftp_w = 250 WHERE id = $1`, e.userID)
 	dir := t.TempDir()
-	e.h.ShadowFS = shadowfs.NewUnifiedShadowFS(e.pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	e.h.ShadowFS = shadowfs.NewUnifiedShadowFS(e.pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	e.h.PMC = &pmc.Service{DB: e.h.DB}
 	e.h.BestEfforts = &bestefforts.Service{Store: e.h.DB}
 	e.h.Stage1Deps = &enrichment.Stage1Deps{Weather: &e.weather, Geocoder: fuGeocoder{}}

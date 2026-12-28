@@ -361,7 +361,7 @@ func TestUploadActivityPhotoQuotaExceededReturns507(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, db, userID)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, "", "", "")
 	h := &Handler{
 		DB:            db,
 		ShadowFS:      fs,
@@ -448,7 +448,7 @@ func newActivityPhotoStorageTestFS(t *testing.T, pool *pgxpool.Pool) shadowfs.Sh
 	t.Helper()
 	dir := t.TempDir()
 	local := shadowfs.NewLocalBackend(dir)
-	return shadowfs.NewUnifiedShadowFS(pool, local, nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	return shadowfs.NewUnifiedShadowFS(pool, local, nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 }
 
 func newPhotoUploadRequest(t *testing.T, userID, activityID, filename string, data []byte) *http.Request {

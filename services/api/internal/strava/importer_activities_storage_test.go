@@ -176,7 +176,7 @@ func TestStravaCSVOnlyDuplicateNeedsNoStorage(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertStravaTestUser(t, db)
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	data := []byte("Activity ID,Activity Date,Activity Type,Activity Name,Filename,Elapsed Time\n101,\"13.08.2019, 09:00:00\",Ride,Training,,3600\n")

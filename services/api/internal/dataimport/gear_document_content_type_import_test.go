@@ -177,7 +177,7 @@ func TestGearDocumentImportReadsFileFromUnifiedShadowFS(t *testing.T) {
 
 	dir := t.TempDir()
 	eng := newEngine(pool)
-	eng.ShadowFS = shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	eng.ShadowFS = shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	result, err := eng.RunImport(context.Background(), ImportInput{
 		Source:       openZipSource(t, zipPath),
 		TargetUserID: userID,

@@ -53,7 +53,7 @@ func TestActivitiesImportRepeatedMetricColumns(t *testing.T) {
 				t.Fatal(err)
 			}
 			storageDir := t.TempDir()
-			fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+			fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 			svc := importer.NewService(db, fs, nil)
 			defer svc.Close()
 			result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{Source: NewDirSource(dir), DB: db, UserID: userID, ImportService: svc, ShadowFS: fs, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}})

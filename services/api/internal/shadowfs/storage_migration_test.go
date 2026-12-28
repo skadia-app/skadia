@@ -48,7 +48,7 @@ func TestMigrateStorageRejectsMismatchBeforeWrites(t *testing.T) {
 				return 404
 			})
 			base := t.TempDir()
-			store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, name, base, nil, nil, 1, 0, "files", "", "")
+			store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, name, base, nil, nil, 0, "files", "", "")
 			for _, dry := range []bool{false, true} {
 				opts := MigrationOptions{DryRun: dry, Workers: 1, BatchSize: 1}
 				err := store.RunMigrateStorage(t.Context(), opts, StorageCheck{})
@@ -87,7 +87,7 @@ func TestMigrateStorageOverride(t *testing.T) {
 		return 404
 	})
 	base := t.TempDir()
-	store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, "s3", base, nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, "s3", base, nil, nil, 0, "files", "", "")
 	opts := MigrationOptions{DryRun: true, Workers: 1, BatchSize: 1}
 	check := StorageCheck{AllowMismatch: true}
 	if err := store.RunMigrateStorage(t.Context(), opts, check); !errors.Is(err, ErrBucketUnreachable) {
@@ -125,7 +125,7 @@ func TestStorageBackendSwitchAfterMigration(t *testing.T) {
 	defer srv.Close()
 	be := NewS3Backend(srv.URL, "test", "test", "files", "auto", true)
 	for _, target := range []string{"s3", "local"} {
-		store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, target, base, nil, nil, 1, 0, "files", "", "")
+		store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, target, base, nil, nil, 0, "files", "", "")
 		if err := store.CheckStorage(t.Context(), StorageCheck{}); err == nil {
 			t.Fatalf("accepted unmigrated %s", target)
 		}
@@ -160,7 +160,7 @@ func TestMigrateStorageUnreachableSource(t *testing.T) {
 		return 200
 	})
 	base := t.TempDir()
-	store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, "local", base, nil, nil, 1, 0, "files", "tracks", "")
+	store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, "local", base, nil, nil, 0, "files", "tracks", "")
 	for _, dry := range []bool{true, false} {
 		err := store.RunMigrateStorage(t.Context(), MigrationOptions{DryRun: dry, Workers: 1, BatchSize: 1}, StorageCheck{AllowMismatch: true})
 		if !errors.Is(err, ErrBucketUnreachable) || !strings.Contains(err.Error(), "tracks") || !strings.Contains(err.Error(), "permission denied") {

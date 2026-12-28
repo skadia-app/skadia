@@ -1816,12 +1816,6 @@
       "title": "Resumen de almacenamiento",
       "backend": "Backend",
       "basePath": "Ruta base",
-      "keepVersions": "Conservar versiones",
-      "keepVersionsValues": {
-        "all": "Conservar todas",
-        "delete": "Eliminar",
-        "latest": "Conservar la última"
-      },
       "syncEnabled": "Sync activa",
       "yes": "Sí",
       "no": "No",
@@ -2089,13 +2083,19 @@
         "hint": "Fotos por ruta. 0 = ilimitado."
       },
       "keepVersions": {
-        "label": "Retención de versiones",
-        "hint": "Define cuántas versiones de archivo se conservan.",
-        "warnDelete": "Todas las versiones anteriores se eliminarán permanentemente.",
+        "label": "Versiones anteriores de archivos",
+        "unknown": "Desconocido",
+        "env": "Valor fijado por {{envVar}} (bloqueado)",
+        "db": "Configuración de la base de datos",
+        "default": "Valor predeterminado",
+        "noSource": "Origen desconocido",
+        "paused": "La limpieza automática de versiones está en pausa.",
+        "hint": "Esta opción se aplica a todas las cuentas y solo a los originales de actividades, fotos, vídeos y vistas previas que se sustituyan en el futuro. Las versiones ya archivadas o restauradas siguen protegidas. La reconciliación diaria o manual solo aplicará esta opción cuando se active la limpieza.",
+        "warnDelete": "Guardar no elimina nada. Una vez activada la limpieza, con esta opción la reconciliación podrá eliminar versiones anteriores de forma permanente.",
         "options": {
-          "0": "Ninguna (eliminar al instante)",
-          "1": "Conservar última versión",
-          "-1": "Conservar todas las versiones"
+          "0": "No conservar ninguna",
+          "1": "Conservar solo la última",
+          "-1": "Conservar todas"
         }
       },
       "validationUpload": {

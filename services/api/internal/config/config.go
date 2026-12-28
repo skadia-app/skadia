@@ -50,7 +50,6 @@ type Config struct {
 	StorageMode           string // "local", "s3-local-garage", or "s3-external"
 	StorageBackend        string // "local" (default) or "s3"
 	LibraryBasePath       string // e.g. /data/library
-	LibraryKeepVersions   int    // 0=delete, 1=keep last, -1=keep all
 	AllowStorageMismatch  bool
 	LibrarySyncEnabled    bool
 	LibrarySyncAutoImport bool
@@ -246,7 +245,6 @@ func Load() (*Config, error) {
 		StorageMode:           strings.TrimSpace(os.Getenv("SKADIA_STORAGE_MODE")),
 		StorageBackend:        getEnvDefault("STORAGE_BACKEND", "local"),
 		LibraryBasePath:       getEnvDefault("LIBRARY_BASE_PATH", "/data/library"),
-		LibraryKeepVersions:   parseIntDefault(os.Getenv("LIBRARY_KEEP_VERSIONS"), 1),
 		AllowStorageMismatch:  os.Getenv("SKADIA_ALLOW_STORAGE_MISMATCH") == "true",
 		LibrarySyncEnabled:    os.Getenv("LIBRARY_SYNC_ENABLED") == "true",
 		LibrarySyncAutoImport: os.Getenv("LIBRARY_SYNC_AUTO_IMPORT") == "true",

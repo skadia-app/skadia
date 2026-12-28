@@ -195,7 +195,6 @@ type HandlerConfig struct {
 	LibraryDirs          shadowfs.LibraryDirs
 	LibraryBasePath      string // e.g. /data/library (local backend only)
 	StorageBackend       string // "local" or "s3"
-	KeepVersions         int    // 0=delete, 1=keep last, -1=keep all
 	AllowStorageMismatch bool
 	SyncEnabled          bool
 	LocalBE              shadowfs.StorageBackend // nil when no local backend

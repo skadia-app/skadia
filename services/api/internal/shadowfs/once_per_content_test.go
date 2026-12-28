@@ -20,7 +20,7 @@ import (
 
 // A directory stands in for the object storage. Its keys come from the content.
 func onceTestStore(t *testing.T, target, base string, backend StorageBackend, maxBytes int64) *UnifiedShadowFS {
-	return NewUnifiedShadowFS(testdb.Open(t), backend, backend, target, base, NewSchemaRenderer(), nil, 1, maxBytes, "library", "", "")
+	return NewUnifiedShadowFS(testdb.Open(t), backend, backend, target, base, NewSchemaRenderer(), nil, maxBytes, "library", "", "")
 }
 
 func countFiles(t *testing.T, base string) int {
@@ -117,7 +117,7 @@ func testPutOncePerContent(t *testing.T, target string) {
 	if err := os.Rename(moved, stored); err != nil {
 		t.Fatal(err)
 	}
-	unconfigured := NewUnifiedShadowFS(pool, nil, nil, target, base, NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+	unconfigured := NewUnifiedShadowFS(pool, nil, nil, target, base, NewSchemaRenderer(), nil, 0, "library", "", "")
 	if rec, err := unconfigured.Put(t.Context(), entry(userID, "health"), bytes.NewReader(content)); err == nil {
 		t.Errorf("a file in a storage that is not configured counts as stored: %s", rec.ID)
 	}

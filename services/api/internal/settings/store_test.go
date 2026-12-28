@@ -102,7 +102,7 @@ func TestGet_UnknownKey(t *testing.T) {
 func TestGetAll_GroupedBySection(t *testing.T) {
 	s := newTestStore(t)
 
-	result := s.GetAll()
+	result := s.GetAll(t.Context())
 
 	expectedSections := []string{
 		"smtp",
@@ -228,7 +228,7 @@ func TestValidation_ValidKeepVersions(t *testing.T) {
 		}
 	}
 
-	invalidValues := []string{"2", "-2", "10", "abc"}
+	invalidValues := []string{"2", "-2", "10", "abc", "", "+1", "-0", "00"}
 	for _, v := range invalidValues {
 		if err := kd.Validate(v); err == nil {
 			t.Errorf("expected error for keep_versions=%q, got nil", v)

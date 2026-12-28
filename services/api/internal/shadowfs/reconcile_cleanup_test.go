@@ -34,7 +34,7 @@ func TestReconcileTempCheckFailureContinues(t *testing.T) {
 			}
 		}
 	}
-	j := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, -1)
+	j := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil)
 	var r ReconcileResult
 	if err := j.checkTempCleanup(t.Context(), &r); err == nil || r.TempCleaned != 1 {
 		t.Fatalf("count=%d error=%v", r.TempCleaned, err)
@@ -54,7 +54,7 @@ func (vanishedTempFile) Info() (fs.FileInfo, error) { return nil, fs.ErrNotExist
 func TestReconcileTempGoneOrBroken(t *testing.T) {
 	pool := testdb.Open(t)
 	u, base := testUnifiedStore(t, pool)
-	job := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil, -1)
+	job := NewReconcileJob(pool, u.local, nil, base, nil, nil, nil)
 	const rel = "_temp/file"
 	path := filepath.Join(base, rel)
 	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {

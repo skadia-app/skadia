@@ -31,6 +31,7 @@ const dashboardData = {
   backend: 'local',
   base_path: '/data/skadia',
   keep_versions: 1,
+  keep_versions_setting: { source: 'default', value: '1' },
   sync_enabled: true,
   users: [],
   type_counts: {},
@@ -56,6 +57,18 @@ describe('AdminStorageDashboard error fallbacks', () => {
         return Promise.reject(new Error('API error 500: {"detail":"stack trace"}'))
       return Promise.resolve({})
     })
+  })
+
+  it('shows the locking source and paused cleanup for an unknown choice', async () => {
+    apiClientMock.mockResolvedValueOnce({
+      ...dashboardData,
+      keep_versions: null,
+      keep_versions_setting: { source: 'env', value: '', locked: true, invalid: true, env_var: 'EXAMPLE_FILE' },
+    })
+    renderDashboard()
+    expect(await screen.findByText(/EXAMPLE_FILE/)).toBeTruthy()
+    expect(screen.getByText('Unbekannt')).toBeTruthy()
+    expect(screen.getByText(/Versionsbereinigung ist zurzeit pausiert/)).toBeTruthy()
   })
 
   it('does not expose raw technical action errors as toast copy', async () => {

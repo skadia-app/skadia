@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
@@ -127,20 +129,29 @@ func NewSettingsStore(db *database.DB, secrets *secretstore.Ring, storageBackend
 	return s
 }
 
-// readEnvSecret reads a secret from KEY_FILE first, falling back to KEY.
-// Unlike config.getSecret it does NOT call os.Exit on file errors; it warns
-// and falls back to the direct env var instead.
-func readEnvSecret(key string) (name, value string) {
+// readEnvSecret reads KEY_FILE first. An unresolved file allows a direct
+// override except for retention, where an unreadable policy must stop cleanup.
+func readEnvSecret(kd KeyDef) (name, value string) {
+	key := kd.EnvVar
 	if filePath := os.Getenv(key + "_FILE"); filePath != "" {
 		data, err := os.ReadFile(filepath.Clean(filePath))
-		if err != nil {
-			slog.Warn("settings: secret file unreadable, falling back to env var",
-				"key", key+"_FILE", "error", err)
-		} else if v := strings.TrimSpace(string(data)); v != "" {
+		if v := strings.TrimSpace(string(data)); err == nil && v != "" {
 			return key + "_FILE", v
 		}
+		// Retention reports the failed override without logging its path.
+		if kd.Key == keepVersionsKey {
+			return key + "_FILE", ""
+		}
 		if v := os.Getenv(key); v != "" {
+			if err != nil {
+				slog.Warn("settings: secret file unreadable, falling back to env var", "key", key+"_FILE", "error", err)
+			} else {
+				slog.Warn("settings: secret file empty, falling back to env var", "key", key+"_FILE")
+			}
 			return key, v
+		}
+		if err != nil {
+			slog.Warn("settings: secret file unreadable", "key", key+"_FILE", "error", err)
 		}
 		// A configured but unresolved file is not an absent override.
 		return key + "_FILE", ""
@@ -157,7 +168,7 @@ func readEnvSecret(key string) (name, value string) {
 // empty name means that no environment variable overrides the setting.
 func envOverride(kd KeyDef) (name, value string) {
 	if kd.EnvVar != "" {
-		if name, v := readEnvSecret(kd.EnvVar); name != "" {
+		if name, v := readEnvSecret(kd); name != "" {
 			return name, v
 		}
 	}
@@ -304,6 +315,10 @@ func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
 	fresh := s.resolveRows(nil)
 	for _, kd := range AllKeys {
 		cs := fresh[kd.Key]
+		if kd.Key == keepVersionsKey && !cs.Locked {
+			fresh[kd.Key] = CachedSetting{Source: "db", Unavailable: true}
+			continue
+		}
 		if (kd.Key == "app.url" || kd.Key == "registration.mode" || kd.UnavailableDefault != "") && (cs.Source != "env" || cs.Invalid) {
 			cs.Unavailable = true
 			fresh[kd.Key] = cs
@@ -321,6 +336,15 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	raw       string
 	encrypted bool
 }) (CachedSetting, error) {
+	if kd.Key == keepVersionsKey {
+		row, found := dbRows[kd.Key]
+		return resolveKeepVersions(kd, func() (string, bool, error) {
+			if !found {
+				return "", false, pgx.ErrNoRows
+			}
+			return row.raw, row.encrypted, nil
+		}), nil
+	}
 	// 1. Env var (or a legacy name of it) takes precedence and locks the field.
 	if name, v := envOverride(kd); name != "" {
 		var validationErr error
@@ -377,8 +401,8 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	}, nil
 }
 
-// Get returns the cached setting for key. If key is unknown it returns a
-// zero CachedSetting (empty value, source "default").
+// Get reads retention live and uses the cache for other keys.
+// An unknown key returns a zero CachedSetting.
 //
 // Nil-safe: callers that were wired up before the SettingsStore existed (or
 // pass a nil store for tests that only exercise code paths unrelated to
@@ -388,6 +412,10 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 func (s *SettingsStore) Get(key string) CachedSetting {
 	if s == nil {
 		return CachedSetting{}
+	}
+
+	if key == keepVersionsKey && s.db != nil {
+		return s.KeepVersions(context.Background())
 	}
 
 	// TTL check — if stale, start a background rebuild unless one is
@@ -432,12 +460,15 @@ func (s *SettingsStore) triggerRebuild() {
 // GetAll returns all settings organised by group.
 // Encrypted values are returned in plaintext (the caller is trusted; masking
 // for API responses is the handler's responsibility).
-func (s *SettingsStore) GetAll() map[string]map[string]CachedSetting {
+func (s *SettingsStore) GetAll(ctx context.Context) map[string]map[string]CachedSetting {
 	s.mu.RLock()
 	snapshot := make(map[string]CachedSetting, len(s.cache))
 	maps.Copy(snapshot, s.cache)
 	s.mu.RUnlock()
 
+	if s.db != nil {
+		snapshot[keepVersionsKey] = s.KeepVersions(ctx)
+	}
 	result := make(map[string]map[string]CachedSetting)
 	for _, kd := range AllKeys {
 		if _, ok := result[kd.Group]; !ok {

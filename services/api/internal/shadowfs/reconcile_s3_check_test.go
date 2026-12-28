@@ -92,7 +92,7 @@ func runS3Check(t *testing.T, pool *pgxpool.Pool, store *listOnlyS3) (ReconcileR
 			return "tracks"
 		}
 		return "files"
-	}, nil, nil, 1)
+	}, nil, nil)
 	var r ReconcileResult
 	err := job.checkS3Orphans(t.Context(), &r)
 	return r, log.String(), err
@@ -233,7 +233,7 @@ func TestS3OrphansCanceled(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { cancel() }))
 	defer srv.Close()
 	job := NewReconcileJob(testdb.Open(t), nil, NewS3Backend(srv.URL, "key", "secret", "files", "auto", true), "",
-		func(string) string { return "files" }, nil, nil, 1)
+		func(string) string { return "files" }, nil, nil)
 	if err := job.checkS3Orphans(ctx, &ReconcileResult{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("error %v, want that of the cancellation", err)
 	}
@@ -312,13 +312,13 @@ func TestReconcileRunReportsFailedListing(t *testing.T) {
 	user := createPutStreamTestUser(t)
 	registerS3File(t, pool, user, user+"/activities/a.fit")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodHead { // Check 10 finds the object.
+		if r.Method != http.MethodHead { // Check 9 finds the object.
 			w.WriteHeader(http.StatusForbidden)
 		}
 	}))
 	defer srv.Close()
 	job := NewReconcileJob(pool, nil, NewS3Backend(srv.URL, "key", "secret", "files", "auto", true), t.TempDir(),
-		func(string) string { return "files" }, NewSchemaRenderer(), nil, 1)
+		func(string) string { return "files" }, NewSchemaRenderer(), nil)
 	if _, err := job.Run(t.Context(), nil); err == nil || !strings.HasPrefix(err.Error(), "s3_orphans: bucket files") {
 		t.Errorf("error %v, want that of the listing", err)
 	}
