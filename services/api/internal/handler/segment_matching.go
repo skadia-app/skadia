@@ -275,57 +275,43 @@ type traversal struct {
 	isReverse bool
 }
 
+// endpointVisits keeps the same nearest sample for timing and course selection.
+// Pairing those visits depends on whether we need an effort or an editable line.
+func endpointVisits(stream []database.GPSStreamPoint, ep *database.SegmentEndpoints) ([]int, []int) {
+	visits := func(lat, lng float64) []int {
+		near := findProximityIndices(stream, lat, lng, database.SegmentEndpointProximityM)
+		clusters := clusterConsecutive(near, 5)
+		result := make([]int, len(clusters))
+		for i, cluster := range clusters {
+			result[i] = nearestInCluster(stream, cluster, lat, lng)
+		}
+		return result
+	}
+	return visits(ep.StartLat, ep.StartLng), visits(ep.EndLat, ep.EndLng)
+}
+
 // findTraversals finds all traversals through a segment by detecting entry/exit
 // points near the segment's start and end coordinates.
 func findTraversals(stream []database.GPSStreamPoint, ep *database.SegmentEndpoints) []traversal {
-	// Find all stream indices near segment start and end
-	nearStart := findProximityIndices(stream, ep.StartLat, ep.StartLng, database.SegmentEndpointProximityM)
-	nearEnd := findProximityIndices(stream, ep.EndLat, ep.EndLng, database.SegmentEndpointProximityM)
-
-	if len(nearStart) == 0 || len(nearEnd) == 0 {
+	starts, ends := endpointVisits(stream, ep)
+	if len(starts) == 0 || len(ends) == 0 {
 		return nil
 	}
-
-	// Cluster consecutive indices
-	startClusters := clusterConsecutive(nearStart, 5)
-	endClusters := clusterConsecutive(nearEnd, 5)
-
 	result := make([]traversal, 0, 4)
-
-	// Forward traversals: enter near start, exit near end.
-	// Use the cluster point nearest to the actual segment endpoint so the sub-track
-	// starts/ends as close as possible to the segment geometry, minimising Hausdorff error.
-	for _, sc := range startClusters {
-		entryIdx := nearestInCluster(stream, sc, ep.StartLat, ep.StartLng)
-		for _, ec := range endClusters {
-			exitIdx := nearestInCluster(stream, ec, ep.EndLat, ep.EndLng)
-			if exitIdx > entryIdx && (exitIdx-entryIdx) >= 3 {
-				result = append(result, traversal{
-					startIdx:  entryIdx,
-					endIdx:    exitIdx,
-					isReverse: false,
-				})
-				break // only first matching end cluster per start
+	pair := func(from, to []int, reverse bool) {
+		j := 0
+		for _, entry := range from {
+			for j < len(to) && to[j]-entry < 3 {
+				j++
 			}
-		}
-	}
-
-	// Reverse traversals: enter near end, exit near start.
-	for _, ec := range endClusters {
-		entryIdx := nearestInCluster(stream, ec, ep.EndLat, ep.EndLng)
-		for _, sc := range startClusters {
-			exitIdx := nearestInCluster(stream, sc, ep.StartLat, ep.StartLng)
-			if exitIdx > entryIdx && (exitIdx-entryIdx) >= 3 {
-				result = append(result, traversal{
-					startIdx:  entryIdx,
-					endIdx:    exitIdx,
-					isReverse: true,
-				})
+			if j == len(to) {
 				break
 			}
+			result = append(result, traversal{startIdx: entry, endIdx: to[j], isReverse: reverse})
 		}
 	}
-
+	pair(starts, ends, false)
+	pair(ends, starts, true)
 	return result
 }
 

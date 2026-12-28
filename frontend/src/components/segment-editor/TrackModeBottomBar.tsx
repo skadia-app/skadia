@@ -52,14 +52,16 @@ export interface TrackModeBottomBarProps extends SegmentEditorBarActions {
   onHover?: (index: number | null) => void
 }
 
-export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
+export function useTrackRange({
+  trackPoints,
+  range,
+  onRangeChange,
+  onCommitRange,
+  onHover,
+}: Pick<TrackModeBottomBarProps, 'trackPoints' | 'range' | 'onRangeChange' | 'onCommitRange' | 'onHover'>) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
-  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onHover, ...actions } =
-    props
   const chartInstanceRef = useRef<echarts.ECharts | null>(null)
-  // Inline confirmation state for the full reset action.
-  const [confirmResetAll, setConfirmResetAll] = useState(false)
   // Whether the X-axis is currently zoomed.
   const [isZoomed, setIsZoomed] = useState(false)
 
@@ -312,6 +314,55 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
   const startDistance = formatDistanceCompact((cumulativeKm[range[0]] ?? 0) * 1000)
   const endDistance = formatDistanceCompact((cumulativeKm[range[1]] ?? 0) * 1000)
 
+  const profile = (
+    <>
+      {/* Row 1 — Elevation brush chart */}
+      <div className="mb-1.5">
+        <div className="flex items-center gap-2 px-0 pb-1 compact:h-9">
+          <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase compact:sr-only">
+            {t('segmentEditor.sidebar.fields.elevationProfile')}
+          </span>
+          <span className="text-[10px] text-neutral-500 dark:text-neutral-400 compact:flex-1">
+            {t('segmentEditor.track.brushHint')}
+          </span>
+          <div className="flex-1 compact:hidden" />
+          {isZoomed && (
+            <button
+              type="button"
+              onClick={handleZoomReset}
+              title={t('segmentEditor.track.resetZoomTitle')}
+              className={cn(
+                'flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[10px] compact:-my-1',
+                'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300',
+                'hover:bg-neutral-300 dark:hover:bg-neutral-600 transition-colors',
+              )}
+            >
+              <ZoomOut className="size-2.5 compact:size-4" />
+              <span className="compact:sr-only">{t('segmentEditor.track.resetZoom')}</span>
+            </button>
+          )}
+        </div>
+        <div className="relative">
+          <div ref={chartRef} className="h-[116px] w-full compact:h-20" />
+          {!hasElevation && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="text-xs text-neutral-400 dark:text-neutral-600">
+                {t('segmentEditor.track.noElevation')}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-2 flex items-center gap-2">
+        <span className="w-14 shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-500">{startDistance}</span>
+        <DualRangeSlider max={trackPoints.length - 1} range={range} onMove={moveEnd} onCommit={onCommitRange} />
+        <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">
+          {endDistance}
+        </span>
+      </div>
+    </>
+  )
   // Keyboard handler: arrow-keys on focused handle buttons.
   const startRef = useRef<HTMLButtonElement>(null)
   const endRef = useRef<HTMLButtonElement>(null)
@@ -332,62 +383,8 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
     onCommitRange(moveEnd(which, target))
   }
 
-  return (
-    <SegmentEditorBar
-      {...actions}
-      canSave
-      header={
-        <>
-          {/* Row 1 — Elevation brush chart */}
-          <div className="mb-1.5">
-            <div className="flex items-center gap-2 px-0 pb-1 compact:h-9">
-              <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase compact:sr-only">
-                {t('segmentEditor.sidebar.fields.elevationProfile')}
-              </span>
-              <span className="text-[10px] text-neutral-500 dark:text-neutral-400 compact:flex-1">
-                {t('segmentEditor.track.brushHint')}
-              </span>
-              <div className="flex-1 compact:hidden" />
-              {isZoomed && (
-                <button
-                  type="button"
-                  onClick={handleZoomReset}
-                  title={t('segmentEditor.track.resetZoomTitle')}
-                  className={cn(
-                    'flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[10px] compact:-my-1',
-                    'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300',
-                    'hover:bg-neutral-300 dark:hover:bg-neutral-600 transition-colors',
-                  )}
-                >
-                  <ZoomOut className="size-2.5 compact:size-4" />
-                  <span className="compact:sr-only">{t('segmentEditor.track.resetZoom')}</span>
-                </button>
-              )}
-            </div>
-            <div className="relative">
-              <div ref={chartRef} className="h-[116px] w-full compact:h-20" />
-              {!hasElevation && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <span className="text-xs text-neutral-400 dark:text-neutral-600">
-                    {t('segmentEditor.track.noElevation')}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="mb-2 flex items-center gap-2">
-            <span className="w-14 shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-500">
-              {startDistance}
-            </span>
-            <DualRangeSlider max={trackPoints.length - 1} range={range} onMove={moveEnd} onCommit={onCommitRange} />
-            <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">
-              {endDistance}
-            </span>
-          </div>
-        </>
-      }
-    >
+  const steps = (
+    <>
       <PillGroup
         label={t('segmentDetail.controls.start')}
         value={range[0]}
@@ -409,7 +406,27 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
       <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600 compact:hidden pointer-coarse:hidden">
         {t('segmentEditor.track.keyboardHint')}
       </span>
+    </>
+  )
+  return { profile, steps, startRef, handleZoomReset }
+}
 
+export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
+  const { t } = useTranslation()
+  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onHover, ...actions } =
+    props
+  // Inline confirmation state for the full reset action.
+  const [confirmResetAll, setConfirmResetAll] = useState(false)
+  const { profile, steps, handleZoomReset } = useTrackRange({
+    trackPoints,
+    range,
+    onRangeChange,
+    onCommitRange,
+    onHover,
+  })
+  return (
+    <SegmentEditorBar {...actions} canSave header={profile}>
+      {steps}
       <div className="flex-1 compact:hidden" />
 
       <BarButton
