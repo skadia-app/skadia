@@ -363,7 +363,7 @@ func (db *DB) LogAuthEventStrict(ctx context.Context, userID, eventType, ipAddre
 			return fmt.Errorf("marshal audit details: %w", err)
 		}
 	}
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(dbaccount.System(ctx, dbaccount.SignIn),
 		`INSERT INTO auth_audit_log (user_id, event_type, ip_address, user_agent, details)
 		 VALUES ($1, $2, $3::inet, $4, $5::jsonb)`,
 		uid, eventType, ip, userAgent, detailsJSON); err != nil {

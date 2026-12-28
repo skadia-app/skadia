@@ -58,7 +58,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(h.shutdownCtx, 30*time.Second)
 		defer cancel()
 
-		user, err := h.DB.GetUserByEmail(ctx, req.Email)
+		user, err := h.DB.GetSignInUserByEmail(ctx, req.Email)
 		if err != nil {
 			return // user not found — silently ignore
 		}
@@ -80,7 +80,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		}
 
 		tokenHash := HashToken(token)
-		if err := h.DB.CreateEmailToken(ctx, uuid.MustParse(user.ID), tokenHash, "reset",
+		if err := h.DB.CreateEmailToken(dbaccount.As(ctx, user.ID), uuid.MustParse(user.ID), tokenHash, "reset",
 			time.Now().Add(1*time.Hour)); err != nil {
 			slog.Error("forgot-password: create email token failed", "error", err)
 			return

@@ -10,6 +10,7 @@ import (
 	gomail "github.com/wneessen/go-mail"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -221,8 +222,9 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		return
 	}
 	locale = ResolveEmailLocale(string(locale))
+	ctx := dbaccount.System(context.Background(), dbaccount.Jobs)
 	if m.outbox != nil && m.outbox.secrets.CanSeal() {
-		if _, err := m.outbox.Enqueue(context.Background(), EmailJob{
+		if _, err := m.outbox.Enqueue(ctx, EmailJob{
 			UserID:      userID,
 			TemplateKey: templateKey,
 			Locale:      locale,
@@ -235,7 +237,7 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		return
 	}
 	go func() {
-		if err := m.sendTemplate(context.Background(), to, templateKey, locale, payload); err != nil {
+		if err := m.sendTemplate(ctx, to, templateKey, locale, payload); err != nil {
 			slog.Error("send email failed", "to", to, "template", templateKey, "error", err)
 		}
 	}()
