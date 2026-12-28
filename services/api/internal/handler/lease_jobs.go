@@ -28,8 +28,8 @@ import (
 // job with a live lease is never claimed. On start and every minute it
 // also inserts the jobs that pending queue rows lack (ensureJobs).
 //
-// Long jobs (leaseJobLongTypes) walk a whole selection of a user's
-// activities and can run for many minutes. They may hold at most
+// Long jobs walk a whole selection of a user's activities and can run for
+// many minutes. They may hold at most
 // concurrency − 1 of a process's slots, so one slot always stays free for
 // the short jobs (all others, see leaseJobShortTypes) that follow a single
 // user action, such as an elevation switch or a split, of any user.
@@ -92,55 +92,62 @@ func (b *leaseShortRun) spent() bool {
 // lost (database.ErrLeaseLost) or ctx ends.
 type leaseJobRunFunc func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error
 
-// leaseJobHandlers maps the lease job types to their workers.
-var leaseJobHandlers = map[string]leaseJobRunFunc{
-	database.JobTypeValueCheck: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.DB.RunValueCheckJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeStreamRecompute: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runStreamRecomputeJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeCountingRefresh: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runCountingRefreshJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeValueTransition: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runValueTransitionJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeValueBulk: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runValueBulkJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeSegmentEffortZones: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runSegmentEffortZonesJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeRecordingGroupSports: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runRecordingSportJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeSportChanges: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runSportChangeJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypePrivacyTracks: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runPrivacyTracksJob(ctx, job, workerID, ttl)
-	},
-	database.JobTypeWorkshopTakeover: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return h.runWorkshopTakeoverJob(ctx, job, workerID, ttl)
-	},
+// leaseJobDefinition keeps a worker and its ordinary scheduling class together.
+type leaseJobDefinition struct {
+	long bool
+	run  leaseJobRunFunc
 }
 
-// leaseJobLongTypes are the lease job types that walk a selection of a
-// user's activities (see the package comment above on fair scheduling).
-// workshop_takeover reads and rewrites an account's whole gear history and
-// is started by the sweep, not by a user action, so it never takes the
-// reserved slot.
-var leaseJobLongTypes = map[string]bool{
-	database.JobTypeValueCheck:       true,
-	database.JobTypeValueBulk:        true,
-	database.JobTypeWorkshopTakeover: true,
-	database.JobTypePrivacyTracks:    true,
+// leaseJobCatalog is the shared source for dispatch and fair scheduling.
+// Long jobs may not occupy the slot reserved for short jobs. A workshop
+// takeover walks an account's whole gear history, starts from the sweep,
+// and also stays off the reserved slot.
+var leaseJobCatalog = map[string]leaseJobDefinition{
+	database.JobTypeValueCheck: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.DB.RunValueCheckJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeStreamRecompute: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runStreamRecomputeJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeCountingRefresh: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runCountingRefreshJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeValueTransition: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runValueTransitionJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeValueBulk: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runValueBulkJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeSegmentEffortZones: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runSegmentEffortZonesJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeRecordingGroupSports: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runRecordingSportJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeSportChanges: {run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runSportChangeJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypePrivacyTracks: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runPrivacyTracksJob(ctx, job, workerID, ttl)
+	}},
+	database.JobTypeWorkshopTakeover: {long: true, run: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runWorkshopTakeoverJob(ctx, job, workerID, ttl)
+	}},
 }
+
+// leaseJobHandlers is the dispatch projection of the catalog, with the same
+// function map shape used by the runner's injected handlers.
+var leaseJobHandlers = func() map[string]leaseJobRunFunc {
+	handlers := make(map[string]leaseJobRunFunc, len(leaseJobCatalog))
+	for kind, definition := range leaseJobCatalog {
+		handlers[kind] = definition.run
+	}
+	return handlers
+}()
 
 func leaseJobTypes() []string {
-	out := make([]string, 0, len(leaseJobHandlers))
-	for t := range leaseJobHandlers {
+	out := make([]string, 0, len(leaseJobCatalog))
+	for t := range leaseJobCatalog {
 		out = append(out, t)
 	}
 	return out
@@ -148,9 +155,9 @@ func leaseJobTypes() []string {
 
 // leaseJobShortTypes are the lease job types that are not long.
 func leaseJobShortTypes() []string {
-	out := make([]string, 0, len(leaseJobHandlers))
-	for t := range leaseJobHandlers {
-		if !leaseJobLongTypes[t] {
+	out := make([]string, 0, len(leaseJobCatalog))
+	for t, definition := range leaseJobCatalog {
+		if !definition.long {
 			out = append(out, t)
 		}
 	}
@@ -169,7 +176,7 @@ type leaseJobRunner struct {
 	// maxLong caps the long jobs the runner runs at once: one slot (of
 	// cap(slots)) stays free for short jobs.
 	maxLong int
-	// long counts the running long jobs (leaseJobLongTypes). claimAll is
+	// long counts the running long jobs. claimAll is
 	// its only incrementer and runs on the loop goroutine alone; workers
 	// decrement it when they end, which only frees capacity.
 	long atomic.Int32
@@ -418,7 +425,7 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 			}
 			return
 		}
-		long := leaseJobLongTypes[job.JobType]
+		long := leaseJobCatalog[job.JobType].long
 		if long {
 			r.long.Add(1)
 		}
@@ -471,7 +478,7 @@ func (r *leaseJobRunner) recoverLeaseJob(ctx context.Context, job *database.Leas
 	slog.Error("lease jobs: worker panicked", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID,
 		"worker", workerID, "panic", rec, "stack", string(debug.Stack()))
 	c := database.LeaseJobCompletion{Failed: true, Error: fmt.Sprintf("panic: %v", rec)}
-	if !leaseJobLongTypes[job.JobType] {
+	if !leaseJobCatalog[job.JobType].long {
 		c.Notify = database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
