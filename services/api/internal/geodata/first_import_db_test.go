@@ -19,11 +19,7 @@ import (
 
 func firstImportStep(t *testing.T) (*osm.Pipeline, *Reconciler, *areaRun) {
 	t.Helper()
-	for _, tool := range []string{"osmium", "osm2pgsql"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip(err)
-		}
-	}
+	osmtest.RequireTools(t, "osmium", "osm2pgsql")
 	ctx := t.Context()
 	url := testdb.EmptyDSN(t)
 	pool, job := osmtest.ImportWorker(t, url)

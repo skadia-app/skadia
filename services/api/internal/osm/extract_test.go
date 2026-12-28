@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 func TestExtractArgs(t *testing.T) {
@@ -164,9 +166,7 @@ func TestMergeLatestRunsTimeFilter(t *testing.T) {
 // With the real tool: two parts that hold different versions of a shared
 // way merge into a file with one version per object.
 func TestMergeLatestWithOsmium(t *testing.T) {
-	if _, err := exec.LookPath("osmium"); err != nil {
-		t.Skip("osmium not installed")
-	}
+	osmtest.RequireTools(t, "osmium")
 	dir := t.TempDir()
 	nodes := "n1 v1 dV c1 t2026-01-01T00:00:00Z i1 uu T x1 y1\nn2 v1 dV c1 t2026-01-01T00:00:00Z i1 uu T x1.1 y1\n"
 	a := writeExtractSource(t, dir, "a", nodes+"w10 v22 dV c1 t2026-01-01T00:00:00Z i1 uu Thighway=track Nn1,n2\n")

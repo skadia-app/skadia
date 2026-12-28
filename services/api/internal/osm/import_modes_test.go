@@ -19,11 +19,7 @@ func TestRectangleStagingModes(t *testing.T) {
 	_, osmiumErr := exec.LookPath("osmium")
 	_, importerErr := exec.LookPath("osm2pgsql")
 	if osmiumErr != nil || importerErr != nil || !canLimitData() {
-		const reason = "requires osmium, osm2pgsql, prlimit and enforced RLIMIT_DATA"
-		if os.Getenv("SKADIA_REQUIRE_OSM_TOOLS") == "1" {
-			t.Fatal(reason)
-		}
-		t.Skip(reason)
+		osmtest.SkipOrFail(t, "requires osmium, osm2pgsql, prlimit and enforced RLIMIT_DATA")
 	}
 	ctx := t.Context()
 	dir := t.TempDir()

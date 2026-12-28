@@ -1,21 +1,18 @@
 package osm
 
 import (
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 // The same multi-source rectangle must produce the same multiset in every
 // table. Keep the legacy result in a separate schema until after enrichment.
 func TestFirstImportExtract(t *testing.T) {
-	for _, name := range []string{"osmium", "osm2pgsql"} {
-		if _, err := exec.LookPath(name); err != nil {
-			t.Skip(err)
-		}
-	}
+	osmtest.RequireTools(t, "osmium", "osm2pgsql")
 	f := newFirstFixture(t)
 	ctx := t.Context()
 	dir := f.DataDir
@@ -93,11 +90,7 @@ func (f *firstFixture) importFile(t *testing.T, file, job string, categories []s
 }
 
 func TestFirstImportRouteCategories(t *testing.T) {
-	for _, name := range []string{"osmium", "osm2pgsql"} {
-		if _, err := exec.LookPath(name); err != nil {
-			t.Skip(err)
-		}
-	}
+	osmtest.RequireTools(t, "osmium", "osm2pgsql")
 	f := newFirstFixture(t)
 	file := writeExtractSource(t, f.DataDir, "limited", `n1 v1 t2026-01-01T00:00:00Z T x1 y1
 n2 v1 t2026-01-01T00:00:00Z T x1.1 y1
