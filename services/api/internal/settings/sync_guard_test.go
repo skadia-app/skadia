@@ -75,6 +75,11 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 	if err := yaml.Unmarshal(composeData, &compose); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"LIBRARY_KEEP_VERSIONS", "LIBRARY_KEEP_VERSIONS_FILE"} {
+		if compose.Services.API.Environment[name] != "${"+name+":-}" {
+			t.Errorf("Compose must pass %s to the API without setting a default override", name)
+		}
+	}
 	for _, prefix := range []string{"SETTINGS", "OAUTH", "LLM", "KOMOOT"} {
 		for _, suffix := range []string{"_ENCRYPTION_KEY", "_ENCRYPTION_KEY_FILE"} {
 			name := prefix + suffix
