@@ -483,7 +483,7 @@ type SegmentPerformance struct {
 	SegmentEffortID      string    `json:"id"`
 	ActivityID           string    `json:"activity_id"`
 	ElapsedTimeS         int       `json:"elapsed_time_s"`
-	MovingTimeS          int       `json:"moving_time_s"`
+	MovingTimeS          *int      `json:"moving_time_s,omitempty"`
 	StartedAt            time.Time `json:"started_at"`
 	SportType            string    `json:"sport_type"`
 	SubType              *string   `json:"sub_type,omitempty"`

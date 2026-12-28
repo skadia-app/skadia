@@ -175,7 +175,7 @@ export interface SegmentPerformance {
   id: string
   activity_id: string
   elapsed_time_s: number
-  moving_time_s: number
+  moving_time_s?: number
   started_at: string
   sport_type: string
   sub_type?: string | null

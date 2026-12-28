@@ -268,9 +268,6 @@ func TestSegmentCourseDatedResults_DB(t *testing.T) {
 			ride := lapRide([][2]float64{{0, 0}, {400, 0}})
 			early := s.rideForUserAt(t, s.userID, "cycling", "public", ride, time.Now().UTC().AddDate(0, 0, -9))
 			late := s.rideForUserAt(t, s.userID, "cycling", "public", ride, time.Now().UTC().AddDate(0, 0, -2))
-			if _, err := s.pool.Exec(t.Context(), `UPDATE activities SET moving_time_s=$3 WHERE id IN ($1,$2)`, early, late, (len(ride)-1)*10); err != nil {
-				t.Fatal(err)
-			}
 			s.recalculate(t, id)
 			if _, err := s.pool.Exec(t.Context(), `UPDATE segments SET elevation_gain_m=22 WHERE id=$1`, id); err != nil {
 				t.Fatal(err)
