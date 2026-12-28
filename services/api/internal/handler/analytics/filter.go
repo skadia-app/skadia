@@ -1,20 +1,22 @@
 package analytics
 
 import (
+	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 type AnalyticsFilter struct {
-	From             time.Time
-	To               time.Time
+	calendar.Range
 	SportPredicates  []sport.Predicate
 	SportTypes       []string
 	SubTypes         []string
@@ -99,31 +101,35 @@ func (h *Handler) accountToday(w http.ResponseWriter, r *http.Request, userID st
 	return database.CalendarDay(now), true
 }
 
-func ParseFilters(r *http.Request) AnalyticsFilter {
-	q := r.URL.Query()
-	f := AnalyticsFilter{}
+func parseOutingFilter(w http.ResponseWriter, r *http.Request) (database.OutingFilter, bool) {
+	f, err := parseFilters(r)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return database.OutingFilter{}, false
+	}
+	return f.outings(false), true
+}
 
-	if v := q.Get("from"); v != "" {
-		f.From, _ = time.Parse("2006-01-02", v)
+func parseFilters(r *http.Request) (AnalyticsFilter, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return AnalyticsFilter{}, errors.New("invalid query encoding")
 	}
-	if v := q.Get("to"); v != "" {
-		f.To, _ = time.Parse("2006-01-02", v)
+	if len(q["from"]) > 1 || len(q["to"]) > 1 {
+		return AnalyticsFilter{}, errors.New("from and to must each occur at most once")
 	}
-	if f.To.IsZero() {
-		f.To = time.Now()
+	dates, err := calendar.Parse(q.Get("from"), q.Get("to"))
+	if err != nil {
+		return AnalyticsFilter{}, err
 	}
-	if v := q.Get("sport_type"); v != "" {
-		if strings.Contains(v, ":") {
-			if preds, err := sport.PredicatesFromFilterTokens(v); err == nil {
-				f.SportPredicates = preds
-			}
-		} else {
-			f.SportTypes, f.SubTypes = splitSportTypeFilter(v)
-		}
-	}
-	if v := q.Get("sub_type"); v != "" {
-		f.SubTypes = strings.Split(v, ",")
-	}
+	f := parseDimensions(q)
+	f.Range = dates
+	return f, nil
+}
+
+func parseDimensions(q url.Values) AnalyticsFilter {
+	f := AnalyticsFilter{}
+	f.parseSports(q.Get("sport_type"), q.Get("sub_type"))
 	if v := q.Get("tags"); v != "" {
 		f.Tags = strings.Split(v, ",")
 	}
@@ -179,6 +185,21 @@ func ParseFilters(r *http.Request) AnalyticsFilter {
 	f.ExcludeGear, _ = httputil.ParseUUIDs(q.Get("exclude_gear"))
 
 	return f
+}
+
+func (f *AnalyticsFilter) parseSports(sports, subtypes string) {
+	if v := sports; v != "" {
+		if strings.Contains(v, ":") {
+			if preds, err := sport.PredicatesFromFilterTokens(v); err == nil {
+				f.SportPredicates = preds
+			}
+		} else {
+			f.SportTypes, f.SubTypes = splitSportTypeFilter(v)
+		}
+	}
+	if v := subtypes; v != "" {
+		f.SubTypes = strings.Split(v, ",")
+	}
 }
 
 func splitSportTypeFilter(raw string) ([]string, []string) {
@@ -237,14 +258,14 @@ func splitSportTypeFilter(raw string) ([]string, []string) {
 	return sports, subs
 }
 
-// Outings translates the filter for the statistics. Conditions on what was done
+// outings translates the filter for the statistics. Conditions on what was done
 // apply to each unit, so that of a triathlon only the matching legs stay.
 // Conditions on the outing apply to all of it, and limits of distance and
 // elevation to what the units left add up to.
-func (f *AnalyticsFilter) Outings() database.OutingFilter {
+func (f *AnalyticsFilter) outings(rolling bool) database.OutingFilter {
 	var out database.OutingFilter
 	f.addUnitConditions(&out)
-	f.addOutingConditions(&out)
+	f.addOutingConditions(&out, rolling)
 
 	out.DistanceBetween(f.DistMin, f.DistMax)
 	if f.ElevMin != nil {
@@ -293,16 +314,18 @@ func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
 	out.Modifiers(f.IsElectric, f.IsIndoor, f.IsVirtual)
 }
 
-func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
-	// An outing is on the date on which it began, also for the legs after midnight.
-	if !f.From.IsZero() {
-		out.Whole("a.started_at >= " + out.Arg(f.From))
-	}
-	if !f.To.IsZero() {
-		out.Whole("a.started_at <= " + out.Arg(f.To))
+func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter, rolling bool) {
+	// Rolling charts still use timestamp filters, including their weekdays.
+	day := "outing.outing_day"
+	condition := out.Totals
+	if rolling {
+		day = "a.started_at"
+		condition = out.Whole
+	} else {
+		out.LocalDates(f.Range)
 	}
 	if len(f.Weekdays) > 0 {
-		out.Whole("EXTRACT(DOW FROM a.started_at) = ANY(" + out.Arg(f.Weekdays) + ")")
+		condition("EXTRACT(DOW FROM " + day + ") = ANY(" + out.Arg(f.Weekdays) + ")")
 	}
 	var months []int
 	for _, season := range f.Seasons {
@@ -318,7 +341,7 @@ func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
 		}
 	}
 	if len(months) > 0 {
-		out.Whole("EXTRACT(MONTH FROM a.started_at) = ANY(" + out.Arg(months) + ")")
+		condition("EXTRACT(MONTH FROM " + day + ") = ANY(" + out.Arg(months) + ")")
 	}
 	// Weather filters require an activity_weather join that preserves one row per activity.
 	// Keep the parsed parameters ignored until that query shape is implemented.

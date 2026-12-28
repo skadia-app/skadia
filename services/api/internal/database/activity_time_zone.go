@@ -94,15 +94,6 @@ func unknownStoredZones(ctx context.Context, q zoneChecker, userID string, more 
 		UNION SELECT timezone FROM users WHERE id = $1`, userID)
 }
 
-// unknownActivityZonesTx is unknownStoredZones for the activity zones alone,
-// for a reader of outingDaysSQL in a request transaction: the days of outings
-// do not depend on the account zone, and the request role cannot read users.
-func unknownActivityZonesTx(ctx context.Context, tx pgx.Tx, accountID string) ([]string, error) {
-	return unknownZonesOf(ctx, tx, nil, `
-		SELECT DISTINCT timezone FROM activities
-		WHERE user_id = $1 AND timezone <> ''`, accountID)
-}
-
 // zoneChecker reads stored zones and checks each in a savepoint.
 type zoneChecker interface {
 	Querier

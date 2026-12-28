@@ -344,8 +344,11 @@ func (h *Handler) GetYearProgression(w http.ResponseWriter, r *http.Request) {
 		metric = "distance_m"
 	}
 
-	filter := ParseFilters(r)
-	rows, err := h.DB.GetYearProgression(ctx, userID, metric, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.DB.GetYearProgression(ctx, userID, metric, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load year progression", err, "user_id", userID)
 		return
@@ -439,8 +442,11 @@ func (h *Handler) GetTrainingVolume(w http.ResponseWriter, r *http.Request) {
 		metric = "distance_m"
 	}
 
-	filter := ParseFilters(r)
-	rows, err := h.DB.GetTrainingVolume(ctx, userID, granularity, metric, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.DB.GetTrainingVolume(ctx, userID, granularity, metric, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load training volume", err, "user_id", userID)
 		return
@@ -493,8 +499,11 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 		granularity = "week"
 	}
 
-	filter := ParseFilters(r)
-	rows, err := h.DB.GetZoneDistribution(ctx, userID, zoneType, granularity, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.DB.GetZoneDistribution(ctx, userID, zoneType, granularity, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load zone distribution", err, "user_id", userID)
 		return
@@ -618,19 +627,20 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	filter := ParseFilters(r)
-
-	// Derive the series span from the filter's From/To dates.
-	fromDate := filter.From
+	dimensions := parseDimensions(r.URL.Query())
+	filter := dimensions.outings(true)
+	fromDate, toDate := parseDateOnly(r)
 	if fromDate.IsZero() {
 		fromDate = time.Date(time.Now().Year()-5, 1, 1, 0, 0, 0, 0, time.UTC)
+	} else {
+		filter.Whole("a.started_at >= " + filter.Arg(fromDate))
 	}
-	toDate := filter.To
 	if toDate.IsZero() {
 		toDate = time.Now()
 	}
+	filter.Whole("a.started_at <= " + filter.Arg(toDate))
 
-	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, filter.Outings(), fromDate, toDate)
+	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, filter, fromDate, toDate)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load rolling year progression", err, "user_id", userID)
 		return

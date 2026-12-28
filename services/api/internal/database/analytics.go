@@ -95,18 +95,19 @@ func safeGranularity(granularity string) string {
 // An outing belongs to the month in which it began.
 func (db *DB) GetYearProgression(ctx context.Context, userID string, metric string, filter OutingFilter) ([]YearProgressionRow, error) {
 	col := safeMetricColumn(metric)
-	query := `
+	var result []YearProgressionRow
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(filter)
+		query := `
 		WITH ` + CountedOutingsSQL(metricCountingArea(col), filter) + `
 		SELECT
-			EXTRACT(YEAR FROM started_at)::int  AS year,
-			EXTRACT(MONTH FROM started_at)::int AS month,
+			EXTRACT(YEAR FROM outing_day)::int  AS year,
+			EXTRACT(MONTH FROM outing_day)::int AS month,
 			` + metricSumSQL(col, "COUNT(*)") + ` AS value
 		FROM outings
 		GROUP BY year, month
 		ORDER BY year, month`
 
-	var result []YearProgressionRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID)...)
 		if err != nil {
 			return err
@@ -133,25 +134,26 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 // metric: "distance_m"|"elevation_gain_m"|"moving_time_s"|"tss"|"total_calories"|"count"
 func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity string, metric string, filter OutingFilter) ([]TrainingVolumeRow, error) {
 	col := safeMetricColumn(metric)
-	gran := safeGranularity(granularity)
+	periodSQL := OutingPeriodSQL(granularity)
 
 	// The row of the total comes first in its period.
-	query := `
+	var result []TrainingVolumeRow
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(filter)
+		query := `
 		WITH ` + CountedOutingsSQL(metricCountingArea(col), filter) + `
-		SELECT DATE_TRUNC('` + gran + `', started_at) AS period, NULL AS sport_type,
+		SELECT ` + periodSQL + ` AS period, NULL AS sport_type,
 		       ` + metricSumSQL(col, "COUNT(*)") + ` AS value
 		FROM outings
 		GROUP BY period
 		UNION ALL
-		SELECT DATE_TRUNC('` + gran + `', u.outing_started_at) AS period, u.sport_type,
+		SELECT ` + periodSQL + ` AS period, u.sport_type,
 		       ` + metricSumSQL(col, "COUNT(DISTINCT u.outing_id)") + ` AS value
 		FROM units u
 		WHERE ` + filter.UnitWithSportSQL() + `
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type NULLS FIRST`
 
-	var result []TrainingVolumeRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID)...)
 		if err != nil {
 			return err
@@ -185,12 +187,15 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 	case "hr", "power", "cadence":
 		safeZoneType = zoneType
 	}
-	gran := safeGranularity(granularity)
+	periodSQL := OutingPeriodSQL(granularity)
 
-	query := fmt.Sprintf(`
+	var result []ZoneDistributionRow
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(filter)
+		query := fmt.Sprintf(`
 		WITH %s
 		SELECT
-			DATE_TRUNC('%s', u.outing_started_at) AS period,
+			%s AS period,
 			tz.zone_index,
 			SUM(tz.seconds)::bigint               AS total_seconds
 		FROM units u
@@ -198,10 +203,8 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 		WHERE tz.zone_type = $%d
 		GROUP BY period, tz.zone_index
 		ORDER BY period, tz.zone_index`,
-		CountedOutingsSQL(CountingTotals, filter), gran, filter.nextArg())
+			CountedOutingsSQL(CountingTotals, filter), periodSQL, filter.nextArg())
 
-	var result []ZoneDistributionRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID, safeZoneType)...)
 		if err != nil {
 			return err

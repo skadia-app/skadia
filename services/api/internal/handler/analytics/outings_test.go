@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -90,8 +91,8 @@ func TestFiltersSelectOutings(t *testing.T) {
 		{"is_commute=false", 6, 146, 29660},
 	} {
 		t.Run(tt.query, func(t *testing.T) {
-			filter := ParseFilters(httptest.NewRequest(http.MethodGet, "/analytics?"+tt.query, nil))
-			stats, err := db.GetLifetimeStats(t.Context(), seed.UserID, filter.Outings())
+			filter := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+tt.query, nil))
+			stats, err := db.GetLifetimeStats(t.Context(), seed.UserID, filter.outings(false))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -108,8 +109,8 @@ func TestFiltersKeepAccountsApart(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	seed := testdb.SeedOutings(t, db.Pool)
 	for query, want := range map[string]float64{"sport_type=multisport": 52000, "include_gear=" + seed.Shoes: 0} {
-		filter := ParseFilters(httptest.NewRequest(http.MethodGet, "/analytics?"+query, nil))
-		stats, err := db.GetLifetimeStats(t.Context(), seed.OtherID, filter.Outings())
+		filter := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+query, nil))
+		stats, err := db.GetLifetimeStats(t.Context(), seed.OtherID, filter.outings(false))
 		if err != nil || stats.TotalDistanceM != want {
 			t.Errorf("%s: %+v, err = %v; want %v m", query, stats, err, want)
 		}
@@ -144,6 +145,96 @@ func TestTrainingVolumeTotals(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got.Periods, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", query, got.Periods, want)
+		}
+	}
+}
+
+func TestStatisticsRejectInvalidDates(t *testing.T) {
+	h := &Handler{}
+	for _, read := range []http.HandlerFunc{h.GetTrainingVolume, h.GetZoneDistribution, h.GetYearProgression, h.GetLifetimeStats, h.GetEddington, h.GetDistributions} {
+		for _, query := range []string{
+			"from=&from=2026-02-31", "to=2026-01-01&to=2026-01-02", "from=2026-01-01&from=2026-01-01",
+			"to=2026-03-01%ZZ", "from=2026-01-01;to=2026-03-01", "from=2026-02-31", "to=0000-01-01", "from=2026-04-03&to=2026-04-02",
+		} {
+			r := httptest.NewRequest(http.MethodGet, "/analytics?"+query, nil)
+			w := httptest.NewRecorder()
+			read(w, r.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, "test")))
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s: %d", query, w.Code)
+			}
+		}
+	}
+}
+
+func TestOutingCalendarAcrossReaders(t *testing.T) {
+	ctx := t.Context()
+	db := &database.DB{Pool: testdb.Open(t)}
+	seed := testdb.SeedOutings(t, db.Pool)
+	// The run has its own zone and starts the next day. Only the whole's
+	// zone is relevant to the filter, totals, sport series and zone series.
+	update := func(name, zone, at string) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, "UPDATE activities SET timezone=$1,started_at=$2::timestamptz WHERE id=$3", zone, at, seed.Activities[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("triathlon", "UTC+05:45", "2025-12-31T23:15:00Z")
+	update("triathlon run", "-14:00", "2026-01-02T18:00:00Z")
+	update("skiing", "Unknown/Zone", "2025-12-31T23:15:00Z")
+	update("ride", "+15:00", "2025-12-31T23:15:00Z")
+	update("merged", "Missing/Other", "2025-12-31T23:15:00Z")
+	filter := func(q string) database.OutingFilter {
+		f := mustParseFilters(t, httptest.NewRequest(http.MethodGet, "/analytics?"+q, nil))
+		return f.outings(false)
+	}
+	f := filter("from=+2026-01-01+&to=2026-01-01&weekday=4&season=winter&sport_type=running")
+	for gran, key := range map[string]string{"day": "2026-01-01", "week": "2025-12-29", "month": "2026-01-01", "year": "2026-01-01"} {
+		v, err := db.GetTrainingVolume(ctx, seed.UserID, gran, "count", f)
+		if err != nil || len(v) != 1 || v[0].Period.Format(time.DateOnly) != key || v[0].Total != 1 || v[0].BySport["running"] != 1 {
+			t.Errorf("%s volume: %+v %v", gran, v, err)
+		}
+		z, err := db.GetZoneDistribution(ctx, seed.UserID, "hr", gran, f)
+		if err != nil || len(z) != 1 || z[0].Period.Format(time.DateOnly) != key || z[0].TotalSeconds != 500 {
+			t.Errorf("%s zones: %+v %v", gran, z, err)
+		}
+	}
+	for _, kind := range []string{"country", "sport", "gear", "distance_bucket"} {
+		rows, err := db.GetDistribution(ctx, seed.UserID, kind, "count", f)
+		if err != nil || len(rows) != 1 || rows[0].Count != 1 {
+			t.Errorf("%s: %+v %v", kind, rows, err)
+		}
+	}
+	snap, err := db.GetLifetimeStatsWithStreak(ctx, seed.UserID, f)
+	if err != nil || snap.Stats.TotalActivities != 1 || snap.Stats.ActiveDays != 1 || snap.Stats.Countries != 1 {
+		t.Fatalf("lifetime: %+v %v", snap, err)
+	}
+	days, err := db.GetEddingtonData(ctx, seed.UserID, "km", f)
+	if err != nil || len(days) != 1 || days[0] != 10 {
+		t.Errorf("Eddington: %+v %v", days, err)
+	}
+	rows, err := db.GetYearProgression(ctx, seed.UserID, "count", filter("to=2025-12-31"))
+	if err != nil || len(rows) != 1 || rows[0].Year != 2025 || rows[0].Month != 12 || rows[0].Value != 3 {
+		t.Errorf("progression: %+v %v", rows, err)
+	}
+	overview, err := db.GetYearlyOverview(ctx, seed.UserID)
+	if err != nil || len(overview) == 0 || overview[len(overview)-1].Activities != 3 {
+		t.Errorf("overview: %+v %v", overview, err)
+	}
+	// Short IANA names can also be fixed abbreviations in the database.
+	for _, tc := range []struct{ zone, at, date string }{
+		{"CET", "2026-06-30T22:30:00Z", "2026-07-01"},
+		{"CET", "2026-01-31T22:30:00Z", "2026-01-31"},
+		{"MET", "2026-06-30T22:30:00Z", "2026-07-01"},
+		{"WET", "2026-06-30T23:30:00Z", "2026-07-01"},
+		{"EET", "2026-06-30T21:30:00Z", "2026-07-01"},
+		{"+01:00", "2026-06-30T22:30:00Z", "2026-06-30"},
+		{"Europe/Berlin", "2026-03-29T21:59:59.999999Z", "2026-03-29"}, {"Europe/Berlin", "2026-03-29T22:00:00Z", "2026-03-30"},
+		{"Europe/Berlin", "2026-10-25T00:30:00Z", "2026-10-25"}, {"Europe/Berlin", "2026-10-25T01:30:00Z", "2026-10-25"},
+	} {
+		update("skiing", tc.zone, tc.at)
+		v, err := db.GetTrainingVolume(ctx, seed.UserID, "day", "count", filter("sport_type=alpine_skiing&from="+tc.date+"&to="+tc.date))
+		if err != nil || len(v) != 1 || v[0].Period.Format(time.DateOnly) != tc.date {
+			t.Errorf("%s %s: %+v %v", tc.zone, tc.at, v, err)
 		}
 	}
 }

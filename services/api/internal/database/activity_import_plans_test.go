@@ -58,10 +58,24 @@ func importReaders(t *testing.T, pool *pgxpool.Pool, id string) []pgx.TraceQuery
 	if _, err := db.GetPersonalRecords(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if len(trace.queries) != 3 {
-		t.Fatalf("got %d statistics queries, want 3", len(trace.queries))
+	// Distribution and yearly overview each check the account's zones.
+	// Keep these lookups separate from the three reports under test.
+	var plans []pgx.TraceQueryStartData
+	var checks int
+	for _, q := range trace.queries {
+		if q.SQL != outingZonesSQL {
+			plans = append(plans, q)
+			continue
+		}
+		if len(q.Args) != 1 || q.Args[0] != id {
+			t.Fatal("zone lookup must use the requested account")
+		}
+		checks++
 	}
-	return trace.queries
+	if checks != 2 || len(plans) != 3 {
+		t.Fatalf("got %d zone lookups and %d statistics queries, want 2 and 3", checks, len(plans))
+	}
+	return plans
 }
 
 type importPlan struct {

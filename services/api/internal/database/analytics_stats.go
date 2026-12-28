@@ -46,9 +46,9 @@ type StreakSnapshot struct {
 // multisport activity counts once, but on every day on which a part of it began.
 func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter OutingFilter) (*LifetimeStats, error) {
 	var stats *LifetimeStats
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
 		var err error
-		stats, err = getLifetimeStatsTx(ctx, tx, accountID, filter)
+		stats, err = getLifetimeStatsTx(ctx, tx, accountID, cal.Apply(filter))
 		return err
 	}); err != nil {
 		return nil, err
@@ -62,12 +62,12 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, filter Outing
 func (db *DB) GetLifetimeStatsWithStreak(ctx context.Context, userID string, filter OutingFilter) (*LifetimeStatsSnapshot, error) {
 	now := time.Now()
 	var snap LifetimeStatsSnapshot
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		stats, err := getLifetimeStatsTx(ctx, tx, accountID, filter)
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		stats, err := getLifetimeStatsTx(ctx, tx, accountID, cal.Apply(filter))
 		if err != nil {
 			return err
 		}
-		days, err := getActiveDaysTx(ctx, tx, accountID)
+		days, err := getActiveDaysTx(ctx, tx, accountID, cal.Apply(OutingFilter{}))
 		if err != nil {
 			return err
 		}
@@ -106,23 +106,21 @@ func getLifetimeStatsTx(ctx context.Context, tx pgx.Tx, accountID string, filter
 		FROM outings`
 
 	var s LifetimeStats
-	err := withKnownActivityZonesTx(ctx, tx, accountID, filter, func(q Querier, known OutingFilter) error {
-		query := "WITH " + CountedOutingsSQL(CountingTotals, known) + outingDaysSQL() + totals
-		return q.QueryRow(ctx, query, known.QueryArgs(accountID)...).Scan(
-			&s.TotalActivities,
-			&s.TotalDistanceM,
-			&s.TotalElevationM,
-			&s.TotalElevationLossM,
-			&s.TotalMovingTimeS,
-			&s.TotalElapsedTimeS,
-			&s.TotalCalories,
-			&s.ActiveDays,
-			&s.LiftRideCount,
-			&s.LiftAscentM,
-			&s.LiftDescentM,
-			&s.LiftDistanceM,
-		)
-	})
+	query := "WITH " + CountedOutingsSQL(CountingTotals, filter) + outingDaysSQL() + totals
+	err := tx.QueryRow(ctx, query, filter.QueryArgs(accountID)...).Scan(
+		&s.TotalActivities,
+		&s.TotalDistanceM,
+		&s.TotalElevationM,
+		&s.TotalElevationLossM,
+		&s.TotalMovingTimeS,
+		&s.TotalElapsedTimeS,
+		&s.TotalCalories,
+		&s.ActiveDays,
+		&s.LiftRideCount,
+		&s.LiftAscentM,
+		&s.LiftDescentM,
+		&s.LiftDistanceM,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("get lifetime stats: %w", err)
 	}
@@ -153,19 +151,18 @@ func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string
 	}
 
 	var values []float64
-	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		return withKnownActivityZonesTx(ctx, tx, accountID, filter, func(q Querier, known OutingFilter) error {
-			rows, err := q.Query(ctx, `
+	err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		known := cal.Apply(filter)
+		rows, err := tx.Query(ctx, `
 				WITH `+CountedOutingsSQL(CountingTotals, known)+outingDaysSQL()+`
 				SELECT `+value+` AS value
 				FROM days
 				ORDER BY value DESC`, known.QueryArgs(accountID)...)
-			if err != nil {
-				return err
-			}
-			values, err = pgx.CollectRows(rows, pgx.RowTo[float64])
+		if err != nil {
 			return err
-		})
+		}
+		values, err = pgx.CollectRows(rows, pgx.RowTo[float64])
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get eddington data: %w", err)
@@ -227,8 +224,11 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		valueExpr = "COALESCE(SUM(u.moving_time_s), 0)"
 	}
 
-	// Build the query with window function for percentage.
-	query := `
+	var result []DistributionRow
+	read := func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(filter)
+		// Build the query with window function for percentage.
+		query := `
 		WITH ` + CountedOutingsSQL(CountingTotals, filter) + `
 		SELECT
 			` + labelExpr + `            AS label,
@@ -243,18 +243,24 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		GROUP BY 1
 		ORDER BY value DESC`
 
-	// Gear-name distributions read gear.name, which the request role may not
-	// read, so they stay on the pool.
-	if distType == "gear" {
-		return queryDistribution(ctx, db.Pool, query, filter.QueryArgs(userID), distType, metric)
-	}
-
-	var result []DistributionRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
 		var err error
 		result, err = queryDistribution(ctx, tx, query, filter.QueryArgs(accountID), distType, metric)
 		return err
-	}); err != nil {
+	}
+	// Only the existing gear-name reader uses the service pool.
+	var err error
+	if distType == "gear" {
+		err = pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+			cal, err := ReadOutingCalendar(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			return read(tx, userID, cal)
+		})
+	} else {
+		err = db.withOutingSnapshot(ctx, userID, read)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -294,11 +300,14 @@ type YearlyOverviewRow struct {
 // GetYearlyOverview returns per-year/month aggregated activity data for the user.
 // No additional filters — always covers all data.
 func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOverviewRow, error) {
-	query := `
-		WITH ` + CountedOutingsSQL(CountingTotals, OutingFilter{}) + `
+	var result []YearlyOverviewRow
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		filter := cal.Apply(OutingFilter{})
+		query := `
+		WITH ` + CountedOutingsSQL(CountingTotals, filter) + `
 		SELECT
-			EXTRACT(YEAR FROM started_at)::int      AS year,
-			EXTRACT(MONTH FROM started_at)::int     AS month,
+			EXTRACT(YEAR FROM outing_day)::int      AS year,
+			EXTRACT(MONTH FROM outing_day)::int     AS month,
 			COUNT(*)                                AS activities,
 			COALESCE(SUM(distance_m), 0)            AS distance_m,
 			COALESCE(SUM(elevation_gain_m), 0)      AS elevation_m,
@@ -307,9 +316,7 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 		GROUP BY year, month
 		ORDER BY year DESC, month`
 
-	var result []YearlyOverviewRow
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		rows, err := tx.Query(ctx, query, accountID)
+		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID)...)
 		if err != nil {
 			return err
 		}
@@ -334,9 +341,9 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 // Used for streak calculation.
 func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, error) {
 	var days []time.Time
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
 		var err error
-		days, err = getActiveDaysTx(ctx, tx, accountID)
+		days, err = getActiveDaysTx(ctx, tx, accountID, cal.Apply(OutingFilter{}))
 		return err
 	}); err != nil {
 		return nil, err
@@ -349,8 +356,8 @@ func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, er
 func (db *DB) GetStreakSnapshot(ctx context.Context, userID string) (*StreakSnapshot, error) {
 	now := time.Now()
 	var snap StreakSnapshot
-	if err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		days, err := getActiveDaysTx(ctx, tx, accountID)
+	if err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		days, err := getActiveDaysTx(ctx, tx, accountID, cal.Apply(OutingFilter{}))
 		if err != nil {
 			return err
 		}
@@ -370,22 +377,11 @@ func (db *DB) GetStreakSnapshot(ctx context.Context, userID string) (*StreakSnap
 	return &snap, nil
 }
 
-func getActiveDaysTx(ctx context.Context, tx pgx.Tx, accountID string) ([]time.Time, error) {
-	var days []time.Time
-	err := withKnownActivityZonesTx(ctx, tx, accountID, OutingFilter{}, func(q Querier, known OutingFilter) error {
-		rows, err := q.Query(ctx, `
-			WITH `+CountedOutingsSQL(CountingTotals, known)+outingDaysSQL()+`
-			SELECT day
-			FROM days
-			ORDER BY day`, known.QueryArgs(accountID)...)
-		if err != nil {
-			return err
-		}
-		days, err = pgx.CollectRows(rows, pgx.RowTo[time.Time])
-		return err
-	})
+func getActiveDaysTx(ctx context.Context, tx pgx.Tx, accountID string, known OutingFilter) ([]time.Time, error) {
+	rows, err := tx.Query(ctx, `WITH `+CountedOutingsSQL(CountingTotals, known)+outingDaysSQL()+`
+ SELECT day FROM days ORDER BY day`, known.QueryArgs(accountID)...)
 	if err != nil {
 		return nil, fmt.Errorf("get active days: %w", err)
 	}
-	return days, nil
+	return pgx.CollectRows(rows, pgx.RowTo[time.Time])
 }

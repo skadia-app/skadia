@@ -131,8 +131,11 @@ func (h *Handler) GetLifetimeStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := ParseFilters(r)
-	snap, err := h.DB.GetLifetimeStatsWithStreak(ctx, userID, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	snap, err := h.DB.GetLifetimeStatsWithStreak(ctx, userID, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load lifetime stats", err, "user_id", userID)
 		return
@@ -194,8 +197,11 @@ func (h *Handler) GetEddington(w http.ResponseWriter, r *http.Request) {
 		metric = "km"
 	}
 
-	filter := ParseFilters(r)
-	values, err := h.DB.GetEddingtonData(ctx, userID, metric, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	values, err := h.DB.GetEddingtonData(ctx, userID, metric, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load eddington data", err, "user_id", userID)
 		return
@@ -260,8 +266,11 @@ func (h *Handler) GetDistributions(w http.ResponseWriter, r *http.Request) {
 		metric = "count"
 	}
 
-	filter := ParseFilters(r)
-	rows, err := h.DB.GetDistribution(ctx, userID, distType, metric, filter.Outings())
+	filter, ok := parseOutingFilter(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.DB.GetDistribution(ctx, userID, distType, metric, filter)
 	if err != nil {
 		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load distributions", err, "user_id", userID, "type", distType)
 		return

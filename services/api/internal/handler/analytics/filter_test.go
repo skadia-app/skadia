@@ -14,21 +14,30 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
+func mustParseFilters(t *testing.T, r *http.Request) AnalyticsFilter {
+	t.Helper()
+	f, err := parseFilters(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
 func TestParseFilters_DateRange(t *testing.T) {
 	r := httptest.NewRequest("GET", "/analytics/test?from=2025-01-01&to=2025-12-31", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
-	if f.From.Format("2006-01-02") != "2025-01-01" {
-		t.Errorf("expected from 2025-01-01, got %s", f.From.Format("2006-01-02"))
+	if f.From != "2025-01-01" {
+		t.Errorf("expected from 2025-01-01, got %s", f.From)
 	}
-	if f.To.Format("2006-01-02") != "2025-12-31" {
-		t.Errorf("expected to 2025-12-31, got %s", f.To.Format("2006-01-02"))
+	if f.To != "2025-12-31" {
+		t.Errorf("expected to 2025-12-31, got %s", f.To)
 	}
 }
 
 func TestParseFilters_SportTypes(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?sport_type=cycling,running", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
 	if len(f.SportTypes) != 2 || f.SportTypes[0] != "cycling" || f.SportTypes[1] != "running" {
 		t.Errorf("expected [cycling, running], got %v", f.SportTypes)
@@ -37,7 +46,7 @@ func TestParseFilters_SportTypes(t *testing.T) {
 
 func TestParseFilters_SubTypes(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?sport_type=cycling&sub_type=mountain,gravel_cycling", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
 	if len(f.SubTypes) != 2 || f.SubTypes[0] != "mountain" || f.SubTypes[1] != "gravel_cycling" {
 		t.Fatalf("SubTypes = %v, want [mountain gravel_cycling]", f.SubTypes)
@@ -46,7 +55,7 @@ func TestParseFilters_SubTypes(t *testing.T) {
 
 func TestParseFilters_IndoorModifier(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?is_indoor=true", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
 	if f.IsIndoor == nil || *f.IsIndoor != true {
 		t.Fatalf("IsIndoor = %#v, want true", f.IsIndoor)
@@ -55,7 +64,7 @@ func TestParseFilters_IndoorModifier(t *testing.T) {
 
 func TestParseFilters_Countries(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?country=ch,IT,ch,bad", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
 	if want := []string{"CH", "IT"}; !slices.Equal(f.Countries, want) {
 		t.Errorf("Countries = %v, want %v", f.Countries, want)
@@ -64,7 +73,7 @@ func TestParseFilters_Countries(t *testing.T) {
 
 func TestParseFilters_Seasons(t *testing.T) {
 	r := httptest.NewRequest("GET", "/test?season=sommer,winter", nil)
-	f := ParseFilters(r)
+	f := mustParseFilters(t, r)
 
 	if len(f.Seasons) != 2 {
 		t.Errorf("expected 2 seasons, got %d", len(f.Seasons))
@@ -234,8 +243,8 @@ func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 		"is_race=false":    actSysCommute + actCustomCommute + actCustomRace + actPlain,
 		"is_commute=false": actSysRace + actCustomCommute + actCustomRace + actPlain,
 	} {
-		filter := ParseFilters(httptest.NewRequest("GET", "/analytics?"+query, nil))
-		stats, err := db.GetLifetimeStats(ctx, userID, filter.Outings())
+		filter := mustParseFilters(t, httptest.NewRequest("GET", "/analytics?"+query, nil))
+		stats, err := db.GetLifetimeStats(ctx, userID, filter.outings(false))
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
