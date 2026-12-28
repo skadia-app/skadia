@@ -453,6 +453,13 @@ export interface GearSchema {
 	}
 	fmt.Fprintf(&buf, "export const usageMetrics = %s as const;\n\n", metricBytes)
 
+	families, err := json.MarshalIndent(catalog.BikeFamilies(), "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal bike position families: %w", err)
+	}
+	fmt.Fprintf(&buf, "export const bikeFamilies = %s as const;\n\n", families)
+	fmt.Fprintf(&buf, "export const shifterSides = { left: %q, right: %q } as const;\n\n", catalog.BikeLeft, catalog.BikeRight)
+
 	fmt.Fprintf(&buf, "export const gearSchema: GearSchema = %s;\n", jsonBytes)
 
 	return buf.String(), nil

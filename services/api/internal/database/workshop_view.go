@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/timezone"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -115,10 +116,11 @@ type WorkshopCounts struct {
 
 type WorkshopLocation struct {
 	workshop.Availability
-	Position string `json:"position,omitempty"`
-	Slot     string `json:"slot,omitempty"`
-	// NeedsPosition marks a part mounted without a position although the
-	// layout there, or else the catalog's for that gear, offers one.
+	Position       string `json:"position,omitempty"`
+	Slot           string `json:"slot,omitempty"`
+	BikePosition   string `json:"bikePosition,omitempty"`
+	PositionReason string `json:"positionReason,omitempty"`
+	// A named local slot may still lack the side of a shifter.
 	NeedsPosition bool      `json:"needsPosition,omitempty"`
 	Since         time.Time `json:"since,omitzero"`
 	DirectSince   time.Time `json:"directSince,omitzero"`
@@ -126,19 +128,26 @@ type WorkshopLocation struct {
 
 type WorkshopTotals map[workshop.Metric]workshop.Counter
 
+type WorkshopStoredAttachment struct {
+	workshop.DirectSpan
+	Carrier string `json:"carrier"`
+}
+
 // PhotoDocumentID names the earliest photo document of the gear or part, if
 // any, for a thumbnail. Old clients ignore the field, which is omitted
 // without a photo.
 type WorkshopRow struct {
-	Care            *WorkshopCare        `json:"care,omitempty"`
-	PhotoDocumentID string               `json:"photoDocumentId,omitempty"`
-	Notices         *workshop.NoticePage `json:"notices,omitempty"`
-	Classification  string               `json:"classification,omitempty"`
+	StoredAttachments []WorkshopStoredAttachment `json:"storedAttachments,omitempty"`
+	Care              *WorkshopCare              `json:"care,omitempty"`
+	PhotoDocumentID   string                     `json:"photoDocumentId,omitempty"`
+	Notices           *workshop.NoticePage       `json:"notices,omitempty"`
+	Classification    string                     `json:"classification,omitempty"`
 	// Condition tells whether a part was bought "new" or "used". It says
 	// nothing about where the part is today.
 	Condition  string                       `json:"condition,omitempty"`
 	Fill       *workshop.FillSummary        `json:"fill,omitempty"`
 	Definition *workshop.AssemblyDefinition `json:"definition,omitempty"`
+	BikeSlots  []catalog.WorkshopSlot       `json:"bikeSlots,omitempty"`
 	Identity   *workshop.Identity           `json:"identity,omitempty"`
 	WorkshopItem
 	Today        WorkshopLocation `json:"today"`
@@ -166,17 +175,17 @@ const (
 	WorkshopAgeFirstMount = "firstMount"
 )
 
-// PositionFrom is set on a mounting whose position is documented only from
-// that instant on: before it the part was on the same gear at an unknown
-// position.
+// PositionFrom dates a clarification within one mounting. Before it the
+// part was at PreviousPosition on the same gear, or at an unknown position.
 type WorkshopInterval struct {
 	workshop.Span
-	PositionFrom    time.Time       `json:"positionFrom,omitzero"`
-	Visible         workshop.Window `json:"visible"`
-	ContinuesBefore bool            `json:"continuesBefore"`
-	ContinuesAfter  bool            `json:"continuesAfter"`
-	AtAsOf          bool            `json:"atAsOf"`
-	Totals          WorkshopTotals  `json:"totals"`
+	PositionFrom     time.Time       `json:"positionFrom,omitzero"`
+	PreviousPosition string          `json:"previousPosition,omitempty"`
+	Visible          workshop.Window `json:"visible"`
+	ContinuesBefore  bool            `json:"continuesBefore"`
+	ContinuesAfter   bool            `json:"continuesAfter"`
+	AtAsOf           bool            `json:"atAsOf"`
+	Totals           WorkshopTotals  `json:"totals"`
 	// Recorded is the recorded attachment behind the start of the mounting:
 	// at the gear or in the assembly that brought the part there.
 	Recorded *workshop.DirectSpan `json:"recorded,omitempty"`

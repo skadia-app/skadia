@@ -3,6 +3,7 @@ package database
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -30,9 +31,33 @@ func loadWorkshopOperations(ctx context.Context, q Querier, userID string) ([]wo
 	})
 }
 
+// Older readers reject new field names even in superseded entries.
+// Inspect the original payload, including explicit empty values.
+func needsBikePositionReader(op workshop.Operation) bool {
+	var fields struct {
+		Moves []struct {
+			BikePosition   json.RawMessage
+			PositionReason json.RawMessage
+			CorrectSide    json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(op.Data, &fields); err != nil {
+		return true
+	}
+	for _, m := range fields.Moves {
+		if m.BikePosition != nil || m.PositionReason != nil || m.CorrectSide != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func appendWorkshopOperations(ctx context.Context, tx pgx.Tx, userID string, ops []workshop.Operation) error {
 	var batch pgx.Batch
 	for _, op := range ops {
+		if needsBikePositionReader(op) {
+			return invalidWorkshop(WorkshopInvalidData, nil)
+		}
 		batch.Queue(`INSERT INTO workshop_operations(user_id,id,request_id,sequence,effective_at,extra_ns,kind,version,source,
  target_kind,target_id,payload,supersedes,before_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -80,7 +105,7 @@ func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, reque
 	if err != nil {
 		return none, err
 	}
-	if projection.Assembly.Blocked() {
+	if projection.Assembly.Blocked() || slices.ContainsFunc(history, needsBikePositionReader) {
 		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}
 	if projection.Catalog != nil {

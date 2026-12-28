@@ -263,6 +263,16 @@ export const usageMetrics = [
   }
 ] as const;
 
+export const bikeFamilies = {
+  "bike.bottom_bracket": "bottom_bracket",
+  "bike.crank_arms": "crank_arms",
+  "bike.shift_brake_lever": "shift_lever",
+  "bike.shift_lever": "shift_lever",
+  "bike.trigger": "shift_lever"
+} as const;
+
+export const shifterSides = { left: "shift_lever_left", right: "shift_lever_right" } as const;
+
 export const gearSchema: GearSchema = {
   "templates": [
     {

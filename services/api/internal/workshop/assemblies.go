@@ -167,21 +167,9 @@ func directParent(parentID, gearID string) Target {
 // the same atomic change. BuildTimeline preserves continuous direct spans.
 // Only the changed items and all that sits in them are resolved again.
 func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, legacy bool) error {
-	moved := map[string]int{}
-	for i, m := range c.Moves {
-		if err := m.validate(); err != nil {
-			return err
-		}
-		if _, exists := moved[m.PartID]; exists {
-			return fmt.Errorf("part %q moved twice", m.PartID)
-		}
-		moved[m.PartID] = i
-		r.legacy[m.PartID] = legacy
-		r.stated[m.PartID] = m.Positions
-		if old := r.mounts[m.PartID]; directParent(old.ParentID, old.GearID) != directParent(m.ParentID, m.GearID) || old.Slot != m.Slot {
-			r.placed[m.PartID] = entryAt(c.At, c.Order, Target{PartTarget, m.PartID})
-		}
-		r.mount(m)
+	moved, err := r.moveParts(c, legacy)
+	if err != nil {
+		return err
 	}
 	if err := r.makeRoom(c); err != nil {
 		return err
@@ -260,7 +248,9 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, 
 				report(issue)
 			}
 		}
-		check(parent, m.Slot)
+		if m.BikePosition == "" || !supplementalBikeSlot(parent, part, m.Slot) {
+			check(parent, m.Slot)
+		}
 		if m.ParentID != "" && pos.gear != "" {
 			gear := r.definition(Target{GearTarget, pos.gear})
 			if _, ok := gear.slot(pos.slot); ok && len(pos.positions) > 0 {
@@ -279,11 +269,12 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, 
 
 		// Exclusivity is never taken from the request.
 		normalized := m
+		normalized.shifter = IsBikeShifter(r.registry, part)
 		normalized.Exclusive = parent.holdsOne(m.Slot)
 		normalized.Positions, normalized.names = pos.positions, pos.names
 		if i, ok := moved[id]; ok {
 			c.Moves[i] = normalized
-		} else if m.Exclusive != normalized.Exclusive || !maps.Equal(m.Positions, normalized.Positions) || !maps.Equal(m.names, normalized.names) {
+		} else if m.shifter != normalized.shifter || m.Exclusive != normalized.Exclusive || !maps.Equal(m.Positions, normalized.Positions) || !maps.Equal(m.names, normalized.names) {
 			c.Moves = append(c.Moves, normalized)
 		}
 		r.mounts[id] = normalized
@@ -394,4 +385,28 @@ func (r *assemblyReplay) locate(id string, cache map[string]assemblyPosition) er
 	}
 	cache[id] = p
 	return nil
+}
+
+func (r *assemblyReplay) moveParts(c *Change, legacy bool) (map[string]int, error) {
+	moved := map[string]int{}
+	for i, m := range c.Moves {
+		if err := m.validate(); err != nil {
+			return nil, err
+		}
+		if _, exists := moved[m.PartID]; exists {
+			return nil, fmt.Errorf("part %q moved twice", m.PartID)
+		}
+		moved[m.PartID] = i
+		// Clarifying a side changes no physical attachment. In particular,
+		// the original takeover may have no matching slot in the layout.
+		if !documentsSide(m.PositionReason) {
+			r.legacy[m.PartID] = legacy
+		}
+		r.stated[m.PartID] = m.Positions
+		if old := r.mounts[m.PartID]; directParent(old.ParentID, old.GearID) != directParent(m.ParentID, m.GearID) || old.Slot != m.Slot {
+			r.placed[m.PartID] = entryAt(c.At, c.Order, Target{PartTarget, m.PartID})
+		}
+		r.mount(m)
+	}
+	return moved, nil
 }

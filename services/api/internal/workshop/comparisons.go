@@ -36,22 +36,24 @@ type PeriodComparison struct {
 }
 
 // ComparePeriods uses workshop-local calendar dates and the same absolute
-// boundaries for usage and bookings in each period.
-func (l Ledger) ComparePeriods(target Target, first, second CostPeriod, zone *time.Location, usage UsageIndex, openings map[Metric]Opening, gaps map[Metric]bool) ([2]PeriodComparison, error) {
+// boundaries for usage and bookings in each period. A part's usage keeps
+// the same gear and position selection as its row.
+func (l Ledger) ComparePeriods(q CounterQuery, first, second CostPeriod, zone *time.Location, usage UsageIndex) ([2]PeriodComparison, error) {
 	var results [2]PeriodComparison
 	for i, p := range [2]CostPeriod{first, second} {
 		start, end, err := timezone.CivilRange(p.From, p.Through, zone)
 		if err != nil {
 			return [2]PeriodComparison{}, err
 		}
-		counters, err := usage.Counters(CounterQuery{Target: target, Mode: Period, Start: start, End: end, Openings: openings, Gaps: gaps})
+		q.Mode, q.Start, q.End = Period, start, end
+		counters, err := usage.Counters(q)
 		if err != nil {
 			return [2]PeriodComparison{}, err
 		}
 		results[i] = PeriodComparison{
 			Period: p, Start: start, End: end, CalendarDays: CalendarDays(start, end, zone),
 			Usage: comparisonUsage(counters),
-			Costs: l.costReport(CostQuery{Target: target, Start: start, End: end}, counters),
+			Costs: l.costReport(CostQuery{Target: q.Target, Start: start, End: end}, counters),
 		}
 	}
 	return results, nil

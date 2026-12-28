@@ -16,13 +16,16 @@ import (
 // the end open, up to the next recorded mounting that needs the part or its
 // position.
 type Mounting struct {
-	PartID   string
-	Start    time.Time
-	GearID   string
-	ParentID string
-	Slot     string
-	From     time.Time
-	Until    time.Time
+	PartID       string
+	Start        time.Time
+	GearID       string
+	ParentID     string
+	Slot         string
+	BikePosition string `json:"bikePosition,omitempty"`
+	// With "precision", From dates the side, not the physical attachment.
+	PositionReason string `json:"positionReason,omitempty"`
+	From           time.Time
+	Until          time.Time
 	// Separate keeps the other part of a swap where it is recorded, so that a
 	// shortened mounting leaves a real gap. Otherwise the swap moves as one.
 	Separate bool
@@ -70,9 +73,17 @@ type PlannedChange struct {
 	BeforeID   string
 }
 
-type mountPlace struct{ gear, parent, slot string }
+type mountPlace struct{ gear, parent, slot, position, reason string }
 
 func (p mountPlace) free() bool { return p.gear == "" && p.parent == "" }
+
+func (p mountPlace) sameSlot(other mountPlace) bool {
+	return p.gear == other.gear && p.parent == other.parent && p.slot == other.slot
+}
+
+func (p mountPlace) move(part string) Move {
+	return Move{PartID: part, GearID: p.gear, ParentID: p.parent, Slot: p.slot, BikePosition: p.position, PositionReason: p.reason}
+}
 
 // mountEvent is one move of one part as an entry records it.
 type mountEvent struct {
@@ -85,6 +96,9 @@ type mountSpan struct {
 	place      mountPlace
 	start, end time.Time
 	exclusive  bool
+	// Dated sides are separate journal entries within the physical mount.
+	sides   []mountedSide
+	storage bool
 	// released marks an end that follows from an assembly that brings another
 	// part to the position.
 	released bool
@@ -93,7 +107,7 @@ type mountSpan struct {
 func (s mountSpan) window() Window { return Window{s.start, s.end} }
 
 func (s mountSpan) equal(o mountSpan) bool {
-	return s.place == o.place && s.start.Equal(o.start) && s.end.Equal(o.end)
+	return s.place == o.place && s.start.Equal(o.start) && s.end.Equal(o.end) && slices.Equal(s.sides, o.sides)
 }
 
 type mountingPlan struct {
@@ -106,6 +120,7 @@ type mountingPlan struct {
 	p                 Projection
 	touched           []string
 	fixed             map[string]bool // parts entered with the ends they have now
+	precisions        []plannedMove
 	// apart separates leaving a place from taking the next one.
 	apart    bool
 	findings []MountingFinding
@@ -125,6 +140,7 @@ func (p Projection) PlanMountings(history []Operation, stated []Mounting, now ti
 			return nil, nil, p.nameEntries(contradiction(err, x.latest(m)))
 		}
 	}
+	x.checkSides()
 	x.outOfUse(p.Lifecycle)
 	if x.blocked() {
 		return nil, x.findings, nil
@@ -206,10 +222,14 @@ func (x *mountingPlan) verified(history []Operation, now time.Time) ([]PlannedCh
 		return first, err
 	}
 	planned := x.findings
+	var unresolved []string
 	for changes := first; ; {
 		shifted, same := x.shifted(history, changes)
 		if same {
 			return changes, nil
+		}
+		if !x.apart && len(x.fixed) == 0 {
+			unresolved = shifted
 		}
 		known := len(x.fixed)
 		for _, part := range shifted {
@@ -230,6 +250,7 @@ func (x *mountingPlan) verified(history []Operation, now time.Time) ([]PlannedCh
 	// Something else stands against the change. The replay of the whole
 	// request names it.
 	x.findings = planned
+	x.checkUnresolvedPositions(unresolved)
 	return first, nil
 }
 
@@ -253,6 +274,12 @@ func (x *mountingPlan) shifted(history []Operation, changes []PlannedChange) (pa
 		return nil, false
 	}
 	result := joinedSpans(p.Timeline.Direct)
+	// Parts first mounted by this request have no events to iterate over.
+	for _, part := range x.touched {
+		if len(x.events[part]) == 0 && !slices.EqualFunc(joinMounts(x.spans(part)), result[part], mountSpan.equal) {
+			parts = append(parts, part)
+		}
+	}
 	for part := range x.events {
 		if !slices.EqualFunc(joinMounts(x.spans(part)), result[part], mountSpan.equal) {
 			parts = append(parts, part)
@@ -278,9 +305,17 @@ func (x *mountingPlan) blocked() bool {
 func joinedSpans(direct []DirectSpan) map[string][]mountSpan {
 	out := map[string][]mountSpan{}
 	for _, d := range direct {
-		if !d.Start.Equal(d.End) {
-			out[d.PartID] = append(out[d.PartID], mountSpan{place: mountPlace{d.GearID, d.ParentID, d.Slot}, start: d.Start, end: d.End})
+		spans := out[d.PartID]
+		// Keep an installation lasting zero time until its clarification
+		// at the same instant has been read in journal order.
+		if n := len(spans); n > 0 && d.ContinuesMount() {
+			s := &spans[n-1]
+			s.end = d.End
+			s.sides = append(s.sides, mountedSide{d.Start, d.BikePosition, d.PositionReason})
+			continue
 		}
+		place := mountPlace{d.GearID, d.ParentID, d.Slot, d.BikePosition, d.PositionReason}
+		out[d.PartID] = append(spans, mountSpan{place: place, start: d.Start, end: d.End})
 	}
 	for part, spans := range out {
 		out[part] = joinMounts(spans)
@@ -293,7 +328,11 @@ func joinedSpans(direct []DirectSpan) map[string][]mountSpan {
 func joinMounts(spans []mountSpan) []mountSpan {
 	var out []mountSpan
 	for _, s := range spans {
-		if n := len(out); n > 0 && out[n-1].place == s.place && out[n-1].end.Equal(s.start) {
+		if s.start.Equal(s.end) {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].place == s.place && out[n-1].end.Equal(s.start) &&
+			s.place.reason == "" && len(out[n-1].sides) == 0 && len(s.sides) == 0 {
 			out[n-1].end = s.end
 			continue
 		}
@@ -305,26 +344,13 @@ func joinMounts(spans []mountSpan) []mountSpan {
 func newMountingPlan(p Projection) *mountingPlan {
 	x := &mountingPlan{recorded: map[string][]mountSpan{}, desired: map[string][]mountSpan{}, events: map[string][]mountEvent{},
 		entries: map[string]Operation{}, effects: p.journal.effects, exclusive: map[string]bool{}, fixed: map[string]bool{}, p: p}
-	type boundary struct {
-		part string
-		at   time.Time
-	}
-	exclusive := map[boundary]bool{}
-	for _, c := range p.Changes {
-		for _, m := range c.Moves {
-			exclusive[boundary{m.PartID, c.At}] = m.Exclusive
-			x.exclusive[m.PartID] = x.exclusive[m.PartID] || m.Exclusive
-		}
-	}
-	x.recorded = joinedSpans(p.Timeline.Direct)
-	for part, spans := range x.recorded {
-		for i := range spans {
-			spans[i].exclusive = exclusive[boundary{part, spans[i].start}]
-		}
-	}
+	x.indexMounts()
 	record := func(id string, at time.Time, moves []Move) {
 		for _, m := range moves {
-			place := mountPlace{x.current(GearTarget, m.GearID), x.current(PartTarget, m.ParentID), m.Slot}
+			place := mountPlace{x.current(GearTarget, m.GearID), x.current(PartTarget, m.ParentID), m.Slot, m.BikePosition, m.PositionReason}
+			if place.free() {
+				place = mountPlace{}
+			}
 			part := x.current(PartTarget, m.PartID)
 			x.events[part] = append(x.events[part], mountEvent{at.UTC(), id, place})
 		}
@@ -345,6 +371,29 @@ func newMountingPlan(p Projection) *mountingPlan {
 		slices.SortStableFunc(events, func(a, b mountEvent) int { return a.at.Compare(b.at) })
 	}
 	return x
+}
+
+// Capacity and explicit storage removals belong to the moves at the
+// boundaries of a physical attachment.
+func (x *mountingPlan) indexMounts() {
+	exclusive := map[partInstant]bool{}
+	storage := map[partInstant]bool{}
+	for _, c := range x.p.Changes {
+		for _, m := range c.Moves {
+			exclusive[partInstant{m.PartID, c.At}] = m.Exclusive
+			if m.PositionReason == "storage" {
+				storage[partInstant{m.PartID, c.At}] = true
+			}
+			x.exclusive[m.PartID] = x.exclusive[m.PartID] || m.Exclusive
+		}
+	}
+	x.recorded = joinedSpans(x.p.Timeline.Direct)
+	for part, spans := range x.recorded {
+		for i := range spans {
+			spans[i].exclusive = exclusive[partInstant{part, spans[i].start}]
+			spans[i].storage = storage[partInstant{part, spans[i].end}]
+		}
+	}
 }
 
 // current follows merges to the record that holds the history today.
@@ -369,12 +418,15 @@ func (x *mountingPlan) replace(part string, spans []mountSpan) {
 
 // state applies one stated mounting to the desired history.
 func (x *mountingPlan) state(p Projection, m Mounting) error {
-	place := mountPlace{m.GearID, m.ParentID, m.Slot}
+	place := mountPlace{m.GearID, m.ParentID, m.Slot, m.BikePosition, m.PositionReason}
 	if m.PartID == "" || m.From.IsZero() || (m.GearID == "") == (m.ParentID == "") || m.ParentID == m.PartID ||
 		!m.Until.IsZero() && !m.From.Before(m.Until) {
 		return errInvalidMounting
 	}
 	own := slices.Clone(x.spans(m.PartID))
+	if m.PositionReason == "precision" {
+		return x.precise(m, place, own)
+	}
 	var was mountSpan
 	if !m.Start.IsZero() {
 		i := slices.IndexFunc(own, func(s mountSpan) bool { return s.window().Contains(m.Start) })
@@ -388,14 +440,18 @@ func (x *mountingPlan) state(p Projection, m Mounting) error {
 		was = own[i]
 		// A position documented later belongs to the same mounting.
 		n := i + 1
-		for ; n < len(own) && own[n].start.Equal(was.end) && own[n].place.gear == was.place.gear && own[n].place.parent == was.place.parent && was.place.slot == ""; n++ {
+		for ; n < len(own) && own[n].start.Equal(was.end) && own[n].place.gear == was.place.gear && own[n].place.parent == was.place.parent && was.place.slot == "" &&
+			!x.bikeMount(m.PartID, was) && !x.bikeMount(m.PartID, own[n]); n++ {
 			was.end, was.place.slot, was.exclusive = own[n].end, own[n].place.slot, own[n].exclusive
 		}
 		own = slices.Delete(own, i, n)
 	}
+	next, err := was.corrected(m, place)
+	if err != nil {
+		return err
+	}
 	x.replace(m.PartID, own)
-	next := mountSpan{place: place, start: m.From, end: m.Until, exclusive: place == was.place && was.exclusive}
-	if !m.Start.IsZero() && !m.Separate {
+	if !m.Start.IsZero() && !m.Separate && !x.bikeMount(m.PartID, was) && !x.bikeMount(m.PartID, next) {
 		x.moveSwap(m, was, next)
 	}
 	if !x.blocked() {
@@ -438,7 +494,7 @@ func (x *mountingPlan) edit(m Mounting, was, place mountPlace, change func(*moun
 		changed := false
 		for i := range spans {
 			before := spans[i]
-			if part != m.PartID && before.place != place || !change(&spans[i]) {
+			if part != m.PartID && before.place != place || x.bikeMount(part, before) || !change(&spans[i]) {
 				continue
 			}
 			if x.grownIntoOther(m, part, before, spans, i) {
@@ -469,7 +525,7 @@ func (x *mountingPlan) grownIntoOther(m Mounting, part string, before mountSpan,
 	}
 	for _, other := range x.meeting(part, before.place) {
 		for k, s := range x.spans(other) {
-			if other == part && k == i || other != part && (s.place != before.place || !s.exclusive && !before.exclusive) {
+			if other == part && k == i || other != part && (!s.place.sameSlot(before.place) || !s.exclusive && !before.exclusive) {
 				continue
 			}
 			if grown.Overlaps(s.window()) {
@@ -484,12 +540,12 @@ func (x *mountingPlan) grownIntoOther(m Mounting, part string, before mountSpan,
 func (x *mountingPlan) meeting(part string, place mountPlace) []string {
 	parts := []string{part}
 	for other := range x.recorded {
-		if other != part && place.slot != "" && slices.ContainsFunc(x.spans(other), func(s mountSpan) bool { return s.place == place }) {
+		if other != part && place.slot != "" && slices.ContainsFunc(x.spans(other), func(s mountSpan) bool { return s.place.sameSlot(place) }) {
 			parts = append(parts, other)
 		}
 	}
 	for _, other := range x.touched {
-		if !slices.Contains(parts, other) && place.slot != "" && slices.ContainsFunc(x.desired[other], func(s mountSpan) bool { return s.place == place }) {
+		if !slices.Contains(parts, other) && place.slot != "" && slices.ContainsFunc(x.desired[other], func(s mountSpan) bool { return s.place.sameSlot(place) }) {
 			parts = append(parts, other)
 		}
 	}
@@ -503,7 +559,7 @@ func (x *mountingPlan) meeting(part string, place mountPlace) []string {
 func (x *mountingPlan) settle(p Projection, m Mounting, next mountSpan) {
 	parts := x.meeting(m.PartID, next.place)
 	conflicts := func(part string, s mountSpan) bool {
-		return part == m.PartID || s.place == next.place && (s.exclusive || next.exclusive)
+		return part == m.PartID || s.place.sameSlot(next.place) && (s.exclusive || next.exclusive)
 	}
 	stated := next.end
 	later := MountingFinding{}
@@ -556,7 +612,8 @@ func (x *mountingPlan) settle(p Projection, m Mounting, next mountSpan) {
 			changed = true
 			spans[i].end, spans[i].released = next.start, false
 			if !stated.IsZero() && next.end.Equal(stated) && (s.end.IsZero() || next.end.Before(s.end)) {
-				spans = append(spans, mountSpan{place: s.place, start: next.end, end: s.end, exclusive: s.exclusive, released: s.released})
+				s.start = next.end
+				spans = append(spans, s)
 				break
 			}
 		}
@@ -584,7 +641,7 @@ func stateAt(spans []mountSpan, at time.Time) (before, after mountPlace) {
 // that still exist under their own name.
 func (x *mountingPlan) correctable(id string) bool {
 	op, ok := x.entries[id]
-	return ok && op.Kind == "move" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{})
+	return ok && op.Kind == "move" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{}) && !x.containsSide(id)
 }
 
 // vacated names the entry by which another part leaves the place at that
@@ -596,7 +653,7 @@ func (x *mountingPlan) vacated(part string, place mountPlace, at time.Time) stri
 	}
 	for _, other := range x.meeting(part, place)[1:] {
 		_, now := stateAt(x.recorded[other], at)
-		if before, after := stateAt(x.spans(other), at); before != place || after == place || after != now {
+		if before, after := stateAt(x.spans(other), at); !before.sameSlot(place) || after.sameSlot(place) || after != now {
 			continue
 		}
 		for _, e := range slices.Backward(x.events[other]) {
@@ -629,7 +686,7 @@ func (x *mountingPlan) passing(order []string) map[string][]time.Time {
 		for _, other := range slices.AppendSeq(slices.Clone(entered), maps.Keys(x.recorded)) {
 			if other != part && (x.exclusive[part] || x.exclusive[other]) && (slices.Contains(entered, other) || slices.Contains(order, e.change)) &&
 				slices.ContainsFunc(x.spans(other), func(s mountSpan) bool {
-					return s.place == e.place && !s.start.After(e.at) && (s.end.IsZero() || !s.end.Before(e.at))
+					return s.place.sameSlot(e.place) && !s.start.After(e.at) && (s.end.IsZero() || !s.end.Before(e.at))
 				}) {
 				return true
 			}
@@ -668,7 +725,7 @@ func (x *mountingPlan) claimed(part string, place mountPlace, at time.Time) stri
 	}
 	for other, events := range x.events {
 		for _, e := range events {
-			if op, ok := x.entries[e.change]; ok && other != part && e.at.Equal(at) && e.place == place && (first == "" || op.Order < x.entries[first].Order) {
+			if op, ok := x.entries[e.change]; ok && other != part && e.at.Equal(at) && !documentsSide(e.place.reason) && e.place.sameSlot(place) && (first == "" || op.Order < x.entries[first].Order) {
 				first = e.change
 			}
 		}
@@ -696,7 +753,7 @@ func (x *mountingPlan) interrupted(part string, place mountPlace, at time.Time) 
 	}
 	for other, events := range x.events {
 		if other != part && slices.ContainsFunc(events, func(e mountEvent) bool {
-			return e.at.Equal(at) && e.place == place && x.entries[e.change].ID == ""
+			return e.at.Equal(at) && e.place.sameSlot(place) && x.entries[e.change].ID == ""
 		}) {
 			return true
 		}
@@ -740,7 +797,7 @@ type mountingDifference struct {
 func (x *mountingPlan) compare(order []string) mountingDifference {
 	order = slices.Clone(order)
 	removed := map[string][]string{}
-	var added []plannedMove
+	added := slices.Clone(x.precisions)
 	parts := slices.Clone(x.touched)
 	for _, id := range order {
 		for _, m := range x.effects[id].Moves {
@@ -781,7 +838,7 @@ func (x *mountingPlan) compare(order []string) mountingDifference {
 		for _, at := range instants {
 			wasBefore, was := stateAt(recorded, at)
 			before, want := stateAt(desired, at)
-			here := slices.DeleteFunc(slices.Clone(x.events[part]), func(e mountEvent) bool { return !e.at.Equal(at) })
+			here := x.physicalEventsAt(part, at)
 			// Another part takes over the place before the recorded entry
 			// clears it, so there is nothing left to clear.
 			next := x.claimed(part, before, at)
@@ -833,14 +890,14 @@ func (x *mountingPlan) compare(order []string) mountingDifference {
 					vacated = next
 				} else {
 					added = append(added, plannedMove{at: at, before: x.head(at), move: Move{PartID: part}},
-						plannedMove{at: at, last: true, move: Move{PartID: part, GearID: want.gear, ParentID: want.parent, Slot: want.slot}})
+						plannedMove{at: at, last: true, move: want.move(part)})
 					continue
 				}
 			}
 			if x.correctable(vacated) && !slices.Contains(order, vacated) {
 				order = append(order, vacated)
 			}
-			move := plannedMove{at: at, with: vacated, last: interrupted || x.interrupted(part, want, at) || x.apart && !want.free() || vacated != "" && !x.correctable(vacated), move: Move{PartID: part, GearID: want.gear, ParentID: want.parent, Slot: want.slot}}
+			move := plannedMove{at: at, with: vacated, last: interrupted || x.interrupted(part, want, at) || x.apart && !want.free() || vacated != "" && !x.correctable(vacated), move: x.moveAt(part, want, at)}
 			if want.free() {
 				if x.interrupted(part, before, at) || slices.ContainsFunc(desired, func(s mountSpan) bool { return s.released && s.end.Equal(at) }) {
 					continue
@@ -950,8 +1007,9 @@ func (x *mountingPlan) entriesFor(removed map[string][]string, order []string, a
 				carrier = i
 			}
 		}
+		before := x.beforeSide(at, group)
 		if carrier < 0 {
-			c, err := fresh(at, group, "")
+			c, err := fresh(at, group, before)
 			if err != nil {
 				return nil, err
 			}
@@ -966,7 +1024,7 @@ func (x *mountingPlan) entriesFor(removed map[string][]string, order []string, a
 		if err != nil {
 			return nil, err
 		}
-		changes = append(changes, PlannedChange{Kind: "move", At: at, PartID: op.Target.ID, Data: data, Supersedes: op.ID})
+		changes = append(changes, PlannedChange{Kind: "move", At: at, PartID: op.Target.ID, Data: data, Supersedes: op.ID, BeforeID: before})
 		free = slices.Delete(free, carrier, carrier+1)
 	}
 	for _, id := range free {

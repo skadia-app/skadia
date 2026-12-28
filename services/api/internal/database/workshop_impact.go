@@ -57,7 +57,7 @@ func changedMounts(a, b workshop.Projection, mountsA, mountsB []WorkshopMount, u
 		}
 		out.Effective = append(out.Effective, WorkshopMountUse{WorkshopMount: m, Activities: c[workshop.Uses].Value,
 			DistanceM: c[workshop.DistanceM].Value, MovingTimeS: c[workshop.MovingTimeS].Value,
-			Totals: WorkshopTotals{workshop.Uses: c[workshop.Uses], workshop.DistanceM: c[workshop.DistanceM], workshop.MovingTimeS: c[workshop.MovingTimeS]}})
+			Totals: c})
 	}
 	return out, nil
 }

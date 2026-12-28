@@ -89,8 +89,8 @@ func (s *workshopSnapshot) costView(q WorkshopQuery, v WorkshopView, u workshopU
 		if err != nil {
 			return nil, err
 		}
-		periods, err := ledger.ComparePeriods(selection.Target, workshop.CostPeriod{From: q.From, Through: q.Through},
-			workshop.CostPeriod{From: q.SecondFrom, Through: q.SecondThrough}, loc, u.index, selection.Openings, nil)
+		periods, err := ledger.ComparePeriods(q.periodCounters(selection.Target, selection.Openings), workshop.CostPeriod{From: q.From, Through: q.Through},
+			workshop.CostPeriod{From: q.SecondFrom, Through: q.SecondThrough}, loc, u.index)
 		if err != nil {
 			return nil, err
 		}

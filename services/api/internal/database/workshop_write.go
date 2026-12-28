@@ -874,7 +874,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 			}
 			for _, m := range e.Moves {
-				if len(m.Positions) > 0 {
+				if len(m.Positions) > 0 || m.BikePosition != "" || m.PositionReason != "" || m.CorrectSide {
 					return preview, p, invalidWorkshop(WorkshopInvalidData, nil)
 				}
 			}

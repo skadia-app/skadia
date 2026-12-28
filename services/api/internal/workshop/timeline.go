@@ -22,31 +22,58 @@ type Change struct {
 // The optional Positions map projects each allowed effective parent position
 // to the corresponding slot on the gear.
 // Exclusive applies to both the local slot and any projected gear slot.
+// BikePosition names the independently checked position on a bike. It
+// affects usage, never the slot that the part or its children occupy.
+// PositionReason is empty for moves recorded before this distinction.
 // Stated has no meaning any more. Recorded entries may still carry it.
 type Move struct {
-	PartID    string            `json:"partId"`
-	GearID    string            `json:"gearId,omitempty"`
-	ParentID  string            `json:"parentId,omitempty"`
-	Slot      string            `json:"slot,omitempty"`
-	Exclusive bool              `json:"exclusive,omitempty"`
-	Stated    bool              `json:"stated,omitempty"`
-	Positions map[string]string `json:"positions,omitempty"`
+	PartID         string            `json:"partId"`
+	GearID         string            `json:"gearId,omitempty"`
+	ParentID       string            `json:"parentId,omitempty"`
+	Slot           string            `json:"slot,omitempty"`
+	BikePosition   string            `json:"bikePosition,omitempty"`
+	PositionReason string            `json:"positionReason,omitempty"`
+	CorrectSide    bool              `json:"correctSide,omitempty"`
+	Exclusive      bool              `json:"exclusive,omitempty"`
+	Stated         bool              `json:"stated,omitempty"`
+	Positions      map[string]string `json:"positions,omitempty"`
 	// names translates parent positions like Positions, for gear without a
 	// recorded layout. They are derived in every replay and claim no slot.
 	names map[string]string
+	// A local key alone cannot document the side of a shifter.
+	shifter bool
 }
 
 // DirectSpan records a physical attachment over [Start, End). At a boundary
 // instant compare the respective order too. A zero End means still attached.
 type DirectSpan struct {
-	PartID     string    `json:"partId"`
-	GearID     string    `json:"gearId,omitempty"`
-	ParentID   string    `json:"parentId,omitempty"`
-	Slot       string    `json:"slot,omitempty"`
-	Start      time.Time `json:"start"`
-	StartOrder int64     `json:"startOrder"`
-	End        time.Time `json:"end,omitzero"`
-	EndOrder   int64     `json:"endOrder,omitempty"`
+	PartID         string    `json:"partId"`
+	GearID         string    `json:"gearId,omitempty"`
+	ParentID       string    `json:"parentId,omitempty"`
+	Slot           string    `json:"slot,omitempty"`
+	BikePosition   string    `json:"bikePosition,omitempty"`
+	PositionReason string    `json:"positionReason,omitempty"`
+	Start          time.Time `json:"start"`
+	StartOrder     int64     `json:"startOrder"`
+	End            time.Time `json:"end,omitzero"`
+	EndOrder       int64     `json:"endOrder,omitempty"`
+	// A dated clarification opens a new recorded section of the same mount.
+	continuedFrom time.Time
+}
+
+// MountedSince dates the physical attachment, including any earlier
+// sections whose position had not been documented yet.
+func (s DirectSpan) MountedSince() time.Time { return cmp.Or(s.continuedFrom, s.Start) }
+
+// ContinuesMount distinguishes a clarification from a replacement, even
+// when the clarification is dated to the very instant of installation.
+func (s DirectSpan) ContinuesMount() bool { return !s.continuedFrom.IsZero() }
+
+// SpansChange reports whether this attachment remains in place across an
+// ordered change, including between changes with the same timestamp.
+func (s DirectSpan) SpansChange(at time.Time, order int64) bool {
+	return compareBoundary(s.Start, s.StartOrder, at, order) < 0 &&
+		(s.End.IsZero() || compareBoundary(s.End, s.EndOrder, at, order) > 0)
 }
 
 // Span records continuous use at a gear position over [Start, End).
@@ -67,6 +94,44 @@ func (s Span) Window() Window { return Window{s.Start, s.End} }
 type Timeline struct {
 	Direct    []DirectSpan `json:"direct"`
 	Effective []Span       `json:"effective"`
+	// Activities see only the final state at an instant. Retain the effect
+	// of ordered changes that may otherwise disappear with zero-length spans.
+	boundaries map[partInstant]mountBoundary
+}
+
+type partInstant struct {
+	part string
+	at   time.Time
+}
+
+type mountBoundary uint8
+
+const (
+	documentPosition mountBoundary = iota + 1
+	newMount
+	interruptMount
+)
+
+// A real interruption at an instant takes precedence over any further
+// descriptions of the mounting at that same instant.
+func (t *Timeline) recordBoundary(part string, at time.Time, kind mountBoundary) {
+	if t.boundaries == nil {
+		t.boundaries = make(map[partInstant]mountBoundary)
+	}
+	key := partInstant{part, at}
+	t.boundaries[key] = max(t.boundaries[key], kind)
+}
+
+// ContinuesAt applies the recorded reason at a boundary on the same gear.
+// Only entries without an explicit decision use the legacy place comparison.
+func (t Timeline) ContinuesAt(part string, at time.Time, legacy bool) bool {
+	switch t.boundaries[partInstant{part, at.UTC()}] {
+	case documentPosition:
+		return true
+	case newMount, interruptMount:
+		return false
+	}
+	return legacy
 }
 
 // BuildTimeline replays the current versions of one account's changes. The
@@ -108,7 +173,7 @@ func BuildTimeline(changes []Change) (Timeline, error) {
 	timeline.Effective = slices.DeleteFunc(timeline.Effective, func(s Span) bool {
 		return s.Start.Equal(s.End)
 	})
-	timeline.Effective = joinSpans(timeline.Effective)
+	timeline.Effective = timeline.joinSpans(timeline.Effective)
 	slices.SortFunc(timeline.Effective, func(a, b Span) int {
 		return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.PartID, b.PartID))
 	})
@@ -137,14 +202,16 @@ func (t Timeline) FirstMounts() map[string]time.Time {
 }
 
 // joinSpans joins uses without a gap at the same position, as when two
-// entries at one instant take a part off and put it back.
-func joinSpans(spans []Span) []Span {
+// legacy entries at one instant take a part off and put it back. A recorded
+// removal into storage or a change of side interrupts that use.
+func (t Timeline) joinSpans(spans []Span) []Span {
 	slices.SortFunc(spans, func(a, b Span) int {
 		return cmp.Or(cmp.Compare(a.PartID, b.PartID), a.Start.Compare(b.Start))
 	})
 	out := spans[:0]
 	for _, s := range spans {
-		if n := len(out); n > 0 && out[n-1].PartID == s.PartID && out[n-1].GearID == s.GearID && out[n-1].Position == s.Position && out[n-1].End.Equal(s.Start) {
+		if n := len(out); n > 0 && out[n-1].PartID == s.PartID && out[n-1].GearID == s.GearID && out[n-1].Position == s.Position && out[n-1].End.Equal(s.Start) &&
+			t.boundaries[partInstant{s.PartID, s.Start}] != interruptMount {
 			out[n-1].End = s.End
 			continue
 		}
@@ -247,10 +314,23 @@ func (g *mountGraph) involved(err error, p *mount, change Change) []Contradictin
 func (p *mount) replace(m Move, change Change, t *Timeline) {
 	old := p.move
 	p.move = m
-	if old.GearID == m.GearID && old.ParentID == m.ParentID && old.Slot == m.Slot {
+	samePlace := old.GearID == m.GearID && old.ParentID == m.ParentID && old.Slot == m.Slot
+	if samePlace && old.BikePosition == m.BikePosition {
 		return
 	}
 	p.since = entryAt(change.At, change.Order, Target{PartTarget, m.PartID})
+	var continuedFrom time.Time
+	switch {
+	case m.PositionReason == "storage" || old.BikePosition != "" && m.BikePosition != "" && old.BikePosition != m.BikePosition:
+		t.recordBoundary(m.PartID, change.At, interruptMount)
+	case samePlace && p.direct >= 0 && (m.PositionReason == "precision" || m.PositionReason == "pair"):
+		continuedFrom = t.Direct[p.direct].MountedSince()
+		t.recordBoundary(m.PartID, change.At, documentPosition)
+	case m.PositionReason == "transfer" && old.BikePosition == "" && m.BikePosition != "":
+		t.recordBoundary(m.PartID, change.At, documentPosition)
+	case m.PositionReason == "mount":
+		t.recordBoundary(m.PartID, change.At, newMount)
+	}
 	if p.direct >= 0 {
 		t.Direct[p.direct].End = change.At
 		t.Direct[p.direct].EndOrder = change.Order
@@ -260,15 +340,22 @@ func (p *mount) replace(m Move, change Change, t *Timeline) {
 		p.direct = len(t.Direct)
 		t.Direct = append(t.Direct, DirectSpan{
 			PartID: m.PartID, GearID: m.GearID, ParentID: m.ParentID, Slot: m.Slot,
+			BikePosition: m.BikePosition, PositionReason: m.PositionReason, continuedFrom: continuedFrom,
 			Start: change.At, StartOrder: change.Order,
 		})
 	}
 }
 
 func (p *mount) recordEffective(at time.Time, t *Timeline) {
+	// A custom name or projection can happen to spell a standard side.
+	// Keep it on the direct attachment, but never count it as evidence.
+	position := p.move.BikePosition
+	if position == "" && (!p.move.shifter || BikeSide(p.position) == "") {
+		position = p.position
+	}
 	if p.effective >= 0 {
 		open := &t.Effective[p.effective]
-		if open.GearID == p.gear && open.Position == p.position {
+		if open.GearID == p.gear && open.Position == position {
 			return
 		}
 		open.End = at
@@ -277,18 +364,20 @@ func (p *mount) recordEffective(at time.Time, t *Timeline) {
 	if p.gear != "" {
 		p.effective = len(t.Effective)
 		t.Effective = append(t.Effective, Span{
-			PartID: p.move.PartID, GearID: p.gear, Position: p.position, Start: at,
+			PartID: p.move.PartID, GearID: p.gear, Position: position, Start: at,
 		})
 	}
 }
 
 func (m Move) validate() error {
 	switch {
+	case !m.validBikePosition():
+		return fmt.Errorf("invalid bike position or mounting reason")
 	case m.PartID == "":
 		return fmt.Errorf("missing part ID")
 	case m.GearID != "" && m.ParentID != "":
 		return fmt.Errorf("cannot mount on both gear and part")
-	case m.GearID == "" && m.ParentID == "" && m.Slot != "":
+	case m.GearID == "" && m.ParentID == "" && (m.Slot != "" || m.BikePosition != ""):
 		return fmt.Errorf("detach cannot specify a slot")
 	case m.Exclusive && m.Slot == "":
 		return fmt.Errorf("exclusive mount requires a slot")

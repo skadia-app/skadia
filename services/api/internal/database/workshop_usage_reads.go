@@ -87,7 +87,7 @@ func (s *workshopSnapshot) componentHistory(partID string, recorded []model.Comp
 	if err != nil {
 		return nil, err
 	}
-	mounts := workshopMounts(effectiveByPart(s.projection)[partID], s.projection.Legacy)
+	mounts := workshopMounts(effectiveByPart(s.projection)[partID], &s.projection)
 	out := make([]model.ComponentAssignment, 0, len(mounts))
 	for _, m := range slices.Backward(mounts) {
 		counters, err := usage.index.Counters(workshop.CounterQuery{Target: workshopPart(partID), Mode: workshop.Period, Start: m.Start, End: m.End,
