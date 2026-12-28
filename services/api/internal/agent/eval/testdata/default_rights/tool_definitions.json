@@ -151,7 +151,7 @@
   },
   "aggregate_time_series": {
     "name": "aggregate_time_series",
-    "description": "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
+    "description": "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded. Multisport once/bucket. Hours incl. pauses. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -178,8 +178,7 @@
           ]
         },
         "sport_query": {
-          "type": "string",
-          "description": "Sport key or user wording"
+          "type": "string"
         },
         "sport_type": {
           "type": "string"
@@ -198,6 +197,24 @@
         "date_to": {
           "type": "string",
           "format": "date"
+        },
+        "min_distance_km": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_distance_km": {
+          "type": "number",
+          "minimum": 0
+        },
+        "title_search": {
+          "type": "string"
+        },
+        "gear_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tag_name": {
+          "type": "string"
         },
         "is_electric": {
           "type": "boolean"
@@ -511,7 +528,7 @@
   },
   "compare_periods": {
     "name": "compare_periods",
-    "description": "Compare activity totals and heart rate for two inclusive ranges of local start days. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
+    "description": "Compare activity totals and heart rate for two inclusive ranges of local start days. Same filters for both. Skip excluded. Multisport once. Seconds incl. pauses. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -538,13 +555,30 @@
           "format": "date"
         },
         "sport_query": {
-          "type": "string",
-          "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"
+          "type": "string"
         },
         "sport_type": {
           "type": "string"
         },
         "sub_type": {
+          "type": "string"
+        },
+        "min_distance_km": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_distance_km": {
+          "type": "number",
+          "minimum": 0
+        },
+        "title_search": {
+          "type": "string"
+        },
+        "gear_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tag_name": {
           "type": "string"
         },
         "is_electric": {

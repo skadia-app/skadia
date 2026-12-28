@@ -295,7 +295,7 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 }
 
 func TestActivityCommuteConflict(t *testing.T) {
-	criteria := activitySportArgs{IsCommute: new(false)}.criteria()
+	criteria := activityFilterArgs{IsCommute: new(false)}.criteria()
 	patch := sport.ModifierPatch{IsCommute: new(true)}
 	if err := applySportQueryModifierPatch(&criteria, patch); err != agent.ToolInputError("sport_query conflicts with is_commute") {
 		t.Fatal(err)

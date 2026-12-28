@@ -125,7 +125,7 @@ func TestActivityTitlesAtScale(t *testing.T) {
 	if rows := list("Relay finish"); !slices.ContainsFunc(rows, func(row map[string]any) bool { return row["title"] == "Race" && row["matched_title"] == "Relay finish" }) {
 		t.Errorf("missing multisport parent: %v", rows)
 	}
-	search := activitySearchArgs{TitleSearch: "Relay"}
+	search := activitySearchArgs{activityFilterArgs: activityFilterArgs{TitleSearch: "Relay"}}
 	for _, tc := range []struct {
 		day   string
 		count int64

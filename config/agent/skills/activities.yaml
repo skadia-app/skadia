@@ -48,10 +48,10 @@ few_shot_examples:
     tool: aggregate_stats
     args: '{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}'
     answer: "You went cycling 42 times in 2025."
-  - q: "How many kilometers did I ride gravel per year over the last 3,650 days?"
+  - q: "How many kilometers did I ride gravel with the Training tag per year over the last 3,650 days?"
     tool: aggregate_time_series
-    args: '{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650}'
-    answer: "Over the last 3,650 days the recorded totals are 420 km in 2024, 1,180 km in 2025 and 390 km in 2026 so far. The first and last years are partial."
+    args: '{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "tag_name": "Training", "days": 3650}'
+    answer: "Over the last 3,650 days the tagged rides total 420 km in 2024, 1,180 km in 2025 and 390 km in 2026 so far. The first and last years are partial."
   - q: "Which activity matched Lake Loop this month (April 2026)?"
     tool: query_activities
     args: '{"title_search": "Lake Loop", "date_from": "2026-04-01", "date_to": "2026-04-30"}'

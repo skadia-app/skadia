@@ -68,26 +68,15 @@ var recordUnits = map[string]string{
 const activitySearchProperties = `"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},` +
 	`"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}`
 
-type activitySportArgs struct {
-	SportQuery   string   `json:"sport_query,omitempty"`
-	SportType    string   `json:"sport_type,omitempty"`
-	SubType      *string  `json:"sub_type,omitempty"`
-	IsElectric   *bool    `json:"is_electric,omitempty"`
-	IsIndoor     *bool    `json:"is_indoor,omitempty"`
-	IsVirtual    *bool    `json:"is_virtual,omitempty"`
-	IsCommute    *bool    `json:"is_commute,omitempty"`
-	CountryCodes []string `json:"country_codes,omitempty"`
-}
-
-type activityTimeArgs struct {
-	activitySportArgs
-	Days     *int   `json:"days,omitempty"`
-	DateFrom string `json:"date_from,omitempty"`
-	DateTo   string `json:"date_to,omitempty"`
-}
-
-type activitySearchArgs struct {
-	activityTimeArgs
+type activityFilterArgs struct {
+	SportQuery    string   `json:"sport_query,omitempty"`
+	SportType     string   `json:"sport_type,omitempty"`
+	SubType       *string  `json:"sub_type,omitempty"`
+	IsElectric    *bool    `json:"is_electric,omitempty"`
+	IsIndoor      *bool    `json:"is_indoor,omitempty"`
+	IsVirtual     *bool    `json:"is_virtual,omitempty"`
+	IsCommute     *bool    `json:"is_commute,omitempty"`
+	CountryCodes  []string `json:"country_codes,omitempty"`
 	MinDistanceKM *float64 `json:"min_distance_km,omitempty"`
 	MaxDistanceKM *float64 `json:"max_distance_km,omitempty"`
 	TitleSearch   string   `json:"title_search,omitempty"`
@@ -95,7 +84,14 @@ type activitySearchArgs struct {
 	TagName       string   `json:"tag_name,omitempty"`
 }
 
-func (a activitySportArgs) criteria() activitySelectionCriteria {
+type activitySearchArgs struct {
+	activityFilterArgs
+	Days     *int   `json:"days,omitempty"`
+	DateFrom string `json:"date_from,omitempty"`
+	DateTo   string `json:"date_to,omitempty"`
+}
+
+func (a activityFilterArgs) criteria() activitySelectionCriteria {
 	if a.SubType != nil {
 		a.SubType = new(strings.TrimSpace(*a.SubType))
 	}
@@ -109,20 +105,18 @@ func (a activitySportArgs) criteria() activitySelectionCriteria {
 		IsVirtual:      a.IsVirtual,
 		IsCommute:      a.IsCommute,
 		CountryCodes:   a.CountryCodes,
+		MinDistanceKM:  a.MinDistanceKM,
+		MaxDistanceKM:  a.MaxDistanceKM,
+		TitleSearch:    a.TitleSearch,
+		GearID:         a.GearID,
+		TagName:        a.TagName,
 	}
 }
 
-func (a activityTimeArgs) criteria() activitySelectionCriteria {
-	c := a.activitySportArgs.criteria()
-	c.Days, c.DateFrom, c.DateTo = a.Days, a.DateFrom, a.DateTo
-	return c
-}
-
 func (a activitySearchArgs) criteria(allHistory bool) activitySelectionCriteria {
-	c := a.activityTimeArgs.criteria()
+	c := a.activityFilterArgs.criteria()
+	c.Days, c.DateFrom, c.DateTo = a.Days, a.DateFrom, a.DateTo
 	c.AllHistory = allHistory
-	c.MinDistanceKM, c.MaxDistanceKM = a.MinDistanceKM, a.MaxDistanceKM
-	c.TitleSearch, c.GearID, c.TagName = a.TitleSearch, a.GearID, a.TagName
 	return c
 }
 
@@ -140,7 +134,7 @@ type aggregateStatsArgs struct {
 }
 
 type aggregateTimeSeriesArgs struct {
-	activityTimeArgs
+	activitySearchArgs
 	Metric string `json:"metric,omitempty"`
 	Bucket string `json:"bucket,omitempty"`
 }
@@ -153,7 +147,7 @@ type queryRecordsArgs struct {
 }
 
 type comparePeriodsArgs struct {
-	activitySportArgs
+	activityFilterArgs
 	Period1Start string `json:"period1_start"`
 	Period1End   string `json:"period1_end"`
 	Period2Start string `json:"period2_start"`
@@ -200,8 +194,8 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "aggregate_time_series",
-			Description: "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded, count multisport once/bucket. Hours with pauses. Distance/ascent exclude lifts.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"bucket":{"type":"string","enum":["day","week","month","year"]},"sport_query":{"type":"string","description":"Sport key or user wording"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
+			Description: "Trends by local start day, inclusive. days=N through today (default 365). Skip excluded. Multisport once/bucket. Hours incl. pauses. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"bucket":{"type":"string","enum":["day","week","month","year"]},"sport_query":{"type":"string"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},` + activitySearchProperties + `},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeAggregateTimeSeries,
@@ -216,8 +210,8 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "compare_periods",
-			Description: "Compare activity totals and heart rate for two inclusive ranges of local start days. Skip excluded, count multisport once. Seconds with pauses. Distance/ascent exclude lifts.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["period1_start","period1_end","period2_start","period2_end"],"properties":{"period1_start":{"type":"string","format":"date"},"period1_end":{"type":"string","format":"date"},"period2_start":{"type":"string","format":"date"},"period2_end":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
+			Description: "Compare activity totals and heart rate for two inclusive ranges of local start days. Same filters for both. Skip excluded. Multisport once. Seconds incl. pauses. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["period1_start","period1_end","period2_start","period2_end"],"properties":{"period1_start":{"type":"string","format":"date"},"period1_end":{"type":"string","format":"date"},"period2_start":{"type":"string","format":"date"},"period2_end":{"type":"string","format":"date"},"sport_query":{"type":"string"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},` + activitySearchProperties + `},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeComparePeriods,

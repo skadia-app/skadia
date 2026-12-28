@@ -150,7 +150,7 @@ func (a aggregateStatsArgs) aggregate() activityAggregate {
 }
 
 func (a aggregateTimeSeriesArgs) aggregate() activityAggregate {
-	return activityAggregate{a.criteria(), defaultActivityTrendDays, activityMetricName(a.Metric), "bucket", a.bucket()}
+	return activityAggregate{a.criteria(false), defaultActivityTrendDays, activityMetricName(a.Metric), "bucket", a.bucket()}
 }
 
 func activityMetricName(name string) string {

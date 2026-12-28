@@ -106,6 +106,13 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 		{"aggregate_time_series", `{"sport_query":"virtual_ride","is_virtual":false}`, "sport_query conflicts with is_virtual"},
 		{"query_records", `{"sport_query":"treadmill_running","is_indoor":false}`, "sport_query conflicts with is_indoor"},
 		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"sport_query":"E-Bike","is_electric":false}`, "sport_query conflicts with is_electric"},
+		{"aggregate_time_series", `{"title_search":null}`, "title_search must be string"},
+		{"aggregate_time_series", `{"max_distance_km":-1}`, "max_distance_km must be non-negative"},
+		{"aggregate_time_series", `{"all_history":true}`, "arguments contain an unknown field"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"period2_tag_name":"private"}`, "arguments contain an unknown field"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"gear_id":"private"}`, "gear_id must be a UUID"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"tag_name":42}`, "tag_name must be string"},
+		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"min_distance_km":3,"max_distance_km":2}`, "min_distance_km exceeds max_distance_km"},
 		{"query_records", `{"gear_id":"private"}`, "gear_id must be a UUID"},
 	} {
 		t.Run(tc.hint, func(t *testing.T) {
