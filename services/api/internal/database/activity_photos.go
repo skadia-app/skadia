@@ -388,7 +388,7 @@ func VectorLiteral(vector []float32) string {
 // by content come first. A nil embedding or an empty titleQuery skips that part.
 func (db *DB) SearchPhotos(ctx context.Context, userID string, embedding []float32, titleQuery string, limit int) ([]model.PhotoSearchResult, error) {
 	results := []model.PhotoSearchResult{}
-	seen := map[string]bool{}
+	found := []string{}
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 
 	if embedding != nil {
@@ -420,7 +420,7 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, embedding []float
 			}
 			r.MatchType = "clip"
 			results = append(results, r)
-			seen[r.Photo.ID] = true
+			found = append(found, r.Photo.ID)
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -442,8 +442,10 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, embedding []float
 			FROM activity_photos ap
 			JOIN activities a ON ap.activity_id = a.id AND a.user_id = ap.user_id
 			WHERE ap.user_id = $1 AND `+activityTitleSQL+` ILIKE '%' || $2 || '%'
+				AND ap.id <> ALL($4::uuid[])
+			ORDER BY a.started_at DESC, a.id, COALESCE(ap.taken_at, ap.created_at), ap.id
 			LIMIT $3
-		`, userID, titleQuery, limit)
+		`, userID, EscapeLike(titleQuery), limit, found)
 		if err != nil {
 			return nil, err
 		}
@@ -452,9 +454,6 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, embedding []float
 			var r model.PhotoSearchResult
 			if err := scanPhotoSearchResult(rows, &r); err != nil {
 				return nil, err
-			}
-			if seen[r.Photo.ID] {
-				continue
 			}
 			r.MatchType = "title"
 			r.Similarity = 1.0
