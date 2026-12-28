@@ -165,6 +165,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		return claimSkipped, s.ID, nil
 	}
 	userID := SystemUserID
+	accountOwned := false
 	if s.Scope == ScopeUser && s.UserID != nil {
 		userID = *s.UserID
 		permitted, perr := e.ownerPermitted(ctx, tx, userID, def)
@@ -180,6 +181,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 			}
 			return claimDeferred, s.ID, tx.Commit(ctx)
 		}
+		accountOwned = def.Scope == ScopeUser
 	}
 
 	// 2. Maintenance window for geodata and offline map runs no admin
@@ -297,6 +299,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		def:            def,
 		scheduleID:     s.ID,
 		userID:         userID,
+		accountOwned:   accountOwned,
 		triggeredBy:    triggeredBy,
 		params:         params,
 		event:          event,

@@ -16,13 +16,18 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// resumableJobTypes defines which job types can be automatically resumed after
-// a container restart. Only fully idempotent jobs belong here — the resume
-// logic deletes prior results and re-runs from scratch.
-var resumableJobTypes = map[string]bool{
-	"segment_recompute":       true,
-	"recalc_best_efforts":     true,
-	"recalc_best_efforts_all": true,
+type legacyResumeDefinition struct {
+	resume              func(*Handler, database.BackgroundJob)
+	requiresBestEfforts bool
+}
+
+// legacyResumeCatalog declares which legacy jobs can be resumed after a
+// container restart, their required service and their resume function. Only
+// fully idempotent jobs belong here.
+var legacyResumeCatalog = map[string]legacyResumeDefinition{
+	"segment_recompute":       {resume: (*Handler).resumeSegmentRanks},
+	"recalc_best_efforts":     {resume: (*Handler).resumeBestEffortsRecalc, requiresBestEfforts: true},
+	"recalc_best_efforts_all": {resume: (*Handler).resumeAllUsersBestEffortsRecalc, requiresBestEfforts: true},
 }
 
 var segmentRecalculationWorker singleWorker
@@ -66,17 +71,14 @@ const maxResumableJobAge = 4 * time.Hour
 // deployment can run it. The scheduler fails every other orphan as
 // interrupted.
 func (h *Handler) IsResumableJob(j tasks.LegacyJob) bool {
-	if !resumableJobTypes[j.JobType] {
+	definition, ok := legacyResumeCatalog[j.JobType]
+	if !ok {
 		return false
 	}
 	if time.Since(j.StartedAt) > maxResumableJobAge {
 		return false
 	}
-	switch j.JobType {
-	case "recalc_best_efforts", "recalc_best_efforts_all":
-		return h.BestEfforts != nil
-	}
-	return true
+	return !definition.requiresBestEfforts || h.BestEfforts != nil
 }
 
 // resumeLoadTimeout bounds loading a taken-over job (a variable for tests).
@@ -109,16 +111,12 @@ func (h *Handler) ResumeJob(j tasks.LegacyJob) {
 	if job.Status != "running" {
 		return
 	}
-	switch job.JobType {
-	case "segment_recompute":
-		h.resumeSegmentRanks(*job)
-	case "recalc_best_efforts":
-		h.resumeBestEffortsRecalc(*job)
-	case "recalc_best_efforts_all":
-		h.resumeAllUsersBestEffortsRecalc(*job)
-	default:
+	definition, ok := legacyResumeCatalog[job.JobType]
+	if !ok {
 		h.failUnresumableJob(job.ID)
+		return
 	}
+	definition.resume(h, *job)
 }
 
 // failUnresumableJob ends a taken-over job that cannot be resumed the way the
