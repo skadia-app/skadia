@@ -21,6 +21,10 @@ type SegmentRecalculationScope struct {
 	FromAt         *time.Time
 	UntilAt        *time.Time
 	IdempotencyKey string
+	// ExtraVersionID adds every activity with an active effort on that version
+	// (even before FromAt) to the run if its user is in Audience, and locks all
+	// activities with active efforts on that version in ID order with FOR KEY SHARE.
+	ExtraVersionID string
 }
 
 // SegmentRecalculationAudience says whose activities a run recalculates: those
@@ -210,7 +214,7 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 		return "", 0, fmt.Errorf("insert segment recalculation run: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID); err != nil {
+	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID, nullableString(scope.ExtraVersionID)); err != nil {
 		return "", 0, fmt.Errorf("seed segment recalculation activities: %w", err)
 	}
 	var total int
@@ -297,7 +301,10 @@ func segmentRecalculationReasonClass(reason string) string {
 // seedSegmentRecalculationActivitiesSQL adds the activities to a run that can
 // have efforts on the segment or have some already. The access of a single user
 // ($5) is checked when the efforts are stored. The efforts of those who may not
-// see the segment stay as they are.
+// see the segment stay as they are. When $6 is set, every activity with an
+// active effort on that version is included for users in audience even before
+// $3, and every affected activity (including non-viewers with active efforts on
+// $6) is locked once in ID order with FOR KEY SHARE before inserting run rows.
 var seedSegmentRecalculationActivitiesSQL = `
 WITH audience AS MATERIALIZED (
     SELECT $5::uuid AS user_id
@@ -324,7 +331,7 @@ eligible_activity AS (
     WHERE ($3::timestamptz IS NULL OR a.started_at >= $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
 ),
-candidate_activity AS (
+candidate_activity AS MATERIALIZED (
     SELECT DISTINCT ea.id, ea.user_id
     FROM eligible_activity ea
     JOIN activity_tracks at ON at.activity_id = ea.id
@@ -407,13 +414,38 @@ candidate_activity AS (
     JOIN audience ON audience.user_id = se.user_id
     WHERE se.segment_id = $2
       AND se.superseded_at IS NULL
-      AND ($3::timestamptz IS NULL OR a.started_at >= $3)
-      AND ($4::timestamptz IS NULL OR a.started_at < $4)
+      AND (
+          (($3::timestamptz IS NULL OR a.started_at >= $3)
+           AND ($4::timestamptz IS NULL OR a.started_at < $4))
+          OR ($6::uuid IS NOT NULL AND se.segment_version_id = $6::uuid)
+      )
+),
+locked_activities AS MATERIALIZED (
+    SELECT a.id
+    FROM activities a
+    WHERE a.id IN (
+        SELECT id FROM candidate_activity
+        UNION
+        SELECT se.activity_id
+        FROM segment_efforts se
+        WHERE $6::uuid IS NOT NULL
+          AND se.segment_id = $2
+          AND se.segment_version_id = $6::uuid
+          AND se.superseded_at IS NULL
+    )
+    ORDER BY a.id
+    FOR KEY SHARE OF a
+),
+inserted AS (
+    INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
+    SELECT $1, ca.id, ca.user_id
+    FROM candidate_activity ca
+    JOIN locked_activities la ON la.id = ca.id
+    ORDER BY ca.id
+    ON CONFLICT (run_id, activity_id) DO NOTHING
 )
-INSERT INTO segment_recalculation_run_activities (run_id, activity_id, user_id)
-SELECT $1, id, user_id
-FROM candidate_activity
-ON CONFLICT (run_id, activity_id) DO NOTHING`
+-- Consume every lock even if no activity is visible to the run.
+SELECT count(*) FROM locked_activities`
 
 // segmentRunOwnActivitiesKey marks in the metadata a run that can only contain
 // activities of the user who asked for it.

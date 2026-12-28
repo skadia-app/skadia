@@ -182,6 +182,28 @@ func ruleSnapshot(t *testing.T, pool *pgxpool.Pool) []string {
 	return entries
 }
 
+// Intermediate schemas need the rules shipped with them. Before the segment
+// profile migration the two version fields did not exist. Accept a historical
+// rule set only if the entire document matches the installed revision.
+func registerIntermediateTables(ctx context.Context, pool *pgxpool.Pool) error {
+	current, err := accesssql.SharedAccountRules()
+	if err != nil {
+		return err
+	}
+	var shared []byte
+	err = pool.QueryRow(ctx, `SELECT rules FROM skadia_rules.predicate_revision
+        CROSS JOIN (VALUES
+            ($1::jsonb),
+            (jsonb_set($1::jsonb, '{segment_versions,content}',
+                ($1::jsonb #> '{segment_versions,content}') - 'climb_type' - 'terrain_type'))
+        ) AS revisions(rules)
+        WHERE md5(rules::text) = digest`, current).Scan(&shared)
+	if err != nil {
+		return fmt.Errorf("match account rules for intermediate schema: %w", err)
+	}
+	return registerTablesWithRules(ctx, pool, shared)
+}
+
 // Install each intermediate version before testing the next schema change.
 func TestMigration_AccountRules_FollowUp(t *testing.T) {
 	ctx := t.Context()
@@ -204,7 +226,7 @@ func TestMigration_AccountRules_FollowUp(t *testing.T) {
 		}
 		installed = installed || strings.HasSuffix(m.name, "_account_rules.up.sql")
 		if installed {
-			if err := registerTables(ctx, pool); err != nil {
+			if err := registerIntermediateTables(ctx, pool); err != nil {
 				t.Fatalf("install after %s: %v", m.name, err)
 			}
 		}

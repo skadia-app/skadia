@@ -107,8 +107,8 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 			scope.versionID = activeVersionID
 			return scope, nil
 		case "version":
-			if strings.TrimSpace(q.VersionID) == "" {
-				return nil, fmt.Errorf("%w: version leaderboard scope requires version id", ErrSegmentValidation)
+			if err := db.requireActiveSegmentVersion(ctx, q.SegmentID, q.VersionID); err != nil {
+				return nil, err
 			}
 			scope.versionID = q.VersionID
 			return scope, nil
@@ -223,6 +223,20 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	return query + " ORDER BY " + effortOrderSQL + " LIMIT 100", args
 }
 
+func (db *DB) requireActiveSegmentVersion(ctx context.Context, segmentID, versionID string) error {
+	if strings.TrimSpace(versionID) == "" {
+		return fmt.Errorf("%w: version leaderboard scope requires version id", ErrSegmentValidation)
+	}
+	exists, err := segmentVersionBelongs(ctx, db.Pool, segmentID, versionID)
+	if err != nil {
+		return fmt.Errorf("verify leaderboard segment version: %w", err)
+	}
+	if !exists {
+		return ErrSegmentNotFound
+	}
+	return nil
+}
+
 func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, scope, versionID, groupID string) (string, error) {
 	switch scope {
 	case "current_version":
@@ -256,8 +270,8 @@ func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, sco
 		}
 		return groupID, nil
 	case "version":
-		if versionID == "" {
-			return "", fmt.Errorf("%w: version leaderboard scope requires version id", ErrSegmentValidation)
+		if err := db.requireActiveSegmentVersion(ctx, segmentID, versionID); err != nil {
+			return "", err
 		}
 		err := db.Pool.QueryRow(ctx, `
 			SELECT gv.group_id

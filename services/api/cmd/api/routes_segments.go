@@ -25,6 +25,8 @@ func mountSegmentRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler
 		Put("/segments/{id}", h.UpdateSegment)
 	r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10)).
 		Patch("/segments/{id}/versions/{version}", h.PatchSegmentVersion)
+	r.With(middleware.RateLimitPerUserProblem(authRL, "segment-update:", 30.0/60, 10)).
+		Delete("/segments/{id}/versions/{version}", h.DeleteSegmentVersion)
 	r.Delete("/segments/{id}", h.DeleteSegment)
 	r.Post("/segments/{id}/recompute", h.RecomputeSegment)
 	r.Post("/segments/{id}/publish", h.PublishSegment)

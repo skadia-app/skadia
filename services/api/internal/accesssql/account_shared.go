@@ -360,7 +360,8 @@ func SharedAccountRules() ([]byte, error) {
 			r.Closing = map[string]string{"eligibility_visibility": "NEW.eligibility_visibility = 'private'"}
 			r.Initial = strings.Fields("id segment_id version_number valid_from created_by matching_contract_key matching_contract_version valid_from_at valid_until_at validity_basis published_at")
 			r.Content = []string{"change_note", "track", "start_point", "end_point", "eligibility_segment_type", "eligibility_sport_group",
-				"eligibility_allowed_predicates", "eligibility_allowed_predicates_set", "eligibility_bidirectional", "eligibility_elevation_kind", "segment_type_meta", "reversed"}
+				"eligibility_allowed_predicates", "eligibility_allowed_predicates_set", "eligibility_bidirectional", "eligibility_elevation_kind", "segment_type_meta", "reversed",
+				"climb_type", "terrain_type"}
 		case "segment_zone_confirmations":
 			r.Initial = strings.Fields("segment_id segment_version_id confirmed_by")
 		case "segments_legacy_sub_type_hints":

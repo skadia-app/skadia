@@ -195,3 +195,65 @@ func TestImportSegmentVersionReversed(t *testing.T) {
 		})
 	}
 }
+
+// An export from before climb_type/terrain_type takes those values from the
+// segment (treating NULL terrain_type as standard); a newer export preserves
+// explicit version settings, including unrestricted predicates and retired rows.
+func TestImportSegmentVersionProfileAndEligibility(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	track := map[string]any{"type": "LineString", "coordinates": []any{[]any{8.0, 49.0}, []any{8.001, 49.001}}}
+
+	t.Run("legacy export without climb_type and terrain_type", func(t *testing.T) {
+		userID, source := createTestUser(t, pool), uuid.NewString()
+		normalSeg, routeSeg := uuid.NewString(), uuid.NewString()
+		t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM segments WHERE created_by = $1`, userID) })
+
+		input := ImportInput{TargetUserID: userID, Source: openZipSource(t, buildExportZip(t, zipBuildOpts{
+			sourceUserID: source,
+			columns: map[string][]string{
+				"segments":         {"id", "created_by", "name", "sport_group", "segment_type", "climb_type", "terrain_type", "elevation_kind"},
+				"segment_versions": {"id", "segment_id", "version_number", "track", "valid_from", "created_by"},
+			},
+			segments: []map[string]any{
+				{"id": normalSeg, "created_by": source, "name": "normal-legacy", "sport_group": "bike", "segment_type": "trail", "climb_type": "bergauf", "terrain_type": "trail", "elevation_kind": "uphill"},
+				{"id": routeSeg, "created_by": source, "name": "route-legacy", "sport_group": "bike", "segment_type": "standard", "climb_type": "standard", "terrain_type": nil, "elevation_kind": "hilly"},
+			},
+			extraFiles: map[string][]byte{"data/segment_versions.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "segment_id": normalSeg, "version_number": 1, "track": track, "valid_from": "2025-06-01", "created_by": source},
+				{"id": uuid.NewString(), "segment_id": routeSeg, "version_number": 1, "track": track, "valid_from": "2025-06-01", "created_by": source},
+			})},
+		}))}
+		schemaMap, err := introspectAllTables(ctx, pool)
+		if err != nil {
+			t.Fatalf("introspect: %v", err)
+		}
+		result := &ImportResult{UserID: userID}
+		idMap := NewIDMap(source, userID)
+		var deferred []deferredFK
+		for _, table := range []string{"segments", "segment_versions"} {
+			spec := findSpec(table, allTables())
+			if err := newEngine(pool).runSingleTXPhase(ctx, spec.Phase, []tableSpec{spec}, input, idMap, schemaMap, 302, result, &deferred); err != nil {
+				t.Fatalf("import %s: %v", table, err)
+			}
+		}
+
+		for name, want := range map[string][2]string{
+			"normal-legacy": {"bergauf", "trail"},
+			"route-legacy":  {"standard", "standard"},
+		} {
+			var climb, terrain string
+			if err := pool.QueryRow(ctx, `
+				SELECT sv.climb_type, sv.terrain_type
+				FROM segment_versions sv
+				JOIN segments s ON s.id = sv.segment_id
+				WHERE s.created_by = $1 AND s.name = $2
+			`, userID, name).Scan(&climb, &terrain); err != nil {
+				t.Fatalf("load %s: %v", name, err)
+			}
+			if climb != want[0] || terrain != want[1] {
+				t.Errorf("%s profile = (%q, %q), want (%q, %q)", name, climb, terrain, want[0], want[1])
+			}
+		}
+	})
+}

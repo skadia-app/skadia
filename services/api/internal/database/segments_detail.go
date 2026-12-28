@@ -260,6 +260,9 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 		if err := rows.Err(); err != nil || len(result.Versions) == 0 {
 			return err
 		}
+		if err := attachSegmentVersionRemovalTx(ctx, tx, segmentID, viewerID, state, result.Versions); err != nil {
+			return err
+		}
 		return readLeaderboardSports(ctx, tx, segmentID, viewerID, &result)
 	})
 	return result, err

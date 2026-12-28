@@ -55,6 +55,7 @@ required      DELETE /api/v1/routing/profiles/{id}
 required      DELETE /api/v1/segments
 required      DELETE /api/v1/segments/{id}
 required      DELETE /api/v1/segments/{id}/favorite
+required      DELETE /api/v1/segments/{id}/versions/{version}
 required      DELETE /api/v1/tag-zones/{tagId}
 required      DELETE /api/v1/tags/orphan
 required      DELETE /api/v1/tags/{id}

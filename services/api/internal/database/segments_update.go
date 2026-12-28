@@ -392,7 +392,7 @@ func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil || !change.rules {
 		return nil, err
 	}
-	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until)
+	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until, "")
 }
 
 // segmentUpdateState is the stored state an update is compared with.
@@ -426,31 +426,40 @@ func differs(requested *string, stored string) bool {
 	return requested != nil && *requested != stored
 }
 
-// lockSegmentForUpdateTx locks the segment row. It returns nil when the
-// segment does not exist or userID may not edit it.
-func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) (*segmentUpdateState, error) {
+var segmentUpdateStateColumnsSQL = `
+	s.created_by, ` + ImportedLiftSQL("s") + `, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
+	s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional,
+	s.course_kind = 'checkpoint_sequence', COALESCE(NULLIF(s.terrain_type, ''), 'standard'), COALESCE(NULLIF(s.climb_type, ''), 'standard'), s.elevation_kind`
+
+func scanSegmentUpdateState(row pgx.Row, label string) (*segmentUpdateState, error) {
 	var state segmentUpdateState
 	var predicates []byte
-	err := tx.QueryRow(ctx, `
-		SELECT s.created_by, `+ImportedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
-		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional,
-		       s.course_kind = 'checkpoint_sequence', COALESCE(s.terrain_type, 'standard'), COALESCE(s.climb_type, 'standard'), s.elevation_kind
-		FROM segments s
-		WHERE s.id = $1 AND ($3 OR s.created_by = $2)
-		FOR UPDATE
-	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.mapLift, &state.zoneHidden, &state.visibility, &state.accessScopeID,
+	err := row.Scan(
+		&state.ownerID, &state.mapLift, &state.zoneHidden, &state.visibility, &state.accessScopeID,
 		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional,
-		&state.checkpoint, &state.terrainType, &state.climbType, &state.elevationKind)
+		&state.checkpoint, &state.terrainType, &state.climbType, &state.elevationKind,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load segment for update: %w", err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	if state.predicates, err = decodeSegmentPredicates(predicates); err != nil {
-		return nil, fmt.Errorf("decode segment predicates for update: %w", err)
+		return nil, fmt.Errorf("decode segment predicates (%s): %w", label, err)
 	}
 	return &state, nil
+}
+
+// lockSegmentForUpdateTx locks the segment row. It returns nil when the
+// segment does not exist or userID may not edit it.
+func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) (*segmentUpdateState, error) {
+	return scanSegmentUpdateState(tx.QueryRow(ctx, `
+		SELECT `+segmentUpdateStateColumnsSQL+`
+		FROM segments s
+		WHERE s.id = $1 AND ($3 OR s.created_by = $2)
+		FOR UPDATE
+	`, segmentID, userID, isAdmin), "load segment for update")
 }
 
 type segmentAccessUpdate struct {

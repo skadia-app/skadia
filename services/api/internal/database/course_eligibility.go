@@ -70,6 +70,8 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 			       (allowed_predicates IS NOT NULL) AS allowed_predicates_set,
 			       bidirectional,
 			       elevation_kind,
+			       COALESCE(NULLIF(climb_type, ''), 'standard') AS climb_type,
+			       COALESCE(NULLIF(terrain_type, ''), 'standard') AS terrain_type,
 			       COALESCE(segment_type_meta, '{}'::jsonb) AS segment_type_meta
 			FROM segments
 			WHERE id = $1
@@ -94,6 +96,8 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 		    eligibility_allowed_predicates_set = cs.allowed_predicates_set,
 		    eligibility_bidirectional = cs.bidirectional,
 		    eligibility_elevation_kind = cs.elevation_kind,
+		    climb_type = cs.climb_type,
+		    terrain_type = cs.terrain_type,
 		    segment_type_meta = cs.segment_type_meta
 		FROM current_segment cs, active_version av
 		WHERE sv.id = av.id

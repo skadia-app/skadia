@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -114,12 +116,46 @@ func writeSegmentLockConflictError(w http.ResponseWriter, r *http.Request, err e
 	return false
 }
 
-func writePatchSegmentVersionError(w http.ResponseWriter, r *http.Request, id, versionID string, err error) {
-	if writeSegmentExposureError(w, r, err) {
+type segmentVersionMutationMeta struct {
+	forbiddenMsg string
+	logOp        string
+	internalMsg  string
+	recalcReason string
+	checkZone    bool
+}
+
+func (h *Handler) requireOwnedSegmentVersionRequest(w http.ResponseWriter, r *http.Request, forbiddenMsg string) (userID, id, versionID string, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", "", "", false
+	}
+	id = chi.URLParam(r, "id")
+	versionID = chi.URLParam(r, "version")
+	if id == "" || versionID == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing segment or version id", r.URL.Path)
+		return "", "", "", false
+	}
+	existing := h.visibleSegmentForResults(w, r, id, userID)
+	if existing == nil {
+		return "", "", "", false
+	}
+	if existing.CreatedBy != userID {
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", forbiddenMsg, r.URL.Path)
+		return "", "", "", false
+	}
+	return userID, id, versionID, true
+}
+
+func writeSegmentVersionMutationError(w http.ResponseWriter, r *http.Request, id, versionID string, meta segmentVersionMutationMeta, err error) {
+	if meta.checkZone && writeSegmentExposureError(w, r, err) {
 		return
 	}
 	if errors.Is(err, database.ErrSegmentNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment version not found", r.URL.Path)
+		return
+	}
+	if errors.Is(err, database.ErrSegmentNotAuthorized) {
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", meta.forbiddenMsg, r.URL.Path)
 		return
 	}
 	if writeSegmentSettingsError(w, r, err) {
@@ -132,52 +168,70 @@ func writePatchSegmentVersionError(w http.ResponseWriter, r *http.Request, id, v
 	if writeSegmentLockConflictError(w, r, err) {
 		return
 	}
-	slog.Error("patch segment version failed", "segment_id", id, "version_id", versionID, "error", err)
-	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update segment version", r.URL.Path)
+	slog.Error(meta.logOp, "segment_id", id, "version_id", versionID, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", meta.internalMsg, r.URL.Path)
 }
 
-// PatchSegmentVersion updates the start day and/or note of one version of a
-// segment owned by the caller.
-func (h *Handler) PatchSegmentVersion(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	versionID := chi.URLParam(r, "version")
-	if id == "" || versionID == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing segment or version id", r.URL.Path)
-		return
-	}
-	existing := h.visibleSegmentForResults(w, r, id, userID)
-	if existing == nil {
-		return
-	}
-	if existing.CreatedBy != userID {
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "only the owner can edit segment versions", r.URL.Path)
-		return
-	}
-
-	update, ok := httputil.DecodeJSON[model.SegmentVersionUpdate](w, r)
-	if !ok {
-		return
-	}
-
-	segment, err := h.DB.UpdateSegmentVersion(r.Context(), id, versionID, userID, &update)
+func (h *Handler) finishSegmentVersionMutation(w http.ResponseWriter, r *http.Request, id, versionID string, meta segmentVersionMutationMeta, segment *model.UpdatedSegment, err error) {
 	if err != nil {
-		writePatchSegmentVersionError(w, r, id, versionID, err)
+		writeSegmentVersionMutationError(w, r, id, versionID, meta, err)
 		return
 	}
 	if segment == nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
 		return
 	}
-
 	if segment.RecalculationRunID != nil {
-		h.startSegmentRecalculationRuns("segment-version-start")
+		h.startSegmentRecalculationRuns(meta.recalcReason)
 	}
-
 	httputil.WriteJSON(w, http.StatusOK, segment)
+}
+
+var (
+	patchSegmentVersionMeta = segmentVersionMutationMeta{
+		forbiddenMsg: "only the owner can edit segment versions",
+		logOp:        "patch segment version failed",
+		internalMsg:  "failed to update segment version",
+		recalcReason: "segment-version-start",
+		checkZone:    true,
+	}
+	deleteSegmentVersionMeta = segmentVersionMutationMeta{
+		forbiddenMsg: "only the owner can remove segment versions",
+		logOp:        "delete segment version failed",
+		internalMsg:  "failed to remove segment version",
+		recalcReason: "segment-version-removal",
+	}
+)
+
+// PatchSegmentVersion updates the start day and/or note of one version of a
+// segment owned by the caller.
+func (h *Handler) PatchSegmentVersion(w http.ResponseWriter, r *http.Request) {
+	userID, id, versionID, ok := h.requireOwnedSegmentVersionRequest(w, r, patchSegmentVersionMeta.forbiddenMsg)
+	if !ok {
+		return
+	}
+	update, ok := httputil.DecodeJSON[model.SegmentVersionUpdate](w, r)
+	if !ok {
+		return
+	}
+	segment, err := h.DB.UpdateSegmentVersion(r.Context(), id, versionID, userID, &update)
+	h.finishSegmentVersionMutation(w, r, id, versionID, patchSegmentVersionMeta, segment, err)
+}
+
+// DeleteSegmentVersion retires the newest version of a segment owned by the
+// caller, restores the previous version's settings and queues recalculation.
+func (h *Handler) DeleteSegmentVersion(w http.ResponseWriter, r *http.Request) {
+	userID, id, versionID, ok := h.requireOwnedSegmentVersionRequest(w, r, deleteSegmentVersionMeta.forbiddenMsg)
+	if !ok {
+		return
+	}
+	var req model.SegmentVersionRemovalRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	segment, err := h.DB.RemoveSegmentVersion(r.Context(), id, versionID, userID, req.State)
+	h.finishSegmentVersionMutation(w, r, id, versionID, deleteSegmentVersionMeta, segment, err)
 }
 
 // DeleteSegments bulk-deletes multiple segments owned by the authenticated user.
@@ -268,6 +322,11 @@ type segmentVersionStartProblem struct {
 	Reason string `json:"reason"`
 }
 
+type segmentVersionNotRemovableProblem struct {
+	model.ProblemDetail
+	Reason string `json:"reason"`
+}
+
 // writeSegmentSettingsError answers a change of the settings of a segment that
 // was refused or needs an answer first. It reports whether it did.
 func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error) bool {
@@ -285,6 +344,15 @@ func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error
 			Type: "https://skadia.io/errors/" + code, Title: "Invalid Version Start Date", Status: http.StatusUnprocessableEntity,
 			Detail: startErr.Error(), Code: code, Instance: r.URL.Path,
 			Reason: startErr.Reason,
+		})
+		return true
+	}
+	if removeErr, ok := errors.AsType[*database.SegmentVersionNotRemovableError](err); ok {
+		const code = "segment_version_not_removable"
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionNotRemovableProblem{
+			Type: "https://skadia.io/errors/" + code, Title: "Version Cannot Be Removed", Status: http.StatusUnprocessableEntity,
+			Detail: removeErr.Error(), Code: code, Instance: r.URL.Path,
+			Reason: removeErr.Reason,
 		})
 		return true
 	}

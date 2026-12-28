@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   fetchSegmentVersions: vi.fn(),
   updateSegment: vi.fn(),
   updateSegmentVersion: vi.fn(),
+  deleteSegmentVersion: vi.fn(),
   openModal: vi.fn(),
   addToast: vi.fn(),
 }))
@@ -25,6 +26,7 @@ vi.mock('@/api/segments', async () => {
     fetchSegmentVersions: mocks.fetchSegmentVersions,
     updateSegment: mocks.updateSegment,
     updateSegmentVersion: mocks.updateSegmentVersion,
+    deleteSegmentVersion: mocks.deleteSegmentVersion,
   }
 })
 
@@ -113,6 +115,7 @@ describe('SegmentVersionsSection', () => {
     mocks.fetchSegmentVersions.mockReset()
     mocks.updateSegment.mockReset()
     mocks.updateSegmentVersion.mockReset()
+    mocks.deleteSegmentVersion.mockReset()
     mocks.openModal.mockReset()
     mocks.addToast.mockReset()
   })
@@ -772,5 +775,381 @@ describe('SegmentVersionsSection', () => {
         note: 'Nur Notiz NY',
       }),
     )
+  })
+
+  it('shows the remove button only when removal is allowed, shows the route sentence on from_route, and omits both otherwise', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-15T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2FromRoute = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      removal: { blocked_reason: 'from_route' },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [v1, v2FromRoute] })
+
+    renderSection(seg, { viewerId: 'owner-1' })
+
+    // Older version (no removal field): neither button nor hint.
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 1 bearbeiten' }))
+    const dialog1 = await screen.findByRole('dialog', { name: 'Version 1 bearbeiten' })
+    expect(within(dialog1).queryByRole('button', { name: 'Version entfernen' })).toBeNull()
+    expect(within(dialog1).queryByText(/stammt aus einer Route/)).toBeNull()
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Abbrechen' }))
+
+    // Newest version from a route: sentence instead of button.
+    fireEvent.click(screen.getByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog2 = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    expect(within(dialog2).queryByRole('button', { name: 'Version entfernen' })).toBeNull()
+    expect(
+      within(dialog2).getByText(
+        'Diese Version stammt aus einer Route. Sie lässt sich nur ändern, indem man die Route erneut veröffentlicht.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('walks through the removal confirmation with gap date, changed fields, warnings, Back preservation, state snapshot and focus handoff', async () => {
+    const seg = makeSegment({ state: 'st-open', segment_type: 'lift' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-01T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2 = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      comparable_with_previous: false,
+      note: 'Fehlerhafte Version',
+      removal: {
+        changed: [
+          { field: 'segment_type', concerns: 'rules', old: 'lift', new: 'standard' },
+          { field: 'surface', concerns: 'way', old: 'Asphalt', new: null },
+          { field: 'reversed', concerns: 'way', old: true, new: false },
+          { field: 'elevation_kind', concerns: 'way', old: 'uphill', new: 'hilly' },
+          { field: 'climb_type', concerns: 'way', old: 'bergfahrt', new: 'bergauf' },
+          { field: 'terrain_type', concerns: 'way', old: 'lift', new: 'standard' },
+        ],
+      },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-open', sports: [], versions: [v1, v2] })
+    mocks.deleteSegmentVersion.mockResolvedValue({ ...seg, state: 'st-after', recalculation_run_id: 'run-rem-1' })
+
+    const { qc } = renderSection(seg, { viewerId: 'owner-1' })
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
+
+    const v1EditBtn = await screen.findByRole('button', { name: 'Version 1 bearbeiten' })
+    const v2EditBtn = screen.getByRole('button', { name: 'Version 2 bearbeiten' })
+    v2EditBtn.focus()
+    fireEvent.click(v2EditBtn)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+
+    // Enter unsaved edits before opening the removal confirmation.
+    fireEvent.change(within(dialog).getByLabelText('Gültig ab'), { target: { value: '2026-10-12' } })
+    fireEvent.change(within(dialog).getByLabelText('Notiz (freiwillig)'), { target: { value: 'Ungespeicherte Notiz' } })
+
+    // Background cache refresh with a newer state must not alter the snapshot state sent on DELETE.
+    qc.setQueryData(['segment-versions', 'seg-1'], {
+      state: 'st-background',
+      sports: [],
+      versions: [v1, v2],
+    })
+
+    const removeTrigger = within(dialog).getByRole('button', { name: 'Version entfernen' })
+    fireEvent.click(removeTrigger)
+
+    // Same modal switches to confirmation view; Back receives focus first.
+    expect(within(dialog).getByRole('heading', { name: 'Version 2 entfernen?' })).toBeInTheDocument()
+    const backBtn = within(dialog).getByRole('button', { name: 'Zurück' })
+    expect(backBtn).toHaveFocus()
+
+    // Gap before v2 (01.10.2026 < 15.10.2026): earlier date is named.
+    expect(within(dialog).getByText('Seit dem 01.10.2026 gilt dann wieder Version 1.')).toBeInTheDocument()
+
+    // Changed settings include cleared surface ("keine Angabe"), reversed direction, elevation_kind, climb_type & terrain_type.
+    expect(within(dialog).getByText('Segment-Typ')).toBeInTheDocument()
+    expect(within(dialog).getByText('Belag')).toBeInTheDocument()
+    expect(within(dialog).getByText('keine Angabe')).toBeInTheDocument()
+    expect(within(dialog).getByText('Richtung')).toBeInTheDocument()
+    expect(within(dialog).getByText('Streckenrichtung')).toBeInTheDocument()
+    expect(within(dialog).getByText('Gegenrichtung')).toBeInTheDocument()
+    expect(within(dialog).getByText('Höhenprofil')).toBeInTheDocument()
+    expect(within(dialog).getByText('Wellig')).toBeInTheDocument()
+    expect(within(dialog).getByText('Anstiegstyp')).toBeInTheDocument()
+    expect(within(dialog).getByText('Bergfahrt')).toBeInTheDocument()
+    expect(within(dialog).getByText('Geländeart')).toBeInTheDocument()
+
+    // Warnings for recalculation, dropped leaderboard, lost note, unsaved edits and irreversibility.
+    expect(
+      within(dialog).getByText(
+        'Fahrten seit diesem Tag werden für alle neu ausgewertet. Bis dahin fehlen ihre Zeiten, und einzelne Zeiten können wegfallen oder dazukommen.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Die eigene Bestenliste dieser Version entfällt.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Die Notiz dieser Version geht verloren.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Nicht gespeicherte Eingaben im Dialog verfallen.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Das Entfernen lässt sich nicht rückgängig machen.')).toBeInTheDocument()
+
+    // Going back preserves unsaved edits and returns focus to the remove button.
+    fireEvent.click(backBtn)
+    expect(within(dialog).getByLabelText('Gültig ab')).toHaveValue('2026-10-12')
+    expect(within(dialog).getByLabelText('Notiz (freiwillig)')).toHaveValue('Ungespeicherte Notiz')
+    expect(within(dialog).getByRole('button', { name: 'Version entfernen' })).toHaveFocus()
+
+    // Confirm removal: sends opening snapshot state, refreshes segment results + active-jobs, closes and focuses v1's Edit button.
+    mocks.fetchSegmentVersions.mockResolvedValue({
+      state: 'st-after',
+      sports: [],
+      versions: [makeVersion({ id: 'v1', position: 1, valid_from_at: null, valid_until_at: null, is_current: true })],
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+
+    await waitFor(() => expect(mocks.deleteSegmentVersion).toHaveBeenCalledWith('seg-1', 'v2', { state: 'st-open' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'success',
+        title: 'Version entfernt',
+        message: 'Aktivitäten werden neu ausgewertet. Zeiten und Bestenliste können sich noch ändern.',
+      }),
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['active-jobs'] }))
+    expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['segment-versions'] }))
+    expect(v1EditBtn).toHaveFocus()
+  })
+
+  it('omits optional warnings when comparable, without stored note and without unsaved edits', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-15T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2 = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      comparable_with_previous: true,
+      removal: { changed: [] },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [v1, v2] })
+
+    renderSection(seg, { viewerId: 'owner-1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+
+    expect(within(dialog).getByText('Seit dem 15.10.2026 gilt dann wieder Version 1.')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Folgende Angaben am Segment ändern sich:')).toBeNull()
+    expect(within(dialog).queryByText('Die eigene Bestenliste dieser Version entfällt.')).toBeNull()
+    expect(within(dialog).queryByText('Die Notiz dieser Version geht verloren.')).toBeNull()
+    expect(within(dialog).queryByText('Nicht gespeicherte Eingaben im Dialog verfallen.')).toBeNull()
+    expect(within(dialog).getByText('Das Entfernen lässt sich nicht rückgängig machen.')).toBeInTheDocument()
+  })
+
+  it('keeps removal disabled until a failed conflict reload succeeds and focuses the read-only response', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const versions = [
+      makeVersion({ id: 'v1', is_current: false, valid_until_at: '2026-10-15T00:00:00Z' }),
+      makeVersion({
+        id: 'v2',
+        position: 2,
+        valid_from_at: '2026-10-15T00:00:00Z',
+        removal: { changed: [{ field: 'climb_type', concerns: 'way', old: 'bergab', new: 'bergauf' }] },
+      }),
+    ]
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions })
+    renderSection(seg)
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' }))
+    fireEvent.change(dialog.getByLabelText('Notiz (freiwillig)'), { target: { value: 'Neu' } })
+    mocks.updateSegmentVersion.mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    mocks.fetchSegment.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ...seg, state: 'st-2' })
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-2', sports: [], versions })
+    fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+    await dialog.findByText('Das Segment wurde inzwischen geändert')
+    const remove = () => dialog.getByRole('button', { name: 'Version entfernen' })
+    await dialog.findByText('Der aktuelle Stand konnte nicht geladen werden.')
+    expect(remove()).toBeDisabled()
+    fireEvent.click(remove())
+    expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    expect(mocks.deleteSegmentVersion).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(remove()).toBeEnabled())
+    fireEvent.click(remove())
+    expect(dialog.getByText('Anstiegstyp')).toBeInTheDocument()
+    expect(dialog.queryByText('Höhenprofil')).toBeNull()
+    expect(dialog.queryByText(/bestätige das Entfernen noch einmal/)).toBeNull()
+    expect(dialog.getByRole('button', { name: 'Zurück' })).toHaveFocus()
+
+    mocks.deleteSegmentVersion.mockRejectedValueOnce(new ApiError(422, '', { code: 'segment_versions_read_only' }))
+    fireEvent.click(remove())
+    expect(await dialog.findByText('Dieser Versionsverlauf kann derzeit nur angezeigt werden.')).toHaveFocus()
+    expect(dialog.queryByRole('button', { name: 'Version entfernen' })).toBeNull()
+    expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it('handles 409 segment_changed during removal by reloading and requiring a new confirmation, and reports a vanished version', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-15T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2 = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      removal: { changed: [{ field: 'surface', concerns: 'way', old: 'Asphalt', new: null }] },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [v1, v2] })
+
+    renderSection(seg, { viewerId: 'owner-1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+
+    // Conflict 1: version still exists with updated state & changed fields -> stays open, reloads, no auto-retry.
+    const v2Fresh = makeVersion({
+      ...v2,
+      removal: { changed: [{ field: 'surface', concerns: 'way', old: 'Pflaster', new: null }] },
+    })
+    mocks.deleteSegmentVersion.mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    mocks.fetchSegment.mockResolvedValue({ ...seg, state: 'st-2' })
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-2', sports: [], versions: [v1, v2Fresh] })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    expect(await within(dialog).findByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Der aktuelle Stand wurde geladen. Prüfe die Angaben und bestätige das Entfernen noch einmal.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Pflaster')).toBeInTheDocument()
+    expect(mocks.deleteSegmentVersion).toHaveBeenCalledTimes(1)
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    // Conflict 2: another session already removed v2 -> exits confirm view and shows missingVersion notice.
+    mocks.deleteSegmentVersion.mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    mocks.fetchSegment.mockResolvedValue({ ...seg, state: 'st-3' })
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-3', sports: [], versions: [v1] })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    await waitFor(() => expect(mocks.deleteSegmentVersion).toHaveBeenLastCalledWith('seg-1', 'v2', { state: 'st-2' }))
+    expect(await within(dialog).findByText('Diese Version gibt es nicht mehr.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('alert')).toHaveFocus()
+    expect(within(dialog).getByRole('button', { name: 'Schließen' })).toBeInTheDocument()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+  })
+
+  it('exits removal confirmation when a conflict reload shows the version is no longer newest', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-15T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2 = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      removal: { changed: [] },
+    })
+    const v3 = makeVersion({
+      id: 'v3',
+      position: 3,
+      valid_from_at: '2026-10-20T00:00:00+02:00',
+      is_current: true,
+      removal: { changed: [] },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [v1, v2] })
+
+    renderSection(seg, { viewerId: 'owner-1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+
+    mocks.deleteSegmentVersion.mockRejectedValueOnce(new ApiError(409, '', { code: 'segment_changed' }))
+    mocks.fetchSegment.mockResolvedValue({ ...seg, state: 'st-2' })
+    mocks.fetchSegmentVersions.mockResolvedValue({
+      state: 'st-2',
+      sports: [],
+      versions: [
+        v1,
+        makeVersion({
+          ...v2,
+          valid_until_at: '2026-10-20T00:00:00+02:00',
+          is_current: false,
+          removal: undefined,
+        }),
+        v3,
+      ],
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Version 2 bearbeiten' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Das Segment wurde inzwischen geändert')).toBeInTheDocument()
+    expect(within(dialog).getByRole('alert')).toHaveFocus()
+    expect(within(dialog).queryByRole('button', { name: 'Version entfernen' })).toBeNull()
+  })
+
+  it('shows server error alerts on failed removal without closing or toasting success', async () => {
+    const seg = makeSegment({ state: 'st-1' })
+    const v1 = makeVersion({
+      id: 'v1',
+      position: 1,
+      valid_from_at: null,
+      valid_until_at: '2026-10-15T00:00:00+02:00',
+      is_current: false,
+    })
+    const v2 = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: '2026-10-15T00:00:00+02:00',
+      is_current: true,
+      removal: { changed: [] },
+    })
+    mocks.fetchSegment.mockResolvedValue(seg)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [v1, v2] })
+    mocks.deleteSegmentVersion.mockRejectedValueOnce(
+      new ApiError(422, '', { code: 'segment_version_not_removable', reason: 'not_newest' }),
+    )
+
+    renderSection(seg, { viewerId: 'owner-1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Nur die neueste Version lässt sich entfernen.')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(mocks.addToast).not.toHaveBeenCalled()
   })
 })

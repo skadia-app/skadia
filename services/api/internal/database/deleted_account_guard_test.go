@@ -52,6 +52,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segment_versioning.go:trustedSegmentVersionCompatibilityEvidenceTx":  contentOwn,
 	"internal/database/segment_versioning.go:createSegmentFollowUpVersionTx":                contentOwn,
 	"internal/database/segment_versioning.go:loadSegmentVersionTimelineTx":                  contentOwn,
+	"internal/database/segment_versioning.go:loadSegmentRemovalOwnerStateTx":                contentOwn,
 	"internal/database/segment_state.go:readSegmentEditState":                               contentOwn,
 	"internal/database/segments_list.go:selectFrom":                                         contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:segmentLeaderboardScope":                     contentCheckedElsewhere,
@@ -74,6 +75,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/governance.go:governanceScopeOwnedByTx":                              contentCheckedElsewhere,
 	"internal/database/governance.go:requireGovernanceRoleGrantTx":                          contentCheckedElsewhere,
 	"internal/database/segments_leaderboard.go:resolveSegmentLeaderboardGroup":              contentCheckedElsewhere,
+	"internal/database/segment_versioning.go:segmentVersionBelongs":                         contentCheckedElsewhere,
 	"internal/database/segments_detail.go:GetSegmentVersions":                               contentCheckedElsewhere, // visibleSegmentForResults checks access before listing periods.
 	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                     contentCheckedElsewhere,
 	"internal/database/segments_query.go:activeSegmentVersionLateral":                       contentCheckedElsewhere,

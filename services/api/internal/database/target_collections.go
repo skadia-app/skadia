@@ -423,6 +423,9 @@ func (db *DB) AddTargetCollectionMember(ctx context.Context, userID, collectionI
 	if err := db.validateTargetCollectionMemberVisibleTx(ctx, tx, userID, memberKind, input.MemberID); err != nil {
 		return nil, err
 	}
+	if err := validatePinnedCourseVersion(ctx, tx, memberKind, input.MemberID, input.PinnedTargetVersionID); err != nil {
+		return nil, err
+	}
 	if err := rejectRecursiveCollectionMemberTx(ctx, tx, collectionID, memberKind, input.MemberID); err != nil {
 		return nil, err
 	}
@@ -506,6 +509,9 @@ func (db *DB) UpdateTargetCollectionMember(ctx context.Context, userID string, i
 	metadata := current.Metadata
 	if input.Metadata != nil {
 		metadata = targetMetadata(*input.Metadata)
+	}
+	if err := validatePinnedCourseVersion(ctx, tx, current.MemberKind, current.MemberID, input.PinnedTargetVersionID); err != nil {
+		return nil, err
 	}
 	member, err := scanTargetCollectionMember(tx.QueryRow(ctx, `
 		UPDATE target_collection_members

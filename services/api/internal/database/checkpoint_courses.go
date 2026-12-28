@@ -138,13 +138,15 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 			validity_basis,
 			eligibility_segment_type, eligibility_sport_group,
 			eligibility_allowed_predicates, eligibility_allowed_predicates_set,
-			eligibility_bidirectional, eligibility_visibility, eligibility_elevation_kind
+			eligibility_bidirectional, eligibility_visibility, eligibility_elevation_kind,
+			climb_type, terrain_type
 		)
 		SELECT $1, 1, g.geom, ST_StartPoint(g.geom), ST_EndPoint(g.geom), CURRENT_DATE, $3,
 		       'checkpoint_sequence_v1', 1,
 		       'unknown_start',
 		       'standard', $4, $5::jsonb, $6,
-		       false, $7, 'flat'
+		       false, $7, 'flat',
+		       'standard', 'standard'
 		FROM g
 		RETURNING id, ST_AsGeoJSON(track)
 	`, s.ID, displayLine, userID, s.SportGroup, allowedPredicatesJSON, allowedPredicates != nil, visibility).Scan(&versionID, &returnedTrackGeoJSON)

@@ -444,6 +444,9 @@ func (db *DB) AddGovernanceScopeTargetBinding(ctx context.Context, userID, scope
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := validatePinnedCourseVersion(ctx, tx, input.TargetKind, &input.TargetID, input.TargetVersionID); err != nil {
+		return nil, err
+	}
 	binding, err := scanGovernanceScopeTargetBinding(tx.QueryRow(ctx, `
 		INSERT INTO governance_scope_target_bindings (
 			scope_id, target_kind, target_id, target_version_id, binding_reason,
@@ -504,6 +507,9 @@ func (db *DB) UpdateGovernanceScopeTargetBinding(ctx context.Context, userID, sc
 	metadata := current.Metadata
 	if input.Metadata != nil {
 		metadata = targetMetadata(*input.Metadata)
+	}
+	if err := validatePinnedCourseVersion(ctx, tx, current.TargetKind, &current.TargetID, input.TargetVersionID); err != nil {
+		return nil, err
 	}
 	binding, err := scanGovernanceScopeTargetBinding(tx.QueryRow(ctx, `
 		UPDATE governance_scope_target_bindings

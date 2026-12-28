@@ -16,11 +16,47 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 	segmentID := uuid.NewString()
 	insertCandidateSegment(t, db, userID, segmentID, "Version Closure", "bike", "standard", "")
 
-	if _, err := db.Pool.Exec(ctx, `ALTER TABLE segment_versions DISABLE TRIGGER trg_segment_versions_validity_defaults`); err != nil {
-		t.Fatalf("disable validity trigger: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.Pool.Exec(context.Background(), `ALTER TABLE segment_versions ENABLE TRIGGER trg_segment_versions_validity_defaults`)
+	t.Run("writer without validity trigger", func(t *testing.T) {
+		ctx := t.Context()
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background()) //nolint:errcheck
+		// Supply the fixture's required settings but leave the writer solely
+		// responsible for closing v1. Roll back the DDL with the test insert.
+		if _, err := tx.Exec(ctx, `
+			ALTER TABLE segment_versions
+				DISABLE TRIGGER trg_segment_versions_validity_defaults,
+				ALTER COLUMN eligibility_segment_type SET DEFAULT 'standard',
+				ALTER COLUMN eligibility_sport_group SET DEFAULT 'bike',
+				ALTER COLUMN eligibility_allowed_predicates_set SET DEFAULT false,
+				ALTER COLUMN eligibility_bidirectional SET DEFAULT true,
+				ALTER COLUMN eligibility_visibility SET DEFAULT 'public',
+				ALTER COLUMN eligibility_elevation_kind SET DEFAULT 'flat',
+				ALTER COLUMN climb_type SET DEFAULT 'standard',
+				ALTER COLUMN terrain_type SET DEFAULT 'standard'`); err != nil {
+			t.Fatal(err)
+		}
+		before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := currentDBTimeTx(ctx, tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
+			SegmentID: segmentID, ActorUserID: userID, Now: now, ValidFromAt: now,
+			Before: before, Operation: "manual_new_version", Reason: "manual_new_version",
+			EquivalenceDecision: "version_specific",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var until time.Time
+		if err := tx.QueryRow(ctx, `SELECT valid_until_at FROM segment_versions WHERE segment_id=$1 AND version_number=1`, segmentID).Scan(&until); err != nil || !until.Equal(now) {
+			t.Fatalf("v1 end = %v, want %v: %v", until, now, err)
+		}
 	})
 
 	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
@@ -28,7 +64,7 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 	}
 
 	rows, err := db.Pool.Query(ctx, `
-		SELECT version_number, valid_from_at, valid_until_at
+		SELECT version_number, valid_from_at, valid_until_at, climb_type, terrain_type
 		FROM segment_versions
 		WHERE segment_id = $1
 		ORDER BY version_number`, segmentID)
@@ -38,10 +74,12 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 	defer rows.Close()
 
 	var v1Until, v2From *time.Time
+	var v2Climb, v2Terrain string
 	for rows.Next() {
 		var version int
 		var from, until *time.Time
-		if err := rows.Scan(&version, &from, &until); err != nil {
+		var climb, terrain string
+		if err := rows.Scan(&version, &from, &until, &climb, &terrain); err != nil {
 			t.Fatalf("scan version: %v", err)
 		}
 		if version == 1 {
@@ -49,6 +87,8 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 		}
 		if version == 2 {
 			v2From = from
+			v2Climb = climb
+			v2Terrain = terrain
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -56,6 +96,9 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 	}
 	if v1Until == nil || v2From == nil || !v1Until.Equal(*v2From) {
 		t.Fatalf("v1 until = %v, v2 from = %v, want same non-nil boundary", v1Until, v2From)
+	}
+	if v2Climb != "standard" || v2Terrain != "standard" {
+		t.Fatalf("v2 profile = (%q, %q), want (standard, standard)", v2Climb, v2Terrain)
 	}
 }
 

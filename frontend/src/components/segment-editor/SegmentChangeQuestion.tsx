@@ -104,6 +104,9 @@ export const FIELD_LABELS: Record<string, string> = {
   bidirectional: 'segmentEdit.fields.bidirectional',
   surface: 'segmentEditor.sidebar.surface',
   climb_type: 'segmentEdit.fields.climbType',
+  elevation_kind: 'segmentDetail.versions.remove.fields.elevationKind',
+  terrain_type: 'segmentDetail.versions.remove.fields.terrainType',
+  reversed: 'segmentDetail.performanceFilters.direction',
   sac_scale: 'segmentEditor.sidebar.sacScale',
   mtb_scale: 'segmentEditor.sidebar.mtbScale',
   difficulty_color: 'segmentEditor.sidebar.difficulty',
@@ -111,14 +114,31 @@ export const FIELD_LABELS: Record<string, string> = {
 
 type QuestionTopic = 'way' | 'rules' | 'both'
 
+function formatClimbTypeValue(text: string, t: ReturnType<typeof useTranslation>['t']): string {
+  if (text === 'bergfahrt') return t('segmentDetail.activityList.directions.liftUp')
+  if (text === 'talfahrt') return t('segmentDetail.activityList.directions.liftDown')
+  return t(`segmentDetail.climbTypes.${text}`, { defaultValue: text })
+}
+
 function formatChangeValue(field: string, value: unknown, t: ReturnType<typeof useTranslation>['t']): string {
   if (value == null || value === '') return t('segmentEdit.change.noValue')
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no')
   const text = String(value)
-  if (field === 'segment_type') return t(`segmentDetail.types.${text}`)
-  if (field === 'difficulty_color') return t(`segmentEditor.difficultyColors.${text}`, { defaultValue: text })
-  if (field === 'surface') return formatSurfaceLabel(text, t) ?? text
-  return text
+  switch (field) {
+    case 'segment_type':
+    case 'terrain_type':
+      return t(`segmentDetail.types.${text}`, { defaultValue: text })
+    case 'elevation_kind':
+      return t(`segmentsList.elevationKinds.${text}`, { defaultValue: text })
+    case 'climb_type':
+      return formatClimbTypeValue(text, t)
+    case 'difficulty_color':
+      return t(`segmentEditor.difficultyColors.${text}`, { defaultValue: text })
+    case 'surface':
+      return formatSurfaceLabel(text, t) ?? text
+    default:
+      return text
+  }
 }
 
 /** null when the change follows from the new type: all sports before and after. */
@@ -129,6 +149,10 @@ function formatChangeValues(
   language: ReturnType<typeof supportedLanguageFrom>,
   t: ReturnType<typeof useTranslation>['t'],
 ): [string, string] | null {
+  if (change.field === 'reversed') {
+    if (change.old === change.new) return null
+    return [t('segmentDetail.activityList.directions.standard'), t('segmentDetail.activityList.directions.reverse')]
+  }
   if (change.field !== 'allowed_predicates') {
     return [formatChangeValue(change.field, change.old, t), formatChangeValue(change.field, change.new, t)]
   }
@@ -224,19 +248,39 @@ function resolveCorrectionCopy(
   return { label, effect }
 }
 
-interface VisibleChange {
+export interface VisibleSegmentChange {
   change: SegmentFieldChange
+  labelKey?: string
   before: string
   after: string
 }
 
-function ChangedFieldsList({ id, items }: { id: string; items: VisibleChange[] }) {
+export function formatVisibleSegmentChanges(
+  changed: readonly SegmentFieldChange[],
+  segmentType: SegType,
+  language: ReturnType<typeof supportedLanguageFrom>,
+  t: ReturnType<typeof useTranslation>['t'],
+  context: 'edit' | 'removal' = 'edit',
+): VisibleSegmentChange[] {
+  const newType = (changed.find(change => change.field === 'segment_type')?.new ?? segmentType) as SegType
+  return changed.flatMap(change => {
+    const values = formatChangeValues(change, segmentType, newType, language, t)
+    if (!values) return []
+    const labelKey =
+      context === 'removal' && change.field === 'climb_type'
+        ? 'segmentDetail.versions.remove.fields.climbType'
+        : FIELD_LABELS[change.field]
+    return [{ change, labelKey, before: values[0], after: values[1] }]
+  })
+}
+
+export function ChangedFieldsList({ id, items }: { id: string; items: VisibleSegmentChange[] }) {
   const { t } = useTranslation()
   if (items.length === 0) return null
   return (
     <dl id={id} className="space-y-2 text-sm">
-      {items.map(({ change, before, after }) => {
-        const label = FIELD_LABELS[change.field]
+      {items.map(({ change, labelKey, before, after }) => {
+        const label = labelKey ?? FIELD_LABELS[change.field]
         return (
           <div key={change.field}>
             <dt className="text-xs text-neutral-500 dark:text-neutral-400">{label ? t(label) : change.field}</dt>
@@ -468,7 +512,6 @@ export function SegmentChangeQuestion({
 
   const changes = resolveQuestionTopic(changed)
   const topic = manualOnly ? 'way' : changes
-  const newType = (changed.find(change => change.field === 'segment_type')?.new ?? segmentType) as SegType
   const { choice } = draft
   const trimmedNote = draft.note.trim()
   const noteTooLong = Array.from(trimmedNote).length > MAX_VERSION_NOTE_CHARS
@@ -506,10 +549,7 @@ export function SegmentChangeQuestion({
   const listId = `${idPrefix}-list`
   const radioName = `${idPrefix}-choice`
   const correction = resolveCorrectionCopy(topic, changed, versions, currentStartLabel, t)
-  const visibleChanges: VisibleChange[] = changed.flatMap(change => {
-    const values = formatChangeValues(change, segmentType, newType, language, t)
-    return values ? [{ change, before: values[0], after: values[1] }] : []
-  })
+  const visibleChanges = formatVisibleSegmentChanges(changed, segmentType, language, t)
   const sincePrefix = topic === 'rules' ? t('segmentEdit.change.appliesSince') : t('segmentEdit.change.yesSince')
 
   return (

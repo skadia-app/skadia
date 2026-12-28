@@ -103,19 +103,21 @@ func validateAttributionMode(mode string) error {
 	}
 }
 
+func validatePinnedCourseVersion(ctx context.Context, q Querier, targetKind string, targetID *string, targetVersionID *string) error {
+	if strings.TrimSpace(targetKind) != "course" || targetID == nil {
+		return nil
+	}
+	return validateTargetOverlayVersion(ctx, q, "course", strings.TrimSpace(*targetID), targetVersionID)
+}
+
 func validateTargetOverlayVersion(ctx context.Context, q Querier, subjectKind, subjectID string, targetVersionID *string) error {
 	if targetVersionID == nil || strings.TrimSpace(*targetVersionID) == "" {
 		return nil
 	}
 	switch strings.TrimSpace(subjectKind) {
 	case "course":
-		var exists bool
-		if err := q.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM segment_versions
-				WHERE id = $1 AND segment_id = $2
-			)
-		`, *targetVersionID, subjectID).Scan(&exists); err != nil {
+		exists, err := segmentVersionBelongs(ctx, q, subjectID, *targetVersionID)
+		if err != nil {
 			return fmt.Errorf("validate target overlay course version: %w", err)
 		}
 		if !exists {
@@ -788,16 +790,12 @@ const (
 	segmentObservationRetryPause = 500 * time.Millisecond
 )
 
-// RebuildTargetObservationsFromSegmentEfforts retires the observations of
-// efforts that are no longer current and adds the missing ones, those of the
-// efforts stored last first. It adds one batch, or all of them if complete is
-// set, and returns how many it added. It fails if activities that others are
-// deleting or changing stay locked for long and leave a gap.
-func (db *DB) RebuildTargetObservationsFromSegmentEfforts(ctx context.Context, segmentID string, complete bool) (int, error) {
-	if strings.TrimSpace(segmentID) == "" {
-		return 0, fmt.Errorf("%w: segment id is required", ErrTargetOverlayValidation)
-	}
-	if _, err := db.Pool.Exec(ctx, `
+func lockSegmentEffortObservationsTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+	return lockTargetSummaryTx(ctx, tx, "segment_effort_observations:"+segmentID)
+}
+
+func retireStaleSegmentEffortObservations(ctx context.Context, q Querier, segmentID string) error {
+	if _, err := q.Exec(ctx, `
 		UPDATE target_activity_observations o
 		SET superseded_at = NOW()
 		WHERE o.overlay_subject_kind = 'course'
@@ -813,7 +811,22 @@ func (db *DB) RebuildTargetObservationsFromSegmentEfforts(ctx context.Context, s
 			  AND se.superseded_at IS NULL
 		  )
 	`, segmentID); err != nil {
-		return 0, fmt.Errorf("retire stale segment effort observations: %w", err)
+		return fmt.Errorf("retire stale segment effort observations: %w", err)
+	}
+	return nil
+}
+
+// RebuildTargetObservationsFromSegmentEfforts retires the observations of
+// efforts that are no longer current and adds the missing ones, those of the
+// efforts stored last first. It adds one batch, or all of them if complete is
+// set, and returns how many it added. It fails if activities that others are
+// deleting or changing stay locked for long and leave a gap.
+func (db *DB) RebuildTargetObservationsFromSegmentEfforts(ctx context.Context, segmentID string, complete bool) (int, error) {
+	if strings.TrimSpace(segmentID) == "" {
+		return 0, fmt.Errorf("%w: segment id is required", ErrTargetOverlayValidation)
+	}
+	if err := retireStaleSegmentEffortObservations(ctx, db.Pool, segmentID); err != nil {
+		return 0, err
 	}
 	total := 0
 	for try := 1; ; try++ {
@@ -871,7 +884,7 @@ func (db *DB) addSegmentEffortObservations(ctx context.Context, segmentID string
 		afterStored, afterStarted, afterID = &after.storedAt, &after.startedAt, &after.id
 	}
 	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if err := lockTargetSummaryTx(ctx, tx, "segment_effort_observations:"+segmentID); err != nil {
+		if err := lockSegmentEffortObservationsTx(ctx, tx, segmentID); err != nil {
 			return err
 		}
 		var end storedEffortKey

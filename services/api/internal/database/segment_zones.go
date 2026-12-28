@@ -456,15 +456,15 @@ func equalTimePtr(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-// sameSegmentCourse reports whether all versions have the same line, forwards
-// or backwards, and the same controls.
-func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
+// sameSegmentLines reports whether all GeoJSON LineStrings share the same
+// coordinate sequence, forwards or exactly reversed.
+func sameSegmentLines(tracks ...string) (bool, error) {
 	var first [][]float64
-	for i, version := range versions {
+	for i, track := range tracks {
 		var line struct {
 			Coordinates [][]float64 `json:"coordinates"`
 		}
-		if err := json.Unmarshal([]byte(version.TrackGeoJSON), &line); err != nil {
+		if err := json.Unmarshal([]byte(track), &line); err != nil {
 			return false, fmt.Errorf("decode segment version track: %w", err)
 		}
 		if i == 0 {
@@ -476,7 +476,23 @@ func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
 		if !reflect.DeepEqual(line.Coordinates, first) && !reflect.DeepEqual(reversed, first) {
 			return false, nil
 		}
-		if !slices.EqualFunc(version.Controls, versions[0].Controls, sameCheckpointArea) {
+	}
+	return true, nil
+}
+
+// sameSegmentCourse reports whether all versions have the same line, forwards
+// or backwards, and the same controls.
+func sameSegmentCourse(versions []SegmentVersionSnapshotRow) (bool, error) {
+	tracks := make([]string, len(versions))
+	for i, version := range versions {
+		tracks[i] = version.TrackGeoJSON
+	}
+	same, err := sameSegmentLines(tracks...)
+	if err != nil || !same {
+		return same, err
+	}
+	for i := 1; i < len(versions); i++ {
+		if !slices.EqualFunc(versions[i].Controls, versions[0].Controls, sameCheckpointArea) {
 			return false, nil
 		}
 	}

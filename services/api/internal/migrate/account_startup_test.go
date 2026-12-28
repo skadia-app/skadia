@@ -70,7 +70,7 @@ func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
 	}
 	install := func() {
 		t.Helper()
-		if err := registerTables(ctx, pool); err != nil {
+		if err := registerIntermediateTables(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
 	}
