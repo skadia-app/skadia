@@ -41,6 +41,42 @@ export function placeSearchComboboxProps(search: UsePlaceSearchResult, listId: s
   }
 }
 
+export function handlePlaceSearchKey(
+  e: React.KeyboardEvent<HTMLInputElement>,
+  search: UsePlaceSearchResult,
+  handleSelect: (result: PlaceSearchResult) => void,
+) {
+  const { items, activeIndex, moveActive, dismiss, isOpen } = search
+  if (e.nativeEvent.isComposing) return
+  if (e.key === 'Escape') {
+    dismiss()
+    return
+  }
+  if (e.key === 'Enter' && search.confirmCoordinateError()) {
+    e.preventDefault()
+    return
+  }
+  if (!isOpen || items.length === 0) return
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    moveActive(1)
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    moveActive(-1)
+  } else if (e.key === 'Enter') {
+    const item = items[activeIndex]
+    if (item?.kind === 'searchOnline') {
+      e.preventDefault()
+      search.searchOnline()
+      return
+    }
+    const result = item?.result ?? search.coordinateResult
+    if (!result) return
+    e.preventDefault()
+    handleSelect(result)
+  }
+}
+
 function endText(t: TFunction, endState: PlaceSearchEndState | null, locale: string): string {
   switch (endState?.kind) {
     case 'onlineLoading':
@@ -59,6 +95,10 @@ function endText(t: TFunction, endState: PlaceSearchEndState | null, locale: str
       return t('placeSearch.addressHint')
     case 'nothingFound':
       return t('placeSearch.nothingFound')
+    case 'coordinateFormat':
+      return t('map.locationMenu.coordinateSearchFormat')
+    case 'coordinateRange':
+      return t('map.locationMenu.coordinateSearchRange')
     default:
       return ''
   }

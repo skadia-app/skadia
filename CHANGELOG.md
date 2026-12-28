@@ -8,7 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
-- Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor.
+- Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor. Paste coordinates into the map search to find the point again.
 - The chat assistant can find activities by their start or destination and tell you where a trip ended, even when the start is unknown. Activity details also show the destination country.
 - URL imports now accept gzip-compressed FIT, GPX and TCX files.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.

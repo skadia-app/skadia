@@ -3,7 +3,7 @@ import { Copy, ExternalLink, MapPinPlus, Pencil, Monitor } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { computeInitialPopoverPosition } from '@/components/map/trackInspectorGeometry'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
-import type { Map as MapLibreMap } from '@/lib/maplibre'
+import { Marker, type Map as MapLibreMap } from '@/lib/maplibre'
 import { formatMapCoordinates, type MapCoordinates } from '@/lib/mapCoordinates'
 import type { PointDrag } from '@/lib/mapPointDrag'
 import { useToast } from '@/lib/toast'
@@ -23,6 +23,7 @@ export function useLocationMenu(
 ) {
   const menu = useRef<HTMLDivElement>(null)
   const [selection, select] = useState<LocationSelection | null>(null)
+  const [searchPoint, setSearchPoint] = useState<MapCoordinates | null>(null)
 
   useEffect(() => {
     select(null)
@@ -32,6 +33,7 @@ export function useLocationMenu(
       markerDrag,
       select(next) {
         if (next) {
+          setSearchPoint(null)
           map.getCanvas().focus({ preventScroll: true })
         }
         select(next)
@@ -39,7 +41,18 @@ export function useLocationMenu(
     })
   }, [map, markerDrag, enabled, styleKey, viewMode])
 
-  return { menu, selection, close: () => select(null) }
+  useEffect(() => {
+    if (!map || !searchPoint) return
+    const element = document.createElement('div')
+    element.className = mark
+    element.setAttribute('aria-hidden', 'true')
+    const marker = new Marker({ element }).setLngLat(searchPoint).addTo(map)
+    return () => {
+      marker.remove()
+    }
+  }, [map, searchPoint])
+
+  return { menu, selection, setSearchPoint, close: () => select(null) }
 }
 
 interface Props {

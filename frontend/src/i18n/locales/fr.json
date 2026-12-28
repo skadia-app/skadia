@@ -789,7 +789,9 @@
       "tagCreated": "Tag de lieu créé. Les repères de lieu sont masqués.",
       "tagConflict": "Un tag porte déjà ce nom.",
       "tagError": "Impossible de créer le tag de lieu.",
-      "tagUncertain": "Le tag de lieu a peut-être été enregistré. Vérifie la liste des tags avant de réessayer."
+      "tagUncertain": "Le tag de lieu a peut-être été enregistré. Vérifie la liste des tags avant de réessayer.",
+      "coordinateSearchFormat": "Saisis la latitude et la longitude, par exemple 12.5, -45.25.",
+      "coordinateSearchRange": "La latitude est limitée à ±85.0511 et la longitude à ±180."
     },
     "locationTags": {
       "newLocation": "Nouveau lieu",

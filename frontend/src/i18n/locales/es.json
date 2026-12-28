@@ -789,7 +789,9 @@
       "tagCreated": "Tag de ubicación creado. Los marcadores de ubicación están ocultos.",
       "tagConflict": "Ya existe un tag con este nombre.",
       "tagError": "No se ha podido crear el tag de ubicación.",
-      "tagUncertain": "Puede que el tag de ubicación se haya guardado. Comprueba la lista de tags antes de volver a intentarlo."
+      "tagUncertain": "Puede que el tag de ubicación se haya guardado. Comprueba la lista de tags antes de volver a intentarlo.",
+      "coordinateSearchFormat": "Introduce la latitud y la longitud, por ejemplo 12.5, -45.25.",
+      "coordinateSearchRange": "La latitud se limita a ±85.0511 y la longitud a ±180."
     },
     "locationTags": {
       "newLocation": "Nueva ubicación",

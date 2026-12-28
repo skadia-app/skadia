@@ -789,7 +789,9 @@
       "tagCreated": "Location tag created. Location pins are hidden.",
       "tagConflict": "A tag with this name already exists.",
       "tagError": "Could not create the location tag.",
-      "tagUncertain": "The location tag may have been saved. Check the tag list before trying again."
+      "tagUncertain": "The location tag may have been saved. Check the tag list before trying again.",
+      "coordinateSearchFormat": "Enter latitude and longitude, for example 12.5, -45.25.",
+      "coordinateSearchRange": "Latitude is limited to ±85.0511 and longitude to ±180."
     },
     "locationTags": {
       "newLocation": "New location",

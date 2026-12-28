@@ -1,13 +1,4 @@
-import {
-  useState,
-  useEffect,
-  useId,
-  useRef,
-  useCallback,
-  useTransition,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from 'react'
+import { useState, useEffect, useId, useRef, useCallback, useTransition, type ChangeEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { applyMapStyle } from '@/lib/applyMapStyle'
@@ -24,7 +15,8 @@ import { useToast } from '@/lib/toast'
 import { LocationTagFields } from '@/components/LocationTagFields'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
-import PlaceSearchList, { placeSearchComboboxProps } from '@/components/PlaceSearchList'
+import { useClickOutside } from '@/hooks/useClickOutside'
+import PlaceSearchList, { placeSearchComboboxProps, handlePlaceSearchKey } from '@/components/PlaceSearchList'
 import { placeSearchZoom } from '@/lib/placeSearchArea'
 
 // ---------------------------------------------------------------------------
@@ -42,20 +34,11 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
     getReference: () => mapRef.current?.getCenter?.() ?? null,
     lang: i18n.language.slice(0, 2),
   })
-  const { query, items, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
-    search
+  const { query, isLoading, changeQuery, choose, clear, setOpen } = search
   const containerRef = useRef<HTMLDivElement>(null)
   const listId = useId()
 
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [setOpen])
+  useClickOutside(containerRef, () => setOpen(false))
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     changeQuery(e.target.value)
@@ -69,27 +52,6 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
     onSelect?.(lat, lng, result.name)
   }
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      dismiss()
-      return
-    }
-    if (!isOpen || items.length === 0) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      moveActive(1)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      moveActive(-1)
-    } else if (e.key === 'Enter' && activeIndex >= 0) {
-      e.preventDefault()
-      const item = items[activeIndex]
-      if (!item) return
-      if (item.kind === 'result') handleSelect(item.result)
-      else search.searchOnline()
-    }
-  }
-
   return (
     <div ref={containerRef} className="relative">
       <div className="relative">
@@ -98,7 +60,7 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
           {...placeSearchComboboxProps(search, listId)}
           value={query}
           onChange={handleChange}
-          onKeyDown={handleKeyDown}
+          onKeyDown={event => handlePlaceSearchKey(event, search, handleSelect)}
           onFocus={() => {
             setOpen(true)
           }}

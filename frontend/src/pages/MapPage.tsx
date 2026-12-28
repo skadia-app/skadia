@@ -232,7 +232,7 @@ function LoadedMapPage() {
               style={{ top: searchTopPx }}
             >
               <div ref={searchRef} className="min-w-0 pointer-events-auto">
-                <GeoSearch mapRef={mapRef} embedded settingsLink />
+                <GeoSearch mapRef={mapRef} embedded settingsLink onCoordinateChange={location.setSearchPoint} />
               </div>
             </div>
 

@@ -17,12 +17,14 @@ function jsonResponse(names: string[]): Response {
 }
 
 /** A fetch whose response the test releases explicitly. */
-function deferredFetch() {
+function deferredFetch({ respondsAfterAbort = false } = {}) {
   const pending: Array<{ url: string; signal?: AbortSignal; resolve: (r: Response) => void }> = []
   mockedApiFetch.mockImplementation(
     (url: string, init?: RequestInit) =>
       new Promise<Response>((resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        if (!respondsAfterAbort) {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }
         pending.push({ url, signal: init?.signal ?? undefined, resolve })
       }),
   )
@@ -222,5 +224,48 @@ describe('usePlaceSearch input handling', () => {
     await flush()
     expect(result.current.isOpen).toBe(false)
     expect(result.current.isLoading).toBe(false)
+  })
+
+  it('aborts a running place search on a coordinate fragment and ignores its late response', async () => {
+    const pending = deferredFetch({ respondsAfterAbort: true })
+    const { result } = renderHook(() => usePlaceSearch({ coordinates: true }))
+
+    act(() => result.current.changeQuery('Alpha'))
+    await act(async () => {
+      vi.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS)
+    })
+    act(() => result.current.changeQuery('12.345678'))
+    expect(mockedApiFetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    await act(async () => {
+      vi.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS)
+    })
+    expect(mockedApiFetch).toHaveBeenCalledTimes(1)
+    expect(result.current.endState).toBeNull()
+    act(() => result.current.confirmCoordinateError())
+    expect(result.current.endState).toEqual({ kind: 'coordinateFormat' })
+
+    act(() => result.current.changeQuery('12.345678, -45.678901'))
+    pending[0].resolve(jsonResponse(['Alpha Town']))
+    await flush()
+    expect(result.current.items).toEqual([
+      {
+        kind: 'result',
+        result: { type: 'coordinate', name: '12.345678, -45.678901', lat: 12.345678, lng: -45.678901 },
+      },
+    ])
+    expect(result.current.endState).toBeNull()
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('still sends postcodes with coordinate search enabled', async () => {
+    const pending = deferredFetch()
+    const { result } = renderHook(() => usePlaceSearch({ coordinates: true }))
+    act(() => result.current.changeQuery(' 12345 '))
+    await act(async () => {
+      vi.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS)
+    })
+    expect(pending).toHaveLength(1)
+    expect(pending[0].url).toContain('q=12345&')
+    expect(pending[0].url).toContain('sources=local')
   })
 })
