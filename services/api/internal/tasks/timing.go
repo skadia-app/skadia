@@ -355,40 +355,27 @@ func candidateGenerator(spec Timing, every int, anchor *civil, start civil) func
 // first occurrence.
 func localInstant(date civil, hour, minute int, loc *time.Location) time.Time {
 	wall := time.Date(date.y, date.m, date.d, hour, minute, 0, 0, time.UTC)
-	_, offBefore := wall.Add(-12 * time.Hour).In(loc).Zone()
-	_, offAfter := wall.Add(12 * time.Hour).In(loc).Zone()
-	c1 := wall.Add(-time.Duration(offBefore) * time.Second)
-	c2 := wall.Add(-time.Duration(offAfter) * time.Second)
-	valid := func(t time.Time) bool {
-		l := t.In(loc)
-		return l.Year() == date.y && l.Month() == date.m && l.Day() == date.d && l.Hour() == hour && l.Minute() == minute
-	}
-	v1, v2 := valid(c1), valid(c2)
-	switch {
-	case v1 && v2:
-		if c2.Before(c1) {
-			return c2
+	// Date chooses one of the two zones around a skipped or repeated wall
+	// time. Inspect the actual adjacent transitions, not a UTC-centered
+	// sample that may miss the transition in a far-offset zone.
+	guess := time.Date(date.y, date.m, date.d, hour, minute, 0, 0, loc)
+	start, end := guess.ZoneBounds()
+	for _, transition := range []time.Time{start, end} {
+		if transition.IsZero() {
+			continue
 		}
-		return c1
-	case v1:
-		return c1
-	case v2:
-		return c2
-	}
-	// Gap: find the transition between the two candidates (the earlier one
-	// still has the old offset). Binary search to the second.
-	lo, hi := c1, c2
-	if hi.Before(lo) {
-		lo, hi = hi, lo
-	}
-	_, offLo := lo.In(loc).Zone()
-	for hi.Sub(lo) > time.Second {
-		mid := lo.Add(hi.Sub(lo) / 2).Truncate(time.Second)
-		if _, off := mid.In(loc).Zone(); off == offLo {
-			lo = mid
-		} else {
-			hi = mid
+		_, before := transition.Add(-time.Nanosecond).Zone()
+		_, after := transition.Zone()
+		beforeWall := transition.UTC().Add(time.Duration(before) * time.Second)
+		afterWall := transition.UTC().Add(time.Duration(after) * time.Second)
+		if !wall.Before(beforeWall) && wall.Before(afterWall) {
+			// Forward jump: the first valid instant follows the gap.
+			return transition.UTC()
+		}
+		if !wall.Before(afterWall) && wall.Before(beforeWall) {
+			// Backward jump: choose the occurrence before the transition.
+			return wall.Add(-time.Duration(before) * time.Second)
 		}
 	}
-	return hi
+	return guess.UTC()
 }

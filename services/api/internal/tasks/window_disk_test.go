@@ -64,6 +64,66 @@ func TestNextWindowOpening(t *testing.T) {
 	}
 }
 
+func TestNextWindowOpeningDSTGap(t *testing.T) {
+	zone := "Pacific/Auckland"
+	loc := mustLoc(t, zone)
+	w := settings.MaintenanceWindow{Enabled: true, Start: "02:30", End: "04:00"}
+	// The clock jumps from 01:59:59 to 03:00; 02:30 does not occur.
+	now := time.Date(2026, 9, 27, 1, 0, 0, 0, loc)
+	want := time.Date(2026, 9, 26, 14, 0, 0, 0, time.UTC)
+	got := NextWindowOpening(w, zone, now)
+	if !got.Equal(want) {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	if !WindowOpenAt(w, loc, got) || WindowOpenAt(w, loc, got.Add(-time.Second)) {
+		t.Fatalf("%s is not the first open instant", got)
+	}
+}
+
+func TestNextWindowOpeningDSTTransitions(t *testing.T) {
+	cases := []struct {
+		name, zone, start, end string
+		now, want              time.Time
+	}{
+		{
+			name: "skip entirely missing window", zone: "Pacific/Auckland", start: "02:10", end: "02:50",
+			now:  time.Date(2026, 9, 26, 13, 0, 0, 0, time.UTC),
+			want: time.Date(2026, 9, 27, 13, 10, 0, 0, time.UTC),
+		},
+		{
+			name: "repeated start", zone: "Pacific/Auckland", start: "02:30", end: "02:45",
+			now:  time.Date(2026, 4, 4, 13, 50, 0, 0, time.UTC),
+			want: time.Date(2026, 4, 4, 14, 30, 0, 0, time.UTC),
+		},
+		{
+			name: "backward jump reopens window", zone: "Pacific/Auckland", start: "01:30", end: "02:30",
+			now:  time.Date(2026, 4, 4, 13, 45, 0, 0, time.UTC),
+			want: time.Date(2026, 4, 4, 14, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "Berlin repeated start", zone: "Europe/Berlin", start: "02:30", end: "02:45",
+			now:  time.Date(2026, 10, 25, 0, 50, 0, 0, time.UTC),
+			want: time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := mustLoc(t, tc.zone)
+			w := settings.MaintenanceWindow{Enabled: true, Start: tc.start, End: tc.end}
+			if WindowOpenAt(w, loc, tc.now) {
+				t.Fatalf("test starts in an open window: %s", tc.now)
+			}
+			got := NextWindowOpening(w, tc.zone, tc.now)
+			if !got.Equal(tc.want) {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+			if !WindowOpenAt(w, loc, got) || WindowOpenAt(w, loc, got.Add(-time.Second)) {
+				t.Fatalf("%s is not the first open instant", got)
+			}
+		})
+	}
+}
+
 // fakeFS maps directories to devices; free per device.
 type fakeFS struct {
 	dev  map[string]uint64
