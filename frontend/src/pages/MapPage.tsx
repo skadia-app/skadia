@@ -120,17 +120,24 @@ function LoadedMapPage() {
     highlightedTrackIds,
     globalSportColors: trackColors,
   })
-  const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
   const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags)
   const { showIndoorAssign, setShowIndoorAssign } = tags
+  const toolsIdle = !plannerActive && !showIndoorAssign && !tags.picking
+  const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(
+    mapRef,
+    styleVersion,
+    showCustomMaps,
+    toolsIdle,
+  )
+  const mapFree = toolsIdle && !addMarkerModeMapID
   const inspector = useTrackInspector({
     mapRef,
     styleVersion,
     filters,
     teleportThresholdM,
     setHighlightedTrackIds,
-    enabled: viewMode === 'tracks' && !plannerActive && !addMarkerModeMapID && !showIndoorAssign && !tags.picking,
+    enabled: viewMode === 'tracks' && mapFree,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
