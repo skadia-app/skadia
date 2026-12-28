@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -24,13 +25,12 @@ import (
 
 var testEmailCooldown = 60 * time.Second
 
-const activityStreamsCompressionSQL = `ALTER TABLE activity_streams SET (
-	timescaledb.compress,
-	timescaledb.compress_segmentby = 'activity_id',
-	timescaledb.compress_orderby = 'time DESC'
-)`
-
-const activityStreamsDecompressionSQL = `SELECT decompress_chunk($1::regclass, if_compressed => true)`
+const (
+	activityStreamsCompressionSQL   = `SELECT skadia_task.configure_activity_streams('configure')`
+	scheduleCompressionSQL          = `SELECT skadia_task.configure_activity_streams('schedule')`
+	removeCompressionSQL            = `SELECT skadia_task.configure_activity_streams('remove')`
+	activityStreamsDecompressionSQL = `SELECT skadia_task.decompress_streams($1::regclass)`
+)
 
 func consumeTestEmailCooldown(ctx context.Context, h *Handler, adminID string) (int, bool) {
 	if h == nil || h.DB == nil {
@@ -317,7 +317,7 @@ func (h *Handler) AdminTestEmail(w http.ResponseWriter, r *http.Request) {
 // enableCompression runs as a background job to enable TimescaleDB compression on
 // activity_streams with a 7-day compression policy.
 func (h *Handler) enableCompression(jobID string) {
-	ctx := context.Background()
+	ctx := dbaccount.System(context.Background(), dbaccount.Admin)
 	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "enabling compression")
 
 	_, err := h.DB.Pool.Exec(ctx, activityStreamsCompressionSQL)
@@ -327,7 +327,7 @@ func (h *Handler) enableCompression(jobID string) {
 		return
 	}
 
-	_, err = h.DB.Pool.Exec(ctx, `SELECT add_compression_policy('activity_streams', INTERVAL '7 days', if_not_exists => true)`)
+	_, err = h.DB.Pool.Exec(ctx, scheduleCompressionSQL)
 	if err != nil {
 		slog.Error("enableCompression: add_compression_policy failed", "error", err)
 		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
@@ -348,10 +348,10 @@ func (h *Handler) enableCompression(jobID string) {
 // disableCompression runs as a background job to remove the TimescaleDB compression
 // policy and decompress all existing chunks on activity_streams.
 func (h *Handler) disableCompression(jobID string) {
-	ctx := context.Background()
+	ctx := dbaccount.System(context.Background(), dbaccount.Admin)
 	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "removing compression policy")
 
-	if _, err := h.DB.Pool.Exec(ctx, `SELECT remove_compression_policy('activity_streams', if_exists => true)`); err != nil {
+	if _, err := h.DB.Pool.Exec(ctx, removeCompressionSQL); err != nil {
 		slog.Error("disableCompression: remove_compression_policy failed", "error", err)
 		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
 		return
@@ -359,7 +359,7 @@ func (h *Handler) disableCompression(jobID string) {
 
 	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "decompressing chunks")
 
-	rows, err := h.DB.Pool.Query(ctx, `SELECT show_chunks('activity_streams', older_than => INTERVAL '0 seconds')`)
+	rows, err := h.DB.Pool.Query(ctx, `SELECT show_chunks('public.activity_streams', older_than => INTERVAL '0 seconds')`)
 	if err != nil {
 		slog.Error("disableCompression: show_chunks failed", "error", err)
 		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
