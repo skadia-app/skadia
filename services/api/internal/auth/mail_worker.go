@@ -42,7 +42,7 @@ func (w *EmailWorker) ProcessOnce(ctx context.Context) error {
 		// does not grow.
 		err, attempts := job.Unreadable, 2
 		if err == nil {
-			err, attempts = w.mailer.sendTemplate(job.Recipient, job.TemplateKey, job.Locale, job.Payload), job.Attempts
+			err, attempts = w.mailer.sendTemplate(ctx, job.Recipient, job.TemplateKey, job.Locale, job.Payload), job.Attempts
 		}
 		if err != nil {
 			retryAt := time.Now().Add(emailRetryBackoff(attempts))

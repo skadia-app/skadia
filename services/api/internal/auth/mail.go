@@ -235,17 +235,17 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		return
 	}
 	go func() {
-		if err := m.sendTemplate(to, templateKey, locale, payload); err != nil {
+		if err := m.sendTemplate(context.Background(), to, templateKey, locale, payload); err != nil {
 			slog.Error("send email failed", "to", to, "template", templateKey, "error", err)
 		}
 	}()
 }
 
-func (m *Mailer) sendTemplate(to string, templateKey EmailTemplateKey, locale EmailLocale, payload map[string]string) error {
+func (m *Mailer) sendTemplate(ctx context.Context, to string, templateKey EmailTemplateKey, locale EmailLocale, payload map[string]string) error {
 	if !m.IsConfigured() {
 		return fmt.Errorf("SMTP not configured")
 	}
-	rendered, err := m.templates.Render(context.Background(), templateKey, locale, payload)
+	rendered, err := m.templates.Render(ctx, templateKey, locale, payload)
 	if err != nil {
 		return err
 	}
