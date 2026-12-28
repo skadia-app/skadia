@@ -243,3 +243,75 @@ func TestReportUnmarkedTransaction(t *testing.T) {
 		t.Fatalf("restore: %v, %v", restored, err)
 	}
 }
+
+func TestReportManualScope(t *testing.T) {
+	pool, s := switchPool(t, Report, 1, 1)
+	ctx := t.Context()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	db := pool.Config().ConnConfig.Database
+	original := WithLink(Authenticated(ctx, a, true, true), digest)
+	if err = s.bind(ctx, tx.Conn(), wanted(original), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "SET LOCAL search_path=public, pg_temp"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.InSystem(ctx, tx, Compare, func(c context.Context) error {
+		return checkSession(c, tx, db, stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := accountStamp(a)
+	before.admin, before.link, before.path = true, digest, "public, pg_temp"
+	if err = checkSession(ctx, tx, db, before); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReportUntrackedSettings(t *testing.T) {
+	pool, _ := switchPool(t, Off, 1, 0)
+	ctx := t.Context()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	s := NewSwitch(Report)
+	if err = s.SetLocal(ctx, tx, "lock_timeout", "1s"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.InSystem(ctx, tx, Compare, func(c context.Context) error {
+		return checkSession(c, tx, pool.Config().ConnConfig.Database, stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetLocal(As(ctx, a), tx, "lock_timeout", "1s"); !errors.Is(err, ErrIdentity) {
+		t.Fatal(err)
+	}
+	if s.ReportCounts()["unbound connection"] != 2 || s.Reports() != 3 {
+		t.Fatal(s.ReportCounts())
+	}
+}
+
+func TestSettingErrors(t *testing.T) {
+	pool, s := switchPool(t, Strict, 1, 0)
+	ctx := AsGuest(t.Context())
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = s.SetLocal(ctx, tx, "unknown", ""); err == nil || Refused(err) {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "SELECT 1/0"); err == nil {
+		t.Fatal("expected query error")
+	}
+	if err = s.SetLocal(ctx, tx, "lock_timeout", "1s"); !errors.Is(err, pgx.ErrTxCommitRollback) {
+		t.Fatal(err)
+	}
+}

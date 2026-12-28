@@ -374,3 +374,54 @@ func TestRoleWrites(t *testing.T) {
 		})
 	}
 }
+
+type queryObserver struct{ calls int }
+
+func (o *queryObserver) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	o.calls++
+	return ctx
+}
+func (*queryObserver) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestReplacementObserver(t *testing.T) {
+	pool, s := switchPool(t, Strict, 1, 2)
+	cfg := pool.Config()
+	obs := new(queryObserver)
+	cfg.ConnConfig.Tracer = obs
+	ctx := AsGuest(t.Context())
+	observedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observedPool.Close()
+	if _, err = observedPool.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = observedPool.Exec(t.Context(), "SELECT 1"); !errors.Is(err, ErrMissing) {
+		t.Fatal(err)
+	}
+	conn, err := s.Connect(ctx, cfg.ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err = conn.Exec(ctx, "SELECT 1 FROM pg_catalog.pg_statistic"); err == nil || obs.calls != 2 || s.ReportCounts()["permission denied"] != 1 {
+		t.Fatalf("%v %d %v", err, obs.calls, s.ReportCounts())
+	}
+}
+
+func TestMissingSession(t *testing.T) {
+	pool, _ := switchPool(t, Strict, 1, 1)
+	cfg := pool.Config()
+	cfg.BeforeConnect = nil
+	cfg.ConnConfig.Tracer = nil
+	ctx := AsGuest(t.Context())
+	incomplete, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incomplete.Close()
+	if err = incomplete.Ping(ctx); !errors.Is(err, ErrMissing) {
+		t.Fatal(err)
+	}
+}

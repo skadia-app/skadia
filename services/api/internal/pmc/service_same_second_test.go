@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -19,7 +19,7 @@ func TestRecomputeAllTSS_SameSecondRowsDeterministic(t *testing.T) {
 	const secs = 1800
 	ctx := context.Background()
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	svc := &Service{DB: db}
 
 	name := "pmc-same-second-" + uuid.NewString()
@@ -30,6 +30,7 @@ func TestRecomputeAllTSS_SameSecondRowsDeterministic(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user) })
+	ctx = dbaccount.As(ctx, user)
 
 	start := time.Date(2032, 7, 1, 7, 0, 0, 0, time.UTC)
 	var id string

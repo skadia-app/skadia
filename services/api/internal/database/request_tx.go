@@ -52,6 +52,16 @@ func (db *DB) withRequestActivityScope(ctx context.Context, userID string, opts 
 		return fmt.Errorf("request account must be a nonzero canonical UUID")
 	}
 	return pgx.BeginTxFunc(ctx, db.Pool, opts, func(tx pgx.Tx) error {
+		bound, err := db.Accounts.AccountBound(ctx, tx, accountID)
+		if err != nil {
+			return err
+		}
+		if bound {
+			if err := scope.bind(ctx, db, tx); err != nil {
+				return err
+			}
+			return fn(tx, accountID)
+		}
 		// Bind under the login before switching roles: the request role need not
 		// have permission to call set_config.
 		bind := "SELECT pg_catalog.set_config('app.current_user_id', $1, true)"
@@ -78,4 +88,28 @@ func (db *DB) withRequestActivityScope(ctx context.Context, userID string, opts 
 		}
 		return fn(tx, accountID)
 	})
+}
+
+func (scope requestActivityScope) bind(ctx context.Context, db *DB, tx pgx.Tx) error {
+	for _, setting := range []struct{ name, value string }{
+		{"skadia.activity_detail_id", scope.detailID},
+		{"skadia.activity_measurement_id", scope.measurementID},
+		{"skadia.activity_measurement_mode", scope.measurementMode},
+	} {
+		if setting.value == "" {
+			continue
+		}
+		value := setting.value
+		if setting.name != "skadia.activity_measurement_mode" {
+			id, err := uuid.Parse(value)
+			if err != nil {
+				return err
+			}
+			value = id.String()
+		}
+		if err := db.Accounts.SetLocal(ctx, tx, setting.name, value); err != nil {
+			return err
+		}
+	}
+	return nil
 }

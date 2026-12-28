@@ -372,7 +372,7 @@ func healthContextOfActivity(ctx context.Context, r *healthRead, activityID stri
 	hc := &HealthContext{}
 
 	// Sleep: the night of activityDate, else the one before.
-	nights, err := sleepRecords.between(ctx, r.tx, requestAccountProfile{}, r.userID, prevDate, activityDate)
+	nights, err := sleepRecords.between(ctx, r.tx, requestPrefix(r.tx), requestAccountProfile{}, r.userID, prevDate, activityDate)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +401,7 @@ func healthContextOfActivity(ctx context.Context, r *healthRead, activityID stri
 	// Resting HR from daily summary on activity date.
 	err = r.tx.QueryRow(ctx, `
 		SELECT resting_heart_rate
-		FROM public.health_daily_summary
+		FROM `+requestPrefix(r.tx)+`health_daily_summary
 		WHERE user_id = $1
 		  AND calendar_date = $2::date
 	`, r.userID, activityDate).Scan(&hc.RestingHR)

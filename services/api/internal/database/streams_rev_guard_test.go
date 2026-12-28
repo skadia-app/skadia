@@ -27,7 +27,7 @@ var streamWriterBumps = map[string]bool{
 }
 
 // streamWritersBumpedByCaller lists low-level copy primitives whose callers
-// bump streams_rev (the primitive only has a COPY capability, no Exec).
+// bump streams_rev.
 // Each entry names the function that performs the bump.
 var streamWritersBumpedByCaller = map[string]string{
 	"internal/database/activity_streams.go:copyStreams": "InsertStreamsTx",
@@ -215,6 +215,13 @@ func collectStreamWriteSites(t *testing.T, root string) map[string]streamWriteSi
 					sel, ok := x.Fun.(*ast.SelectorExpr)
 					if !ok || sel.Sel.Name != "CopyFrom" || len(x.Args) < 2 {
 						return true
+					}
+					if len(x.Args) == 5 {
+						if lit, ok := x.Args[2].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+							if table, err := strconv.Unquote(lit.Value); err == nil && table == "activity_streams" && !hit.IsValid() {
+								hit = x.Pos()
+							}
+						}
 					}
 					if cl, ok := x.Args[1].(*ast.CompositeLit); ok && len(cl.Elts) == 1 {
 						if lit, ok := cl.Elts[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {

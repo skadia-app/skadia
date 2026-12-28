@@ -7,14 +7,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestThresholdsUseRestingHROfActivityDay(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	name := "pmc-day-" + uuid.NewString()
 	var user string
 	if err := pool.QueryRow(ctx, `
@@ -23,6 +23,7 @@ func TestThresholdsUseRestingHROfActivityDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user) })
+	ctx = dbaccount.As(ctx, user)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO health_daily_summary (user_id, calendar_date, resting_heart_rate)
 		VALUES ($1, '2026-03-28', 61), ($1, '2026-03-29', 47), ($1, '2026-03-30', 0)`, user); err != nil {
