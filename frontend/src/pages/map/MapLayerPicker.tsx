@@ -35,6 +35,7 @@ export function MapLayerPicker({
   // Reset panel open state when layout switches between wide and collapsed variants
   useEffect(() => {
     setLayerPanelOpen(false)
+    setLayerMenuOpen(false)
   }, [baseStylesCollapsed])
 
   const panelProps = { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
@@ -97,13 +98,13 @@ export function MapLayerPicker({
       {baseStylesCollapsed && (
         <div
           ref={collapsedRowRef}
-          className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex items-end gap-1"
+          className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex max-w-[calc(100%-2rem)] items-end gap-1"
         >
           {layerMenuOpen && <div className="fixed inset-0 z-[9]" onClick={() => setLayerMenuOpen(false)} />}
-          <div className="relative">
+          <div className="relative min-w-0">
             <button
               onClick={() => setLayerMenuOpen(o => !o)}
-              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+              className="flex max-w-full items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
             >
               <span className="max-w-32 truncate">
                 {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
@@ -121,7 +122,7 @@ export function MapLayerPicker({
               </svg>
             </button>
             {layerMenuOpen && (
-              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg w-max min-w-full max-w-64 max-h-[min(70vh,calc(100dvh-9rem-var(--map-controls-bottom,1rem)))] overflow-y-auto z-10">
+              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg w-max min-w-full max-w-[min(16rem,var(--map-inner-width,100vw))] max-h-[max(0px,calc(var(--map-height,80dvh)-var(--map-controls-bottom,1rem)-var(--map-layer-row-height,2rem)-1rem))] overflow-y-auto z-10">
                 <MapLayerSections layers={choices} headingClassName="px-3 pt-1.5 pb-0.5">
                   {layer => renderOption(layer, true)}
                 </MapLayerSections>

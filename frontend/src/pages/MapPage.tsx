@@ -1,6 +1,8 @@
 import { useRef, useState, useCallback, useMemo } from 'react'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useModal } from '@/lib/modal'
+import { MapBottomReadout } from './map/MapBottomReadout'
+import { useMouseCoordinatesPreference } from './map/useMouseCoordinatesPreference'
 import { LocationMenu, useLocationMenu } from './map/LocationMenu'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
@@ -81,7 +83,15 @@ function LoadedMapPage() {
     toggleFilters,
   } = useMapFilters()
   const route = useMapPlanner(mapRef, styleVersion, catalog)
+  const mouseCoordinates = useMouseCoordinatesPreference()
   const {
+    mapScaleRef,
+    mouseCoordinatesRef,
+    difficultyLegendRef,
+    readoutLeftPx,
+    showMapScale,
+    showMouseCoordinates,
+    difficultyLegendOffsetPx,
     mapRelativeRef,
     topButtonsRef,
     baseStylesFullRowRef,
@@ -95,7 +105,7 @@ function LoadedMapPage() {
     topButtonsFit,
     baseStylesCollapsed,
     viewModesRaised,
-  } = useMapLayout()
+  } = useMapLayout({ mouseCoordinatesEnabled: mouseCoordinates.enabled, hasDifficultyLegend: !!route.scale })
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [previewColors, setPreviewColors] = useState<SportColorPatch['colors'] | null>(null)
@@ -203,7 +213,22 @@ function LoadedMapPage() {
                 className={`absolute top-27 left-2.5 z-[9] flex-col shadow-md [@media(height<30rem)]:top-2.5 [@media(height<30rem)]:left-12 [@media(height<30rem)]:flex-row ${plannerPanelOpen ? 'max-sm:hidden [@media(height<30rem)]:hidden' : ''}`}
               />
             )}
-            <ScaleLegend kind={route.scale} hasUnknownVf={route.hasUnknownVf} />
+            <ScaleLegend
+              kind={route.scale}
+              hasUnknownVf={route.hasUnknownVf}
+              legendRef={difficultyLegendRef}
+              bottomOffsetPx={difficultyLegendOffsetPx}
+            />
+            <MapBottomReadout
+              map={mapInstance}
+              menuOpen={!!location.selection}
+              mouseCoordinatesEnabled={mouseCoordinates.enabled}
+              mapScaleRef={mapScaleRef}
+              mouseCoordinatesRef={mouseCoordinatesRef}
+              readoutLeftPx={readoutLeftPx}
+              showMapScale={showMapScale}
+              showMouseCoordinates={showMouseCoordinates}
+            />
             <MapLayerPicker
               catalog={catalog}
               setBaseStyle={setBaseStyle}
@@ -306,7 +331,7 @@ function LoadedMapPage() {
             {/* Panels of the toggle buttons: below them, above the pickers at the bottom, each scrolling on its own.
                 Side by side, or one below the other where the map is narrow. */}
             <div
-              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none ${viewModesRaised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+4.75rem)]' : 'bottom-[calc(var(--map-controls-bottom,1rem)+2.5rem)]'} ${topButtonsFit ? '' : 'invisible'}`}
+              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none bottom-[calc(var(--map-controls-bottom,1rem)+var(--map-picker-height,2rem)+8px)] ${topButtonsFit ? '' : 'invisible'}`}
               style={{ top: panelsTopPx }}
             >
               <div className="flex h-full flex-col items-end gap-2 @min-[35rem]:flex-row-reverse @min-[35rem]:items-start">
@@ -385,6 +410,7 @@ function LoadedMapPage() {
             className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
           >
             <MapFilters
+              mouseCoordinates={mouseCoordinates}
               filters={filters}
               onChange={handleFilterChange}
               panelVisible={filterPanelVisible}

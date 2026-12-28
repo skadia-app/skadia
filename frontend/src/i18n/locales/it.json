@@ -791,7 +791,9 @@
       "tagError": "Impossibile creare il tag di luogo.",
       "tagUncertain": "Il tag di luogo potrebbe essere stato salvato. Controlla l’elenco dei tag prima di riprovare.",
       "coordinateSearchFormat": "Inserisci latitudine e longitudine, ad esempio 12.5, -45.25.",
-      "coordinateSearchRange": "La latitudine è limitata a ±85.0511 e la longitudine a ±180."
+      "coordinateSearchRange": "La latitudine è limitata a ±85.0511 e la longitudine a ±180.",
+      "mouseCoordinates": "Coordinate del puntatore",
+      "mapScale": "Scala della mappa"
     },
     "locationTags": {
       "newLocation": "Nuovo luogo",

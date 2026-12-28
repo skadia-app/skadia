@@ -43,16 +43,16 @@ describe('keepControlsAboveAttribution', () => {
     resized()
   }
 
-  it('raises the controls only while they would cover the sources', () => {
+  it('reserves room for sources in every presentation', () => {
     keepControlsAboveAttribution(map)
     show(20)
-    expect(bottom()).toBe('')
+    expect(bottom()).toBe('26px')
     show(99.5)
     expect(bottom()).toBe('106px')
     show(74, 'maplibregl-compact', 'maplibregl-compact-show')
     expect(bottom()).toBe('80px')
     show(34, 'maplibregl-compact')
-    expect(bottom()).toBe('')
+    expect(bottom()).toBe('40px')
   })
 
   it('keeps the controls at the edge while there are no sources to show', () => {

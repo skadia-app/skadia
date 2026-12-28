@@ -791,7 +791,9 @@
       "tagError": "Der Standort-Tag konnte nicht angelegt werden.",
       "tagUncertain": "Möglicherweise wurde der Standort-Tag gespeichert. Prüfe die Tagliste, bevor du es erneut versuchst.",
       "coordinateSearchFormat": "Gib Breite und Länge ein, zum Beispiel 12.5, -45.25.",
-      "coordinateSearchRange": "Zulässige Breite bis ±85.0511, Länge bis ±180."
+      "coordinateSearchRange": "Zulässige Breite bis ±85.0511, Länge bis ±180.",
+      "mouseCoordinates": "Mauskoordinaten",
+      "mapScale": "Kartenmaßstab"
     },
     "locationTags": {
       "newLocation": "Neuer Standort",

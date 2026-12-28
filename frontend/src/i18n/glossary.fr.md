@@ -48,3 +48,4 @@
 - Sens sur les segments : course direction = sens du parcours (tel que le segment est tracé aujourd’hui), opposite direction = sens inverse ; avec un profil d’altitude et sur les remontées montée / descente.
 - Analyses — totals = Totaux et graphiques, load = Charge d’entraînement, records = Records personnels et fréquence cardiaque maximale, segments = Classements des segments, places = Sommets et lieux, heatmap = Heatmap, gear = Distance de l’équipement.
 - Origine des mesures — open recording = Enregistrement ouvert, combined = Combiné, selected at merge = Sélection lors de la fusion, saved GPS source = Source GPS enregistrée.
+- Menu du lieu — location tag = tag de lieu, pointer coordinates = Coordonnées du pointeur, map scale = Échelle de la carte.

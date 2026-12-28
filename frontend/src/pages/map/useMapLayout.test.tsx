@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMapLayout } from './useMapLayout'
 
@@ -49,6 +49,41 @@ function SearchLayout({ map, buttons, search }: { map: Rect; buttons: Rect; sear
   )
 }
 
+function ReadoutLayout({
+  legendLeft,
+  height = 400,
+  wrapped = false,
+}: {
+  legendLeft: number
+  height?: number
+  wrapped?: boolean
+}) {
+  const layout = useMapLayout({ mouseCoordinatesEnabled: true, hasDifficultyLegend: true })
+  const at =
+    (ref: { current: HTMLDivElement | null }, left: number, width: number, boxHeight: number) =>
+    (element: HTMLDivElement | null) => {
+      ref.current = element
+      if (element) {
+        element.getBoundingClientRect = () =>
+          ({ left, width, height: boxHeight, right: left + width, top: 0, bottom: boxHeight }) as DOMRect
+      }
+    }
+  return (
+    <div
+      ref={at(layout.mapRelativeRef, 0, 1000, height)}
+      style={{ '--map-controls-bottom': '60px' } as React.CSSProperties}
+    >
+      <div ref={at(layout.baseStylesFullRowRef, 16, 300, 28)} />
+      {wrapped && <div ref={at(layout.collapsedRowRef, 16, 110, 28)} />}
+      <div ref={at(layout.viewModeGroupRef, wrapped ? 100 : 375, 250, wrapped ? 50 : 28)} />
+      <div ref={at(layout.difficultyLegendRef, legendLeft, 180, 160)} />
+      <div ref={at(layout.mapScaleRef, 0, 100, 26)} />
+      <div ref={at(layout.mouseCoordinatesRef, 0, 145, 24)} />
+      <output>{layout.showMouseCoordinates ? 'both' : layout.showMapScale ? 'scale only' : 'neither'}</output>
+    </div>
+  )
+}
+
 describe('useMapLayout', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
@@ -81,6 +116,30 @@ describe('useMapLayout', () => {
   })
   it('keeps one row where all buttons fit', () => {
     expect(layout({ viewModes: 540, fullRow: 400, collapsedRow: 160 })).toBe('in one row')
+  })
+
+  it('reserves both rows of wrapped view buttons above the layer picker', () => {
+    const { container } = render(<ReadoutLayout legendLeft={920} wrapped />)
+    act(() => vi.advanceTimersToNextFrame())
+    expect((container.firstElementChild as HTMLElement).style.getPropertyValue('--map-picker-height')).toBe('86px')
+  })
+
+  it('drops the coordinates before the scale as the room between controls shrinks', () => {
+    const view = render(<ReadoutLayout legendLeft={920} />)
+    const result = () => {
+      act(() => vi.advanceTimersToNextFrame())
+      return screen.getByRole('status').textContent
+    }
+    const changeRoom = (legendLeft: number, height?: number) => {
+      view.rerender(<ReadoutLayout legendLeft={legendLeft} height={height} />)
+      fireEvent.resize(window)
+      return result()
+    }
+    expect(result()).toBe('both')
+    expect(changeRoom(820)).toBe('scale only')
+    expect(changeRoom(730)).toBe('neither')
+    expect(changeRoom(920, 100)).toBe('neither')
+    expect(changeRoom(920)).toBe('both')
   })
 
   it.each([

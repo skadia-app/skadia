@@ -36,7 +36,7 @@ export function ViewModePicker({
   }
   return (
     <div
-      className={`absolute ${raised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+2.25rem)]' : 'bottom-[var(--map-controls-bottom,1rem)]'} inset-x-4 z-10 flex flex-col items-center gap-1.5 pointer-events-none`}
+      className={`absolute ${raised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+max(2.25rem,calc(var(--map-layer-row-height,0px)+8px)))]' : 'bottom-[var(--map-controls-bottom,1rem)]'} inset-x-4 z-10 flex flex-col items-center gap-1.5 pointer-events-none`}
     >
       {/* Loading indicator */}
       {(isMapTilesLoading || (viewMode === 'terra_incognita' && terraIncognitaFetching)) && (
@@ -69,7 +69,7 @@ export function ViewModePicker({
       {/* View mode group */}
       <div
         ref={viewModeGroupRef}
-        className="pointer-events-auto flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md"
+        className="pointer-events-auto flex max-w-full flex-wrap justify-center rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md"
       >
         {VIEW_MODES.map(mode => (
           <button
