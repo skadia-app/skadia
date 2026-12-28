@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
+import { retentionValue, VersionRetentionInfo } from '@/components/VersionRetention'
+import { ADMIN_SETTINGS_KEY, ADMIN_STORAGE_DASHBOARD_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import { getAdminSettings, putAdminSettings, type SettingField } from '@/api/adminSettings'
 
@@ -16,7 +17,6 @@ const ENV_VARS: Record<string, string> = {
   'limits.max_user_storage_bytes': 'MAX_USER_STORAGE_BYTES',
   'limits.max_activity_photos_per_activity': 'MAX_ACTIVITY_PHOTOS_PER_ACTIVITY',
   'limits.max_route_photos_per_route': 'MAX_ROUTE_PHOTOS_PER_ROUTE',
-  'library.keep_versions': 'LIBRARY_KEEP_VERSIONS',
 }
 
 // ── Helper ────────────────────────────────────────────────────────────────────
@@ -119,6 +119,18 @@ function parseStrictInteger(value: string): number | null {
   return parsed
 }
 
+type RetentionDraft = { field: SettingField; value: string }
+
+function retentionEdit(field: SettingField | undefined, draft: RetentionDraft | undefined) {
+  const locked = !field || field.source === 'env' || !!field.locked || !!field.unavailable
+  const current = retentionValue(field)
+  // An edit only applies to the server snapshot on which it was made.
+  const value = !locked && draft && draft.field === field ? draft.value : current
+  const changed = value !== '' && value !== current
+  const shortening = changed && (value === '0' || (value === '1' && current !== '0'))
+  return { locked, current, value, changed, shortening }
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function AdminStorageLimitsSection() {
@@ -134,6 +146,7 @@ export function AdminStorageLimitsSection() {
     queryKey: ADMIN_SETTINGS_KEY,
     queryFn: getAdminSettings,
     staleTime: 60_000,
+    refetchOnMount: 'always',
   })
 
   // Local draft state (display units)
@@ -141,24 +154,20 @@ export function AdminStorageLimitsSection() {
   const [maxUserStorageGB, setMaxUserStorageGB] = useState('')
   const [maxActivityPhotos, setMaxActivityPhotos] = useState('')
   const [maxRoutePhotos, setMaxRoutePhotos] = useState('')
-  const [keepVersions, setKeepVersions] = useState('1')
+  const [draft, setDraft] = useState<RetentionDraft>()
 
-  // Initialise from loaded settings (only on first successful load)
+  // Initialise numeric limits from loaded settings.
   useEffect(() => {
     if (!settings) return
     const uploadField = fieldOf(settings, 'limits', 'max_upload_bytes')
     const storageField = fieldOf(settings, 'limits', 'max_user_storage_bytes')
     const activityPhotosField = fieldOf(settings, 'limits', 'max_activity_photos_per_activity')
     const routePhotosField = fieldOf(settings, 'limits', 'max_route_photos_per_route')
-    const keepField = fieldOf(settings, 'library', 'keep_versions')
 
     setMaxUploadMB(draftFromField(uploadField, MB))
     setMaxUserStorageGB(draftFromField(storageField, GB))
     setMaxActivityPhotos(draftFromField(activityPhotosField))
     setMaxRoutePhotos(draftFromField(routePhotosField))
-    if (keepField) {
-      setKeepVersions(keepField.value)
-    }
   }, [settings])
 
   const uploadField = fieldOf(settings, 'limits', 'max_upload_bytes')
@@ -171,13 +180,17 @@ export function AdminStorageLimitsSection() {
   const storageLocked = storageField?.locked ?? false
   const activityPhotosLocked = activityPhotosField?.locked ?? false
   const routePhotosLocked = routePhotosField?.locked ?? false
-  const keepLocked = keepField?.locked ?? false
+  const retention = retentionEdit(keepField, draft)
 
   const saveMut = useMutation({
     mutationFn: (updates: Record<string, string | null>) => putAdminSettings(updates),
-    onSuccess: () => {
+    onSuccess: async () => {
       addToast({ type: 'success', title: t('settings.adminStorageLimits.saveSuccess') })
-      queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY }),
+        queryClient.invalidateQueries({ queryKey: ADMIN_STORAGE_DASHBOARD_KEY }),
+      ])
+      setDraft(undefined)
     },
     onError: () => {
       addToast({
@@ -267,21 +280,14 @@ export function AdminStorageLimitsSection() {
       }
     }
 
-    if (!keepLocked) {
-      updates['library.keep_versions'] = keepVersions
+    if (retention.changed) {
+      updates['library.keep_versions'] = retention.value
     }
 
     saveMut.mutate(updates)
   }
 
-  function handleKeepVersionsChange(value: string) {
-    if (value === '0') {
-      addToast({ type: 'warning', title: t('settings.adminStorageLimits.keepVersions.warnDelete') })
-    }
-    setKeepVersions(value)
-  }
-
-  const allLocked = uploadLocked && storageLocked && activityPhotosLocked && routePhotosLocked && keepLocked
+  const allLocked = uploadLocked && storageLocked && activityPhotosLocked && routePhotosLocked && retention.locked
 
   if (isLoading) {
     return (
@@ -366,23 +372,33 @@ export function AdminStorageLimitsSection() {
 
         {/* Version retention */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
+          <label htmlFor="keep-versions" className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
             {t('settings.adminStorageLimits.keepVersions.label')}
           </label>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          <VersionRetentionInfo field={keepField} />
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
             {t('settings.adminStorageLimits.keepVersions.hint')}
           </p>
           <select
-            value={keepVersions}
-            disabled={keepLocked}
-            onChange={e => handleKeepVersionsChange(e.target.value)}
+            id="keep-versions"
+            value={retention.value}
+            disabled={retention.locked || saveMut.isPending}
+            onChange={e => keepField && setDraft({ field: keepField, value: e.target.value })}
             className="mt-1.5 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed"
           >
+            {!retention.current && <option value="">{t('settings.adminStorageLimits.keepVersions.unknown')}</option>}
             <option value="0">{t('settings.adminStorageLimits.keepVersions.options.0')}</option>
             <option value="1">{t('settings.adminStorageLimits.keepVersions.options.1')}</option>
             <option value="-1">{t('settings.adminStorageLimits.keepVersions.options.-1')}</option>
           </select>
-          {keepLocked && <LockedHint settingsKey="library.keep_versions" field={keepField} />}
+          {retention.shortening && (
+            <p
+              role="alert"
+              className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+            >
+              {t('settings.adminStorageLimits.keepVersions.warnDelete')}
+            </p>
+          )}
         </div>
       </div>
 

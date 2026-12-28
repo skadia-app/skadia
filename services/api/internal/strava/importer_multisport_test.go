@@ -108,7 +108,7 @@ func TestMultisportRecordingTakesRowMetadata(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			userID := insertStravaTestUser(t, db)
 			storageDir := t.TempDir()
-			fs := &countingShadowFS{ShadowFS: shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")}
+			fs := &countingShadowFS{ShadowFS: shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")}
 			svc := importer.NewService(db, fs, nil)
 			defer svc.Close()
 
@@ -164,7 +164,7 @@ func TestReplacedRecordingKeepsClearedCommute(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertStravaTestUser(t, db)
 	storageDir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	start := time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC)
@@ -265,7 +265,7 @@ func slowingFIT(t *testing.T, start time.Time, recorded typedef.Sport, sub typed
 func TestRecordingBeforeCoarseRowDetails(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	storageDir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	start := time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC)

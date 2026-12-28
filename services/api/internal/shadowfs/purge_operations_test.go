@@ -317,7 +317,7 @@ func TestPurgeIgnoreInternalFiles(t *testing.T) {
 	if err := os.Chtimes(full, old, old); err != nil {
 		t.Fatal(err)
 	}
-	job := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil, -1)
+	job := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil)
 	if r, err := job.Run(t.Context(), nil); err != nil || r.OrphanedFiles != 0 || r.TempCleaned != 0 {
 		t.Fatalf("%+v %v", r, err)
 	}

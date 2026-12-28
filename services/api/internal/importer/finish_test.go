@@ -17,15 +17,11 @@ import (
 )
 
 func finishEnv(t *testing.T, backend string, quota int64) *ivEnv {
-	return versionEnv(t, backend, 1, quota)
-}
-
-func versionEnv(t *testing.T, backend string, versions int, quota int64) *ivEnv {
 	e := newIVEnv(t)
 	e.setSwitch(false)
 	base := t.TempDir()
 	files := shadowfs.NewLocalBackend(base)
-	e.svc.ShadowFS = shadowfs.NewUnifiedShadowFS(e.db.Pool, files, files, backend, base, shadowfs.NewSchemaRenderer(), nil, versions, quota, "originals", "", "")
+	e.svc.ShadowFS = shadowfs.NewUnifiedShadowFS(e.db.Pool, files, files, backend, base, shadowfs.NewSchemaRenderer(), nil, quota, "originals", "", "")
 	return e
 }
 
@@ -121,7 +117,7 @@ func TestFinishOriginalPolicy(t *testing.T) {
 func TestFinishReplacementNearQuota(t *testing.T) {
 	for _, target := range []string{"local", "s3"} {
 		t.Run(target, func(t *testing.T) {
-			e := versionEnv(t, target, 0, 101)
+			e := finishEnv(t, target, 101)
 			for i, body := range []string{strings.Repeat("a", 100), strings.Repeat("b", 100)} {
 				res, err := e.finish(e.ctx, body, ImportMetadata{ConflictStrategy: StrategyReplaceAll})
 				if err != nil || !res.RecordingStored || res.RecordingReplaced != (i == 1) {
@@ -130,8 +126,8 @@ func TestFinishReplacementNearQuota(t *testing.T) {
 				e.assertOriginal(body)
 			}
 			var total int
-			if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM user_files WHERE user_id=$1 AND file_type='activity'`, e.user).Scan(&total); err != nil || total != 1 {
-				t.Fatalf("files left: %d %v", total, err)
+			if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM user_files WHERE user_id=$1 AND file_type='activity' AND status='archived'`, e.user).Scan(&total); err != nil || total != 1 {
+				t.Fatalf("archived originals: %d %v", total, err)
 			}
 		})
 	}
@@ -377,40 +373,38 @@ func (interruptedArchive) Archive(context.Context, string, string, string) error
 
 func TestFinishResumedArchive(t *testing.T) {
 	for _, target := range []string{"local", "s3"} {
-		for _, versions := range []int{0, -1} {
-			t.Run(fmt.Sprintf("%s/%d", target, versions), func(t *testing.T) {
-				e := versionEnv(t, target, versions, 0)
-				if _, err := e.finish(e.ctx, "A", ImportMetadata{}); err != nil {
-					t.Fatal(err)
-				}
-				id := e.assertOriginal("A")
-				fs := e.svc.ShadowFS
-				e.svc.ShadowFS = interruptedArchive{fs}
-				stop := e.failCompletion()
-				if _, err := e.finish(e.ctx, "B", ImportMetadata{ConflictStrategy: StrategyReplaceAll}); err == nil {
-					t.Fatal("completion succeeded")
-				}
-				stop()
-				e.svc.ShadowFS = fs
-				staged, err := e.original("C")(e.ctx, id, "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				res, err := e.finish(e.ctx, "B", ImportMetadata{ConflictStrategy: StrategySkip})
-				if err != nil || !res.Completed || res.RecordingReplaced {
-					t.Fatalf("resume: %+v %v", res, err)
-				}
-				var old, newer int
-				err = e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FILTER(WHERE file_hash=$2 AND status='archived'),count(*) FILTER(WHERE id=$3 AND status='active') FROM user_files WHERE user_id=$1`, e.user, finishHash("A"), staged.ID).Scan(&old, &newer)
-				if err != nil || newer != 1 || (old == 1) != (versions != 0) {
-					t.Fatalf("archived=%d staged=%d %v", old, newer, err)
-				}
-				if err := fs.Archive(e.ctx, e.user, staged.ID, ""); err != nil {
-					t.Fatal(err)
-				}
-				e.assertOriginal("B")
-			})
-		}
+		t.Run(target, func(t *testing.T) {
+			e := finishEnv(t, target, 0)
+			if _, err := e.finish(e.ctx, "A", ImportMetadata{}); err != nil {
+				t.Fatal(err)
+			}
+			id := e.assertOriginal("A")
+			fs := e.svc.ShadowFS
+			e.svc.ShadowFS = interruptedArchive{fs}
+			stop := e.failCompletion()
+			if _, err := e.finish(e.ctx, "B", ImportMetadata{ConflictStrategy: StrategyReplaceAll}); err == nil {
+				t.Fatal("completion succeeded")
+			}
+			stop()
+			e.svc.ShadowFS = fs
+			staged, err := e.original("C")(e.ctx, id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := e.finish(e.ctx, "B", ImportMetadata{ConflictStrategy: StrategySkip})
+			if err != nil || !res.Completed || res.RecordingReplaced {
+				t.Fatalf("resume: %+v %v", res, err)
+			}
+			var old, newer int
+			err = e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FILTER(WHERE file_hash=$2 AND status='archived'),count(*) FILTER(WHERE id=$3 AND status='active') FROM user_files WHERE user_id=$1`, e.user, finishHash("A"), staged.ID).Scan(&old, &newer)
+			if err != nil || newer != 1 || old != 1 {
+				t.Fatalf("archived=%d staged=%d %v", old, newer, err)
+			}
+			if err := fs.Archive(e.ctx, e.user, staged.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			e.assertOriginal("B")
+		})
 	}
 }
 
@@ -418,7 +412,7 @@ func TestFinishDisplacedOriginal(t *testing.T) {
 	for _, backend := range []string{"local", "s3"} {
 		for _, reuse := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/reuse-%t", backend, reuse), func(t *testing.T) {
-				e := versionEnv(t, backend, 0, 0)
+				e := finishEnv(t, backend, 0)
 				if _, err := e.finish(e.ctx, "A", ImportMetadata{}); err != nil {
 					t.Fatal(err)
 				}
@@ -450,7 +444,7 @@ func TestFinishDisplacedOriginal(t *testing.T) {
 }
 
 func TestFinishLegacyReplacementReferences(t *testing.T) {
-	e := versionEnv(t, "local", 0, 0)
+	e := finishEnv(t, "local", 0)
 	if _, err := e.finish(e.ctx, "A", ImportMetadata{}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +454,7 @@ func TestFinishLegacyReplacementReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A restored chain can name a different owner or a still linked file.
-	// Neither is safe to remove, even with no archived versions retained.
+	// Neither should be archived by this import.
 	for _, owner := range []string{id, other.ID} {
 		file, err := e.original(owner)(e.ctx, owner, "")
 		if err != nil {

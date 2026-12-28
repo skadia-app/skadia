@@ -113,7 +113,7 @@ func crashAndResume(t *testing.T, mode string, step int32, wrong bool) bool {
 					putLibraryFile(t, base, id+"/local-0")
 					other.objects.Store("files/"+id+"/s3-0", true)
 				}
-				wrong := NewUnifiedShadowFS(u.pool, nil, nil, u.target.Load().(string), base, nil, nil, 1, 0, "files", "", "media")
+				wrong := NewUnifiedShadowFS(u.pool, nil, nil, u.target.Load().(string), base, nil, nil, 0, "files", "", "media")
 				if u.local != nil {
 					wrong.local = NewLocalBackend(base)
 				}

@@ -1816,12 +1816,6 @@
       "title": "Storage overview",
       "backend": "Backend",
       "basePath": "Base path",
-      "keepVersions": "Keep versions",
-      "keepVersionsValues": {
-        "all": "Keep all",
-        "delete": "Delete",
-        "latest": "Keep latest"
-      },
       "syncEnabled": "Sync active",
       "yes": "Yes",
       "no": "No",
@@ -2089,13 +2083,19 @@
         "hint": "Photos per route. 0 = unlimited."
       },
       "keepVersions": {
-        "label": "Version retention",
-        "hint": "Controls how many file versions are retained.",
-        "warnDelete": "All previous file versions will be permanently deleted.",
+        "label": "Previous file versions",
+        "unknown": "Unknown",
+        "env": "Set by {{envVar}} (locked)",
+        "db": "Database setting",
+        "default": "Default setting",
+        "noSource": "Unknown source",
+        "paused": "Automatic version cleanup is paused.",
+        "hint": "This choice applies to all accounts and only to activity originals, photos, videos and previews replaced in the future. Previously archived and restored versions remain protected. Once cleanup is enabled, daily and manual reconciliation will apply this choice.",
+        "warnDelete": "Saving deletes nothing. Once cleanup is enabled, reconciliation may permanently delete previous versions with this choice.",
         "options": {
-          "0": "None (delete immediately)",
-          "1": "Keep last version",
-          "-1": "Keep all versions"
+          "0": "Keep none",
+          "1": "Keep only the latest",
+          "-1": "Keep all"
         }
       },
       "validationUpload": {

@@ -62,7 +62,7 @@ func newOriginalDeleteFixture(t *testing.T, target string) originalDeleteFixture
 	default:
 		t.Fatalf("unknown target backend %q", target)
 	}
-	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "skadia-originals", "", "skadia-originals")
+	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "skadia-originals", "", "skadia-originals")
 	db := &database.DB{Pool: pool}
 	return originalDeleteFixture{
 		pool:    pool,

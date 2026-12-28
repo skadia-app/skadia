@@ -73,7 +73,7 @@ func TestCheckS3Dangling(t *testing.T) {
 		}
 		var result ReconcileResult
 		bucketFn := func(string) string { return "files" }
-		job := NewReconcileJob(pool, nil, store, "", bucketFn, NewSchemaRenderer(), nil, 1)
+		job := NewReconcileJob(pool, nil, store, "", bucketFn, NewSchemaRenderer(), nil)
 		if err := job.checkS3Dangling(t.Context(), &result); err != nil {
 			kept = strings.Contains(err.Error(), fileType+" files not found, records kept")
 		}
@@ -170,13 +170,14 @@ func TestDeleteMissingKeepsChangedRecords(t *testing.T) {
 	if err := os.Remove(filepath.Join(base, rec.StoragePath)); err != nil {
 		t.Fatal(err)
 	}
-	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil, 1)
+	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
 	seen := missingFile{id: rec.ID, path: rec.StoragePath, userID: userID}
 	if err := pool.QueryRow(t.Context(), `SELECT updated_at FROM user_files WHERE id = $1`, rec.ID).Scan(&seen.updatedAt); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []string{
-		`UPDATE user_files SET storage_backend = 's3' WHERE id = $1`,
+		`UPDATE user_files SET status = 'archived' WHERE id = $1`,
+		`UPDATE user_files SET status = 'active', storage_backend = 's3' WHERE id = $1`,
 		`UPDATE user_files SET storage_backend = 'local', updated_at = updated_at + interval '1 second' WHERE id = $1`,
 	} {
 		if _, err := pool.Exec(t.Context(), change, rec.ID); err != nil {
@@ -206,13 +207,45 @@ func TestReconcileFailsWhenMostLocalFilesAreMissing(t *testing.T) {
 		}
 	}
 	base := t.TempDir()
-	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil, 1)
+	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
 	result, err := job.Run(t.Context(), nil)
 	if err == nil || !strings.Contains(err.Error(), "local files not found, records kept") {
 		t.Errorf("error %v, want one for the missing files", err)
 	}
 	if result.DanglingRecords != 0 {
 		t.Errorf("%d records deleted", result.DanglingRecords)
+	}
+}
+
+func TestReconcileKeepsMissingArchives(t *testing.T) {
+	for _, backend := range []string{"local", "s3"} {
+		t.Run(backend, func(t *testing.T) {
+			pool := storageTestPool(t)
+			user := storageFiles(t, pool, backend, "media", 2)
+			storageSQL(t, pool, `UPDATE user_files SET status='archived', parent_id=user_id`)
+			base := t.TempDir()
+			key := user + "/private-key-1"
+			remote := &bucketStore{userID: user, stored: []string{"files/" + key}}
+			if backend == "local" {
+				if err := os.Mkdir(filepath.Join(base, user), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(base, key), []byte("x"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			job := NewReconcileJob(pool, NewLocalBackend(base), remote, base, func(string) string { return "files" }, nil, nil)
+			log := storageLog(t)
+			before := storageSnapshot(t, pool)
+			report, err := job.Run(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.MissingKept != 1 || report.DanglingRecords+report.DanglingCleaned+report.ArchivedCleaned != 0 || storageSnapshot(t, pool) != before {
+				t.Fatalf("missing archive must be reported and remain registered: %+v", report)
+			}
+			wantLog(t, log.String(), map[string]bool{"missing archives": true, "missing_kept=1": true, user: false, "private-key": false})
+		})
 	}
 }
 
@@ -237,7 +270,7 @@ func TestReconcileKeepsMissingWithOverride(t *testing.T) {
 						remote.stored = append(remote.stored, "files/"+path)
 					}
 				}
-				job := NewReconcileJob(p, NewLocalBackend(base), remote, base, func(string) string { return "files" }, NewSchemaRenderer(), nil, 1)
+				job := NewReconcileJob(p, NewLocalBackend(base), remote, base, func(string) string { return "files" }, NewSchemaRenderer(), nil)
 				job.KeepMissing = true
 				log := storageLog(t)
 				before := storageSnapshot(t, p)

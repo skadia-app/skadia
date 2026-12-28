@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -22,15 +21,14 @@ import (
 // user_files registry. It is designed to be run periodically (daily cron)
 // or triggered manually via the admin API.
 type ReconcileJob struct {
-	pool         *pgxpool.Pool
-	local        StorageBackend      // nil when no local path configured
-	s3           StorageBackend      // nil when no S3 configured
-	basePath     string              // for local orphan walk
-	bucketFn     func(string) string // fileType → S3 bucket
-	renderer     *SchemaRenderer
-	settings     *settings.SettingsStore
-	keepVersions int
-	KeepMissing  bool // Keep records of missing files during a storage override.
+	pool        *pgxpool.Pool
+	local       StorageBackend      // nil when no local path configured
+	s3          StorageBackend      // nil when no S3 configured
+	basePath    string              // for local orphan walk
+	bucketFn    func(string) string // fileType → S3 bucket
+	renderer    *SchemaRenderer
+	settings    *settings.SettingsStore
+	KeepMissing bool // Keep records of missing files during a storage override.
 }
 
 // ReconcileResult summarises all findings from a reconciliation run.
@@ -53,21 +51,20 @@ type ReconcileResult struct {
 // local and s3 may be nil if the respective backend is not configured.
 // bucketFn maps fileType → S3 bucket name (may be nil when s3 is nil).
 // A nil settings store skips lockdown enforcement.
-func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath string, bucketFn func(string) string, renderer *SchemaRenderer, store *settings.SettingsStore, keepVersions int) *ReconcileJob {
+func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath string, bucketFn func(string) string, renderer *SchemaRenderer, store *settings.SettingsStore) *ReconcileJob {
 	return &ReconcileJob{
-		pool:         pool,
-		local:        local,
-		s3:           s3,
-		basePath:     basePath,
-		bucketFn:     bucketFn,
-		renderer:     renderer,
-		settings:     store,
-		keepVersions: keepVersions,
+		pool:     pool,
+		local:    local,
+		s3:       s3,
+		basePath: basePath,
+		bucketFn: bucketFn,
+		renderer: renderer,
+		settings: store,
 	}
 }
 
 // ReconcileChecks is the number of checks Run executes.
-const ReconcileChecks = 10
+const ReconcileChecks = 9
 
 // Run executes all reconciliation checks and returns the combined result.
 // A failed check does not stop the others; its error is part of the returned
@@ -86,7 +83,6 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		{"orphaned_files", j.checkOrphanedFiles},
 		{"dangling_records", j.checkDanglingRecords},
 		{"size_mismatches", j.checkSizeMismatches},
-		{"archived_cleanup", j.checkArchivedVersionCleanup},
 		{"temp_cleanup", j.checkTempCleanup},
 		{"duplicate_paths", j.checkDuplicatePaths},
 		{"rename_cleanup", j.checkRenameCleanup},
@@ -110,6 +106,9 @@ func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (R
 		}
 	}
 
+	if !j.KeepMissing && result.MissingKept > 0 {
+		slog.Warn("shadowfs reconcile: keeping records of missing archives", "missing_kept", result.MissingKept)
+	}
 	slog.Info("shadowfs reconcile: complete",
 		"orphaned_files", result.OrphanedFiles,
 		"dangling_records", result.DanglingRecords,
@@ -235,8 +234,9 @@ func keepIfMostMissing(missing, total int, what string) error {
 	return fmt.Errorf("%d of %d %s not found, records kept: check the storage settings", missing, total, what)
 }
 
-func (j *ReconcileJob) retainMissing(r *ReconcileResult, backend string, missing int) bool {
+func (j *ReconcileJob) retainMissing(r *ReconcileResult, backend string, missing, archived int) bool {
 	if !j.KeepMissing {
+		r.MissingKept += archived
 		return false
 	}
 	if missing > 0 {
@@ -250,17 +250,23 @@ func (j *ReconcileJob) retainMissing(r *ReconcileResult, backend string, missing
 type missingFile struct {
 	id, path, userID string
 	updatedAt        time.Time
+	archived         bool
 }
 
-// deleteMissing deletes the record of a missing file and reports whether it
+// deleteMissing deletes the record of a missing active file and reports whether it
 // did. A record that changed since the check stays: the file may have been
 // moved or stored again.
 func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f missingFile) (bool, error) {
+	// Missing archives still count towards detecting an unavailable storage
+	// location. Keep their records, even if a file has since been reactivated.
+	if f.archived {
+		return false, nil
+	}
 	// L60: Include user_id as defense-in-depth to prevent accidental cross-user
 	// deletion if the id column ever has an unexpected collision.
 	tag, err := j.pool.Exec(ctx,
-		`DELETE FROM user_files WHERE id = $1 AND user_id = $2 AND storage_backend = $3
-		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming AND `+AvailableFileSQL,
+		`DELETE FROM user_files uf WHERE id = $1 AND user_id = $2 AND storage_backend = $3
+		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming AND `+database.ActiveFileSQL,
 		f.id, f.userID, backend, f.path, f.updatedAt)
 	if err != nil {
 		return false, err
@@ -269,13 +275,13 @@ func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f miss
 }
 
 // ---------- Check 2: Dangling records ----------
-// Registry entries with no physical file. DELETE the record.
+// Only active records may be removed when the physical file is missing.
 func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileResult) error {
 	if j.local == nil {
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id, updated_at FROM user_files
+		`SELECT id, storage_path, user_id, updated_at, status = 'archived' FROM user_files
 		 WHERE storage_backend = 'local' AND `+AvailableFileSQL+`
 		   AND is_renaming = false
 		   AND updated_at < NOW() - INTERVAL '1 hour'`)
@@ -285,11 +291,11 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 	defer rows.Close()
 
 	var toDelete []missingFile
-	var scanned int
+	var scanned, archived int
 
 	for rows.Next() {
 		var d missingFile
-		if err := rows.Scan(&d.id, &d.path, &d.userID, &d.updatedAt); err != nil {
+		if err := rows.Scan(&d.id, &d.path, &d.userID, &d.updatedAt, &d.archived); err != nil {
 			return fmt.Errorf("scan record: %w", err)
 		}
 		scanned++
@@ -300,6 +306,9 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 		fullPath := filepath.Join(j.basePath, rel)
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			toDelete = append(toDelete, d)
+			if d.archived {
+				archived++
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -311,7 +320,7 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 			"scanned", scanned, "dangling", len(toDelete))
 	}
 
-	if j.retainMissing(r, "local", len(toDelete)) {
+	if j.retainMissing(r, "local", len(toDelete), archived) {
 		return nil
 	}
 
@@ -438,81 +447,7 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 	return nil
 }
 
-// ---------- Check 4: Archived version cleanup ----------
-// If keepVersions >= 0, delete oldest archived versions beyond the limit per
-// (user_id, file_type, parent_id) group.
-func (j *ReconcileJob) checkArchivedVersionCleanup(ctx context.Context, r *ReconcileResult) error {
-	if j.keepVersions < 0 || j.local == nil {
-		return nil
-	}
-	rows, err := j.pool.Query(ctx, `
-		SELECT id, user_id, storage_path FROM (
-			SELECT id, user_id, storage_path, row_number() OVER (
-				PARTITION BY user_id, file_type, parent_id ORDER BY created_at DESC, id DESC
-			) AS version
-			FROM user_files WHERE status='archived' AND storage_backend='local'
-				AND file_type <> 'activity'
-				AND parent_id IS NOT NULL AND NOT is_renaming AND `+database.AvailableFileSQL+`
-		) AS archives WHERE version > $1`, j.keepVersions)
-	if err != nil {
-		return fmt.Errorf("query excess archives: %w", err)
-	}
-	files, err := pgx.CollectRows(rows, pgx.RowToStructByPos[archiveFile])
-	if err != nil || len(files) == 0 {
-		return err
-	}
-	root, err := os.OpenRoot(j.basePath)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	var failures []error
-	for _, f := range files {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err := j.removeArchive(ctx, root, f); errors.Is(err, pgx.ErrNoRows) {
-			continue
-		} else if err != nil {
-			failures = append(failures, fmt.Errorf("remove archived version: %w", err))
-			continue
-		}
-		r.ArchivedCleaned++
-	}
-	return errors.Join(failures...)
-}
-
-type archiveFile struct{ ID, UserID, Path string }
-
-func (j *ReconcileJob) removeArchive(ctx context.Context, root *os.Root, f archiveFile) error {
-	rel, ok := libraryPath(j.basePath, f.Path, "local")
-	if !ok {
-		return errors.New("invalid archive path")
-	}
-	err := pgx.BeginFunc(ctx, j.pool, func(tx pgx.Tx) error {
-		// Lock the selected version until its file and registration are gone.
-		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM user_files WHERE id=$1 AND user_id=$2
-			AND storage_backend='local' AND storage_path=$3 AND status='archived'
-			AND file_type <> 'activity'
-			AND NOT is_renaming AND `+database.AvailableFileSQL+` FOR UPDATE`, f.ID, f.UserID, f.Path).Scan(&one); err != nil {
-			return err
-		}
-		if err := checkParents(root, rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return tx.QueryRow(ctx, `DELETE FROM user_files WHERE id=$1 AND user_id=$2 AND file_type <> 'activity' AND `+database.AvailableFileSQL+` RETURNING 1`, f.ID, f.UserID).Scan(&one)
-	})
-	if err == nil {
-		cleanEmptyDirs(filepath.Dir(filepath.Join(j.basePath, rel)), j.basePath)
-	}
-	return err
-}
-
-// ---------- Check 5: Temp cleanup ----------
+// ---------- Check 4: Temp cleanup ----------
 // Files in _temp/ directories older than 30 days without a registration or pending import.
 func (j *ReconcileJob) checkTempCleanup(ctx context.Context, r *ReconcileResult) error {
 	if j.local == nil {
@@ -645,7 +580,7 @@ func (j *ReconcileJob) removeStaleTemp(ctx context.Context, r *ReconcileResult, 
 	return nil
 }
 
-// ---------- Check 6: Duplicate storage_path ----------
+// ---------- Check 5: Duplicate storage_path ----------
 // Multiple registry entries with the same storage_path. Log warning.
 func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResult) error {
 	rows, err := j.pool.Query(ctx, `
@@ -676,7 +611,7 @@ func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResu
 	return rows.Err()
 }
 
-// ---------- Check 7: Rename cleanup ----------
+// ---------- Check 6: Rename cleanup ----------
 // Records with is_renaming=true: re-render the path from current schema,
 // retry the rename, or finalize if already at target.
 // NOTE: Crashed renames may leave a second name of a file. These are detected
@@ -796,7 +731,7 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 	return nil
 }
 
-// ---------- Check 8: Archive size warning ----------
+// ---------- Check 7: Archive size warning ----------
 // Per-user SUM(size_bytes) WHERE status='archived'. Warn if >1GB.
 func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileResult) error {
 	const warnThreshold int64 = 1024 * 1024 * 1024 // 1 GB
@@ -829,16 +764,17 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 	return rows.Err()
 }
 
-// ---------- Check 9: S3 dangling records ----------
+// ---------- Check 8: S3 dangling records ----------
 // Registry entries with storage_backend='s3' where the S3 object no longer exists.
-// DELETE the record, unless the bucket itself cannot be read or most files of
-// the type are missing.
+// Only active records may be removed, and only if the bucket is readable
+// and no more than half of the files of that type are missing.
 func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) error {
 	if j.s3 == nil {
 		return nil
 	}
 	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id, updated_at, file_type FROM user_files WHERE storage_backend = 's3' AND `+AvailableFileSQL)
+		`SELECT id, storage_path, user_id, updated_at, status = 'archived', file_type
+		 FROM user_files WHERE storage_backend = 's3' AND `+AvailableFileSQL)
 	if err != nil {
 		return fmt.Errorf("query s3 records: %w", err)
 	}
@@ -852,7 +788,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	var entries []*entry
 	for rows.Next() {
 		var e entry
-		if err := rows.Scan(&e.id, &e.path, &e.userID, &e.updatedAt, &e.fileType); err != nil {
+		if err := rows.Scan(&e.id, &e.path, &e.userID, &e.updatedAt, &e.archived, &e.fileType); err != nil {
 			continue
 		}
 		if j.bucketFn != nil {
@@ -883,7 +819,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	// The file type decides about the bucket, so each type is judged on its own:
 	// other types in the same bucket must not hide that one is looked for in the
 	// wrong place. Only files the store gave an answer for count.
-	failed, totalMissing := 0, 0
+	var failed, totalMissing, archived int
 	missing, checked := map[string]int{}, map[string]int{}
 	for _, e := range entries {
 		switch {
@@ -893,6 +829,9 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		case e.missing:
 			totalMissing++
 			missing[e.fileType]++
+			if e.archived {
+				archived++
+			}
 		}
 		checked[e.fileType]++
 	}
@@ -900,7 +839,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	if failed > 0 {
 		errs = append(errs, fmt.Errorf("%d of %d files not checked", failed, len(entries)))
 	}
-	if j.retainMissing(r, "s3", totalMissing) {
+	if j.retainMissing(r, "s3", totalMissing, archived) {
 		return errors.Join(errs...)
 	}
 	keep := map[string]bool{}

@@ -50,7 +50,7 @@ func newBulkDeleteFixture(t *testing.T) bulkDeleteFixture {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user)
 	})
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	return bulkDeleteFixture{pool, &Handler{DB: &database.DB{Pool: pool}, ShadowFS: fs}, user, dir}
 }
 
@@ -693,7 +693,7 @@ func TestBulkDeleteReportsUnifiedCleanupOutcome(t *testing.T) {
 				}
 			}
 			backend := &bulkDeleteStorageBackend{StorageBackend: local, failPrimary: tc.primary, failCompanion: tc.companion}
-			f.h.ShadowFS = shadowfs.NewUnifiedShadowFS(f.pool, backend, nil, "local", f.dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+			f.h.ShadowFS = shadowfs.NewUnifiedShadowFS(f.pool, backend, nil, "local", f.dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 			if tc.unavailable {
 				if _, err := f.pool.Exec(ctx, `UPDATE user_files SET storage_backend = 's3' WHERE id = $1`, fileID); err != nil {
 					t.Fatal(err)

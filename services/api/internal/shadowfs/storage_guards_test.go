@@ -76,7 +76,7 @@ func TestStorageWriteTargetFirst(t *testing.T) {
 		<-release
 		return false
 	}}
-	store := NewUnifiedShadowFS(p, local, be, "s3", t.TempDir(), nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, local, be, "s3", t.TempDir(), nil, nil, 0, "files", "", "")
 	log := storageLog(t)
 	err := store.CheckStorage(ctx, StorageCheck{})
 	if stop() {
@@ -140,7 +140,7 @@ func TestStorageIgnoresPingCache(t *testing.T) {
 		}
 		return 404
 	})
-	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 	for range 2 {
 		if err := store.PingS3(t.Context()); err != nil {
 			t.Fatal(err)
@@ -187,7 +187,7 @@ func TestStorageBucketCauses(t *testing.T) {
 	}
 	for status, want := range map[int]string{401: "permission denied", 403: "permission denied", 404: "bucket not found (HTTP 404)", 409: "HTTP 409"} {
 		be := storageObjects(t, func(_ *http.Request, _, _ string) int { return status })
-		store := NewUnifiedShadowFS(nil, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+		store := NewUnifiedShadowFS(nil, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 		err := store.CheckStorage(t.Context(), StorageCheck{})
 		if !errors.Is(err, ErrBucketUnreachable) {
 			t.Fatalf("status %d: %v", status, err)

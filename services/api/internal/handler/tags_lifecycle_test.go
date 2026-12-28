@@ -307,7 +307,7 @@ func TestCommuteRulePathsRefreshHasAutomation(t *testing.T) {
 func TestCreateManualActivitySyncsTagJunction(t *testing.T) {
 	h, db, userID, _ := systemSyncHandlerEnv(t)
 	dir := t.TempDir()
-	h.ShadowFS = shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	h.ShadowFS = shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	ctx := context.Background()
 
 	tag, err := db.CreateTag(ctx, userID, "ManualTag", "#224466", "#FFFFFF", false, nil, nil, "", nil, nil, nil)

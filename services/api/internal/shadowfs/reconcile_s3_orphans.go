@@ -24,7 +24,7 @@ const (
 // main file (PutCompanion). Sidecars have no user_files row of their own.
 var companionSuffixes = []string{".meta.json", ".meta"}
 
-// ---------- Check 10: S3 orphan warnings ----------
+// ---------- Check 9: S3 orphan warnings ----------
 // S3 objects with no corresponding registry entry. Log only — does NOT delete.
 //
 // Every bucket of the library is listed as a whole: the objects of an account

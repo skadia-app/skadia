@@ -95,7 +95,7 @@ func TestPersonalRestoreActivityReadsAfterExplicitOriginalRebuild(t *testing.T) 
 			}
 			beforeIdentity := identity()
 			dir := t.TempDir()
-			fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+			fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 			service := &importer.Service{DB: db, ShadowFS: fs}
 			bestService := &bestefforts.Service{Store: db}
 			diveName, runName := "recording.fit", "recording.fit"

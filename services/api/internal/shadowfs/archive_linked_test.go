@@ -15,9 +15,10 @@ import (
 
 func TestArchiveKeepsLinkedActivityOriginal(t *testing.T) {
 	for _, target := range []string{"local", "s3"} {
-		for _, keepVersions := range []int{0, 1} {
-			name := target + "/keep=" + string(rune('0'+keepVersions))
-			t.Run(name, func(t *testing.T) {
+		for _, choice := range []string{"0", "1", "-1"} {
+			t.Run(target+"/keep="+choice, func(t *testing.T) {
+				t.Setenv("LIBRARY_KEEP_VERSIONS", choice)
+				t.Setenv("LIBRARY_KEEP_VERSIONS_FILE", "")
 				pool := testdb.Open(t)
 				ctx := t.Context()
 
@@ -30,7 +31,7 @@ func TestArchiveKeepsLinkedActivityOriginal(t *testing.T) {
 				} else {
 					s3 = backend
 				}
-				fs := NewUnifiedShadowFS(pool, local, s3, target, dir, NewSchemaRenderer(), nil, keepVersions, 0, "skadia-originals", "", "skadia-originals")
+				fs := NewUnifiedShadowFS(pool, local, s3, target, dir, NewSchemaRenderer(), resolverTestSettings(t, pool), 0, "skadia-originals", "", "skadia-originals")
 
 				insertAct := func() string {
 					id := uuid.NewString()
@@ -119,54 +120,29 @@ func TestArchiveKeepsLinkedActivityOriginal(t *testing.T) {
 					t.Fatalf("GetCompanion(F) = %q, %v; want {\"v\":1}", string(meta), err)
 				}
 
-				// Once Y no longer links F, Archive deletes (keep=0) or archives (keep=1) F.
+				// Once Y no longer links F, archiving must still preserve the bytes.
 				if _, err := pool.Exec(ctx, `UPDATE activities SET file_id = NULL WHERE id = $1`, actY); err != nil {
 					t.Fatal(err)
 				}
 				if err := fs.Archive(ctx, userID, fileF.ID, fileG.ID); err != nil {
 					t.Fatalf("Archive(F -> G) after unlinking Y: %v", err)
 				}
-				if keepVersions == 0 {
-					var exists bool
-					if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files WHERE id = $1)`, fileF.ID).Scan(&exists); err != nil || exists {
-						t.Fatalf("keep=0: F exists = %v, err = %v; want false", exists, err)
-					}
-				} else {
-					if err := pool.QueryRow(ctx, `SELECT status, replaced_by::text FROM user_files WHERE id = $1`, fileF.ID).Scan(&statusF, &replacedByF); err != nil {
-						t.Fatal(err)
-					}
-					if statusF != "archived" || replacedByF == nil || *replacedByF != fileG.ID {
-						t.Fatalf("keep=1: F = (%q, %v), want (archived, %s)", statusF, replacedByF, fileG.ID)
-					}
+				if err := pool.QueryRow(ctx, `SELECT status, replaced_by::text FROM user_files WHERE id = $1`, fileF.ID).Scan(&statusF, &replacedByF); err != nil {
+					t.Fatal(err)
+				}
+				if statusF != "archived" || replacedByF == nil || *replacedByF != fileG.ID {
+					t.Fatalf("F = (%q, %v), want (archived, %s)", statusF, replacedByF, fileG.ID)
+				}
+				rc, err = fs.Get(ctx, userID, fileF.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gotBytes, err = io.ReadAll(rc)
+				_ = rc.Close()
+				if err != nil || !bytes.Equal(gotBytes, payloadF) {
+					t.Fatalf("read archived original: %v, equal=%v", err, bytes.Equal(gotBytes, payloadF))
 				}
 			})
 		}
 	}
-
-	// Non-activity files keep existing Archive behavior even with keepVersions == 0.
-	t.Run("media_unchanged", func(t *testing.T) {
-		pool := testdb.Open(t)
-		ctx := t.Context()
-		userID := createShadowFSTestUser(t, pool)
-		dir := t.TempDir()
-		fs := NewUnifiedShadowFS(pool, NewLocalBackend(dir), nil, "local", dir, NewSchemaRenderer(), nil, 0, 0, "", "", "")
-
-		payload := []byte("synthetic-media-" + uuid.NewString())
-		sum := sha256.Sum256(payload)
-		rec, err := fs.Put(ctx, FileEntry{
-			UserID: userID, FileType: "media", ContentType: "image/jpeg",
-			FileName: "p.jpg", SizeBytes: int64(len(payload)), FileHash: hex.EncodeToString(sum[:]),
-			Tags: map[string]string{"year": "2026", "month": "06", "day": "20", "title": "p"},
-		}, bytes.NewReader(payload))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := fs.Archive(ctx, userID, rec.ID, uuid.NewString()); err != nil {
-			t.Fatalf("Archive media keep=0: %v", err)
-		}
-		var exists bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files WHERE id = $1)`, rec.ID).Scan(&exists); err != nil || exists {
-			t.Fatalf("media exists after Archive keep=0 = %v, err = %v; want false", exists, err)
-		}
-	})
 }

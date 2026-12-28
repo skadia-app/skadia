@@ -358,7 +358,7 @@ func TestReconcileAfterChange_RealShadowFSSidecarAndFileMove(t *testing.T) {
 	renderer := shadowfs.NewSchemaRenderer()
 	localFS := shadowfs.NewUnifiedShadowFS(
 		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
-		basePath, renderer, settingsStore, 0, 0, "", "", "",
+		basePath, renderer, settingsStore, 0, "", "", "",
 	)
 	rec := &Reconciler{
 		DB:          db,
@@ -511,7 +511,7 @@ func TestReconcileAfterChange_AuthoritativeReloadAndErrorPropagation(t *testing.
 
 	localFS := shadowfs.NewUnifiedShadowFS(
 		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
-		basePath, shadowfs.NewSchemaRenderer(), nil, 0, 0, "", "", "",
+		basePath, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "",
 	)
 	rec := &Reconciler{
 		DB:       db,

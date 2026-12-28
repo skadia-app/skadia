@@ -1816,12 +1816,6 @@
       "title": "Speicher-Übersicht",
       "backend": "Backend",
       "basePath": "Basispfad",
-      "keepVersions": "Versionen behalten",
-      "keepVersionsValues": {
-        "all": "Alle behalten",
-        "delete": "Löschen",
-        "latest": "Letzte behalten"
-      },
       "syncEnabled": "Sync aktiv",
       "yes": "Ja",
       "no": "Nein",
@@ -2089,13 +2083,19 @@
         "hint": "Fotos pro Route. 0 = unbegrenzt."
       },
       "keepVersions": {
-        "label": "Versions-Aufbewahrung",
-        "hint": "Bestimmt, wie viele Dateiversionen aufbewahrt werden.",
-        "warnDelete": "Alle bisherigen Dateiversionen werden dauerhaft gelöscht.",
+        "label": "Frühere Dateiversionen",
+        "unknown": "Unbekannt",
+        "env": "Vorgabe durch {{envVar}} (gesperrt)",
+        "db": "In den Speichereinstellungen gespeichert",
+        "default": "Standardwert",
+        "noSource": "Quelle unbekannt",
+        "paused": "Die automatische Versionsbereinigung ist zurzeit pausiert.",
+        "hint": "Die Wahl gilt für alle Konten. Sie betrifft künftig ersetzte Aktivitätsdateien, Fotos, Videos und Vorschauen. Bereits archivierte und wiederhergestellte Versionen bleiben geschützt. Sobald das Aufräumen aktiv ist, gilt die Wahl beim täglichen und beim manuell gestarteten Abgleich.",
+        "warnDelete": "Beim Speichern wird nichts gelöscht. Sobald das Aufräumen aktiv ist, kann der nächste Abgleich frühere Versionen dauerhaft löschen.",
         "options": {
-          "0": "Keine (sofort löschen)",
-          "1": "Letzte Version behalten",
-          "-1": "Alle Versionen behalten"
+          "0": "Keine behalten",
+          "1": "Nur die letzte behalten",
+          "-1": "Alle behalten"
         }
       },
       "validationUpload": {

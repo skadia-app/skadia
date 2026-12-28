@@ -91,7 +91,7 @@ func TestActivitiesImporterPersistsCommuteFlag(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertStravaTestUser(t, db)
 	storageDir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 
@@ -157,7 +157,7 @@ func TestActivityWithoutFile(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertStravaTestUser(t, db)
 	storageDir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	src := memorySource{files: map[string][][]string{"activities.csv": {

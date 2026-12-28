@@ -301,7 +301,7 @@ func TestSportChangeRetryAfterFileMove(t *testing.T) {
  WHERE id=(SELECT file_id FROM activities WHERE id=$2) RETURNING id`, old, id).Scan(&file); err != nil {
 		t.Fatal(err)
 	}
-	f.h.ShadowFS = shadowfs.NewUnifiedShadowFS(f.pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	f.h.ShadowFS = shadowfs.NewUnifiedShadowFS(f.pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	other := insertMinimalActivity(t, f.h.DB, f.userID)
 	group, err := f.h.DB.CreateRecordingGroup(ctx, f.userID, []string{id, other}, id, "")
 	if err != nil {

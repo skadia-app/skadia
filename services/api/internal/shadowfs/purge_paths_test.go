@@ -262,7 +262,7 @@ func TestPurgeLibraryBuckets(t *testing.T) {
 	storageSQL(t, pool, `INSERT INTO users VALUES ($1,NULL),($2,'ridge')`, a, b)
 	purgeForeignKeys(t, pool)
 	s := &purgeObjects{}
-	u := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 1, 0, "files", "tracks", "media")
+	u := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 0, "files", "tracks", "media")
 	var keep, remove []string
 	for _, bucket := range []string{"files", "tracks", "media"} {
 		for _, root := range expectedLibraryRoots {
@@ -309,7 +309,7 @@ func TestPurgeDistinctFiles(t *testing.T) {
 			objects := &purgeObjects{}
 			u, base := testUnifiedStore(t, pool)
 			if backend == "s3" {
-				u = NewUnifiedShadowFS(pool, nil, objects.backend(t), "s3", "", nil, nil, 1, 0, "files", "", "")
+				u = NewUnifiedShadowFS(pool, nil, objects.backend(t), "s3", "", nil, nil, 0, "files", "", "")
 			}
 			own, other := b+"/Track.fit", b+"/track.fit"
 			for owner, path := range map[string]string{a: other, b: own} {
@@ -389,7 +389,7 @@ func TestPurgeExactObjectKey(t *testing.T) {
 	key := "earlier//track.fit"
 	registerS3File(t, pool, id, key)
 	objects := &purgeObjects{}
-	u := NewUnifiedShadowFS(pool, nil, objects.backend(t), "s3", "", nil, nil, 1, 0, "files", "", "")
+	u := NewUnifiedShadowFS(pool, nil, objects.backend(t), "s3", "", nil, nil, 0, "files", "", "")
 	objects.objects.Store("files/"+key, true)
 	objects.objects.Store("files/earlier/track.fit", true)
 	if err := u.DeleteAllForUser(t.Context(), id); err != nil {

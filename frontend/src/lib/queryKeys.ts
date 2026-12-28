@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 
 /** Query key of the admin settings, shared by the settings pages and the dialogs that read or change a setting. */
 export const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
+export const ADMIN_STORAGE_DASHBOARD_KEY = ['admin-storage-dashboard'] as const
 
 /** Query key of the keys that the stored passwords and API keys need. */
 export const ADMIN_ENCRYPTION_KEY = ['admin-encryption'] as const

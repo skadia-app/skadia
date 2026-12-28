@@ -86,6 +86,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The storage settings and dashboard show how many earlier file versions to keep and where the setting comes from. Automatic cleanup is paused even for “Keep none”. Existing archives stay in storage. Stop all previous server processes, importers and maintenance jobs before upgrading.
+- The storage dashboard API adds `keep_versions_setting` and returns `keep_versions: null` for an unknown choice. An unreadable `LIBRARY_KEEP_VERSIONS_FILE` now keeps the field locked and prevents fallback to `LIBRARY_KEEP_VERSIONS`.
 - The chat assistant now shows distance and climbing without lift rides unless you keep them in your totals. It also shows recorded values when the difference reaches 100 m of distance or 1 m of elevation. Distance filters, sorting, records and duration still include lifts.
 - The import settings now explain when Skadia suggests two recordings as the same trip and when it groups them automatically. Notifications and background jobs use the same terms as the Recording groups page, and the notification no longer shows a count.
 - New FIT recordings can fill empty profile fields however you import them. New recordings and Garmin or Strava exports no longer raise a maximum heart rate already in your profile. Weight, heart rate and power thresholds come only from the last 12 months. Birth year uses your age at the time of recording. Account imports use the newest recording available for each missing value after importing the export profile. Deselecting that profile also skips values from recordings.

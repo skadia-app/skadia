@@ -88,7 +88,7 @@ func newLegsImport(t *testing.T) *legsImport {
 	t.Helper()
 	db := &database.DB{Pool: testdb.Open(t)}
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	t.Cleanup(svc.Close)
 	return &legsImport{T: t, db: db, fs: fs, svc: svc, user: insertStravaTestUser(t, db)}

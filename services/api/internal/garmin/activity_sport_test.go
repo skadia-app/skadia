@@ -226,7 +226,7 @@ func TestActivitiesImporterPlatformSportRefinementAndConflictQueue(t *testing.T)
 	}
 
 	storeDir := t.TempDir()
-	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	svc := importer.NewService(db, ufs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
 	t.Cleanup(svc.Close)
@@ -358,7 +358,7 @@ func TestActivitiesImporterPreservesManualAndOtherPlatformSportAndDeduplicatesCo
 	}
 
 	storeDir := t.TempDir()
-	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	svc := importer.NewService(db, ufs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
 	t.Cleanup(svc.Close)

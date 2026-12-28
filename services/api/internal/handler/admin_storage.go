@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
@@ -39,12 +40,13 @@ type storageDashboardUserRow struct {
 
 // storageDashboardResponse is the JSON shape for GET /api/v1/admin/storage.
 type storageDashboardResponse struct {
-	Backend      string                    `json:"backend"`
-	BasePath     string                    `json:"base_path"`
-	KeepVersions int                       `json:"keep_versions"`
-	SyncEnabled  bool                      `json:"sync_enabled"`
-	Users        []storageDashboardUserRow `json:"users"`
-	TypeCounts   map[string]int64          `json:"type_counts"`
+	Backend             string                    `json:"backend"`
+	BasePath            string                    `json:"base_path"`
+	KeepVersions        *int                      `json:"keep_versions"`
+	KeepVersionsSetting settings.CachedSetting    `json:"keep_versions_setting"`
+	SyncEnabled         bool                      `json:"sync_enabled"`
+	Users               []storageDashboardUserRow `json:"users"`
+	TypeCounts          map[string]int64          `json:"type_counts"`
 }
 
 // StorageDashboard returns an overview of the unified ShadowFS state.
@@ -135,16 +137,21 @@ func (h *Handler) StorageDashboard(w http.ResponseWriter, r *http.Request) {
 		basePath = "s3"
 	}
 
-	keepVersions, _ := strconv.Atoi(h.Settings.Get("library.keep_versions").Value)
+	retention := h.Settings.KeepVersions(ctx)
+	var keepVersions *int
+	if n, err := strconv.Atoi(retention.Value); err == nil && !retention.Invalid && !retention.Unavailable {
+		keepVersions = &n
+	}
 	syncEnabled := h.Settings.Get("library.sync_enabled").Value == "true"
 
-	httputil.WriteJSON(w, http.StatusOK, storageDashboardResponse{
-		Backend:      h.Config.StorageBackend,
-		BasePath:     basePath,
-		KeepVersions: keepVersions,
-		SyncEnabled:  syncEnabled,
-		Users:        users,
-		TypeCounts:   typeCounts,
+	httputil.WriteJSONNoCache(w, http.StatusOK, storageDashboardResponse{
+		Backend:             h.Config.StorageBackend,
+		BasePath:            basePath,
+		KeepVersions:        keepVersions,
+		KeepVersionsSetting: retention,
+		SyncEnabled:         syncEnabled,
+		Users:               users,
+		TypeCounts:          typeCounts,
 	})
 }
 
@@ -175,7 +182,7 @@ func (h *Handler) hasRunningShadowfsJob(ctx context.Context) (bool, error) {
 func (h *Handler) NewStorageReconcileJob() *shadowfs.ReconcileJob {
 	cfg := h.Config
 	job := shadowfs.NewReconcileJob(h.DB.Pool, cfg.LocalBE, cfg.S3BE, cfg.LibraryBasePath,
-		cfg.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings, cfg.KeepVersions)
+		cfg.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings)
 	job.KeepMissing = cfg.AllowStorageMismatch
 	return job
 }

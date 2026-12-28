@@ -56,7 +56,6 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		LibraryBasePath:         cfg.LibraryBasePath,
 		LibraryDirs:             reservedLibraryDirs(cfg),
 		StorageBackend:          cfg.StorageBackend,
-		KeepVersions:            cfg.LibraryKeepVersions,
 		AllowStorageMismatch:    cfg.AllowStorageMismatch,
 		SyncEnabled:             cfg.LibrarySyncEnabled,
 		LocalBE:                 backends.local,

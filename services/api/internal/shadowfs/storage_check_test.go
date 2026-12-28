@@ -113,7 +113,7 @@ func TestStorageVerdict(t *testing.T) {
 func TestStorageLocal(t *testing.T) {
 	p := storageTestPool(t)
 	base := t.TempDir()
-	store := NewUnifiedShadowFS(p, NewLocalBackend(base), nil, "local", base, nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, NewLocalBackend(base), nil, "local", base, nil, nil, 0, "files", "", "")
 	check := func(opts StorageCheck, wantOK bool) {
 		t.Helper()
 		before := storageSnapshot(t, p)
@@ -177,7 +177,7 @@ func TestStorageBuckets(t *testing.T) {
 				}
 				return 404
 			}
-			store := NewUnifiedShadowFS(p, nil, storageObjects(t, head), "s3", "", nil, nil, 1, 0, "files", "tracks", "media")
+			store := NewUnifiedShadowFS(p, nil, storageObjects(t, head), "s3", "", nil, nil, 0, "files", "tracks", "media")
 			log := storageLog(t)
 			before := storageSnapshot(t, p)
 			err := store.CheckStorage(t.Context(), StorageCheck{})
@@ -218,7 +218,7 @@ func TestStorageSwappedBuckets(t *testing.T) {
 		}
 		return 404
 	})
-	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "tracks", "media")
+	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "tracks", "media")
 	before := storageSnapshot(t, p)
 	err := store.CheckStorage(t.Context(), StorageCheck{})
 	if err == nil || !strings.Contains(err.Error(), "tracks") || !strings.Contains(err.Error(), "media") {
@@ -272,7 +272,7 @@ func TestStorageUncertain(t *testing.T) {
 					return 503
 				}
 			})
-			store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+			store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 			log := storageLog(t)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
@@ -341,7 +341,7 @@ func TestStorageRedraw(t *testing.T) {
 				}
 				return 200
 			})
-			store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+			store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 			if err := store.CheckStorage(t.Context(), StorageCheck{}); err != nil {
 				t.Fatal(err)
 			}
@@ -357,7 +357,7 @@ func TestStorageRedraw(t *testing.T) {
 func TestStorageDiagnostics(t *testing.T) {
 	p := storageTestPool(t)
 	b := NewS3Backend("https://access:password@example.test:9000/key?signature=secret", "test", "test", "files", "auto", true)
-	store := NewUnifiedShadowFS(p, nil, b, "local", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, nil, b, "local", "", nil, nil, 0, "files", "", "")
 	if got := store.locationName(storageLocation{backend: "s3", bucket: "files"}); got != "S3 bucket \"files\" on example.test:9000" {
 		t.Fatal(got)
 	}
@@ -380,7 +380,7 @@ func TestStorageBackendSwitch(t *testing.T) {
 			storageFiles(t, p, otherBackend(target), "activity", 1)
 			base := t.TempDir()
 			be := storageObjects(t, func(_ *http.Request, _, _ string) int { return 200 })
-			store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, target, base, nil, nil, 1, 0, "files", "", "")
+			store := NewUnifiedShadowFS(p, NewLocalBackend(base), be, target, base, nil, nil, 0, "files", "", "")
 			before := storageSnapshot(t, p)
 			err := store.CheckStorage(t.Context(), StorageCheck{})
 			if err == nil || !strings.Contains(err.Error(), "./scripts/compose.sh run --rm api /api migrate-storage -target="+target) {
@@ -426,7 +426,7 @@ func TestStorageRedrawSharesRequestLimit(t *testing.T) {
 		}
 		return 404
 	})
-	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 	log := storageLog(t)
 	if err := store.CheckStorage(t.Context(), StorageCheck{}); err != nil {
 		t.Fatal(err)
@@ -446,7 +446,7 @@ func TestStorageMissingMediaBucketSetting(t *testing.T) {
 		}
 		return 404
 	})
-	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "pictures")
+	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "pictures")
 	if err := store.CheckStorage(t.Context(), StorageCheck{}); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestStorageSharedBucketGroupLimits(t *testing.T) {
 		calls[i%3].Add(1)
 		return 200
 	})
-	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(p, nil, be, "s3", "", nil, nil, 0, "files", "", "")
 	log := storageLog(t)
 	if err := store.CheckStorage(t.Context(), StorageCheck{}); err != nil || log.Len() != 0 {
 		t.Fatalf("complete shared bucket: %v %s", err, log)

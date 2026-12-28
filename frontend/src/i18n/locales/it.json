@@ -1816,12 +1816,6 @@
       "title": "Panoramica storage",
       "backend": "Backend",
       "basePath": "Percorso base",
-      "keepVersions": "Mantieni versioni",
-      "keepVersionsValues": {
-        "all": "Mantieni tutte",
-        "delete": "Elimina",
-        "latest": "Mantieni l'ultima"
-      },
       "syncEnabled": "Sync attiva",
       "yes": "Sì",
       "no": "No",
@@ -2089,13 +2083,19 @@
         "hint": "Foto per percorso. 0 = illimitato."
       },
       "keepVersions": {
-        "label": "Conservazione versioni",
-        "hint": "Determina quante versioni dei file conservare.",
-        "warnDelete": "Tutte le versioni precedenti verranno eliminate definitivamente.",
+        "label": "Versioni precedenti dei file",
+        "unknown": "Sconosciuto",
+        "env": "Valore definito da {{envVar}} (bloccato)",
+        "db": "Impostazione del database",
+        "default": "Valore predefinito",
+        "noSource": "Origine sconosciuta",
+        "paused": "La pulizia automatica delle versioni è in pausa.",
+        "hint": "La scelta vale per tutti gli account e solo per gli originali delle attività, le foto, i video e le relative anteprime sostituiti in futuro. Le versioni già archiviate o ripristinate restano protette. La riconciliazione giornaliera o manuale applicherà la scelta solo dopo l’attivazione della pulizia.",
+        "warnDelete": "Il salvataggio non elimina nulla. Dopo l’attivazione della pulizia, con questa scelta la riconciliazione potrà eliminare definitivamente le versioni precedenti.",
         "options": {
-          "0": "Nessuna (elimina subito)",
-          "1": "Mantieni ultima versione",
-          "-1": "Mantieni tutte le versioni"
+          "0": "Non conservarne nessuna",
+          "1": "Conserva solo l’ultima",
+          "-1": "Conservale tutte"
         }
       },
       "validationUpload": {

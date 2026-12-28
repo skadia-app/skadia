@@ -39,7 +39,7 @@ func TestAccountRestoreRecordsOriginalOwners(t *testing.T) {
 	mustRestoreNoError(t, automation.EnsureSystemArtifacts(ctx, db, otherID))
 
 	sourceDir := t.TempDir()
-	sourceFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(sourceDir), nil, "local", sourceDir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	sourceFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(sourceDir), nil, "local", sourceDir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 
 	actID := uuid.NewString()
 	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
@@ -106,7 +106,7 @@ func TestAccountRestoreRecordsOriginalOwners(t *testing.T) {
 	}
 
 	targetDir := t.TempDir()
-	targetFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(targetDir), nil, "local", targetDir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	targetFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(targetDir), nil, "local", targetDir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	res, err := (&dataimport.Engine{DB: pool, ShadowFS: targetFS}).RunImport(ctx, dataimport.ImportInput{
 		Source:       export,
 		TargetUserID: targetID,
@@ -282,7 +282,7 @@ func TestAccountRestoreRecordsOwnersFromReplacedByAndSkipsPhotoReplacedBy(t *tes
 	defer src.Close()
 
 	targetDir := t.TempDir()
-	targetFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(targetDir), nil, "local", targetDir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	targetFS := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(targetDir), nil, "local", targetDir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	res, err := (&dataimport.Engine{DB: pool, ShadowFS: targetFS}).RunImport(ctx, dataimport.ImportInput{
 		Source:       src,
 		TargetUserID: targetID,

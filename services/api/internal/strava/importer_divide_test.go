@@ -286,7 +286,7 @@ func TestDividedImportWithATakenID(t *testing.T) {
 func TestDividedImportWithAFailedPart(t *testing.T) {
 	i := newTrimImport(t)
 	dir := t.TempDir()
-	files := shadowfs.NewUnifiedShadowFS(i.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	files := shadowfs.NewUnifiedShadowFS(i.db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 50<<20, "", "", "")
 	i.svc.ShadowFS = files
 	fn := "fail_part_" + i.user[:8]
 	i.exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN

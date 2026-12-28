@@ -59,7 +59,7 @@ func TestCreateManualActivityRules(t *testing.T) {
 			ctx := t.Context()
 			h, db, owner, _ := systemSyncHandlerEnv(t)
 			dir := t.TempDir()
-			files := &pipelineFiles{ShadowFS: shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")}
+			files := &pipelineFiles{ShadowFS: shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")}
 			h.ShadowFS = files
 			initial := pipelineGear(t, db, owner, "Initial", true)
 			replacement := pipelineGear(t, db, owner, "Replacement", false)
@@ -121,7 +121,7 @@ func TestManualActivityWorkshopConflict(t *testing.T) {
 	ctx := t.Context()
 	h, db, owner, _ := systemSyncHandlerEnv(t)
 	dir := t.TempDir()
-	h.ShadowFS = shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	h.ShadowFS = shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 	gear := pipelineGear(t, db, owner, "Initial", false)
 	// The gear was stored when the ride took place. An unknown state alone
 	// would not reject the explicit choice.

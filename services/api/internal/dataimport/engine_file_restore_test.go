@@ -464,7 +464,7 @@ func TestDataImportLegacyPhysicalAttachmentsVerifyOriginalHash(t *testing.T) {
 			}})
 			src := openZipSource(t, path)
 			base := t.TempDir()
-			store := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+			store := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 			eng := &Engine{DB: pool, ShadowFS: store}
 			result, err := eng.RunImport(ctx, ImportInput{Source: src, TargetUserID: target})
 			if err != nil {

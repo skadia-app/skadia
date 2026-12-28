@@ -1,5 +1,8 @@
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { SettingField } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY, ADMIN_STORAGE_DASHBOARD_KEY } from '@/lib/queryKeys'
+import { retentionValue, VersionRetentionInfo } from './VersionRetention'
 import { AdminStorageLimitsSection } from '@/pages/settings/AdminStorageLimitsSection'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiClient } from '@/api/client'
@@ -35,7 +38,8 @@ interface StorageUserRow {
 interface StorageDashboardData {
   backend: string
   base_path: string
-  keep_versions: number
+  keep_versions: number | null
+  keep_versions_setting: SettingField
   sync_enabled: boolean
   users: StorageUserRow[]
   type_counts: Record<string, number>
@@ -136,9 +140,10 @@ export default function AdminStorageDashboard() {
   const activeLocale = localeForLanguage(activeLanguage)
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery<StorageDashboardData>({
-    queryKey: ['admin-storage-dashboard'],
+    queryKey: ADMIN_STORAGE_DASHBOARD_KEY,
     queryFn: () => apiClient<StorageDashboardData>('/admin/storage'),
-    staleTime: 30_000,
+    staleTime: 60_000,
+    refetchOnMount: 'always',
   })
 
   const reconcileMut = useMutation<ActionResponse, Error>({
@@ -148,7 +153,7 @@ export default function AdminStorageDashboard() {
         addToast({ type: 'warning', title: t('admin.storage.actions.reconcileRunning') })
         return
       }
-      queryClient.invalidateQueries({ queryKey: ['admin-storage-dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ADMIN_STORAGE_DASHBOARD_KEY })
       addToast({
         type: 'success',
         title: t('admin.storage.actions.reconcileStarted'),
@@ -246,14 +251,11 @@ export default function AdminStorageDashboard() {
     )
   }
 
+  const retention = retentionValue(data.keep_versions_setting)
   const keepVersionsLabel =
-    data.keep_versions === -1
-      ? t('admin.storage.keepVersionsValues.all')
-      : data.keep_versions === 0
-        ? t('admin.storage.keepVersionsValues.delete')
-        : data.keep_versions === 1
-          ? t('admin.storage.keepVersionsValues.latest')
-          : String(data.keep_versions)
+    retention && retention === String(data.keep_versions)
+      ? t(`settings.adminStorageLimits.keepVersions.options.${retention}`)
+      : t('settings.adminStorageLimits.keepVersions.unknown')
 
   return (
     <div className="space-y-6">
@@ -261,7 +263,10 @@ export default function AdminStorageDashboard() {
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('admin.storage.title')}</h2>
         <button
-          onClick={() => refetch()}
+          onClick={() => {
+            refetch()
+            queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
+          }}
           disabled={isFetching}
           className="flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors cursor-pointer"
           aria-label={t('admin.storage.refresh')}
@@ -289,14 +294,17 @@ export default function AdminStorageDashboard() {
           </div>
         )}
         <div className="flex items-center gap-2">
-          <span className="text-neutral-500 dark:text-neutral-400">{t('admin.storage.keepVersions')}:</span>
-          <span className="text-neutral-800 dark:text-neutral-200">{keepVersionsLabel}</span>
-        </div>
-        <div className="flex items-center gap-2">
           <span className="text-neutral-500 dark:text-neutral-400">{t('admin.storage.syncEnabled')}:</span>
           <span className={data.sync_enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-500'}>
             {data.sync_enabled ? t('admin.storage.yes') : t('admin.storage.no')}
           </span>
+        </div>
+        <div className="basis-full min-w-0 space-y-1">
+          <span className="text-neutral-500 dark:text-neutral-400">
+            {t('settings.adminStorageLimits.keepVersions.label')}:{' '}
+          </span>
+          <span className="text-neutral-800 dark:text-neutral-200">{keepVersionsLabel}</span>
+          <VersionRetentionInfo field={data.keep_versions_setting} />
         </div>
       </div>
 

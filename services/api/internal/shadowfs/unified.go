@@ -48,7 +48,6 @@ type UnifiedShadowFS struct {
 	basePath             string         // LIBRARY_BASE_PATH (for getUserDir, schema rendering)
 	renderer             *SchemaRenderer
 	settings             *settings.SettingsStore
-	keepVersions         int
 	maxUserBytes         int64
 	s3BucketDefault      string
 	s3BucketActivity     string
@@ -66,7 +65,6 @@ func NewUnifiedShadowFS(
 	basePath string,
 	renderer *SchemaRenderer,
 	store *settings.SettingsStore,
-	keepVersions int,
 	maxUserBytes int64,
 	s3BucketDefault, s3BucketActivity, s3BucketMedia string,
 ) *UnifiedShadowFS {
@@ -77,7 +75,6 @@ func NewUnifiedShadowFS(
 		basePath:         basePath,
 		renderer:         renderer,
 		settings:         store,
-		keepVersions:     keepVersions,
 		maxUserBytes:     maxUserBytes,
 		s3BucketDefault:  s3BucketDefault,
 		s3BucketActivity: s3BucketActivity,
@@ -832,12 +829,9 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 	}
 	// A deletion during storage may have missed a just registered file.
 	// The reference check under the file lock still protects a concurrent link.
-	if u.keepVersions == 0 || ownerGone {
-		if fileType == "activity" {
-			_, err := u.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
-			return err
-		}
-		return u.Delete(ctx, userID, fileID)
+	if ownerGone {
+		_, err := u.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
+		return err
 	}
 
 	be, err := u.backendFor(backend)

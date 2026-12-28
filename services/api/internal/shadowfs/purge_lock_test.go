@@ -16,7 +16,7 @@ func TestDeleteAllForUserWaitsForARunningPurge(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
 	base := t.TempDir()
-	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 0, "", "", "")
 	userID := createShadowFSTestUser(t, pool)
 	key := dbutil.AdvisoryLockKey("shadowfs:" + userID)
 

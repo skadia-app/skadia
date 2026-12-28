@@ -47,7 +47,7 @@ func testTourImport(t *testing.T, target string, strategy importer.ConflictStrat
 	db := &database.DB{Pool: pool}
 	dir := t.TempDir()
 	files := shadowfs.NewLocalBackend(dir)
-	fs := shadowfs.NewUnifiedShadowFS(pool, files, files, target, dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "originals", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(pool, files, files, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "originals", "", "")
 	svc := importer.NewService(db, fs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineTour{}, Geocoder: offlineTour{}}
 	t.Cleanup(svc.Close)

@@ -31,7 +31,7 @@ func TestActivitiesImportOffersOpenGear(t *testing.T) {
 			{"", "103", "15.08.2019, 09:00:00", "Ride", "Without bike", "", "3600", "", ""}},
 	}}
 	dir := t.TempDir()
-	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1<<20, "", "", "")
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	params := ImportParams{Source: src, DB: db, UserID: owner, ImportService: svc, ShadowFS: fs, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}}

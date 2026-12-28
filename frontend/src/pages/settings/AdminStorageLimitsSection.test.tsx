@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminStorageLimitsSection } from './AdminStorageLimitsSection'
-import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
+import { getAdminSettings, putAdminSettings, type SettingField } from '@/api/adminSettings'
 
 const { addToastMock } = vi.hoisted(() => ({
   addToastMock: vi.fn(),
@@ -39,17 +39,95 @@ function renderSection() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <AdminStorageLimitsSection />
     </QueryClientProvider>,
   )
+  return client
 }
 
 describe('AdminStorageLimitsSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(putAdminSettings).mockResolvedValue({ status: 'ok', changed: [] })
+  })
+
+  it.each<[string, SettingField | undefined, boolean]>([
+    ['missing', undefined, true],
+    ['unavailable', { source: 'db', value: '', unavailable: true }, true],
+    ['invalid override', { source: 'env', value: '', invalid: true, locked: true, env_var: 'EXAMPLE_FILE' }, true],
+    ['invalid stored choice', { source: 'db', value: '', invalid: true }, false],
+  ])('leaves %s retention untouched when saving limits', async (_, field, locked) => {
+    vi.mocked(getAdminSettings).mockResolvedValue({ library: field ? { keep_versions: field } : {} })
+    renderSection()
+    const select = (await screen.findByRole('combobox')) as HTMLSelectElement
+    expect(select.value).toBe('')
+    expect(select.disabled).toBe(locked)
+    expect(screen.getByText('settings.adminStorageLimits.keepVersions.paused')).toBeTruthy()
+    if (field?.unavailable) {
+      expect(screen.getByText('settings.adminStorageLimits.keepVersions.noSource')).toBeTruthy()
+    }
+    fireEvent.change(screen.getAllByRole('spinbutton')[2], { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(putAdminSettings).toHaveBeenCalledOnce())
+    const [updates] = vi.mocked(putAdminSettings).mock.calls[0]
+    expect(updates['limits.max_activity_photos_per_activity']).toBe('12')
+    expect(Object.keys(updates)).not.toContain('library.keep_versions')
+  })
+
+  it('repairs invalid retention once and refreshes both views even if the server still returns invalid', async () => {
+    vi.mocked(getAdminSettings).mockResolvedValue({
+      library: { keep_versions: { source: 'db', value: '', invalid: true } },
+    })
+    const client = renderSection()
+    client.setQueryData(['admin-storage-dashboard'], {})
+    const select = await screen.findByRole('combobox')
+    fireEvent.change(select, { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(getAdminSettings).toHaveBeenCalledTimes(2))
+    expect(client.getQueryState(['admin-storage-dashboard'])?.isInvalidated).toBe(true)
+    expect(putAdminSettings).toHaveBeenCalledWith(expect.objectContaining({ 'library.keep_versions': '1' }))
+    await waitFor(() => expect((select as HTMLSelectElement).value).toBe(''))
+    fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(putAdminSettings).toHaveBeenCalledTimes(2))
+    expect(Object.keys(vi.mocked(putAdminSettings).mock.calls[1][0])).not.toContain('library.keep_versions')
+  })
+
+  it('keeps the submitted choice visible while reloading settings', async () => {
+    let finishRefresh!: () => void
+    const pending = new Promise<void>(resolve => {
+      finishRefresh = resolve
+    })
+    vi.mocked(getAdminSettings)
+      .mockResolvedValueOnce({ library: { keep_versions: { source: 'db', value: '1' } } })
+      .mockImplementationOnce(async () => {
+        await pending
+        return { library: { keep_versions: { source: 'db', value: '-1' } } }
+      })
+    renderSection()
+    const select = (await screen.findByRole('combobox')) as HTMLSelectElement
+    fireEvent.change(select, { target: { value: '-1' } })
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(select.disabled).toBe(true))
+    expect(select.value).toBe('-1')
+    finishRefresh()
+    await waitFor(() => expect(select.disabled).toBe(false))
+    expect(select.value).toBe('-1')
+  })
+
+  it('warns before shortening and discards a draft when the server choice changes', async () => {
+    vi.mocked(getAdminSettings).mockResolvedValue({ library: { keep_versions: { source: 'db', value: '-1' } } })
+    const client = renderSection()
+    const select = (await screen.findByRole('combobox')) as HTMLSelectElement
+    fireEvent.change(select, { target: { value: '1' } })
+    expect(screen.getByRole('alert').textContent).toContain('keepVersions.warnDelete')
+    client.setQueryData(['admin-settings'], { library: { keep_versions: { source: 'db', value: '0' } } })
+    await waitFor(() => expect(select.value).toBe('0'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(putAdminSettings).toHaveBeenCalledOnce())
+    expect(Object.keys(vi.mocked(putAdminSettings).mock.calls[0][0])).not.toContain('library.keep_versions')
   })
 
   it('keeps persisted zero distinct from empty default fields', async () => {

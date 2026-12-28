@@ -41,7 +41,7 @@ func purgeFixture(t *testing.T, backend string, n int) (*UnifiedShadowFS, string
 	storageSQL(t, pool, `INSERT INTO users VALUES ($1,NULL,now(),'sample')`, user)
 	purgeForeignKeys(t, pool)
 	s := &purgeObjects{}
-	store := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 0, "files", "", "")
 	if backend == "local" {
 		store, _ = testUnifiedStore(t, pool)
 	}
@@ -95,7 +95,7 @@ func TestPurgeLibraryWithoutRoot(t *testing.T) {
 	pool := testdb.Open(t)
 	id := createShadowFSTestUser(t, pool)
 	base := filepath.Join(t.TempDir(), "absent")
-	u := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, nil, nil, 1, 0, "", "", "")
+	u := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, nil, nil, 0, "", "", "")
 	storageSQL(t, pool, `INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes)
  VALUES ($1,'local',$2,'activity','sample.fit','application/octet-stream',1)`, id, id+"/sample.fit")
 	if err := u.DeleteAllForUser(t.Context(), id); err == nil {
@@ -214,7 +214,7 @@ func TestPurgeAccountEvidence(t *testing.T) {
 	if err := u.DeleteAllForUser(t.Context(), id); err == nil {
 		t.Fatal("missing account folder accepted")
 	}
-	j := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil, -1)
+	j := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil)
 	if err := j.checkDanglingRecords(t.Context(), &ReconcileResult{}); err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestPurgeRegistryMaintenance(t *testing.T) {
 	storageSQL(t, u.pool, `UPDATE user_files SET status='purging' WHERE storage_path=$1`, purgeKey(id, 1))
 	storageSQL(t, u.pool, `UPDATE user_files SET status='archived' WHERE storage_path=$1`, purgeKey(id, 2))
 	before := storageSnapshot(t, u.pool)
-	j := NewReconcileJob(u.pool, nil, u.s3, "", u.bucketFor, nil, nil, -1)
+	j := NewReconcileJob(u.pool, nil, u.s3, "", u.bucketFor, nil, nil)
 	if err := j.checkS3Dangling(t.Context(), &ReconcileResult{}); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestPurgeEmptyLocalStorage(t *testing.T) {
 	if err := u.DeleteAllForUser(t.Context(), id); err == nil {
 		t.Fatal("empty folder accepted")
 	}
-	j := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil, -1)
+	j := NewReconcileJob(u.pool, u.local, nil, u.basePath, nil, nil, nil)
 	if _, err := j.Run(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestPurgeClaimedPathOnlySidecar(t *testing.T) {
 		}
 	}
 	checkLibraryFile(t, dest, key, false)
-	j := NewReconcileJob(pool, nil, nil, "", bucket, nil, nil, -1)
+	j := NewReconcileJob(pool, nil, nil, "", bucket, nil, nil)
 	keys, err := j.pathOnlySidecars(t.Context(), []string{activity})
 	if _, ok := keys[key]; err != nil || !ok {
 		t.Fatalf("reconciliation lost sidecar: %v", err)
@@ -480,7 +480,7 @@ func TestPurgeCallbackEndToEnd(t *testing.T) {
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id=$1`, id) })
 	storageSQL(t, pool, `UPDATE users SET deleted_at=now()-interval '31 days',is_active=false WHERE id=$1`, id)
 	s := &purgeObjects{}
-	store := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 1, 0, "files", "", "")
+	store := NewUnifiedShadowFS(pool, nil, s.backend(t), "s3", "", nil, nil, 0, "files", "", "")
 	var deny atomic.Bool
 	deny.Store(true)
 	for i := 1; i <= 2; i++ {
@@ -519,7 +519,7 @@ func TestPurgeMovedRegistration(t *testing.T) {
 			storageSQL(t, pool, "UPDATE users SET is_active=false,deleted_at=now(),purge_started_at=now() WHERE id=$1", id)
 			objects := &purgeObjects{}
 			base := t.TempDir()
-			u := NewUnifiedShadowFS(pool, NewLocalBackend(base), objects.backend(t), "s3", base, nil, nil, 1, 0, "files", "", "")
+			u := NewUnifiedShadowFS(pool, NewLocalBackend(base), objects.backend(t), "s3", base, nil, nil, 0, "files", "", "")
 			key := id + "/track.fit"
 			fileID := registerS3File(t, pool, id, key)
 			objects.objects.Store("files/"+key, true)

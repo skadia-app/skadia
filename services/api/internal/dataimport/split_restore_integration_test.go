@@ -39,7 +39,7 @@ func TestAccountRestoreSplitStreams(t *testing.T) {
 				mustRestoreNoError(t, automation.EnsureSystemArtifacts(ctx, db, id))
 			}
 			dir := t.TempDir()
-			fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+			fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 			service := &importer.Service{DB: db, ShadowFS: fs}
 			const name = "running.fit"
 			divided := mode == "divided" || mode == "interrupted" || mode == "legacy trimmed" || mode == "legacy track"
@@ -105,7 +105,7 @@ func TestAccountRestoreSplitStreams(t *testing.T) {
 			case "missing file":
 				// Keep the restored file reference, but read from an empty volume.
 				empty := t.TempDir()
-				reader := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(empty), nil, "local", empty, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+				reader := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(empty), nil, "local", empty, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 				storage = splitReadFailure{ShadowFS: fs, read: reader.Get}
 			case "database interruption":
 				storage = splitReadFailure{ShadowFS: fs, read: func(context.Context, string, string) (io.ReadCloser, error) {
