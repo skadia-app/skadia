@@ -5430,6 +5430,7 @@
     "restingHr": "Frequenza cardiaca a riposo (bpm)",
     "restingHrPlaceholder": "es. 52",
     "saving": "Salvataggio...",
+    "saveFailed": "Impossibile salvare il tuo profilo",
     "saveProfile": "Salva profilo",
     "trainingZonesTitle": "Zone di allenamento",
     "trainingZonesDescription": "Zone di frequenza cardiaca, Power e velocità specifiche per sport. Importate automaticamente dai file FIT o modificabili manualmente.",

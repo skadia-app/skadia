@@ -1,13 +1,17 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { USER_PROFILE_KEY } from '@/hooks/useUserProfile'
 import type { SportZones } from '@/api/trainingZones'
 import '@/i18n/i18n'
 import { i18n } from '@/i18n/i18n'
 import PhysiologicalProfilePage from './PhysiologicalProfilePage'
+
+const addToast = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
 
 const userPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' as 'metric' | 'imperial' }))
 const updateUserProfileMock = vi.hoisted(() => vi.fn())
@@ -23,7 +27,7 @@ vi.mock('@/api/settings', () => ({
     gender: '',
     height_cm: 178,
     weight_kg: 70,
-    ftp_w: null,
+    ftp_w: 245,
     lthr_bpm: null,
     max_hr_bpm: null,
     resting_hr_bpm: null,
@@ -48,11 +52,12 @@ vi.mock('@/components/zones/ZoneEditor', () => ({
 
 function renderPage(children: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>{children}</MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 describe('PhysiologicalProfilePage units', () => {
@@ -64,6 +69,53 @@ describe('PhysiologicalProfilePage units', () => {
     fetchTrainingZonesMock.mockReset()
     fetchTrainingZonesMock.mockResolvedValue({ sports: [] })
     await i18n.changeLanguage('en')
+  })
+
+  it('sends an explicit null when clearing a threshold', async () => {
+    renderPage(<PhysiologicalProfilePage />)
+    const ftp = await screen.findByDisplayValue('245')
+    fireEvent.change(ftp, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => expect(updateUserProfileMock).toHaveBeenCalled())
+    expect(updateUserProfileMock.mock.calls[0][0].ftp_w).toBeNull()
+  })
+
+  it('refreshes the estimate hint on both charts even without a load job', async () => {
+    const client = renderPage(<PhysiologicalProfilePage />)
+    const keys = ['pmc-extended', 'pmc-split'].map(chart => ['analytics', chart, 'period'])
+    for (const key of keys) client.setQueryData(key, {})
+    const ftp = await screen.findByDisplayValue('245')
+    fireEvent.change(ftp, { target: { value: '200' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => {
+      for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    })
+  })
+
+  it('keeps unsaved changes while showing imported values and submits only the draft', async () => {
+    const client = renderPage(<PhysiologicalProfilePage />)
+    const ftp = await screen.findByDisplayValue('245')
+    fireEvent.change(ftp, { target: { value: '260' } })
+    act(() => {
+      client.setQueryData(USER_PROFILE_KEY, { ftp_w: 255, height_cm: 182 })
+    })
+    await screen.findByDisplayValue('182')
+    expect(ftp).toHaveValue(260)
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => expect(updateUserProfileMock).toHaveBeenCalled())
+    expect(updateUserProfileMock.mock.calls[0][0]).toEqual({ ftp_w: 260 })
+  })
+
+  it('reports a failed save and keeps the threshold for retry', async () => {
+    updateUserProfileMock.mockRejectedValueOnce(new Error('save failed'))
+    renderPage(<PhysiologicalProfilePage />)
+    const ftp = await screen.findByDisplayValue('245')
+    fireEvent.change(ftp, { target: { value: '260' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Could not save your profile', duration: 0 }),
+    )
+    expect(ftp).toHaveValue(260)
   })
 
   it('displays profile weight in user units and stores kg', async () => {

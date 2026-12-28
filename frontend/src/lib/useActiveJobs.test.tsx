@@ -563,6 +563,18 @@ describe('useActiveJobs job transitions', () => {
     },
   )
 
+  it.each(['garmin_import', 'strava_import', 'komoot_import', 'data_import'])(
+    'refreshes the profile and training zones after %s',
+    job_type => {
+      const client = new QueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      invalidateQueriesForCompletedJob(client, makeJob({ job_type }))
+      for (const key of ['user-profile', 'training-zones']) {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+    },
+  )
+
   it('refreshes the training load after a partially failed recompute', async () => {
     const job = makeJob({ job_type: 'stream_recompute', status: 'running' })
     const { invalidateSpy, push } = await setupHook([job])
@@ -689,6 +701,24 @@ describe('useActiveJobs job transitions', () => {
   )
 
   it.each([
+    [true, 'completed', 0],
+    [true, 'failed', 1],
+    [false, 'completed', 1],
+  ] as const)(
+    'reports load jobs according to origin and result (automatic %s, %s)',
+    async (automatic, status, count) => {
+      const job = makeJob({
+        job_type: 'recompute_all_tss',
+        status: 'running',
+        params: automatic ? { automatic: true } : undefined,
+      })
+      const { push } = await setupHook([job])
+      await push([{ ...job, status }])
+      expect(notification).toHaveBeenCalledTimes(count)
+    },
+  )
+
+  it.each([
     ['running', 'completed'],
     ['running', 'failed'],
     ['unseen', 'completed'],
@@ -698,7 +728,7 @@ describe('useActiveJobs job transitions', () => {
     const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
     invalidateSpy.mockClear()
     await push([{ ...job, status }])
-    for (const key of ['analytics', 'calendar-pmc', 'activity', 'activities']) {
+    for (const key of ['analytics', 'calendar-pmc', 'activity', 'activities', 'user-profile', 'training-zones']) {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
     }
   })

@@ -5430,6 +5430,7 @@
     "restingHr": "Ruhepuls (bpm)",
     "restingHrPlaceholder": "z.B. 52",
     "saving": "Speichern...",
+    "saveFailed": "Dein Profil konnte nicht gespeichert werden",
     "saveProfile": "Profil speichern",
     "trainingZonesTitle": "Trainingszonen",
     "trainingZonesDescription": "Sportartspezifische HF-, Power- und Geschwindigkeitszonen. Werden automatisch aus FIT-Dateien importiert oder können manuell bearbeitet werden.",

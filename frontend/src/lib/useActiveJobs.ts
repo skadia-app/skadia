@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
 import { fetchActiveJobs } from '@/api/jobs'
+import { USER_PROFILE_KEY } from '@/hooks/useUserProfile'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
@@ -113,6 +114,10 @@ export function invalidateQueriesForCompletedJob(
     // sport chosen for the group answers their import questions.
     invalidateOpenPairs(queryClient)
     invalidateAfterSportAnswer(queryClient)
+  }
+  if (job.job_type === 'recompute_all_tss' || isActivityImport(job) || job.job_type === 'data_import') {
+    queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY })
+    queryClient.invalidateQueries({ queryKey: ['training-zones'] })
   }
   if (invalidateForFinishedValueJob(queryClient, job, jobs)) return
   if (job.job_type === 'counting_refresh') {
@@ -315,7 +320,10 @@ const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set([
  */
 function endsSilently(job: ActiveJob): boolean {
   return (
-    RESTARTED_JOB_TYPES.has(job.job_type) || (job.job_type === 'fusion_queue_compute' && job.status === 'completed')
+    RESTARTED_JOB_TYPES.has(job.job_type) ||
+    (job.status === 'completed' &&
+      (job.job_type === 'fusion_queue_compute' ||
+        (job.job_type === 'recompute_all_tss' && job.params?.automatic === true)))
   )
 }
 

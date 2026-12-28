@@ -9,6 +9,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import ZoneEditorCard from '@/components/zones/ZoneEditor'
 import { fitSportLabel } from '@/components/zones/fitSportLabel'
 import { USER_PROFILE_KEY, useUserProfile } from '@/hooks/useUserProfile'
+import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { weightFromDisplayValue, weightInputUnit, weightToDisplayValue } from '@/lib/units'
 
@@ -17,6 +18,7 @@ const sportTabKey = (s: SportZones) => `${s.sport}:${s.sub_sport}`
 export default function PhysiologicalProfilePage() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const { addToast } = useToast()
   const { options: unitOptions } = useUnitFormatters()
 
   const { data: profile } = useUserProfile()
@@ -35,29 +37,34 @@ export default function PhysiologicalProfilePage() {
     }
   }, [zonesData, activeSportTab])
 
-  const [profileForm, setProfileForm] = useState<Partial<UserProfile>>({})
-
-  useEffect(() => {
-    if (profile) {
-      setProfileForm({
-        birth_date: profile.birth_date ?? undefined,
-        gender: profile.gender,
-        height_cm: profile.height_cm ?? undefined,
-        weight_kg: profile.weight_kg ?? undefined,
-        ftp_w: profile.ftp_w ?? undefined,
-        lthr_bpm: profile.lthr_bpm ?? undefined,
-        max_hr_bpm: profile.max_hr_bpm ?? undefined,
-        resting_hr_bpm: profile.resting_hr_bpm ?? undefined,
-      })
-    }
-  }, [profile])
+  // An import can refresh the profile while the user is editing it.
+  // Keep the draft separate and submit only the fields the user touched.
+  const [draft, setDraft] = useState<Partial<UserProfile>>({})
+  const profileForm = { ...profile, ...draft }
 
   const profileMutation = useMutation({
     mutationFn: updateUserProfile,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY })
-      // Sports without their own FTP use that of the profile.
-      queryClient.invalidateQueries({ queryKey: ['training-zones'] })
+    onError: () => {
+      addToast({ type: 'error', title: t('physiologicalProfile.saveFailed'), duration: 0 })
+    },
+    onSuccess: async (_, submitted) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY }),
+        // Replacing an estimate with the same value changes the chart hint
+        // without starting a load job.
+        queryClient.invalidateQueries({ queryKey: ['analytics', 'pmc-extended'] }),
+        queryClient.invalidateQueries({ queryKey: ['analytics', 'pmc-split'] }),
+        // Sports without their own FTP use that of the profile.
+        queryClient.invalidateQueries({ queryKey: ['training-zones'] }),
+      ])
+      setDraft(current => {
+        if (current === submitted) return {}
+        const remaining = { ...current }
+        for (const key of Object.keys(submitted) as (keyof UserProfile)[]) {
+          if (current[key] === submitted[key]) delete remaining[key]
+        }
+        return remaining
+      })
     },
   })
 
@@ -103,7 +110,7 @@ export default function PhysiologicalProfilePage() {
             <input
               type="date"
               value={profileForm.birth_date ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, birth_date: e.target.value || undefined }))}
+              onChange={e => setDraft(f => ({ ...f, birth_date: e.target.value || null }))}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
             />
             {profileForm.birth_date && (
@@ -123,7 +130,7 @@ export default function PhysiologicalProfilePage() {
             </label>
             <select
               value={profileForm.gender ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, gender: e.target.value as any }))}
+              onChange={e => setDraft(f => ({ ...f, gender: e.target.value as any }))}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
             >
               <option value="">{t('physiologicalProfile.genderOptions.unspecified')}</option>
@@ -149,7 +156,7 @@ export default function PhysiologicalProfilePage() {
               step="0.1"
               value={displayedWeight}
               onChange={e =>
-                setProfileForm(f => ({
+                setDraft(f => ({
                   ...f,
                   weight_kg: e.target.value
                     ? weightFromDisplayValue(parseFloat(e.target.value), unitOptions.units)
@@ -172,7 +179,7 @@ export default function PhysiologicalProfilePage() {
               max="250"
               value={profileForm.height_cm ?? ''}
               onChange={e =>
-                setProfileForm(f => ({ ...f, height_cm: e.target.value ? parseInt(e.target.value) : undefined }))
+                setDraft(f => ({ ...f, height_cm: e.target.value ? parseInt(e.target.value) : undefined }))
               }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.heightPlaceholder')}
@@ -192,9 +199,7 @@ export default function PhysiologicalProfilePage() {
               min="0"
               max="1000"
               value={profileForm.ftp_w ?? ''}
-              onChange={e =>
-                setProfileForm(f => ({ ...f, ftp_w: e.target.value ? parseInt(e.target.value) : undefined }))
-              }
+              onChange={e => setDraft(f => ({ ...f, ftp_w: e.target.value ? parseInt(e.target.value) : null }))}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.ftpPlaceholder')}
             />
@@ -213,9 +218,7 @@ export default function PhysiologicalProfilePage() {
               min="0"
               max="250"
               value={profileForm.lthr_bpm ?? ''}
-              onChange={e =>
-                setProfileForm(f => ({ ...f, lthr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
-              }
+              onChange={e => setDraft(f => ({ ...f, lthr_bpm: e.target.value ? parseInt(e.target.value) : null }))}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.lthrPlaceholder')}
             />
@@ -231,9 +234,7 @@ export default function PhysiologicalProfilePage() {
               min="0"
               max="250"
               value={profileForm.max_hr_bpm ?? ''}
-              onChange={e =>
-                setProfileForm(f => ({ ...f, max_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
-              }
+              onChange={e => setDraft(f => ({ ...f, max_hr_bpm: e.target.value ? parseInt(e.target.value) : null }))}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.optional')}
             />
@@ -261,7 +262,7 @@ export default function PhysiologicalProfilePage() {
               max="120"
               value={profileForm.resting_hr_bpm ?? ''}
               onChange={e =>
-                setProfileForm(f => ({ ...f, resting_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
+                setDraft(f => ({ ...f, resting_hr_bpm: e.target.value ? parseInt(e.target.value) : null }))
               }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.restingHrPlaceholder')}
@@ -271,7 +272,7 @@ export default function PhysiologicalProfilePage() {
 
         <div className="flex justify-end">
           <button
-            onClick={() => profileMutation.mutate(profileForm)}
+            onClick={() => profileMutation.mutate(draft)}
             disabled={profileMutation.isPending}
             className="cursor-pointer px-4 py-2 text-sm font-medium rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
