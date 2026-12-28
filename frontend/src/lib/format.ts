@@ -1,5 +1,4 @@
 import { i18n } from '@/i18n/i18n'
-import { parseLocalISO } from '@/lib/dateUtils'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { cachedNumberFormat } from '@/lib/numberFormat'
 import { formatDisplayNumber } from '@/lib/units'
@@ -203,9 +202,9 @@ export function fmtDateMedium(value: DateInput, timezone?: string | null, locale
  * Example in en-US: "Mar 28"
  */
 export function fmtDay(day: string, locale?: string): string {
-  const date = parseLocalISO(day)
-  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
-  return fmtDate(date, { day: 'numeric', month: 'short', year }, undefined, locale)
+  const date = new Date(day)
+  const year = date.getUTCFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return fmtDate(date, { day: 'numeric', month: 'short', year }, 'UTC', locale)
 }
 
 /**

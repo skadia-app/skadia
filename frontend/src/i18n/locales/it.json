@@ -5844,6 +5844,7 @@
       "savedFilters": "Filtri salvati",
       "deletePreset": "Elimina preset",
       "period": "Periodo",
+      "datePresetLoadError": "Impossibile caricare il periodo preimpostato. Selezionalo di nuovo o inserisci direttamente le date.",
       "distanceKm": "Distanza (km)",
       "elevationM": "Dislivello (m)",
       "heartRateBpm": "Frequenza cardiaca (bpm)",

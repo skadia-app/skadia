@@ -5844,6 +5844,7 @@
       "savedFilters": "Saved filters",
       "deletePreset": "Delete preset",
       "period": "Period",
+      "datePresetLoadError": "The preset period could not be loaded. Select the preset again or enter the dates directly.",
       "distanceKm": "Distance (km)",
       "elevationM": "Elevation gain (m)",
       "heartRateBpm": "Heart rate (bpm)",

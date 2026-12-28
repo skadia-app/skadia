@@ -85,6 +85,7 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   await i18n.changeLanguage(language)
 })
 
@@ -142,6 +143,32 @@ it.each<[string, ComponentType, unknown]>([
   }
   expect(axisLabel.formatter('2020-06-27')).toBe('27. Juni 2020')
   expect(axisPointer.label.formatter({ value: '2020-06-27' })).toBe('27. Juni 2020')
+})
+
+it.each(['America/Los_Angeles', 'Asia/Kathmandu'])('keeps the volume and zone group dates in %s', async zone => {
+  vi.stubEnv('TZ', zone)
+  expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(
+    Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone,
+  )
+  await i18n.changeLanguage('en')
+  const periods = ['0001-01-01', '2019-12-30', '2020-03-01']
+  const labels = ['Jan 1, 1', 'Dec 30, 2019', 'Mar 1, 2020']
+
+  for (const [Chart, points] of [
+    [TrainingVolumeChart, periods.map(period => ({ period, sport_type: 'cycling', value: 1000, period_total: 1000 }))],
+    [ZoneDistributionChart, periods.map(period => ({ period, zone_index: 1, total_seconds: 9000 }))],
+  ] as const) {
+    show(Chart, points)
+    const { data, axisLabel, axisPointer } = axis('xAxis') as unknown as {
+      data: string[]
+      axisLabel: { formatter: (day: string) => string }
+      axisPointer: { label: { formatter: (p: { value: string }) => string } }
+    }
+    expect(data).toEqual(periods)
+    expect(data.map(day => axisLabel.formatter(day))).toEqual(labels)
+    expect(data.map(value => axisPointer.label.formatter({ value }))).toEqual(labels)
+    cleanup()
+  }
 })
 
 it('writes the numbers of the projection in the app language in its tooltip', () => {
