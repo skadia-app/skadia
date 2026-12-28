@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -79,6 +80,7 @@ type Handler struct {
 	Config             *HandlerConfig           // Handler configuration
 	Reencrypt          *reencrypt.Service       // stores credentials again with the current key
 	ImportService      *importer.Service        // shared post-processing pipeline
+	ML                 *ml.Client               // calls the ML service; set at startup
 	AIBrokerHTTPClient *http.Client             // optional test override; production uses SSRF-protected client
 	GraphManager       *routing.GraphManager    // nil when routing graph is not configured
 	MartinBaseURL      string                   // tile server base URL for the tile proxy; empty = http://martin:3000

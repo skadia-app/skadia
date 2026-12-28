@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -168,13 +169,13 @@ func TestReadonlyReadersNeedNoSQLAreas(t *testing.T) {
 	if err := db.ReadonlyPool.QueryRow(t.Context(), `SELECT current_user`).Scan(&role); err != nil || role != dbrole.ForDatabase(dbrole.Readonly, db.Pool.Config().ConnConfig.Database) {
 		t.Fatalf("the readonly pool reads as %q (%v)", role, err)
 	}
-	ml := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": photoSearchVector(), "dim": 1152})
 	}))
-	defer ml.Close()
+	defer mlServer.Close()
 
 	gateway := NewGateway(catalogTestRegistry(), &Deps{
-		DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db), Access: grantedAccess(), MLBaseURL: ml.URL,
+		DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db), Access: grantedAccess(), ML: ml.NewClient(mlServer.URL),
 	})
 	for _, tc := range []struct{ area, tool, args, want string }{
 		{"activities", "query_activities", `{"date_from":"2026-05-01","limit":10}`, "Synthetic lake tour"},

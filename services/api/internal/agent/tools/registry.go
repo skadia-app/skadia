@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 )
 
 var ErrWriteToolRequiresEnvelope = errors.New("write tool requires execution envelope")
@@ -175,7 +176,7 @@ type Deps struct {
 	DB                 *database.DB
 	Readonly           *pgxpool.Pool
 	ActivitySync       *activitysync.Reconciler
-	MLBaseURL          string
+	ML                 *ml.Client
 	BRouterURL         string
 	BRouterSegmentsDir string
 	BRouterProfilesDir string

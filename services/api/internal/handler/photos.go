@@ -1,10 +1,6 @@
 package handler
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -97,14 +93,9 @@ func (h *Handler) SearchPhotos(w http.ResponseWriter, r *http.Request) {
 		limit = l
 	}
 
-	var embedding []float32
-	if h.Config != nil && h.Config.MLServiceURL != "" {
-		vec, err := fetchPhotoTextEmbedding(r.Context(), h.Config.MLServiceURL, q)
-		if err != nil {
-			slog.Warn("photo search: text embedding failed, falling back to title-only", "error", err)
-		} else {
-			embedding = vec
-		}
+	embedding, err := h.ML.EmbedText(r.Context(), q)
+	if err != nil {
+		slog.Warn("photo search: text embedding failed, falling back to title-only", "error", err)
 	}
 
 	results, err := h.DB.SearchPhotos(r.Context(), userID, embedding, q, limit)
@@ -130,38 +121,6 @@ func (h *Handler) SearchPhotos(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, results)
-}
-
-// fetchPhotoTextEmbedding ruft POST /embed/text beim ML-Service auf.
-func fetchPhotoTextEmbedding(ctx context.Context, mlURL, text string) ([]float32, error) {
-	body, _ := json.Marshal(map[string]string{"text": text})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mlURL+"/embed/text", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ml service returned %d", resp.StatusCode)
-	}
-
-	var result struct {
-		Embedding []float32 `json:"embedding"`
-		Dim       int       `json:"dim"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-	if result.Dim != 1152 {
-		return nil, fmt.Errorf("unexpected embedding dim %d", result.Dim)
-	}
-	return result.Embedding, nil
 }
 
 // fillFeedPhotoURLs setzt ThumbURL/PreviewURL/FullURL anhand der Photo-ID.

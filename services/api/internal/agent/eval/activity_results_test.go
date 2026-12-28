@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -232,7 +233,7 @@ func titleRuntime(t *testing.T, pool *pgxpool.Pool, seed testdb.Outings) *tools.
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": v, "dim": len(v)})
 	}))
 	t.Cleanup(server.Close)
-	runtime.Deps.MLBaseURL = server.URL
+	runtime.Deps.ML = ml.NewClient(server.URL)
 	return runtime
 }
 

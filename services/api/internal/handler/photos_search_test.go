@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -20,7 +21,7 @@ func TestSearchPhotosByContent(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title = 'Hut tour' WHERE id = $1`, activityID); err != nil {
 		t.Fatalf("set title: %v", err)
 	}
-	vector := make([]float32, 1152)
+	vector := make([]float32, ml.PhotoEmbeddingDim)
 	vector[0], vector[1] = 0.6, -0.8
 	var photoID string
 	if err := pool.QueryRow(t.Context(), `
@@ -38,11 +39,11 @@ func TestSearchPhotosByContent(t *testing.T) {
 	}))
 	t.Cleanup(failing.Close)
 
-	search := func(mlURL string, query string) string {
+	search := func(client *ml.Client, query string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/photos/search?q="+query, nil)
 		rec := httptest.NewRecorder()
-		(&Handler{DB: db, Config: &HandlerConfig{MLServiceURL: mlURL}}).SearchPhotos(rec, req.WithContext(withUserAndAdmin(req.Context(), userID, false)))
+		(&Handler{DB: db, ML: client}).SearchPhotos(rec, req.WithContext(withUserAndAdmin(req.Context(), userID, false)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body=%s", rec.Code, rec.Body)
 		}
@@ -59,10 +60,10 @@ func TestSearchPhotosByContent(t *testing.T) {
 		}
 	}
 
-	requirePhoto(search(working.URL, "lake"), "clip")
-	requirePhoto(search(failing.URL, "hut"), "title")
-	requirePhoto(search("", "hut"), "title")
-	if body := search(failing.URL, "lake"); body != "[]" {
+	requirePhoto(search(ml.NewClient(working.URL), "lake"), "clip")
+	requirePhoto(search(ml.NewClient(failing.URL), "hut"), "title")
+	requirePhoto(search(nil, "hut"), "title")
+	if body := search(ml.NewClient(failing.URL), "lake"); body != "[]" {
 		t.Fatalf("body without matches = %s, want an empty list", body)
 	}
 }
