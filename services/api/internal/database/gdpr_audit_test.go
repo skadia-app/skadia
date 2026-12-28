@@ -21,6 +21,9 @@ type gdprAuditTestTx struct {
 	statements      []string
 }
 
+// The statement recorder has no physical connection or bound session.
+func (*gdprAuditTestTx) Conn() *pgx.Conn { return nil }
+
 func (tx *gdprAuditTestTx) record(sql string, args []any) error {
 	tx.t.Helper()
 	tx.statements = append(tx.statements, sql)

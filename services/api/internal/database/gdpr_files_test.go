@@ -191,9 +191,14 @@ func TestPurgeStopsWhenSegmentVersionsCannotBeTransferred(t *testing.T) {
 	}
 	defer tx.Rollback(t.Context())
 	var phases []string
-	err = deleteUserRouteDependentsTx(t.Context(), tx, "00000000-0000-4000-8000-000000000123", func(phase, _ string) {
+	var detail string
+	err = deleteUserDependentsTx(t.Context(), tx, "00000000-0000-4000-8000-000000000123", func(phase, msg string) {
 		phases = append(phases, phase)
+		detail = msg
 	})
+	if err == nil || errors.Unwrap(err) == nil || detail != errors.Unwrap(err).Error() {
+		t.Fatalf("failure detail %q, error %v", detail, err)
+	}
 	if err == nil || !slices.Equal(phases, []string{"phase2_segment_versions"}) {
 		t.Fatalf("err=%v, recorded phases=%v", err, phases)
 	}

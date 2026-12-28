@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
@@ -193,6 +194,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 // the candidate list became stale. Explicit single-user purges retain their
 // existing behavior of accepting any account marked for deletion.
 func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup func(ctx context.Context, userID string) error, onlyExpired bool) error {
+	ctx = dbaccount.As(ctx, userID)
 	startedAt := time.Now()
 	slog.Info("GDPR purge starting", "user_id", userID)
 
@@ -392,13 +394,20 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: insert completed audit event: %w", err)
 	}
 
-	if err := anonymizeUserAgentAuditTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+	if err := purgeSharedTx(ctx, tx, recordPurgeFailure, func(ctx context.Context, record func(string, string)) error {
+		return anonymizeUserAgentAuditTx(ctx, tx, userID, record)
+	}); err != nil {
 		return err
 	}
 
 	// DELETE user — CASCADE handles all remaining dependent tables. The
 	// auth_audit_log row inserted above is preserved via ON DELETE SET NULL.
-	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
+	if dbaccount.Bound(tx) {
+		_, err = tx.Exec(ctx, `SELECT public.skadia_finish_account_deletion()`)
+	} else {
+		_, err = tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
+	}
+	if err != nil {
 		recordPurgeFailure("phase2_delete_user", err.Error())
 		return fmt.Errorf("GDPR: delete user: %w", err)
 	}
@@ -459,7 +468,8 @@ func deleteUserDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recor
 		slog.Warn("GDPR: delete segment_efforts by user_id failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}
 
-	userPublicationWhere := `
+	if err := purgeSharedTx(ctx, tx, recordPurgeFailure, func(ctx context.Context, recordPurgeFailure func(string, string)) error {
+		userPublicationWhere := `
 		actor_user_id = $1
 		OR route_id IN (SELECT id FROM planned_routes WHERE user_id = $1)
 		OR route_snapshot_id IN (
@@ -468,29 +478,36 @@ func deleteUserDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recor
 		)
 		OR course_segment_id IN (SELECT id FROM segments WHERE created_by = $1)
 	`
-	userAccessScopeWhere := `owner_user_id = $1 OR created_by = $1`
+		userAccessScopeWhere := `owner_user_id = $1 OR created_by = $1`
 
-	changedCollections, err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure)
-	if err != nil {
+		changedCollections, err := deleteUserTargetAccessTx(ctx, tx, userID, userPublicationWhere, recordPurgeFailure)
+		if err != nil {
+			return err
+		}
+
+		if err := deleteUserTargetOverlaysTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+			return err
+		}
+
+		if err := deleteUserTargetObjectsTx(ctx, tx, userID, changedCollections, recordPurgeFailure); err != nil {
+			return err
+		}
+
+		if err := deleteUserRoutePublicationsTx(ctx, tx, userID, userPublicationWhere, userAccessScopeWhere, recordPurgeFailure); err != nil {
+			return err
+		}
+
+		if err := transferSharedVersionsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
+			return err
+		}
+
+		return nil
+	}); err != nil {
 		return err
 	}
-
-	if err := deleteUserTargetOverlaysTx(ctx, tx, userID, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	if err := deleteUserTargetObjectsTx(ctx, tx, userID, changedCollections, recordPurgeFailure); err != nil {
-		return err
-	}
-
-	if err := deleteUserRoutePublicationsTx(ctx, tx, userID, userPublicationWhere, userAccessScopeWhere, recordPurgeFailure); err != nil {
-		return err
-	}
-
 	if err := deleteUserRouteDependentsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
 		return err
 	}
-
 	// heatmap_trail_matches: user_id REFERENCES users(id) — NO ACTION.
 	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_trail_matches WHERE user_id = $1`, userID); err != nil {
 		slog.Warn("GDPR: delete heatmap_trail_matches failed", "user_id", userID, "reason", importdiag.LogReason(err))
@@ -517,4 +534,20 @@ func (db *DB) purgeTargetIDs(ctx context.Context, what, query, userID string) ([
 		return nil, fmt.Errorf("read %s: %w", what, err)
 	}
 	return ids, nil
+}
+
+// Finish the savepoint before reporting a failure. The reporter rolls
+// back the enclosing transaction and writes the result on a fresh connection.
+func purgeSharedTx(ctx context.Context, tx pgx.Tx, record func(string, string), fn func(context.Context, func(string, string)) error) error {
+	phase, detail := "phase2_shared", ""
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Removal, func(ctx context.Context) error {
+		return fn(ctx, func(name, msg string) { phase, detail = name, msg })
+	})
+	if err != nil {
+		if detail == "" {
+			detail = err.Error()
+		}
+		record(phase, detail)
+	}
+	return err
 }

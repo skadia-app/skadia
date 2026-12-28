@@ -28,7 +28,6 @@ internal/database/database.go openServerPool:InstallMaps
 internal/database/database.go openServerPool:InstallSetup
 internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
-internal/database/gdpr_audit.go anonymizeUserAgentAuditTx:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
 internal/dataimport/inserter.go setImportUserRLS:app.current_user_id

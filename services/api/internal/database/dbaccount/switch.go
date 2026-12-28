@@ -163,6 +163,9 @@ type session struct {
 }
 
 func sessionOf(conn *pgx.Conn) *session {
+	if conn == nil {
+		return nil
+	}
 	state, _ := conn.PgConn().CustomData()[boundKey].(*session)
 	return state
 }

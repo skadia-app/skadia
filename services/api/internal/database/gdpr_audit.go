@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // startUserPurge writes the mandatory audit event and tracking row while the
@@ -60,9 +61,11 @@ func anonymizeUserAgentAuditTx(ctx context.Context, tx pgx.Tx, userID string, re
 	// agent_audit_log is preserved as a system audit trail, but write-tool args
 	// and result details can contain user data. Anonymize only this user's rows
 	// before deleting users so we do not rely on a broad post-FK SET NULL update.
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, userID); err != nil {
-		recordPurgeFailure("phase2_agent_audit_rls_context", err.Error())
-		return fmt.Errorf("GDPR: set agent audit RLS context: %w", err)
+	if !dbaccount.Bound(tx) {
+		if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
+			recordPurgeFailure("phase2_agent_audit_rls_context", err.Error())
+			return fmt.Errorf("GDPR: set agent audit RLS context: %w", err)
+		}
 	}
 	var agentAuditRows int64
 	if err := tx.QueryRow(ctx,
