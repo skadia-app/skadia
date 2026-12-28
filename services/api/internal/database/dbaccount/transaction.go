@@ -9,6 +9,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func policyOf(tx pgx.Tx) *Switch {
+	if st := sessionOf(tx.Conn()); st != nil {
+		return st.policy
+	}
+	return nil
+}
+
+// InSystem runs a transaction callback for a component that receives
+// only the transaction. Its owning pool supplies the binding policy.
+func InSystem(ctx context.Context, tx pgx.Tx, p Purpose, fn func(context.Context) error) error {
+	return policyOf(tx).InSystem(ctx, tx, p, fn)
+}
+
 // InSystem gives one part of an open transaction the rights of p. Use
 // the supplied context for every statement in that part.
 func (s *Switch) InSystem(ctx context.Context, tx pgx.Tx, p Purpose, fn func(context.Context) error) error {
@@ -32,6 +45,10 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 	have := state.current
 	next := change(have.replace(ctx))
 	want := wanted(next)
+	if have.login() && (have.base != structureLogin || want.purpose != Maps) {
+		s.report("login scope change")
+		return ErrIdentity
+	}
 	if want.err != nil {
 		s.report("invalid identity")
 		return want.err
@@ -59,9 +76,12 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Context, fn func(context.Context) error) (err error) {
 	conn, s, have, want := tx.Conn(), state.policy, state.current, wanted(next)
 	// An unmarked transaction can already carry a local account setting.
-	var previous string
-	if have.base == "" {
-		if err := tx.QueryRow(ctx, "SELECT COALESCE(current_setting('app.current_user_id',true),'')").Scan(&previous); err != nil {
+	var previous [5]string
+	if have.base == "" || have.login() {
+		if err := tx.QueryRow(ctx, `SELECT current_setting('role'),current_setting('search_path'),
+  COALESCE(current_setting('app.current_user_id',true),''),
+  COALESCE(current_setting('app.admin',true),''),
+  COALESCE(current_setting('app.link_token_hash',true),'')`).Scan(&previous[0], &previous[1], &previous[2], &previous[3], &previous[4]); err != nil {
 			return err
 		}
 	}
@@ -98,14 +118,28 @@ func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Conte
 		_ = conn.Close(context.WithoutCancel(ctx))
 		return err
 	}
-	if previous != "" {
+	if have.base == "" || have.login() {
 		state.current = have
-		if err = s.SetLocal(restore, tx, "app.current_user_id", previous); err != nil {
+		// Restore as the login, before returning to a possibly restricted role.
+		if _, err = tx.Exec(restore, `SELECT pg_catalog.set_config('search_path',$1,true),
+   pg_catalog.set_config('app.current_user_id',$2,true),
+   pg_catalog.set_config('app.admin',$3,true),
+   pg_catalog.set_config('app.link_token_hash',$4,true)`, previous[1], previous[2], previous[3], previous[4]); err != nil {
 			return err
+		}
+		if previous[0] != "none" {
+			if _, err = tx.Exec(restore, "SET LOCAL ROLE "+pgx.Identifier{previous[0]}.Sanitize()); err != nil {
+				return err
+			}
 		}
 	}
 	finish = sp.Commit
 	return nil
+}
+
+// SetLocal uses the transaction's binding policy.
+func SetLocal(ctx context.Context, tx pgx.Tx, name, value string) error {
+	return policyOf(tx).SetLocal(ctx, tx, name, value)
 }
 
 // SetLocal accepts only transaction settings used by database operations.
@@ -116,8 +150,11 @@ func (s *Switch) SetLocal(ctx context.Context, tx pgx.Tx, name, value string) er
 	if err != nil {
 		return err
 	}
+	if conn.PgConn().TxStatus() == 'E' {
+		return pgx.ErrTxCommitRollback
+	}
 	if conn.PgConn().TxStatus() != 'T' {
-		return ErrInvalid
+		return pgx.ErrTxClosed
 	}
 	switch name {
 	case "app.current_user_id":
@@ -134,12 +171,34 @@ func (s *Switch) SetLocal(ctx context.Context, tx pgx.Tx, name, value string) er
 		"skadia.tag_rename_in_progress", "skadia.restore_counting", "skadia.workshop_projection_owner",
 		"skadia.activity_detail_id", "skadia.activity_measurement_id", "skadia.activity_measurement_mode",
 		"skadia.skip_rgm_cleanup", "skadia.worker_id", "work_mem", "timescaledb.max_tuples_decompressed_per_dml_transaction", "app.sql_agent_areas":
-	default:
+	case "role", "app.admin", "app.link_token_hash", "search_path", "session_authorization":
 		if !s.off() {
 			s.report("invalid transaction setting")
 		}
 		return ErrInvalid
+	default:
+		return errors.New("unknown local database setting")
 	}
+	return setLocal(ctx, tx, name, value)
+}
+
+// Bound reports whether a connection uses a managed search path.
+func Bound(tx interface{ Conn() *pgx.Conn }) bool {
+	st := sessionOf(tx.Conn())
+	return st != nil && st.current.base != ""
+}
+
+// PrepareMapImport pins the legacy import path. A bound transaction
+// already has its fixed path, including the public schema.
+func PrepareMapImport(ctx context.Context, tx pgx.Tx) error {
+	if st := sessionOf(tx.Conn()); st != nil && st.current.base != structureLogin && Bound(tx) {
+		return nil
+	}
+	return setLocal(ctx, tx, "search_path", "public")
+}
+
+func setLocal(ctx context.Context, tx pgx.Tx, name, value string) error {
+	conn := tx.Conn()
 	if strings.ContainsRune(value, 0) {
 		return ErrInvalid
 	}
@@ -148,5 +207,28 @@ func (s *Switch) SetLocal(ctx context.Context, tx pgx.Tx, name, value string) er
 		return err
 	}
 	_, err = tx.Exec(ctx, "SET LOCAL "+name+" = '"+escaped+"'")
+	return err
+}
+
+// AccountBound verifies a request scope before replacing legacy login setup.
+func (s *Switch) AccountBound(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	st, err := s.checkedSession(ctx, tx.Conn())
+	if err != nil || s.off() || st.current.base == "" {
+		return false, err
+	}
+	if id != st.current.account {
+		s.report("request account mismatch")
+		return false, ErrIdentity
+	}
+	return true, nil
+}
+
+// SetAccount keeps the existing transaction-local setting for login sessions.
+// Managed transactions must already belong to this account.
+func SetAccount(ctx context.Context, tx pgx.Tx, id string) error {
+	if st := sessionOf(tx.Conn()); st != nil && st.current.base != "" {
+		return st.policy.SetLocal(ctx, tx, "app.current_user_id", id)
+	}
+	_, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", id)
 	return err
 }

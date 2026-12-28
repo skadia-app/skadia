@@ -11,7 +11,7 @@ import (
 // EnsureRequiredIndexes the procedure skips tables that do not exist and
 // entries an equivalent valid index already satisfies (a unique index also
 // serves a non-unique entry), and rebuilds an invalid index under the
-// entry's name; the script pins the search path first. A missing column,
+// entry's name. A missing column,
 // type or operator class raises a notice and a unique index over duplicate
 // values a warning; neither stops the script. The committed copy
 // (required_indexes.sql) can be run by hand with psql; `api ensure-osm-indexes
@@ -30,11 +30,6 @@ func renderRequiredIndexesSQL(schema string, entries []RequiredIndex) string {
 -- that do not exist and indexes with an equivalent valid index under any
 -- name are skipped.
 
--- Index definitions name types and operator classes unqualified.
-DO $osm_index$ BEGIN
-  PERFORM set_config('search_path', (` + strings.TrimPrefix(indexSearchPathSQL, "SELECT ") + `), false);
-END $osm_index$;
-
 CREATE OR REPLACE PROCEDURE pg_temp.skadia_ensure_osm_index(
   p_schema text, p_table text, p_name text, p_unique boolean, p_body text)
 LANGUAGE plpgsql AS $osm_index$
@@ -44,6 +39,7 @@ BEGIN
   IF rel IS NULL THEN
     RETURN;
   END IF;
+  p_body := ` + resolvedIndexBody("p_body") + `;
   IF EXISTS (
     SELECT 1 FROM pg_index i
     WHERE i.indrelid = rel AND i.indisvalid AND (i.indisunique OR NOT p_unique)

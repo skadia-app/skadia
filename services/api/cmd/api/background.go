@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -74,7 +75,7 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 		// The purge deletes files of a local store: only a worker that
 		// mounts the library may run it.
 		purgeNeedsLibrary:   cfg.LibraryBasePath != "" || cfg.StorageBackend == "local",
-		osmIndexes:          runOSMRequiredIndexes(db.Pool),
+		osmIndexes:          runOSMRequiredIndexes(db.MapPool()),
 		osmIndexMaintenance: cfg.OSMIndexMaintenance,
 		deviceOrphanCleanup: h.CleanupOrphanDevices,
 		idempotencyKeys:     runIdempotencyKeyCleanup(db),
@@ -171,13 +172,13 @@ func cleanupImportDirs() {
 
 func recalculatePMC(ctx context.Context, db *database.DB, pmcService *pmc.Service) {
 	time.Sleep(2 * time.Second)
-	userIDs, err := db.ListActiveUserIDs(ctx)
+	userIDs, err := db.ListActiveUserIDs(dbaccount.System(ctx, dbaccount.Upkeep))
 	if err != nil {
 		slog.Warn("startup PMC recalc: failed to list users", "error", err)
 		return
 	}
 	for _, uid := range userIDs {
-		if err := pmcService.RecalculatePMC(ctx, uid, time.Now()); err != nil {
+		if err := pmcService.RecalculatePMC(dbaccount.As(ctx, uid), uid, time.Now()); err != nil {
 			slog.Warn("startup PMC recalc failed", "user_id", uid, "error", err)
 		}
 	}
@@ -198,7 +199,7 @@ func startHotfolderWatchers(ctx context.Context, cfg *config.Config, h *handler.
 	wm := shadowfs.NewWatcherManager(h.ShadowFSConfig.HotfolderPath, upload, h.Settings)
 	h.WatcherManager = wm
 	authHandler.WatcherManager = wm
-	wm.SyncUsers(ctx, db)
+	wm.SyncUsers(dbaccount.System(ctx, dbaccount.Upkeep), db)
 	shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

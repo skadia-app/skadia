@@ -176,6 +176,8 @@ const (
 
 // Definition is one task of the catalogue (§4.2).
 type Definition struct {
+	// Keep progress updates on the pool holding this task’s session locks.
+	MapProgress       bool                                        `json:"-"`
 	Key               string                                      // unique, dotted
 	JobType           string                                      // background_jobs.job_type; defaults to Key
 	Scope             string                                      // "system" | "user"

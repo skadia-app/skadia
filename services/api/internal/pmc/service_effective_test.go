@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -55,7 +56,7 @@ type effRunEnv struct {
 func newEffRunEnv(t *testing.T) *effRunEnv {
 	t.Helper()
 	pool := testdb.Open(t)
-	e := &effRunEnv{ctx: context.Background(), db: &database.DB{Pool: pool}}
+	e := &effRunEnv{ctx: context.Background(), db: strictDB(t)}
 	e.svc = &Service{DB: e.db}
 	name := "pmc-effective-" + uuid.NewString()
 	if err := pool.QueryRow(e.ctx, `
@@ -79,6 +80,7 @@ func newEffRunEnv(t *testing.T) *effRunEnv {
 		e.user, start, e.end, effRunLen).Scan(&e.id); err != nil {
 		t.Fatalf("insert activity: %v", err)
 	}
+	e.ctx = dbaccount.As(e.ctx, e.user)
 	if err := e.db.InsertStreams(e.ctx, e.id, e.pts); err != nil {
 		t.Fatalf("insert streams: %v", err)
 	}

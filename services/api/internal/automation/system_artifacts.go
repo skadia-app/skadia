@@ -22,7 +22,9 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -311,7 +313,7 @@ func EnsureSystemArtifactsTx(ctx context.Context, tx pgx.Tx, userID string) erro
 	if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
 		return fmt.Errorf("lock system artifact lifecycle: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return fmt.Errorf("set system artifact RLS context: %w", err)
 	}
 	for _, t := range SystemTags {
@@ -386,6 +388,7 @@ func EnsureSystemArtifactsTx(ctx context.Context, tx pgx.Tx, userID string) erro
 // failed user's version stays below SystemArtifactsVersion so the next sweep
 // retries them.
 func EnsureSystemArtifactsForAllUsers(ctx context.Context, db *database.DB) error {
+	ctx = dbaccount.System(ctx, dbaccount.Upkeep)
 	lock, err := dbutil.TrySessionLock(ctx, db.Pool, sweepAdvisoryLockKey, "system artifacts sweep")
 	if err != nil {
 		return err
@@ -396,46 +399,74 @@ func EnsureSystemArtifactsForAllUsers(ctx context.Context, db *database.DB) erro
 	}
 	defer lock.Unlock()
 
-	const batchSize = 1000
 	var failed, processed int
 	lastID := ""
 	for {
-		rows, err := db.Pool.Query(ctx, `
-			SELECT id::text FROM users
-			WHERE system_artifacts_version < $1
-			  AND ($3 = '' OR id > $3::uuid)
-			ORDER BY id
-			LIMIT $2`, SystemArtifactsVersion, batchSize, lastID)
+		batch, err := staleArtifactUsers(ctx, db, lastID)
 		if err != nil {
-			return fmt.Errorf("query stale users: %w", err)
-		}
-		var batch []string
-		for rows.Next() {
-			var uid string
-			if err := rows.Scan(&uid); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan user id: %w", err)
-			}
-			batch = append(batch, uid)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("read stale users: %w", err)
+			return err
 		}
 		if len(batch) == 0 {
 			break
 		}
-		for _, uid := range batch {
-			lastID = uid
-			if err := EnsureSystemArtifacts(ctx, db, uid); err != nil {
-				slog.Warn("ensure system artifacts failed (non-fatal)",
-					"user_id", uid, "error", err)
-				failed++
-				// Don't update version on failure — user gets retried next sweep.
-			}
-			processed++
+		n, err := seedArtifactBatch(ctx, batch, func(ctx context.Context, id string) error { return EnsureSystemArtifacts(ctx, db, id) })
+		if err != nil {
+			return err
+		}
+		failed += n
+		processed += len(batch)
+		lastID = batch[len(batch)-1]
+	}
+	level := slog.LevelInfo
+	if failed > 0 {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, "system artifacts sweep done", "processed", processed, "failed", failed)
+	return nil
+}
+
+func seedArtifactBatch(ctx context.Context, users []string, ensure func(context.Context, string) error) (int, error) {
+	failed := 0
+	for _, uid := range users {
+		if err := ctx.Err(); err != nil {
+			return failed, err
+		}
+		err := ensure(dbaccount.As(ctx, uid), uid)
+		if ctx.Err() != nil {
+			return failed, ctx.Err()
+		}
+		if err != nil {
+			// Leave the version unchanged so the next sweep retries this account.
+			slog.Warn("ensure system artifacts failed (non-fatal)", "user_id", uid, "error", err)
+			failed++
 		}
 	}
-	slog.Info("system artifacts sweep done", "processed", processed, "failed", failed)
-	return nil
+	return failed, nil
+}
+
+func staleArtifactUsers(ctx context.Context, db *database.DB, lastID string) ([]string, error) {
+	const batchSize = 1000
+	rows, err := db.Pool.Query(ctx, `
+			SELECT id::text FROM users
+			WHERE system_artifacts_version < $1
+			  AND ($3::text = '' OR id > NULLIF($3::text,'')::uuid)
+			ORDER BY id
+			LIMIT $2`, SystemArtifactsVersion, batchSize, lastID)
+	if err != nil {
+		return nil, fmt.Errorf("query stale users: %w", err)
+	}
+	var batch []string
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan user id: %w", err)
+		}
+		batch = append(batch, uid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read stale users: %w", err)
+	}
+	return batch, nil
 }

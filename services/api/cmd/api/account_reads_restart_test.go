@@ -415,6 +415,8 @@ func (o *accountRestartOutput) failureStage() string {
 			stage = "config"
 		case "failed to connect to database", "failed to connect to readonly database":
 			stage = "database-connect"
+		case "bootstrap admin configuration is invalid — server cannot start; fix BOOTSTRAP_ADMIN_* in .env or remove it to create the first admin in the browser":
+			stage = "bootstrap"
 		case "failed to run migrations":
 			stage = "migrations"
 		case "invalid task worker configuration", "failed to create the task engine",
@@ -499,12 +501,12 @@ func accountRestartAddress(t *testing.T) string {
 	return addr
 }
 
-func startAccountRestartAPI(t *testing.T, binary, root, addr string, env []string) (*accountRestartProcess, string) {
+func startAccountRestartAPI(t *testing.T, binary, root, addr string, env []string, args ...string) (*accountRestartProcess, string) {
 	t.Helper()
 	baseURL := "http://" + addr
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, binary)
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = root
 	cmd.Env = slices.Concat(env, []string{"LISTEN_ADDR=" + addr, "APP_URL=" + baseURL, "FRONTEND_URL=" + baseURL})
 	// Startup failures may contain connection details. Do not copy child output

@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
@@ -55,7 +55,7 @@ func TestRecalcLockTimeoutClassification(t *testing.T) {
 func TestRecalculatePMCReleasesUserLock(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
-	svc := &Service{DB: &database.DB{Pool: pool}}
+	svc := &Service{DB: strictDB(t)}
 
 	var user string
 	name := "pmc-lock-" + uuid.NewString()
@@ -65,6 +65,7 @@ func TestRecalculatePMCReleasesUserLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user) })
+	ctx = dbaccount.As(ctx, user)
 	if err := svc.RecalculatePMC(ctx, user, time.Time{}); err != nil {
 		t.Fatalf("recalculate without activities: %v", err)
 	}
@@ -90,7 +91,7 @@ func TestRecalculatePMCWaitsForRunningRecalculation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	svc := &Service{DB: db}
 	var user string
 	name := "pmc-wait-" + uuid.NewString()
@@ -100,6 +101,7 @@ func TestRecalculatePMCWaitsForRunningRecalculation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user) })
+	ctx = dbaccount.As(ctx, user)
 
 	unlock, acquired, err := db.TryAcquireSessionAdvisoryLock(ctx, pmcLockKey(user), "test")
 	if err != nil || !acquired {

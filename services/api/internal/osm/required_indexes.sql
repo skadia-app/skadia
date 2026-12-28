@@ -5,14 +5,6 @@
 -- that do not exist and indexes with an equivalent valid index under any
 -- name are skipped.
 
--- Index definitions name types and operator classes unqualified.
-DO $osm_index$ BEGIN
-  PERFORM set_config('search_path', (concat_ws(', ', 'public', (
-	SELECT string_agg(DISTINCT quote_ident(n.nspname), ', ')
-	FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
-	WHERE e.extname IN ('postgis', 'pg_trgm') AND n.nspname <> 'public'))), false);
-END $osm_index$;
-
 CREATE OR REPLACE PROCEDURE pg_temp.skadia_ensure_osm_index(
   p_schema text, p_table text, p_name text, p_unique boolean, p_body text)
 LANGUAGE plpgsql AS $osm_index$
@@ -22,6 +14,15 @@ BEGIN
   IF rel IS NULL THEN
     RETURN;
   END IF;
+  p_body := replace(replace(p_body, '::geography', '::' || COALESCE((
+ SELECT format_type(t.oid,NULL) FROM pg_extension e JOIN pg_type t ON t.typnamespace=e.extnamespace
+ WHERE e.extname='postgis' AND t.typname='geography'), 'geography')),
+ ' gin_trgm_ops', ' ' || COALESCE((
+ SELECT quote_ident(n.nspname) || '.gin_trgm_ops'
+ FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+ JOIN pg_opclass c ON c.opcnamespace=n.oid JOIN pg_am a ON a.oid=c.opcmethod
+ WHERE e.extname='pg_trgm' AND c.opcname='gin_trgm_ops' AND a.amname='gin'
+ AND NOT pg_opclass_is_visible(c.oid)), 'gin_trgm_ops'));
   IF EXISTS (
     SELECT 1 FROM pg_index i
     WHERE i.indrelid = rel AND i.indisvalid AND (i.indisunique OR NOT p_unique)

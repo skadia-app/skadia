@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
@@ -174,7 +175,7 @@ func envOverride(kd KeyDef) (name, value string) {
 // Loads run one at a time so an earlier read cannot overwrite a later reload.
 // One deadline covers both waiting for the running load and reading the DB.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
-	return s.loadCacheFrom(ctx, s.db.Pool)
+	return s.loadCacheFrom(dbaccount.System(ctx, dbaccount.Settings), s.db.Pool)
 }
 
 func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error) {

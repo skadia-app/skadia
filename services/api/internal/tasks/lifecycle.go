@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"reflect"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // seedBuiltins inserts missing built-in schedules and applies Required,
@@ -148,6 +150,7 @@ func sameTiming(a, b Timing) bool {
 // cancels the local job set with cause shutdown. Call it before
 // shutdown.Shutdown; the heartbeat keeps running until FinishShutdown.
 func (e *Engine) BeginShutdown(ctx context.Context) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	if !e.closing.CompareAndSwap(false, true) {
 		return
 	}
@@ -177,6 +180,7 @@ func (e *Engine) BeginShutdown(ctx context.Context) {
 // writing. The heartbeat runs until right before the deletion. Call it only
 // after the process stopped accepting requests that can start jobs.
 func (e *Engine) FinishShutdown(ctx context.Context, drained bool) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	e.BeginShutdown(ctx)
 	e.loopsWG.Wait()
 	e.hbCancel()

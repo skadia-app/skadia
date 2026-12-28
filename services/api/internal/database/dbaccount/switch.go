@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -37,6 +38,9 @@ func NewSwitch(mode Mode) *Switch {
 
 func (s *Switch) off() bool { return s == nil || s.mode == Off }
 
+// Enabled includes reporting mode, where marked work already uses roles.
+func (s *Switch) Enabled() bool { return !s.off() }
+
 // Install leaves connection initialization in place. The request identity
 // is known only at checkout, after the pool's AfterConnect hook.
 func (s *Switch) Install(cfg *pgxpool.Config) error {
@@ -49,9 +53,22 @@ func (s *Switch) Install(cfg *pgxpool.Config) error {
 	if err := s.configure(cfg.ConnConfig); err != nil {
 		return err
 	}
+	before := cfg.BeforeConnect
+	cfg.BeforeConnect = func(ctx context.Context, c *pgx.ConnConfig) error {
+		if before != nil {
+			if err := before(ctx, c); err != nil {
+				return err
+			}
+		}
+		// A copy of the pool configuration can carry a new query observer.
+		return s.trace(c)
+	}
 	if setup := cfg.AfterConnect; setup != nil {
 		cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-			state := sessionOf(c)
+			state, err := s.requireSession(c)
+			if err != nil {
+				return err
+			}
 			state.initializing = true
 			defer func() { state.initializing = false }()
 			return setup(context.WithValue(ctx, identityKey{}, identity{}), c)
@@ -61,18 +78,47 @@ func (s *Switch) Install(cfg *pgxpool.Config) error {
 	return nil
 }
 
+type observed struct {
+	*multitracer.Tracer
+	policy *Switch
+}
+
+func (s *Switch) trace(cfg *pgx.ConnConfig) error {
+	switch other := cfg.Tracer.(type) {
+	case *Switch:
+		if other != s {
+			return ErrIdentity
+		}
+	case *observed:
+		if other.policy != s {
+			return ErrIdentity
+		}
+	case nil:
+		cfg.Tracer = s
+	default:
+		cfg.Tracer = &observed{multitracer.New(other, s), s}
+	}
+	return nil
+}
+
 func (s *Switch) configure(cfg *pgx.ConnConfig) error {
-	if cfg.Tracer == s { // configuration copied from the pool
+	if cfg.Tracer == s {
 		return nil
 	}
-	if cfg.Tracer != nil {
-		return errors.New("database connection already has a tracer")
+	if t, ok := cfg.Tracer.(*observed); ok && t.policy == s {
+		return nil
 	}
-	cfg.Tracer = s
+	if err := s.trace(cfg); err != nil {
+		return err
+	}
 	prior := cfg.OnPgError
 	// Count once at receipt, including errors from batches and bulk copies.
 	cfg.OnPgError = func(c *pgconn.PgConn, e *pgconn.PgError) bool {
-		if denied(e) {
+		if denied(e) && c.CustomData()[boundKey+"Reporting"] == nil {
+			// A dedicated connection can inherit this hook from its pool
+			// even after its query observer has been replaced.
+			c.CustomData()[boundKey+"Reporting"] = true
+			defer delete(c.CustomData(), boundKey+"Reporting")
 			s.report("permission denied")
 		}
 		if prior != nil {
@@ -120,8 +166,21 @@ func sessionOf(conn *pgx.Conn) *session {
 	return state
 }
 
+func (s *Switch) requireSession(conn *pgx.Conn) (*session, error) {
+	st := sessionOf(conn)
+	if st == nil {
+		s.report("unbound connection")
+		return nil, ErrMissing
+	}
+	return st, nil
+}
+
 func (s *Switch) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	want := wanted(ctx)
+	if want.login() {
+		s.report("login on wrong pool")
+		return true, ErrIdentity
+	}
 	if want.err != nil {
 		s.report("invalid identity")
 		return true, want.err
@@ -132,7 +191,10 @@ func (s *Switch) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 			return true, ErrMissing
 		}
 	}
-	state := sessionOf(conn)
+	state, err := s.requireSession(conn)
+	if err != nil {
+		return false, err
+	}
 	// A transaction-local role ends with its transaction. Never carry its
 	// marker into the next checkout, even after an interrupted callback.
 	state.current = state.bound
@@ -163,7 +225,7 @@ func (i identity) statements(role string, local bool) string {
 	if local {
 		set = "SET LOCAL "
 	}
-	if i.base == "" {
+	if i.base == "" || i.login() {
 		if local {
 			return "SET LOCAL ROLE NONE; SET LOCAL app.current_user_id TO DEFAULT; SET LOCAL app.link_token_hash TO DEFAULT; SET LOCAL app.admin TO DEFAULT; SET LOCAL search_path TO DEFAULT"
 		}

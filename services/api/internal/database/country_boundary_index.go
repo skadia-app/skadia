@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -85,7 +86,7 @@ func (db *DB) runCountryIndexRefresh(ctx context.Context, wait bool) {
 	r := &db.countryIndex
 	for {
 		start := time.Now()
-		stats, err := osm.RefreshCountryBoundaryIndex(ctx, db.Pool, wait)
+		stats, err := osm.RefreshCountryBoundaryIndex(dbaccount.System(ctx, dbaccount.Maps), db.MapPool(), wait)
 		retry := countryIndexRetryInterval
 		switch {
 		case err != nil:

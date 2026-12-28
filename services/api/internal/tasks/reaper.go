@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
@@ -158,7 +159,7 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 		slog.Debug("tasks: reaper waits for the own heartbeat to settle", "left", left)
 		return
 	}
-	lctx, cancel := e.stmtCtx(ctx)
+	lctx, cancel := e.stmtCtx(dbaccount.System(ctx, dbaccount.Jobs))
 	var got bool
 	err := e.withHB(lctx, func(conn *pgx.Conn) error {
 		return conn.QueryRow(lctx, `SELECT pg_try_advisory_lock(hashtext($1))`, reaperLockKey).Scan(&got)

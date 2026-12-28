@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -278,6 +279,16 @@ func refreshCountryBoundaryIndexRows(ctx context.Context, pool *pgxpool.Pool, wa
 	}
 
 	if len(missing) > 0 {
+		// The copy outlives the source transaction. Never release a session
+		// with either staging table still present, even on cancellation.
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := conn.Exec(cleanup, `DROP TABLE IF EXISTS pg_temp.country_boundary_copy, pg_temp.country_boundary_edges_copy`); err != nil {
+				closeConn(conn)
+			}
+		}()
+
 		if _, err := conn.Exec(ctx, `
 			CREATE TEMP TABLE IF NOT EXISTS country_boundary_copy (
 				row_file OID, cluster_id BIGINT, row_ctid TID, row_xmin BIGINT, osm_id BIGINT,
@@ -289,10 +300,6 @@ func refreshCountryBoundaryIndexRows(ctx context.Context, pool *pgxpool.Pool, wa
 			CREATE INDEX IF NOT EXISTS country_boundary_edges_copy_geom ON pg_temp.country_boundary_edges_copy USING GIST (geom)`); err != nil {
 			return stats, fmt.Errorf("create country boundary copy: %w", err)
 		}
-		defer func() {
-			_, _ = conn.Exec(context.Background(),
-				`DROP TABLE IF EXISTS pg_temp.country_boundary_copy, pg_temp.country_boundary_edges_copy`)
-		}()
 	}
 	start := time.Now()
 	for _, v := range missing {
@@ -347,8 +354,7 @@ func countryBoundaryRowError(ctx context.Context, err error) bool {
 // until deadline.
 func setStatementBudget(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	ms := max(time.Until(deadline).Milliseconds(), 1)
-	_, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(ms, 10))
-	return err
+	return dbaccount.SetLocal(ctx, tx, "statement_timeout", strconv.FormatInt(ms, 10))
 }
 
 // indexCountryBoundaryRow copies one country row version and builds its

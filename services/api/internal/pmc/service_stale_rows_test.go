@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -68,13 +68,13 @@ func readCurve(t *testing.T, pool *pgxpool.Pool, user string) storedCurve {
 func TestRecalculatePMCDropsDaysBeforeTheFirstActivity(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
-	svc := &Service{DB: &database.DB{Pool: pool}}
+	svc := &Service{DB: strictDB(t)}
 	user, fresh := insertCurveUser(t, pool), insertCurveUser(t, pool)
 
 	oldest := insertCurveActivity(t, pool, user, 70, 300)
 	insertCurveActivity(t, pool, user, 10, 50)
 	insertCurveActivity(t, pool, fresh, 10, 50)
-	if err := svc.RecalculatePMC(ctx, user, time.Time{}); err != nil {
+	if err := svc.RecalculatePMC(dbaccount.As(ctx, user), user, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readCurve(t, pool, user); got.load != 350 {
@@ -84,7 +84,7 @@ func TestRecalculatePMCDropsDaysBeforeTheFirstActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []string{user, fresh} {
-		if err := svc.RecalculatePMC(ctx, u, time.Time{}); err != nil {
+		if err := svc.RecalculatePMC(dbaccount.As(ctx, u), u, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -96,20 +96,20 @@ func TestRecalculatePMCDropsDaysBeforeTheFirstActivity(t *testing.T) {
 func TestRecalculatePMCClearsCurveWithoutActivities(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
-	svc := &Service{DB: &database.DB{Pool: pool}}
+	svc := &Service{DB: strictDB(t)}
 	user, other := insertCurveUser(t, pool), insertCurveUser(t, pool)
 
 	only := insertCurveActivity(t, pool, user, 5, 80)
 	insertCurveActivity(t, pool, other, 5, 80)
 	for _, u := range []string{user, other} {
-		if err := svc.RecalculatePMC(ctx, u, time.Time{}); err != nil {
+		if err := svc.RecalculatePMC(dbaccount.As(ctx, u), u, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM activities WHERE id = $1`, only); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecalculatePMC(ctx, user, time.Time{}); err != nil {
+	if err := svc.RecalculatePMC(dbaccount.As(ctx, user), user, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	var left, otherLeft int
@@ -133,15 +133,15 @@ func TestRecalculatePMCKeepsCurveWhenReadFails(t *testing.T) {
 		"daily load":     "SUM(a.computed_tss)",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := (&Service{DB: &database.DB{Pool: pool}}).RecalculatePMC(t.Context(), user, time.Time{}); err != nil {
+			if err := (&Service{DB: strictDB(t)}).RecalculatePMC(dbaccount.As(t.Context(), user), user, time.Time{}); err != nil {
 				t.Fatal(err)
 			}
 			want := readCurve(t, pool, user)
 			if want.load != 80 {
 				t.Fatalf("load before = %.0f, want 80", want.load)
 			}
-			svc := &Service{DB: &database.DB{Pool: testdb.OpenFailing(t, statement)}}
-			if err := svc.RecalculatePMC(t.Context(), user, time.Time{}); !errors.Is(err, context.Canceled) {
+			svc := &Service{DB: strictDB(t, testdb.FailQueries(statement))}
+			if err := svc.RecalculatePMC(dbaccount.As(t.Context(), user), user, time.Time{}); !errors.Is(err, context.Canceled) {
 				t.Errorf("error = %v, want that of the failed read", err)
 			}
 			if got := readCurve(t, pool, user); got != want {
@@ -212,7 +212,7 @@ func TestComputeStoredTSSKeepsLoadWhenReadFails(t *testing.T) {
 	}{
 		"zones of the sub-sport": {7, "FROM training_zones"},
 		"zones of the sport":     {0, "FROM training_zones"},
-		"day":                    {7, "FROM public.health_daily_summary"},
+		"day":                    {7, "FROM health_daily_summary"},
 		"profile":                {7, "ftp_w, lthr_bpm"},
 		"session values":         {7, "avg_power_w, avg_heart_rate, distance_m, started_at"},
 		"stream sources":         {7, "a.id = ANY($1::uuid[])"},
@@ -220,15 +220,15 @@ func TestComputeStoredTSSKeepsLoadWhenReadFails(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := insertPowerRide(t, pool, user, c.subSport, 1)
-			if err := (&Service{DB: &database.DB{Pool: pool}}).ComputeStoredTSS(t.Context(), user, id); err != nil {
+			if err := (&Service{DB: strictDB(t)}).ComputeStoredTSS(dbaccount.As(t.Context(), user), user, id); err != nil {
 				t.Fatal(err)
 			}
 			want, _ := readLoad(t, pool, id)
 			if want < 63 || want > 65 {
 				t.Fatalf("load = %.1f, want about 64 for an hour at 80 %% of the threshold", want)
 			}
-			failing := &Service{DB: &database.DB{Pool: testdb.OpenFailing(t, c.statement)}}
-			if err := failing.ComputeStoredTSS(t.Context(), user, id); !errors.Is(err, context.Canceled) {
+			failing := &Service{DB: strictDB(t, testdb.FailQueries(c.statement))}
+			if err := failing.ComputeStoredTSS(dbaccount.As(t.Context(), user), user, id); !errors.Is(err, context.Canceled) {
 				t.Errorf("error = %v, want that of the failed read", err)
 			}
 			if got, published := readLoad(t, pool, id); got != want || !published {
@@ -251,8 +251,8 @@ func TestRecomputeAllTSSQueuesFailedLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	failing := &Service{DB: &database.DB{Pool: testdb.OpenFailing(t, "FROM training_zones")}}
-	if err := failing.RecomputeAllTSS(t.Context(), user); err == nil {
+	failing := &Service{DB: strictDB(t, testdb.FailQueries("FROM training_zones"))}
+	if err := failing.RecomputeAllTSS(dbaccount.As(t.Context(), user), user); err == nil {
 		t.Error("the run reported no failure")
 	}
 	if got := queuedLoads(t, pool, user); !slices.Equal(got, want) {
@@ -286,14 +286,8 @@ func TestRecomputeAllTSSQueuesTheRestWhenStopped(t *testing.T) {
 	slices.Sort(want)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	cfg := pool.Config()
-	cfg.ConnConfig.Tracer = cancelAt{"FROM training_zones", cancel}
-	stopping, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stopping.Close)
-	if err := (&Service{DB: &database.DB{Pool: stopping}}).RecomputeAllTSS(ctx, user); !errors.Is(err, context.Canceled) {
+	stopping := strictDB(t, cancelAt{"FROM training_zones", cancel})
+	if err := (&Service{DB: stopping}).RecomputeAllTSS(dbaccount.As(ctx, user), user); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want that the run was stopped", err)
 	}
 	if got := queuedLoads(t, pool, user); !slices.Equal(got, want) {
@@ -318,8 +312,8 @@ func TestRecomputeAllTSSQueuesAfterFailedListOrCurve(t *testing.T) {
 			if _, err := pool.Exec(t.Context(), `UPDATE activities SET import_pending_hash = 'pending', started_at = now() WHERE id = $1`, importing); err != nil {
 				t.Fatal(err)
 			}
-			failing := &Service{DB: &database.DB{Pool: testdb.OpenFailing(t, c.statement)}}
-			if err := failing.RecomputeAllTSS(t.Context(), user); !errors.Is(err, context.Canceled) {
+			failing := &Service{DB: strictDB(t, testdb.FailQueries(c.statement))}
+			if err := failing.RecomputeAllTSS(dbaccount.As(t.Context(), user), user); !errors.Is(err, context.Canceled) {
 				t.Errorf("error = %v, want that of the failed read", err)
 			}
 			if got := queuedLoads(t, pool, user); len(got) != c.queued || !slices.Contains(got, ready) {
@@ -342,14 +336,14 @@ func TestRecomputeAllTSSComputesFinishedPartOfAnImport(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE activities SET parent_id = $2 WHERE id = $1`, part, parent); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{DB: &database.DB{Pool: pool}}
-	if err := svc.RecomputeAllTSS(t.Context(), user); !errors.Is(err, errInputsPending) {
+	svc := &Service{DB: strictDB(t)}
+	if err := svc.RecomputeAllTSS(dbaccount.As(t.Context(), user), user); !errors.Is(err, errInputsPending) {
 		t.Errorf("error = %v, want that the parent is being imported", err)
 	}
 	if got, published := readLoad(t, pool, part); got < 63 || got > 65 || !published {
 		t.Errorf("load of the part = %.1f, published = %v; want about 64", got, published)
 	}
-	if stored, err := svc.recomputeStoredTSS(t.Context(), user, "00000000-0000-4000-8000-000000000000"); stored || err != nil {
+	if stored, err := svc.recomputeStoredTSS(dbaccount.As(t.Context(), user), user, "00000000-0000-4000-8000-000000000000"); stored || err != nil {
 		t.Errorf("deleted activity: stored = %v, err = %v; want neither", stored, err)
 	}
 }

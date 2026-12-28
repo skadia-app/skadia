@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -76,7 +76,7 @@ func TestEffectiveFTP(t *testing.T) {
 // Heart rate and speed thresholds follow the order of the FTP.
 func TestEffectiveThresholds_ZonesOrder(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	user, other := insertCurveUser(t, pool), insertCurveUser(t, pool)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, source_type, threshold_heart_rate, max_heart_rate, threshold_speed_mps) VALUES
@@ -87,7 +87,7 @@ func TestEffectiveThresholds_ZonesOrder(t *testing.T) {
 			($2, 2, 0, 'hr', 'manual_override', 111, 122, 3)`, user, other); err != nil {
 		t.Fatal(err)
 	}
-	got, err := EffectiveThresholds(t.Context(), db, user, 2, 7, time.Now())
+	got, err := EffectiveThresholds(dbaccount.As(t.Context(), user), db, user, 2, 7, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +96,9 @@ func TestEffectiveThresholds_ZonesOrder(t *testing.T) {
 	}
 
 	// Defaults must not stand in for values that cannot be read.
-	for _, statement := range []string{"FROM training_zones", "ftp_w", "FROM public.health_daily"} {
-		failing := &database.DB{Pool: testdb.OpenFailing(t, statement)}
-		if got, err := EffectiveThresholds(t.Context(), failing, user, 2, 7, time.Now()); !errors.Is(err, context.Canceled) {
+	for _, statement := range []string{"FROM training_zones", "ftp_w", "FROM health_daily"} {
+		failing := strictDB(t, testdb.FailQueries(statement))
+		if got, err := EffectiveThresholds(dbaccount.As(t.Context(), user), failing, user, 2, 7, time.Now()); !errors.Is(err, context.Canceled) {
 			t.Errorf("failed read of %q: thresholds %+v, error %v, want that of the read", statement, got, err)
 		}
 	}
@@ -106,7 +106,7 @@ func TestEffectiveThresholds_ZonesOrder(t *testing.T) {
 
 func TestEstimatedThresholds_FTP(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	for name, tc := range map[string]struct {
 		setup string
 		want  bool
@@ -125,7 +125,7 @@ func TestEstimatedThresholds_FTP(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 		}
-		fields, err := EstimatedThresholds(t.Context(), db, user)
+		fields, err := EstimatedThresholds(dbaccount.As(t.Context(), user), db, user)
 		if err != nil || slices.Contains(fields, "ftp") != tc.want {
 			t.Errorf("%s: estimated %q, error %v, want the FTP in it: %v", name, fields, err, tc.want)
 		}

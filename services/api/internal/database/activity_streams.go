@@ -9,15 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-// streamCopier is the COPY capability shared by *pgxpool.Pool and pgx.Tx. An
-// implementation must finish with each row before it requests the next one,
-// because all rows of copyStreams share one buffer.
-type streamCopier interface {
-	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
-}
 
 // InsertStreams writes stream points for an activity. It writes the columns
 // GetStreamPoints reads, so stream rewrites (ReplaceStreams) keep all data.
@@ -67,7 +61,7 @@ func streamsForStorage(streams []model.StreamPoint) activityutil.ConsolidateResu
 	return activityutil.ConsolidateStreamsByTime(streams, activityutil.ConflictSkip)
 }
 
-func copyStreams(ctx context.Context, q streamCopier, activityID string, streams []model.StreamPoint) error {
+func copyStreams(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) error {
 	if len(streams) == 0 {
 		return nil
 	}
@@ -93,8 +87,7 @@ func copyStreams(ctx context.Context, q streamCopier, activityID string, streams
 	// destinations serve all rows.
 	var point model.StreamPoint
 	row := append(streamPointScanDest(&point), activityID)
-	_, err := q.CopyFrom(ctx,
-		pgx.Identifier{"activity_streams"},
+	_, err := dbaccount.CopyFrom(ctx, tx, "activity_streams",
 		append(sqlColumnNames(streamPointColumnsSQL), "activity_id"),
 		pgx.CopyFromSlice(len(streams), func(i int) ([]any, error) {
 			point = streams[i]

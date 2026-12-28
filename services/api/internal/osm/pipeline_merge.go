@@ -131,21 +131,26 @@ func mergeRegionRows(ctx context.Context, tx pgx.Tx, stagingSchema, regionID, jo
 	if err := lockStaging(ctx, tx, stagingSchema); err != nil {
 		return err
 	}
-	if job != "" {
-		if err := checkImportJob(ctx, tx, job, regionID, readJob); err != nil {
+	return withStagingInput(ctx, tx, stagingSchema, func(ctx context.Context) error {
+		if job != "" {
+			if err := checkImportJob(ctx, tx, job, regionID, readJob); err != nil {
+				return err
+			}
+		}
+		if err := replaceRegion(ctx, tx, regionID, stagingSchema); err != nil {
 			return err
 		}
-	}
-	if err := replaceRegion(ctx, tx, regionID, stagingSchema); err != nil {
-		return err
-	}
 
-	if job != "" {
-		if err := checkImportJob(ctx, tx, job, regionID, finishMerge); err != nil {
-			return err
+		if job != "" {
+			if err := checkImportJob(ctx, tx, job, regionID, finishMerge); err != nil {
+				return err
+			}
 		}
-	}
-	return record(ctx, tx)
+		if record == nil {
+			return nil
+		}
+		return record(ctx, tx)
+	})
 }
 
 // retryRegionMerge retries once after repairing an identified public table.

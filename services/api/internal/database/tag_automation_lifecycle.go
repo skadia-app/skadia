@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
@@ -147,7 +149,7 @@ func EnsureSystemTagTx(ctx context.Context, q Querier, userID, systemCode, defau
 // rule and tag lifecycle transactions cannot commit an outdated automation snapshot.
 // Sets app.current_user_id locally in tx because automation_rules enforces FORCE RLS.
 func RefreshTagAutomationTx(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return fmt.Errorf("refresh tag automation: set RLS context: %w", err)
 	}
 	// Lock user's tag rows in deterministic PK order before updating has_automation.
@@ -367,7 +369,7 @@ const tagAutomationRuleRefsWhereSQL = `
 // ListTagAutomationRuleRefsTx returns all automation rules owned by userID that
 // reference tagID in their actions or conditions, including nested branches.
 func ListTagAutomationRuleRefsTx(ctx context.Context, tx pgx.Tx, userID, tagID string) ([]TagRuleRef, error) {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return nil, fmt.Errorf("list tag rule refs: set RLS context: %w", err)
 	}
 	rows, err := tx.Query(ctx, `
@@ -410,7 +412,7 @@ func planMergeTagRulesTx(
 	targetCategory string,
 	forUpdate bool,
 ) ([]TagRuleRef, []rewrittenMergeRule, []TagMergeRuleConflict, error) {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return nil, nil, nil, fmt.Errorf("plan merge rules: set RLS context: %w", err)
 	}
 	query := `

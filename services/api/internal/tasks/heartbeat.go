@@ -25,6 +25,10 @@ func (e *Engine) hbConnect(ctx context.Context) (*pgx.Conn, error) {
 		cfg.RuntimeParams = map[string]string{}
 	}
 	cfg.RuntimeParams["application_name"] = e.ApplicationName()
+	if e.cfg.Accounts.Enabled() {
+		cfg.RuntimeParams["skadia.worker_id"] = e.cfg.WorkerID
+		return e.cfg.Accounts.Connect(ctx, cfg)
+	}
 	conn, err := e.cfg.Accounts.Connect(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -168,6 +172,7 @@ func (e *Engine) checkFencing() {
 }
 
 func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	sctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
 	me := e.cfg.WorkerID

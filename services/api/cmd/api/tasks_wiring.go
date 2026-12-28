@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
@@ -181,13 +182,14 @@ func recordOfflineMapProbe(ctx context.Context, tx pgx.Tx, workerID string, prob
 			code = &c
 		}
 	}
-	// Lock the row first: the update then runs with a snapshot taken after
-	// the lock, so it sees the worker rows of every registration that
-	// recorded before it and keeps their entries.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM geo_offline_state FOR UPDATE`); err != nil {
-		return fmt.Errorf("lock offline map state: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
+	return dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {
+		// Lock the row first: the update then runs with a snapshot taken after
+		// the lock, so it sees the worker rows of every registration that
+		// recorded before it and keeps their entries.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM geo_offline_state FOR UPDATE`); err != nil {
+			return fmt.Errorf("lock offline map state: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
 		UPDATE geo_offline_state
 		   SET store_probe_errors = COALESCE((
 		           SELECT jsonb_object_agg(e.key, e.value)
@@ -198,9 +200,10 @@ func recordOfflineMapProbe(ctx context.Context, tx pgx.Tx, workerID string, prob
 		               ELSE jsonb_build_object($1::text, jsonb_build_object('code', $2::text, 'at', now()))
 		          END,
 		       updated_at = now()`, workerID, code); err != nil {
-		return fmt.Errorf("record offline map probe: %w", err)
-	}
-	return nil
+			return fmt.Errorf("record offline map probe: %w", err)
+		}
+		return nil
+	})
 }
 
 // capabilityConfiguredFunc reports whether a build capability is configured

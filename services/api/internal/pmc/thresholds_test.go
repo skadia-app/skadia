@@ -7,17 +7,18 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestEffectiveThresholds_RestingHR(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
+	db := strictDB(t)
 	ctx := context.Background()
 
 	userID := uuid.New().String()
+	ctx = dbaccount.As(ctx, userID)
 	username := "pmc_rhr_" + userID[:8]
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO users (id, username, email, display_name, resting_hr_bpm) VALUES ($1, $2, $3, 'PMC RHR', 57)`,

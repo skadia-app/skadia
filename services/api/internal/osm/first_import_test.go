@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
@@ -200,4 +201,79 @@ func TestFirstImportBuildPool(t *testing.T) {
 		t.Fatal(dropped, err)
 	}
 	f.check(t, "NOT EXISTS(TABLE osm_ways) AND to_regnamespace('"+b.schema+"') IS NULL")
+}
+
+func TestMapMergeScopesStagingAccess(t *testing.T) {
+	for _, name := range []string{"temporary", "existing", "rollback"} {
+		t.Run(name, func(t *testing.T) { checkMapMergeAccess(t, name == "existing", name == "rollback") })
+	}
+}
+
+func checkMapMergeAccess(t *testing.T, existing, fail bool) {
+	t.Helper()
+	f := newFirstFixture(t)
+	f.stage(t)
+	sw := dbaccount.NewSwitch(dbaccount.Strict)
+	cfg := f.Pool.Config()
+	cfg.MaxConns = 1
+	if err := sw.InstallMaps(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx := dbaccount.MapStructure(t.Context())
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if existing {
+		f.exec(t, `DO $$ BEGIN
+ EXECUTE format('GRANT USAGE ON SCHEMA staging_sample TO %I',public.skadia_db_role('sk_task_maps'));
+ EXECUTE format('GRANT SELECT ON staging_sample.osm_ways TO %I',public.skadia_db_role('sk_task_maps'));
+ END $$`)
+	}
+	p := &Pipeline{Pool: pool}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("stop merge")
+	record := func(ctx context.Context, tx pgx.Tx) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT current_user=public.skadia_db_role('sk_task_maps')`).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("wrong merge role")
+		}
+		if fail {
+			return interrupted
+		}
+		return nil
+	}
+	_, err = p.publishOrMerge(ctx, conn, &importBuild{staging: "staging_sample", region: "sample"}, f.job, record, &phaseRecorder{})
+	conn.Release()
+	if fail {
+		if !errors.Is(err, interrupted) {
+			t.Fatal(err)
+		}
+		f.check(t, "NOT EXISTS(TABLE osm_ways)")
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.checkRouteMembers(t)
+	}
+	for _, grant := range []string{`has_schema_privilege(public.skadia_db_role('sk_task_maps'),'staging_sample','USAGE')`, `has_table_privilege(public.skadia_db_role('sk_task_maps'),'staging_sample.osm_ways','SELECT')`} {
+		if !existing {
+			grant = "NOT " + grant
+		}
+		f.check(t, grant)
+	}
+	f.check(t, `NOT has_table_privilege(public.skadia_db_role('sk_task_maps'),'staging_sample.osm_routes','SELECT')`)
+	if err := pool.Ping(dbaccount.System(t.Context(), dbaccount.Maps)); err != nil {
+		t.Fatal(err)
+	}
+	if sw.Reports() != 0 {
+		t.Fatal(sw.ReportCounts())
+	}
 }

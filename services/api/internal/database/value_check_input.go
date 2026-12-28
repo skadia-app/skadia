@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -352,12 +353,14 @@ func LoadValueCheckInputTx(ctx context.Context, tx pgx.Tx, activityID string, fi
 func withoutParallelGather(ctx context.Context, tx pgx.Tx, fn func() error) (err error) {
 	var prev string
 	if err := tx.QueryRow(ctx, `
-		SELECT current_setting('max_parallel_workers_per_gather'),
-		       set_config('max_parallel_workers_per_gather', '0', true)`).Scan(&prev, nil); err != nil {
+		SELECT current_setting('max_parallel_workers_per_gather')`).Scan(&prev); err != nil {
+		return fmt.Errorf("value check: read parallel gather: %w", err)
+	}
+	if err := dbaccount.SetLocal(ctx, tx, "max_parallel_workers_per_gather", "0"); err != nil {
 		return fmt.Errorf("value check: disable parallel gather: %w", err)
 	}
 	defer func() {
-		_, rerr := tx.Exec(ctx, `SELECT set_config('max_parallel_workers_per_gather', $1, true)`, prev)
+		rerr := dbaccount.SetLocal(ctx, tx, "max_parallel_workers_per_gather", prev)
 		// After a failed fn the transaction may be aborted, which also
 		// fails the restore; fn's error is the one to report then.
 		if err == nil && rerr != nil {

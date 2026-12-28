@@ -12,10 +12,10 @@ func TestStartupBackfillsCourseEligibilityAfterMigrationsWithoutBlockingHealthz(
 		t.Fatalf("read main.go: %v", err)
 	}
 	text := string(source)
-	migrateIdx := strings.Index(text, "migrate.Run(ctx, db.Pool)")
+	migrateIdx := strings.Index(text, "migrate.Run(setupCtx, db.Pool)")
 	readyGateIdx := strings.Index(text, "courseEligibilityProjectionReady := &atomic.Bool{}")
 	routerIdx := strings.Index(text, "chi.NewRouter()")
-	backfillIdx := strings.LastIndex(text, "EnsureCourseEligibilityProjections(ctx)")
+	backfillIdx := strings.LastIndex(text, "EnsureCourseEligibilityProjections(dbaccount.System(ctx, dbaccount.Compare))")
 	serverIdx := strings.Index(text, "srv.ListenAndServe()")
 	if migrateIdx < 0 {
 		t.Fatalf("startup migrate.Run call missing")
@@ -43,11 +43,13 @@ func TestStorageCheckBeforeWorkerAndDatabasePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(source)
-	migrations := strings.Index(text, "migrate.Run(ctx, db.Pool)")
-	check := strings.Index(text, "storageReady(ctx, cfg, store)")
+	migrations := strings.Index(text, "migrate.Run(setupCtx, db.Pool)")
+	check := strings.Index(text, "storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store)")
 	worker := strings.Index(text, "taskEngine.RegisterWorker(ctx)")
 	prepare := strings.Index(text, "prepareDatabase(ctx, db, cfg)")
-	if migrations < 0 || check <= migrations || check >= worker || check >= prepare {
+	install := strings.Index(text, "prepareInstallation(ctx, db, cfg)")
+	activate := strings.Index(text, "db.StartRuntime(ctx, cfg.DatabaseURL)")
+	if install <= check || activate <= install || worker <= activate || migrations < 0 || check <= migrations || check >= worker || check >= prepare {
 		t.Fatalf("unsafe startup order: migrations=%d storage=%d worker=%d preparation=%d", migrations, check, worker, prepare)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -67,6 +68,7 @@ func repairCorruptedTable(ctx context.Context, pool *pgxpool.Pool, table string)
 }
 
 func repairCorruptedTableWith(ctx context.Context, pool *pgxpool.Pool, table string, opts repairOptions) (before, after int, err error) {
+	ctx = dbaccount.MapStructure(ctx)
 	schema := opts.schema
 	if !validSchemaRe.MatchString(schema) || !validSchemaRe.MatchString(table) {
 		return 0, 0, fmt.Errorf("invalid table name: %q.%q", schema, table)
