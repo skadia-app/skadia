@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
@@ -17,7 +18,7 @@ func (p *Pipeline) finalizeRegionImport(ctx context.Context, regionID string, re
 	reporter.SetProgress(0)
 	tables := osmtables.All()
 	for i, table := range tables {
-		if _, err := p.Pool.Exec(ctx, "ANALYZE "+table.Name); err != nil {
+		if _, err := p.Pool.Exec(dbaccount.MapStructure(ctx), "ANALYZE "+table.Name); err != nil {
 			slog.Warn("osm import: analyze failed", "table", table.Name, "error", err)
 		}
 		reporter.SetProgress(int64(i + 1))

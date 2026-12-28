@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -35,6 +36,12 @@ const (
 // also takes the job before the area. A long region merge checks ownership
 // without locking and fences the commit with a short second check.
 func checkImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode jobLock) error {
+	return dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {
+		return lockImportJob(ctx, tx, job, region, mode)
+	})
+}
+
+func lockImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode jobLock) error {
 	clause := ""
 	if mode != readJob {
 		clause = " FOR UPDATE"
@@ -43,9 +50,11 @@ func checkImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode job
 		}
 	}
 	var ok bool
-	err := tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(ctx context.Context) error {
+		return tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
 		AND worker_id=nullif(current_setting('skadia.worker_id',true),'')
 		AND status='running' AND cancel_requested_at IS NULL`+clause, job).Scan(&ok)
+	})
 	if err == nil {
 		err = tx.QueryRow(ctx, `SELECT true FROM geo_areas WHERE working_job_id=$1::uuid AND id=$2`+clause, job, region).Scan(&ok)
 	}
@@ -123,7 +132,7 @@ func (b *importBuild) publish(ctx context.Context, tx pgx.Tx, job string, record
 	if _, err := tx.Exec(ctx, b.swapSQL()); err != nil {
 		return err
 	}
-	if err := record(ctx, tx); err != nil {
+	if err := dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error { return record(ctx, tx) }); err != nil {
 		if isLockTimeout(err) {
 			return fmt.Errorf("%w: region record: %w", errSwapBusy, err)
 		}
@@ -133,7 +142,10 @@ func (b *importBuild) publish(ctx context.Context, tx pgx.Tx, job string, record
 }
 
 func (b *importBuild) lockSwap(ctx context.Context, tx pgx.Tx, job string, deadline time.Time) error {
-	if _, err := tx.Exec(ctx, `SET LOCAL search_path=public; SET LOCAL row_security=off;
+	if err := dbaccount.PrepareMapImport(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL row_security=off;
 		SET LOCAL lock_timeout='900ms'; SET LOCAL statement_timeout='1s'`); err != nil {
 		return err
 	}
@@ -141,7 +153,9 @@ func (b *importBuild) lockSwap(ctx context.Context, tx pgx.Tx, job string, deadl
 		return fmt.Errorf("job or area: %w", err)
 	}
 	var found bool
-	if err := tx.QueryRow(ctx, "SELECT true FROM public.osm_import_regions WHERE region_id=$1 FOR UPDATE NOWAIT", b.region).Scan(&found); err != nil {
+	if err := dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {
+		return tx.QueryRow(ctx, "SELECT true FROM public.osm_import_regions WHERE region_id=$1 FOR UPDATE NOWAIT", b.region).Scan(&found)
+	}); err != nil {
 		return fmt.Errorf("lock import record: %w", err)
 	}
 	var acquired bool

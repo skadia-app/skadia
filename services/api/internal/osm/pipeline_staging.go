@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
@@ -29,6 +30,7 @@ var errDropBusy = errors.New("import cleanup lock busy")
 // Each schema gets an independent budget so one backup reader cannot
 // prevent cleanup of other schemas. Keep SET LOCAL and DROP atomic.
 func dropImportObjects(ctx context.Context, db querier, ddl string) error {
+	ctx = dbaccount.MapStructure(ctx)
 	ctx, cancel := context.WithTimeout(ctx, privateLockBudget+5*time.Second)
 	defer cancel()
 	deadline := time.Now().Add(privateLockBudget)
@@ -154,16 +156,14 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 
 // ImportRegionFromStaging replaces one region from its locked staging tables.
 func (p *Pipeline) ImportRegionFromStaging(ctx context.Context, stagingSchema, regionID string) error {
+	ctx = dbaccount.MapStructure(ctx)
 	tx, err := p.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin staging import transaction: %w", err)
 	}
 	defer tx.Rollback(context.Background())
 
-	if err := lockStaging(ctx, tx, stagingSchema); err != nil {
-		return err
-	}
-	if err := replaceRegion(ctx, tx, regionID, stagingSchema); err != nil {
+	if err := mergeRegionRows(ctx, tx, stagingSchema, regionID, "", nil); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
@@ -97,13 +98,16 @@ func checkEmpty(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (b *importBuild) prepare(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='2s'; SET LOCAL search_path=public; SET LOCAL row_security=off"); err != nil {
+	if err := dbaccount.PrepareMapImport(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='2s'; SET LOCAL row_security=off"); err != nil {
 		return err
 	}
 	if err := b.checkSchema(ctx, tx); err != nil {
 		return schemaMismatch(err)
 	}
-	if err := checkEmpty(ctx, tx); err != nil {
+	if err := dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error { return checkEmpty(ctx, tx) }); err != nil {
 		return err
 	}
 	var ways bool
@@ -263,8 +267,10 @@ func (t *buildTable) finishSQL(schema string) string {
 func (b *importBuild) buildTable(ctx context.Context, conn *pgxpool.Conn, t *buildTable) error {
 	return importTransaction(ctx, conn, func(tx pgx.Tx) error {
 		p := b.tuning
+		if err := dbaccount.PrepareMapImport(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
-			SET LOCAL search_path=public;
 			SET LOCAL statement_timeout=0;
 			SET LOCAL lock_timeout='2s';
 			SET LOCAL row_security=off;

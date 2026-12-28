@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -387,7 +388,23 @@ func EnsureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool) (IndexEnsure
 	return ensureRequiredIndexes(ctx, pool, defaultEnsureConfig())
 }
 
+func indexImportRunning(ctx context.Context, conn *pgxpool.Conn) (bool, error) {
+	if !dbaccount.Managed(conn.Conn()) {
+		return regionImportRunning(ctx, conn)
+	}
+	var running bool
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		return dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {
+			var err error
+			running, err = regionImportRunning(ctx, conn)
+			return err
+		})
+	})
+	return running, err
+}
+
 func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureConfig) (IndexEnsureResult, error) {
+	ctx = dbaccount.MapStructure(ctx)
 	var res IndexEnsureResult
 	lock, err := dbutil.TrySessionLock(ctx, pool, cfg.lockKey, indexMaintenanceLockName)
 	if err != nil {
@@ -411,7 +428,7 @@ func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureCo
 	// CREATE INDEX CONCURRENTLY takes a lock that also blocks the ANALYZE
 	// and repair steps of an import; leave the tables to a running import.
 	importCheck := func(ctx context.Context) error {
-		running, err := regionImportRunning(ctx, conn)
+		running, err := indexImportRunning(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -443,46 +460,37 @@ func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureCo
 	return res, nil
 }
 
-// prepareIndexSession readies conn for index builds: no statement timeout
-// (a build over osm_ways runs for minutes), and a search path of public plus
-// the schemas of the postgis and pg_trgm extensions. Index definitions name
-// geometry types and operator classes unqualified, as the migrations do:
-// pg_get_indexdef qualifies names that are not on the search path, which
-// would make equivalent indexes look different, and CREATE INDEX needs them
-// resolvable. The returned function restores the session defaults before
-// the connection goes back to the pool; if that fails it closes the
-// connection.
+// Concurrent builds run outside transactions and may take minutes.
+// Restore the timeout or close the connection before returning it.
 func prepareIndexSession(ctx context.Context, conn *pgxpool.Conn) (func(), error) {
-	var path string
-	if err := conn.QueryRow(ctx, indexSearchPathSQL).Scan(&path); err != nil {
-		return func() {}, fmt.Errorf("read extension schemas: %w", err)
-	}
 	reset := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(ctx, `RESET search_path`); err != nil {
-			slog.Warn("osm indexes: resetting the session failed; closing the connection", "error", err)
-			closeConn(conn)
-			return
-		}
 		if _, err := conn.Exec(ctx, `RESET statement_timeout`); err != nil {
 			slog.Warn("osm indexes: resetting the session failed; closing the connection", "error", err)
 			closeConn(conn)
 		}
 	}
-	if _, err := conn.Exec(ctx, `SELECT set_config('search_path', $1, false), set_config('statement_timeout', '0', false)`, path); err != nil {
+	if _, err := conn.Exec(ctx, `SET statement_timeout = 0`); err != nil {
 		reset()
 		return func() {}, fmt.Errorf("prepare index session: %w", err)
 	}
 	return reset, nil
 }
 
-// indexSearchPathSQL yields the search path prepareIndexSession sets; the
-// generated script sets the same.
-const indexSearchPathSQL = `SELECT concat_ws(', ', 'public', (
-	SELECT string_agg(DISTINCT quote_ident(n.nspname), ', ')
-	FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
-	WHERE e.extname IN ('postgis', 'pg_trgm') AND n.nspname <> 'public'))`
+// Use the same qualification as pg_get_indexdef for the two extension
+// names in the registry. CREATE INDEX CONCURRENTLY cannot use SET LOCAL.
+func resolvedIndexBody(body string) string {
+	return `replace(replace(` + body + `, '::geography', '::' || COALESCE((
+ SELECT format_type(t.oid,NULL) FROM pg_extension e JOIN pg_type t ON t.typnamespace=e.extnamespace
+ WHERE e.extname='postgis' AND t.typname='geography'), 'geography')),
+ ' gin_trgm_ops', ' ' || COALESCE((
+ SELECT quote_ident(n.nspname) || '.gin_trgm_ops'
+ FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+ JOIN pg_opclass c ON c.opcnamespace=n.oid JOIN pg_am a ON a.oid=c.opcmethod
+ WHERE e.extname='pg_trgm' AND c.opcname='gin_trgm_ops' AND a.amname='gin'
+ AND NOT pg_opclass_is_visible(c.oid)), 'gin_trgm_ops'))`
+}
 
 // ensureTableIndexes builds the missing required indexes of tables with
 // plain (non-concurrent) CREATE INDEX on up to parallel connections of pool,
@@ -491,6 +499,7 @@ const indexSearchPathSQL = `SELECT concat_ws(', ', 'public', (
 // on tables they have just rebuilt. The caller keeps the maintenance run
 // away (maintenance lock) where that matters.
 func ensureTableIndexes(ctx context.Context, pool *pgxpool.Pool, schema string, entries []RequiredIndex, tables []string, parallel int) IndexEnsureResult {
+	ctx = dbaccount.MapStructure(ctx)
 	var todo []RequiredIndex
 	for _, table := range tables {
 		todo = append(todo, requiredIndexesFor(entries, table)...)
@@ -579,6 +588,11 @@ func ensureIndex(ctx context.Context, db indexExecer, schema string, ix Required
 		return IndexTableMissing, nil
 	}
 
+	if strings.Contains(ix.Body, "::geography") || strings.Contains(ix.Body, " gin_trgm_ops") {
+		if err := db.QueryRow(ctx, "SELECT "+resolvedIndexBody("$1::text"), ix.Body).Scan(&ix.Body); err != nil {
+			return IndexFailed, fmt.Errorf("read extension names: %w", err)
+		}
+	}
 	indexes, err := tableIndexes(ctx, db, schema, ix.Table)
 	if err != nil {
 		return IndexFailed, fmt.Errorf("list indexes of %s.%s: %w", schema, ix.Table, err)

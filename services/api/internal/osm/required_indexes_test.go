@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
@@ -571,14 +571,16 @@ func TestEnsureRequiredIndexes_StopsWhenImportStarts(t *testing.T) {
 	}
 }
 
-// TestEnsureRequiredIndexes_PinsSearchPath runs the maintenance on
-// connections whose search_path lacks the schemas of pg_trgm and postgis:
-// without the pinned path the operator class would not resolve, and
-// pg_get_indexdef would print qualified names that never match.
+// Index creation and comparison must resolve both extensions even when
+// the session search path contains neither extension schema.
 func TestEnsureRequiredIndexes_PinsSearchPath(t *testing.T) {
 	ctx, pool, schema := requiredIndexTestSchema(t)
 	pcfg := pool.Config()
 	pcfg.ConnConfig.RuntimeParams["search_path"] = "pg_catalog"
+	sw := dbaccount.NewSwitch(dbaccount.Strict)
+	if err := sw.InstallMaps(pcfg); err != nil {
+		t.Fatal(err)
+	}
 	narrow, err := pgxpool.NewWithConfig(ctx, pcfg)
 	if err != nil {
 		t.Fatal(err)
@@ -598,7 +600,7 @@ func TestEnsureRequiredIndexes_PinsSearchPath(t *testing.T) {
 	}
 	// The maintenance connection went back to the pool with its default path.
 	var path string
-	if err := narrow.QueryRow(ctx, "SHOW search_path").Scan(&path); err != nil {
+	if err := narrow.QueryRow(dbaccount.MapStructure(ctx), "SHOW search_path").Scan(&path); err != nil {
 		t.Fatal(err)
 	}
 	if path != "pg_catalog" {
@@ -617,4 +619,27 @@ func TestRequiredIndexesCoverImportTables(t *testing.T) {
 		}
 	}
 	osmtest.CheckImportTables(t, slices.Collect(maps.Keys(tables)))
+}
+
+func TestRequiredIndexes_WithoutExtensionSearchPath(t *testing.T) {
+	ctx := t.Context()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SET LOCAL search_path=pg_catalog"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ix := range requiredIndexes {
+		if _, err = tx.Exec(ctx, "CREATE TEMP TABLE IF NOT EXISTS "+ix.Table+" (LIKE public."+ix.Table+") ON COMMIT DROP"); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.QueryRow(ctx, "SELECT "+resolvedIndexBody("$1::text"), ix.Body).Scan(&ix.Body); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, ix.CreateSQL("pg_temp", false)); err != nil {
+			t.Fatal(ix.Name, err)
+		}
+	}
 }

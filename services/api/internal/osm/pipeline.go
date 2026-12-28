@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -163,11 +164,13 @@ func reportPipelineFailure(reporter ProgressReporter, code string, params map[st
 func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config PipelineConfig,
 	reporter ProgressReporter) bool {
 
+	ctx = dbaccount.System(ctx, dbaccount.Maps)
+	structure := dbaccount.MapStructure(ctx)
 	regionID := reg.ID
 
 	// A session lock keeps two imports of the same region apart. Its key is
 	// an FNV-1a hash of the region ID.
-	lock, err := dbutil.TrySessionLock(ctx, p.Pool, regionImportLockKey(regionID), "osm region import "+regionID)
+	lock, err := dbutil.TrySessionLock(structure, p.Pool, regionImportLockKey(regionID), "osm region import "+regionID)
 	switch {
 	case errors.Is(err, dbutil.ErrSessionLockNoConnection):
 		reportPipelineFailure(reporter, "osm.import.lock_connection_unavailable", map[string]any{
@@ -276,7 +279,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	// Enrichment columns already exist in public.osm_ways.
 	// ImportRegionFromStaging copies only columns defined by the Lua script.
 
-	published, ok := p.mergeStagingRegion(ctx, lock.Conn(), regionID, stagingSchema, pbfPath, config, importStart, reporter)
+	published, ok := p.mergeStagingRegion(structure, lock.Conn(), regionID, stagingSchema, pbfPath, config, importStart, reporter)
 	if !ok {
 		return false
 	}
@@ -324,6 +327,7 @@ func writePipelineLuaScript(luaTmp io.WriteCloser, regionID string, reporter Pro
 // worker and before retrying a failed in-memory import. A failed reset must
 // never allow the merge to see a previous attempt's rows.
 func (p *Pipeline) prepareStaging(ctx context.Context, regionID, schema string, reporter ProgressReporter) bool {
+	ctx = dbaccount.MapStructure(ctx)
 	err := p.DropStagingSchema(ctx, regionID)
 	if err == nil {
 		_, err = p.Pool.Exec(ctx, "CREATE SCHEMA "+schema)

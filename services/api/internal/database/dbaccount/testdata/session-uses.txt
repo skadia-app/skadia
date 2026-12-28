@@ -41,9 +41,12 @@ internal/database/rule_preview.go LoadRuleForPreview:app.current_user_id
 internal/dataimport/inserter.go setImportUserRLS:app.current_user_id
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_edges_copy
-internal/osm/first_build.go *importBuild.buildTable:search_path
-internal/osm/first_build.go *importBuild.prepare:search_path
-internal/osm/first_swap.go *importBuild.lockSwap:search_path
-internal/osm/required_indexes.go prepareIndexSession:search_path
-internal/osm/required_indexes_sql.go renderRequiredIndexesSQL:search_path
+internal/osm/pipeline.go *Pipeline.RunPerRegion:dbaccount.MapStructure
+internal/osm/pipeline.go *Pipeline.prepareStaging:dbaccount.MapStructure
+internal/osm/pipeline_finalize.go *Pipeline.finalizeRegionImport:dbaccount.MapStructure
+internal/osm/pipeline_staging.go *Pipeline.ImportRegionFromStaging:dbaccount.MapStructure
+internal/osm/pipeline_staging.go dropImportObjects:dbaccount.MapStructure
+internal/osm/repair.go repairCorruptedTableWith:dbaccount.MapStructure
+internal/osm/required_indexes.go ensureRequiredIndexes:dbaccount.MapStructure
+internal/osm/required_indexes.go ensureTableIndexes:dbaccount.MapStructure
 internal/tasks/jobs.go *runReporter.exec:MapPool

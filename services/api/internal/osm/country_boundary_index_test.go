@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // countryIndexTestLockKey serializes the tests of the osm, database,
@@ -512,6 +514,34 @@ func TestRefreshCountryBoundaryIndex_ResourceErrorStopsRefresh(t *testing.T) {
 	}
 	if _, ok := currentCountryIndexRows(t, ctx, pool)["990100002/region-b"]; ok {
 		t.Fatal("row stored although its build hit a resource error")
+	}
+}
+
+func TestCountryIndexReusesCleanSession(t *testing.T) {
+	countryIndexTestPool(t)
+	pool, _ := strict.Open(t)
+	ctx := dbaccount.System(t.Context(), dbaccount.Maps)
+	check := func() int {
+		t.Helper()
+		var pid int
+		if err := pool.QueryRow(ctx, `SELECT pg_backend_pid()
+ WHERE to_regclass('pg_temp.country_boundary_copy') IS NULL
+ AND to_regclass('pg_temp.country_boundary_edges_copy') IS NULL`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	pid := check()
+	failCountryBoundaryStep("build", 990100002, `DO $$ BEGIN RAISE EXCEPTION 'synthetic' USING ERRCODE = 'disk_full'; END $$`)
+	if _, err := RefreshCountryBoundaryIndex(ctx, pool, true); err == nil || !strings.Contains(err.Error(), "synthetic") {
+		t.Fatal(err)
+	}
+	if check() != pid {
+		t.Fatal("session changed after failure")
+	}
+	countryBoundaryTestHook = nil
+	if stats := refreshCountryIndex(t, ctx, pool); stats.Added == 0 || check() != pid {
+		t.Fatal("expected a successful retry on the same connection")
 	}
 }
 
