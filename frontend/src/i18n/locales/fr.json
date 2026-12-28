@@ -11471,7 +11471,15 @@
       "noPage": "Aucune sortie ne convient sur cette page. Charge la suite ou dessine le tracé.",
       "deleted": "L’activité a été supprimée.",
       "noTrack": "L’activité n’a pas de trace.",
-      "loadError": "Impossible de charger les données de la sortie."
+      "loadError": "Impossible de charger les données de la sortie.",
+      "draw": "Dessiner",
+      "source": "Depuis l’activité",
+      "missing": "Le segment ne provient pas d’une activité ou elle a été supprimée.",
+      "tooFar": "La trace ne passe pas à moins de 30 m. L’activité a peut-être été raccourcie ou divisée.",
+      "visit": "Passage",
+      "bridge": "Ligne de raccord ({{length}})",
+      "confirm": "Confirmer le raccord",
+      "backtracks": "Le prolongement revient sur le tracé. Utilise « Raccourcir » pour réduire la longueur."
     },
     "course": {
       "switch": "Changer de repère",

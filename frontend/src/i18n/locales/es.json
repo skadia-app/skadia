@@ -11471,7 +11471,15 @@
       "noPage": "No hay coincidencias en esta página. Carga más salidas o dibuja el trazado.",
       "deleted": "La actividad se ha eliminado.",
       "noTrack": "La actividad no tiene recorrido.",
-      "loadError": "No se han podido cargar los datos de la salida."
+      "loadError": "No se han podido cargar los datos de la salida.",
+      "draw": "Dibujar",
+      "source": "Desde la actividad",
+      "missing": "El segmento no procede de una actividad o se ha eliminado la actividad.",
+      "tooFar": "El recorrido no pasa a 30 m o menos. Puede que se haya recortado o dividido la actividad.",
+      "visit": "Paso",
+      "bridge": "Conexión ({{length}})",
+      "confirm": "Confirmar conexión",
+      "backtracks": "La prolongación vuelve sobre el trazado. Usa «Acortar» para acortarlo."
     },
     "course": {
       "switch": "Cambiar marca",

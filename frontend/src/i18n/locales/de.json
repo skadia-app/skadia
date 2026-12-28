@@ -11471,7 +11471,15 @@
       "noPage": "Auf dieser Seite passt keine Fahrt. Lade weitere Fahrten oder zeichne den Verlauf.",
       "deleted": "Die Aktivität wurde gelöscht.",
       "noTrack": "Die Aktivität hat keine Spur.",
-      "loadError": "Die Fahrtdaten konnten nicht geladen werden."
+      "loadError": "Die Fahrtdaten konnten nicht geladen werden.",
+      "draw": "Zeichnen",
+      "source": "Aus der Aktivität",
+      "missing": "Das Segment stammt nicht aus einer Aktivität oder sie wurde gelöscht.",
+      "tooFar": "Die Spur führt nicht in 30 m Nähe vorbei. Vielleicht wurde die Aktivität zugeschnitten oder geteilt.",
+      "visit": "Stelle",
+      "bridge": "Verbindungsstück ({{length}})",
+      "confirm": "Verbindung bestätigen",
+      "backtracks": "Das neue Stück führt über den Entwurf zurück. Mit „Kürzen“ kannst du die Strecke verkürzen."
     },
     "course": {
       "switch": "Marke wechseln",

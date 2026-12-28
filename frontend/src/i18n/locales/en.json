@@ -11471,7 +11471,15 @@
       "noPage": "No matches on this page. Load more rides or draw the course.",
       "deleted": "The activity was deleted.",
       "noTrack": "The activity has no track.",
-      "loadError": "Could not load ride data."
+      "loadError": "Could not load ride data.",
+      "draw": "Draw",
+      "source": "From the activity",
+      "missing": "The segment has no source activity or the activity was deleted.",
+      "tooFar": "The track does not pass within 30 m. The activity may have been trimmed or split.",
+      "visit": "Passage",
+      "bridge": "Connecting line ({{length}})",
+      "confirm": "Confirm connection",
+      "backtracks": "The extension doubles back along the course. Use Trim to shorten the course."
     },
     "course": {
       "switch": "Switch marker",

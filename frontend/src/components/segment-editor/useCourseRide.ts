@@ -1,20 +1,98 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchActivityStreams } from '@/api/activities'
+import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import { ApiError } from '@/api/client'
 import { fetchCourseActivities, type CourseActivity, type CoursePass } from '@/api/segments'
 import { locateDistance } from '@/hooks/routePlanner/routeAxis'
 import { moveRangeEnd, type IndexRange } from '@/hooks/useRangeBrush'
 import type { CourseRange, Mark, MeasuredCourse } from './measuredCourse'
-import { measuredRecording, passRange, preferredPass, recordedPoints, rideSection, type Recording } from './rideCourse'
+import {
+  chooseVisit,
+  closestVisit,
+  extensionPiece,
+  needsApproval,
+  sourceVisits,
+  runsBack,
+  type Visit,
+  measuredRecording,
+  passRange,
+  preferredPass,
+  recordedPoints,
+  rideSection,
+  type Recording,
+} from './rideCourse'
 
-type LoadError = ApiError | 'deleted' | 'noTrack' | 'loadError'
+type LoadError = ApiError | 'tooFar' | 'deleted' | 'noTrack' | 'loadError'
 type Picked = { activity: CourseActivity; points: Recording; line: MeasuredCourse }
 type RangeChoice = { pass: CoursePass; range: IndexRange; reversed: boolean }
 function selection(points: Recording, pass: CoursePass): RangeChoice {
   return { pass, range: passRange(points, pass), reversed: pass.reversed }
 }
 
-export function useCourseRide(segmentID: string) {
+type Source = {
+  activity: Awaited<ReturnType<typeof fetchActivity>>
+  line: MeasuredCourse
+  points: Recording
+  visits: Visit[]
+  side: Mark
+}
+
+function useExtension(draft: MeasuredCourse) {
+  const [source, setSource] = useState<Source>()
+  const [placement, setPlacement] = useState<ReturnType<typeof chooseVisit>>()
+  function changeVisit(visit: Visit) {
+    setPlacement(chooseVisit(visit))
+  }
+  function load(next: Source) {
+    setSource(next)
+    changeVisit(closestVisit(next.visits))
+  }
+  function clear() {
+    setSource(undefined)
+    setPlacement(undefined)
+  }
+  const from = placement?.visit.at
+  const returns = useMemo(
+    () => (source && from !== undefined ? runsBack(draft, source.side, source.line, from) : undefined),
+    [draft, source, from],
+  )
+  if (!source || !placement || !returns) return { load, clear }
+  const { line, side } = source
+  const { visit, end, confirmed } = placement
+  function moveEnd(m: number) {
+    const next = Math.max(0, Math.min(m, line.lengthM))
+    setPlacement(old => (old?.visit === visit ? { ...old, end: next } : old))
+    return next
+  }
+  const piece = end === visit.at ? undefined : extensionPiece(draft, side, line, visit, end)
+  const marks = {
+    active: side,
+    range: [end, end] as CourseRange,
+    select: () => {},
+    move: (_: Mark, m: number): CourseRange => {
+      const at = moveEnd(m)
+      return [at, at]
+    },
+  }
+  return {
+    load,
+    clear,
+    extension: {
+      ...source,
+      ...placement,
+      piece,
+      marks,
+      moveEnd,
+      changeVisit,
+      backtracks: returns(end),
+      canApply: !!piece && (!needsApproval(visit.offset) || confirmed),
+      confirm: (confirmed: boolean) => setPlacement({ ...placement, confirmed }),
+    },
+  }
+}
+
+export function useCourseRide(segmentID: string, draft: MeasuredCourse) {
+  const { extension, load, clear } = useExtension(draft)
+  const [sourceSide, setSourceSide] = useState<Mark>()
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<{ activities: CourseActivity[]; next: string }>({ activities: [], next: '' })
   const [emptyPage, setEmptyPage] = useState(false)
@@ -98,6 +176,29 @@ export function useCourseRide(segmentID: string) {
       true,
     )
   }
+  function extend(side: Mark, id: string) {
+    setOpen(true)
+    setSourceSide(side)
+    fitRange(undefined)
+    run(
+      signal => Promise.all([fetchActivity(id, signal), fetchActivityStreams(id, { signal })]),
+      ([activity, rows]) => {
+        const points = recordedPoints(rows ?? [])
+        const line = measuredRecording(points)
+        if (!line.lengthM) {
+          setFailure('noTrack')
+          return
+        }
+        const visits = sourceVisits(line, points, side === 'start' ? draft.coords[0] : draft.coords.at(-1)!)
+        if (!visits.length) {
+          setFailure('tooFar')
+          return
+        }
+        load({ activity, line, points, visits, side })
+      },
+      true,
+    )
+  }
   function cancel() {
     if (picking && loading) {
       abort()
@@ -107,6 +208,8 @@ export function useCourseRide(segmentID: string) {
   function close() {
     setPicking(false)
     setRow(undefined)
+    clear()
+    setSourceSide(undefined)
     abort()
     setOpen(false)
     setPicked(undefined)
@@ -137,6 +240,11 @@ export function useCourseRide(segmentID: string) {
   }
   const marks = picked && choice ? { active, select, move, range: metres(choice.range) } : null
   return {
+    listing: open && !sourceSide && !picked,
+    sourceSide,
+    extend,
+    extension,
+    canApply: extension?.canApply ?? (!!preview && preview.coords.length >= 2),
     row,
     picking,
     cancel,
@@ -158,7 +266,7 @@ export function useCourseRide(segmentID: string) {
     failure,
     retry,
     preview,
-    marks,
+    marks: extension?.marks ?? marks,
   }
 }
 export type RideTool = ReturnType<typeof useCourseRide>

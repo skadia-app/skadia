@@ -14,6 +14,7 @@ import { CourseBar } from './CourseBar'
 import { joinPiece, pieceRange, startPiece, type CoursePiece, type PieceKind } from './courseDraft'
 import { courseSlice, measureCourse, moveMark, type CoursePoint, type CourseRange, type Mark } from './measuredCourse'
 import { SegmentMutationQuestion } from './SegmentChangeQuestion'
+import { applyExtension } from './rideCourse'
 import { editDefaults } from './segmentEdits'
 import { SegmentEditorToolbar } from './SegmentEditorToolbar'
 import { useCourseMap } from './useCourseMap'
@@ -46,18 +47,18 @@ export function CourseEditor({ segment, onClose }: Props) {
 }
 
 function useDraft(points: CoursePoint[], segmentID: string) {
-  const ride = useCourseRide(segmentID)
   const history = useEditHistory<{ coords: CoursePoint[]; range?: CourseRange }, PieceKind | 'trim' | 'ride'>(
     () => ({ coords: points }),
     100,
   )
   const { coords, range: selection } = history.value
   const line = useMemo(() => measureCourse(coords), [coords])
+  const ride = useCourseRide(segmentID, line)
   const range: CourseRange = selection ?? [0, line.lengthM]
   const cancelSlider = useRef<() => boolean>(null)
   const [active, select] = useState<Mark>('start')
   const [piece, setPiece] = useState<CoursePiece | null>(null)
-  const [extending, setExtending] = useState(false)
+  const [extending, setExtending] = useState<boolean | Mark>(false)
   const drawing = useSegmentDrawing(piece?.fixed)
   const preview = useMemo(
     () => (piece ? measureCourse(joinPiece(line, piece, drawing.smooth.coords)) : line),
@@ -92,8 +93,9 @@ function useDraft(points: CoursePoint[], segmentID: string) {
     history,
     ride,
     takeRide: () => {
-      if (!ride.preview || ride.preview.coords.length < 2) return
-      history.commit({ coords: ride.preview.coords }, 'ride')
+      if (!ride.canApply) return
+      if (ride.extension?.piece) history.commit(applyExtension(line, ride.extension.piece), ride.extension.side)
+      else if (ride.preview) history.commit({ coords: ride.preview.coords }, 'ride')
       ride.close()
     },
     cancelSlider,
@@ -122,7 +124,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
   const { history, line, drawing, piece, preview, ride } = draft
   const request = useCourseSave(segment, line.coords, onClose)
   const { current, baseline, mutation, conflict, reload } = request
-  const discard = useDiscardQuestion(request.changed || !!piece || !!ride.picked, onClose)
+  const discard = useDiscardQuestion(request.changed || !!piece || !!ride.picked || !!ride.extension, onClose)
   const blocked = !!mutation.question || mutation.isPending || discard.isAsking
   const initial = useMemo(() => measureCourse(points).mapCoords.map(([lng, lat]) => ({ lng, lat })), [points])
   const map = useSegmentEditorMap({ mode: 'course', trackPoints: initial })
@@ -133,8 +135,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
     preview,
     piece || blocked ? null : ride.open ? ride.marks : draft,
     piece?.fixed,
-    ride.picked?.line,
-    ride.mapRange,
+    ride,
   )
   const { stepBack, nudgeSelected } = useSegmentDrawingMap(!!piece && !blocked, map, drawing)
   useSegmentDrawingKeys(!!piece && !blocked, drawing, nudgeSelected, workArea)
@@ -176,7 +177,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
         />
         <div
           ref={workArea}
-          className="grid flex-1 min-h-0 grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] low:grid-cols-[minmax(0,1fr)_20rem] low:grid-rows-[minmax(0,1fr)]"
+          className={`grid flex-1 min-h-0 grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] ${ride.listing ? '' : 'low:grid-cols-[minmax(0,1fr)_20rem] low:grid-rows-[minmax(0,1fr)]'}`}
         >
           <div className="relative min-h-0 min-w-0">
             <div className="h-full w-full" ref={map.mapContainerRef} />
