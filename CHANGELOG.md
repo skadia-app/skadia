@@ -233,6 +233,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Startup explains when a symbolic link or missing permissions prevent access to a transfer directory or the watched import folder.
+
 - Account cleanup retries directory synchronization even when the previous run already removed the folder. The task reports when the filesystem does not support this operation.
 - Uploads and the hot folder no longer reject gzip-compressed GPX and TCX files as too large just because they unpack to more than ten times their size. They accept them as long as the unpacked file is within the upload limit and no larger than 500 MiB.
 - After merging duplicate equipment or parts, you can correct or undo maintenance, measurements, expenses and opening balances on the remaining item. Records confirmed as the same event change together. You can also edit imported maintenance intervals and service records there.

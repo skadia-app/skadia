@@ -67,6 +67,9 @@ func openDirectory(parent *os.Root, name string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	if before.Mode()&os.ModeSymlink != 0 {
+		return nil, Failure("symbolic links are not allowed in the directory path")
+	}
 	if !before.IsDir() {
 		return nil, Failure("expected directory")
 	}
@@ -75,7 +78,11 @@ func openDirectory(parent *os.Root, name string) (*os.Root, error) {
 		return nil, err
 	}
 	after, err := child.Stat(".")
-	if err != nil || !os.SameFile(before, after) {
+	if err != nil {
+		child.Close()
+		return nil, err
+	}
+	if !os.SameFile(before, after) {
 		child.Close()
 		return nil, Failure("directory changed")
 	}

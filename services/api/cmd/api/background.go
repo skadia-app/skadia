@@ -64,13 +64,20 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 
 func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *auth.Handler, taskEngine *tasks.Engine, pub *event.Publisher) maintenanceDeps {
 	db := h.DB
+	if err := checkHotfolderPath(cfg.HotfolderPath); err != nil {
+		slog.Warn("HOTFOLDER_PATH cannot be opened for account cleanup", "reason", err)
+	}
 	bases := []string{cfg.HotfolderPath}
 	if _, local := authHandler.ArtifactStore.(*gdprartifacts.LocalStore); local {
 		bases = append(bases, cfg.ExportsBasePath, cfg.ImportsBasePath)
 	}
 	separate := storagecleanup.SeparateStores(cfg.LibraryBasePath, bases...)
 	if !separate {
-		slog.Warn("account cleanup requires separate storage directories")
+		settings := "LIBRARY_BASE_PATH, HOTFOLDER_PATH"
+		if len(bases) > 1 {
+			settings += ", EXPORTS_BASE_PATH, IMPORTS_BASE_PATH"
+		}
+		slog.Warn("account cleanup requires separate storage directories", "settings", settings)
 	}
 	// Maintenance runs as scheduled jobs of the task engine (one run per due
 	// time across all instances; local temp files per instance).
