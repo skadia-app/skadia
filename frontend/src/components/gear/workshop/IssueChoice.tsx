@@ -5,7 +5,7 @@ import type { WorkshopIssue, WorkshopMetric, WorkshopOpening, WorkshopTarget } f
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatChangeInstant } from './dates'
 import { formatCostAmount } from './costs/ledgerCommands'
-import { formatUsageMetric } from '@/lib/gearUsageMetrics'
+import { formatUsageMetric, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { localizeString, supportedLanguageFrom, type LocalizedString } from '@/i18n/localizedString'
 import { PrimaryAction, secondaryClass } from './controls'
 import { operationKindLabel, targetKindLabel } from './partPresentation'
@@ -15,6 +15,7 @@ import { previewBikeIssue } from './previewBikeIssue'
 /** Issues whose permitted answers the preview offers; the answer goes into the request decisions. */
 export const choiceIssues = new Set([
   'mergeOpening',
+  'openingReplacement',
   'mergeDuplicateEvent',
   'replacement_follower',
   'mountOverlap',
@@ -56,6 +57,14 @@ interface ChoiceEvent {
   at?: string
   amount?: string
   currency?: string
+}
+
+interface OpeningAlternative {
+  choice: string
+  origin?: WorkshopTarget
+  value?: number
+  at?: string
+  total?: number
 }
 
 export interface IssueChoiceProps {
@@ -106,6 +115,22 @@ export function IssueChoice({ issue, zone, targetLabel, disabled, onChoose }: Is
         other: context.other ?? t('workshop.bike.otherPart'),
       })
       return slot ? `${text} · ${localizeString(slots?.[slot], supportedLanguageFrom(i18n.language)) || slot}` : text
+    }
+  } else if (issue.code === 'openingReplacement') {
+    const metric = parameters.metric as WorkshopMetric
+    const alternatives = (parameters.alternatives ?? []) as OpeningAlternative[]
+    question = t('workshop.changes.choices.opening', { metric: t(usageMetricLabels[metric]), name })
+    label = choice => {
+      const alternative = alternatives.find(item => item.choice === choice)
+      const total = formatUsageMetric(metric, alternative?.total, units)
+      if (choice === 'none') return t('workshop.changes.choices.openingReplacement.none', { total })
+      const origin = alternative?.origin
+      return t('workshop.changes.choices.openingReplacement.balance', {
+        origin: origin ? (targetLabel?.(origin) ?? t(targetKindLabel(origin.kind))) : t('gearPages.common.unknown'),
+        value: formatUsageMetric(metric, alternative?.value, units),
+        at: alternative?.at ? formatChangeInstant(alternative.at, i18n.language, zone, { dayAtMidnight: true }) : '—',
+        total,
+      })
     }
   } else if (issue.code === 'mergeOpening') {
     question = t('workshop.changes.choices.opening', {

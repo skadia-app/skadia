@@ -354,6 +354,74 @@ it('asks each merge question and sends the answers as decisions', async () => {
   )
 })
 
+it('waits for one explicit replacement per opening metric and sends the opaque choices', async () => {
+  const origin = { kind: 'part', id: 'previous-chain' }
+  const distance = {
+    key: 'opening:distance',
+    code: 'openingReplacement',
+    severity: 'blocking',
+    target,
+    choices: ['option-47', 'none'],
+    parameters: {
+      metric: 'distance_m',
+      alternatives: [
+        { choice: 'option-47', origin, value: 300_000, at: '2026-03-01T23:00:00Z', total: 330_000 },
+        { choice: 'none', total: 30_000 },
+      ],
+    },
+  }
+  const count = {
+    ...distance,
+    key: 'opening:count',
+    choices: ['option-6', 'none'],
+    parameters: {
+      metric: 'activity_count',
+      alternatives: [
+        { choice: 'option-6', origin, value: 45, at: '2026-04-01T08:13:00Z', total: 50 },
+        { choice: 'none', total: 5 },
+      ],
+    },
+  }
+  apiClient
+    .mockResolvedValueOnce({
+      ...preview,
+      names: { [origin.id]: { name: 'Frühere Kette' } },
+      issues: [
+        distance,
+        count,
+        {
+          key: 'coverage:distance',
+          code: 'mergeOpeningCoverage',
+          severity: 'blocking',
+          target,
+          parameters: { metric: 'distance_m', openingAt: '2026-04-01T08:13:00Z', activityIds: ['ride'] },
+        },
+      ],
+      activityTitles: { ride: 'Proberunde' },
+    })
+    .mockResolvedValueOnce({ ...preview, issues: [count] })
+    .mockResolvedValueOnce({ ...preview, digest: 'reviewed' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['cancel-id'] })
+  const { request, onCommitted } = await setup(undefined, false, item =>
+    item.id === target.id ? 'Kette Nr. 12' : undefined,
+  )
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(screen.getByRole('link', { name: 'Proberunde' })).toBeInTheDocument()
+  expect(screen.getByText(/lässt sich die frühere Nutzung nicht korrekt berücksichtigen/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Frühere Kette · 300,0 km am 2. März 2026 · Gesamt 330,0 km' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Keinen verwenden · Gesamt 5' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+  expect(apiClient).toHaveBeenNthCalledWith(
+    4,
+    '/gear/workshop/commit',
+    expect.objectContaining({
+      body: { ...request, decisions: { [distance.key]: 'option-47', [count.key]: 'none' }, digest: 'reviewed' },
+    }),
+  )
+})
+
 it('asks before a recorded mounting yields to the stated one', async () => {
   const overlap = {
     key: 'mountOverlap:part:other:2026-03-10T08:00:00Z:later',

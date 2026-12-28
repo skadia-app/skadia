@@ -3,18 +3,17 @@ import type {
   WorkshopInterval,
   WorkshopOperation,
   WorkshopTarget,
-  CostPosting,
   WorkshopCostView,
   ServiceEvent,
   ServicePayload,
 } from '@/api/workshop'
 import { compareChangeInstants, type ResolvedChangeTime } from '../changeTimeValue'
 import type { CostPayload } from '../costs/types'
-import { postingDecision } from '../costs/ledgerCommands'
-import { cancelCare, eventLegacy } from '../maintenance/commands'
+import { cancelCare, deletableEvent, eventLegacy } from '../maintenance/commands'
 import type { RemovedCare } from '../maintenance/careDependents'
 import type { HistoryChange, RemovableCare } from './types'
 import { targetKey } from '../rows'
+import { editDataOf, editTargetOf, operationForEdit } from '../operationEdit'
 
 const generic = new Set(['move', 'work', 'status', 'opening', 'share'])
 
@@ -73,11 +72,12 @@ export function costPayload(operation: WorkshopOperation) {
 }
 
 export function historyEditability(operation: WorkshopOperation) {
-  if (operation.final || operation.version !== 1 || !operation.data) return 'recorded'
+  if (operation.final || operation.evidenceOnly || operation.version !== 1 || !editDataOf(operation)) return 'recorded'
+  const effective = operationForEdit(operation)
   if (
     generic.has(operation.kind) ||
-    (operation.kind === 'service' && (servicePayload(operation)?.event || servicePayload(operation)?.point)) ||
-    (operation.kind === 'cost' && costPayload(operation)?.posting)
+    (operation.kind === 'service' && (servicePayload(effective)?.event || servicePayload(effective)?.point)) ||
+    (operation.kind === 'cost' && costPayload(effective)?.posting)
   )
     return 'editable'
   return 'specialized'
@@ -86,7 +86,7 @@ export function historyEditability(operation: WorkshopOperation) {
 export function correctHistory(
   operation: WorkshopOperation,
   time: Extract<ResolvedChangeTime, { ok: true }>,
-  data: WorkshopOperation['data'] = operation.data,
+  data: WorkshopOperation['data'] = editDataOf(operation),
 ): HistoryChange {
   const { at, anchor, beforeId } = time
   const payload = { ...data, anchor }
@@ -98,7 +98,7 @@ export function correctHistory(
     kind: operation.kind,
     at,
     beforeId,
-    target: operation.target,
+    target: editTargetOf(operation),
     data: payload,
     supersedes: operation.id,
   }
@@ -110,9 +110,9 @@ export function cancelHistory(
   events?: readonly ServiceEvent[] | null,
 ): HistoryChange | undefined {
   if (historyEditability(operation) === 'recorded') return undefined
-  const service = servicePayload(operation)
+  const service = servicePayload(operationForEdit(operation))
   const event = events?.find(event => event.operationId === operation.id)
-  return cancelCare(operation.target, at, operation.id, event ? eventLegacy(event) : service?.legacy)
+  return cancelCare(editTargetOf(operation), at, operation.id, service?.legacy ?? (event && eventLegacy(event)))
 }
 
 export function operationTargets(operation: WorkshopOperation) {
@@ -214,39 +214,62 @@ export function relatedPostings(
   operations?: readonly WorkshopOperation[],
 ) {
   const ids = explicitPostingIds(operation)
+  const canOwnWorkCosts = operation.kind !== 'cost' && !servicePayload(operation)?.event
   const sameRequest = new Set(
     operations?.flatMap(item =>
       item.requestId === operation.requestId && item.id !== operation.id && costPayload(item)?.posting ? [item.id] : [],
     ),
   )
-  for (const [postingId, operationId] of Object.entries(costs.operations ?? {})) {
-    if (sameRequest.has(operationId)) ids.add(postingId)
-  }
   const serviceIds = operationServices(operation, events)
   return (costs.postings ?? []).filter(
-    posting => ids.has(posting.id) || (!!posting.serviceId && serviceIds.has(posting.serviceId)),
+    posting =>
+      ids.has(posting.id) ||
+      posting.sourceIds?.some(id => ids.has(id)) ||
+      (posting.serviceId
+        ? serviceIds.has(posting.serviceId)
+        : canOwnWorkCosts && sameRequest.has(costs.operations?.[posting.id] ?? '')),
   )
 }
 
+/** Effective service identities, with the assembly entries that can only be removed with the work. */
 export function operationServices(operation: WorkshopOperation, events?: readonly ServiceEvent[] | null) {
-  const serviceIds = new Set(events?.filter(event => event.operationId === operation.id).map(event => event.id))
-  if (servicePayload(operation)?.event) {
-    const source = servicePayload(operation)?.legacy
-    serviceIds.add(source?.id ?? operation.id)
+  const service = servicePayload(operation)
+  const serviceIds = new Map<string, boolean>()
+  if (service?.event) serviceIds.set(service.legacy?.id ?? operation.id, false)
+  for (const event of events ?? []) {
+    if (event.operationId === operation.id && deletableEvent(event)) serviceIds.set(event.id, false)
   }
-  for (const action of operation.data?.actions ?? []) {
-    if (action.taskIds?.length) serviceIds.add(`${operation.id}:${action.partId}`)
-  }
+  for (const id of assemblyServices(operation, events).values()) serviceIds.set(id, true)
   return serviceIds
 }
 
-export function cancellationCost(
-  posting: CostPosting,
-  choice: 'keep' | 'reverse',
-  at: string,
-  removedService: boolean,
-): HistoryChange[] {
-  return choice === 'reverse' || removedService ? [postingDecision(posting, choice, at)] : []
+function assemblyServices(operation: WorkshopOperation, events?: readonly ServiceEvent[] | null) {
+  const services = new Map<string, string>(
+    (operation.data?.actions ?? []).flatMap(action =>
+      action.taskIds?.length ? [[action.partId, `${operation.id}:${action.partId}`] as const] : [],
+    ),
+  )
+  for (const event of events ?? []) {
+    if (event.operationId === operation.id && !deletableEvent(event)) {
+      services.set(event.target.id, event.id)
+    }
+  }
+  return services
+}
+
+export function assemblyServiceRemains(partId: string, corrected: WorkshopOperation['data']) {
+  return corrected?.actions?.some(action => action.partId === partId && !!action.taskIds?.length) ?? false
+}
+
+/** A corrected assembly step still records maintenance for each part with completed tasks. */
+export function removedAssemblyServices(
+  operation: WorkshopOperation,
+  corrected: WorkshopOperation['data'],
+  events?: readonly ServiceEvent[] | null,
+) {
+  return [...assemblyServices(operation, events)].flatMap(([partId, id]) =>
+    assemblyServiceRemains(partId, corrected) ? [] : [id],
+  )
 }
 
 export function intervalEvidence(evidence: readonly WorkshopEvidence[], interval: WorkshopInterval, whole: boolean) {

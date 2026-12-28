@@ -9,6 +9,7 @@ import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import { recordedTime } from '../activityAnchors'
 import { keptTime, resolveChangeTime } from '../changeTimeValue'
 import { isWorkshopDay } from '../dates'
+import { editTargetOf, serviceForEdit } from '../operationEdit'
 import { careService, taskStartOrigin, type TaskMode } from './commands'
 import { defaultWarningPercent, reminderLead, validCareCondition, warningPercent } from './condition'
 import { dueRule, reminderRule } from './conditionText'
@@ -45,6 +46,7 @@ export function TaskEditor({
   clarify,
   zone,
   operations,
+  operation,
   drifts,
   activities,
   sharesPending,
@@ -55,6 +57,7 @@ export function TaskEditor({
   const { t } = useTranslation()
   const formatters = useUnitFormatters()
   const { units } = formatters.options
+  const target = operation ? editTargetOf(operation) : row.target
   const [shareInput, setShareInput] = useState<ShareInput>({})
   const [name, setName] = useState(task?.name ?? '')
   const [mode, setMode] = useState<TaskMode>(task?.date ? 'fixedDate' : task?.oneOff ? 'oneOff' : 'recurring')
@@ -84,6 +87,7 @@ export function TaskEditor({
   const resolveStart = () =>
     openStart ? ({ ok: true, at: openStart } as const) : resolveChangeTime(start, timeContext)
   const time = resolveStart()
+  const recorded = operation && recordedTime({ at: operation.at, operationId: operation.id }, operations, drifts)
   // The default start is only the moment of saving, which says nothing about when the part came into use.
   const keepsStart = start.mode === (originalAt ? 'original' : 'now') && !task?.unknownStart
   const origin = taskStartOrigin(openStart || keepsStart ? (task ?? 'default') : 'stated', mode)
@@ -140,13 +144,10 @@ export function TaskEditor({
         if (problem() || !confirmed.ok) return
         const confirmedShares = sharesSince(confirmed.at)
         if (!validShares(confirmedShares)) return
-        const originalOperation = operations?.find(operation => operation.id === task?.operationId)
-        const effective = originalOperation
-          ? keptTime(recordedTime({ at: originalOperation.at, operationId: originalOperation.id }, operations, drifts))
-          : ({ ok: true, at: task?.start ?? confirmed.at } as const)
+        const effective = recorded ? keptTime(recorded) : ({ ok: true, at: task?.start ?? confirmed.at } as const)
         onReview([
           careService(
-            row.target,
+            target,
             effective,
             {
               task: {
@@ -163,14 +164,15 @@ export function TaskEditor({
                       warningPercent: warningShare === defaultWarningPercent ? undefined : warningShare,
                     }),
               },
-              legacy: task && parseLegacyId(task.id),
+              legacy: serviceForEdit(operation)?.legacy ?? (task && parseLegacyId(task.id)),
             },
             task ? { supersedes: task.operationId } : { ref: 'serviceTask' },
           ),
-          ...shareChanges(row.target, confirmed.at, confirmedShares),
+          ...shareChanges(target, confirmed.at, confirmedShares),
         ])
       }}
     >
+      {recorded?.drifted && <p className={mutedClass}>{t('workshop.history.correction.detachDriftedAnchor')}</p>}
       <label className={fieldClass}>
         {t('workshop.care.fields.name')}
         <input className={inputClass} required value={name} onChange={event => setName(event.target.value)} />

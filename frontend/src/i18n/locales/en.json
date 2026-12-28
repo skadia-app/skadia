@@ -8565,6 +8565,7 @@
         "conversionReplacedMount": "Review the existing mounting period that the conversion would replace.",
         "conversionEvidenceChanged": "The records have changed. Check the selection against the updated evidence.",
         "rotation_transfer": "This part already belongs to another rotation group.",
+        "openingReplacement": "Choose which opening balance applies after the cancellation.",
         "mergeOpening": "Both have a different opening balance. Choose which one applies.",
         "mergeDuplicateEvent": "Two entries might be the same. Choose whether they belong together.",
         "mergeDocumentProcessing": "A document is still being processed. Wait for processing to finish.",
@@ -8580,7 +8581,7 @@
         "mergeStatusHistory": "This item has its own status changes, which cannot move along. Cancel them in its history first.",
         "mergeAssembly": "Open assembly or workshop work prevents the merge.",
         "mergeRotation": "Resolve the rotation group before merging.",
-        "mergeOpeningCoverage": "The chosen opening balance would count earlier activities twice.",
+        "mergeOpeningCoverage": "The chosen opening balance cannot account for earlier usage correctly.",
         "replacement_follower": "A later entry concerns a part whose installation is now removed. Keep it unchanged, or correct or cancel it as well.",
         "dependentOperation": "A later recorded entry builds on the current state and would become invalid with this change. Correct or cancel that entry first.",
         "rotationUnconfirmed": "The type of this part is not confirmed yet. Confirm the part first.",
@@ -8602,6 +8603,10 @@
       },
       "choices": {
         "opening": "{{metric}}: which opening balance applies to {{name}}?",
+        "openingReplacement": {
+          "balance": "{{origin}} · {{value}} on {{at}} · Total {{total}}",
+          "none": "Use none · Total {{total}}"
+        },
         "openingChoice": {
           "source": "Take from the duplicate ({{value}})",
           "primary": "Keep ({{value}})"
@@ -9089,6 +9094,8 @@
         "others_one": "and {{count}} more part",
         "others_other": "and {{count}} more parts",
         "corrected": "Corrected",
+        "fromMergedRecord": "Originally recorded for {{name}}",
+        "evidenceOnly": "Evidence for a shared entry",
         "affected": "Affected equipment and parts",
         "mountedAt": "Mounted on",
         "detached": "Removed",
@@ -9176,6 +9183,7 @@
         "relatedHelp": "Choose any related changes explicitly. The preview checks the resulting history.",
         "disposition": "Action for this operation",
         "keep": "Keep operation",
+        "completedTask": "Completed task {{number}}",
         "readOnly": "Recorded for reference",
         "specialized": "Open the original feature to edit this operation.",
         "intervening": "Recorded between the two times",

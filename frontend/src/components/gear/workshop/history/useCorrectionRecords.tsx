@@ -18,18 +18,22 @@ type Selection = Pick<WorkshopQuery, 'from' | 'through' | 'asOf' | 'activity' | 
  */
 export function useCorrectionRecords(scope: Scope, activitiesOf: Selection | undefined, editing: boolean) {
   const { t } = useTranslation()
-  const [needed, setNeeded] = useState({ bookings: false, care: false })
+  const [needed, setNeeded] = useState({ bookings: false, care: false, taskNames: false })
   const anchors = useRecords({ ...scope, ...activitiesOf, section: 'evidence' }, editing && !!activitiesOf, true)
   const context = useRecords({ ...scope, section: 'operations' }, editing, true)
   const findingCosts = editing && needed.bookings
   const findingCare = editing && needed.care
+  const findingTasks = editing && (needed.care || needed.taskNames)
   const costs = useRecords({ view: 'costs', section: 'items', limit: 1 }, findingCosts)
   const service = useRecords({ view: 'history', section: 'events' }, findingCosts, true)
   const care = useAccountCare(findingCare)
   // Tasks and series are referred to by an id that outlives their corrections; the inventory names it.
-  const inventory = useRecords({ view: 'inventory', mount: 'all' }, findingCare, true)
-  const onNeedCancellationContext = useCallback((bookings: boolean, care: boolean) => setNeeded({ bookings, care }), [])
-  const reads = [context, ...(findingCosts ? [costs, service] : []), ...(findingCare ? [care, inventory] : [])]
+  const inventory = useRecords({ view: 'inventory', mount: 'all' }, findingTasks, true)
+  const onNeedCancellationContext = useCallback(
+    (bookings: boolean, care: boolean, taskNames: boolean) => setNeeded({ bookings, care, taskNames }),
+    [],
+  )
+  const reads = [context, costs, service, care, inventory]
   const pending = reads.some(records => records.pending)
   const failed = reads.some(records => records.failed)
   return {
@@ -38,9 +42,13 @@ export function useCorrectionRecords(scope: Scope, activitiesOf: Selection | und
     /** Belongs to the dialog of the open correction. */
     dialog: {
       orderOperations: context.view?.operations,
+      operationBatches: context.view?.batches,
       activities: evidenceActivities(anchors.view?.evidence, t),
       costs: findingCosts && !service.pending && !service.failed ? costs.view?.costs : undefined,
       serviceEvents: service.view?.events,
+      taskNames: Object.fromEntries(
+        inventory.view?.items?.flatMap(row => (row.care?.definitions ?? []).map(task => [task.id, task.name])) ?? [],
+      ),
       careRecords: findingCare ? removable(care.records, inventory.view?.items) : undefined,
       onNeedCancellationContext,
       editorReady: !pending && !failed,

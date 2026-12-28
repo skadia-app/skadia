@@ -16,7 +16,7 @@ export function CareCost({
   rows: readonly CostRow[]
   gearId?: string
 }) {
-  const inputs = useCostInputs(context.action === 'delete' ? undefined : gearId)
+  const inputs = useCostInputs(context.action === 'create' ? gearId : undefined)
   const documents = useGearDocuments(gearId ?? '')
   return <ServiceCostFields context={context} rows={rows} {...inputs} documents={documents.data} />
 }

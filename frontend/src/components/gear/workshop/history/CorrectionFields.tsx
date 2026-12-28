@@ -23,11 +23,14 @@ import { Choice } from '../editor/fields'
 import { workProblem } from '../editor/workRules'
 import { UnitField } from '../equipment/EquipmentOpeningFields'
 import { validBalance } from '../openingShare'
-import type { AnchorDrift } from '../activityAnchors'
+import { activitiesWithDrift, type AnchorDrift } from '../activityAnchors'
+import { isActiveShareMetric } from '../operationEdit'
 import { servicePayload } from './historyModel'
 import { targetKey } from '../rows'
 import { MoveCorrections, type MoveProblems } from './MoveCorrections'
 import { statusLabel } from '../partPresentation'
+import { CompletedTaskFields } from '../maintenance/CompletedTaskFields'
+import type { WorkshopHistoryProps } from './types'
 
 export interface CorrectionDraft {
   time: ChangeTimeValue
@@ -84,20 +87,9 @@ function correctionTimeContext(
   /** Names the moved activity when it is not among the ones to choose from. */
   title = '',
 ): ChangeTimeContext {
-  let activities = base.activities
-  if (drift?.current) {
-    const known = base.activities?.find(item => item.id === drift.activityId)
-    const activity = {
-      id: drift.activityId,
-      title: known?.title ?? title,
-      startedAt: drift.boundary === 'start' ? drift.current : (known?.startedAt ?? ''),
-      endedAt: drift.boundary === 'end' ? drift.current : known?.endedAt,
-    }
-    activities = [...(base.activities?.filter(item => item.id !== activity.id) ?? []), activity]
-  }
   return {
     zone: base.zone,
-    activities,
+    activities: activitiesWithDrift(base.activities, drift, title),
     operations: base.operations?.filter(item => item.id !== operation.id),
     original: { at: operation.at, anchor: keepAnchor ? operation.data?.anchor : undefined, drifted: !!drift },
   }
@@ -122,6 +114,17 @@ function amountProblem(action: WorkshopAssemblyAction, amount: string | undefine
 
 type Correction =
   { time: Extract<ResolvedChangeTime, { ok: true }>; data: WorkshopEffects; problem?: undefined } | { problem: string }
+
+function completedTasks(
+  ids: readonly string[],
+  names: WorkshopHistoryProps['taskNames'],
+  t: ReturnType<typeof useTranslation>['t'],
+) {
+  return ids.map((id, index) => ({
+    id,
+    name: names?.[id] ?? t('workshop.history.correction.completedTask', { number: index + 1 }),
+  }))
+}
 
 /** The corrected time and effects, or the text key of what still keeps the correction from standing. */
 export function resolvedCorrection(
@@ -153,7 +156,8 @@ export function resolvedCorrection(
     service?.event &&
     !service.event.taskIds?.length &&
     !service.event.description?.trim() &&
-    !service.event.notes?.trim()
+    !service.event.notes?.trim() &&
+    service.event.distanceM === undefined
   )
     return { problem: 'workshop.care.problems.work' }
   if (service?.point && draft.pointValue !== undefined) {
@@ -171,20 +175,22 @@ export function CorrectionFields({
   setSizes,
   entries,
   ...props
-}: FactProps & {
-  operation: WorkshopOperation
-  draft: CorrectionDraft
-  update: (value: CorrectionDraft) => void
-  context: ChangeTimeContext
-  drift?: AnchorDrift
-  setSizes: SetSizes
-  entries: readonly WorkshopOperation[]
-}) {
+}: FactProps &
+  Pick<WorkshopHistoryProps, 'taskNames'> & {
+    operation: WorkshopOperation
+    draft: CorrectionDraft
+    update: (value: CorrectionDraft) => void
+    context: ChangeTimeContext
+    drift?: AnchorDrift
+    setSizes: SetSizes
+    entries: readonly WorkshopOperation[]
+  }) {
   const { t } = useTranslation()
   const moved = drift && (props.activityLabel?.(drift.activityId) || t('workshop.history.activity.untitled'))
   const timeContext = correctionTimeContext(operation, draft, context, drift, moved)
   const resolved = resolveChangeTime(draft.time, timeContext)
   const service = servicePayload({ ...operation, data: draft.data })
+  const completed = servicePayload(operation)?.event?.taskIds ?? []
   const statusOptions =
     operation.target.kind === 'gear' ? ['active', 'stored', 'retired'] : ['new', 'stored', 'retired', 'consumed']
   const updateData = (value: WorkshopEffects) => update({ ...draft, data: value })
@@ -248,6 +254,7 @@ export function CorrectionFields({
         <ActionCorrection
           key={`${action.partId}:${action.kind}:${index}`}
           action={action}
+          completed={operation.data?.actions?.[index]?.taskIds ?? []}
           {...props}
           amount={draft.quantities[index]}
           setSize={setSizes(action.partId)}
@@ -274,6 +281,13 @@ export function CorrectionFields({
       )}
       {service?.event && (
         <>
+          <CompletedTaskFields
+            tasks={completedTasks(completed, props.taskNames, t)}
+            selected={service.event.taskIds ?? []}
+            onChange={taskIds =>
+              updateData({ ...draft.data, service: { ...service, event: { ...service.event, taskIds } } })
+            }
+          />
           <label className={fieldClass}>
             {t('workshop.history.correction.description')}
             <input
@@ -322,7 +336,9 @@ function BalanceCorrections({
   const { t } = useTranslation()
   const { units } = useUser()
   const recorded = operation.data?.balances
-  const metrics = counterMetrics.filter(metric => recorded?.[metric] !== undefined)
+  const active = (entry: WorkshopOperation, metric: CounterMetric) =>
+    entry.kind !== 'share' || isActiveShareMetric(entry, metric)
+  const metrics = counterMetrics.filter(metric => recorded?.[metric] !== undefined && active(operation, metric))
   if (!recorded || !metrics.length) return null
   const counterparts = entries.filter(
     entry =>
@@ -338,6 +354,7 @@ function BalanceCorrections({
           const input = metricInput(metric, units)
           // Values that the field shows alike: the opening balance takes the largest share, so that all of them fit.
           const alike = counterparts
+            .filter(entry => active(entry, metric))
             .map(entry => entry.data?.balances?.[metric])
             .filter(value => value !== undefined)
             .sort((a, b) => (operation.kind === 'opening' ? b - a : a - b))
@@ -379,19 +396,23 @@ function BalanceCorrections({
 
 function ActionCorrection({
   action,
+  completed,
   amount,
   setSize,
   onAmount,
   onChange,
   rows,
   targetLabel,
-}: FactProps & {
-  action: WorkshopAssemblyAction
-  amount?: string
-  setSize?: number
-  onAmount: (quantity: string) => void
-  onChange: (action: WorkshopAssemblyAction) => void
-}) {
+  taskNames,
+}: FactProps &
+  Pick<WorkshopHistoryProps, 'taskNames'> & {
+    action: WorkshopAssemblyAction
+    completed: readonly string[]
+    amount?: string
+    setSize?: number
+    onAmount: (quantity: string) => void
+    onChange: (action: WorkshopAssemblyAction) => void
+  }) {
   const { t } = useTranslation()
   const problemId = useId()
   const problem = amountProblem(action, amount, setSize)
@@ -426,6 +447,11 @@ function ActionCorrection({
           {t(problem)}
         </p>
       )}
+      <CompletedTaskFields
+        tasks={completedTasks(completed, taskNames, t)}
+        selected={action.taskIds ?? []}
+        onChange={taskIds => onChange({ ...action, taskIds })}
+      />
       <label className={fieldClass}>
         {t('workshop.history.correction.note')}
         <textarea

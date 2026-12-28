@@ -8,7 +8,8 @@ import { measurementSeries } from './measurementPresets'
 import { NumberField } from '../NumberField'
 import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import { recordedTime } from '../activityAnchors'
-import { resolveChangeTime } from '../changeTimeValue'
+import { keptTime, resolveChangeTime } from '../changeTimeValue'
+import { editTargetOf, serviceForEdit } from '../operationEdit'
 import { careService, seriesRef } from './commands'
 import { CareForm, fieldClass, inputClass, mutedClass } from '../controls'
 import type { CareChange, CareRow, MaintenanceProps } from './types'
@@ -26,6 +27,11 @@ interface MeasurementEditorProps extends Pick<MaintenanceProps, 'zone'>, CareEdi
   onClose: () => void
 }
 
+function initialSeriesId(list: readonly ServiceSeries[], preset?: SeriesDefinition) {
+  if (preset) return list.find(item => item.key === preset.key)?.id ?? ''
+  return list.length === 1 ? list[0].id : ''
+}
+
 export function MeasurementEditor({
   row,
   kind,
@@ -36,12 +42,18 @@ export function MeasurementEditor({
   zone,
   activities,
   operations,
+  operation,
   drifts,
+  measurementSeries: knownSeries,
   onClose,
   onReview,
 }: MeasurementEditorProps) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
+  const service = serviceForEdit(operation)
+  const effectivePoint = service?.point ?? point
+  const effectiveSeries = service?.series ?? series
+  const target = operation ? editTargetOf(operation) : row.target
   // What the catalog measures on parts of this type.
   const suggested = (
     row.target.kind === 'part' && row.typeKey
@@ -52,22 +64,16 @@ export function MeasurementEditor({
   const presets = [...(preset ? [preset] : []), ...suggested.filter(item => item.key !== preset?.key)].filter(
     item => !list.some(existing => existing.key === item.key),
   )
-  const [chosen, setChosen] = useState(
-    point?.seriesId ??
-      seriesId ??
-      (preset ? list.find(item => item.key === preset.key)?.id : list.length === 1 ? list[0].id : undefined) ??
-      '',
-  )
+  const [chosen, setChosen] = useState(() => effectivePoint?.seriesId ?? seriesId ?? initialSeriesId(list, preset))
   const [newSeries, setNewSeries] = useState(kind === 'point' && !chosen && (!!preset || !list.length))
   const [presetKey, setPresetKey] = useState(newSeries ? (preset?.key ?? '') : '')
   const [customKey] = useState(() => crypto.randomUUID())
-  const [name, setName] = useState(series?.name ?? (newSeries ? preset?.name : undefined) ?? '')
-  const [unit, setUnit] = useState(series?.unit ?? (newSeries ? preset?.unit : undefined) ?? '')
-  const [direction, setDirection] = useState<WearDirection>(
-    series?.direction ?? (newSeries ? preset?.direction : undefined) ?? 'decreasing',
-  )
-  const [limit, setLimit] = useState((series?.limit ?? (newSeries ? preset?.limit : undefined))?.toString() ?? '')
-  const [value, setValue] = useState(point?.value?.toString() ?? '')
+  const initialSeries = effectiveSeries ?? (newSeries ? preset : undefined)
+  const [name, setName] = useState(initialSeries?.name ?? '')
+  const [unit, setUnit] = useState(initialSeries?.unit ?? '')
+  const [direction, setDirection] = useState<WearDirection>(initialSeries?.direction ?? 'decreasing')
+  const [limit, setLimit] = useState(initialSeries?.limit?.toString() ?? '')
+  const [value, setValue] = useState(effectivePoint?.value?.toString() ?? '')
   const [time, setTime] = useState<ChangeTimeValue>({ mode: point ? 'original' : 'now' })
   const context = {
     zone,
@@ -77,7 +83,9 @@ export function MeasurementEditor({
   }
   const resolved = resolveChangeTime(time, context)
   const definesSeries = kind === 'series' || newSeries
-  const selectedSeries = list.find(item => item.id === chosen)
+  const selectedSeries = list.find(item => item.id === chosen) ?? (point && knownSeries?.[chosen])
+  const recordedSeriesTime =
+    series && operation && recordedTime({ at: operation.at, operationId: operation.id }, operations, drifts)
 
   function problem() {
     if (!definesSeries && !selectedSeries) return t('workshop.care.problems.series')
@@ -104,16 +112,18 @@ export function MeasurementEditor({
         if (definesSeries) {
           const definition: SeriesDefinition = {
             name: name.trim(),
-            key: series?.key ?? (presetKey || customKey),
+            key: effectiveSeries?.key ?? (presetKey || customKey),
             unit: unit.trim(),
             direction,
             limit: limit ? Number(limit) : undefined,
           }
           // The reading owns the activity boundary and same-time order.
-          const definitionTime = { ok: true, at: confirmed.at } as const
+          const definitionTime = recordedSeriesTime
+            ? keptTime(recordedSeriesTime)
+            : ({ ok: true, at: confirmed.at } as const)
           changes.push(
             careService(
-              row.target,
+              target,
               definitionTime,
               { series: definition },
               series ? { supersedes: series.operationId } : { ref: seriesRef },
@@ -123,7 +133,7 @@ export function MeasurementEditor({
         if (kind === 'point') {
           changes.push(
             careService(
-              row.target,
+              target,
               confirmed,
               {
                 point: { seriesId: newSeries ? seriesRef : chosen, value: Number(value) },
@@ -218,6 +228,9 @@ export function MeasurementEditor({
             </label>
           </div>
         </>
+      )}
+      {recordedSeriesTime?.drifted && (
+        <p className={mutedClass}>{t('workshop.history.correction.detachDriftedAnchor')}</p>
       )}
       {kind === 'point' && (newSeries || !!selectedSeries) && (
         <>

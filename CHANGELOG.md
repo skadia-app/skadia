@@ -230,6 +230,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Uploads and the hot folder no longer reject gzip-compressed GPX and TCX files as too large just because they unpack to more than ten times their size. They accept them as long as the unpacked file is within the upload limit and no larger than 500 MiB.
+- After merging duplicate equipment or parts, you can correct or undo maintenance, measurements, expenses and opening balances on the remaining item. Records confirmed as the same event change together. You can also edit imported maintenance intervals and service records there.
+- When you remove a selected opening balance, the workshop preview lets you choose another balance or use only recorded usage. When removing maintenance with a linked expense, use the preview to decide whether to keep or reverse the expense.
+- Stop all older API processes and workers before starting the new version. They cannot read new workshop corrections and balance selections after a merge.
 - The chat assistant can reuse activity IDs from activity details and route searches to look up the same recording again.
 - A click or right-click on a custom map marker no longer saves a new position. Move it by dragging with the primary mouse button.
 - The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.

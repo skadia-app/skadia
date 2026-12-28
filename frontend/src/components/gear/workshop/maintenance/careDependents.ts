@@ -8,7 +8,8 @@ import type {
 } from '@/api/workshop'
 import { recordedTime, type AnchorDrift } from '../activityAnchors'
 import { keptTime } from '../changeTimeValue'
-import { correctHistory, historyEditability } from '../history/historyModel'
+import { assemblyServiceRemains, cancelHistory, correctHistory, historyEditability } from '../history/historyModel'
+import { editDataOf, editTargetOf } from '../operationEdit'
 import { cancelCare, careService, deletableEvent, eventLegacy } from './commands'
 import type { CareChange } from './types'
 
@@ -67,20 +68,7 @@ export function withoutTasks(data: WorkshopOperation['data'], removed: RemovedCa
   }
 }
 
-/**
- * Decides what happens to the entries that depend on removed tasks and series; the server refuses a removal that
- * leaves them behind. Kept work loses its reference to the task. A reading cannot exist without its series, so a
- * kept one becomes an entry of the log. Work that did more than the removed tasks, such as a refill or an entry for
- * several tasks, is kept either way.
- */
-export function settleDependents({
-  removed,
-  dependents,
-  records,
-  choice,
-  at,
-  readingText,
-}: {
+interface Settlement {
   removed: RemovedCare
   dependents: CareDependents
   records: CareRecords
@@ -88,51 +76,15 @@ export function settleDependents({
   at: string
   /** Describes a reading in the log. */
   readingText: (series: RemovedCare['series'][number], value: number) => string
-}) {
+}
+
+/** A reading cannot exist without its series. Keep its value as a log entry if requested. */
+function settleReadings({ removed, dependents, records, choice, at, readingText }: Settlement) {
   const { operations, drifts } = records
   const changes: CareChange[] = []
-  /** Entries that no longer exist afterwards, so that their bookings need a decision. */
-  const removedWork: ServiceEvent[] = []
-  /** Entries that stay although the others are cancelled. */
-  const kept: ServiceEvent[] = []
-  /** Entries that cannot be changed from here. */
-  const fixed: ServiceEvent[] = []
-  const taskIds = new Set(removed.tasks.map(task => task.id))
-  const operationOf = (entry: { operationId?: string }) => operations.find(item => item.id === entry.operationId)
-  const assemblies = new Set<string>()
-
-  for (const event of dependents.events) {
-    const operation = operationOf(event)
-    const own = deletableEvent(event)
-    if ((event.operationId && !operation) || (operation && historyEditability(operation) === 'recorded')) {
-      fixed.push(event)
-      continue
-    }
-    if (choice === 'cancel') {
-      if (own && event.taskIds?.every(id => taskIds.has(id))) {
-        const change = cancelCare(operation?.target ?? event.target, at, event.operationId, eventLegacy(event))
-        if (change) changes.push(change)
-        removedWork.push(event)
-        continue
-      }
-      kept.push(event)
-    }
-    if (!own) {
-      // The work identifies its entry, and a corrected work is a new one.
-      removedWork.push(event)
-      if (assemblies.has(event.operationId!)) continue
-      assemblies.add(event.operationId!)
-    }
-    if (operation) {
-      const time = keptTime(recordedTime({ at: operation.at, operationId: operation.id }, operations, drifts))
-      changes.push(correctHistory(operation, time, withoutTasks(operation.data, removed)))
-    } else {
-      const service = { event: detached(event, removed), legacy: eventLegacy(event) }
-      changes.push(careService(event.target, { ok: true, at: event.at }, service))
-    }
-  }
   for (const point of dependents.points) {
-    const target = operationOf(point)?.target ?? point.target
+    const operation = operations.find(item => item.id === point.operationId)
+    const target = operation ? editTargetOf(operation) : point.target
     const cancellation = cancelCare(target, at, point.operationId)
     if (cancellation) changes.push(cancellation)
     const series = removed.series.find(item => item.id === point.seriesId)
@@ -143,5 +95,60 @@ export function settleDependents({
       }),
     )
   }
+  return changes
+}
+
+function fixedEvent(event: ServiceEvent, operation?: WorkshopOperation) {
+  if (!operation) return !!event.operationId
+  return historyEditability(operation) === 'recorded'
+}
+
+/** Keep work that did more than the removed tasks, such as a refill or work for several tasks. */
+export function settleDependents(settlement: Settlement) {
+  const { removed, dependents, records, choice, at } = settlement
+  const { operations, drifts } = records
+  const changes: CareChange[] = []
+  /** Entries that no longer exist afterwards, so that their bookings need a decision. */
+  const removedWork: ServiceEvent[] = []
+  /** Entries that stay although the others are cancelled. */
+  const kept: ServiceEvent[] = []
+  /** Entries that cannot be changed from here. */
+  const fixed: ServiceEvent[] = []
+  const taskIds = new Set(removed.tasks.map(task => task.id))
+  const assemblies = new Set<string>()
+
+  for (const event of dependents.events) {
+    const operation = operations.find(item => item.id === event.operationId)
+    const own = deletableEvent(event)
+    if (fixedEvent(event, operation)) {
+      fixed.push(event)
+      continue
+    }
+    if (choice === 'cancel') {
+      if (own && event.taskIds?.every(id => taskIds.has(id))) {
+        const change = operation
+          ? cancelHistory(operation, at, [event])
+          : cancelCare(event.target, at, event.operationId, eventLegacy(event))
+        if (change) changes.push(change)
+        removedWork.push(event)
+        continue
+      }
+      kept.push(event)
+    }
+    if (operation) {
+      const data = withoutTasks(editDataOf(operation), removed)
+      if (!own) {
+        if (!assemblyServiceRemains(event.target.id, data)) removedWork.push(event)
+        if (assemblies.has(operation.id)) continue
+        assemblies.add(operation.id)
+      }
+      const time = keptTime(recordedTime({ at: operation.at, operationId: operation.id }, operations, drifts))
+      changes.push(correctHistory(operation, time, data))
+    } else {
+      const service = { event: detached(event, removed), legacy: eventLegacy(event) }
+      changes.push(careService(event.target, { ok: true, at: event.at }, service))
+    }
+  }
+  changes.push(...settleReadings(settlement))
   return { changes, removedWork, kept, fixed }
 }

@@ -51,6 +51,20 @@ describe('entries that depend on removed maintenance', () => {
     expect(result.kept).toEqual([both])
   })
 
+  it('detaches a task from shared assembly work while retaining the other completed task and its bookings', () => {
+    const shared = { ...refill, taskIds: [waxing.id, 'cleaning'] }
+    const recorded = careOperation('refill', {
+      kind: 'work',
+      data: { actions: [{ ...refillAction, taskIds: ['cleaning'] }] },
+      editData: { actions: [{ ...refillAction, taskIds: shared.taskIds }] },
+    })
+    const result = settle('keep', { events: [shared], operations: [recorded] })
+    expect(result.changes).toMatchObject([
+      { kind: 'work', supersedes: 'refill', data: { actions: [{ ...refillAction, taskIds: ['cleaning'] }] } },
+    ])
+    expect(result.removedWork).toEqual([])
+  })
+
   it('detaches work taken over from older records without losing its source', () => {
     const legacy: ServiceEvent = { ...waxed, id: 'old', operationId: undefined, legacy: true, distanceM: 1200 }
     expect(settle('keep', { events: [legacy] }).changes).toMatchObject([

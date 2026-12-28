@@ -9,6 +9,7 @@ import type { AnchorDrift } from '../activityAnchors'
 import { chronological, correctHistory, historyEditability } from './historyModel'
 import type { HistoryChange } from './types'
 import { WorkshopDialog } from '../WorkshopDialog'
+import { operationForEdit } from '../operationEdit'
 
 interface Props extends FactProps {
   drifts: readonly AnchorDrift[]
@@ -111,13 +112,14 @@ function DriftRow({
 }: FactProps & Pick<Props, 'onEdit' | 'onGroup' | 'onOpen'> & { drift: AnchorDrift; operation?: WorkshopOperation }) {
   const { t, i18n } = useTranslation()
   const editable = operation && historyEditability(operation) === 'editable' ? operation : undefined
+  const effective = operation && operationForEdit(operation)
   return (
     <li className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
       <div className="min-w-0 space-y-1">
         {drift.current && <ActivityLink id={drift.activityId} {...props} />}
-        {operation && (
+        {effective && (
           <p>
-            <OperationTitle operation={operation} /> · <OperationTarget operation={operation} {...props} />
+            <OperationTitle operation={effective} /> · <OperationTarget operation={effective} {...props} />
           </p>
         )}
         <p className={mutedClass}>

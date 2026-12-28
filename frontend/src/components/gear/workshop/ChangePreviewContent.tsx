@@ -34,6 +34,7 @@ import {
   statusLabel,
   targetKindLabel,
 } from './partPresentation'
+import { operationForEdit } from './operationEdit'
 import { fmtNumber } from '@/lib/format'
 import { bikeIssueCode } from './issueMessages'
 import { previewBikeIssue } from './previewBikeIssue'
@@ -118,7 +119,7 @@ export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel, r
               const anchor = op.data?.anchor
               // A cancellation says what it takes back; it has no content of its own.
               const recorded = op.kind === 'cancel' && op.supersedes ? preview.superseded?.[op.supersedes] : undefined
-              const content = recorded ?? op
+              const content = recorded ? operationForEdit(recorded) : op
               const kind = t(operationKindLabel(operationKind(content)))
               const point = servicePayload(content)?.point
               return (
@@ -322,7 +323,10 @@ function Issue({
   const color = blocked
     ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200'
     : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200'
-  const { name, activityId, id, conflict, speeds, driveSpeeds, field } = issue.parameters ?? {}
+  const { name, activityId, activityIds, id, conflict, speeds, driveSpeeds, field, metric, openingAt } =
+    issue.parameters ?? {}
+  const affected = Array.isArray(activityIds) ? activityIds.filter((id): id is string => typeof id === 'string') : []
+  const counter = counterMetrics.find(value => value === metric)
   const linkedActivity =
     typeof activityId === 'string'
       ? activityId
@@ -350,6 +354,12 @@ function Issue({
       {typeof name === 'string' && <p>{name}</p>}
       {typeof field === 'string' && <FieldName field={field} />}
       {entry && <p>{t('workshop.changes.preview.dependentEntry', { entry })}</p>}
+      {issue.code === 'mergeOpeningCoverage' && counter && typeof openingAt === 'string' && (
+        <p>
+          {t(usageMetricLabels[counter])} ·{' '}
+          {formatChangeInstant(openingAt, i18n.language, zone, { dayAtMidnight: true })}
+        </p>
+      )}
       {mounting && issue.code === 'mountChanges' ? (
         <p>
           {mounting.none
@@ -366,6 +376,15 @@ function Issue({
         mounting?.until && <p>{t('workshop.changes.preview.mountedUntil', { at: mounting.until })}</p>
       )}
       {linkedActivity && <ActivityLink activityId={linkedActivity} title={titles?.[linkedActivity]} />}
+      {!!affected.length && (
+        <ul className="space-y-1">
+          {[...new Set(affected)].map(id => (
+            <li key={id}>
+              <ActivityLink activityId={id} title={titles?.[id]} />
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   )
 }
