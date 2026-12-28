@@ -103,14 +103,21 @@ vi.mock('@/lib/maplibre', async () => ({
     getElement() {
       return this.options.element
     }
-    setLngLat() {
+    private coordinates = { lng: 0, lat: 0 }
+    setLngLat([lng, lat]: number[]) {
+      this.coordinates = { lng, lat }
       return this
     }
+    getLngLat() {
+      return this.coordinates
+    }
     addTo() {
+      Object.assign(this.getElement(), { marker: this })
       document.body.append(this.getElement())
       return this
     }
-    on() {
+    on(name: string, handler: () => void) {
+      this.getElement().addEventListener(name, handler)
       return this
     }
     remove() {
@@ -262,6 +269,23 @@ it('ignores a stale track preview and keeps the editor active while the planner 
   expect(map.setFilter).not.toHaveBeenCalledWith('heatmap-track-highlight-line', expect.anything())
   expect(map.setFilter).not.toHaveBeenCalledWith('heatmap-track-highlight-halo', expect.anything())
   expect(fetchTrackPreviews).toHaveBeenCalledTimes(1)
+})
+
+it('restores the saved position after cancelling a merge even when dragstart already reports a move', async () => {
+  const client = await renderPage({ withPin: true })
+  const other = { ...pin, id: 'other', lng: 1.01 }
+  client.setQueryData(['tags'], [pin, other])
+  await waitFor(() => expect(document.querySelector('[data-tag-id="other"]')).toBeTruthy())
+  const element = document.querySelector('[data-tag-id="place"]') as HTMLElement & {
+    marker: { setLngLat: (pair: number[]) => void; getLngLat: () => unknown }
+  }
+  element.marker.setLngLat([1.001, 2])
+  fireEvent(element, new Event('dragstart'))
+  element.marker.setLngLat([other.lng, other.lat])
+  fireEvent(element, new Event('dragend'))
+  fireEvent.click(screen.getByText(i18n.t('account.actions.cancel')))
+  expect(element.marker.getLngLat()).toEqual({ lng: pin.lng, lat: pin.lat })
+  expect(syncTagLocation).not.toHaveBeenCalled()
 })
 
 it('assigns direct and nearby drops exactly once, and asks before creating a distant location', async () => {

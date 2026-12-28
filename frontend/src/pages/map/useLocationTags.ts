@@ -209,12 +209,8 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         .setLngLat([tag.lng, tag.lat])
         .addTo(map)
 
-      // Remember the position at drag start so we can roll back on merge-cancel
-      let originalLngLat = { lng: tag.lng, lat: tag.lat }
-      marker.on('dragstart', () => {
-        const pos = marker.getLngLat()
-        originalLngLat = { lng: pos.lng, lat: pos.lat }
-      })
+      // By dragstart the marker already reports the first moved position.
+      const originalLngLat = { lng: tag.lng, lat: tag.lat }
 
       marker.on('dragend', () => {
         const { lat, lng } = marker.getLngLat()
