@@ -2,7 +2,6 @@ package osm
 
 import (
 	"maps"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -78,10 +77,7 @@ func TestImportCategoriesCoverTables(t *testing.T) {
 func TestImportCategoryLuaTargets(t *testing.T) {
 	lua, err := exec.LookPath("lua5.4")
 	if err != nil {
-		if os.Getenv("SKADIA_REQUIRE_OSM_TOOLS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip(err)
+		osmtest.SkipOrFail(t, err)
 	}
 	ids := CategoryIDs()
 	args := []string{"testdata/import_cases.lua", "--tables"}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 type attemptProgress struct {
@@ -24,7 +25,7 @@ func (r *attemptProgress) SetProgress(v int64) { r.values = append(r.values, v) 
 func limitedImporter(t *testing.T, script string) string {
 	t.Helper()
 	if !canLimitData() {
-		t.Skip("requires enforced RLIMIT_DATA and prlimit")
+		osmtest.SkipOrFail(t, "requires enforced RLIMIT_DATA and prlimit")
 	}
 	limiter, err := exec.LookPath("prlimit")
 	if err != nil {
