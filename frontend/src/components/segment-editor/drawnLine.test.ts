@@ -72,3 +72,19 @@ it('keeps placed points on the line when one was placed in the next copy of the 
   expect(smooth.mapPoints.map(p => p.lng)).toEqual([179.99, expect.closeTo(180.01, 9)])
   expect(pointAtPosition(smooth.mapPoints, toScreen, [180_010, 10_000], 2)?.id).toBe(2)
 })
+
+it('keeps fixed cuts exact and outside the placed points and insertion indices', () => {
+  const from: [number, number] = [179.999987654, 1]
+  const to: [number, number] = [-179.999987654, 1]
+  const empty = smoothDrawnLine([], { from, to })
+  expect(empty.coords).toEqual([from, to])
+  expect(empty.mapPoints).toEqual([])
+  const piece = smoothDrawnLine(lineOf([180, 1.001]), { from, to })
+  expect(piece.coords[0]).toEqual(from)
+  expect(piece.coords.at(-1)).toEqual(to)
+  expect(piece.mapPoints).toHaveLength(1)
+  expect(piece.pointIndex).toHaveLength(1)
+  expect(insertionAtPosition(piece, toScreen, toScreen({ lng: 180, lat: 1.001 }), 1)?.index).toBe(0)
+  expect(insertionAtPosition(piece, toScreen, toScreen({ lng: from[0], lat: 1 }), 1)?.index).toBe(0)
+  expect(insertionAtPosition(piece, toScreen, toScreen({ lng: to[0] + 360, lat: 1 }), 1)?.index).toBe(1)
+})

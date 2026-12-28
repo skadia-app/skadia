@@ -6560,6 +6560,10 @@
       "noSports": "none",
       "course": "Course",
       "courseChanged": "changed",
+      "courseEffect": "Everyone’s rides {{period}} will be checked again. Their times will be missing until then. Some times may disappear or be added. The old course will only be available in your data export.",
+      "courseFromStart": "from the beginning",
+      "courseSince": "since {{date}}",
+      "courseWrong": "No, the course was inaccurate",
       "becomes": "becomes",
       "yesSince": "Yes, since",
       "appliesSince": "Applies since",
@@ -11579,6 +11583,7 @@
       "courseLength": "Lap course: {{distance}}"
     },
     "draw": {
+      "clearPiece": "Clear",
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
       "clear": "Delete all",

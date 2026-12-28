@@ -103,6 +103,7 @@ function buildManualQuestionState(
 
 interface UseSegmentChangeMutationOptions {
   segmentId: string
+  save?: typeof updateSegment
   getState: () => string | undefined
   onSuccess: (updated: UpdatedSegment, request: SegmentSaveRequest) => void
   onConflict: () => void
@@ -119,6 +120,7 @@ interface UseSegmentChangeMutationOptions {
  */
 export function useSegmentChangeMutation({
   segmentId,
+  save = updateSegment,
   getState,
   onSuccess,
   onConflict,
@@ -139,7 +141,7 @@ export function useSegmentChangeMutation({
   const [serverDateError, setServerDateError] = useState<NewVersionStartErrorReason | null>(null)
 
   const saveMut = useMutation({
-    mutationFn: ({ payload }: SegmentSaveRequest) => updateSegment(segmentId, payload),
+    mutationFn: ({ payload }: SegmentSaveRequest) => save(segmentId, payload),
     onSuccess: (updated, request) => {
       addToast({
         type: 'success',
@@ -152,6 +154,7 @@ export function useSegmentChangeMutation({
     },
     onError: (error, { payload, publish }) => {
       if (isSegmentChangedError(error)) {
+        if (!initialManualBaseline) clearForConflict()
         onConflict()
         return
       }
@@ -256,7 +259,6 @@ export function useSegmentChangeMutation({
     answerQuestion,
     updateDraft,
     closeQuestion,
-    clearForConflict,
     rebaseManualQuestion,
   }
 }

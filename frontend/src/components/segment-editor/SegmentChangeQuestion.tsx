@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import type { SegmentFieldChange, SegmentVersionChange } from '@/api/segments'
 import { ModalShell } from '@/components/ui/ModalShell'
+import type { useSegmentChangeMutation } from './useSegmentChangeMutation'
 import type { SegType } from './constants'
 import { formatSurfaceLabel } from './segmentEdits'
 import { segmentSportsText } from './segmentSportsText'
@@ -231,6 +232,12 @@ function resolveCorrectionCopy(
   currentStartLabel: string | null,
   t: ReturnType<typeof useTranslation>['t'],
 ): { label: string; effect: string } {
+  if (changed.some(c => c.field === 'course')) {
+    const period = currentStartLabel
+      ? t('segmentEdit.change.courseSince', { date: currentStartLabel })
+      : t('segmentEdit.change.courseFromStart')
+    return { label: t('segmentEdit.change.courseWrong'), effect: t('segmentEdit.change.courseEffect', { period }) }
+  }
   const wayFields = changed.filter(c => c.concerns === 'way')
   const singleWayLabel =
     topic === 'way' && wayFields.length === 1
@@ -648,5 +655,29 @@ export function SegmentChangeQuestion({
         </button>
       </div>
     </ModalShell>
+  )
+}
+
+export function SegmentMutationQuestion({
+  mutation,
+  segmentType,
+}: {
+  mutation: ReturnType<typeof useSegmentChangeMutation>
+  segmentType: SegType
+}) {
+  if (!mutation.question || !mutation.questionDraft) return null
+  return (
+    <SegmentChangeQuestion
+      refusal={mutation.question.refusal}
+      manualOnly={mutation.question.manualOnly}
+      segmentType={segmentType}
+      draft={mutation.questionDraft}
+      onDraftChange={mutation.updateDraft}
+      serverDateError={mutation.serverDateError}
+      saveError={mutation.questionSaveError}
+      isPending={mutation.isPending}
+      onAnswer={mutation.answerQuestion}
+      onBack={mutation.closeQuestion}
+    />
   )
 }

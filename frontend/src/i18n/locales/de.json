@@ -6560,6 +6560,10 @@
       "noSports": "keine",
       "course": "Verlauf",
       "courseChanged": "geändert",
+      "courseEffect": "Für den Zeitraum {{period}} werden die Fahrten aller Personen neu ausgewertet. Bis dahin fehlen ihre Zeiten. Manche Zeiten können wegfallen oder dazukommen. Der alte Verlauf wird danach nicht mehr angezeigt, bleibt aber im Datenexport.",
+      "courseFromStart": "von Anfang an",
+      "courseSince": "seit {{date}}",
+      "courseWrong": "Nein, der Verlauf war ungenau",
       "becomes": "wird zu",
       "yesSince": "Ja, seit",
       "appliesSince": "Gilt seit",
@@ -11579,6 +11583,7 @@
       "courseLength": "Rundkurs: {{distance}}"
     },
     "draw": {
+      "clearPiece": "Leeren",
       "points_one": "{{count}} Punkt",
       "points_other": "{{count}} Punkte",
       "clear": "Alle löschen",

@@ -16,10 +16,9 @@ interface DrawModeBottomBarProps extends SegmentEditorBarActions {
 export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeBottomBarProps) {
   const { t } = useTranslation()
   const { formatDistance } = useUnitFormatters()
-  const { line, selected, undoLabel, redoLabel } = drawing
 
+  const { line } = drawing
   const state = line.length === 0 ? 'empty' : drawing.drawing ? 'drawing' : 'editing'
-  const step = (name: typeof undoLabel) => (name ? t(`segmentEditor.draw.steps.${name}`) : '')
 
   return (
     <SegmentEditorBar
@@ -45,6 +44,17 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
         </BarStatus>
       }
     >
+      <DrawingTools drawing={drawing} />
+    </SegmentEditorBar>
+  )
+}
+
+export function DrawingTools({ drawing }: { drawing: SegmentDrawing }) {
+  const { t } = useTranslation()
+  const { line, selected, undoLabel, redoLabel } = drawing
+  const step = (name: typeof undoLabel) => (name ? t(`segmentEditor.draw.steps.${name}`) : '')
+  return (
+    <>
       <UndoRedoButtons
         onUndo={drawing.undo}
         onRedo={drawing.redo}
@@ -76,14 +86,16 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
         />
       )}
 
-      <BarButton
-        icon={<ArrowLeftRight />}
-        label={t('segmentEditor.common.reverse')}
-        title={t('segmentEditor.common.reverseDirection')}
-        iconOnPhone
-        onClick={drawing.reverse}
-        disabled={line.length < 2}
-      />
+      {!drawing.fixed && (
+        <BarButton
+          icon={<ArrowLeftRight />}
+          label={t('segmentEditor.common.reverse')}
+          title={t('segmentEditor.common.reverseDirection')}
+          iconOnPhone
+          onClick={drawing.reverse}
+          disabled={line.length < 2}
+        />
+      )}
 
       <Divider />
 
@@ -119,12 +131,12 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
 
       <BarButton
         icon={<Trash2 />}
-        label={t('segmentEditor.draw.clear')}
+        label={t(drawing.fixed ? 'segmentEditor.draw.clearPiece' : 'segmentEditor.draw.clear')}
         title={t('segmentEditor.draw.clearTitle')}
         onClick={drawing.clear}
         disabled={line.length === 0}
       />
-    </SegmentEditorBar>
+    </>
   )
 }
 

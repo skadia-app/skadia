@@ -70,8 +70,8 @@ function pointFeatures(
       pointFeature([p.lng, p.lat], {
         order: p.id,
         // Letters, so that start and finish differ without colours too.
-        end: i === 0 ? labels.start : i === mapPoints.length - 1 ? labels.finish : '',
-        finish: i > 0 && i === mapPoints.length - 1,
+        end: !labels.start ? '' : i === 0 ? labels.start : i === mapPoints.length - 1 ? labels.finish : '',
+        finish: !!labels.finish && i > 0 && i === mapPoints.length - 1,
         corner: p.corner,
         selected: p.id === selected?.id,
       }),
@@ -234,7 +234,8 @@ function attachHover(
     const { drawing, full, smooth } = latest.current
     const overPoint = pointAt(e.point) !== null
     if (drawing) {
-      const last = smooth.mapPoints.at(-1)
+      const first = latest.current.fixed?.from
+      const last = smooth.mapPoints.at(-1) ?? (first && { lng: first[0], lat: first[1] })
       const next = last && !full ? lineFeature([[lngNear(last.lng, e.lngLat.lng), last.lat], e.lngLat.toArray()]) : null
       showNext(next, overPoint ? 'grab' : full ? '' : 'crosshair')
       return
@@ -267,7 +268,7 @@ function attachHover(
 export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing: SegmentDrawing) {
   const { mapRef, hasStyle, styleVersion } = map
   const { t } = useTranslation()
-  const { smooth, selected } = drawing
+  const { smooth, selected, fixed } = drawing
   const isDrawing = drawing.drawing
   const dragRef = useRef<PointDrag | null>(null)
   // The map listeners stay attached while the line changes.
@@ -278,16 +279,22 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
 
   useEffect(() => {
     const map = mapRef.current
-    if (!enabled || !map || styleVersion === 0) return
-    addDrawingLayers(map)
-    setData(map, LINE_SOURCE, smooth.mapCoords.length < 2 ? NOTHING : lineFeature(smooth.mapCoords))
-    const labels = {
-      start: t('segmentEditor.checkpoint.startShort'),
-      finish: t('segmentEditor.checkpoint.finishShort'),
+    if (!map || styleVersion === 0) return
+    if (!enabled) {
+      for (const id of [LINE_SOURCE, POINTS_SOURCE, NEXT_SOURCE]) setData(map, id, NOTHING)
+      return
     }
+    addDrawingLayers(map)
+    setData(map, LINE_SOURCE, fixed || smooth.mapCoords.length < 2 ? NOTHING : lineFeature(smooth.mapCoords))
+    const labels = fixed
+      ? { start: '', finish: '' }
+      : {
+          start: t('segmentEditor.checkpoint.startShort'),
+          finish: t('segmentEditor.checkpoint.finishShort'),
+        }
     setData(map, POINTS_SOURCE, pointFeatures({ smooth, selected }, labels))
     setData(map, NEXT_SOURCE, NOTHING)
-  }, [enabled, mapRef, styleVersion, smooth, selected, isDrawing, t])
+  }, [enabled, mapRef, styleVersion, smooth, selected, fixed, isDrawing, t])
 
   useEffect(() => {
     const map = mapRef.current

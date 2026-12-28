@@ -6560,6 +6560,10 @@
       "noSports": "nessuno",
       "course": "Tracciato",
       "courseChanged": "modificato",
+      "courseEffect": "Le uscite di tutti {{period}} saranno rivalutate. Fino ad allora i tempi non saranno visibili. Alcuni tempi potrebbero sparire o aggiungersi. Il vecchio tracciato non sarà più visibile, ma resterà nell’esportazione dei tuoi dati.",
+      "courseFromStart": "dall’inizio",
+      "courseSince": "dal {{date}}",
+      "courseWrong": "No, il tracciato era impreciso",
       "becomes": "diventa",
       "yesSince": "Sì, dal",
       "appliesSince": "Vale dal",
@@ -11579,6 +11583,7 @@
       "courseLength": "Circuito: {{distance}}"
     },
     "draw": {
+      "clearPiece": "Svuota",
       "points_one": "{{count}} punto",
       "points_other": "{{count}} punti",
       "clear": "Elimina tutti",
