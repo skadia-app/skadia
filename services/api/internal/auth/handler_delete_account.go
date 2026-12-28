@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -77,16 +76,8 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// Last-admin check: lock all active admins in deterministic ascending id
 	// order so concurrent self-deletions serialize cleanly without deadlocks.
 	if user.IsAdmin {
-		var otherAdmins int
-		if err := h.DB.Accounts.InSystem(r.Context(), tx, dbaccount.Admin, func(ctx context.Context) error {
-			return tx.QueryRow(ctx,
-				`SELECT count(*) FILTER (WHERE id != $1) FROM (
-					SELECT id FROM users
-					 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-					 ORDER BY id
-					 FOR UPDATE
-				) locked_admins`, userID).Scan(&otherAdmins)
-		}); err != nil {
+		otherAdmins, err := h.countOtherActiveAdmins(r.Context(), tx, userID)
+		if err != nil {
 			slog.Error("delete account: count other admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return

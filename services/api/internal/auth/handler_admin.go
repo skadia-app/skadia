@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -425,6 +428,23 @@ func parseIntDefault(s string, def int) int {
 	return v
 }
 
+// countOtherActiveAdmins locks the active administrators in the caller's
+// transaction, in ascending ID order, and counts all except the given account.
+// This keeps the account lifecycle checks in one place.
+func (h *Handler) countOtherActiveAdmins(ctx context.Context, tx pgx.Tx, userID string) (int, error) {
+	var count int
+	err := h.DB.Accounts.InSystem(ctx, tx, dbaccount.Admin, func(ctx context.Context) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*) FILTER (WHERE id != $1) FROM (
+				SELECT id FROM users
+				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 ORDER BY id
+				 FOR UPDATE
+			) locked_admins`, userID).Scan(&count)
+	})
+	return count, err
+}
+
 // AdminSetUserAdmin handles POST /admin/users/{id}/set-admin.
 // Promotes or demotes a user's admin status.
 // Request body: {"is_admin": true|false}
@@ -463,15 +483,8 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 	// Lock all active admins in deterministic ascending id order so concurrent
 	// demotions/deletions serialize cleanly without lock-inversion deadlocks.
 	if !req.IsAdmin {
-		var count int
-		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FILTER (WHERE id != $1) FROM (
-				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`,
-			targetID).Scan(&count); err != nil {
+		count, err := h.countOtherActiveAdmins(r.Context(), tx, targetID)
+		if err != nil {
 			slog.Error("admin set-admin: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
@@ -569,15 +582,8 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// Lock all active admins in deterministic ascending id order so concurrent
 	// admin deletions serialize cleanly without lock-inversion deadlocks.
 	if target.IsAdmin {
-		var count int
-		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FILTER (WHERE id != $1) FROM (
-				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
-				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`,
-			targetID).Scan(&count); err != nil {
+		count, err := h.countOtherActiveAdmins(r.Context(), tx, targetID)
+		if err != nil {
 			slog.Error("admin delete user: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
