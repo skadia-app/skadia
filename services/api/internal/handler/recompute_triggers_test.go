@@ -6,69 +6,21 @@ package handler
 // (R1-#11): after a successful async TSS recompute the handler must call
 // AnalyticsInvalidator.PublishAnalyticsInvalidate with the authenticated user's
 // ID.
-//
-// The handler launches the recompute work via shutdown.Go (background goroutine).
-// The test uses a channel-based FakeInvalidator (local to this file) to detect
-// the invalidate call without polling. shutdown.Reset() is registered as a
-// t.Cleanup to drain the WaitGroup so no goroutines leak between tests.
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
-// fakeInvalidatorWithDone is a thread-safe AnalyticsInvalidator that closes
-// its Done channel on the first PublishAnalyticsInvalidate call. Local to this
-// file so shared helpers in testhelpers_test.go are not modified.
-type fakeInvalidatorWithDone struct {
-	mu    sync.Mutex
-	calls []string
-	once  sync.Once
-	done  chan struct{}
-}
-
-func newFakeInvalidatorWithDone() *fakeInvalidatorWithDone {
-	return &fakeInvalidatorWithDone{done: make(chan struct{})}
-}
-
-func (f *fakeInvalidatorWithDone) PublishAnalyticsInvalidate(userID string) error {
-	f.mu.Lock()
-	f.calls = append(f.calls, userID)
-	f.mu.Unlock()
-	f.once.Do(func() { close(f.done) })
-	return nil
-}
-
-func (f *fakeInvalidatorWithDone) callsCopy() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.calls))
-	copy(out, f.calls)
-	return out
-}
-
-// waitDone blocks until the done channel is closed or the deadline is reached.
-// Returns true if the channel was closed before the deadline.
-func (f *fakeInvalidatorWithDone) waitDone(deadline time.Duration) bool {
-	select {
-	case <-f.done:
-		return true
-	case <-time.After(deadline):
-		return false
-	}
-}
-
 // TestRecomputeAllTSS_Triggers verifies that the POST /api/v1/admin/recompute-tss
-// handler fires PublishAnalyticsInvalidate after the background goroutine
+// worker fires PublishAnalyticsInvalidate after the calculation
 // completes successfully. Uses 0 activities — RecomputeAllTSS returns nil
 // immediately (RecalculatePMC exits early when there are no activities) and
 // the trigger must still fire.
@@ -84,10 +36,7 @@ func TestRecomputeAllTSS_Triggers_AnalyticsInvalidate(t *testing.T) {
 		pool.Exec(ctx, "DELETE FROM background_jobs WHERE user_id = $1", uid) //nolint:errcheck
 	})
 
-	// Drain all shutdown.Go goroutines at test end so no goroutines leak.
-	t.Cleanup(shutdown.Reset)
-
-	fake := newFakeInvalidatorWithDone()
+	fake := &event.FakeInvalidator{}
 	h := &Handler{
 		DB:                   &database.DB{Pool: pool},
 		PMC:                  &pmc.Service{DB: &database.DB{Pool: pool}},
@@ -111,12 +60,8 @@ func TestRecomputeAllTSS_Triggers_AnalyticsInvalidate(t *testing.T) {
 		t.Fatalf("response status = %q, want \"started\"", resp["status"])
 	}
 
-	// Wait for the background goroutine to fire AnalyticsInvalidate (max 30s).
-	if !fake.waitDone(30 * time.Second) {
-		t.Fatal("PublishAnalyticsInvalidate was not called within 30s — trigger not fired")
-	}
-
-	calls := fake.callsCopy()
+	runLoadJob(t, h, uid)
+	calls := fake.CallsCopy()
 	if len(calls) != 1 {
 		t.Fatalf("FakeInvalidator.calls = %d, want 1", len(calls))
 	}
@@ -126,9 +71,7 @@ func TestRecomputeAllTSS_Triggers_AnalyticsInvalidate(t *testing.T) {
 }
 
 // TestRecomputeAllTSS_AlreadyRunning_NoInvalidate verifies that when a TSS
-// recompute job is already running (InsertBackgroundJobGuarded returns
-// already_running), the handler returns 200 and does NOT call
-// PublishAnalyticsInvalidate (no goroutine is launched).
+// recompute job is already running the handler returns 200 without publishing.
 func TestRecomputeAllTSS_AlreadyRunning_NoInvalidate(t *testing.T) {
 	pool := fusionTestPool(t)
 	uid := insertTestUser(t, pool)
@@ -138,7 +81,6 @@ func TestRecomputeAllTSS_AlreadyRunning_NoInvalidate(t *testing.T) {
 		pool.Exec(ctx, "DELETE FROM notifications WHERE user_id = $1", uid)   //nolint:errcheck
 		pool.Exec(ctx, "DELETE FROM background_jobs WHERE user_id = $1", uid) //nolint:errcheck
 	})
-	t.Cleanup(shutdown.Reset)
 
 	// Pre-insert a running job so the guard blocks a second insert.
 	db := &database.DB{Pool: pool}
@@ -155,7 +97,7 @@ func TestRecomputeAllTSS_AlreadyRunning_NoInvalidate(t *testing.T) {
 		db.CompleteBackgroundJob(ctx, firstJobID, false, "") //nolint:errcheck
 	})
 
-	fake := newFakeInvalidatorWithDone()
+	fake := &event.FakeInvalidator{}
 	h := &Handler{
 		DB:                   db,
 		PMC:                  &pmc.Service{DB: db},
@@ -179,16 +121,7 @@ func TestRecomputeAllTSS_AlreadyRunning_NoInvalidate(t *testing.T) {
 		t.Fatalf("response status = %q, want \"already_running\"", resp["status"])
 	}
 
-	// No goroutine was launched — the invalidate channel must remain open.
-	// Allow a brief window for any unexpected fire.
-	select {
-	case <-fake.done:
-		t.Error("PublishAnalyticsInvalidate was called, but should not be for already_running response")
-	case <-time.After(200 * time.Millisecond):
-		// Expected: no invalidate fired.
-	}
-
-	if calls := fake.callsCopy(); len(calls) != 0 {
+	if calls := fake.CallsCopy(); len(calls) != 0 {
 		t.Errorf("FakeInvalidator.calls = %v, want []", calls)
 	}
 }

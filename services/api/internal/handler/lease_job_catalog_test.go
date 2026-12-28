@@ -12,6 +12,7 @@ func TestLeaseJobCatalogMetadata(t *testing.T) {
 	// Verify the existing dispatch and scheduling declarations without running
 	// any job. Adding a new job must make its scheduling class explicit here.
 	want := map[string]bool{
+		database.JobTypeLoadRecompute:        true,
 		database.JobTypeValueCheck:           true,
 		database.JobTypeStreamRecompute:      false,
 		database.JobTypeCountingRefresh:      false,

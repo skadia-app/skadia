@@ -165,8 +165,8 @@ func TestRecomputeAllTSSSkipsPendingInputs(t *testing.T) {
 	if _, err := e.db.Pool.Exec(e.ctx, "UPDATE activities SET computed_tss=123, import_pending_hash='pending' WHERE id=$1", e.id); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.RecomputeAllTSS(e.ctx, e.user); err == nil {
-		t.Fatal("pending activity counted as a successful refresh")
+	if err := e.svc.RecomputeAllTSS(e.ctx, e.user); err != nil {
+		t.Fatalf("pending import failed the load job: %v", err)
 	}
 	var blocked bool
 	if err := e.db.Pool.QueryRow(e.ctx, "SELECT computed_tss=123 AND 'load'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1", e.id).Scan(&blocked); err != nil || !blocked {

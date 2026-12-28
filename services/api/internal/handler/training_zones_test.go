@@ -17,7 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 func TestGetTrainingZonesAll(t *testing.T) {
@@ -150,7 +149,6 @@ func TestUpdateTrainingZonesPublishesNewCurve(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := &database.DB{Pool: testdb.Open(t)}
-			t.Cleanup(shutdown.Reset)
 			user := insertTestUser(t, db.Pool)
 			if _, err := db.Pool.Exec(t.Context(), `
 				INSERT INTO activities (user_id, sport_type, started_at) VALUES ($1, 'cycling', now() - interval '2 days')`, user); err != nil {
@@ -168,12 +166,11 @@ func TestUpdateTrainingZonesPublishesNewCurve(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("code = %d, body = %s; want 200", rec.Code, rec.Body)
 			}
+			runLoadJob(t, h, user)
 			var status string
-			for deadline := time.Now().Add(30 * time.Second); status != c.status && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-				if err := db.Pool.QueryRow(t.Context(), `
-					SELECT status FROM background_jobs WHERE user_id = $1 AND job_type = 'recompute_all_tss'`, user).Scan(&status); err != nil {
-					t.Fatal(err)
-				}
+			if err := db.Pool.QueryRow(t.Context(), `
+ SELECT status FROM background_jobs WHERE user_id = $1 AND job_type = 'recompute_all_tss'`, user).Scan(&status); err != nil {
+				t.Fatal(err)
 			}
 			if got := invalidator.CallsCopy(); status != c.status || !slices.Equal(got, []string{user}) {
 				t.Errorf("job %s, published for %v; want it %s and one call for the user", status, got, c.status)

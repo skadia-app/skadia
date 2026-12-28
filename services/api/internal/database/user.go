@@ -77,9 +77,13 @@ func (db *DB) ListActiveUserIDs(ctx context.Context) ([]string, error) {
 
 // GetUserProfile returns the physiological profile of a user.
 func (db *DB) GetUserProfile(ctx context.Context, userID string) (*model.UserProfile, error) {
+	return getUserProfile(ctx, db.Pool, userID)
+}
+
+func getUserProfile(ctx context.Context, q dbQueryer, userID string) (*model.UserProfile, error) {
 	var p model.UserProfile
 	var birthDate *time.Time
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		// Older account imports stored male and female as words.
 		`SELECT birth_date, CASE gender WHEN 'male' THEN 'M' WHEN 'female' THEN 'F' ELSE COALESCE(gender,'') END, height_cm, weight_kg, ftp_w, lthr_bpm,
 		        max_hr_bpm, max_hr_detected_bpm, resting_hr_bpm
@@ -110,34 +114,31 @@ func maxHRFormulaForBirthYear(birthYear int) int {
 
 // UpdateUserProfile updates writable physiological profile fields.
 func (db *DB) UpdateUserProfile(ctx context.Context, userID string, u *model.UserProfileUpdate) (*model.UserProfile, error) {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET
-		    birth_date     = COALESCE($2, birth_date),
-		    gender         = COALESCE($3, gender),
-		    height_cm      = COALESCE($4, height_cm),
-		    weight_kg      = COALESCE($5, weight_kg),
-		    ftp_w          = COALESCE($6, ftp_w),
-		    lthr_bpm       = COALESCE($7, lthr_bpm),
-		    max_hr_bpm     = COALESCE($8, max_hr_bpm),
-		    resting_hr_bpm = COALESCE($9, resting_hr_bpm)
-		 WHERE id = $1`,
-		userID, birthDateForDB(u.BirthDate), u.Gender, u.HeightCm, u.WeightKg,
-		u.FtpW, u.LthrBpm, u.MaxHrBpm, u.RestingHrBpm,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("update user profile: %w", err)
-	}
-	return db.GetUserProfile(ctx, userID)
+	return db.editProfile(ctx, userID, func(tx pgx.Tx) (bool, error) {
+		_, err := tx.Exec(ctx, `UPDATE users SET
+            birth_date     = CASE WHEN $10 THEN $2 ELSE birth_date END,
+            gender         = COALESCE($3, gender),
+            height_cm      = COALESCE($4, height_cm),
+            weight_kg      = COALESCE($5, weight_kg),
+            ftp_w          = CASE WHEN $11 THEN $6 ELSE ftp_w END,
+            lthr_bpm       = CASE WHEN $12 THEN $7 ELSE lthr_bpm END,
+            max_hr_bpm     = CASE WHEN $13 THEN $8 ELSE max_hr_bpm END,
+            resting_hr_bpm = CASE WHEN $14 THEN $9 ELSE resting_hr_bpm END
+        WHERE id = $1`, userID, birthDateForDB(u.BirthDate.Value), u.Gender, u.HeightCm, u.WeightKg,
+			u.FtpW.Value, u.LthrBpm.Value, u.MaxHrBpm.Value, u.RestingHrBpm.Value,
+			u.BirthDate.Set, u.FtpW.Set, u.LthrBpm.Set, u.MaxHrBpm.Set, u.RestingHrBpm.Set)
+		return false, err
+	})
 }
 
 // RaiseDetectedMaxHR keeps the highest estimate from the user's own activities.
 func (db *DB) RaiseDetectedMaxHR(ctx context.Context, userID string, bpm int) (bool, error) {
 	var updated bool
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+	_, err := db.editProfile(ctx, userID, func(tx pgx.Tx) (bool, error) {
 		tag, err := tx.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2
 			WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, bpm)
 		updated = tag.RowsAffected() > 0
-		return err
+		return false, err
 	})
 	return updated && err == nil, err
 }
@@ -148,14 +149,49 @@ func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp
 	if imp == nil {
 		return nil
 	}
-	var writeErr error
-	write := func(query string, values ...any) {
-		err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, query, append([]any{userID}, values...)...)
-			return err
-		})
-		writeErr = errors.Join(writeErr, err)
+	err := db.fillMissingProfile(ctx, userID, imp)
+	// An import cannot resubmit a recording after it is accepted. Retry
+	// once after a scheduling rollback, still filling only empty fields.
+	if errors.Is(err, errLoadQueue) && ctx.Err() == nil {
+		return db.fillMissingProfile(ctx, userID, imp)
 	}
+	return err
+}
+
+func (db *DB) fillMissingProfile(ctx context.Context, userID string, imp *model.UserProfileImport) error {
+	var writeErr error
+	_, err := db.editProfile(ctx, userID, func(tx pgx.Tx) (bool, error) {
+		var fatal error
+		write := func(query string, values ...any) {
+			if fatal != nil {
+				return
+			}
+			var stepErr error
+			stepErr, fatal = RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
+				_, err := sp.Exec(ctx, query, append([]any{userID}, values...)...)
+				return err
+			})
+			writeErr = errors.Join(writeErr, stepErr)
+		}
+		fillProfileFields(imp, write)
+		if fatal != nil || imp.RunningFTP <= 0 {
+			return false, fatal
+		}
+		return editZoneThresholds(ctx, tx, userID, model.FITSportRunning, func([]model.TrainingZone) error {
+			// Preserve the source and all other thresholds on an existing row.
+			write(`INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, functional_threshold_power, source_type)
+            VALUES ($1, $2, 0, $3, $4, 'activity_fit')
+            ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
+                functional_threshold_power = EXCLUDED.functional_threshold_power
+            WHERE training_zones.functional_threshold_power IS NULL`,
+				model.FITSportRunning, model.ZoneTypeProfile, imp.RunningFTP)
+			return fatal
+		})
+	})
+	return errors.Join(writeErr, err)
+}
+
+func fillProfileFields(imp *model.UserProfileImport, write func(string, ...any)) {
 	if imp.Gender != "" {
 		write(`UPDATE users SET gender = $2 WHERE id = $1 AND (gender IS NULL OR gender = '')`, imp.Gender)
 	}
@@ -181,22 +217,15 @@ func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp
 	if imp.FTP > 0 {
 		write(`UPDATE users SET ftp_w = $2 WHERE id = $1 AND ftp_w IS NULL`, imp.FTP)
 	}
-	if imp.RunningFTP > 0 {
-		// Preserve the source and all other thresholds on an existing row.
-		write(`INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, functional_threshold_power, source_type)
-			VALUES ($1, $2, 0, $3, $4, 'activity_fit')
-			ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
-				functional_threshold_power = EXCLUDED.functional_threshold_power
-			WHERE training_zones.functional_threshold_power IS NULL`,
-			model.FITSportRunning, model.ZoneTypeProfile, imp.RunningFTP)
-	}
-	return writeErr
 }
 
 // ReplaceProfileFTP replaces the FTP of the profile if it still is old. An
 // entry the user changed in the meantime stays.
 func (db *DB) ReplaceProfileFTP(ctx context.Context, userID string, old, ftp int) error {
-	_, err := db.Pool.Exec(ctx, `UPDATE users SET ftp_w = $3 WHERE id = $1 AND ftp_w = $2`, userID, old, ftp)
+	_, err := db.editProfile(ctx, userID, func(tx pgx.Tx) (bool, error) {
+		_, err := tx.Exec(ctx, `UPDATE users SET ftp_w = $3 WHERE id = $1 AND ftp_w = $2`, userID, old, ftp)
+		return false, err
+	})
 	return err
 }
 

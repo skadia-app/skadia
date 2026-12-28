@@ -175,9 +175,13 @@ func (db *DB) QueueDerivedRecompute(ctx context.Context, userID string, ids []st
 // user.
 func (db *DB) QueueAllDerivedRecompute(ctx context.Context, userID string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		_, err := enqueueDerivedRecomputeOfTx(ctx, tx, true, `SELECT id FROM activities WHERE user_id = $1`, userID)
-		return err
+		return queueAllDerivedRecomputeTx(ctx, tx, userID)
 	})
+}
+
+func queueAllDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := enqueueDerivedRecomputeOfTx(ctx, tx, true, `SELECT id FROM activities WHERE user_id = $1`, userID)
+	return err
 }
 
 // enqueueDerivedRecomputeOfTx is enqueueDerivedRecomputeTx for the activities

@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 // An import queues what an earlier version may have stored by other rules: FIT
@@ -35,6 +37,10 @@ func TestImportQueuesDerivedRecompute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var jobs int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM background_jobs WHERE user_id=$1 AND job_type='recompute_all_tss' AND run_params IS NOT NULL`, user).Scan(&jobs); err != nil || jobs != 1 {
+		t.Fatalf("restore queued %d load jobs, want one: %v", jobs, err)
+	}
 	rows, err := pool.Query(t.Context(), `SELECT a.title FROM activities a
 		JOIN activity_derived_recompute_queue q ON q.activity_id = a.id
 		WHERE a.user_id = $1 AND q.recompute_derived ORDER BY a.title`, user)
@@ -47,5 +53,21 @@ func TestImportQueuesDerivedRecompute(t *testing.T) {
 	}
 	if want := []string{"fit", "trimmed tcx"}; !slices.Equal(queued, want) {
 		t.Errorf("queued = %v, want %v (warnings %v)", queued, want, result.Warnings)
+	}
+}
+
+func TestImportQueuesDerivedAfterLoadJobFailure(t *testing.T) {
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	testdb.CleanupUserJobs(t, pool, user)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO activities(user_id,sport_type,started_at,original_file_format) VALUES($1,'cycling',now(),'tcx')`, user); err != nil {
+		t.Fatal(err)
+	}
+	engine := newEngine(testdb.OpenFailing(t, "jsonb_build_object('user_id'"))
+	result := &ImportResult{}
+	engine.triggerRecalculations(t.Context(), user, 1, NewIDMap(uuid.NewString(), user), result)
+	var queued int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM activity_derived_recompute_queue WHERE user_id=$1 AND recompute_derived", user).Scan(&queued); err != nil || queued != 1 || len(result.Warnings) != 1 {
+		t.Fatalf("fallback queued %d, warnings %v, error %v", queued, result.Warnings, err)
 	}
 }

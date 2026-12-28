@@ -5,7 +5,7 @@
  * Full-state semantics: fetches current state, user edits, sends complete state on save.
  */
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useMemo } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/lib/toast'
 import { updateTrainingZones, ZONE_TYPES } from '@/api/trainingZones'
@@ -80,8 +80,8 @@ function useZoneSave(buildPayload: (state: ZoneState) => TrainingZoneUpdate, suc
   const { addToast } = useToast()
   return useMutation({
     mutationFn: (state: ZoneState) => updateTrainingZones(buildPayload(state)),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['training-zones'] })
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['training-zones'] })
       addToast({ type: 'success', title: successTitle })
     },
     onError: () => {
@@ -156,20 +156,14 @@ function ZoneSection({
   const thresholdMax = config.convertMps
     ? roundDisplaySpeed(speedToDisplayValue(config.thresholdMax, units))
     : config.thresholdMax
-  const [state, setState] = useState<ZoneState>({
+  // Each section is saved as a whole. A profile refresh can change the
+  // suggested FTP without changing the zones the user is still editing.
+  const [draft, setDraft] = useState<(ZoneState & { followThreshold: boolean }) | null>(null)
+  const state = draft ?? {
     threshold: config.readThreshold(detail, units),
     rows: zoneDetailToRows(detail),
-  })
-
-  useEffect(() => {
-    setState({
-      threshold: config.readThreshold(detail, units),
-      rows: zoneDetailToRows(detail),
-    })
-  }, [detail, units]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // New zones are split at the threshold until the user edits them.
-  const boundaryFollows = useRef(detail.source_type === '')
+    followThreshold: detail.source_type === '',
+  }
 
   const mutation = useZoneSave(
     s => ({ sport, sub_sport: subSport, ...config.buildPayload(s, units) }),
@@ -202,13 +196,14 @@ function ZoneSection({
                 ? parseFloat(e.target.value)
                 : parseInt(e.target.value)
               : null
-            setState(s => ({
+            setDraft({
+              ...state,
               threshold,
               rows:
-                threshold && boundaryFollows.current
-                  ? s.rows.map((row, i) => (i === 0 ? { ...row, high: threshold } : row))
-                  : s.rows,
-            }))
+                threshold && state.followThreshold
+                  ? state.rows.map((row, i) => (i === 0 ? { ...row, high: threshold } : row))
+                  : state.rows,
+            })
           }}
           disabled={disabled}
           placeholder={strings.sections[config.copyKey].thresholdPlaceholder}
@@ -219,8 +214,7 @@ function ZoneSection({
       <ZoneTable
         rows={state.rows}
         onChange={rows => {
-          boundaryFollows.current = false
-          setState(s => ({ ...s, rows }))
+          setDraft({ ...state, rows, followThreshold: false })
         }}
         unit={displayUnit}
         unitSystem={units}
@@ -231,7 +225,11 @@ function ZoneSection({
       <div className="flex justify-end">
         <button
           type="button"
-          onClick={() => mutation.mutate(state)}
+          onClick={() =>
+            mutation.mutate(state, {
+              onSuccess: () => setDraft(current => (current === state ? null : current)),
+            })
+          }
           disabled={disabled || mutation.isPending || config.isSaveDisabled(state)}
           className="cursor-pointer px-3 py-1.5 text-sm font-medium rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
@@ -461,6 +459,7 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
           <ZoneSection
             sport={sportZones.sport}
             subSport={sportZones.sub_sport}
+            key={units}
             detail={speed}
             disabled={disabled}
             config={SPEED_CONFIG}

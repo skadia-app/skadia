@@ -5430,6 +5430,7 @@
     "restingHr": "Resting heart rate (bpm)",
     "restingHrPlaceholder": "e.g. 52",
     "saving": "Saving...",
+    "saveFailed": "Could not save your profile",
     "saveProfile": "Save profile",
     "trainingZonesTitle": "Training zones",
     "trainingZonesDescription": "Sport-specific heart-rate, Power and speed zones. Imported automatically from FIT files or editable manually.",

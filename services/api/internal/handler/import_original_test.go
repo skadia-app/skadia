@@ -487,7 +487,11 @@ func TestDetectMaxHRRaisesEstimate(t *testing.T) {
 		}
 	}
 	failing := &Handler{DB: &database.DB{Pool: testdb.OpenFailing(t, "UPDATE users SET max_hr_detected_bpm")}}
-	check(failing, false, 170)
+	w := httptest.NewRecorder()
+	failing.DetectMaxHR(w, withUserCtx(httptest.NewRequestWithContext(ctx, "POST", "/", nil), f.userID))
+	if w.Code != 500 {
+		t.Fatalf("failed to persist detection: got %d, want 500", w.Code)
+	}
 	check(f.h, true, 187)
 	check(f.h, false, 187)
 }
@@ -523,7 +527,13 @@ func profileRideFIT(t *testing.T, start time.Time, height uint8) []byte {
 
 func TestSingleFileImportProfileTrainingLoad(t *testing.T) {
 	f := newSingleFileFixture(t)
-	f.h.ImportService.PMC = &pmc.Service{DB: f.h.DB}
+	f.h.PMC = &pmc.Service{DB: f.h.DB}
+	f.h.ImportService.PMC = f.h.PMC
+	var older string
+	if err := f.pool.QueryRow(t.Context(), `INSERT INTO activities(user_id,sport_type,fit_sport_id,started_at,moving_time_s,avg_power_w,computed_tss)
+          VALUES($1,'cycling',2,now()-interval '2 days',3600,250,156.25) RETURNING id`, f.userID).Scan(&older); err != nil {
+		t.Fatal(err)
+	}
 	raw := profileRideFIT(t, time.Now().UTC().Add(-time.Hour), 172)
 	result, err := f.h.importSingleFile(t.Context(), f.userID, fileUpload, "ride.fit", raw, maxImportDownload)
 	if err != nil {
@@ -534,16 +544,24 @@ func TestSingleFileImportProfileTrainingLoad(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), "SELECT computed_tss,tss_method FROM activities WHERE user_id=$1 AND id=$2", f.userID, result.id).Scan(&load, &method); err != nil || math.Abs(load-5) > 0.0001 || method != "power_np" {
 		t.Fatalf("load %v via %s, want 5 via power_np, error %v", load, method, err)
 	}
+
+	runLoadJob(t, f.h, f.userID)
+	if err := f.pool.QueryRow(t.Context(), "SELECT computed_tss FROM activities WHERE user_id=$1 AND id=$2", f.userID, older).Scan(&load); err != nil || load != 100 {
+		t.Fatalf("earlier ride: got %v, want 100, error %v", load, err)
+	}
 }
 
 func TestStravaRecordingProfileOrder(t *testing.T) {
 	f := newOriginalDeleteFixture(t, "local")
 	setupSingleFileImport(t, f.h)
+	f.h.PMC = &pmc.Service{DB: f.db}
+	f.h.ImportService.PMC = f.h.PMC
+	start := time.Now().UTC().AddDate(0, 0, -3)
 	dir := t.TempDir()
 	csv := "Activity ID,Activity Date,Activity Type,Filename,Elapsed Time\n" +
 		"815,\"Mar 7, 2021, 9:00:00 AM\",Ride,first.fit,180\n" +
 		"816,\"Mar 8, 2021, 9:00:00 AM\",Ride,second.fit,180\n"
-	for name, raw := range map[string][]byte{"activities.csv": []byte(csv), "first.fit": profileRideFIT(t, reprocessFITStart, 168), "second.fit": profileRideFIT(t, reprocessFITStart.AddDate(0, 0, 1), 172)} {
+	for name, raw := range map[string][]byte{"activities.csv": []byte(csv), "first.fit": profileRideFIT(t, start, 168), "second.fit": profileRideFIT(t, start.AddDate(0, 0, 1), 172)} {
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -557,5 +575,20 @@ func TestStravaRecordingProfileOrder(t *testing.T) {
 	p, err := f.db.GetUserProfile(t.Context(), f.user)
 	if err != nil || p.HeightCm == nil || *p.HeightCm != 172 {
 		t.Fatalf("want height from second ride, got %+v, error %v", p, err)
+	}
+
+	checkLoads := func(want float64) {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM activities WHERE user_id=$1 AND abs(computed_tss-$2)<0.0001`, f.user, want).Scan(&n); err != nil || n != 2 {
+			t.Fatalf("got %d rides with load %v, want both, error %v", n, want, err)
+		}
+	}
+	checkLoads(7.8125) // Both rides used the default 200 W before the batch saved 250 W.
+	runLoadJob(t, f.h, f.user)
+	checkLoads(5)
+	var jobs int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM background_jobs WHERE user_id=$1 AND job_type='recompute_all_tss'`, f.user).Scan(&jobs); err != nil || jobs != 1 {
+		t.Fatalf("got %d load jobs, want one, error %v", jobs, err)
 	}
 }

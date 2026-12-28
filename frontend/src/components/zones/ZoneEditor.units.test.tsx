@@ -113,6 +113,20 @@ describe('ZoneEditorCard effective FTP', () => {
   })
 })
 
+it('preserves a power draft while receiving updated profile and heart rate values', () => {
+  const card = (watts: number, hr: number) => {
+    const zones = { [ZONE_TYPES.HR]: { ...sportZones().zones[ZONE_TYPES.HR]!, threshold_heart_rate: hr } }
+    return <ZoneEditorCard sportZones={{ ...sportZones(), zones, effective_ftp: { watts, origin: 'profile' } }} />
+  }
+  const view = renderWithProviders(card(340, 165))
+  fireEvent.click(screen.getByRole('button', { name: 'gearZones.zoneEditor.addPower' }))
+  fireEvent.change(screen.getByPlaceholderText('e.g. 280'), { target: { value: '360' } })
+  view.rerender(card(350, 170))
+  expect(screen.getByPlaceholderText('e.g. 280')).toHaveValue(360)
+  expect(screen.getByPlaceholderText('e.g. 165')).toHaveValue(170)
+  expect(screen.getByText(/^FTP used:/)).toHaveTextContent('350 W')
+})
+
 it('offers own power zones around the FTP in use', async () => {
   const zones = { [ZONE_TYPES.HR]: sportZones().zones[ZONE_TYPES.HR] }
   renderWithProviders(
@@ -146,11 +160,13 @@ it('saves the zones of a sub-sport for this sub-sport', async () => {
 
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>{ui}</ToastProvider>
-    </QueryClientProvider>,
-  )
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>{children}</ToastProvider>
+      </QueryClientProvider>
+    ),
+  })
 }
 
 function sportZones(): SportZones {

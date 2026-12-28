@@ -419,7 +419,10 @@ func IsTransientDBError(err error) bool {
 
 // LeaseJobCompletion describes how a lease job ends.
 type LeaseJobCompletion struct {
-	Failed bool
+	// IfParams makes a whole-account job yield for another pass if an
+	// edit replaced its parameters since the claim. Nil finishes unconditionally.
+	IfParams []byte
+	Failed   bool
 	// Cancelled ends the job as cancelled on the user's request (it wins
 	// over Failed): error 'cancelled' unless Error is set, and no
 	// notification, since the user asked for it.
@@ -462,8 +465,13 @@ func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c Le
 		WHERE id = $1
 		  AND locked_by = $2
 		  AND status = 'running'
+		  AND ($6::jsonb IS NULL OR run_params = $6)
 		RETURNING user_id, job_type, entity_name
-	`, jobID, workerID, status, c.Error, meta).Scan(&userID, &jobType, &entityName)
+	`, jobID, workerID, status, c.Error, meta, c.IfParams).Scan(&userID, &jobType, &entityName)
+	if errors.Is(err, pgx.ErrNoRows) && c.IfParams != nil {
+		// Yield also checks ownership, so an actual lease loss stays visible.
+		return db.YieldLeaseJob(ctx, jobID, workerID, LeaseState{})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLeaseLost
 	}
