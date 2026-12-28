@@ -200,6 +200,42 @@ func confirmEmailChange(t *testing.T, db *database.DB, userID string) *httptest.
 	return w
 }
 
+// Account events are written asynchronously. Each fixture has a unique actor.
+func assertAccountAudit(t *testing.T, db *database.DB, actor, event, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var count int
+		var matches bool
+		err := db.Pool.QueryRow(t.Context(), `
+			SELECT count(*), count(*) FILTER (WHERE COALESCE(details, '{}') = $3::jsonb) = 1
+			FROM auth_audit_log WHERE user_id = $1 AND event_type = $2`, actor, event, want).Scan(&count, &matches)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count > 0 || time.Now().After(deadline) {
+			if count != 1 || !matches {
+				t.Fatalf("%s: got %d events, want one with details %s", event, count, want)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAdminDeleteUserAudit(t *testing.T) {
+	h, db := apiKeyTestHandler(t, nil)
+	admin, _ := insertAPIKeyTestUser(t, db, true)
+	target, name := insertAPIKeyTestUser(t, db, false)
+	req := httptest.NewRequest(http.MethodDelete, "/", strings.NewReader(`{"confirm":"`+name+`"}`))
+	w := httptest.NewRecorder()
+	h.AdminDeleteUser(w, withChiParams(withSessionUser(req, admin, true), "id", target))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete user: %d %s", w.Code, w.Body.String())
+	}
+	assertAccountAudit(t, db, admin, "admin_delete_user", `{"target_user_id":"`+target+`"}`)
+}
+
 func TestConfirmEmailChangeRevokesRefreshTokens(t *testing.T) {
 	pool, db, userID := sessionRevokeFixture(t)
 
@@ -207,6 +243,7 @@ func TestConfirmEmailChangeRevokesRefreshTokens(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "email_changed") {
 		t.Fatalf("confirm email change: %d %s", w.Code, w.Body.String())
 	}
+	assertAccountAudit(t, db, userID, "email_changed", "{}")
 	if n := liveRefreshTokens(t, pool, userID); n != 0 {
 		t.Fatalf("live refresh tokens after email change = %d, want 0", n)
 	}

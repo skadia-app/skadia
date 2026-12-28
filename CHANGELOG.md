@@ -734,6 +734,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- The audit log uses account IDs for administrator actions that create or delete accounts. The upgrade also minimizes account details in existing entries.
 - Restricted database roles read protected time series through column grants.
 - The answers to changes of places, areas and collections now follow the same rules as reading them for the signed-in account.
 - The progress of a segment recalculation shows numbers only when it covers just your own activities. For all others, the job list shows only that they are running or have ended, in steps of ten seconds. Publishing a segment no longer returns `total_activities`.

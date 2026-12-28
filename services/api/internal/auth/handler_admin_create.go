@@ -97,9 +97,7 @@ func (h *Handler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_create_user", ip, r.UserAgent(),
-			map[string]string{"target_email": req.Email, "method": "password"})
-		slog.Info("admin created user with password", "admin_id", adminID, "target_email", req.Email)
+		h.logAdminCreateUser(r, adminID, user.ID, "password")
 		httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]any{"user": user, "must_change_password": true})
 	} else {
 		// Invite via email — requires SMTP.
@@ -137,9 +135,13 @@ func (h *Handler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		// goes out in the default email language.
 		go linkMail.SendInviteEmail(user.ID, req.Email, DefaultEmailLocale, req.Username, token)
 
-		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_create_user", ip, r.UserAgent(),
-			map[string]string{"target_email": req.Email, "method": "invite"})
-		slog.Info("admin invited user via email", "admin_id", adminID, "target_email", req.Email)
+		h.logAdminCreateUser(r, adminID, user.ID, "invite")
 		httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]any{"user": user, "invite_sent": true})
 	}
+}
+
+func (h *Handler) logAdminCreateUser(r *http.Request, adminID, targetID, method string) {
+	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_create_user", middleware.ClientIP(r), r.UserAgent(),
+		map[string]string{"target_user_id": targetID, "method": method})
+	slog.Info("admin created user", "admin_id", adminID, "target_user_id", targetID, "method", method)
 }

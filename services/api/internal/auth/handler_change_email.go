@@ -125,7 +125,7 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 
 	// Consume the token, apply the change and revoke the sessions in one
 	// statement (single-use, atomic).
-	userID, oldEmail, newEmail, changed, err := h.DB.ConfirmEmailChange(r.Context(), HashToken(req.Token))
+	userID, changed, err := h.DB.ConfirmEmailChange(r.Context(), HashToken(req.Token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_or_expired_token"})
 		return
@@ -141,8 +141,7 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "email_changed",
-		middleware.ClientIP(r), r.UserAgent(),
-		map[string]string{"old_email": oldEmail, "new_email": newEmail})
+		middleware.ClientIP(r), r.UserAgent(), nil)
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "email_changed"})
 }

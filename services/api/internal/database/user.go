@@ -725,55 +725,46 @@ var ErrEmailChangeConflict = errors.New("pending email is used by another accoun
 //
 // It returns pgx.ErrNoRows for an unknown or expired token, and changed =
 // false when the token was valid but no pending email was left to apply.
-func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID uuid.UUID, oldEmail, newEmail string, changed bool, err error) {
+func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID uuid.UUID, changed bool, err error) {
 	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM email_tokens WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()`, tokenHash)
 	if err != nil {
-		return uuid.Nil, "", "", false, err
+		return uuid.Nil, false, err
 	}
 
-	var oldPtr, newPtr *string
 	err = db.Pool.QueryRow(ctx,
 		`WITH consumed AS (
 			DELETE FROM email_tokens
 			WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()
 			RETURNING user_id
 		 ),
-		 old AS (SELECT u.id, u.email FROM users u WHERE u.id IN (SELECT user_id FROM consumed)),
 		 changed AS (
 			UPDATE users SET email = pending_email, pending_email = NULL, email_verified = true
 			WHERE id IN (SELECT user_id FROM consumed) AND pending_email IS NOT NULL
-			RETURNING id, email
+			RETURNING id
 		 ),
 		 -- Revoke the sessions in the same statement as the change.
 		 revoked AS (
 			UPDATE refresh_tokens SET revoked = true
 			WHERE user_id IN (SELECT id FROM changed) AND NOT revoked
 		 )
-		 SELECT c.user_id, o.email, ch.email
+		 SELECT c.user_id, ch.id IS NOT NULL
 		 FROM consumed c
-		 LEFT JOIN old o ON o.id = c.user_id
 		 LEFT JOIN changed ch ON ch.id = c.user_id`,
-		tokenHash).Scan(&userID, &oldPtr, &newPtr)
+		tokenHash).Scan(&userID, &changed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, "", "", false, pgx.ErrNoRows
+		return uuid.Nil, false, pgx.ErrNoRows
 	}
 	if isUniqueViolation(err, "") {
-		return uuid.Nil, "", "", false, ErrEmailChangeConflict
+		return uuid.Nil, false, ErrEmailChangeConflict
 	}
 	if err != nil {
-		return uuid.Nil, "", "", false, fmt.Errorf("confirm email change: %w", err)
+		return uuid.Nil, false, fmt.Errorf("confirm email change: %w", err)
 	}
 
 	// Best-effort cleanup of expired tokens.
 	_, _ = db.Pool.Exec(dbaccount.System(ctx, dbaccount.Cleanup), `DELETE FROM email_tokens WHERE expires_at < NOW()`)
 
-	if newPtr == nil {
-		return userID, "", "", false, nil
-	}
-	if oldPtr != nil {
-		oldEmail = *oldPtr
-	}
-	return userID, oldEmail, *newPtr, true, nil
+	return userID, changed, nil
 }
 
 // CreateUserWithoutPassword creates a new user without a password (for admin invite flow).

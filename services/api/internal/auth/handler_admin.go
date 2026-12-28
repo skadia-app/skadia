@@ -622,8 +622,8 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 
 	h.WatcherManager.SyncUser(h.DB, targetID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_delete_user", middleware.ClientIP(r), r.UserAgent(),
-		map[string]string{"target_user_id": targetID, "target_username": target.Username})
-	slog.Info("admin deleted user", "target_user_id", targetID, "target_username", target.Username, "admin_id", adminID)
+		map[string]string{"target_user_id": targetID})
+	slog.Info("admin deleted user", "target_user_id", targetID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
