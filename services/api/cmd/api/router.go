@@ -68,6 +68,7 @@ func mountAPIRoutes(
 
 	r.Use(middleware.Logger)
 	r.Use(chimiddleware.Recoverer)
+	r.Use(middleware.DatabaseIdentity)
 
 	// Single shared authenticator instance for JWTs and scoped personal API keys.
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
@@ -88,6 +89,7 @@ func mountAPIRoutes(
 	}
 
 	optionalJWTAuth := func(next http.Handler) http.Handler {
+		next = middleware.DatabaseIdentity(next)
 		passwordGate := middleware.RequirePasswordChanged()
 		if cfg.DevAuth {
 			return middleware.DevAuthMiddleware(passwordGate(next))
@@ -130,6 +132,7 @@ func mountAPIRoutes(
 
 		r.Use(middleware.RequirePasswordChanged())
 		r.Use(apiScopeEnforcer.Middleware)
+		r.Use(middleware.DatabaseIdentity)
 		metricsHandler := observability.NewMetricsHandler(prometheus.DefaultGatherer)
 		mountMetricsRoute(r, metricsHandler)
 

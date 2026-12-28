@@ -66,6 +66,7 @@ func mountAuthRoutes(
 				r.Use(authMW.JWTOnlyMiddleware)
 			}
 			r.Use(middleware.RequirePasswordChanged())
+			r.Use(middleware.DatabaseIdentity)
 
 			r.With(middleware.RateLimitChangePassword(authRL)).
 				Post("/change-password", authHandler.ChangePassword)
