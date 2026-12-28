@@ -14,6 +14,7 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -115,13 +116,15 @@ func (h *Handler) authenticateUser(w http.ResponseWriter, r *http.Request, email
 	}
 
 	// 2. Lookup user.
-	user, err := h.DB.GetUserByEmail(r.Context(), email)
+	user, err := h.DB.GetSignInUserByEmail(r.Context(), email)
 	if err != nil {
 		// User not found — timing equalization.
 		_, _ = argon2id.ComparePasswordAndHash(password, GetDummyHash())
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
 		return nil
 	}
+
+	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
 
 	// 3. Check is_active BEFORE password verify (I21 fix — no info leak with timing equalization).
 	if !user.IsActive {
@@ -188,9 +191,27 @@ func (h *Handler) authenticateUser(w http.ResponseWriter, r *http.Request, email
 	return user
 }
 
+// sessionUser checks the account after a code exchange or refresh. Keep
+// subsequent database work on the account selected by the consumed credential.
+func (h *Handler) sessionUser(r *http.Request, userID string) (*http.Request, *model.User, string) {
+	r = r.WithContext(dbaccount.As(r.Context(), userID))
+	user, err := h.DB.GetUserByID(r.Context(), userID)
+	if err != nil {
+		return r, nil, "account_inactive"
+	}
+	if user.IsActive {
+		return r, user, ""
+	}
+	if user.PendingApproval {
+		return r, nil, "account_pending_approval"
+	}
+	return r, nil, "account_inactive"
+}
+
 // issueTokensAndRespond generates JWT + refresh token and writes the response.
 // Shared by login, social callback, and token exchange handlers.
 func (h *Handler) issueTokensAndRespond(w http.ResponseWriter, r *http.Request, user *model.User) {
+	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
 	// Issue JWT.
 	jwtToken, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
 	if err != nil {

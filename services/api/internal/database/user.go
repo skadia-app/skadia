@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -324,60 +325,39 @@ func (db *DB) CreateUserWithPassword(ctx context.Context, email, username, passw
 
 // CreateUserWithPasswordSeeded creates a new password user and seed data in one transaction.
 func (db *DB) CreateUserWithPasswordSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
+	return db.createPasswordUser(ctx, email, username, passwordHash, registrationSrc, ipAddress, isActive, pendingApproval,
+		userInitialization{opts: opts, seeder: seeder})
+}
+
+// CreateUserWithPasswordAndEmailTokenSeeded creates a password user, email token,
+// and seed data in one transaction.
+func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, tokenHash, tokenType string, expiresAt time.Time, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
+	return db.createPasswordUser(ctx, email, username, passwordHash, registrationSrc, ipAddress, isActive, pendingApproval,
+		userInitialization{
+			opts: opts, seeder: seeder,
+			attach: func(own context.Context, tx pgx.Tx, userID string) error {
+				return CreateEmailTokenTx(own, tx, uuid.MustParse(userID), tokenHash, tokenType, expiresAt)
+			},
+		})
+}
+
+func (db *DB) createPasswordUser(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive, pendingApproval bool, init userInitialization) (*model.User, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create user with password: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	u, err := scanUser(tx.QueryRow(ctx,
+	u, err := db.insertAndLoadUser(ctx, tx,
 		`INSERT INTO users (username, email, password_hash, registration_source, email_verified, is_active, pending_approval, created_by_ip)
-		 VALUES ($1, $2, $3, $4, false, $5, $6, $7)
-		 RETURNING `+allUserColumns,
-		username, email, passwordHash, registrationSrc, isActive, pendingApproval, ipAddress))
+		 VALUES ($1, $2, $3, $4, false, $5, $6, $7)`,
+		[]any{username, email, passwordHash, registrationSrc, isActive, pendingApproval, ipAddress}, init)
 	if err != nil {
 		return nil, fmt.Errorf("create user with password: %w", err)
 	}
-	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
-		return nil, err
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("create user with password: commit: %w", err)
-	}
-	return u, nil
-}
-
-// CreateUserWithPasswordAndEmailTokenSeeded creates a password user, email token,
-// and seed data in one transaction.
-func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, tokenHash, tokenType string, expiresAt time.Time, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("create user with password and token: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	u, err := scanUser(tx.QueryRow(ctx,
-		`INSERT INTO users (username, email, password_hash, registration_source, email_verified, is_active, pending_approval, created_by_ip)
-		 VALUES ($1, $2, $3, $4, false, $5, $6, $7)
-		 RETURNING `+allUserColumns,
-		username, email, passwordHash, registrationSrc, isActive, pendingApproval, ipAddress))
-	if err != nil {
-		return nil, fmt.Errorf("create user with password and token: %w", err)
-	}
-	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
-		return nil, err
-	}
-	if err := CreateEmailTokenTx(ctx, tx, uuid.MustParse(u.ID), tokenHash, tokenType, expiresAt); err != nil {
-		return nil, err
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("create user with password and token: commit: %w", err)
 	}
 	return u, nil
 }
@@ -390,6 +370,7 @@ func (db *DB) CreateBootstrapAdmin(ctx context.Context, email, username, passwor
 
 // HasActiveUsers reports whether at least one non-deleted user exists.
 func (db *DB) HasActiveUsers(ctx context.Context) (bool, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var exists bool
 	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE deleted_at IS NULL)").Scan(&exists); err != nil {
 		return false, fmt.Errorf("check users: %w", err)
@@ -397,9 +378,16 @@ func (db *DB) HasActiveUsers(ctx context.Context) (bool, error) {
 	return exists, nil
 }
 
+// Attach the initial credential before seeding, so failures retain their own context.
+type userInitialization struct {
+	opts   []UserCreateOption
+	attach func(context.Context, pgx.Tx, string) error
+	seeder UserCreateSeeder
+}
+
 // insertAndLoadUser keeps creation, profile loading and initial data in
 // one transaction. Only the new account reads its full profile.
-func (db *DB) insertAndLoadUser(ctx context.Context, tx pgx.Tx, insert string, args []any, seeder UserCreateSeeder, opts []UserCreateOption) (*model.User, error) {
+func (db *DB) insertAndLoadUser(ctx context.Context, tx pgx.Tx, insert string, args []any, init userInitialization) (*model.User, error) {
 	var id string
 	if err := tx.QueryRow(ctx, insert+" RETURNING id", args...).Scan(&id); err != nil {
 		return nil, err
@@ -411,10 +399,15 @@ func (db *DB) insertAndLoadUser(ctx context.Context, tx pgx.Tx, insert string, a
 		if err != nil {
 			return err
 		}
-		if err = applyUserCreateOptions(own, tx, u, opts); err != nil {
+		if err = applyUserCreateOptions(own, tx, u, init.opts); err != nil {
 			return err
 		}
-		return runUserCreateSeeder(own, tx, id, seeder)
+		if init.attach != nil {
+			if err := init.attach(own, tx, id); err != nil {
+				return err
+			}
+		}
+		return runUserCreateSeeder(own, tx, id, init.seeder)
 	})
 	if err != nil {
 		return nil, err
@@ -424,6 +417,7 @@ func (db *DB) insertAndLoadUser(ctx context.Context, tx pgx.Tx, insert string, a
 
 // CreateBootstrapAdminSeeded creates the first admin and seed data in one transaction.
 func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -449,7 +443,7 @@ func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, p
 		`INSERT INTO users (username, email, password_hash, registration_source,
  email_verified, is_admin, is_active, created_by_ip)
  VALUES ($1, $2, $3, 'email', true, true, true, $4)`,
-		[]any{username, email, passwordHash, ipAddress}, seeder, opts)
+		[]any{username, email, passwordHash, ipAddress}, userInitialization{opts: opts, seeder: seeder})
 	if err != nil {
 		return nil, fmt.Errorf("create bootstrap admin: %w", err)
 	}
@@ -465,6 +459,8 @@ func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, p
 // Returns (user, isNewUser, error). Returns ErrEmailCollision if the provider
 // email already belongs to an existing user.
 func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, bool, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
+
 	// 1. Check oauth_connections for existing link.
 	var userID, staleUserID string
 	err := db.Pool.QueryRow(ctx,
@@ -473,8 +469,7 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 	).Scan(&userID)
 	if err == nil {
 		// Found existing connection — load user, but only if not soft-deleted.
-		u, err := scanUser(db.Pool.QueryRow(ctx,
-			`SELECT `+allUserColumns+` FROM users WHERE id = $1 AND deleted_at IS NULL`, userID))
+		u, err := db.GetUserByID(dbaccount.As(ctx, userID), userID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				// Cleanup belongs to the new-account transaction below. A
@@ -499,10 +494,14 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if staleUserID != "" {
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM oauth_connections WHERE provider = $1 AND provider_id = $2 AND user_id = $3
-			 AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND deleted_at IS NOT NULL)`,
-			provider, providerID, staleUserID); err != nil {
+		err := db.Accounts.InAccount(ctx, tx, staleUserID, func(own context.Context) error {
+			_, err := tx.Exec(own,
+				`DELETE FROM oauth_connections WHERE provider = $1 AND provider_id = $2 AND user_id = $3
+				 AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND deleted_at IS NOT NULL)`,
+				provider, providerID, staleUserID)
+			return err
+		})
+		if err != nil {
 			return nil, false, fmt.Errorf("remove stale oauth connection: %w", err)
 		}
 	}
@@ -528,25 +527,20 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 		}
 	}
 
-	// 3. Create the user.
+	// 3. Create the account, then add its connection and initial data as that account.
 	newID := uuid.New().String()
-	u, err := scanUser(tx.QueryRow(ctx,
+	u, err := db.insertAndLoadUser(ctx, tx,
 		`INSERT INTO users (id, username, email, email_verified, registration_source, is_active, pending_approval)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 RETURNING `+allUserColumns,
-		newID, username, emailPtr, emailVerified, provider, isActive, pendingApproval))
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		[]any{newID, username, emailPtr, emailVerified, provider, isActive, pendingApproval},
+		userInitialization{
+			opts: opts, seeder: seeder,
+			attach: func(own context.Context, tx pgx.Tx, userID string) error {
+				return db.CreateOAuthConnection(own, tx, userID, provider, providerID, providerEmail, "")
+			},
+		})
 	if err != nil {
 		return nil, false, fmt.Errorf("create oauth user: %w", err)
-	}
-	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
-		return nil, false, err
-	}
-
-	if err := db.CreateOAuthConnection(ctx, tx, u.ID, provider, providerID, providerEmail, ""); err != nil {
-		return nil, false, err
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, false, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -646,6 +640,7 @@ func (db *DB) UpdatePassword(ctx context.Context, userID, passwordHash string) e
 
 // CheckEmailCollision returns true if a user with the given email already exists.
 func (db *DB) CheckEmailCollision(ctx context.Context, email string) (bool, error) {
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	var exists bool
 	err := db.Pool.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL)`,
@@ -694,6 +689,11 @@ var ErrEmailChangeConflict = errors.New("pending email is used by another accoun
 // It returns pgx.ErrNoRows for an unknown or expired token, and changed =
 // false when the token was valid but no pending email was left to apply.
 func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID uuid.UUID, oldEmail, newEmail string, changed bool, err error) {
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM email_tokens WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()`, tokenHash)
+	if err != nil {
+		return uuid.Nil, "", "", false, err
+	}
+
 	var oldPtr, newPtr *string
 	err = db.Pool.QueryRow(ctx,
 		`WITH consumed AS (
@@ -728,7 +728,7 @@ func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID 
 	}
 
 	// Best-effort cleanup of expired tokens.
-	_, _ = db.Pool.Exec(ctx, `DELETE FROM email_tokens WHERE expires_at < NOW()`)
+	_, _ = db.Pool.Exec(dbaccount.System(ctx, dbaccount.Cleanup), `DELETE FROM email_tokens WHERE expires_at < NOW()`)
 
 	if newPtr == nil {
 		return userID, "", "", false, nil

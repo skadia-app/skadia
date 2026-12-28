@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -53,6 +54,7 @@ func (h *Handler) MobileLogin(w http.ResponseWriter, r *http.Request) {
 // issueMobileTokens generates JWT + refresh token and writes both in the response body.
 // Used by mobile login and PKCE exchange handlers.
 func (h *Handler) issueMobileTokens(w http.ResponseWriter, r *http.Request, user *model.User) {
+	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
 	jwt, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
 	if err != nil {
 		slog.Error("issue JWT failed", "error", err)
@@ -114,18 +116,9 @@ func (h *Handler) MobileRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Ensure user is still active (deactivated users must not keep refreshing).
-	user, err := h.DB.GetUserByID(r.Context(), userID.String())
-	if err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "account_inactive"})
-		return
-	}
-	if !user.IsActive {
-		errCode := "account_inactive"
-		if user.PendingApproval {
-			errCode = "account_pending_approval"
-		}
-		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": errCode})
+	r, user, reason := h.sessionUser(r, userID.String())
+	if reason != "" {
+		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": reason})
 		return
 	}
 
@@ -200,27 +193,7 @@ func (h *Handler) MobileExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, _, _, err := h.DB.ConsumeAuthCode(r.Context(), codeHash)
-	if err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired code"})
-		return
-	}
-
-	// Check is_active after code consumption (C6).
-	user, err := h.DB.GetUserByID(r.Context(), userID.String())
-	if err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
-		return
-	}
-	if !user.IsActive {
-		errCode := "account_inactive"
-		if user.PendingApproval {
-			errCode = "account_pending_approval"
-		}
-		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": errCode})
-		return
-	}
-	h.issueMobileTokens(w, r, user)
+	h.finishCodeExchange(w, r, codeHash, h.issueMobileTokens)
 }
 
 // computeS256Challenge computes the S256 PKCE code challenge.

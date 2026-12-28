@@ -95,6 +95,64 @@ func failRefreshTokenRevocation(t *testing.T, pool *pgxpool.Pool, userID string)
 	})
 }
 
+func TestPendingAccountSessionResponses(t *testing.T) {
+	pool, db, id := sessionRevokeFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, "UPDATE users SET is_active = false, pending_approval = true WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	h := newDBBackedAuthHandler(t, db, nil)
+	for _, tc := range []struct {
+		path        string
+		handler     http.HandlerFunc
+		status      int
+		clearCookie bool
+	}{
+		{"/auth/refresh", h.Refresh, http.StatusUnauthorized, true},
+		{"/auth/mobile/refresh", h.MobileRefresh, http.StatusUnauthorized, false},
+		{"/auth/exchange-code", h.ExchangeCode, http.StatusForbidden, false},
+		{"/auth/mobile/exchange", h.MobileExchange, http.StatusForbidden, false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			token := uuid.NewString()
+			expires := time.Now().Add(time.Minute)
+			var body string
+			if strings.HasSuffix(tc.path, "/refresh") {
+				if err := db.CreateRefreshToken(ctx, id, uuid.NewString(), HashToken(token), "test", net.ParseIP("192.0.2.1"), expires); err != nil {
+					t.Fatal(err)
+				}
+				body = `{"refresh_token":"` + token + `"}`
+			} else {
+				challenge := ""
+				if tc.path == "/auth/mobile/exchange" {
+					challenge = computeS256Challenge("verifier")
+				}
+				if err := db.CreateAuthCode(ctx, uuid.MustParse(id), HashToken(token), challenge, "", expires); err != nil {
+					t.Fatal(err)
+				}
+				body = `{"code":"` + token + `","code_verifier":"verifier"}`
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+			if tc.clearCookie {
+				req.AddCookie(&http.Cookie{Name: RefreshCookieName, Value: token})
+			}
+			w := httptest.NewRecorder()
+			tc.handler(w, req)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), "account_pending_approval") {
+				t.Fatalf("pending account response: %d %s", w.Code, w.Body.String())
+			}
+			cookies := w.Result().Cookies()
+			if tc.clearCookie {
+				if len(cookies) != 1 || cookies[0].Name != RefreshCookieName || cookies[0].MaxAge >= 0 {
+					t.Error("refresh cookie was not cleared")
+				}
+			} else if len(cookies) != 0 {
+				t.Error("unexpected cookie")
+			}
+		})
+	}
+}
+
 func TestUpdatePasswordRevokesRefreshTokens(t *testing.T) {
 	pool, db, userID := sessionRevokeFixture(t)
 
