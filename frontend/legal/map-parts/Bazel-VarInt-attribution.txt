@@ -1,0 +1,5 @@
+Copyright 2014 The Bazel Authors. All rights reserved.
+
+https://raw.githubusercontent.com/bazelbuild/bazel/a4e46efc72bc4867ad550df023a87d839d5c2746/src/main/java/com/google/devtools/build/lib/util/VarInt.java
+
+The embedded MapLibre Tile Format decodeVarintInt64Value implementation adapts the Java code to TypeScript. It is included in both production MapLibre bundles.

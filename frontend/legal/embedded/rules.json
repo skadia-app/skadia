@@ -1,13 +1,13 @@
 [
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@mapbox/point-geometry",
     "version": "1.1.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/@mapbox/point-geometry/v/1.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "0c0ede0036a425ff8b2d49341ea9aa8eccbeeae1ac4eb59874c9dd8bcf5186d3"
     ],
@@ -19,14 +19,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@mapbox/unitbezier",
     "version": "1.0.0",
     "license": "BSD-2-Clause",
     "source": "https://www.npmjs.com/package/@mapbox/unitbezier/v/1.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "f0dc305ad097eddbc66eebb79288c92d8a5043818ace81206383a4c1a3268fe3"
     ],
@@ -42,14 +42,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@mapbox/vector-tile",
     "version": "3.0.0",
     "license": "BSD-3-Clause",
     "source": "https://www.npmjs.com/package/@mapbox/vector-tile/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "5b09a507df6f21d6c2112c46dcaf2927b9dbd8b580a08b542d8ec2f9191d783d"
     ],
@@ -61,14 +61,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@maplibre/geojson-vt",
     "version": "7.0.1",
     "license": "MIT AND ISC",
     "source": "https://www.npmjs.com/package/@maplibre/geojson-vt/v/7.0.1",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE includes both the MIT grant and the ISC notice declared by package.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. LICENSE includes both the MIT grant and the ISC notice declared by package.json.",
     "texts": [
       "9eb90e1c920aeccc6d630bd48c1512683d454c669701d46ff8c4c41f922dc4f3"
     ],
@@ -80,21 +80,21 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@maplibre/maplibre-gl-style-spec",
-    "version": "27.0.0",
+    "version": "27.6.0",
     "license": "BSD-3-Clause AND MIT",
-    "source": "https://www.npmjs.com/package/@maplibre/maplibre-gl-style-spec/v/27.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE.txt and README specify BSD-3-Clause despite the ISC metadata. LICENSE.txt also includes MIT terms for embedded code.",
+    "source": "https://www.npmjs.com/package/@maplibre/maplibre-gl-style-spec/v/27.6.0",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. LICENSE.txt and README specify BSD-3-Clause despite the ISC metadata. LICENSE.txt also includes MIT terms for embedded code.",
     "texts": [
       "bfd4cb919eec574e9213e1e61f880831eb5fc372d467be429fd0a8d51d1df890"
     ],
     "sources": [
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/reference/v8.json.mjs",
-        "sha256": "ed73c04ae3ef844731ed7099cc177b23c5eb296cfcb2d333481b97ba1e4ba8a4"
+        "sha256": "d5ba3a1741c01f565f7bb11913a23e268fcea7e79bea5e8a65a38ef668988fc0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/reference/latest.mjs",
@@ -262,7 +262,7 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/definitions/number_format.mjs",
-        "sha256": "a59a0e205b76d719b8c09d3e07e3e5462d60c4029c3b1a836bf2a157c58df46e"
+        "sha256": "8985b21fc2cb69dcec348953cec006ab5c9c4921f6937df88e30d469773c95a0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/definitions/format.mjs",
@@ -314,7 +314,7 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/compound_expression.mjs",
-        "sha256": "a5bcfe18f21c1699f7e61adfe3febb5eaf54f7c5e4f60dba41c3536ae2338105"
+        "sha256": "dcff53251ea17417c3244fbd310e4aea8d74624c577fd6a489d3de5b1fdb0d4a"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/util/result.mjs",
@@ -334,11 +334,11 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/index.mjs",
-        "sha256": "db04f83bad95458bf2364923d9abec429e8ca45dc5d66738e296332489079cc0"
+        "sha256": "6ef0a01778da8c0d5dae8f1223abc9f631d15ec42d252af408a59208b747e98f"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/feature_filter/index.mjs",
-        "sha256": "a400e4b083d7a98dcc20b04c2a1fc88c1d769520259ac8449bec7923cb53e587"
+        "sha256": "21e7ef4f774839d19813107229c41c3325225ecc77cd2e1605e6fd54cb2d67b0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/group_by_layout.mjs",
@@ -351,288 +351,52 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@maplibre/mlt",
-    "version": "1.4.0",
+    "version": "1.6.0",
     "license": "(MIT OR Apache-2.0)",
-    "source": "https://www.npmjs.com/package/@maplibre/mlt/v/1.4.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "source": "https://www.npmjs.com/package/@maplibre/mlt/v/1.6.0",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. Its nested source map has 68 original source files and no mapped node_modules paths; Bazel VarInt, JavaFastPFOR and pbf attributions are handled in the carrier catalog.",
     "texts": [
       "3c0a2cc8dfe44b856c2577b4d6fe30a999557c795686d52b159a6e1659ea8023"
     ],
     "sources": [
       {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/vector.js",
-        "sha256": "876cf0a101ffb115e895070b6b3a498e027255ea15b9a60b9ca515510f1cde18"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/fixedSizeVector.js",
-        "sha256": "f2d56b491aafa1136eef32f96b0ba15bb454206a8552a99cde18a3b11e9c58fb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/int32FlatVector.js",
-        "sha256": "3a4989ec44dca7cf9b036dc609fadd66d29c0ded70224fe518caf660ae1b8a85"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/doubleFlatVector.js",
-        "sha256": "f94e04f495315590c1993ab8ade4dfad9425d13167cad72577614ed2ed788336"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/sequenceVector.js",
-        "sha256": "bf4353563c24d855a0c9eb8f1ecfdd613b29da858809bcfee17e96b3412ce174"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/int32SequenceVector.js",
-        "sha256": "9d97db722ac101b7577eac6853d880c516440a87aaf7e82b7005479e6dcecc14"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/constant/int32ConstVector.js",
-        "sha256": "e9eacbe1c382bf900fd74fdc15c39ffcc6503b174edd75e3f8a6bf70fb071d36"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/featureTable.js",
-        "sha256": "d1923252c0248018961d85bf86bbee3a5d7094cd049b206ae866c7750a1ad0a4"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/tilesetMetadata.js",
-        "sha256": "ae673431e33ccb5f20376ac03396ec69ca125837d088b0678c0277e38e3a159e"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/intWrapper.js",
-        "sha256": "cd118f6880f78cf71e5c43f47503c445f1194a38bc07ae2c4d7b5cb96775bad2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/logicalLevelTechnique.js",
-        "sha256": "2dcb11f10229a57b9582b0a8830f62f2812fcf39bef096ac66ea46dd763dc9b2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/physicalLevelTechnique.js",
-        "sha256": "4a3367eae7b58a462da832b956e6fd89e4fa00e695d7625404cddd619cd01398"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforShared.js",
-        "sha256": "edd847012b77e1a7e91081676c2b35e2d7c0dd085e6ea1b559f88408b770cec0"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforUnpack.js",
-        "sha256": "136ac87811271db02468bf7e5c304db3a916d546dc7c9420c96097bfcb7e5042"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforDecoder.js",
-        "sha256": "5af664d461e4c1009d1d1ed2cdb4a0e404718078a316e8937e13f954671b40ec"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/bigEndianDecode.js",
-        "sha256": "5ab0857af609b90d2786fbe911b700a4556fb201d1c5bf9d4be6bf4823f201ad"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/integerDecodingUtils.js",
-        "sha256": "8661855aec9150d6df0d4648a3c82ee61e772dcdea5a50f5580b93a7eebb2ee3"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/physicalStreamType.js",
-        "sha256": "9aad658683c31f0020f65dd7f616432cbcd13200f4aef42dfe5b3e18ce33de95"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/dictionaryType.js",
-        "sha256": "448e2482cba209fd39d97044e28e5ddd769f6350333eafaf99c7a0fc6c8aa537"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/offsetType.js",
-        "sha256": "02302ae5fdc7d020a1f29b38bcdec6ef385a02ee038a55a0e1fc205057cacbe1"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/lengthType.js",
-        "sha256": "66f722180f41450befb112e0249cb71f18e42f4d1c469491dde2f8669f925d9e"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/streamMetadataDecoder.js",
-        "sha256": "167485a33b424031d9380c199abe253f3cbe60ed44dfa530d8e3f08f13cbbc28"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/vectorType.js",
-        "sha256": "c271f110354a524a0895a85000162fb09b469bbd4ee4c9b51c02d2cda97cc2d3"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/bitVector.js",
-        "sha256": "10c3b80e75bbbe87cc54e3fa0becfe1bdc633fb2cd11902bfb53e16e3a278081"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/unpackNullableUtils.js",
-        "sha256": "82db70c2d4e775708302ed2db7c64f5993f1da0f080d80aeff7fba75af4a4e68"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/decodingUtils.js",
-        "sha256": "cab4e31484821c1512b1bc6741ad0c43342a074ddfb24f2137bbec8f5d62fa2b"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/integerStreamDecoder.js",
-        "sha256": "086e4ab40891c44e67a24aae6c08f0fb3662e3af777bb078e37f33804bdffb8f"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/int64FlatVector.js",
-        "sha256": "26e49b6bfc3eb4dababa9c92832b390f91dfa6e498506873059dbdff19c32645"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/int64SequenceVector.js",
-        "sha256": "ec2cb3f78fbd49af2e4f128f1c169007e4edc8544b9fa56384b66cebd5a6b237"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/zOrderCurve.js",
-        "sha256": "a6fb15e123070bb0dfefc5ba8e2f2bc92e8f11578e7e85d5c0cb313291fdc65b"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryType.js",
-        "sha256": "658dc99d10944b8c2cb6cf0cd08c4329213c3330f7897584e4afa33934db2f40"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/vertexBufferType.js",
-        "sha256": "ef2493e7981a06dd53382ee96e2977186975b286400b8751ed948ffe1f9cffa2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryVectorConverter.js",
-        "sha256": "9ab50ba57b2333e0eb2644f4154164908f6c93ffb8b4dae433b50cca8f5ac387"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryVector.js",
-        "sha256": "536c023bccc2240a2369fb550104c20f43aee7ea4e552bfec381d6b3f28b3dfb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/constGeometryVector.js",
-        "sha256": "5c2df1e2f523d15cfac68bc53467a3af656d8647798e42ac56f6c5f50791c6e4"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/flatGeometryVector.js",
-        "sha256": "e0d88243ecf989d5be5105032c2c490eda4c1dd4b6b18fe1e5599f8ec27c32d8"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/gpuVector.js",
-        "sha256": "b4d67483310fd8b85cbcf441143d30fcaeeee5ecdb6e367c3901afa43568b6c0"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/constGpuVector.js",
-        "sha256": "239c7b56c41d0704fc55e72bf4d70628971cdc77d43cb8eb5a8be4aab5b41521"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/flatGpuVector.js",
-        "sha256": "d3fce5fe51681256f00ec6d922cd3387654f7bbaecf56f76805581652775bbf7"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/geometryDecoder.js",
-        "sha256": "78c7bbbd220121a4a6e31d3dbebdf906cbe5a1686c915fc5ae15e69064706aac"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/booleanFlatVector.js",
-        "sha256": "8fa886687e9e2abbbdfadcbf79dc2b33f4278887e17fbf0d644fe5701a5d4943"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/floatFlatVector.js",
-        "sha256": "d41b05b02ad952a808991b202e2c05e695fe71f9d453ca6470fd95c6ddac122d"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/constant/int64ConstVector.js",
-        "sha256": "3b32e671ce4736c1b59148c84f9139cd848b787bcbdef0e995106de733c831e5"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/variableSizeVector.js",
-        "sha256": "167ad1fd707756cf8723157e7c35dfb6f167b952cb92f44032cacaafd009cfb9"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/stringFlatVector.js",
-        "sha256": "1453bf2767c4c42822852f8e623a992f6d13d560d679d25f6aecaaa584ab2bab"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/dictionary/stringDictionaryVector.js",
-        "sha256": "7da502ce2294bba89f86e7bf79049e205c9afebe67025f41ce79afb2c9e14c1c"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fsstDecoder.js",
-        "sha256": "496e636d18c273627867f85b0e7794354ce1794708b6de461b0a0c61d279aa32"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/fsst-dictionary/stringFsstDictionaryVector.js",
-        "sha256": "0df8ee7e747031f454b2f4383da586f2c33a8cf2db7ea56b2831340f8ea04fdd"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/stringDecoder.js",
-        "sha256": "aea31f7a560a7942e75efdde8e3fd7eeeac5bffdca3f09074f60c93ecb9f86d8"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/objectFlatVector.js",
-        "sha256": "5f54ff72147ee92e5baf4d37ef5a0c99defd858083806968cd8c9bd35dde84eb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/mapMask.js",
-        "sha256": "359ddd7a11440df9f6db8fe85097515823b2642ef1f0cc3e339620477ff550dc"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/mapControlValue.js",
-        "sha256": "17b2290404795a3ff8cc94d899028331eb62cb1c885b44f607a252fb1b28a8a9"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/mapPropertyDecoder.js",
-        "sha256": "c37275b39f9bce4ab5ab98943ef6f85402479f0a2053dcfeb9411cb977e9eded"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/propertyDecoder.js",
-        "sha256": "c9bf11711a2f02c720f27dcf5a03b83a2086bf131ee9a132288cba056f6513c7"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/typeMap.js",
-        "sha256": "c9961281333325172fff24eda5b8eeaf91ed2766ff131d44b8861d63285324c2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/embeddedTilesetMetadataDecoder.js",
-        "sha256": "88a2e14bb8307fa92732a929cdb979cd3a298c2197fa4fcdf84db08a6b8ceccf"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/mltDecoder.js",
-        "sha256": "5e27c5424c633c4aa77f1aa9d4cc5dde95dd61871d7c8e53146d800542d3bc42"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/encodingUtils.js",
-        "sha256": "75c65af4d97c77b8bdc1e8c75c5eb50039794615edff4a4234e7e792f5504dac"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/fastPforEncoder.js",
-        "sha256": "7dca31d56006750d465a0a58c9f14b8310652393efc747bd75539ae4f7cfa154"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/integerEncodingUtils.js",
-        "sha256": "90c7f48ec8003e9278737e9cf35b4da04987ad924e04e7311a6b40d1ebc16c10"
+        "path": "../node_modules/@maplibre/mlt/dist/index.mjs",
+        "sha256": "4f519729b7961881d77f7d3a5548c9c7302e15bfc1ecdd873733b2ddb2f8ca91"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "@maplibre/vt-pbf",
-    "version": "4.3.3",
+    "version": "4.3.5",
     "license": "MIT AND BSD-3-Clause",
-    "source": "https://www.npmjs.com/package/@maplibre/vt-pbf/v/4.3.3",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE also covers the included geojson_wrapper.js under BSD-3-Clause.",
+    "source": "https://www.npmjs.com/package/@maplibre/vt-pbf/v/4.3.5",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. LICENSE also covers the included geojson_wrapper.js under BSD-3-Clause.",
     "texts": [
       "4c61c5753d4b021bc3b07f21d2a830506974ce200c19cfadf3d4a25e747fc853"
     ],
     "sources": [
       {
         "path": "../node_modules/@maplibre/vt-pbf/dist/index.es.js",
-        "sha256": "f600d50127e1d0ac27d76e1ed3dc046c8c16562773048e8bd46f86626742f71b"
+        "sha256": "fb8e3fc5d48ae76919ebd3232ac50ea963c272a19dbe58d7e6f73b83c50db9c1"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "bidi-js",
     "version": "1.1.0",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/bidi-js/v/1.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "49d4d143fed599deb502a0fe6e02f49832f87e9a3a4cd0502e469596d50faa6d"
     ],
@@ -644,14 +408,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "earcut",
     "version": "3.2.4",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/earcut/v/3.2.4",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808"
     ],
@@ -663,14 +427,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "gl-matrix",
     "version": "3.4.4",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/gl-matrix/v/3.4.4",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "af62d31a0cdc1bf95d5e19428c3e0de368b727d9d5b6b6cdb466f8a52e68ad06"
     ],
@@ -684,24 +448,20 @@
         "sha256": "a271de3000f1e1baf7cc135340f13446c3abe4be9e99619f0db4733b6b95aeec"
       },
       {
-        "path": "../node_modules/gl-matrix/esm/vec3.js",
-        "sha256": "1d0d12d96d265a863a1b8ebc5198ad77fcbc39764b6f232db89b3c3b98d5d905"
-      },
-      {
         "path": "../node_modules/gl-matrix/esm/vec4.js",
         "sha256": "5dd204aeff274d45df34f14bc699a5f219f23ee3e05afac6deef652421d26333"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "murmurhash-js",
     "version": "1.0.0",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/murmurhash-js/v/1.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The full license is in README.md.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The full license is in README.md.",
     "texts": [
       "0439b967686bd53ae0f059314fdcf140bbc08002891c54b0ee7597a6bb5ef215"
     ],
@@ -721,14 +481,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "pbf",
     "version": "5.2.1",
     "license": "BSD-3-Clause",
     "source": "https://www.npmjs.com/package/pbf/v/5.2.1",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "fdf1d5279107d760c7df8c6edab1faab2b72ba17528273a8b417b08f1e12ebbe"
     ],
@@ -740,14 +500,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "potpack",
     "version": "2.1.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/potpack/v/2.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "cfec0482fb785fe27e3b368a2d9e84bf7a61b275e83ec582bf288e98cd530bb0"
     ],
@@ -759,14 +519,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "quickselect",
     "version": "3.0.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/quickselect/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "238ddb00e12a420a54e060afa19bdab4f70bf49e0e2a8ebb1a5e851f9ef447df"
     ],
@@ -778,14 +538,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl-worker.mjs",
     "part": "tinyqueue",
     "version": "3.0.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/tinyqueue/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "780453e05abdc22307ee01c706a2e73f508d3e484fc4c804485ebf6fe0964694"
     ],
@@ -801,14 +561,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@mapbox/point-geometry",
     "version": "1.1.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/@mapbox/point-geometry/v/1.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "0c0ede0036a425ff8b2d49341ea9aa8eccbeeae1ac4eb59874c9dd8bcf5186d3"
     ],
@@ -820,14 +580,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@mapbox/tiny-sdf",
     "version": "2.3.0",
     "license": "BSD-2-Clause",
     "source": "https://www.npmjs.com/package/@mapbox/tiny-sdf/v/2.3.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "4f78063c6c0757df950aa3440cef9a2a6bd1c552c994c32237c3acc283e72ee6"
     ],
@@ -839,14 +599,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@mapbox/unitbezier",
     "version": "1.0.0",
     "license": "BSD-2-Clause",
     "source": "https://www.npmjs.com/package/@mapbox/unitbezier/v/1.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "f0dc305ad097eddbc66eebb79288c92d8a5043818ace81206383a4c1a3268fe3"
     ],
@@ -862,14 +622,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@mapbox/vector-tile",
     "version": "3.0.0",
     "license": "BSD-3-Clause",
     "source": "https://www.npmjs.com/package/@mapbox/vector-tile/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "5b09a507df6f21d6c2112c46dcaf2927b9dbd8b580a08b542d8ec2f9191d783d"
     ],
@@ -881,40 +641,21 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
-    "entry": "dist/maplibre-gl.mjs",
-    "part": "@maplibre/geojson-vt",
-    "version": "7.0.1",
-    "license": "MIT AND ISC",
-    "source": "https://www.npmjs.com/package/@maplibre/geojson-vt/v/7.0.1",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE includes both the MIT grant and the ISC notice declared by package.json.",
-    "texts": [
-      "9eb90e1c920aeccc6d630bd48c1512683d454c669701d46ff8c4c41f922dc4f3"
-    ],
-    "sources": [
-      {
-        "path": "../node_modules/@maplibre/geojson-vt/dist/geojson-vt.mjs",
-        "sha256": "aa64408080631e229e95af534529630fff346ef88a41b723e9d9fc97f905ecc3"
-      }
-    ]
-  },
-  {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@maplibre/maplibre-gl-style-spec",
-    "version": "27.0.0",
+    "version": "27.6.0",
     "license": "BSD-3-Clause AND MIT",
-    "source": "https://www.npmjs.com/package/@maplibre/maplibre-gl-style-spec/v/27.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE.txt and README specify BSD-3-Clause despite the ISC metadata. LICENSE.txt also includes MIT terms for embedded code.",
+    "source": "https://www.npmjs.com/package/@maplibre/maplibre-gl-style-spec/v/27.6.0",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. LICENSE.txt and README specify BSD-3-Clause despite the ISC metadata. LICENSE.txt also includes MIT terms for embedded code.",
     "texts": [
       "bfd4cb919eec574e9213e1e61f880831eb5fc372d467be429fd0a8d51d1df890"
     ],
     "sources": [
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/reference/v8.json.mjs",
-        "sha256": "ed73c04ae3ef844731ed7099cc177b23c5eb296cfcb2d333481b97ba1e4ba8a4"
+        "sha256": "d5ba3a1741c01f565f7bb11913a23e268fcea7e79bea5e8a65a38ef668988fc0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/reference/latest.mjs",
@@ -1098,7 +839,7 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/definitions/number_format.mjs",
-        "sha256": "a59a0e205b76d719b8c09d3e07e3e5462d60c4029c3b1a836bf2a157c58df46e"
+        "sha256": "8985b21fc2cb69dcec348953cec006ab5c9c4921f6937df88e30d469773c95a0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/definitions/format.mjs",
@@ -1150,7 +891,7 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/compound_expression.mjs",
-        "sha256": "a5bcfe18f21c1699f7e61adfe3febb5eaf54f7c5e4f60dba41c3536ae2338105"
+        "sha256": "dcff53251ea17417c3244fbd310e4aea8d74624c577fd6a489d3de5b1fdb0d4a"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/util/result.mjs",
@@ -1170,11 +911,11 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/expression/index.mjs",
-        "sha256": "db04f83bad95458bf2364923d9abec429e8ca45dc5d66738e296332489079cc0"
+        "sha256": "6ef0a01778da8c0d5dae8f1223abc9f631d15ec42d252af408a59208b747e98f"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/feature_filter/index.mjs",
-        "sha256": "a400e4b083d7a98dcc20b04c2a1fc88c1d769520259ac8449bec7923cb53e587"
+        "sha256": "21e7ef4f774839d19813107229c41c3325225ecc77cd2e1605e6fd54cb2d67b0"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/empty.mjs",
@@ -1202,7 +943,7 @@
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/validate/validate_expression.mjs",
-        "sha256": "17bd092d4156d2067d9709d2533ca22e23ce289edb5252ec5e7a3600bfba20d8"
+        "sha256": "73362b0b21a8f282c3b893af9353c1172f621cf82b036bea8c708b3e68f6947f"
       },
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/validate/validate_boolean.mjs",
@@ -1327,326 +1068,52 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@maplibre/mlt",
-    "version": "1.4.0",
+    "version": "1.6.0",
     "license": "(MIT OR Apache-2.0)",
-    "source": "https://www.npmjs.com/package/@maplibre/mlt/v/1.4.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "source": "https://www.npmjs.com/package/@maplibre/mlt/v/1.6.0",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. Its nested source map has 68 original source files and no mapped node_modules paths; Bazel VarInt, JavaFastPFOR and pbf attributions are handled in the carrier catalog.",
     "texts": [
       "3c0a2cc8dfe44b856c2577b4d6fe30a999557c795686d52b159a6e1659ea8023"
     ],
     "sources": [
       {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/vector.js",
-        "sha256": "876cf0a101ffb115e895070b6b3a498e027255ea15b9a60b9ca515510f1cde18"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/fixedSizeVector.js",
-        "sha256": "f2d56b491aafa1136eef32f96b0ba15bb454206a8552a99cde18a3b11e9c58fb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/int32FlatVector.js",
-        "sha256": "3a4989ec44dca7cf9b036dc609fadd66d29c0ded70224fe518caf660ae1b8a85"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/doubleFlatVector.js",
-        "sha256": "f94e04f495315590c1993ab8ade4dfad9425d13167cad72577614ed2ed788336"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/sequenceVector.js",
-        "sha256": "bf4353563c24d855a0c9eb8f1ecfdd613b29da858809bcfee17e96b3412ce174"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/int32SequenceVector.js",
-        "sha256": "9d97db722ac101b7577eac6853d880c516440a87aaf7e82b7005479e6dcecc14"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/constant/int32ConstVector.js",
-        "sha256": "e9eacbe1c382bf900fd74fdc15c39ffcc6503b174edd75e3f8a6bf70fb071d36"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/featureTable.js",
-        "sha256": "d1923252c0248018961d85bf86bbee3a5d7094cd049b206ae866c7750a1ad0a4"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/tilesetMetadata.js",
-        "sha256": "ae673431e33ccb5f20376ac03396ec69ca125837d088b0678c0277e38e3a159e"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/intWrapper.js",
-        "sha256": "cd118f6880f78cf71e5c43f47503c445f1194a38bc07ae2c4d7b5cb96775bad2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/logicalLevelTechnique.js",
-        "sha256": "2dcb11f10229a57b9582b0a8830f62f2812fcf39bef096ac66ea46dd763dc9b2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/physicalLevelTechnique.js",
-        "sha256": "4a3367eae7b58a462da832b956e6fd89e4fa00e695d7625404cddd619cd01398"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforShared.js",
-        "sha256": "edd847012b77e1a7e91081676c2b35e2d7c0dd085e6ea1b559f88408b770cec0"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforUnpack.js",
-        "sha256": "136ac87811271db02468bf7e5c304db3a916d546dc7c9420c96097bfcb7e5042"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fastPforDecoder.js",
-        "sha256": "5af664d461e4c1009d1d1ed2cdb4a0e404718078a316e8937e13f954671b40ec"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/bigEndianDecode.js",
-        "sha256": "5ab0857af609b90d2786fbe911b700a4556fb201d1c5bf9d4be6bf4823f201ad"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/integerDecodingUtils.js",
-        "sha256": "8661855aec9150d6df0d4648a3c82ee61e772dcdea5a50f5580b93a7eebb2ee3"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/physicalStreamType.js",
-        "sha256": "9aad658683c31f0020f65dd7f616432cbcd13200f4aef42dfe5b3e18ce33de95"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/dictionaryType.js",
-        "sha256": "448e2482cba209fd39d97044e28e5ddd769f6350333eafaf99c7a0fc6c8aa537"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/offsetType.js",
-        "sha256": "02302ae5fdc7d020a1f29b38bcdec6ef385a02ee038a55a0e1fc205057cacbe1"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/lengthType.js",
-        "sha256": "66f722180f41450befb112e0249cb71f18e42f4d1c469491dde2f8669f925d9e"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/streamMetadataDecoder.js",
-        "sha256": "167485a33b424031d9380c199abe253f3cbe60ed44dfa530d8e3f08f13cbbc28"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/vectorType.js",
-        "sha256": "c271f110354a524a0895a85000162fb09b469bbd4ee4c9b51c02d2cda97cc2d3"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/bitVector.js",
-        "sha256": "10c3b80e75bbbe87cc54e3fa0becfe1bdc633fb2cd11902bfb53e16e3a278081"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/unpackNullableUtils.js",
-        "sha256": "82db70c2d4e775708302ed2db7c64f5993f1da0f080d80aeff7fba75af4a4e68"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/decodingUtils.js",
-        "sha256": "cab4e31484821c1512b1bc6741ad0c43342a074ddfb24f2137bbec8f5d62fa2b"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/integerStreamDecoder.js",
-        "sha256": "086e4ab40891c44e67a24aae6c08f0fb3662e3af777bb078e37f33804bdffb8f"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/int64FlatVector.js",
-        "sha256": "26e49b6bfc3eb4dababa9c92832b390f91dfa6e498506873059dbdff19c32645"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/sequence/int64SequenceVector.js",
-        "sha256": "ec2cb3f78fbd49af2e4f128f1c169007e4edc8544b9fa56384b66cebd5a6b237"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/zOrderCurve.js",
-        "sha256": "a6fb15e123070bb0dfefc5ba8e2f2bc92e8f11578e7e85d5c0cb313291fdc65b"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryType.js",
-        "sha256": "658dc99d10944b8c2cb6cf0cd08c4329213c3330f7897584e4afa33934db2f40"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/vertexBufferType.js",
-        "sha256": "ef2493e7981a06dd53382ee96e2977186975b286400b8751ed948ffe1f9cffa2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryVectorConverter.js",
-        "sha256": "9ab50ba57b2333e0eb2644f4154164908f6c93ffb8b4dae433b50cca8f5ac387"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/geometryVector.js",
-        "sha256": "536c023bccc2240a2369fb550104c20f43aee7ea4e552bfec381d6b3f28b3dfb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/constGeometryVector.js",
-        "sha256": "5c2df1e2f523d15cfac68bc53467a3af656d8647798e42ac56f6c5f50791c6e4"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/flatGeometryVector.js",
-        "sha256": "e0d88243ecf989d5be5105032c2c490eda4c1dd4b6b18fe1e5599f8ec27c32d8"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/gpuVector.js",
-        "sha256": "b4d67483310fd8b85cbcf441143d30fcaeeee5ecdb6e367c3901afa43568b6c0"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/constGpuVector.js",
-        "sha256": "239c7b56c41d0704fc55e72bf4d70628971cdc77d43cb8eb5a8be4aab5b41521"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/geometry/flatGpuVector.js",
-        "sha256": "d3fce5fe51681256f00ec6d922cd3387654f7bbaecf56f76805581652775bbf7"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/geometryDecoder.js",
-        "sha256": "78c7bbbd220121a4a6e31d3dbebdf906cbe5a1686c915fc5ae15e69064706aac"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/booleanFlatVector.js",
-        "sha256": "8fa886687e9e2abbbdfadcbf79dc2b33f4278887e17fbf0d644fe5701a5d4943"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/floatFlatVector.js",
-        "sha256": "d41b05b02ad952a808991b202e2c05e695fe71f9d453ca6470fd95c6ddac122d"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/constant/int64ConstVector.js",
-        "sha256": "3b32e671ce4736c1b59148c84f9139cd848b787bcbdef0e995106de733c831e5"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/variableSizeVector.js",
-        "sha256": "167ad1fd707756cf8723157e7c35dfb6f167b952cb92f44032cacaafd009cfb9"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/stringFlatVector.js",
-        "sha256": "1453bf2767c4c42822852f8e623a992f6d13d560d679d25f6aecaaa584ab2bab"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/dictionary/stringDictionaryVector.js",
-        "sha256": "7da502ce2294bba89f86e7bf79049e205c9afebe67025f41ce79afb2c9e14c1c"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/fsstDecoder.js",
-        "sha256": "496e636d18c273627867f85b0e7794354ce1794708b6de461b0a0c61d279aa32"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/fsst-dictionary/stringFsstDictionaryVector.js",
-        "sha256": "0df8ee7e747031f454b2f4383da586f2c33a8cf2db7ea56b2831340f8ea04fdd"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/stringDecoder.js",
-        "sha256": "aea31f7a560a7942e75efdde8e3fd7eeeac5bffdca3f09074f60c93ecb9f86d8"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/vector/flat/objectFlatVector.js",
-        "sha256": "5f54ff72147ee92e5baf4d37ef5a0c99defd858083806968cd8c9bd35dde84eb"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/mapMask.js",
-        "sha256": "359ddd7a11440df9f6db8fe85097515823b2642ef1f0cc3e339620477ff550dc"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tile/mapControlValue.js",
-        "sha256": "17b2290404795a3ff8cc94d899028331eb62cb1c885b44f607a252fb1b28a8a9"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/mapPropertyDecoder.js",
-        "sha256": "c37275b39f9bce4ab5ab98943ef6f85402479f0a2053dcfeb9411cb977e9eded"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/decoding/propertyDecoder.js",
-        "sha256": "c9bf11711a2f02c720f27dcf5a03b83a2086bf131ee9a132288cba056f6513c7"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/typeMap.js",
-        "sha256": "c9961281333325172fff24eda5b8eeaf91ed2766ff131d44b8861d63285324c2"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/metadata/tileset/embeddedTilesetMetadataDecoder.js",
-        "sha256": "88a2e14bb8307fa92732a929cdb979cd3a298c2197fa4fcdf84db08a6b8ceccf"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/mltDecoder.js",
-        "sha256": "5e27c5424c633c4aa77f1aa9d4cc5dde95dd61871d7c8e53146d800542d3bc42"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/encodingUtils.js",
-        "sha256": "75c65af4d97c77b8bdc1e8c75c5eb50039794615edff4a4234e7e792f5504dac"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/fastPforEncoder.js",
-        "sha256": "7dca31d56006750d465a0a58c9f14b8310652393efc747bd75539ae4f7cfa154"
-      },
-      {
-        "path": "../node_modules/@maplibre/mlt/dist/encoding/integerEncodingUtils.js",
-        "sha256": "90c7f48ec8003e9278737e9cf35b4da04987ad924e04e7311a6b40d1ebc16c10"
+        "path": "../node_modules/@maplibre/mlt/dist/index.mjs",
+        "sha256": "4f519729b7961881d77f7d3a5548c9c7302e15bfc1ecdd873733b2ddb2f8ca91"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "@maplibre/vt-pbf",
-    "version": "4.3.3",
+    "version": "4.3.5",
     "license": "MIT AND BSD-3-Clause",
-    "source": "https://www.npmjs.com/package/@maplibre/vt-pbf/v/4.3.3",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. LICENSE also covers the included geojson_wrapper.js under BSD-3-Clause.",
+    "source": "https://www.npmjs.com/package/@maplibre/vt-pbf/v/4.3.5",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. LICENSE also covers the included geojson_wrapper.js under BSD-3-Clause.",
     "texts": [
       "4c61c5753d4b021bc3b07f21d2a830506974ce200c19cfadf3d4a25e747fc853"
     ],
     "sources": [
       {
         "path": "../node_modules/@maplibre/vt-pbf/dist/index.es.js",
-        "sha256": "f600d50127e1d0ac27d76e1ed3dc046c8c16562773048e8bd46f86626742f71b"
+        "sha256": "fb8e3fc5d48ae76919ebd3232ac50ea963c272a19dbe58d7e6f73b83c50db9c1"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
-    "entry": "dist/maplibre-gl.mjs",
-    "part": "bidi-js",
-    "version": "1.1.0",
-    "license": "MIT",
-    "source": "https://www.npmjs.com/package/bidi-js/v/1.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
-    "texts": [
-      "49d4d143fed599deb502a0fe6e02f49832f87e9a3a4cd0502e469596d50faa6d"
-    ],
-    "sources": [
-      {
-        "path": "../node_modules/bidi-js/dist/bidi.mjs",
-        "sha256": "59599182ffb089498d0eb4272c1e535a2f6932a4b2589e356f9302fe095bff0b"
-      }
-    ]
-  },
-  {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
-    "entry": "dist/maplibre-gl.mjs",
-    "part": "earcut",
-    "version": "3.2.4",
-    "license": "ISC",
-    "source": "https://www.npmjs.com/package/earcut/v/3.2.4",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
-    "texts": [
-      "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808"
-    ],
-    "sources": [
-      {
-        "path": "../node_modules/earcut/src/earcut.js",
-        "sha256": "04f5b4ddfad1b4133f1a633a4b66f8df8023e7a7d163a50cde46ec719fbfe5ca"
-      }
-    ]
-  },
-  {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "gl-matrix",
     "version": "3.4.4",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/gl-matrix/v/3.4.4",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "af62d31a0cdc1bf95d5e19428c3e0de368b727d9d5b6b6cdb466f8a52e68ad06"
     ],
@@ -1686,14 +1153,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "kdbush",
     "version": "4.1.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/kdbush/v/4.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "0aba693a2c2e5b1b1465f9e06d29c21769450add9dbb7dc915b41a60e900196f"
     ],
@@ -1705,14 +1172,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "murmurhash-js",
     "version": "1.0.0",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/murmurhash-js/v/1.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The full license is in README.md.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The full license is in README.md.",
     "texts": [
       "0439b967686bd53ae0f059314fdcf140bbc08002891c54b0ee7597a6bb5ef215"
     ],
@@ -1732,14 +1199,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "pbf",
     "version": "5.2.1",
     "license": "BSD-3-Clause",
     "source": "https://www.npmjs.com/package/pbf/v/5.2.1",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "fdf1d5279107d760c7df8c6edab1faab2b72ba17528273a8b417b08f1e12ebbe"
     ],
@@ -1751,14 +1218,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "potpack",
     "version": "2.1.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/potpack/v/2.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "cfec0482fb785fe27e3b368a2d9e84bf7a61b275e83ec582bf288e98cd530bb0"
     ],
@@ -1770,14 +1237,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "quickselect",
     "version": "3.0.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/quickselect/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "238ddb00e12a420a54e060afa19bdab4f70bf49e0e2a8ebb1a5e851f9ef447df"
     ],
@@ -1789,14 +1256,14 @@
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "tinyqueue",
     "version": "3.0.0",
     "license": "ISC",
     "source": "https://www.npmjs.com/package/tinyqueue/v/3.0.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json. The nested modules match the style-spec 27.0.0 distribution and its source maps reproduce the original files.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json. The nested modules match the style-spec 27.6.0 distribution and its source maps reproduce the original files.",
     "texts": [
       "780453e05abdc22307ee01c706a2e73f508d3e484fc4c804485ebf6fe0964694"
     ],
@@ -1804,22 +1271,18 @@
       {
         "path": "../node_modules/@maplibre/maplibre-gl-style-spec/dist/node_modules/tinyqueue/index.mjs",
         "sha256": "4e76959695edfcf5bd68011f6eb9f3472d7bbf3d354d1b2feb0e7f543edca4a0"
-      },
-      {
-        "path": "../node_modules/tinyqueue/index.js",
-        "sha256": "4ab450ec366d74fd5721d2bf5cec0422451bbb80fe58169a21e0f9abf192ec18"
       }
     ]
   },
   {
-    "carrier": "maplibre-gl@6.22.0",
-    "integrity": "sha512-lJvy2ribYNUFdCkhbQd2O4vxIFXMidCwvmGb9t8YVoghX9OEjjr4aerE55heC0QbjkQ7Ajby2U7zjBj4jcxCNg==",
+    "carrier": "maplibre-gl@6.23.0",
+    "integrity": "sha512-/kOeMwJjW2AcxMjN6N2ygvE2XtsesllucSF+SdWKwX6s4eqVKYWCvin4auSTckbzcUuJ4EqJjv/194duoxFtLw==",
     "entry": "dist/maplibre-gl.mjs",
     "part": "zustand",
     "version": "5.1.0",
     "license": "MIT",
     "source": "https://www.npmjs.com/package/zustand/v/5.1.0",
-    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.22.0 package-lock.json.",
+    "reason": "Mapped sources match the archive pinned by maplibre-gl-js v6.23.0 package-lock.json.",
     "texts": [
       "c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417"
     ],

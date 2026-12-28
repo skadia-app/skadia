@@ -54,7 +54,7 @@ export class Embedded {
   private usedTexts = new Set<string>()
   constructor(dir: string) {
     this.rules = JSON.parse(
-      read(dir, 'embedded/rules.json', 'dbdf912ca9284ea4cf649f00112bc01596de901e92aecc79fee37536bcd36129'),
+      read(dir, 'embedded/rules.json', 'b473621a2b2f74220085f14dd9a3a9965ed16e8b2c946a8b54652846d327f0cf'),
     )
     const texts: Record<string, string> = JSON.parse(read(dir, 'embedded/texts.json'))
     this.texts = Object.fromEntries(

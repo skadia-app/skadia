@@ -4,7 +4,7 @@
   "node_modules/echarts": "263a220fd40beb90a6c7c3e0fc08e2128f8266b77bd99aee23d5c9c0b6dd69d3",
   "node_modules/echarts/node_modules/tslib": "424de7b1d921d5112cce7b85810df6d596d69f024d6c97e995d062a2110e5cae",
   "node_modules/lucide-react": "9989f8d382a4835585e737cce3e26f0ea687b695e7f0fe06b54666f1b8b6ee9a",
-  "node_modules/maplibre-gl": "19d60c89ac22ab48b62f36c1d936117f5f4990cb10571286bbf3624c25e9ff03",
+  "node_modules/maplibre-gl": "adea442c487eb6b52c3bcf78e41dae9fea625b6da7a72ee39537a98a70ae2423",
   "node_modules/markdown-table": "227b683d3550b1bae97edb9fd5bdb5c7874c7e46322bfac7810a8247c1d57936",
   "node_modules/micromark-util-html-tag-name": "76c7bc8620af674ad4ce12dd6f357409bc75151ad90ae1e6502c89f4ba968c74",
   "node_modules/pdfjs-dist": "e0d224631667fca0c08a14307f750ed236d0c334ffb4ce116fd1798b470fd33a",

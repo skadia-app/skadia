@@ -65,7 +65,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
   const legal = path.join(root, 'legal')
   const lock = JSON.parse(read(root, 'package-lock.json')).packages
   const supplements: Record<string, Supplement> = JSON.parse(
-    read(legal, 'supplements.json', 'bdcec82c38d17e8dee2a74ecaffe0aba3911f5035517419edfb78fe3ccf9d348'),
+    read(legal, 'supplements.json', '3b30d902b2304a11f651831e9176c90f04d721233c6dabe8ac17f6d80327b470'),
   )
   const embedded = new Embedded(legal)
   const roots = new Map<string, Set<string>>()
