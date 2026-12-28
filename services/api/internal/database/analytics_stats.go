@@ -234,11 +234,11 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 			` + labelExpr + `            AS label,
 			` + countExpr + `            AS count,
 			` + valueExpr + `::float8    AS value,
-			ROUND(
+			COALESCE(ROUND(
 				((` + valueExpr + ` * 100.0) /
 				NULLIF(SUM(` + valueExpr + `) OVER (), 0))::numeric,
 				2
-			)                            AS percentage
+			), 0)                        AS percentage
 		FROM ` + from + `
 		GROUP BY 1
 		ORDER BY value DESC`

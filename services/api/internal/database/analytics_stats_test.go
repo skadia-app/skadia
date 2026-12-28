@@ -640,3 +640,18 @@ func assertFloatSlice(t *testing.T, name string, got, want []float64) {
 		assertFloat64(t, name, got[i], want[i])
 	}
 }
+
+func TestGetDistributionZeroTotals(t *testing.T) {
+	pool := analyticsStatsPool(t)
+	userID := insertAnalyticsStatsUser(t, pool)
+	if _, err := pool.Exec(t.Context(), "INSERT INTO activities(user_id,started_at,sport_type) VALUES ($1,'2026-01-02T18:00:00Z','running')", userID); err != nil {
+		t.Fatal(err)
+	}
+	db := &database.DB{Pool: pool}
+	for _, metric := range []string{"distance_m", "moving_time_s"} {
+		rows, err := db.GetDistribution(t.Context(), userID, "sport", metric, database.OutingFilter{})
+		if err != nil || len(rows) != 1 || rows[0].Count != 1 || rows[0].Value != 0 || rows[0].Percentage != 0 {
+			t.Errorf("%s: %+v, %v", metric, rows, err)
+		}
+	}
+}
