@@ -7,6 +7,7 @@ import { i18n } from '@/i18n/i18n'
 import type { Segment, SegmentPerformance } from '@/api/segments'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useSegmentPerformances } from './useSegmentPerformances'
 
 const fetchVersionsMock = vi.hoisted(() => vi.fn())
@@ -88,7 +89,7 @@ function Harness({
 }
 
 function renderHarness(props: Parameters<typeof Harness>[0] = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000 } } })
   const utils = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
@@ -158,11 +159,10 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
         fail = reject
       }),
     )
-    const reload = queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+    invalidateSegmentResults(queryClient)
     await waitFor(() => expect(fetchVersionsMock).toHaveBeenCalledTimes(2))
     expectCompared()
     fail(new Error('unavailable'))
-    await reload
     await screen.findByRole('alert')
     expectCompared()
 
@@ -174,6 +174,33 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
     await waitFor(() => expect(screen.queryByText('Fahrt other')).toBeNull())
     expect(screen.queryByText('Andere Version')).toBeNull()
     expect(screen.getByTestId('comparable')).toHaveTextContent(/^same$/)
+  })
+
+  it.each([false, true])('shows the new periods after a change (list still loading: %s)', async listLoading => {
+    const before = '2026-03-01T00:00:00Z'
+    const after = '2026-04-01T00:00:00Z'
+    const periods = (start: string) => ({
+      versions: [
+        { id: 'a', leaderboard_group_id: 'one', valid_from_at: null },
+        { id: 'b', leaderboard_group_id: 'two', valid_from_at: start },
+      ],
+    })
+    fetchVersionsMock.mockResolvedValue(periods(before))
+    fetchPerformancesMock.mockResolvedValue({ performances: [perf({ id: 'old' })] })
+    const { queryClient } = renderHarness()
+    await waitFor(() => expect(screen.getByTestId('changes')).toHaveTextContent(String(Date.parse(before))))
+
+    if (listLoading) {
+      fetchVersionsMock.mockReturnValueOnce(new Promise(() => {}))
+      void queryClient.refetchQueries({ queryKey: ['segment-versions'] })
+      await waitFor(() => expect(fetchVersionsMock).toHaveBeenCalledTimes(2))
+    }
+    fetchVersionsMock.mockResolvedValue(periods(after))
+    fetchPerformancesMock.mockResolvedValue({ performances: [perf({ id: 'new' })] })
+    invalidateSegmentResults(queryClient)
+
+    expect(await screen.findByText('Fahrt new')).toBeInTheDocument()
+    expect(screen.getByTestId('changes')).toHaveTextContent(String(Date.parse(after)))
   })
 
   it('filters by the day the ride shows, whatever zone the browser is in', async () => {

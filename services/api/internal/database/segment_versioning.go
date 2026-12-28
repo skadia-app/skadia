@@ -953,7 +953,7 @@ func loadSegmentRemovalOwnerStateTx(ctx context.Context, q dbQueryer, segmentID,
 	`, segmentID, ownerID), "load segment for version removal view")
 }
 
-func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, viewerID string, editState segmentEditState, versions []model.SegmentVersionPeriod) error {
+func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, viewerID string, editState segmentEditState, versions []model.SegmentVersionPeriod, timeline []segmentTimelineVersion) error {
 	if viewerID == "" || len(versions) < 2 {
 		return nil
 	}
@@ -963,10 +963,6 @@ func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, 
 	}
 	if checkSegmentVersionEditable(current, editState) != nil {
 		return nil
-	}
-	timeline, err := loadSegmentVersionTimelineTx(ctx, q, segmentID, true)
-	if err != nil {
-		return err
 	}
 	last := &versions[len(versions)-1]
 	target, prev, err := evaluateSegmentVersionRemoval(timeline, last.ID)

@@ -429,6 +429,9 @@ type SegmentLeaderboardQuery struct {
 // SegmentVersionPeriod is the public part of a version used to compare times
 // and show the version list. Note is set for the owner and admins only.
 type SegmentVersionPeriod struct {
+	CourseDiffers          *bool                  `json:"course_differs,omitempty"`
+	DistanceM              float64                `json:"distance_m"`
+	TrackGeoJSON           *string                `json:"track_geojson,omitempty"`
 	ID                     string                 `json:"id"`
 	Position               int                    `json:"position"`
 	ValidFromAt            *time.Time             `json:"valid_from_at"`

@@ -195,9 +195,22 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 	group, _ := row["leaderboard_group_id"].(string)
 	_, from := row["valid_from_at"]
 	_, until := row["valid_until_at"]
-	if len(row) != 8 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) ||
+	distance, ok := row["distance_m"].(float64)
+	if !ok || distance <= 0 || len(row) != 9 || row["id"] != version || row["is_current"] != true || row["position"] != float64(1) ||
 		row["comparable_with_previous"] != false || row["reversed"] != false || group == "" || !from || !until {
 		t.Fatalf("unexpected public fields: %v", row)
+	}
+	const geometry = "?include=geometry"
+	get("", false, geometry, http.StatusForbidden)
+	get(stranger, false, geometry, http.StatusForbidden)
+	for _, user := range []string{owner, stranger} {
+		admin := user != owner
+		if bytes.Contains(get(user, admin, "", 200), []byte("track_geojson")) {
+			t.Fatal("unexpected geometry")
+		}
+		if !bytes.Contains(get(user, admin, geometry, 200), []byte("track_geojson")) {
+			t.Fatal("missing geometry")
+		}
 	}
 	effort := insertTestEffort(t, pool, id, viewer, true)
 	if _, err := pool.Exec(t.Context(), `UPDATE segment_efforts SET in_leaderboard=true, in_privacy_zone=true WHERE id=$1`, effort); err != nil {
@@ -230,6 +243,8 @@ func TestSegmentVersionsVisibilityAndFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	get(viewer, false, "", http.StatusOK)
+	get(viewer, false, geometry, http.StatusForbidden)
+	get("", false, geometry+"&link_token=period-link", http.StatusForbidden)
 	get(stranger, false, "", http.StatusNotFound)
 	get("", false, "?link_token=wrong", http.StatusNotFound)
 	get("", false, "?link_token=period-link", http.StatusOK)

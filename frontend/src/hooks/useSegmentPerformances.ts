@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   fetchSegmentPerformances,
   fetchSegmentVersions,
@@ -29,6 +29,7 @@ export interface PerformanceDirectionOption {
 
 export interface UseSegmentPerformancesOptions {
   segmentId: string
+  viewerId?: string
   segment?: Pick<Segment, 'segment_type' | 'course_kind'>
   dateFrom?: string
   dateTo?: string
@@ -174,36 +175,63 @@ function versionStartsOf(versions: SegmentVersions['versions']): number[] {
 const NO_RIDES: ComparedPerformance[] = []
 const NO_CHANGES: number[] = []
 
-function useSegmentResults(segmentId: string) {
-  // One query for both, so that marks and lines change together and what is
-  // shown stays until both are there.
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
-    queryKey: ['segment-performances', segmentId],
-    queryFn: async () => {
-      const [times, periods] = await Promise.all([fetchSegmentPerformances(segmentId), fetchSegmentVersions(segmentId)])
-      return {
-        performances: (times.performances ?? []).map(p => ({ ...p, comparable: p.comparable !== false })),
-        versionChanges: versionChangesOf(periods.versions),
-        versionStarts: versionStartsOf(periods.versions),
-      }
-    },
-    enabled: !!segmentId,
-  })
+// The comparison and the version list share one request per viewer.
+export function segmentPeriodsQuery(segmentId: string, viewerId?: string) {
   return {
-    allPerformances: data?.performances ?? NO_RIDES,
-    versionChanges: data?.versionChanges ?? NO_CHANGES,
-    versionStarts: data?.versionStarts ?? NO_CHANGES,
-    isLoading,
+    queryKey: ['segment-versions', segmentId, viewerId, 'periods'],
+    queryFn: () => fetchSegmentVersions(segmentId),
+  }
+}
+
+interface ShownResults {
+  key: string
+  rides: SegmentPerformance[] | undefined
+  versions: SegmentVersions['versions']
+}
+
+/**
+ * Marks and lines change together: while one of the two queries reloads, or
+ * after it failed, the last pair that belonged together stays.
+ */
+function useSegmentResults(segmentId: string, viewerId?: string) {
+  const enabled = !!segmentId
+  const times = useQuery({
+    queryKey: ['segment-performances', segmentId, viewerId],
+    queryFn: () => fetchSegmentPerformances(segmentId),
+    enabled,
+  })
+  const periods = useQuery({ ...segmentPeriodsQuery(segmentId, viewerId), enabled })
+  const isFetching = times.isFetching || periods.isFetching
+  const isError = times.isError || periods.isError
+
+  const key = `${segmentId}/${viewerId ?? ''}`
+  const last = useRef<ShownResults | null>(null)
+  if (times.data && periods.data && (last.current?.key !== key || (!isFetching && !isError))) {
+    last.current = { key, rides: times.data.performances, versions: periods.data.versions }
+  }
+  const shown = last.current?.key === key ? last.current : null
+  const rides = shown?.rides
+  const versions = shown?.versions
+  return {
+    allPerformances: useMemo(
+      () => rides?.map((p): ComparedPerformance => ({ ...p, comparable: p.comparable !== false })) ?? NO_RIDES,
+      [rides],
+    ),
+    versionChanges: useMemo(() => (versions ? versionChangesOf(versions) : NO_CHANGES), [versions]),
+    versionStarts: useMemo(() => (versions ? versionStartsOf(versions) : NO_CHANGES), [versions]),
+    isLoading: !shown && (times.isLoading || periods.isLoading),
     isFetching,
     isError,
     refetch: () => {
-      void refetch()
+      void times.refetch()
+      void periods.refetch()
     },
   }
 }
 
 export function useSegmentPerformances({
   segmentId,
+  viewerId,
   segment,
   dateFrom,
   dateTo,
@@ -216,7 +244,7 @@ export function useSegmentPerformances({
     directionRideId: string | null
   }>({ segmentId, sport: null, direction: null, directionRideId: null })
 
-  const { allPerformances, versionChanges, versionStarts, ...queryState } = useSegmentResults(segmentId)
+  const { allPerformances, versionChanges, versionStarts, ...queryState } = useSegmentResults(segmentId, viewerId)
   const hasDirection = segmentHasDirection(segment)
 
   const dateFilteredPerformances = useMemo(

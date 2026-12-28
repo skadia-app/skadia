@@ -15,3 +15,26 @@ export function validateSegmentCourse(points: [number, number][]): InvalidReason
   // Near the threshold defer to the server's ellipsoidal measurement.
   if ((cumulativeDistancesM(points).at(-1) ?? 0) * 1.005 <= 40) return 'too_short'
 }
+
+type CoursePoint = [number, number]
+
+export function segmentLine(raw: string | undefined): CoursePoint[] | null {
+  if (!raw) return null
+  try {
+    const line = JSON.parse(raw) as GeoJSON.Geometry
+    if (line.type !== 'LineString' || line.coordinates.length < 2) return null
+    if (!line.coordinates.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return null
+    return line.coordinates as CoursePoint[]
+  } catch {
+    return null
+  }
+}
+
+/** Keep adjacent points and both courses on the same world copy at the date line. */
+export function unwrapSegmentLine(points: CoursePoint[], anchor = points[0]?.[0]): CoursePoint[] {
+  let previous = anchor
+  return points.map(([lng, lat]) => {
+    previous = lng + 360 * Math.round((previous - lng) / 360)
+    return [previous, lat]
+  })
+}

@@ -93,16 +93,10 @@ func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isA
 	if err != nil {
 		return nil, fmt.Errorf("get segment: %w", err)
 	}
-	if opts.IncludeState && (s.CreatedBy == userID || isAdmin) {
-		state, err := readSegmentEditState(ctx, q, segmentID, userID, isAdmin, nil)
-		if err != nil {
+	if opts.IncludeState {
+		if err := attachSegmentEditState(ctx, q, &s, userID, isAdmin); err != nil {
 			return nil, err
 		}
-		if s.CreatedBy == userID {
-			s.CourseLockedReason = state.courseLockedReason
-			s.CourseEditable = new(state.courseLockedReason == "")
-		}
-		s.State, s.VersionsReadOnly, s.CurrentVersionValidFromAt = state.token, state.readOnly, state.currentValidFromAt
 	}
 	if opts.IncludeControls {
 		// Without a version valid today there are no controls to show.
@@ -124,6 +118,23 @@ func readSegment(ctx context.Context, q dbQueryer, segmentID, userID string, isA
 		s.OverlaySummary = summary
 	}
 	return &s, nil
+}
+
+func attachSegmentEditState(ctx context.Context, q dbQueryer, s *model.Segment, userID string, isAdmin bool) error {
+	if s.CreatedBy != userID && !isAdmin {
+		return nil
+	}
+	state, err := readSegmentEditState(ctx, q, s.ID, userID, isAdmin, nil)
+	if err != nil {
+		return err
+	}
+	if s.CreatedBy == userID {
+		s.CourseLockedReason = state.courseLockedReason
+		s.CourseEditable = new(state.courseLockedReason == "")
+	}
+	s.State, s.VersionsReadOnly, s.CurrentVersionValidFromAt = state.token, state.readOnly, state.currentValidFromAt
+
+	return nil
 }
 
 // IsSegmentFavoriteByUser checks if a segment is favorited by a user.
@@ -202,7 +213,7 @@ func scanSegmentVersionRow(rows pgx.Rows, canSeeNote bool, prev *model.SegmentVe
 	var rawMeta []byte
 	var rawNote *string
 	if err := rows.Scan(&refID, &v.ID, &v.ValidFromAt, &v.ValidUntilAt,
-		&v.IsCurrent, &v.LeaderboardGroupID, &rawMeta, &v.Reversed, &rawNote); err != nil {
+		&v.IsCurrent, &v.LeaderboardGroupID, &rawMeta, &v.Reversed, &rawNote, &v.DistanceM, &v.TrackGeoJSON); err != nil {
 		return "", v, fmt.Errorf("scan segment version: %w", err)
 	}
 	if err := applySegmentVersionDetails(&v, rawMeta); err != nil {
@@ -220,9 +231,39 @@ func scanSegmentVersionRow(rows pgx.Rows, canSeeNote bool, prev *model.SegmentVe
 	return refID, v, nil
 }
 
+// Use the same summaries for comparison and the removal preview. Both
+// queries read the same ordered timeline under a single snapshot.
+func attachSegmentCourseDetailsTx(ctx context.Context, tx pgx.Tx, segmentID, viewerID string, state segmentEditState, result *model.SegmentVersions) error {
+	if state.token == "" {
+		return nil
+	}
+	// Nothing to compare: do not summarize the whole line.
+	if len(result.Versions) == 1 {
+		result.Versions[0].CourseDiffers = new(false)
+		return nil
+	}
+	timeline, err := loadSegmentVersionTimelineTx(ctx, tx, segmentID, true)
+	if err != nil {
+		return err
+	}
+	ref, _, found := findSegmentVersionInTimeline(timeline, result.ReferenceVersionID)
+	if !found || len(timeline) != len(result.Versions) {
+		return ErrSegmentNotFound
+	}
+	for i, row := range timeline {
+		version := &result.Versions[i]
+		if version.ID != row.ID {
+			return ErrSegmentNotFound
+		}
+		version.DistanceM = row.DistanceM
+		version.CourseDiffers = new(!row.sameLine(ref.segmentLineSummary))
+	}
+	return attachSegmentVersionRemovalTx(ctx, tx, segmentID, viewerID, state, result.Versions, timeline)
+}
+
 // GetSegmentVersions reads periods and leaderboard choices in one snapshot.
 // The caller checks visibility with GetSegmentWithOptions as for the leaderboard.
-func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string, isAdmin bool) (model.SegmentVersions, error) {
+func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string, isAdmin, includeGeometry bool) (model.SegmentVersions, error) {
 	result := model.SegmentVersions{Versions: []model.SegmentVersionPeriod{}, Sports: []model.SegmentLeaderboardSport{}}
 	err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
 		state, err := readSegmentEditState(ctx, tx, segmentID, viewerID, isAdmin, nil)
@@ -231,20 +272,25 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 		}
 		result.State = state.token
 		canSeeNote := state.token != ""
+		if includeGeometry && !canSeeNote {
+			return ErrSegmentNotAuthorized
+		}
 		rows, err := tx.Query(ctx, `
 		SELECT ref_sv.id, sv.id, sv.valid_from_at, sv.valid_until_at,
 		       (`+segmentVersionValidAtSQL("NOW()")+`) AS is_current,
 		       COALESCE(current_gv.group_id::text, ''),
 		       COALESCE(sv.segment_type_meta, '{}'::jsonb),
 		       sv.reversed,
-		       sv.change_note
+		       sv.change_note,
+		       CASE WHEN $3 AND COUNT(*) OVER () > 1 THEN 0 ELSE ST_Length(sv.track::geography) END,
+		       CASE WHEN $2 THEN ST_AsGeoJSON(sv.track) END
 		FROM segments s
 		`+referenceSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id")+`
 		JOIN segment_versions sv ON sv.segment_id = s.id
 		`+currentLeaderboardGroupJoin("sv.id", "current_gv")+`
 		WHERE s.id = $1
 		  AND `+segmentTimelineFilterSQL()+`
-		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID)
+		ORDER BY sv.valid_from_at NULLS FIRST, sv.version_number`, segmentID, includeGeometry, canSeeNote)
 		if err != nil {
 			return fmt.Errorf("get segment versions: %w", err)
 		}
@@ -264,7 +310,7 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 		if err := rows.Err(); err != nil || len(result.Versions) == 0 {
 			return err
 		}
-		if err := attachSegmentVersionRemovalTx(ctx, tx, segmentID, viewerID, state, result.Versions); err != nil {
+		if err := attachSegmentCourseDetailsTx(ctx, tx, segmentID, viewerID, state, &result); err != nil {
 			return err
 		}
 		return readLeaderboardSports(ctx, tx, segmentID, viewerID, &result)

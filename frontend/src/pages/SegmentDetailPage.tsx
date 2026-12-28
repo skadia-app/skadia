@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
@@ -20,6 +20,7 @@ import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerfo
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
+import { useSegmentVersionHistory } from '@/components/SegmentDetail/useSegmentVersionHistory'
 import { SegmentVersionsSection } from '@/components/SegmentDetail/SegmentVersionsSection'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
@@ -66,7 +67,7 @@ export default function SegmentDetailPage() {
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
-  const { data: me } = useQuery({
+  const { data: me, isPending: waitingForViewer } = useQuery({
     queryKey: ['me'],
     queryFn: getMe,
     staleTime: 60_000,
@@ -110,8 +111,10 @@ export default function SegmentDetailPage() {
     enabled: !!id,
   })
 
+  const history = useSegmentVersionHistory(waitingForViewer ? undefined : segment, me?.user_id, me?.is_admin)
   const perfState = useSegmentPerformances({
-    segmentId: id ?? '',
+    segmentId: waitingForViewer ? '' : (segment?.id ?? ''),
+    viewerId: me?.user_id,
     segment,
     dateFrom,
     dateTo,
@@ -345,9 +348,15 @@ export default function SegmentDetailPage() {
         )}
       </div>
 
-      <SegmentResults segment={segment} perfState={perfState} ownRun={ownRun} dateFiltered={!!(dateFrom || dateTo)} />
+      <SegmentResults
+        minimap={<SegmentMinimap segment={segment} overlay={history.overlay} onHide={history.hide} />}
+        segment={segment}
+        perfState={perfState}
+        ownRun={ownRun}
+        dateFiltered={!!(dateFrom || dateTo)}
+      />
 
-      <SegmentVersionsSection segment={segment} viewerId={me?.user_id} ownRun={ownRun} />
+      <SegmentVersionsSection segment={segment} history={history} ownRun={ownRun} />
 
       <TargetOverlayTabs
         subjectKind="course"
@@ -374,11 +383,13 @@ export default function SegmentDetailPage() {
 }
 
 function SegmentResults({
+  minimap,
   segment,
   perfState,
   ownRun,
   dateFiltered,
 }: {
+  minimap: ReactNode
   segment: Segment
   perfState: UseSegmentPerformancesResult
   ownRun: boolean
@@ -408,7 +419,7 @@ function SegmentResults({
 
       {/* Minimap + Activity List */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <SegmentMinimap segment={segment} />
+        {minimap}
         <SegmentActivityList
           performances={perfState.visiblePerformances}
           totalActivitiesInSelection={perfState.totalActivitiesInSelection}

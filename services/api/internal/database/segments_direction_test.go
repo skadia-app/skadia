@@ -192,7 +192,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		t.Fatalf("leaderboard(is_reverse=false) len = %d, want 0", len(lbFwd))
 	}
 
-	periods, err := db.GetSegmentVersions(ctx, segID, userID, false)
+	periods, err := db.GetSegmentVersions(ctx, segID, userID, false, false)
 	if err != nil || len(periods.Sports) != 1 || len(periods.Sports[0].Groups) != 2 {
 		t.Fatalf("sports after reverse: %+v, %v", periods.Sports, err)
 	}
@@ -488,7 +488,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 		id                       string
 		count, referencePosition int
 	}{{segPast, 3, 2}, {segFuture, 2, 1}, {segRetired, 0, 0}} {
-		periods, err := db.GetSegmentVersions(ctx, tc.id, "", false)
+		periods, err := db.GetSegmentVersions(ctx, tc.id, "", false, false)
 		if err != nil || periods.Versions == nil || len(periods.Versions) != tc.count {
 			t.Fatalf("versions: %+v, %v", periods, err)
 		}

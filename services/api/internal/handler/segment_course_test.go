@@ -3,13 +3,14 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func courseLine(points string) string { return `{"type":"LineString","coordinates":[` + points + `]}` }
@@ -395,5 +396,53 @@ func TestSegmentCourseRemoval_DB(t *testing.T) {
 	s.h.processSegmentRecalculationRuns(t.Context())
 	if s.effortVersionNumber(t, id, ride) != 1 {
 		t.Fatal("missing recovered time")
+	}
+}
+
+func TestSegmentCourseVersionGeometry_DB(t *testing.T) {
+	s := courseServer(t)
+	id := s.createCourse(t, "public")
+	viewer := insertTestUser(t, s.pool)
+	path := "/api/v1/segments/" + id + "/versions"
+	s.saveCourse(t, id, courseLine("[0.0009,0],[0.005,0]"), changedSinceJSON(3, false))
+	retired := s.fetchVersionsBody(t, id, s.userID, false).Versions[1].ID
+	line := courseLine("[0.0009,0],[0.0021,0]")
+	s.saveCourse(t, id, line, courseCorrection)
+	for _, admin := range []bool{false, true} {
+		var periods model.SegmentVersions
+		user := s.userID
+		if admin {
+			user = viewer
+		}
+		metadata := s.requestAs(t, http.MethodGet, path, user, admin, "", 200)
+		if err := json.Unmarshal(metadata, &periods); err != nil || len(periods.Versions) != 2 || strings.Contains(string(metadata), "track_geojson") ||
+			periods.Versions[0].CourseDiffers == nil || !*periods.Versions[0].CourseDiffers ||
+			periods.Versions[1].CourseDiffers == nil || *periods.Versions[1].CourseDiffers {
+			t.Fatalf("comparison flags: %s (%v)", metadata, err)
+		}
+		raw := s.requestAs(t, http.MethodGet, path+"?include=geometry", user, admin, "", 200)
+		if err := json.Unmarshal(raw, &periods); err != nil || len(periods.Versions) != 2 || strings.Contains(string(raw), retired) {
+			t.Fatalf("periods: %s (%v)", raw, err)
+		}
+		v := periods.Versions[1]
+		if v.TrackGeoJSON == nil || *v.TrackGeoJSON != line || v.DistanceM < 133 || v.DistanceM > 134 || periods.Versions[0].DistanceM < 200 {
+			t.Fatalf("lines: %s", raw)
+		}
+	}
+	public := s.fetchVersionsBody(t, id, viewer, false)
+	if len(public.Versions) != 2 || public.Versions[0].CourseDiffers != nil || public.Versions[1].CourseDiffers != nil || public.Versions[1].TrackGeoJSON != nil || public.Versions[1].DistanceM < 133 || public.Versions[1].DistanceM > 134 {
+		t.Fatalf("public: %+v", public)
+	}
+	// The same course in either direction needs no overlay.
+	s.saveCourse(t, id, courseLine("[0.0009,0],[0.0027,0]"), courseCorrection)
+	for _, reverse := range []bool{false, true} {
+		if reverse {
+			s.request(t, http.MethodPost, "/api/v1/segments/"+id+"/reverse", s.userID, fmt.Sprintf(`{"state":%q}`, segmentStateForTest(t, s.h, id, s.userID)), 200)
+		}
+		for _, v := range s.fetchVersionsBody(t, id, s.userID, false).Versions {
+			if v.CourseDiffers == nil || *v.CourseDiffers {
+				t.Fatalf("unexpected difference (reverse=%v): %+v", reverse, v)
+			}
+		}
 	}
 }
