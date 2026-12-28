@@ -10,10 +10,13 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -374,5 +377,63 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 	}
 	if acts := got.Result.(map[string]any)["activities"].([]map[string]any); len(acts) != 1 || acts[0]["title"] != "Synthetic Morning Run" {
 		t.Fatalf("with a reader: activities = %#v", acts)
+	}
+}
+
+func TestReaderAccountContinuity(t *testing.T) {
+	for name, mode := range map[string]dbaccount.Mode{"off": dbaccount.Off, "report": dbaccount.Report, "strict": dbaccount.Strict} {
+		t.Run(name, func(t *testing.T) {
+			var expected map[string]uint64
+			if mode != dbaccount.Off {
+				expected = map[string]uint64{"invalid account setting": 12}
+			}
+			pool, sw := strict.OpenProbe(t, mode, expected)
+			db := &database.DB{Pool: pool, Accounts: sw}
+			if err := db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
+				t.Fatal(err)
+			}
+			defer db.ReadonlyPool.Close()
+			id, other := uuid.NewString(), uuid.NewString()
+			own := dbaccount.As(t.Context(), id)
+			for _, ctx := range []context.Context{own, dbaccount.AsAgent(own), dbaccount.AsReadOnly(dbaccount.AsAgent(own))} {
+				for _, user := range []string{id, other, id} {
+					mismatch := user != id && mode != dbaccount.Off
+					check := func(step string, err error) {
+						t.Helper()
+						if mismatch && !errors.Is(err, dbaccount.ErrCrossed) || !mismatch && err != nil {
+							t.Fatalf("%s mismatch=%t: %v", step, mismatch, err)
+						}
+					}
+					read := func(tx pgx.Tx) error {
+						if mismatch {
+							t.Fatal("unexpected callback")
+						}
+						var got, login string
+						if err := tx.QueryRow(ctx, "SELECT current_setting('app.current_user_id'),current_user").Scan(&got, &login); err != nil {
+							return err
+						}
+						if got != user || login != dbrole.ForDatabase(dbrole.Readonly, tx.Conn().Config().Database) {
+							t.Fatal(got, login)
+						}
+						return nil
+					}
+					check("tool", withReadonlyPoolUserTx(ctx, db.ReadonlyPool, user, read))
+					check("preview", db.RulePreviewTx(ctx, user, func(tx pgx.Tx) error {
+						if err := read(tx); err != nil {
+							return err
+						}
+						_, err := db.PreviewTagRemovals(ctx, tx, user, []string{uuid.NewString()})
+						return err
+					}))
+					_, err := db.GetMaintenanceAlerts(ctx, user, "")
+					check("maintenance", err)
+					rows, _, err := agent.NewSQLAgent(db).ExecuteSQL(ctx, "SELECT 1 AS n", user, nil, 1)
+					check("sql", err)
+					if !mismatch && len(rows) != 1 {
+						t.Fatal("missing row")
+					}
+				}
+			}
+		})
 	}
 }
