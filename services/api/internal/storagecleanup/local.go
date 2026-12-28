@@ -91,7 +91,7 @@ func RemoveAccount(base, user string) error {
 		return err
 	}
 	defer root.Close()
-	return removeChild(root, user)
+	return removeChild(root, user, syncDirectory)
 }
 
 func ValidID(id string) bool {
@@ -100,6 +100,10 @@ func ValidID(id string) bool {
 }
 
 func RemoveJob(base, user, job string) error {
+	return removeJob(base, user, job, syncDirectory)
+}
+
+func removeJob(base, user, job string, syncDir func(*os.Root) error) error {
 	if !ValidID(user) || !ValidID(job) {
 		return Failure("invalid job directory")
 	}
@@ -110,50 +114,69 @@ func RemoveJob(base, user, job string) error {
 	defer root.Close()
 	account, err := openDirectory(root, user)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return syncDir(root)
 	}
 	if err != nil {
 		return err
 	}
 	defer account.Close()
-	return removeChild(account, job)
+	return removeChild(account, job, syncDir)
 }
 
-func removeChild(parent *os.Root, name string) error {
-	// One component only: RemoveAll unlinks a symlink at the target itself.
-	if _, err := parent.Lstat(name); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if err := parent.RemoveAll(name); err != nil {
-		if errors.Is(err, syscall.EBUSY) && emptyDirectory(parent, name) {
-			return nil
+func removeChild(parent *os.Root, name string, syncDir func(*os.Root) error) error {
+	// RemoveAll also succeeds for an absent entry. A previous attempt may
+	// have removed it without making the directory update durable.
+	return confirmRemoval(parent, name, parent.RemoveAll(name), syncDir)
+}
+
+func confirmRemoval(parent *os.Root, name string, removal error, syncDir func(*os.Root) error) error {
+	if removal != nil {
+		if !errors.Is(removal, syscall.EBUSY) {
+			return removal
 		}
-		return err
+		// A separately mounted directory may remain, but the removal of
+		// its contents must be durable on that filesystem as well.
+		child, err := openDirectory(parent, name)
+		if err != nil {
+			return err
+		}
+		defer child.Close()
+		dir, err := child.Open(".")
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		if _, err := dir.Readdirnames(1); !errors.Is(err, io.EOF) {
+			if err != nil {
+				return err
+			}
+			return removal
+		}
+		if err := syncDir(child); err != nil {
+			return err
+		}
 	}
-	dir, err := parent.Open(".")
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return syncDir(parent)
 }
 
-// An account directory may be a mount point. Only its empty root may remain.
-func emptyDirectory(parent *os.Root, name string) bool {
-	root, err := openDirectory(parent, name)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
+func syncDirectory(root *os.Root) error {
 	dir, err := root.Open(".")
 	if err != nil {
-		return false
+		return err
 	}
 	defer dir.Close()
-	_, err = dir.Readdirnames(1)
-	return errors.Is(err, io.EOF)
+	return directorySyncResult(dir.Sync())
+}
+
+func directorySyncResult(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS):
+		return Failure("directory synchronization unsupported")
+	default:
+		return Failure("directory synchronization failed")
+	}
 }
 
 // SeparateStores checks the namespaces before removing any files. Account
