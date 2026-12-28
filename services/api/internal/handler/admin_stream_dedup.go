@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -136,7 +137,7 @@ func (h *Handler) GetAdminStreamDedupLatest(w http.ResponseWriter, r *http.Reque
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "no stream deduplication job found", r.URL.Path)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, streamDedupReportFromJob(job))
+	writeStreamDedupReport(w, job)
 }
 
 // GetAdminStreamDedupJob returns the report for a specific stream deduplication
@@ -160,7 +161,7 @@ func (h *Handler) GetAdminStreamDedupJob(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "stream deduplication job not found", r.URL.Path)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, streamDedupReportFromJob(job))
+	writeStreamDedupReport(w, job)
 }
 
 func parseStreamDedupRequest(w http.ResponseWriter, r *http.Request, dryRun bool) (parsedStreamDedupParams, int, error) {
@@ -340,7 +341,7 @@ func appendStreamDedupError(report *StreamDedupReport, msg string) {
 		report.ErrorsTruncated = true
 		return
 	}
-	report.Errors = append(report.Errors, msg)
+	report.Errors = append(report.Errors, publicerr.Text(errors.New(msg)))
 }
 
 func appendStreamDedupConflict(report *StreamDedupReport, item StreamDedupConflictItem) {
@@ -394,7 +395,7 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 	// peer restart marks an active job row as failed on startup.
 	unlockCluster, acquired, lockErr := h.DB.TryAcquireAdminStreamDedupLock(ctx)
 	if lockErr != nil {
-		run.fail(lockErr.Error())
+		run.fail(publicerr.Text(lockErr))
 		return
 	}
 	if !acquired {
@@ -526,7 +527,7 @@ func (run *streamDedupRun) processCandidate(ctx context.Context, cand database.S
 		report.FailedActivities++
 		appendCappedActivityID(&report.FailedActivityIDs, cand.ActivityID)
 		run.consecutiveErrors++
-		appendStreamDedupError(report, fmt.Sprintf("activity %s: %v", cand.ActivityID, err))
+		appendStreamDedupError(report, fmt.Sprintf("activity %s: %v", cand.ActivityID, publicerr.Text(err)))
 		slog.Warn("stream dedup: duplicate count failed", "job_id", run.jobID, "activity_id", cand.ActivityID, "error", err)
 		if run.consecutiveErrors >= maxStreamDedupConsecutiveDBError {
 			run.fatalErr = fmt.Errorf("aborted after %d consecutive database errors (last: %w)", run.consecutiveErrors, err)
@@ -606,7 +607,7 @@ func (run *streamDedupRun) conclude() (failed bool, errText string) {
 	switch {
 	case run.fatalErr != nil:
 		report.Status = "failed"
-		errText = run.fatalErr.Error()
+		errText = publicerr.Text(run.fatalErr)
 		appendStreamDedupError(report, errText)
 		return true, errText
 	case allFailed:
@@ -642,7 +643,7 @@ func (h *Handler) dryRunStreamDedupActivity(
 	streams, err := h.DB.GetStreamPoints(ctx, cand.ActivityID)
 	if err != nil {
 		report.FailedActivities++
-		appendStreamDedupError(report, fmt.Sprintf("activity %s: load streams: %v", cand.ActivityID, err))
+		appendStreamDedupError(report, fmt.Sprintf("activity %s: load streams: %v", cand.ActivityID, publicerr.Text(err)))
 		slog.Warn("stream dedup dry-run: load streams failed", "job_id", jobID, "activity_id", cand.ActivityID, "error", err)
 		return false
 	}
@@ -707,7 +708,7 @@ func (h *Handler) applyStreamDedupActivity(
 	})
 	if err != nil {
 		report.FailedActivities++
-		appendStreamDedupError(report, fmt.Sprintf("activity %s: %v", cand.ActivityID, err))
+		appendStreamDedupError(report, fmt.Sprintf("activity %s: %v", cand.ActivityID, publicerr.Text(err)))
 		slog.Warn("stream dedup apply: failed", "job_id", jobID, "activity_id", cand.ActivityID, "error", err)
 		return false, false
 	}
@@ -765,7 +766,7 @@ func (h *Handler) applyStreamDedupActivity(
 		if len(recomputeErrs) > 0 {
 			report.RecomputeFailedActivities++
 			appendCappedActivityID(&report.RecomputeFailedIDs, cand.ActivityID)
-			appendStreamDedupError(report, fmt.Sprintf("activity %s: derived recompute: %v", cand.ActivityID, errors.Join(recomputeErrs...)))
+			appendStreamDedupError(report, fmt.Sprintf("activity %s: derived recompute: %v", cand.ActivityID, publicerr.Text(errors.Join(recomputeErrs...))))
 		}
 		return true, true
 	}
@@ -808,6 +809,15 @@ func saveRunningStreamDedupReport(ctx context.Context, db *database.DB, jobID st
 		return true, err
 	}
 	return db.UpdateRunningBackgroundJobMetadata(ctx, jobID, encoded)
+}
+
+func writeStreamDedupReport(w http.ResponseWriter, job *database.BackgroundJob) {
+	report := streamDedupReportFromJob(job)
+	report.Error = publicerr.Stored(report.Error)
+	for i := range report.Errors {
+		report.Errors[i] = *publicerr.Stored(&report.Errors[i])
+	}
+	httputil.WriteJSON(w, http.StatusOK, report)
 }
 
 func streamDedupReportFromJob(job *database.BackgroundJob) StreamDedupReport {

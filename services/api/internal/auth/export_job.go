@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // partialExportError marks a failed export whose terminal failed status and
@@ -88,7 +89,7 @@ func (h *Handler) failQueuedExportJobAfterClaimError(ctx context.Context, jobID,
 		   AND job_type = 'gdpr_export'
 		   AND status = 'queued'
 		   AND task_key IS NULL`,
-		jobID, userID, claimErr.Error())
+		jobID, userID, publicerr.Text(claimErr))
 	if failErr != nil {
 		slog.Error("gdpr export job: mark queued job failed after claim error failed", "job_id", jobID, "user_id", userID, "error", failErr)
 		return
@@ -120,7 +121,7 @@ func (h *Handler) failExportJobAfterError(ctx context.Context, jobID, userID str
 		   AND job_type = 'gdpr_export'
 		   AND status IN ('queued', 'running', 'pending')
 		   AND task_key IS NULL`,
-		jobID, userID, jobErr.Error())
+		jobID, userID, publicerr.Text(jobErr))
 	if failErr != nil {
 		slog.Error("gdpr export job: mark failed update failed", "job_id", jobID, "user_id", userID, "error", failErr)
 	} else if tag.RowsAffected() == 0 {

@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // ---------------------------------------------------------------------------
@@ -225,7 +226,7 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 
 	days, err := h.DB.GetPMCRange(ctx, userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -273,7 +274,7 @@ func (h *Handler) getPMCSplit(w http.ResponseWriter, r *http.Request, userID str
 
 	allDays, err := h.DB.GetPMCRangeAllSports(ctx, userID, from, to)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 

@@ -41,6 +41,26 @@ func TestReaderLogin(t *testing.T) {
 			if mode == Strict && !errors.Is(err, ErrMissing) || mode == Report && err != nil || s.ReportCounts()["missing identity"] != 1 {
 				t.Fatal(err, s.ReportCounts())
 			}
+			if mode == Report {
+				for _, step := range []struct {
+					ctx    context.Context
+					reader bool
+				}{
+					{As(ctx, "00000000-0000-4000-8000-000000000001"), true},
+					{As(ctx, "00000000-0000-4000-8000-000000000002"), true},
+					{ctx, false},
+				} {
+					c, err := pool.Acquire(step.ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					state := sessionOf(c.Conn())
+					if state.reader != step.reader || state.bound != (identity{}) {
+						t.Error("unexpected session binding")
+					}
+					c.Release()
+				}
+			}
 			if err = pool.Ping(AsGuest(ctx)); !errors.Is(err, ErrIdentity) {
 				t.Fatal(err)
 			}

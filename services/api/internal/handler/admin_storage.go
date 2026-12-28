@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -248,7 +249,7 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 		})
 		if runErr != nil {
 			slog.Error("admin: shadowfs reconciliation failed", "job_id", jobID, "error", runErr)
-			db.CompleteBackgroundJob(ctx, jobID, true, runErr.Error()) //nolint:errcheck
+			db.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(runErr)) //nolint:errcheck
 			return
 		}
 		db.CompleteBackgroundJob(ctx, jobID, false, "") //nolint:errcheck
@@ -558,7 +559,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 					if len(errMsgs) < 5 {
 						msg := row.ActivityID + ": activity not found"
 						if getErr != nil {
-							msg = getErr.Error()
+							msg = publicerr.Text(getErr)
 						}
 						errMsgs = append(errMsgs, msg)
 					}

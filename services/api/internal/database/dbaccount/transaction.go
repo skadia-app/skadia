@@ -45,7 +45,7 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 	have := state.current
 	next := change(have.replace(ctx))
 	want := wanted(next)
-	if have.login() && (have.base != structureLogin || want.purpose != Maps) {
+	if state.reader || have.login() && (have.base != structureLogin || want.purpose != Maps) {
 		s.report("login scope change")
 		return ErrIdentity
 	}
@@ -161,11 +161,13 @@ func (s *Switch) SetLocal(ctx context.Context, tx pgx.Tx, name, value string) er
 		if s.off() || state.current.base == "" {
 			break
 		}
-		if state.current.account != "" && wanted(As(ctx, value)).account == state.current.account {
+		if err := s.checkAccount(state.current, value); err != nil {
+			return err
+		}
+		if !state.reader {
 			return nil
 		}
-		s.report("invalid account setting")
-		return ErrCrossed
+		value = state.current.account
 	case "lock_timeout", "statement_timeout", "max_parallel_workers_per_gather", "plan_cache_mode",
 		"skadia.reverted_fusion", "skadia.skip_system_modifier_tag_sync", "skadia.tag_rename_user_locked",
 		"skadia.tag_rename_in_progress", "skadia.restore_counting", "skadia.workshop_projection_owner",
@@ -185,7 +187,7 @@ func (s *Switch) SetLocal(ctx context.Context, tx pgx.Tx, name, value string) er
 // Bound reports whether a connection uses a managed search path.
 func Bound(tx interface{ Conn() *pgx.Conn }) bool {
 	st := sessionOf(tx.Conn())
-	return st != nil && st.current.base != ""
+	return st != nil && !st.reader && st.current.base != ""
 }
 
 // PrepareMapImport pins the legacy import path. A bound transaction
@@ -216,11 +218,28 @@ func (s *Switch) AccountBound(ctx context.Context, tx pgx.Tx, id string) (bool, 
 	if err != nil || s.off() || st.current.base == "" {
 		return false, err
 	}
-	if id != st.current.account {
+	if st.reader || id != st.current.account {
 		s.report("request account mismatch")
 		return false, ErrIdentity
 	}
 	return true, nil
+}
+
+// CheckAccount validates the caller before a preliminary query on another pool.
+func (s *Switch) CheckAccount(ctx context.Context, id string) error {
+	i := wanted(ctx)
+	if s.off() || i == (identity{}) {
+		return nil
+	}
+	return s.checkAccount(i, id)
+}
+
+func (s *Switch) checkAccount(i identity, id string) error {
+	if i.account != "" && strings.EqualFold(i.account, id) {
+		return nil
+	}
+	s.report("invalid account setting")
+	return ErrCrossed
 }
 
 // SetAccount keeps the existing transaction-local setting for login sessions.

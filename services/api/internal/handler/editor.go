@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -499,10 +500,10 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 			writeTrimError(w, r, activityID, trimErr.err)
 		case errors.Is(err, errDraftRecompute):
 			slog.Error("editor: apply recompute failed", "id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Recompute Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusInternalServerError, "Recompute Error", publicerr.Text(err), r.URL.Path)
 		default:
 			slog.Error("editor: apply sidecar edits failed", "id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Apply Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusInternalServerError, "Apply Error", publicerr.Text(err), r.URL.Path)
 		}
 		return
 	}

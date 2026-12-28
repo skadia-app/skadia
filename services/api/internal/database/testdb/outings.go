@@ -44,18 +44,27 @@ func seedAccount(t testing.TB, pool *pgxpool.Pool) string {
 		VALUES ($1, $2, $3, true, 'test')`, id, "outings-"+id, id+"@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, query := range []string{
-			`DELETE FROM activities WHERE user_id = $1`,
-			`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
-			`DELETE FROM users WHERE id = $1`,
-		} {
-			if _, err := pool.Exec(context.Background(), query, id); err != nil {
-				t.Error(err)
-			}
-		}
-	})
+	CleanupAccountsWithoutStreams(t, pool, id)
 	return id
+}
+
+// CleanupAccountsWithoutStreams releases synthetic accounts without time
+// series, including tags created during account initialization.
+func CleanupAccountsWithoutStreams(t testing.TB, pool *pgxpool.Pool, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		t.Cleanup(func() {
+			for _, query := range []string{
+				`DELETE FROM activities WHERE user_id = $1`,
+				`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
+				`DELETE FROM users WHERE id = $1`,
+			} {
+				if _, err := pool.Exec(context.Background(), query, id); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
 }
 
 // SeedOutings records what an account can have done, with values that are
@@ -177,4 +186,21 @@ func SeedOutings(t testing.TB, pool *pgxpool.Pool) Outings {
 	}
 	exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`, seed.Activities["triathlon run"], seed.Brick)
 	return seed
+}
+
+// WaitForResult polls a boolean query until asynchronous work is visible.
+func WaitForResult(t testing.TB, ctx context.Context, pool *pgxpool.Pool, query string, args ...any) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var ready bool
+		if err := pool.QueryRow(ctx, query, args...).Scan(&ready); err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("missing result", query)
+		}
+	}
 }

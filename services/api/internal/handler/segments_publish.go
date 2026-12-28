@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type segmentPublishRequest struct {
@@ -92,7 +93,7 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, database.ErrRoutePublicationValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("publish segment failed", "segment_id", id, "error", err)

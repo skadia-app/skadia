@@ -2,9 +2,9 @@ package handler
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
+
 	"encoding/base64"
-	"encoding/hex"
+
 	"errors"
 	"net/http"
 	"strings"
@@ -13,7 +13,9 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type CreateObjectAccessScopeRequest struct {
@@ -102,7 +104,7 @@ func (h *Handler) CreateObjectAccessScope(w http.ResponseWriter, r *http.Request
 
 	scope, err := h.DB.CreateObjectAccessScope(r.Context(), input)
 	if errors.Is(err, database.ErrObjectAccessValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "access scope not found", "user_id", userID) {
@@ -177,7 +179,7 @@ func (h *Handler) UpdateObjectAccessScope(w http.ResponseWriter, r *http.Request
 
 func handleObjectAccessUpdateError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, database.ErrObjectAccessValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if errors.Is(err, database.ErrObjectAccessNotFound) {
@@ -196,6 +198,5 @@ func generateObjectAccessLinkToken() (string, error) {
 }
 
 func hashObjectAccessLinkToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return middleware.HashObjectAccessLinkToken(token)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // These follow-up writes happen after the candidate transaction commits.
@@ -478,7 +479,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		}
 	}()
 	if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID, segments); err != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, err.Error())
+		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(err))
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 			return
@@ -490,14 +491,14 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 
 	settings, settingsErr := h.DB.GetEnrichmentSettings(jobCtx, userID)
 	if settingsErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, settingsErr.Error())
+		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(settingsErr))
 		slog.Error("recalculate lifts: get enrichment settings failed", "activity_id", activityID, "error", settingsErr)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
 	overrideOSM, overrideHeuristic, overrideErr := h.DB.GetLiftDetectionOverride(jobCtx, activityID)
 	if overrideErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, overrideErr.Error())
+		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(overrideErr))
 		slog.Error("recalculate lifts: get lift override failed", "activity_id", activityID, "error", overrideErr)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
@@ -530,7 +531,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			slog.Warn("recalculate lifts: background re-enrichment failed (non-fatal)",
 				"activity_id", capturedActivityID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, capturedJobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(ctx, capturedJobID, true, publicerr.Text(err))
 			return
 		}
 		_ = h.DB.UpdateBackgroundJobProgress(ctx, capturedJobID, 1)

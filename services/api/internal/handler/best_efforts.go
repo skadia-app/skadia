@@ -242,12 +242,7 @@ func (h *Handler) RecalcBestEfforts(w http.ResponseWriter, r *http.Request) {
 	entityName := "Bestleistungen"
 	jobID, created, err := h.registerJobGuarded(r.Context(), userID,
 		"recalc_best_efforts", nil, &entityName, 0)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
-		return
-	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	if !jobRegistered(w, r, created, err) {
 		return
 	}
 

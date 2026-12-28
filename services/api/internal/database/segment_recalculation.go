@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -149,7 +150,8 @@ func pendingSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, scope Segm
 	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
 		return "", 0, err
 	}
-	return scanSegmentRecalculationRun(tx.QueryRow(ctx, `
+	return compareRun(ctx, tx, func(ctx context.Context) (string, int, error) {
+		return scanSegmentRecalculationRun(tx.QueryRow(ctx, `
 		SELECT id, total_activities
 		FROM segment_recalculation_runs r
 		WHERE segment_id = $1
@@ -157,6 +159,20 @@ func pendingSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, scope Segm
 		  AND starts_with(idempotency_key, $2)
 		  AND `+openSegmentRecalculationSQL("r.id")+`
 		LIMIT 1`, scope.SegmentID, segmentRecalculationScopeKey(scope, reason)))
+	})
+}
+
+// The caller has locked the visible segment. Run membership and totals
+// include activities of all eligible accounts.
+func compareRun(ctx context.Context, tx pgx.Tx, fn func(context.Context) (string, int, error)) (string, int, error) {
+	var id string
+	var total int
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(ctx context.Context) error {
+		var err error
+		id, total, err = fn(ctx)
+		return err
+	})
+	return id, total, err
 }
 
 // segmentRecalculationRunByKeyTx returns the run that an earlier request with
@@ -191,6 +207,12 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
 		return "", 0, err
 	}
+	return compareRun(ctx, tx, func(ctx context.Context) (string, int, error) {
+		return insertSegmentRun(ctx, tx, actorUserID, scope, reason, idempotencyKey, metadataJSON)
+	})
+}
+
+func insertSegmentRun(ctx context.Context, tx pgx.Tx, actorUserID string, scope SegmentRecalculationScope, reason, idempotencyKey string, metadataJSON []byte) (string, int, error) {
 	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
 		return runID, total, err
 	}
@@ -311,7 +333,7 @@ WITH audience AS MATERIALIZED (
     WHERE $5::uuid IS NOT NULL
     UNION ALL
     SELECT u.id
-    FROM users u
+    FROM public.skadia_accounts u
     JOIN segments s ON s.id = $2 AND ` + matchableSegmentSQL("s", "u.id") + `
     WHERE $5::uuid IS NULL
 ),

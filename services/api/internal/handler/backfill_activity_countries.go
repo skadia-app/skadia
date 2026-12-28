@@ -8,6 +8,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/backfill"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -49,12 +50,7 @@ func (h *Handler) AdminBackfillActivityCountries(w http.ResponseWriter, r *http.
 	jobID, created, err := h.registerJobGuarded(
 		r.Context(), adminID, backfill.ActivityCountriesJobType, nil, &entityName, int64(candidates),
 	)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
-		return
-	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	if !jobRegistered(w, r, created, err) {
 		return
 	}
 
@@ -65,7 +61,7 @@ func (h *Handler) AdminBackfillActivityCountries(w http.ResponseWriter, r *http.
 		})
 		if runErr != nil {
 			slog.Error("activity countries backfill failed", "job_id", jobID, "error", runErr)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, runErr.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, publicerr.Text(runErr))
 			return
 		}
 		slog.Info("activity countries backfill finished", "job_id", jobID,
@@ -92,6 +88,6 @@ func (h *Handler) writeActivityCountriesBackfillError(w http.ResponseWriter, r *
 		})
 	default:
 		slog.Error("activity countries backfill preflight failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 	}
 }

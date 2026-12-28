@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type mergeTagsArgs struct {
@@ -435,7 +436,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 				if err := db.RecomputeLiftStats(jobCtx, userID, activityID); err != nil {
 					failed = true
 					if errText == "" {
-						errText = err.Error()
+						errText = publicerr.Text(err)
 					}
 				}
 			}
@@ -443,7 +444,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 				if _, err := db.RefreshGearUsageForActivityMetricChange(jobCtx, activityID, userID); err != nil {
 					failed = true
 					if errText == "" {
-						errText = err.Error()
+						errText = publicerr.Text(err)
 					}
 				}
 			}

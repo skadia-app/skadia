@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -921,4 +922,18 @@ func (e *Engine) PutSettings(ctx context.Context, p SettingsInput, adminID strin
 		}
 	}
 	return e.GetSettings(), nil
+}
+
+// Format historical messages only at the API boundary. Scheduling and
+// diagnostics continue to use the original records.
+func (s Schedule) MarshalJSON() ([]byte, error) {
+	type wire Schedule
+	s.LastError = publicerr.Stored(s.LastError)
+	return json.Marshal(wire(s))
+}
+
+func (r Run) MarshalJSON() ([]byte, error) {
+	type wire Run
+	r.Error = publicerr.Stored(r.Error)
+	return json.Marshal(wire(r))
 }

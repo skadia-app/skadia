@@ -45,17 +45,17 @@ func startupGrants(t *testing.T, pool *pgxpool.Pool) map[string]string {
  UNION ALL SELECT 'routine '||signature,callers::text FROM skadia_rules.routine`)
 }
 
-func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
+func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verify func(before, expected, after, roles map[string]string, owner string)) {
 	t.Helper()
 	ctx := t.Context()
 	all, err := embeddedMigrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, "_account_hrv_read.up.sql") })
-	end := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, "_stream_compression_steps.up.sql") })
+	start := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, first) })
+	end := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, last) })
 	if start < 1 || end < start {
-		t.Fatal("missing startup migrations")
+		t.Fatal("missing migrations")
 	}
 	version, err := CurrentVersion(ctx, pool)
 	if err != nil {
@@ -86,45 +86,11 @@ func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
 	after := startupGrants(t, pool)
 	expected := maps.Clone(before)
 	roles := textRows(t, pool, "SELECT id, dbrole::text FROM skadia_rules.identities")
-	// Read the account's own daily HRV through the invoker routine.
-	const hrv = "health_hrv_days(uuid,date,date,text,timestamp with time zone)"
-	// Change stream layout and scheduling in separate transactions.
-	const configure = "skadia_task.configure_activity_streams(text)"
 	var owner string
 	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
-	expected["owner function "+configure] = owner
-	expected["routine "+configure] = "{admin}"
-	expected["routine public.health_hrv_days(uuid,date,date,text,timestamptz)"] = "{account,tool_rw,tool_ro}"
-	for _, id := range []string{"account", "tool_ro", "tool_rw"} {
-		expected["function "+hrv+" "+roles[id]+" EXECUTE"] = owner + " f"
-	}
-	expected["function "+configure+" "+roles["admin"]+" EXECUTE"] = owner + " f"
-	// Find accounts due for seeding or eligible for an input watcher.
-	key := "purpose upkeep users"
-	expected[key] = strings.Replace(before[key], "is_active)", "is_active,system_artifacts_version,hotfolder_enabled)", 1)
-	for _, col := range []string{"system_artifacts_version", "hotfolder_enabled"} {
-		expected["column users."+col+" "+roles["upkeep"]+" SELECT"] = owner + " f"
-	}
-	// Storage sampling skips accounts whose files can disappear during cleanup.
-	key = "purpose admin users"
-	expected[key] = strings.Replace(before[key], "pending_email,must_change_password)", "pending_email,must_change_password,purge_started_at)", 1)
-	expected["column users.purge_started_at "+roles["admin"]+" SELECT"] = owner + " f"
-	// Match offline map probes to registered workers without exposing other worker columns.
-	expected["purpose maps task_workers"] = `{"rel": "task_workers", "task": "maps", "locks": false, "rights": "SELECT (worker_id)", "rows_only": null}`
-	expected["column task_workers.worker_id "+roles["maps"]+" SELECT"] = owner + " f"
-	requireSame(t, "upgrade", after, expected)
-	for id, role := range roles {
-		var canRead, canConfigure, seed, watch, purge bool
-		if err := pool.QueryRow(ctx, `SELECT has_function_privilege($1,$2,'EXECUTE'),has_function_privilege($1,$3,'EXECUTE'),
- has_column_privilege($1,'users','system_artifacts_version','SELECT'),has_column_privilege($1,'users','hotfolder_enabled','SELECT'),has_column_privilege($1,'users','purge_started_at','SELECT')`, role, hrv, configure).Scan(&canRead, &canConfigure, &seed, &watch, &purge); err != nil {
-			t.Fatal(err)
-		}
-		if canRead != (id == "account" || id == "tool_ro" || id == "tool_rw") || canConfigure != (id == "admin") || (id == "upkeep" && (!seed || !watch)) || (id == "admin" && !purge) {
-			t.Errorf("unexpected effective privileges for %s", id)
-		}
-	}
+	verify(before, expected, after, roles, owner)
 	for _, m := range slices.Backward(all[start : end+1]) {
 		down, err := os.ReadFile(filepath.Join("migrations", strings.TrimSuffix(m.name, ".up.sql")+".down.sql"))
 		if err != nil {
@@ -139,6 +105,97 @@ func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
 	if !slices.Equal(ruleSnapshot(t, pool), rules) {
 		t.Error("account rules changed after rollback")
 	}
+}
+
+func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
+	ctx := t.Context()
+	checkGrantRange(t, pool, "_account_hrv_read.up.sql", "_stream_compression_steps.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+		// Read the account's own daily HRV through the invoker routine.
+		const hrv = "health_hrv_days(uuid,date,date,text,timestamp with time zone)"
+		// Change stream layout and scheduling in separate transactions.
+		const configure = "skadia_task.configure_activity_streams(text)"
+		expected["owner function "+configure] = owner
+		expected["routine "+configure] = "{admin}"
+		expected["routine public.health_hrv_days(uuid,date,date,text,timestamptz)"] = "{account,tool_rw,tool_ro}"
+		for _, id := range []string{"account", "tool_ro", "tool_rw"} {
+			expected["function "+hrv+" "+roles[id]+" EXECUTE"] = owner + " f"
+		}
+		expected["function "+configure+" "+roles["admin"]+" EXECUTE"] = owner + " f"
+		// Find accounts due for seeding or eligible for an input watcher.
+		key := "purpose upkeep users"
+		expected[key] = strings.Replace(before[key], "is_active)", "is_active,system_artifacts_version,hotfolder_enabled)", 1)
+		for _, col := range []string{"system_artifacts_version", "hotfolder_enabled"} {
+			expected["column users."+col+" "+roles["upkeep"]+" SELECT"] = owner + " f"
+		}
+		// Storage sampling skips accounts whose files can disappear during cleanup.
+		key = "purpose admin users"
+		expected[key] = strings.Replace(before[key], "pending_email,must_change_password)", "pending_email,must_change_password,purge_started_at)", 1)
+		expected["column users.purge_started_at "+roles["admin"]+" SELECT"] = owner + " f"
+		// Match offline map probes to registered workers without exposing other worker columns.
+		expected["purpose maps task_workers"] = `{"rel": "task_workers", "task": "maps", "locks": false, "rights": "SELECT (worker_id)", "rows_only": null}`
+		expected["column task_workers.worker_id "+roles["maps"]+" SELECT"] = owner + " f"
+		requireSame(t, "upgrade", after, expected)
+		for id, role := range roles {
+			var canRead, canConfigure, seed, watch, purge bool
+			if err := pool.QueryRow(ctx, `SELECT has_function_privilege($1,$2,'EXECUTE'),has_function_privilege($1,$3,'EXECUTE'),
+ has_column_privilege($1,'users','system_artifacts_version','SELECT'),has_column_privilege($1,'users','hotfolder_enabled','SELECT'),has_column_privilege($1,'users','purge_started_at','SELECT')`, role, hrv, configure).Scan(&canRead, &canConfigure, &seed, &watch, &purge); err != nil {
+				t.Fatal(err)
+			}
+			if canRead != (id == "account" || id == "tool_ro" || id == "tool_rw") || canConfigure != (id == "admin") || (id == "upkeep" && (!seed || !watch)) || (id == "admin" && !purge) {
+				t.Errorf("unexpected effective privileges for %s", id)
+			}
+		}
+	})
+}
+
+func checkRouteGrants(t *testing.T, pool *pgxpool.Pool) {
+	checkGrantRange(t, pool, "_account_management.up.sql", "_governance_projection.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+		var request string
+		if err := pool.QueryRow(t.Context(), "SELECT public.skadia_db_role('skadia_request')").Scan(&request); err != nil {
+			t.Fatal(err)
+		}
+		// Read names and account state for visibility, ranking and maintenance.
+		for _, role := range []string{request, roles["admin"], roles["compare"], roles["upkeep"], roles["removal"]} {
+			expected["relation skadia_accounts "+role+" SELECT"] = owner + " f"
+		}
+		for key, value := range before {
+			if strings.Contains(key, "function skadia_rules.account_rights(") {
+				expected[strings.Replace(key, "account_rights(", "account_table_rights(", 1)] = value
+			}
+		}
+		// Manage account mail, folder allocation, and pending addresses on password reset.
+		key := "purpose admin users"
+		expected[key] = strings.NewReplacer("purge_started_at)", "purge_started_at,hotfolder_enabled,locale,library_dir_name)", "password_changed_at)", "password_changed_at,pending_email,hotfolder_enabled,library_dir_name)").Replace(before[key])
+		for op, cols := range map[string][]string{"SELECT": {"hotfolder_enabled", "locale", "library_dir_name"}, "UPDATE": {"pending_email", "hotfolder_enabled", "library_dir_name"}} {
+			for _, col := range cols {
+				expected["column users."+col+" "+roles["admin"]+" "+op] = owner + " f"
+			}
+		}
+		// Only the account may finish deletion. Both account and removal rebuild rights.
+		for signature, callers := range map[string][]string{"skadia_finish_account_deletion()": {"account"}, "skadia_refresh_target_rights(text[],uuid[])": {"account", "removal"}} {
+			expected["owner function "+signature] = owner
+			expected["routine public."+signature] = "{" + strings.Join(callers, ",") + "}"
+			for _, id := range callers {
+				expected["function "+signature+" "+roles[id]+" EXECUTE"] = owner + " f"
+			}
+			for id, role := range roles {
+				var got bool
+				if err := pool.QueryRow(t.Context(), "SELECT has_function_privilege($1,$2,'EXECUTE')", role, signature).Scan(&got); err != nil || got != slices.Contains(callers, id) {
+					t.Errorf("%s %s: %t %v", id, signature, got, err)
+				}
+			}
+		}
+		requireSame(t, "route grants", after, expected)
+	})
+}
+
+func TestMigration_AccountRoutes_Grants(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	checkRouteGrants(t, pool)
 }
 
 func TestMigration_AccountStartup_Grants(t *testing.T) {

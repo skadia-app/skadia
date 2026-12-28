@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
@@ -303,5 +304,5 @@ func (source fileSource) writeImportFileError(w http.ResponseWriter, r *http.Req
 			title = "Import Error"
 		}
 	}
-	httputil.WriteError(w, status, title, err.Error(), "")
+	httputil.WriteError(w, status, title, publicerr.Text(err), "")
 }

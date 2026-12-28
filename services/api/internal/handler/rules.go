@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
@@ -199,7 +200,7 @@ func writeRuleSaveError(w http.ResponseWriter, r *http.Request, err error) bool 
 		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "invalid_reference"})
 		return true
 	case errors.Is(err, database.ErrSystemRuleActionsImmutable):
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", publicerr.Text(err), r.URL.Path)
 		return true
 	case errors.Is(err, rules.ErrMixedSportConditions):
 		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "mixed_sport_conditions"})
@@ -415,7 +416,7 @@ func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, i
 	case errors.Is(err, database.ErrNotFound):
 		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
 	case errors.Is(err, automation.ErrGearCompare):
-		httputil.WriteError(w, 400, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, 400, "Bad Request", publicerr.Text(err), r.URL.Path)
 	default:
 		slog.Error("preview rules", "error", err)
 		httputil.WriteError(w, 500, "Internal Error", "failed to preview rules", r.URL.Path)

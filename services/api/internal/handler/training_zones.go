@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -107,18 +108,18 @@ func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
 	// Single query for all zone rows (avoids N+1).
 	allZones, err := h.DB.GetTrainingZones(r.Context(), userID, nil, nil)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list zones: %v", err), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list zones: %v", publicerr.Text(err)), r.URL.Path)
 		return
 	}
 
 	profile, err := h.DB.GetUserProfile(r.Context(), userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to load profile: %v", err), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to load profile: %v", publicerr.Text(err)), r.URL.Path)
 		return
 	}
 	sportIDs, err := h.DB.GetAllTrainingZoneSports(r.Context(), userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list sports: %v", err), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list sports: %v", publicerr.Text(err)), r.URL.Path)
 		return
 	}
 
@@ -239,7 +240,7 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpsertTrainingZonesManual(r.Context(), zone); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to save training zones: %v", err), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to save training zones: %v", publicerr.Text(err)), r.URL.Path)
 		return
 	}
 

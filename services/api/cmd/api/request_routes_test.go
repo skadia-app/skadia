@@ -1,0 +1,197 @@
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+)
+
+type passwordCheckTransport struct{}
+
+func (passwordCheckTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+}
+
+func TestRequestRoutes(t *testing.T) {
+	pool, sw := strict.Open(t)
+	db := &database.DB{Pool: pool, Accounts: sw}
+	fixture := testdb.Open(t)
+	ctx := t.Context()
+	cfg := &config.Config{JWTSecretBytes: []byte(strings.Repeat("x", 32)), JWTSecret: strings.Repeat("ab", 32)}
+	st := settings.NewStoreForTest(map[string]string{"auth.api_keys_enabled": "true", "app.url": "https://example.invalid", "smtp.host": "smtp.invalid", "smtp.from": "test@example.invalid", "smtp.port": "587", "smtp.tls": "starttls"})
+	rl := middleware.NewRateLimiter(ctx)
+	a := auth.NewHandler(db, cfg, st, auth.NewMailerWithDB(db, st, secretstoretest.Ring(1)), rl, ctx)
+	r := buildRouter(cfg, db, st, rl, a, &handler.Handler{DB: db, Settings: st}, analyticshandler.NewHandler(nil, nil), ctx)
+	id := uuid.NewString()
+	token, err := auth.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := middleware.APITokenPrefix + token
+	if _, err := fixture.Exec(ctx, `INSERT INTO users (id,username,is_admin,email_verified,is_active) VALUES ($1,$2,true,true,true)`, id, "test-"+id); err != nil {
+		t.Fatal(err)
+	}
+	testdb.CleanupAccountsWithoutStreams(t, fixture, id)
+	if _, err := fixture.Exec(ctx, `INSERT INTO user_api_keys(user_id,name,key_prefix,key_hash,scopes) VALUES ($1,'route',$2,$3,'{routes:read}')`, id, key[:12], fmt.Sprintf("%x", sha256.Sum256([]byte(key)))); err != nil {
+		t.Fatal(err)
+	}
+	jwt, err := auth.IssueJWT(id, true, true, false, cfg.JWTSecretBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, bearer string
+		status       int
+	}{
+		{"sports/taxonomy", "", 200}, {"target-places?link_token=sample", "", 200}, {"target-places", jwt, 200}, {"target-places", "invalid", 401},
+		{"auth/sessions", "", 401}, {"auth/sessions", jwt, 200}, {"admin/users", jwt, 200}, {"target-places", key, 200}, {"admin/users", key, 403},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/"+c.path, nil)
+		if c.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+c.bearer)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != c.status {
+			t.Errorf("%s: status %d, want %d", c.path, rec.Code, c.status)
+		}
+	}
+	waitForResult := func(query string, args ...any) { t.Helper(); testdb.WaitForResult(t, ctx, fixture, query, args...) }
+	waitForResult("SELECT last_used_at IS NOT NULL FROM user_api_keys WHERE user_id=$1", id)
+
+	// Replay the actual middleware chain with a role probe as the endpoint.
+	roles := map[string]string{"/api/v1/admin/users": "sk_task_admin", "/api/v1/admin/osm-status": "skadia_account"}
+	if err := chi.Walk(r, func(method, path string, _ http.Handler, chain ...func(http.Handler) http.Handler) error {
+		role, ok := roles[path]
+		if !ok || method != http.MethodGet {
+			return nil
+		}
+		probe := chi.NewRouter()
+		probe.With(chain...).Get(path, func(_ http.ResponseWriter, req *http.Request) {
+			var got string
+			if err := pool.QueryRow(req.Context(), "SELECT current_user").Scan(&got); err != nil || got != dbrole.ForDatabase(role, pool.Config().ConnConfig.Database) {
+				t.Error(path, got, err)
+			}
+			delete(roles, path)
+		})
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+jwt)
+		probe.ServeHTTP(httptest.NewRecorder(), req)
+		return nil
+	}); err != nil || len(roles) > 0 {
+		t.Fatal("missing route roles", roles, err)
+	}
+	call := func(method, path, bearer, body string, cookie *http.Cookie, status int) *http.Response {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: %d, want %d", method, path, rec.Code, status)
+		}
+		return rec.Result()
+	}
+	code := uuid.NewString()
+	if err := db.CreateAuthCode(dbaccount.As(ctx, id), uuid.MustParse(id), auth.HashToken(code), "", "", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var session *http.Cookie
+	for _, step := range []string{"exchange-code", "refresh", "logout"} {
+		body := ""
+		if step == "exchange-code" {
+			body = `{"code":"` + code + `"}`
+		}
+		res := call("POST", "auth/"+step, "", body, session, 200)
+		prior := session
+		for _, c := range res.Cookies() {
+			if c.Name == auth.RefreshCookieName {
+				session = c
+			}
+		}
+		if session == prior || (step == "logout") != (session.MaxAge < 0) {
+			t.Fatal("refresh cookie", step)
+		}
+		if step == "logout" {
+			call("POST", "auth/refresh", "", "", prior, 401)
+		}
+	}
+	member := uuid.NewString()
+	email := "mail-" + member + "@example.invalid"
+	if _, err := fixture.Exec(ctx, `INSERT INTO users (id,username,email,registration_source,email_verified,is_active) VALUES ($1,$2,$3,'email',false,true)`, member, "mail-"+member, email); err != nil {
+		t.Fatal(err)
+	}
+	testdb.CleanupAccountsWithoutStreams(t, fixture, member)
+	signed, err := auth.IssueJWT(member, false, false, false, cfg.JWTSecretBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEmail := `{"email":"` + email + `"}`
+	for i, c := range []struct{ path, bearer, body, kind string }{
+		{"resend-verification-email", "", byEmail, "verification"},
+		{"resend-verification", signed, "", "verification"},
+		{"forgot-password", "", byEmail, "reset"},
+		{"change-email", signed, `{"new_email":"next-` + email + `"}`, "email_change"},
+	} {
+		call("POST", "auth/"+c.path, c.bearer, c.body, nil, 200)
+		waitForResult(`SELECT (SELECT count(*) FROM email_outbox WHERE user_id=$1)=$2
+            AND EXISTS(SELECT FROM email_tokens WHERE user_id=$1 AND type=$3)`, member, i+1, c.kind)
+	}
+	waitForResult(`SELECT pending_email=$2 FROM users WHERE id=$1`, member, "next-"+email)
+	waitForResult(`SELECT EXISTS(SELECT FROM auth_audit_log WHERE user_id=$1 AND event_type='email_change_requested')`, member)
+
+	// Password checks use an offline response.
+	oldTransport := http.DefaultTransport
+	http.DefaultTransport = passwordCheckTransport{}
+	defer func() { http.DefaultTransport = oldTransport }()
+	name := "created_" + uuid.NewString()[:8]
+	call("POST", "admin/users", jwt, `{"email":"`+name+`@example.invalid","username":"`+name+`","password":"temporary password"}`, nil, 201)
+	var target string
+	if err := fixture.QueryRow(ctx, "SELECT id FROM users WHERE username=$1", name).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	testdb.CleanupAccountsWithoutStreams(t, fixture, target)
+	folder := "admin/users/" + target + "/library-dir"
+	clash := call("PUT", folder, jwt, `{"library_dir_name":"`+member+`"}`, nil, 200)
+	body, err := io.ReadAll(clash.Body)
+	clash.Body.Close()
+	if err != nil || strings.TrimSpace(string(body)) != `{"status":"library_dir_name_clashes_with_user_uuid"}` {
+		t.Fatal("folder collision", string(body), err)
+	}
+	call("PUT", folder, jwt, `{"library_dir_name":"`+uuid.NewString()+`"}`, nil, 400)
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/reset-password", `{"password":"different temporary password"}`},
+		{"PUT", "/library-dir", `{"library_dir_name":"` + name + `"}`},
+		{"DELETE", "", `{"confirm":"` + name + `"}`},
+	} {
+		call(c.method, "admin/users/"+target+c.path, jwt, c.body, nil, 200)
+	}
+	waitForResult(`SELECT deleted_at IS NOT NULL AND library_dir_name=$2 AND must_change_password FROM users WHERE id=$1`, target, name)
+	waitForResult(`SELECT count(DISTINCT event_type)=3 FROM auth_audit_log WHERE user_id=$1 AND event_type IN ('admin_create_user','admin_reset_password','admin_delete_user')`, id)
+}

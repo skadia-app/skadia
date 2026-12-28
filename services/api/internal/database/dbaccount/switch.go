@@ -159,9 +159,13 @@ type session struct {
 	policy              *Switch
 	bound, current      identity
 	ready, initializing bool
+	reader              bool // Dedicated login, with the caller identity retained for statement checks.
 }
 
 func sessionOf(conn *pgx.Conn) *session {
+	if conn == nil {
+		return nil
+	}
 	state, _ := conn.PgConn().CustomData()[boundKey].(*session)
 	return state
 }

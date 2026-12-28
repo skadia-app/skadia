@@ -7,10 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func LoadRuleForPreview(ctx context.Context, readonly *pgxpool.Pool, userID, ruleID string) (*model.AutomationRule, error) {
+func beginRuleReader(ctx context.Context, readonly *pgxpool.Pool, userID string) (pgx.Tx, error) {
 	if readonly == nil {
 		return nil, fmt.Errorf("readonly pool is required")
 	}
@@ -21,10 +22,19 @@ func LoadRuleForPreview(ctx context.Context, readonly *pgxpool.Pool, userID, rul
 	if err != nil {
 		return nil, fmt.Errorf("begin readonly tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
+		tx.Rollback(ctx)
 		return nil, fmt.Errorf("set local rls context: %w", err)
 	}
+	return tx, nil
+}
+
+func LoadRuleForPreview(ctx context.Context, readonly *pgxpool.Pool, userID, ruleID string) (*model.AutomationRule, error) {
+	tx, err := beginRuleReader(ctx, readonly, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
 	rule, err := scanRule(tx.QueryRow(ctx,
 		`SELECT `+ruleSelectCols+` FROM automation_rules WHERE id = $1 AND user_id = $2`,
 		ruleID, userID,
@@ -39,20 +49,11 @@ func LoadRuleForPreview(ctx context.Context, readonly *pgxpool.Pool, userID, rul
 }
 
 func ListActivityIDsForRulePreview(ctx context.Context, readonly *pgxpool.Pool, userID string) ([]string, error) {
-	if readonly == nil {
-		return nil, fmt.Errorf("readonly pool is required")
-	}
-	if userID == "" {
-		return nil, fmt.Errorf("userID is required")
-	}
-	tx, err := readonly.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := beginRuleReader(ctx, readonly, userID)
 	if err != nil {
-		return nil, fmt.Errorf("begin readonly tx: %w", err)
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return nil, fmt.Errorf("set local rls context: %w", err)
-	}
 	rows, err := tx.Query(ctx, `SELECT id FROM activities WHERE user_id=$1 ORDER BY started_at DESC,id DESC LIMIT 500`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list activity ids for rule preview: %w", err)
@@ -168,7 +169,7 @@ func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, 
 		if _, err = aux.Exec(ctx, "SET TRANSACTION SNAPSHOT '"+snapshot+"'"); err != nil {
 			return nil, err
 		}
-		if _, err = aux.Exec(ctx, "SELECT set_config('app.current_user_id',$1,true)", userID); err != nil {
+		if err = dbaccount.SetAccount(ctx, aux, userID); err != nil {
 			return nil, err
 		}
 		q = aux

@@ -2,9 +2,7 @@ package migrations_test
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,15 +19,6 @@ func TestMain(m *testing.M) {
 		if err := migrate.Run(ctx, pool); err != nil {
 			return err
 		}
-		files, err := filepath.Glob("*_account_rules.down.sql")
-		if err != nil || len(files) != 1 {
-			return fmt.Errorf("account rules rollback: %v, %v", files, err)
-		}
-		sql, err := os.ReadFile(files[0])
-		if err != nil {
-			return err
-		}
-		_, err = pool.Exec(ctx, string(sql))
-		return err
+		return testdb.UndoAccountRules(ctx, pool, ".")
 	}))
 }

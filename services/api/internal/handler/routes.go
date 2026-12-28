@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routefilter"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -212,7 +213,7 @@ func (h *Handler) ListRoutePublications(w http.ResponseWriter, r *http.Request) 
 
 	courses, err := h.DB.ListPublishedRouteCourses(r.Context(), userID, limit, offset, filter)
 	if errors.Is(err, database.ErrRoutePublicationValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if err != nil {
@@ -728,7 +729,7 @@ func (h *Handler) PublishRouteCourse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, database.ErrRoutePublicationValidation) || errors.Is(err, database.ErrSegmentValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "snapshot not found", "snapshot_id", snapshotID, "user_id", userID) {
@@ -773,7 +774,7 @@ func (h *Handler) CreateRoutePublicationPrivacyReview(w http.ResponseWriter, r *
 		return
 	}
 	if errors.Is(err, database.ErrRoutePublicationValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "snapshot not found", "snapshot_id", snapshotID, "user_id", userID) {
@@ -832,12 +833,7 @@ func (h *Handler) CreateRouteRelationship(w http.ResponseWriter, r *http.Request
 		RouteID: routeID,
 		Request: req,
 	}))
-	if errors.Is(err, database.ErrRoutePublicationConflict) {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "operation_id was already used with different input", r.URL.Path)
-		return
-	}
-	if errors.Is(err, database.ErrRoutePublicationValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	if writeRelationshipError(w, r, err) {
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "route not found", "id", routeID, "user_id", userID) {
@@ -860,18 +856,25 @@ func (h *Handler) CreateRouteCourseRelationship(w http.ResponseWriter, r *http.R
 		PublicationID: publicationID,
 		Request:       req,
 	}))
-	if errors.Is(err, database.ErrRoutePublicationConflict) {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "operation_id was already used with different input", r.URL.Path)
-		return
-	}
-	if errors.Is(err, database.ErrRoutePublicationValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	if writeRelationshipError(w, r, err) {
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "publication not found", "id", publicationID, "user_id", userID) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, CreateRouteCourseRelationshipResponse{RelationshipID: relationshipID})
+}
+
+func writeRelationshipError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if errors.Is(err, database.ErrRoutePublicationConflict) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "operation_id was already used with different input", r.URL.Path)
+		return true
+	}
+	if errors.Is(err, database.ErrRoutePublicationValidation) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
+		return true
+	}
+	return false
 }
 
 func routeHandlerOperationHash(value any) string {

@@ -30,9 +30,5 @@ func (h *Handler) resolveVisibleAccessScopesForRequest(w http.ResponseWriter, r 
 }
 
 func objectAccessLinkTokenFromRequest(r *http.Request) string {
-	linkToken := strings.TrimSpace(r.URL.Query().Get("link_token"))
-	if linkToken == "" {
-		linkToken = strings.TrimSpace(r.Header.Get("X-Skadia-Link-Token"))
-	}
-	return linkToken
+	return middleware.ObjectAccessLinkToken(r)
 }

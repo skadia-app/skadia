@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
@@ -25,7 +26,7 @@ func (wm *WatcherManager) SyncUser(db *database.DB, userID string) {
 		return
 	}
 	// The change is already committed. A disconnected client must not cancel it.
-	wm.syncUser(context.Background(), db, id.String())
+	wm.syncUser(dbaccount.As(context.Background(), id.String()), db, id.String())
 }
 
 func (wm *WatcherManager) syncUser(ctx context.Context, db *database.DB, userID string) {

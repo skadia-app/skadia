@@ -16,11 +16,8 @@ cmd/migrate/main.go main:database.New
 cmd/restore/main.go run:database.New
 cmd/valuecheck_calibrate/main.go run:pgxpool.NewWithConfig
 internal/agent/audit.go *AuditWriter.beginAuditTx:app.current_user_id
-internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:app.current_user_id
-internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:dbaccount.FreeSQL
 internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:app.current_user_id
-internal/agent/tools/readonly_tx.go withReadonlyPoolUserTxOptions:app.current_user_id
 internal/auth/handler_data_export.go *Handler.executeExportJobOnce:app.current_user_id
 internal/database/country_boundary_index.go *DB.runCountryIndexRefresh:MapPool
 internal/database/database.go *DB.OpenReadonly:InstallReadonly
@@ -31,12 +28,8 @@ internal/database/database.go openServerPool:InstallMaps
 internal/database/database.go openServerPool:InstallSetup
 internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
-internal/database/gdpr_audit.go anonymizeUserAgentAuditTx:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
-internal/database/rule_preview.go *DB.PreviewTagRemovals:app.current_user_id
-internal/database/rule_preview.go ListActivityIDsForRulePreview:app.current_user_id
-internal/database/rule_preview.go LoadRuleForPreview:app.current_user_id
 internal/dataimport/inserter.go setImportUserRLS:app.current_user_id
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_edges_copy

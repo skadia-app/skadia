@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // ReverseSegment creates a new version while keeping existing efforts on
@@ -52,13 +53,13 @@ func (h *Handler) ReverseSegment(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, database.ErrSegmentNotAuthorized):
 			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not owner", r.URL.Path)
 		case errors.Is(err, database.ErrSegmentChanged):
-			httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "segment_changed", r.URL.Path)
+			httputil.WriteProblem(w, http.StatusConflict, "Conflict", publicerr.Text(err), "segment_changed", r.URL.Path)
 		case errors.Is(err, database.ErrSegmentVersionsReadOnly):
-			httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), "segment_versions_read_only", r.URL.Path)
+			httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), "segment_versions_read_only", r.URL.Path)
 		case errors.Is(err, database.ErrSegmentStateRequired), errors.Is(err, database.ErrSegmentValidation):
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 		case errors.Is(err, database.ErrLapSegmentCannotBeReversed):
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		default:
 			if writeSegmentLockConflictError(w, r, err) {
 				return

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 type EmailTemplateKey string
@@ -222,7 +223,7 @@ func (s *EmailTemplateStore) GetEffective(ctx context.Context, key EmailTemplate
 	if s != nil && s.db != nil {
 		var tpl EmailTemplate
 		var updatedAt time.Time
-		err := s.db.Pool.QueryRow(ctx,
+		err := s.db.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Settings),
 			`SELECT key, subject, html_body, text_body, enabled, updated_at
 			   FROM email_templates
 			  WHERE key = $1 AND locale = $2`,

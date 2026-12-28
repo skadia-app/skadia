@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) visibleSegmentForResults(w http.ResponseWriter, r *http.Request, id, userID string) *model.Segment {
@@ -98,7 +99,7 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 	})
 	if err != nil {
 		if errors.Is(err, database.ErrSegmentValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		if errors.Is(err, database.ErrSegmentNotFound) {

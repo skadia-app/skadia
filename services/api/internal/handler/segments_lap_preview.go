@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -85,7 +86,7 @@ func (h *Handler) PreviewLapCourse(w http.ResponseWriter, r *http.Request) {
 	}
 	preview, err := h.previewLapCourse(r.Context(), activity, req)
 	if errors.Is(err, database.ErrSegmentValidation) {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if err != nil {

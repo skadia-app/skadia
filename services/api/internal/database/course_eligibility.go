@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -178,10 +179,16 @@ func (db *DB) RebuildSegmentCourseEligibilityProjectionTx(ctx context.Context, t
 		return fmt.Errorf("load segment versions for course eligibility projection: %w", err)
 	}
 
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(ctx context.Context) error {
+		return projectCourseEligibility(ctx, tx, segmentID, snapshots)
+	})
+}
+
+func projectCourseEligibility(ctx context.Context, tx pgx.Tx, segmentID string, snapshots []segmentCourseEligibilitySnapshot) error {
 	if _, err := tx.Exec(ctx, `
-		DELETE FROM target_course_eligibility_projection
-		WHERE target_kind = 'segment' AND target_id = $1
-	`, segmentID); err != nil {
+  DELETE FROM target_course_eligibility_projection
+  WHERE target_kind = 'segment' AND target_id = $1
+ `, segmentID); err != nil {
 		return fmt.Errorf("delete course eligibility projection rows: %w", err)
 	}
 
@@ -655,6 +662,9 @@ func courseEligibilityProjectionKey(activityTraitBucketKey, policyKey string, po
 // usually none. Every change of a segment comes through here, and writing a row
 // locks it for all other segments until the transaction ends.
 func rebuildActivityTraitProjectionTx(ctx context.Context, tx pgx.Tx) error {
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(ctx context.Context) error { return writeActivityTraits(ctx, tx) })
+}
+func writeActivityTraits(ctx context.Context, tx pgx.Tx) error {
 	buckets, err := json.Marshal(sport.ActivityTraitBuckets())
 	if err != nil {
 		return fmt.Errorf("marshal activity traits: %w", err)

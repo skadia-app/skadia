@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -252,7 +253,7 @@ func (h *Handler) SuggestRoutes(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteProblem(w, suggestErr.Status, suggestErr.Title, suggestErr.Detail, suggestErr.Code, r.URL.Path)
 			return
 		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Routing Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Routing Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, resp)

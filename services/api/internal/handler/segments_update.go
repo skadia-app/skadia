@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -57,7 +58,7 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, database.ErrUnsupportedNewVersion) {
-			httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), "unsupported_field", r.URL.Path)
+			httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), "unsupported_field", r.URL.Path)
 			return
 		}
 		if invalid, ok := errors.AsType[database.InvalidSegmentField](err); ok {
@@ -68,7 +69,7 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, database.ErrSegmentStateRequired) || errors.Is(err, database.ErrSegmentValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("update segment failed", "error", err)
@@ -162,7 +163,7 @@ func writeSegmentVersionMutationError(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if errors.Is(err, database.ErrSegmentStateRequired) || errors.Is(err, database.ErrSegmentValidation) {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if writeSegmentLockConflictError(w, r, err) {
@@ -331,11 +332,11 @@ type segmentVersionNotRemovableProblem struct {
 // was refused or needs an answer first. It reports whether it did.
 func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error) bool {
 	if errors.Is(err, database.ErrSegmentChanged) {
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "segment_changed", r.URL.Path)
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", publicerr.Text(err), "segment_changed", r.URL.Path)
 		return true
 	}
 	if errors.Is(err, database.ErrSegmentVersionsReadOnly) {
-		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), "segment_versions_read_only", r.URL.Path)
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), "segment_versions_read_only", r.URL.Path)
 		return true
 	}
 	if startErr, ok := errors.AsType[*database.SegmentVersionStartInvalidError](err); ok {

@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) GetSportColors(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +43,7 @@ func (h *Handler) PatchSportColors(w http.ResponseWriter, r *http.Request) {
 func writeSportColors(w http.ResponseWriter, r *http.Request, colors map[string]string, err error) {
 	switch {
 	case errors.Is(err, model.ErrInvalidSportColors):
-		httputil.WriteError(w, http.StatusBadRequest, "Invalid sport colors", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Invalid sport colors", publicerr.Text(err), r.URL.Path)
 	case errors.Is(err, pgx.ErrNoRows):
 		httputil.WriteError(w, http.StatusUnauthorized, "Unauthorized", "account unavailable", r.URL.Path)
 	case err != nil:

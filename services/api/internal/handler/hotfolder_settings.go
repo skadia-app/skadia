@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -77,7 +78,7 @@ var errHotfolderManaged = errors.New("hotfolder settings are managed by the admi
 func (h *Handler) saveUserFileSettings(w http.ResponseWriter, r *http.Request, userID string, enabled *bool, schema string) bool {
 	err := h.writeUserFileSettings(r.Context(), userID, enabled, schema)
 	if errors.Is(err, errHotfolderManaged) {
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", publicerr.Text(err), r.URL.Path)
 		return false
 	}
 	if httputil.HandleDBErr(w, r, err, "user not found") {

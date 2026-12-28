@@ -26,6 +26,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -209,7 +210,7 @@ func (h *Handler) GetOSMRegionStatus(w http.ResponseWriter, r *http.Request) {
 		       data_date, replication_url, last_updated_at
 		FROM osm_import_regions ORDER BY continent, label`)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	defer rows.Close()
@@ -358,7 +359,7 @@ func (h *Handler) SearchAddress(w http.ResponseWriter, r *http.Request) {
 	svc := geosearch.NewService(cfg)
 	result, err := svc.Search(r.Context(), opts)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, result)
@@ -577,7 +578,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	// cannot run beside an import, an update or another geodata job.
 	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "osm_enrichment", nil, &entityName, 100)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if busy {

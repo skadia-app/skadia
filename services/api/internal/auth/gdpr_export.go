@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // querier abstracts pgx.Tx and pgxpool.Pool so that exportTable can work
@@ -304,7 +306,7 @@ func introspectAllTables(ctx context.Context, pool querier, tables []string) (ma
 		cols, err := introspectColumns(ctx, pool, table)
 		if err != nil {
 			slog.Error("gdpr export: introspect columns failed", "table", table, "error", err)
-			errs = append(errs, exportTableError{Table: table, Error: err.Error()})
+			errs = append(errs, exportTableError{Table: table, Error: publicerr.Text(err)})
 			continue
 		}
 		if len(cols) == 0 {

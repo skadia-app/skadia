@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // gdprExportTableSpec describes one table to export: ZIP path, source table
@@ -159,7 +161,7 @@ func (h *Handler) exportAllTables(ctx context.Context, zw *zip.Writer, tx querie
 		// from an errored export is misleading: the importer should treat the
 		// table as missing (incomplete_tables list) rather than as "X rows".
 		if err != nil {
-			errs = append(errs, exportTableError{Table: t.table, Error: err.Error()})
+			errs = append(errs, exportTableError{Table: t.table, Error: publicerr.Text(err)})
 		} else if n > 0 {
 			counts[t.table] = n
 		}
@@ -169,7 +171,7 @@ func (h *Handler) exportAllTables(ctx context.Context, zw *zip.Writer, tx querie
 	for _, table := range healthTables {
 		n, err := exportTable(ctx, zw, tx, fmt.Sprintf("data/health/%s.json", table), table, "user_id = $1", colCache[table], userID)
 		if err != nil {
-			errs = append(errs, exportTableError{Table: table, Error: err.Error()})
+			errs = append(errs, exportTableError{Table: table, Error: publicerr.Text(err)})
 		} else if n > 0 {
 			counts[table] = n
 		}

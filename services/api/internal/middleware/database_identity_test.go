@@ -138,3 +138,14 @@ func TestDatabaseIdentityDevAuthRoute(t *testing.T) {
 		t.Fatalf("handler calls = %d, status = %d", called, rec.Code)
 	}
 }
+
+func TestLinkIdentity(t *testing.T) {
+	pool, _ := strict.Open(t)
+	req := httptest.NewRequest(http.MethodGet, "/public?link_token=example", nil)
+	DatabaseIdentity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var digest string
+		if err := pool.QueryRow(r.Context(), "SELECT current_setting('app.link_token_hash')").Scan(&digest); err != nil || digest != HashObjectAccessLinkToken("example") {
+			t.Fatal(digest, err)
+		}
+	})).ServeHTTP(httptest.NewRecorder(), req)
+}

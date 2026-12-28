@@ -155,11 +155,13 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	if err := ValidateSQL(sql); err != nil {
 		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
+	if err := a.db.Accounts.CheckAccount(ctx, userID); err != nil {
+		return nil, false, err
+	}
 	if err := a.checkCurrentSources(ctx, sql, userID); err != nil {
 		return nil, false, err
 	}
 
-	ctx = dbaccount.FreeSQL(ctx)
 	tx, err := a.db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, false, err
@@ -171,7 +173,7 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	}
 	// Set RLS context BEFORE switching to skadia_sql_agent so
 	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return nil, false, fmt.Errorf("set local rls context: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.sql_agent_areas', $1, true)", sqlAreaSetting(areas)); err != nil {

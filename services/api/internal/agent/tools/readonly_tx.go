@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // readonlyPool returns the pool of the read-only role, under which row-level
@@ -57,7 +58,7 @@ func withReadonlyPoolUserTxOptions(ctx context.Context, pool *pgxpool.Pool, user
 	}
 	defer tx.Rollback(ctx)
 	if trimmed := strings.TrimSpace(userID); trimmed != "" {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", trimmed); err != nil {
+		if err := dbaccount.SetAccount(ctx, tx, trimmed); err != nil {
 			return fmt.Errorf("set local rls context: %w", err)
 		}
 	}

@@ -12,7 +12,7 @@ import (
 // userID is a column or parameter that is not null. The deleted accounts are
 // read once per query, not per row.
 func AccountNotDeletedSQL(userID string) string {
-	return userID + ` NOT IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)`
+	return userID + ` NOT IN (SELECT id FROM public.skadia_accounts WHERE deleted_at IS NOT NULL)`
 }
 
 // NoDeletedAccountSQL is AccountNotDeletedSQL for a column that may be null,

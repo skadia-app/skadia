@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -67,6 +68,9 @@ func (l activeJobLists) sorted() []database.BackgroundJob {
 	jobs := []database.BackgroundJob{}
 	for _, source := range database.JobSources {
 		jobs = append(jobs, l[source]...)
+	}
+	for i := range jobs {
+		jobs[i].Error = publicerr.Stored(jobs[i].Error)
 	}
 	sortActiveJobs(jobs)
 	return jobs
@@ -135,4 +139,16 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 		"jobs":                lists.sorted(),
 		"pending_enrichments": pending,
 	})
+}
+
+func jobRegistered(w http.ResponseWriter, r *http.Request, created bool, err error) bool {
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", publicerr.Text(err), r.URL.Path)
+		return false
+	}
+	if !created {
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+		return false
+	}
+	return true
 }

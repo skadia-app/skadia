@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // Only verified recordings may supply metadata or stream fields. Keep their
@@ -180,7 +181,7 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 		if errors.Is(lockErr, database.ErrNotFound) {
 			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", missing, fusionCodeSourceMissing, r.URL.Path)
 		} else if errors.Is(lockErr, database.ErrFusionSourceGroupChanged) {
-			writeFusionConflict(w, r, fusionCodeSourcesChanged, lockErr.Error())
+			writeFusionConflict(w, r, fusionCodeSourcesChanged, publicerr.Text(lockErr))
 		} else if dbErr, ok := errors.AsType[*pgconn.PgError](lockErr); ok && dbErr.Code == "55P03" {
 			writeFusionConflict(w, r, fusionCodeBusy, busy)
 		} else {

@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 
 	"github.com/go-chi/chi/v5"
@@ -165,7 +166,7 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	duration := time.Since(start)
 
 	if err != nil {
-		failure := routeFailure{Status: "error", Error: err.Error()}
+		failure := routeFailure{Status: "error", Error: publicerr.Text(err)}
 		if errors.Is(err, routing.ErrNoRoute) {
 			failure.Status = routeStatusNoRoute
 		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

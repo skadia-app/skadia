@@ -129,7 +129,7 @@ func deleteUserRoutePublicationsTx(ctx context.Context, tx pgx.Tx, userID string
 	return nil
 }
 
-func deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
+func transferSharedVersionsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
 	// Versions and their efforts stay with the segment owner. Versions
 	// of the account's own segments cascade with the deletion below.
 	if _, err := tx.Exec(ctx, `
@@ -142,6 +142,10 @@ func deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, 
 		return fmt.Errorf("GDPR: transfer segment versions to owners: %w", err)
 	}
 
+	return nil
+}
+
+func deleteUserRouteDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recordPurgeFailure func(phase, errMsg string)) error {
 	// segments: created_by REFERENCES users(id) — NO ACTION. Hard fail if
 	// this DELETE errors out — without it, the final DELETE FROM users will
 	// fail with FK violation.

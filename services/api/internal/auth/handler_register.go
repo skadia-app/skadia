@@ -299,7 +299,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 		ctx, cancel := context.WithTimeout(h.shutdownCtx, 30*time.Second)
 		defer cancel()
 
-		user, err := h.DB.GetUserByEmail(ctx, email)
+		user, err := h.DB.GetSignInUserByEmail(ctx, email)
 		if err != nil || user.Email == nil || user.EmailVerified {
 			return
 		}
@@ -320,7 +320,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 			slog.Error("resend-verification-email: generate token failed", "error", err)
 			return
 		}
-		if err := h.DB.CreateEmailToken(ctx, uuid.MustParse(user.ID), HashToken(token), "verification",
+		if err := h.DB.CreateEmailToken(dbaccount.As(ctx, user.ID), uuid.MustParse(user.ID), HashToken(token), "verification",
 			time.Now().Add(24*time.Hour)); err != nil {
 			slog.Error("resend-verification-email: create email token failed", "error", err)
 			return

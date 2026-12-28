@@ -12,6 +12,7 @@ import (
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) ListServiceEvents(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +140,7 @@ func writeServiceIntervalError(w http.ResponseWriter, r *http.Request, action st
 	switch {
 	case writeWorkshopConflict(w, r, err):
 	case errors.Is(err, database.ErrServiceInterval):
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 	case errors.Is(err, database.ErrComponentNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 	default:

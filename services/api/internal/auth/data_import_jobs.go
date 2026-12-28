@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) insertSingleImportUploadJob(ctx context.Context, jobID, userID string, reservedBytes int64, expiresAt time.Time) error {
@@ -91,7 +92,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		slog.Error("data import job: open source failed", "job_id", jobID, "error", err)
 		if _, dbErr := h.DB.Pool.Exec(ctx,
 			`UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW(), finished_at = NOW() WHERE id = $1`,
-			jobID, fmt.Sprintf("open source: %s", err.Error())); dbErr != nil {
+			jobID, fmt.Sprintf("open source: %s", publicerr.Text(err))); dbErr != nil {
 			// Log but don't abort — import is more important than status tracking.
 			slog.Warn("data import job: failed to set status=failed", "job_id", jobID, "error", dbErr)
 		}
@@ -158,7 +159,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		slog.Error("data import job failed", "job_id", jobID, "error", err)
 		if _, dbErr := h.DB.Pool.Exec(ctx,
 			`UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW(), finished_at = NOW() WHERE id = $1`,
-			jobID, err.Error()); dbErr != nil {
+			jobID, publicerr.Text(err)); dbErr != nil {
 			// Log but don't abort — import is more important than status tracking.
 			slog.Warn("data import job: failed to set status=failed", "job_id", jobID, "error", dbErr)
 		}

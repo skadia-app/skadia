@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -100,7 +101,7 @@ func checkLibraryDir(ctx context.Context, tx pgx.Tx, dirs shadowfs.LibraryDirs, 
 	}
 	if uuidShapeRegex.MatchString(name) {
 		var clash bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND id<>$2)`, name, userID).Scan(&clash); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.skadia_accounts WHERE id=$1 AND id<>$2)`, name, userID).Scan(&clash); err != nil {
 			return "", "", err
 		}
 		if clash {

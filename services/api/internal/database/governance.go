@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -666,6 +667,17 @@ func rebuildGovernanceActorTargetProjectionTx(ctx context.Context, tx pgx.Tx, sc
 func rebuildGovernanceTargetRightsTx(ctx context.Context, tx pgx.Tx, targetsSQL string, args ...any) error {
 	if err := lockGovernanceDerivationTx(ctx, tx); err != nil {
 		return err
+	}
+	if dbaccount.Bound(tx) {
+		_, err := tx.Exec(ctx, `
+  SELECT public.skadia_refresh_target_rights(
+   array_agg(target_kind ORDER BY target_kind, target_id),
+   array_agg(target_id ORDER BY target_kind, target_id))
+  FROM (`+targetsSQL+`) named`, args...)
+		if err != nil {
+			return fmt.Errorf("derive governance rights: %w", err)
+		}
+		return nil
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM governance_actor_target_projection gatp

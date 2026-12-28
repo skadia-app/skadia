@@ -259,10 +259,7 @@ func (e *Engine) runInstanceWithRecorder(ctx context.Context, def *Definition, r
 	if !write {
 		return
 	}
-	text := truncate(err.Error(), 2000)
-	if out := classify(err, panicked, rctx); out.code != "" {
-		text = out.code
-	}
+	text := classify(err, panicked, rctx).errorText()
 	if ierr := record(text); ierr != nil {
 		slog.Warn("tasks: recording failed instance run failed", "task", def.Key, "error", ierr)
 		return

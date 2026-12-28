@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // isTransientPgError reports whether a postgres error is the kind that may
@@ -56,7 +57,7 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 	// connection, and a generic plan would make TimescaleDB decompress nearly
 	// every compressed chunk of activity_streams or health_monitoring_samples
 	// instead of deleting this user's batches (see forceCustomPlanTx).
-	execDelete := func(sql string, args ...any) error {
+	execDelete := func(shared bool, sql string, args ...any) error {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
@@ -65,20 +66,26 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		if err := configureAccountPurgeTx(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		execute := func(ctx context.Context) error { _, err := tx.Exec(ctx, sql, args...); return err }
+		if shared {
+			err = dbaccount.InSystem(ctx, tx, dbaccount.Removal, execute)
+		} else {
+			err = execute(ctx)
+		}
+		if err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
 	}
 
-	retryDelete := func(name, sql string, args ...any) {
+	retryDelete := func(shared bool, name, sql string, args ...any) {
 		if ctx.Err() != nil {
 			return // reported once, below
 		}
 		const maxAttempts = 3
 		var lastErr error
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			if err := execDelete(sql, args...); err != nil {
+			if err := execDelete(shared, sql, args...); err != nil {
 				lastErr = err
 				if !isTransientPgError(err) || attempt == maxAttempts {
 					break
@@ -108,7 +115,7 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		return nil, nil, []string{err.Error()}
 	}
 	if len(actIDs) > 0 {
-		retryDelete("activity_streams",
+		retryDelete(false, "activity_streams",
 			`DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
 	}
 
@@ -119,10 +126,10 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 			slog.Error("GDPR: detect target_course_eligibility_projection failed", "error", err)
 			phase1Errors = append(phase1Errors, fmt.Sprintf("target_course_eligibility_projection: %s", err))
 		} else if hasCourseEligibilityProjection {
-			retryDelete("target_course_eligibility_projection",
+			retryDelete(true, "target_course_eligibility_projection",
 				`DELETE FROM target_course_eligibility_projection WHERE target_id = ANY($1)`, segIDs)
 		}
-		retryDelete("segment_efforts(by_segment)",
+		retryDelete(true, "segment_efforts(by_segment)",
 			`DELETE FROM segment_efforts WHERE segment_id = ANY($1)`, segIDs)
 		var hasLegacySubtypeHints bool
 		if err := conn.QueryRow(ctx,
@@ -130,7 +137,7 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 			slog.Error("GDPR: detect segments_legacy_sub_type_hints failed", "error", err)
 			phase1Errors = append(phase1Errors, fmt.Sprintf("segments_legacy_sub_type_hints: %s", err))
 		} else if hasLegacySubtypeHints {
-			retryDelete("segments_legacy_sub_type_hints",
+			retryDelete(false, "segments_legacy_sub_type_hints",
 				`DELETE FROM segments_legacy_sub_type_hints WHERE segment_id = ANY($1)`, segIDs)
 		}
 	}
@@ -139,7 +146,7 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		// the owner of each segment, whose counting refresh updates them, with one
 		// row per segment so that it works through many in batches. The changes
 		// recorded for the account itself go with it.
-		retryDelete("segment_efforts(by_activity)", `
+		retryDelete(true, "segment_efforts(by_activity)", `
 			WITH gone AS (
 				DELETE FROM segment_efforts WHERE activity_id = ANY($1) RETURNING segment_id
 			)
@@ -150,11 +157,11 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 	}
 
 	for _, table := range HealthHypertables {
-		retryDelete(table,
+		retryDelete(false, table,
 			fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize()), userID)
 	}
 	for _, table := range HealthRegularTables {
-		retryDelete(table,
+		retryDelete(false, table,
 			fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize()), userID)
 	}
 

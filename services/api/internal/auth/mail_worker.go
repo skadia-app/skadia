@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 const emailRunningJobTimeout = 15 * time.Minute
@@ -26,6 +28,7 @@ func (w *EmailWorker) ProcessOnce(ctx context.Context) error {
 	if w == nil || w.mailer == nil || w.mailer.outbox == nil {
 		return fmt.Errorf("email worker is not fully configured")
 	}
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	now := time.Now()
 	if err := w.mailer.outbox.ExpirePending(ctx, now); err != nil {
 		return err

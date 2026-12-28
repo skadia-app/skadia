@@ -8,6 +8,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/backfill"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -50,12 +51,7 @@ func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *htt
 		&entityName,
 		int64(candidates),
 	)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
-		return
-	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	if !jobRegistered(w, r, created, err) {
 		return
 	}
 
@@ -71,7 +67,7 @@ func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *htt
 		})
 		if runErr != nil {
 			slog.Error("activity enrichments backfill failed", "job_id", jobID, "error", runErr)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, runErr.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, publicerr.Text(runErr))
 			return
 		}
 		_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -96,6 +92,6 @@ func (h *Handler) writeActivityEnrichmentsBackfillError(w http.ResponseWriter, r
 		})
 	default:
 		slog.Error("activity enrichments backfill preflight failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 	}
 }

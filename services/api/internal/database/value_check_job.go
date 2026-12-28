@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -413,7 +414,7 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 		return fail("invalid user")
 	}
 	if err := params.normalize(job.UserID); err != nil {
-		return fail(err.Error())
+		return fail(publicerr.Text(err))
 	}
 
 	counts, ok, err := ValueCheckCountsFromMetadata(job.Metadata)

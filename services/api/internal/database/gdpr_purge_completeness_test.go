@@ -14,7 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // The purge test stores one row of an account in every table that names users
@@ -353,7 +355,8 @@ func seedPurgeAccount(t *testing.T, pool *pgxpool.Pool, tables map[string]*seedT
 // account existed and after its purge, while a second account stays.
 func TestPurgeLeavesNothingOfTheAccount(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &DB{Pool: pool}
+	program, sw := strict.Open(t)
+	db := &DB{Pool: program, Accounts: sw}
 	tables := loadSeedTables(t, pool)
 	empty := storedRows(t, pool, tables)
 	purge := func(user string) {
@@ -362,8 +365,8 @@ func TestPurgeLeavesNothingOfTheAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The generated file registrations have no physical objects.
-		if err := db.DeleteUserData(t.Context(), user, func(ctx context.Context, id string) error {
-			_, err := pool.Exec(ctx, `DELETE FROM user_files WHERE user_id=$1`, id)
+		if err := db.DeleteUserData(dbaccount.As(t.Context(), user), user, func(ctx context.Context, id string) error {
+			_, err := program.Exec(ctx, `DELETE FROM user_files WHERE user_id=$1`, id)
 			return err
 		}); err != nil {
 			t.Fatal(err)

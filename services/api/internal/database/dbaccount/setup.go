@@ -37,7 +37,7 @@ func MapStructure(ctx context.Context) context.Context {
 	return markLogin(ctx, structureLogin)
 }
 
-// FreeSQL retains the separate reader login for transaction-local SQL scopes.
+// FreeSQL marks the account-free connection probe of the separate reader login.
 func FreeSQL(ctx context.Context) context.Context { return markLogin(ctx, sqlLogin) }
 
 func (s *Switch) InstallSetup(cfg *pgxpool.Config) error    { return s.installLogin(cfg, setupLogin) }
@@ -49,24 +49,32 @@ func (s *Switch) installLogin(cfg *pgxpool.Config, login string) error {
 		return err
 	}
 	cfg.PrepareConn = func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+		st, err := s.requireSession(conn)
+		if err != nil {
+			return false, err
+		}
+		st.reader = false
 		want := wanted(ctx)
-		if want.base != login {
+		// An identified caller uses the reader login as-is. The transaction
+		// sets its local account, and the original context stays valid for
+		// callbacks and for follow-up reads on the application pool.
+		reader := login == sqlLogin && want.account != "" && want.account == want.origin && !want.login() && !want.system() && want.err == nil
+		if want.base != login && !reader {
 			if login == sqlLogin && want != (identity{}) {
 				s.report("expected reader login")
 				return true, ErrIdentity
 			}
 			return s.prepare(ctx, conn)
 		}
-		st, err := s.requireSession(conn)
-		if err != nil {
-			return false, err
-		}
-		if st.bound.base != "" && st.bound != want {
+		// Dedicated logins bind the account only inside a transaction.
+		// Reset a prior role only when this pool actually installed one.
+		if st.bound.base != "" {
 			if err := s.bind(ctx, conn, identity{}, false); err != nil {
 				return false, err
 			}
 		}
-		st.bound, st.current, st.ready = want, want, true
+		st.reader = login == sqlLogin
+		st.bound, st.current, st.ready = identity{}, want, true
 		return true, nil
 	}
 	return nil

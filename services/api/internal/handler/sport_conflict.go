@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // invalidSportTupleCode marks a resolve request whose sport tuple is unknown
@@ -52,7 +53,7 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.DB.ResolveSportConflictWithResult(r.Context(), activityID, userID, resolution)
 	if errors.Is(err, database.ErrInvalidSportConflictResolution) {
-		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), invalidSportTupleCode, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), invalidSportTupleCode, r.URL.Path)
 		return
 	}
 	if err != nil {

@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type outcomeKind int
@@ -110,7 +112,7 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 			return outcome{kind: outcomeFailed, code: code}
 		}
 	}
-	return outcome{kind: outcomeFailed, text: runErr.Error(), permanent: IsPermanent(runErr), notified: IsNotified(runErr)}
+	return outcome{kind: outcomeFailed, text: publicerr.Text(runErr), permanent: IsPermanent(runErr), notified: IsNotified(runErr)}
 }
 
 // runInfo is what completion knows about the run row it ended.

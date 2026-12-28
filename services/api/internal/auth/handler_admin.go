@@ -121,23 +121,30 @@ LIMIT $3 OFFSET $4`
 	})
 }
 
+func managementUserID(w http.ResponseWriter, r *http.Request) string {
+	id := chi.URLParam(r, "id")
+	if _, err := uuid.Parse(id); err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+		return ""
+	}
+	return id
+}
+
 // AdminActivateUser handles POST /admin/users/{id}/activate.
 func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(userID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	userID := managementUserID(w, r)
+	if userID == "" {
 		return
 	}
 
-	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
-	if err := h.DB.SetUserActive(adminCtx, userID, true); err != nil {
+	if err := h.DB.SetUserActive(r.Context(), userID, true); err != nil {
 		slog.Error("admin activate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
 	// Revoke existing tokens so fresh JWT claims are issued on next login.
-	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
+	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
 		slog.Warn("admin activate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
@@ -150,9 +157,8 @@ func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
 
 // AdminDeactivateUser handles POST /admin/users/{id}/deactivate.
 func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(userID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	userID := managementUserID(w, r)
+	if userID == "" {
 		return
 	}
 
@@ -162,15 +168,14 @@ func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
-	if err := h.DB.SetUserActive(adminCtx, userID, false); err != nil {
+	if err := h.DB.SetUserActive(r.Context(), userID, false); err != nil {
 		slog.Error("admin deactivate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
 	// Revoke all tokens to force immediate logout.
-	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
+	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
 		slog.Warn("admin deactivate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
@@ -192,9 +197,8 @@ type adminSessionEntry struct {
 
 // AdminListUserSessions handles GET /admin/users/{id}/sessions.
 func (h *Handler) AdminListUserSessions(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(userID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	userID := managementUserID(w, r)
+	if userID == "" {
 		return
 	}
 
@@ -211,8 +215,7 @@ func (h *Handler) AdminListUserSessions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
-	rows, err := h.DB.Pool.Query(adminCtx,
+	rows, err := h.DB.Pool.Query(r.Context(),
 		`SELECT family_id, user_agent, ip_address::text, created_at, expires_at, revoked
 		 FROM refresh_tokens WHERE user_id = $1
 		 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
@@ -245,14 +248,12 @@ func (h *Handler) AdminListUserSessions(w http.ResponseWriter, r *http.Request) 
 
 // AdminRevokeUserSessions handles POST /admin/users/{id}/revoke-sessions.
 func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(userID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	userID := managementUserID(w, r)
+	if userID == "" {
 		return
 	}
 
-	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
-	if err := h.DB.RevokeAllUserTokens(adminCtx, userID); err != nil {
+	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
 		slog.Error("admin revoke user sessions failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
@@ -269,9 +270,8 @@ func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request
 //  1. Set a temporary password directly (must_change_password=true, all tokens revoked).
 //  2. Send a password-reset email via SMTP.
 func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
-	targetID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(targetID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	targetID := managementUserID(w, r)
+	if targetID == "" {
 		return
 	}
 
@@ -284,7 +284,7 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetUser, err := h.DB.GetUserByID(r.Context(), targetID)
+	targetUser, err := h.managementTarget(r.Context(), targetID)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "user_not_found"})
 		return
@@ -409,8 +409,7 @@ func (h *Handler) AdminAuditLog(w http.ResponseWriter, r *http.Request) {
 		to = &t
 	}
 
-	adminCtx := dbaccount.System(r.Context(), dbaccount.Admin)
-	entries, total, err := h.DB.GetAuditLog(adminCtx, eventType, userID, from, to, limit, offset)
+	entries, total, err := h.DB.GetAuditLog(r.Context(), eventType, userID, from, to, limit, offset)
 	if err != nil {
 		slog.Error("admin audit log query failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -454,9 +453,8 @@ func (h *Handler) countOtherActiveAdmins(ctx context.Context, tx pgx.Tx, userID 
 // Promotes or demotes a user's admin status.
 // Request body: {"is_admin": true|false}
 func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
-	targetID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(targetID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	targetID := managementUserID(w, r)
+	if targetID == "" {
 		return
 	}
 	var req struct {
@@ -544,9 +542,8 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 // Soft-deletes a user after username confirmation.
 // Request body: {"confirm": "<username>"}
 func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
-	targetID := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(targetID); err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_user_id"})
+	targetID := managementUserID(w, r)
+	if targetID == "" {
 		return
 	}
 	var req struct {
@@ -565,7 +562,7 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "cannot_delete_self"})
 		return
 	}
-	target, err := h.DB.GetUserByID(r.Context(), targetID)
+	target, err := h.managementTarget(r.Context(), targetID)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "user_not_found"})
 		return
@@ -633,7 +630,7 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 // notifyAdminsNewRegistration emails all active admins about a pending approval request.
 // Must be called in a goroutine — uses shutdownCtx so the query is cancelled on shutdown.
 func (h *Handler) notifyAdminsNewRegistration(user *model.User) {
-	rows, err := h.DB.Pool.Query(h.shutdownCtx,
+	rows, err := h.DB.Pool.Query(dbaccount.System(h.shutdownCtx, dbaccount.Admin),
 		`SELECT email, COALESCE(locale, '') FROM users WHERE is_admin = true AND is_active = true AND email IS NOT NULL AND deleted_at IS NULL`)
 	if err != nil {
 		slog.Warn("notifyAdminsNewRegistration: query admins failed", "error", err)
@@ -660,4 +657,10 @@ func (h *Handler) notifyAdminsNewRegistration(user *model.User) {
 	for _, admin := range admins {
 		h.Mailer.SendAdminApprovalNeeded(user.ID, admin.email, admin.locale, user.Username, *user.Email)
 	}
+}
+
+func (h *Handler) managementTarget(ctx context.Context, id string) (*model.User, error) {
+	var u model.User
+	err := h.DB.Pool.QueryRow(ctx, `SELECT username,email,is_admin,COALESCE(locale,'en') FROM users WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&u.Username, &u.Email, &u.IsAdmin, &u.Locale)
+	return &u, err
 }

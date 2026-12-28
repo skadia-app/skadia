@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // workshopProblem extends the problem body with the reason a change needs
@@ -68,7 +69,7 @@ func workshopAnswerFor(err error) (workshopAnswer, bool) {
 	case errors.Is(err, database.ErrWorkshopInvalid):
 		reason, issues := database.WorkshopViolation(err)
 		return workshopAnswer{status: http.StatusUnprocessableEntity, code: "workshop_invalid", title: "Invalid equipment change",
-			detail: err.Error(), reason: reason, issues: issues, details: database.WorkshopViolationDetails(err)}, true
+			detail: publicerr.Text(err), reason: reason, issues: issues, details: database.WorkshopViolationDetails(err)}, true
 	}
 	return workshopAnswer{}, false
 }
