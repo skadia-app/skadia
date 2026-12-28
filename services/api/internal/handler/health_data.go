@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // ── Mobile Health Data Ingest ────────────────────────────────────────────────
@@ -251,7 +252,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := save(); err != nil {
 		if errors.Is(err, database.ErrIncompleteSleep) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("health ingest failed", "type", req.Type, "error", err)
@@ -397,7 +398,7 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 // another source holds the value and the client may ask to replace it.
 func writeHealthEntryError(w http.ResponseWriter, r *http.Request, what string, err error) {
 	if errors.Is(err, database.ErrHealthConflict) {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusConflict, "Conflict", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	slog.Error("create "+what+" failed", "error", err)

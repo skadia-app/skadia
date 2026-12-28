@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -414,7 +415,7 @@ func (h *Handler) RecomputeAllTSS(w http.ResponseWriter, r *http.Request) {
 
 	jobID, created, err := h.startLoadRecompute(r.Context(), userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if !created {

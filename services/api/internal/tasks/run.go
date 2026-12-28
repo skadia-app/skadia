@@ -49,10 +49,7 @@ func (e *Engine) startRun(cr claimedRun) {
 		guardCancel()
 		<-guardDone
 
-		out := classify(runErr, panicked, ctx)
-		if out.kind == outcomeFailed && out.code == "" {
-			slog.Warn("tasks: run failed", "task", cr.def.Key, "job_id", cr.jobID, "error", runErr)
-		}
+		out := cr.outcome(ctx, runErr, panicked)
 		meta := map[string]any{}
 		// A live worker that fenced itself can still complete its job. A
 		// peer ending an orphan uses the same error code without this mark.
@@ -74,6 +71,14 @@ func (e *Engine) startRun(cr claimedRun) {
 			meta:           meta,
 		})
 	})
+}
+
+func (cr claimedRun) outcome(ctx context.Context, runErr error, panicked bool) outcome {
+	out := classify(runErr, panicked, ctx)
+	if out.kind == outcomeFailed && out.code == "" {
+		slog.Warn("tasks: run failed", "task", cr.def.Key, "job_id", cr.jobID, "error", runErr)
+	}
+	return out
 }
 
 // run passes the claimed run's metadata and established owner to its callback.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -136,13 +137,13 @@ func writePlannedChangeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, geodata.ErrInvalidDate):
 		writeGeodataInvalid(w, "date must be a day as YYYY-MM-DD")
 	case errors.Is(err, geodata.ErrPlannedChangeExists):
-		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeExists, err.Error(), nil)
+		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeExists, publicerr.Text(err), nil)
 	case errors.Is(err, geodata.ErrPlannedChangeNotFound):
-		httputil.WriteMachineError(w, http.StatusNotFound, geodata.CodePlannedChangeNotFound, err.Error(), nil)
+		httputil.WriteMachineError(w, http.StatusNotFound, geodata.CodePlannedChangeNotFound, publicerr.Text(err), nil)
 	case errors.Is(err, geodata.ErrPlannedChangeRunning):
-		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeRunning, err.Error(), nil)
+		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeRunning, publicerr.Text(err), nil)
 	case errors.Is(err, geodata.ErrRunAtInPast):
-		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CodeRunAtInPast, err.Error(), nil)
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CodeRunAtInPast, publicerr.Text(err), nil)
 	default:
 		writeGeodataError(w, r, err)
 	}

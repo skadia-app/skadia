@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) ListSegmentVersionRevisions(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +127,7 @@ func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, database.ErrSegmentNotAuthorized):
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not authorized", r.URL.Path)
 	case errors.Is(err, database.ErrSegmentValidation):
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", publicerr.Text(err), r.URL.Path)
 	default:
 		if writeSegmentLockConflictError(w, r, err) {
 			return

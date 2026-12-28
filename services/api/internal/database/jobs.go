@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // BackgroundJob represents a running or completed background job.
@@ -269,6 +271,7 @@ func (db *DB) CompleteOwnedBackgroundJobWithMetadata(
 	metadata []byte,
 	opts CompleteJobOptions,
 ) error {
+	errorText = publicerr.Text(errors.New(errorText))
 	status := "completed"
 	if failed {
 		status = "failed"
@@ -391,6 +394,7 @@ func (db *DB) GetRunningBackgroundJobID(ctx context.Context, userID, jobType str
 // Runs of the scheduler (task_key set) are left alone: only the scheduler
 // ends them, together with their schedule.
 func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string, failed bool, errorText string, opts CompleteJobOptions) error {
+	errorText = publicerr.Text(errors.New(errorText))
 	status := "completed"
 	if failed {
 		status = "failed"

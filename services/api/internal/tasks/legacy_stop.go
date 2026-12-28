@@ -3,6 +3,8 @@ package tasks
 import (
 	"context"
 	"errors"
+
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // LegacyJobStopCode returns the status code a GoJob worker stores when its
@@ -33,13 +35,10 @@ func knownStopCode(cause error) string {
 }
 
 // LegacyJobErrorText gives a stop code precedence over errors caused by
-// stopping the job. An active job retains its original error message.
+// stopping the job. Active jobs use the public error text.
 func LegacyJobErrorText(ctx context.Context, err error) string {
 	if code := LegacyJobStopCode(ctx); code != "" {
 		return code
 	}
-	if err == nil {
-		return ""
-	}
-	return err.Error()
+	return publicerr.Text(err)
 }

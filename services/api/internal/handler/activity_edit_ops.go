@@ -34,6 +34,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -149,11 +150,11 @@ func writeTrimError(w http.ResponseWriter, r *http.Request, activityID string, e
 	}
 	switch {
 	case errors.Is(err, activityedit.ErrTrimOutsideSplit):
-		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), trimOutsideSplitCode, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), trimOutsideSplitCode, r.URL.Path)
 	case errors.Is(err, activityedit.ErrTrimOutsideWindow):
-		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), trimOutsideWindowCode, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), trimOutsideWindowCode, r.URL.Path)
 	case errors.Is(err, activityedit.ErrTrimBoundsOrder), errors.Is(err, errDraftTrimInvalid):
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 	case errors.Is(err, editor.ErrWindowTooFewPoints):
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "trim window holds fewer than 2 stream points", r.URL.Path)
 	case errors.Is(err, activityedit.ErrAltitudeStateChanged), errors.Is(err, activityedit.ErrOriginalReplaced):
@@ -471,7 +472,7 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		writeSplitInProgress(w, r, inProgress.Split)
 		return
 	case errors.Is(err, database.ErrFusionOperationInProgress):
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), fusionCodeBusy, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", publicerr.Text(err), fusionCodeBusy, r.URL.Path)
 		return
 	case errors.Is(err, errSplitWaitsForElevationChange):
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict",

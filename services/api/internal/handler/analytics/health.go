@@ -7,6 +7,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // healthReadFailed answers a failed read of health values. The cause goes to
@@ -131,7 +132,7 @@ func (h *Handler) GetHRVDFAAlpha1(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// activity_rr_intervals table may not exist yet.
 		httputil.WriteError(w, http.StatusInternalServerError, "R-R Query Failed",
-			err.Error(), r.URL.Path)
+			publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -263,7 +264,7 @@ func (h *Handler) GetActivityGlucose(w http.ResponseWriter, r *http.Request) {
 	points, err := h.DB.GetActivityGlucose(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Glucose Query Failed",
-			err.Error(), r.URL.Path)
+			publicerr.Text(err), r.URL.Path)
 		return
 	}
 

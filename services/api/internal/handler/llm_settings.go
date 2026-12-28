@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // GetLLMConfig returns the full LLM system configuration.
@@ -58,7 +59,7 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 
 	var encKey *string
 	if err := h.prepareLLMSystemConfigUpdate(r.Context(), &update); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -85,7 +86,7 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, database.ErrLLMKeyOriginChanged) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save LLM config", r.URL.Path)

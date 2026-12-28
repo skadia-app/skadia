@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gearcompat"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +198,7 @@ func (h *Handler) UpdateComponentStatus(w http.ResponseWriter, r *http.Request) 
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 			return
 		}
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

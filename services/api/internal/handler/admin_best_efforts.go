@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -55,7 +56,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	jobID, created, err := h.registerJobGuarded(r.Context(), systemUser,
 		"recalc_best_efforts_all", nil, &entityName, 0)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if !created {
@@ -155,7 +156,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			}
 			failedUsers++
 			if firstUserErr == "" {
-				firstUserErr = err.Error()
+				firstUserErr = publicerr.Text(err)
 			}
 			slog.Warn("all-users best-efforts recalc failed for user", "user_id", userID, "error", err)
 		}
@@ -208,7 +209,7 @@ func allUsersBestEffortsErrorText(failedUsers int, firstUserErr string, iterator
 	case failedUsers == 0 && iteratorErr == nil:
 		return ""
 	case failedUsers == 0:
-		return iteratorErr.Error()
+		return publicerr.Text(iteratorErr)
 	}
 
 	userSummary := fmt.Sprintf("%d user recalcs failed; first error: %s", failedUsers, firstUserErr)
@@ -216,7 +217,7 @@ func allUsersBestEffortsErrorText(failedUsers int, firstUserErr string, iterator
 		userSummary = fmt.Sprintf("1 user recalc failed; first error: %s", firstUserErr)
 	}
 	if iteratorErr != nil {
-		return fmt.Sprintf("%s; iteration error: %v", userSummary, iteratorErr)
+		return fmt.Sprintf("%s; iteration error: %v", userSummary, publicerr.Text(iteratorErr))
 	}
 	return userSummary
 }

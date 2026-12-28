@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) GetChainRotation(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +80,7 @@ func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, database.ErrRotationMetric) || errors.Is(err, database.ErrRotationName) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("create chain rotation failed", "error", err)
@@ -140,7 +141,7 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, database.ErrRotationMetric) || errors.Is(err, database.ErrRotationName) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		if errors.Is(err, database.ErrChainRotationNotFound) {

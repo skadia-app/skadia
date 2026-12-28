@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // GetHealthMonitoring returns health monitoring samples with auto-bucketing.
@@ -23,12 +24,12 @@ func (h *Handler) GetHealthMonitoring(w http.ResponseWriter, r *http.Request) {
 	}
 	from, err := time.Parse(time.RFC3339, fromStr)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid from: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid from: "+publicerr.Text(err), r.URL.Path)
 		return
 	}
 	to, err := time.Parse(time.RFC3339, toStr)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid to: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid to: "+publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -80,12 +81,12 @@ func (h *Handler) GetHealthMonitoringDaily(w http.ResponseWriter, r *http.Reques
 	}
 	from, err := time.Parse("2006-01-02", fromStr)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid from: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid from: "+publicerr.Text(err), r.URL.Path)
 		return
 	}
 	to, err := time.Parse("2006-01-02", toStr)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid to: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid to: "+publicerr.Text(err), r.URL.Path)
 		return
 	}
 	results, err := h.DB.GetMonitoringDaily(r.Context(), userID, from, to)

@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +34,7 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	}
 	parts, expectedBytes, err := validateMultipartImportManifest(&manifest, h.Config)
 	if err != nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": publicerr.Text(err)})
 		return
 	}
 	if limit := h.gdprImportStagingQuotaBytes(); limit > 0 && expectedBytes > limit {

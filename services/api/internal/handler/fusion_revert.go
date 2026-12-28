@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // RevertFusion restores the sources of a merged activity and deletes the result.
@@ -143,7 +144,7 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 		return reverted, false
 	}
 	if err := restoreFusionLinksTx(ctx, tx, userID, id, reverted.sourceIDs); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return reverted, false
 	}
 	// The photos of the sources have moved back, so their files are not listed.

@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -396,7 +397,7 @@ func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
 		{geodata.ErrRequestAreaMissing, http.StatusUnprocessableEntity, geodataErrAreaNotFound},
 	} {
 		if errors.Is(err, m.target) {
-			httputil.WriteMachineError(w, m.status, m.code, err.Error(), nil)
+			httputil.WriteMachineError(w, m.status, m.code, publicerr.Text(err), nil)
 			return
 		}
 	}
@@ -1221,7 +1222,7 @@ func (g *GeodataHandler) GetDefaults(w http.ResponseWriter, r *http.Request) {
 // writeNotOffered answers 422 value_not_offered for a policy value this
 // server does not offer.
 func writeNotOffered(w http.ResponseWriter, field, value string, err error) {
-	httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrValueNotOffered, err.Error(),
+	httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrValueNotOffered, publicerr.Text(err),
 		map[string]any{"field": field, "value": value})
 }
 
@@ -1470,7 +1471,7 @@ func (g *GeodataHandler) CleanupIntermediate(w http.ResponseWriter, r *http.Requ
 	}
 	got, err := geodata.RequestIntermediateCleanup(r.Context(), g.DB, g.Volumes.Dirs, req.Kind, confirmed)
 	if errors.Is(err, geodata.ErrUnknownIntermediate) {
-		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, err.Error(),
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, publicerr.Text(err),
 			map[string]any{"kind": req.Kind})
 		return
 	}
@@ -1520,7 +1521,7 @@ func (g *GeodataHandler) WithdrawCleanupIntermediate(w http.ResponseWriter, r *h
 	}
 	ok, err := geodata.WithdrawIntermediateCleanup(r.Context(), g.DB, req.Kind)
 	if errors.Is(err, geodata.ErrUnknownIntermediate) {
-		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, err.Error(),
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, publicerr.Text(err),
 			map[string]any{"kind": req.Kind})
 		return
 	}

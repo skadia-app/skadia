@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -966,7 +967,7 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.DB.MergeTagWithResult(r.Context(), targetTagID, req.SourceTagID, userID)
 	if err != nil {
-		errMsg := err.Error()
+		errMsg := publicerr.Text(err)
 		if errMsg == "target tag not found" || errMsg == "source tag not found" {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", errMsg, r.URL.Path)
 			return
@@ -1113,7 +1114,7 @@ func (h *Handler) UpsertTagZone(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err.Error() == "circle zone requires center and radius_m" {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("upsert tag zone failed", "error", err)

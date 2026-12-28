@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -53,7 +54,7 @@ func (h *Handler) BackfillWeather(w http.ResponseWriter, r *http.Request) {
 
 	jobID, err := h.registerJob(r.Context(), userID, "weather_backfill", nil, nil, 0)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -64,7 +65,7 @@ func (h *Handler) BackfillWeather(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := h.runWeatherBackfill(ctx, userID, jobID); err != nil {
 			slog.Warn("weather backfill failed", "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
 		}
 	}()
 }
@@ -582,7 +583,7 @@ func (h *Handler) GeocodingBackfill(w http.ResponseWriter, r *http.Request) {
 	jobID, inserted, err := h.registerJobGuarded(r.Context(), userID, "geocoding_backfill", nil, nil, int64(total))
 	if err != nil {
 		slog.Error("geocoding backfill: insert job failed", "error", err, "user_id", userID)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	if !inserted {
@@ -619,7 +620,7 @@ func (h *Handler) GeocodingBackfill(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := h.runGeocodingBackfill(ctx, userID, jobID, candidates); err != nil {
 			slog.Warn("geocoding backfill failed", "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
 		}
 	}()
 }

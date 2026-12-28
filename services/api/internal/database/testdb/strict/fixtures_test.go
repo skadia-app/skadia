@@ -19,7 +19,7 @@ func TestFixtureCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths = append(paths, "../../../../cmd/api/request_routes_test.go", "../../../auth/account_routes_test.go", "../../../auth/initial_locale_test.go",
-		"../../../handler/account_directory_test.go", "../../account_objects_test.go", "../../gdpr_purge_completeness_test.go", "../../checkpoint_match_test.go")
+		"../../../handler/account_directory_test.go", "../../../handler/public_error_test.go", "../../account_objects_test.go", "../../gdpr_purge_completeness_test.go", "../../checkpoint_match_test.go")
 	var sites []string
 	for _, path := range paths {
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // startUserPurge writes the mandatory audit event and tracking row while the
@@ -121,7 +123,7 @@ func purgeRecordContext(ctx context.Context) (context.Context, context.CancelFun
 func (db *DB) recordUserPurgeFailure(ctx context.Context, userID, purgeJobID, phase, errMsg string) {
 	var completed bool
 	tag, err := db.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, finished_at = NOW()
-		WHERE id = $1 AND status = 'running'`, purgeJobID, errMsg)
+		WHERE id = $1 AND status = 'running'`, purgeJobID, publicerr.Text(errors.New(errMsg)))
 	if err == nil && tag.RowsAffected() == 0 {
 		// A statement of its own: the update may have waited for that COMMIT, and
 		// the snapshot it started with does not show the result.

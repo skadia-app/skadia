@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -68,7 +69,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, database.ErrSegmentValidation) {
 				status = http.StatusBadRequest
 				title = "Bad Request"
-				msg = err.Error()
+				msg = publicerr.Text(err)
 			}
 			httputil.WriteError(w, status, title, msg, r.URL.Path)
 			return
@@ -148,11 +149,11 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, database.ErrSegmentValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		if strings.Contains(err.Error(), "lap segment must be a closed loop") {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		slog.Error("create segment failed", "error", err)

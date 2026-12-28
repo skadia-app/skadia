@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -143,7 +144,7 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.GetCachedFusionCandidates(r.Context(), userID, limit)
 	if err != nil {
 		slog.Error("fusion queue: cache read failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
 
@@ -741,7 +742,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 				return
 			}
 			slog.Error("fusion queue compute: pass failed", "job_id", jobID, "error", err)
-			h.completeFusionJobFailed(userID, jobID, err.Error())
+			h.completeFusionJobFailed(userID, jobID, publicerr.Text(err))
 			return
 		}
 

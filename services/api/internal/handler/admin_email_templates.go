@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 const maxEmailTemplateBodyBytes = 256 * 1024
@@ -240,7 +241,7 @@ func writeEmailTemplateError(w http.ResponseWriter, err error) {
 	case errors.Is(err, auth.ErrEmailTemplateUnknown):
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "unknown_template"})
 	case errors.Is(err, auth.ErrEmailTemplateValidation):
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": publicerr.Text(err)})
 	default:
 		slog.Error("email template endpoint failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})

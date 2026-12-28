@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // Lease jobs are background_jobs rows that any API process may run and
@@ -467,7 +468,7 @@ func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c Le
 		  AND status = 'running'
 		  AND ($6::jsonb IS NULL OR run_params = $6)
 		RETURNING user_id, job_type, entity_name
-	`, jobID, workerID, status, c.Error, meta, c.IfParams).Scan(&userID, &jobType, &entityName)
+	`, jobID, workerID, status, publicerr.Text(errors.New(c.Error)), meta, c.IfParams).Scan(&userID, &jobType, &entityName)
 	if errors.Is(err, pgx.ErrNoRows) && c.IfParams != nil {
 		// Yield also checks ownership, so an actual lease loss stays visible.
 		return db.YieldLeaseJob(ctx, jobID, workerID, LeaseState{})
@@ -514,7 +515,8 @@ func (db *DB) LeaseJobLoopError(ctx context.Context, job *LeaseJob, workerID str
 		return ctx.Err()
 	}
 	bg := context.WithoutCancel(ctx)
-	msg := err.Error()
+	logger := slog.Default()
+	var prefix string
 	if IsTransientDBError(err) {
 		n := *retries + 1
 		if n <= leaseJobMaxRetries {
@@ -527,9 +529,11 @@ func (db *DB) LeaseJobLoopError(ctx context.Context, job *LeaseJob, workerID str
 			*retries = n
 			return nil
 		}
-		msg = fmt.Sprintf("giving up after %d transient failures: %v", leaseJobMaxRetries, err)
+		logger = logger.With("gave_up_after_retries", leaseJobMaxRetries)
+		prefix = fmt.Sprintf("giving up after %d transient failures: ", leaseJobMaxRetries)
 	}
-	slog.Error("lease job failed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "error", msg)
+	msg := prefix + publicerr.Text(err)
+	logger.Error("lease job failed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "error", err)
 	if cerr := db.CompleteLeaseJob(bg, job.ID, workerID, LeaseJobCompletion{Failed: true, Error: msg, Notify: notify}); cerr != nil {
 		return cerr
 	}

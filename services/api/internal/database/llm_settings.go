@@ -96,7 +96,7 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 		return fmt.Errorf("invalid reasoning_effort for backend_type")
 	}
 	if !model.IsValidLLMAPIKeyState(keyState) {
-		return fmt.Errorf("invalid LLM api_key_state %q", keyState)
+		return fmt.Errorf("invalid LLM api_key_state")
 	}
 	if keyState == model.LLMAPIKeyStateSet && encryptedKey == nil {
 		return fmt.Errorf("api_key is required when api_key_state is set")

@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // valueJobTypes are the job types GET /value-jobs/{id} serves. A
@@ -180,7 +181,7 @@ func writeValueJobNotRunning(w http.ResponseWriter, r *http.Request, job *databa
 func valueJobBody(job *database.BackgroundJob) valueJobResponse {
 	out := valueJobResponse{
 		ID: job.ID, JobType: job.JobType, Status: job.Status,
-		ProgressCurrent: job.ProgressCurrent, ProgressTotal: job.ProgressTotal, Error: job.Error,
+		ProgressCurrent: job.ProgressCurrent, ProgressTotal: job.ProgressTotal, Error: publicerr.Stored(job.Error),
 	}
 	if len(job.RunParams) > 0 {
 		var flags struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -113,7 +114,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		if req.Sport == nil || database.IsRecordingGroupBusy(err) {
 			writeFusionTxError(w, r, err, "failed to apply sport choice")
 		} else {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		}
 		return
 	}
@@ -137,18 +138,18 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
-		writeFusionTxError(w, r, err, "merge finalization failed: "+err.Error())
+		writeFusionTxError(w, r, err, "merge finalization failed: "+publicerr.Text(err))
 		return
 	}
 	mergeWarnings = append(earlyWarnings, mergeWarnings...)
 
 	if err := input.hideFusionSourcesTx(ctx, tx, merged.ID); err != nil {
-		writeFusionTxError(w, r, err, "hide sources failed: "+err.Error())
+		writeFusionTxError(w, r, err, "hide sources failed: "+publicerr.Text(err))
 		return
 	}
 	startRecompute, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
 	if err != nil {
-		writeFusionTxError(w, r, err, err.Error())
+		writeFusionTxError(w, r, err, publicerr.Text(err))
 		return
 	}
 
@@ -189,7 +190,7 @@ func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Requ
 	}
 	lockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
 	if err != nil {
-		writeFusionTxError(w, r, err, "fusion advisory lock: "+err.Error())
+		writeFusionTxError(w, r, err, "fusion advisory lock: "+publicerr.Text(err))
 		return nil, false
 	}
 	if !lockAcquired {

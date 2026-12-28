@@ -11,6 +11,7 @@ effective_ftp_test.go TestEffectiveThresholds_ZonesOrder
 effective_ftp_test.go TestEstimatedThresholds_FTP
 gdpr_purge_completeness_test.go TestPurgeLeavesNothingOfTheAccount
 initial_locale_test.go socialCallbackResult
+public_error_test.go TestPublicErrorText
 request_routes_test.go TestRequestRoutes
 service_effective_test.go newEffRunEnv
 service_lock_test.go TestRecalculatePMCReleasesUserLock

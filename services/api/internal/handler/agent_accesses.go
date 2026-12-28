@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type rightsCatalogScope struct {
@@ -162,7 +163,7 @@ func (h *Handler) loadAssistantAccess(w http.ResponseWriter, r *http.Request, us
 // saveAssistantAccess checks and stores new rights and answers the request.
 func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, userID string, next agent.AccessSettings) {
 	if err := h.checkAccessNames(r.Context(), next); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return
 	}
 	current, ok := h.loadAssistantAccess(w, r, userID)

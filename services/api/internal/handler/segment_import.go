@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type checkpointImportFeatureCollection struct {
@@ -42,7 +43,7 @@ func (h *Handler) ImportSegment(w http.ResponseWriter, r *http.Request) {
 	segment, err := h.DB.CreateCheckpointCourse(r.Context(), userID, create)
 	if err != nil {
 		if errors.Is(err, database.ErrSegmentValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", publicerr.Text(err), r.URL.Path)
 			return
 		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to import segment", r.URL.Path)

@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // The stream-only recompute: when an effective value of an activity changes,
@@ -307,7 +308,7 @@ func recomputeOutcome(err error) (errText string, counts bool) {
 	case errors.Is(err, pmc.ErrRecalcLockTimeout):
 		return "", false
 	}
-	return err.Error(), true
+	return publicerr.Text(err), true
 }
 
 // streamRecomputeItem runs one claimed queue row: the queued re-check of

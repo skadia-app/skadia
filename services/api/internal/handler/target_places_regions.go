@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 func (h *Handler) ListTargetPlaces(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +215,7 @@ func handleTargetHandlerErr(w http.ResponseWriter, r *http.Request, err error) b
 		return true
 	}
 	if errors.Is(err, database.ErrTargetValidation) || errors.Is(err, database.ErrObjectAccessValidation) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
 		return true
 	}
 	if errors.Is(err, database.ErrTargetNotFound) || errors.Is(err, database.ErrObjectAccessNotFound) {
