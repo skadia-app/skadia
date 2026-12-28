@@ -312,6 +312,21 @@ func hasExtremeExponent(value any) bool {
 	return false
 }
 
+// Only identify known distance bounds in aggregate calls. Other arguments
+// may contain arbitrary keys, including inside nested selections.
+func exponentInputError(toolName string, instance any) agent.ToolInputError {
+	switch toolName {
+	case "aggregate_stats", "aggregate_time_series", "compare_periods":
+		fields, _ := instance.(map[string]any)
+		for _, field := range aggregateDistanceBounds {
+			if n, ok := fields[field].(json.Number); ok && hasExtremeExponent(n) {
+				return distanceRangeError(field)
+			}
+		}
+	}
+	return agent.ToolInputError("number exponent is out of range")
+}
+
 func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage) error {
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -335,7 +350,7 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
 	if err == nil {
 		if hasExtremeExponent(instance) {
-			return agent.ToolInputError("number exponent is out of range")
+			return exponentInputError(toolName, instance)
 		}
 		err = compiled.Validate(instance)
 		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {

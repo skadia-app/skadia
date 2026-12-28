@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -248,10 +249,21 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	return map[string]any{"activities": activities, "criteria": criteria}, nil
 }
 
+var aggregateDistanceBounds = []string{"min_distance_km", "max_distance_km"}
+
+func distanceRangeError(field string) agent.ToolInputError {
+	return agent.ToolInputError(field + " is out of range")
+}
+
 func decodeAggregate(raw json.RawMessage, args any) error {
 	err := json.Unmarshal(raw, args)
-	if invalid, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && invalid.Field == "days" {
-		return agent.ToolInputError("days outside representable calendar range")
+	if invalid, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		switch {
+		case invalid.Field == "days":
+			return agent.ToolInputError("days outside representable calendar range")
+		case slices.Contains(aggregateDistanceBounds, invalid.Field):
+			return distanceRangeError(invalid.Field)
+		}
 	}
 	return err
 }
@@ -334,7 +346,7 @@ func executeQueryRecords(ctx context.Context, deps *Deps, userID string, raw jso
 
 func executeComparePeriods(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args comparePeriodsArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode compare_periods args: %w", err)
 	}
 	first, err := comparisonDates(args.Period1Start, args.Period1End, "period1")
