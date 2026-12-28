@@ -216,6 +216,24 @@ func (e *Engine) instanceLoop(def *Definition) {
 }
 
 func (e *Engine) runInstance(ctx context.Context, def *Definition) {
+	e.runInstanceWithRecorder(ctx, def, func(text string) error {
+		return e.recordInstanceFailure(def, text)
+	})
+}
+
+// recordInstanceFailure stores one failure entry. It uses its own context so
+// that a cancelled run can still be recorded.
+func (e *Engine) recordInstanceFailure(def *Definition, text string) error {
+	ctx, cancel := e.stmtCtx(dbaccount.System(context.Background(), dbaccount.Jobs))
+	defer cancel()
+	_, err := e.pool.Exec(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, task_key, triggered_by, worker_id, error, finished_at)
+		VALUES ($1, $2, 'failed', $3, 'schedule', $4, $5, now())`,
+		SystemUserID, def.JobType, def.Key, e.cfg.WorkerID, text)
+	return err
+}
+
+func (e *Engine) runInstanceWithRecorder(ctx context.Context, def *Definition, record func(string) error) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -225,7 +243,7 @@ func (e *Engine) runInstance(ctx context.Context, def *Definition) {
 		t := time.AfterFunc(def.MaxRuntime, func() { cancel(ErrCauseTimeout) })
 		defer t.Stop()
 	}
-	err, _ := safeRun(rctx, def, RunContext{UserID: SystemUserID, TriggeredBy: TriggerSchedule, Reporter: noopReporter{}, Params: []byte("{}")})
+	err, panicked := safeRun(rctx, def, RunContext{UserID: SystemUserID, TriggeredBy: TriggerSchedule, Reporter: noopReporter{}, Params: []byte("{}")})
 	if err == nil || ctx.Err() != nil {
 		return
 	}
@@ -237,23 +255,21 @@ func (e *Engine) runInstance(ctx context.Context, def *Definition) {
 	e.instMu.Lock()
 	last, seen := e.instFailRowAt[def.Key]
 	write := !seen || e.now().Sub(last) >= time.Hour
-	if write {
-		e.instFailRowAt[def.Key] = e.now()
-	}
 	e.instMu.Unlock()
 	if !write {
 		return
 	}
 	text := truncate(err.Error(), 2000)
-	if out := classify(err, false, rctx); out.code != "" {
+	if out := classify(err, panicked, rctx); out.code != "" {
 		text = out.code
 	}
-	ictx, icancel := e.stmtCtx(context.Background())
-	defer icancel()
-	if _, ierr := e.pool.Exec(ictx, `
-		INSERT INTO background_jobs (user_id, job_type, status, task_key, triggered_by, worker_id, error, finished_at)
-		VALUES ($1, $2, 'failed', $3, 'schedule', $4, $5, now())`,
-		SystemUserID, def.JobType, def.Key, e.cfg.WorkerID, text); ierr != nil {
+	if ierr := record(text); ierr != nil {
 		slog.Warn("tasks: recording failed instance run failed", "task", def.Key, "error", ierr)
+		return
 	}
+	// Each definition has one serial instance loop. Throttle only a row
+	// successfully recorded; a failed write should not suppress the next one.
+	e.instMu.Lock()
+	e.instFailRowAt[def.Key] = e.now()
+	e.instMu.Unlock()
 }
