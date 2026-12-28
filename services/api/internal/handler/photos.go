@@ -97,17 +97,17 @@ func (h *Handler) SearchPhotos(w http.ResponseWriter, r *http.Request) {
 		limit = l
 	}
 
-	var clipVecLiteral string
+	var embedding []float32
 	if h.Config != nil && h.Config.MLServiceURL != "" {
 		vec, err := fetchPhotoTextEmbedding(r.Context(), h.Config.MLServiceURL, q)
 		if err != nil {
 			slog.Warn("photo search: text embedding failed, falling back to title-only", "error", err)
 		} else {
-			clipVecLiteral = pgvecLiteral(vec)
+			embedding = vec
 		}
 	}
 
-	results, err := h.DB.SearchPhotos(r.Context(), userID, clipVecLiteral, q, limit)
+	results, err := h.DB.SearchPhotos(r.Context(), userID, embedding, q, limit)
 	if err != nil {
 		slog.Error("search photos", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "db error", r.URL.Path)
@@ -171,21 +171,6 @@ func fillFeedPhotoURLs(p *model.ActivityPhoto) {
 	p.ThumbURL = base + "/thumb"
 	p.FullURL = base + "/full"
 	p.PreviewURL = base + "/preview"
-}
-
-// pgvecLiteral wandelt einen float32-Slice in ein pgvector-Literal um.
-// Sicher: nur float32-Werte, keine User-Strings.
-func pgvecLiteral(vec []float32) string {
-	b := strings.Builder{}
-	b.WriteString("'[")
-	for i, v := range vec {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(strconv.FormatFloat(float64(v), 'f', 6, 32))
-	}
-	b.WriteString("]'::vector")
-	return b.String()
 }
 
 // groupPhotoFeedRows gruppiert DB-Zeilen in PhotoFeedGroup-Slices.
