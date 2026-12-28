@@ -58,3 +58,37 @@ func (p *Projection) replayCare() error {
 	p.Services, p.Costs = services, costs
 	return nil
 }
+
+type repeatedCompletion struct {
+	taskID     string
+	task, work ContradictingEntry
+}
+
+type completionKey struct {
+	taskID, root string
+	target       Target
+}
+
+// A repair generates a fresh event ID on each edit. Follow the journal
+// operation instead, retaining the part and task selected by that operation.
+func (j decodedJournal) completionKey(c repeatedCompletion) completionKey {
+	return completionKey{c.taskID, j.roots.root(c.work.OperationID), c.work.Target}
+}
+
+// CheckCompletions allows corrections and cancellations of historical repeats,
+// but no new work against a completion carried over from an imported interval.
+func (p Projection) CheckCompletions(before Projection) error {
+	if len(p.Services.repeats) == 0 {
+		return nil
+	}
+	existing := make(map[completionKey]bool, len(before.Services.repeats))
+	for _, c := range before.Services.repeats {
+		existing[before.journal.completionKey(c)] = true
+	}
+	for _, c := range p.Services.repeats {
+		if !existing[p.journal.completionKey(c)] {
+			return contradiction(fmt.Errorf("already completed service task %q", c.taskID), c.work, c.task)
+		}
+	}
+	return nil
+}
