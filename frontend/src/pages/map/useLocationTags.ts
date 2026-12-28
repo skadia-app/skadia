@@ -2,7 +2,7 @@ import { useRef, useEffect, useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
 import {
-  createTag,
+  createLocationTag,
   fetchTags,
   updateTag,
   mergeTags,
@@ -23,8 +23,8 @@ interface LocationPick {
   dropLngLat?: { lng: number; lat: number }
 }
 
-async function createLocation({ name, color, activityIDs }: LocationPick, { lat, lng }: { lat: number; lng: number }) {
-  const newTag = await createTag({ name, color, lat, lng })
+async function createAndAssignLocation({ name, color, activityIDs }: LocationPick, { lat, lng }: { lat: number; lng: number }) {
+  const newTag = await createLocationTag({ name, color, lat, lng })
 
   await Promise.all(
     activityIDs.map(async actId => {
@@ -280,7 +280,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
 
   async function saveLocation(pick: LocationPick, coordinates: { lat: number; lng: number }) {
     try {
-      const newTag = await createLocation(pick, coordinates)
+      const newTag = await createAndAssignLocation(pick, coordinates)
       if (pick.dropLngLat) setSelectedLocationTagId(newTag.id)
       syncTagLocation(newTag.id).catch(() => {})
     } catch (err) {

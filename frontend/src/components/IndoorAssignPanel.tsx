@@ -9,7 +9,7 @@ import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtDate } from '@/lib/format'
-import ColorPicker from '@/components/ColorPicker'
+import { LocationTagFields, DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
 
 interface Props {
   locationTags: Tag[]
@@ -17,8 +17,6 @@ interface Props {
   onPickLocation: (name: string, color: string, activityIDs: string[]) => void
   onDragStateChange?: (isDragging: boolean) => void
 }
-
-const colorPalette = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f43f5e', '#06b6d4', '#eab308', '#6b7280']
 
 export default function IndoorAssignPanel({ locationTags, onClose, onPickLocation, onDragStateChange }: Props) {
   const { t, i18n } = useTranslation()
@@ -30,7 +28,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
   const [selectedTagId, setSelectedTagId] = useState<string>('')
   const [showNewLocation, setShowNewLocation] = useState(false)
   const [newLocName, setNewLocName] = useState('')
-  const [newLocColor, setNewLocColor] = useState('#F97316')
+  const [newLocColor, setNewLocColor] = useState(DEFAULT_LOCATION_TAG_COLOR)
 
   // Fetch unlocated activities (no GPS and no manually assigned location)
   const { data: activitiesData, isLoading } = useQuery({
@@ -344,32 +342,13 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
                 {t('common.cancel')}
               </button>
             </div>
-            <input
-              type="text"
-              value={newLocName}
-              onChange={e => setNewLocName(e.target.value)}
+            <LocationTagFields
+              name={newLocName}
+              color={newLocColor}
+              onNameChange={setNewLocName}
+              onColorChange={setNewLocColor}
               placeholder={t('indoorAssign.locationNamePlaceholder')}
-              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
             />
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {colorPalette.map(c => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setNewLocColor(c)}
-                    aria-label={t('indoorAssign.selectColor', { color: c })}
-                    className="w-5 h-5 rounded-full border-2 cursor-pointer"
-                    style={{
-                      backgroundColor: c,
-                      borderColor: newLocColor === c ? '#f97316' : 'transparent',
-                      transform: newLocColor === c ? 'scale(1.15)' : 'scale(1)',
-                    }}
-                  />
-                ))}
-              </div>
-              <ColorPicker value={newLocColor} onChange={setNewLocColor} />
-            </div>
             <div className="flex gap-2">
               <button
                 onClick={handleNewLocationSubmit}

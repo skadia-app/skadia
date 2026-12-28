@@ -1,10 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import type { Tag } from '@/api/tags'
-import { getTagBadgeStyle } from '@/lib/tagUtils'
+import { getTagBadgeStyle, tagColorPalette } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
 import ColorPicker from '@/components/ColorPicker'
 import { TagLocationFields } from './TagLocationFields'
-import { colorPalette, useTagForm } from './useTagForm'
+import { useTagForm } from './useTagForm'
 
 export function TagForm({ tag, onSave, onCancel }: { tag?: Tag; onSave: () => void; onCancel: () => void }) {
   const { t } = useTranslation()
@@ -66,7 +66,7 @@ export function TagForm({ tag, onSave, onCancel }: { tag?: Tag; onSave: () => vo
           {t('tagsPage.form.color')}
         </label>
         <div className="flex items-center gap-2 flex-wrap">
-          {colorPalette.map(c => (
+          {tagColorPalette.map(c => (
             <button
               key={c.color}
               type="button"
