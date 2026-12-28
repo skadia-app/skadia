@@ -35,7 +35,6 @@ internal/database/gdpr_audit.go anonymizeUserAgentAuditTx:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
 internal/database/rule_preview.go *DB.PreviewTagRemovals:app.current_user_id
-internal/database/rule_preview.go *DB.RulePreviewTx:app.current_user_id
 internal/database/rule_preview.go ListActivityIDsForRulePreview:app.current_user_id
 internal/database/rule_preview.go LoadRuleForPreview:app.current_user_id
 internal/dataimport/inserter.go setImportUserRLS:app.current_user_id
