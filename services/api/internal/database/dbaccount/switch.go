@@ -177,6 +177,10 @@ func (s *Switch) requireSession(conn *pgx.Conn) (*session, error) {
 
 func (s *Switch) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	want := wanted(ctx)
+	if want.login() {
+		s.report("login on wrong pool")
+		return true, ErrIdentity
+	}
 	if want.err != nil {
 		s.report("invalid identity")
 		return true, want.err
@@ -221,7 +225,7 @@ func (i identity) statements(role string, local bool) string {
 	if local {
 		set = "SET LOCAL "
 	}
-	if i.base == "" {
+	if i.base == "" || i.login() {
 		if local {
 			return "SET LOCAL ROLE NONE; SET LOCAL app.current_user_id TO DEFAULT; SET LOCAL app.link_token_hash TO DEFAULT; SET LOCAL app.admin TO DEFAULT; SET LOCAL search_path TO DEFAULT"
 		}

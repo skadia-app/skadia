@@ -183,10 +183,10 @@ func TestNewDBIdentityPolicy(t *testing.T) {
 	if err = db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
 		t.Fatal(err)
 	}
-	if db.Accounts.Reports() != before+1 {
-		t.Error("readonly pool did not report its initial ping")
+	if db.Accounts.Reports() != before {
+		t.Error("readonly pool reported its marked initial ping")
 	}
-	if _, err = db.ReadonlyPool.Exec(dbaccount.As(ctx, "invalid"), "SELECT 1"); !errors.Is(err, dbaccount.ErrInvalid) {
+	if _, err = db.ReadonlyPool.Exec(dbaccount.As(ctx, "invalid"), "SELECT 1"); !errors.Is(err, dbaccount.ErrIdentity) || db.Accounts.Reports() != before+1 {
 		t.Fatalf("readonly checkout: %v", err)
 	}
 }

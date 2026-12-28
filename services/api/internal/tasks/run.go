@@ -38,7 +38,7 @@ func (e *Engine) startRun(cr claimedRun) {
 		defer e.removeJob(j)
 		defer cancel(nil)
 
-		rep := &runReporter{e: e, jobID: cr.jobID, job: j}
+		rep := &runReporter{e: e, mapProgress: cr.def.MapProgress, jobID: cr.jobID, job: j}
 		rc := RunContext{
 			JobID:          cr.jobID,
 			UserID:         cr.userID,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
@@ -134,7 +135,7 @@ func startGeodataAdoption(cfg *config.Config, db *database.DB, taskCfg tasks.Con
 			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
 		})
 	} else {
-		warnGeodataAdoption(context.Background(), db.Pool, taskCfg.RunsTasks, taskCfg.Volumes)
+		warnGeodataAdoption(dbaccount.System(context.Background(), dbaccount.Maps), db.MapPool(), taskCfg.RunsTasks, taskCfg.Volumes)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -48,7 +49,7 @@ func runPurgeDeletedUsers(db *database.DB, deleteStorage func(context.Context, s
 // Indexes that could not be built need an operator and fail the run.
 func runOSMRequiredIndexes(pool *pgxpool.Pool) func(context.Context) error {
 	return func(ctx context.Context) error {
-		res, err := osm.RunRequiredIndexMaintenance(ctx, pool, func(ctx context.Context) error {
+		res, err := osm.RunRequiredIndexMaintenance(dbaccount.System(ctx, dbaccount.Maps), pool, func(ctx context.Context) error {
 			return migrate.RequireCurrentSchema(ctx, pool)
 		})
 		if err != nil {

@@ -17,7 +17,9 @@ import (
 )
 
 type DB struct {
-	Accounts *dbaccount.Switch
+	Accounts         *dbaccount.Switch
+	mapPool          *pgxpool.Pool
+	totalConnections int32
 	// PublishHealthAnalytics is installed at startup for committed health entries.
 	PublishHealthAnalytics func(userID string) error
 	// GearWebhook is installed at startup and invoked only after commit.
@@ -95,6 +97,21 @@ func NewForWorker(ctx context.Context, databaseURL, workerID string) (*DB, error
 }
 
 func newDB(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mode) (*DB, error) {
+	return openServerPool(ctx, databaseURL, workerID, dbaccount.NewSwitch(mode), false)
+}
+
+// NewSetup opens the initial server connection before the schema exists.
+func NewSetup(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mode) (*DB, error) {
+	if mode == dbaccount.Off {
+		return NewForWorker(ctx, databaseURL, workerID)
+	}
+	if strings.TrimSpace(workerID) == "" || len(workerID) > maxWorkerIDLen {
+		return nil, fmt.Errorf("invalid worker id")
+	}
+	return openServerPool(dbaccount.Setup(ctx), databaseURL, workerID, dbaccount.NewSwitch(mode), true)
+}
+
+func openServerPool(ctx context.Context, databaseURL, workerID string, accounts *dbaccount.Switch, setup bool) (*DB, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
@@ -113,8 +130,23 @@ func newDB(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mod
 			return nil
 		}
 	}
-	accounts := dbaccount.NewSwitch(mode)
-	if err := accounts.Install(config); err != nil {
+	total := config.MaxConns
+	install := accounts.Install
+	var maps *pgxpool.Config
+	if setup {
+		install = accounts.InstallSetup
+		config.MaxConns, config.MinConns, config.MinIdleConns = 1, 0, 0
+	} else if accounts.Enabled() {
+		maps = config.Copy()
+		maps.MaxConns, maps.MinConns, maps.MinIdleConns = 8, 0, 0
+		config.MaxConns -= maps.MaxConns
+		config.MinConns = min(config.MinConns, config.MaxConns)
+		config.MinIdleConns = min(config.MinIdleConns, config.MaxConns)
+		if err := accounts.InstallMaps(maps); err != nil {
+			return nil, err
+		}
+	}
+	if err := install(config); err != nil {
 		return nil, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
@@ -130,12 +162,53 @@ func newDB(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mod
 	} else {
 		slog.Info("database connected")
 	}
-	return &DB{Pool: pool, workerID: workerID, Accounts: accounts}, nil
+	db := &DB{Pool: pool, workerID: workerID, Accounts: accounts, totalConnections: total}
+	if maps != nil {
+		db.mapPool, err = pgxpool.NewWithConfig(ctx, maps)
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
+	return db, nil
+}
+
+// StartRuntime closes the setup pool before opening the two runtime pools.
+// The settings cache retains its DB reference across this transition.
+func (db *DB) StartRuntime(ctx context.Context, databaseURL string) error {
+	if !db.Accounts.Enabled() {
+		return nil
+	}
+	db.Pool.Close()
+	next, err := openServerPool(dbaccount.System(ctx, dbaccount.Jobs), databaseURL, db.workerID, db.Accounts, false)
+	if err != nil {
+		return err
+	}
+	db.Pool, db.mapPool = next.Pool, next.mapPool
+	return nil
+}
+
+func (db *DB) MapPool() *pgxpool.Pool {
+	if db.mapPool != nil {
+		return db.mapPool
+	}
+	return db.Pool
+}
+
+// ProcessConnections is the shared budget for concurrency and lock choices.
+func (db *DB) ProcessConnections() int32 {
+	if db.totalConnections != 0 {
+		return db.totalConnections
+	}
+	return db.Pool.Config().MaxConns
 }
 
 func (db *DB) Close() {
 	db.activityStats.close(db.refreshActivityStatistics)
 	db.countryIndex.close()
+	if db.mapPool != nil {
+		db.mapPool.Close()
+	}
 	if db.ReadonlyPool != nil {
 		db.ReadonlyPool.Close()
 	}
@@ -152,6 +225,7 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 	if strings.TrimSpace(databaseURL) == "" {
 		return fmt.Errorf("readonly database url is required")
 	}
+	ctx = dbaccount.FreeSQL(ctx)
 	config, err := restrictedConfig(databaseURL, dbrole.Readonly)
 	if err != nil {
 		return err
@@ -174,7 +248,7 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 		}
 		return nil
 	}
-	if err := db.Accounts.Install(config); err != nil {
+	if err := db.Accounts.InstallReadonly(config); err != nil {
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
@@ -199,7 +273,7 @@ func beginUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, opts pg
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		tx.Rollback(ctx)
 		return nil, fmt.Errorf("set local rls context: %w", err)
 	}

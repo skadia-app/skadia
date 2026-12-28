@@ -87,7 +87,7 @@ type geodataRuntime struct {
 // newGeodataRuntime wires the reload hooks, the steps of applying areas,
 // the geodata tasks and the API handler.
 func newGeodataRuntime(d geodataDeps) geodataRuntime {
-	pool := d.db.Pool
+	pool := d.db.MapPool()
 	dirs := geodata.DirsFromVolumes(taskVolumeDirs(d.cfg))
 	volumes := geodata.Volumes{Dirs: dirs, Settings: d.settings}
 	configured := capabilityConfiguredFunc(d.cfg)

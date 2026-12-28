@@ -7,7 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestNotifyAdminsKeyed_ActiveAdminsOnly(t *testing.T) {
@@ -38,19 +40,25 @@ func TestNotifyAdminsKeyed_ActiveAdminsOnly(t *testing.T) {
 	marker := uuid.NewString()
 	params := map[string]any{"label": "Testland", "marker": marker, "add_features": []string{"elevation"}}
 
-	tx, err := pool.Begin(ctx)
+	program, _ := strict.Open(t)
+	maps := dbaccount.System(ctx, dbaccount.Maps)
+	tx, err := program.Begin(maps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	n, err := NotifyAdminsKeyed(ctx, tx, "geodata", "Titel", "", key, params)
+	n, err := NotifyAdminsKeyed(maps, tx, "geodata", "Titel", "", key, params)
 	if err != nil {
 		t.Fatalf("NotifyAdminsKeyed: %v", err)
 	}
 	if n < 2 {
 		t.Fatalf("created %d notifications, want at least the two test admins", n)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	var canRead bool
+	if err := tx.QueryRow(maps, `SELECT has_column_privilege('public.users','is_admin','SELECT')`).Scan(&canRead); err != nil || canRead {
+		t.Fatal("map identity after notification", canRead, err)
+	}
+	if err := tx.Commit(maps); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,14 +103,14 @@ func TestNotifyAdminsKeyed_ActiveAdminsOnly(t *testing.T) {
 	}
 
 	// A rolled-back transaction leaves nothing behind.
-	tx2, err := pool.Begin(ctx)
+	tx2, err := program.Begin(maps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NotifyAdminsKeyed(ctx, tx2, "geodata", "Titel", "", key, params); err != nil {
+	if _, err := NotifyAdminsKeyed(maps, tx2, "geodata", "Titel", "", key, params); err != nil {
 		t.Fatal(err)
 	}
-	_ = tx2.Rollback(ctx)
+	_ = tx2.Rollback(maps)
 	if got := count(admin1); got != 1 {
 		t.Fatalf("after rollback admin has %d notifications, want 1", got)
 	}

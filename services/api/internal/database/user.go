@@ -397,6 +397,31 @@ func (db *DB) HasActiveUsers(ctx context.Context) (bool, error) {
 	return exists, nil
 }
 
+// insertAndLoadUser keeps creation, profile loading and initial data in
+// one transaction. Only the new account reads its full profile.
+func (db *DB) insertAndLoadUser(ctx context.Context, tx pgx.Tx, insert string, args []any, seeder UserCreateSeeder, opts []UserCreateOption) (*model.User, error) {
+	var id string
+	if err := tx.QueryRow(ctx, insert+" RETURNING id", args...).Scan(&id); err != nil {
+		return nil, err
+	}
+	var u *model.User
+	err := db.Accounts.InAccount(ctx, tx, id, func(own context.Context) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(own, "SELECT "+allUserColumns+" FROM users WHERE id=$1", id))
+		if err != nil {
+			return err
+		}
+		if err = applyUserCreateOptions(own, tx, u, opts); err != nil {
+			return err
+		}
+		return runUserCreateSeeder(own, tx, id, seeder)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
 // CreateBootstrapAdminSeeded creates the first admin and seed data in one transaction.
 func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
 	tx, err := db.Pool.Begin(ctx)
@@ -420,20 +445,13 @@ func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, p
 		return nil, nil // Someone was faster — not an error
 	}
 
-	u, err := scanUser(tx.QueryRow(ctx,
+	u, err := db.insertAndLoadUser(ctx, tx,
 		`INSERT INTO users (username, email, password_hash, registration_source,
-		 email_verified, is_admin, is_active, created_by_ip)
-		 VALUES ($1, $2, $3, 'email', true, true, true, $4)
-		 RETURNING `+allUserColumns,
-		username, email, passwordHash, ipAddress))
+ email_verified, is_admin, is_active, created_by_ip)
+ VALUES ($1, $2, $3, 'email', true, true, true, $4)`,
+		[]any{username, email, passwordHash, ipAddress}, seeder, opts)
 	if err != nil {
 		return nil, fmt.Errorf("create bootstrap admin: %w", err)
-	}
-	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
-		return nil, err
-	}
-	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
-		return nil, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -43,6 +44,15 @@ func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool, exit func(in
 // prepareDatabase runs after worker registration. It logs the failing step
 // and leaves worker deregistration and process exit to the caller.
 func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if !db.Accounts.Enabled() && !prepareInstallation(ctx, db, cfg) {
+		return false
+	}
+	return prepareRuntime(ctx, db)
+}
+
+func prepareInstallation(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	readerCtx := ctx
+	ctx = dbaccount.Setup(ctx)
 	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
 		slog.Error("failed to reconcile dev auth user", "error", err)
 		return false
@@ -64,24 +74,8 @@ func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) b
 		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
 	}
 
-	if cfg.ReadonlyDatabaseURL != "" {
-		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
-			if !database.IsReadonlyAuthError(err) {
-				slog.Error("failed to connect to readonly database", "error", err)
-				return false
-			}
-			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
-			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
-				slog.Error("failed to synchronize readonly database role", "error", syncErr)
-				return false
-			}
-			if retryErr := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); retryErr != nil {
-				slog.Error("failed to connect to readonly database", "error", retryErr)
-				return false
-			}
-		}
-	} else {
-		slog.Warn("READONLY_DATABASE_URL is not configured; most assistant tools that read account data report that they are not available, including SQL and previews, and so do the changes that need such a read first")
+	if !prepareReadonly(ctx, readerCtx, db, cfg) {
+		return false
 	}
 
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
@@ -89,6 +83,10 @@ func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) b
 		return false
 	}
 
+	return true
+}
+
+func prepareRuntime(ctx context.Context, db *database.DB) bool {
 	// Idempotent system-artifact backfill. Replaces the previous
 	// pattern of writing a one-shot migration for each new system rule. Safe
 	// to call on every startup — gated by users.system_artifacts_version
@@ -99,8 +97,32 @@ func prepareDatabase(ctx context.Context, db *database.DB, cfg *config.Config) b
 	}
 
 	// Clean up expired system_flags
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`); err != nil {
+	if _, err := db.Pool.Exec(dbaccount.System(ctx, dbaccount.Admin), `DELETE FROM system_flags WHERE expires_at < NOW()`); err != nil {
 		slog.Warn("failed to clean up expired system_flags", "error", err)
+	}
+
+	return true
+}
+
+func prepareReadonly(ctx, readerCtx context.Context, db *database.DB, cfg *config.Config) bool {
+	if cfg.ReadonlyDatabaseURL != "" {
+		if err := db.OpenReadonly(readerCtx, cfg.ReadonlyDatabaseURL); err != nil {
+			if !database.IsReadonlyAuthError(err) {
+				slog.Error("failed to connect to readonly database", "error", err)
+				return false
+			}
+			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
+			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
+				slog.Error("failed to synchronize readonly database role", "error", syncErr)
+				return false
+			}
+			if retryErr := db.OpenReadonly(readerCtx, cfg.ReadonlyDatabaseURL); retryErr != nil {
+				slog.Error("failed to connect to readonly database", "error", retryErr)
+				return false
+			}
+		}
+	} else {
+		slog.Warn("READONLY_DATABASE_URL is not configured; most assistant tools that read account data report that they are not available, including SQL and previews, and so do the changes that need such a read first")
 	}
 
 	return true

@@ -6,6 +6,7 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -659,4 +660,31 @@ func systemTypesFromRuleSpecs(specs []SystemRuleSpec) []string {
 
 func quoteLiteral(s string) string {
 	return "'" + s + "'"
+}
+
+func TestEnsureSystemArtifactsBatch(t *testing.T) {
+	users := []string{uuid.NewString(), uuid.NewString()}
+	for _, stop := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		failed, err := seedArtifactBatch(ctx, users, func(ctx context.Context, id string) error {
+			calls++
+			if id == users[0] {
+				if stop {
+					cancel()
+					return ctx.Err()
+				}
+				return errors.New("account failed")
+			}
+			return nil
+		})
+		cancel()
+		if stop {
+			if !errors.Is(err, context.Canceled) || calls != 1 || failed != 0 {
+				t.Fatal("canceled", err, calls, failed)
+			}
+		} else if err != nil || calls != 2 || failed != 1 {
+			t.Fatal("failed account", err, calls, failed)
+		}
+	}
 }

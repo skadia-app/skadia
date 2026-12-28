@@ -164,5 +164,5 @@ func System(ctx context.Context, p Purpose) context.Context {
 // It is false for work that has no viewer.
 func Viewer(ctx context.Context) (string, bool) {
 	i := wanted(ctx)
-	return i.account, i.base != "" && !i.system()
+	return i.account, i.base != "" && !i.login() && !i.system()
 }

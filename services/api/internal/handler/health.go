@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
@@ -38,7 +39,7 @@ var (
 		if h == nil || h.DB == nil || h.DB.Pool == nil {
 			return errProbeNotConfigured
 		}
-		return h.DB.Ping(ctx)
+		return h.DB.Ping(dbaccount.AsGuest(ctx))
 	}
 	probeS3Ping = func(ctx context.Context, h *Handler) error {
 		if h == nil {

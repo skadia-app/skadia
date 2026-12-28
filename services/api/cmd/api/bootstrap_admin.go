@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // bootstrapAdmin is a validated BOOTSTRAP_ADMIN_* configuration.
@@ -62,6 +63,7 @@ func bootstrapAdminFromEnv(ctx context.Context, db *database.DB, cfg *config.Con
 		}
 	}()
 
+	ctx = dbaccount.System(ctx, dbaccount.SignIn)
 	hasUsers, err := db.HasActiveUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("check for existing users: %w", err)

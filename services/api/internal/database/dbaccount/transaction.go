@@ -16,6 +16,12 @@ func policyOf(tx pgx.Tx) *Switch {
 	return nil
 }
 
+// InSystem runs a transaction callback for a component that receives
+// only the transaction. Its owning pool supplies the binding policy.
+func InSystem(ctx context.Context, tx pgx.Tx, p Purpose, fn func(context.Context) error) error {
+	return policyOf(tx).InSystem(ctx, tx, p, fn)
+}
+
 // InSystem gives one part of an open transaction the rights of p. Use
 // the supplied context for every statement in that part.
 func (s *Switch) InSystem(ctx context.Context, tx pgx.Tx, p Purpose, fn func(context.Context) error) error {
@@ -39,6 +45,10 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 	have := state.current
 	next := change(have.replace(ctx))
 	want := wanted(next)
+	if have.login() && (have.base != structureLogin || want.purpose != Maps) {
+		s.report("login scope change")
+		return ErrIdentity
+	}
 	if want.err != nil {
 		s.report("invalid identity")
 		return want.err
@@ -67,7 +77,7 @@ func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Conte
 	conn, s, have, want := tx.Conn(), state.policy, state.current, wanted(next)
 	// An unmarked transaction can already carry a local account setting.
 	var previous [5]string
-	if have.base == "" {
+	if have.base == "" || have.login() {
 		if err := tx.QueryRow(ctx, `SELECT current_setting('role'),current_setting('search_path'),
   COALESCE(current_setting('app.current_user_id',true),''),
   COALESCE(current_setting('app.admin',true),''),
@@ -108,7 +118,7 @@ func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Conte
 		_ = conn.Close(context.WithoutCancel(ctx))
 		return err
 	}
-	if have.base == "" {
+	if have.base == "" || have.login() {
 		state.current = have
 		// Restore as the login, before returning to a possibly restricted role.
 		if _, err = tx.Exec(restore, `SELECT pg_catalog.set_config('search_path',$1,true),
@@ -178,6 +188,15 @@ func Bound(tx interface{ Conn() *pgx.Conn }) bool {
 	return st != nil && st.current.base != ""
 }
 
+// PrepareMapImport pins the legacy import path. A bound transaction
+// already has its fixed path, including the public schema.
+func PrepareMapImport(ctx context.Context, tx pgx.Tx) error {
+	if st := sessionOf(tx.Conn()); st != nil && st.current.base != structureLogin && Bound(tx) {
+		return nil
+	}
+	return setLocal(ctx, tx, "search_path", "public")
+}
+
 func setLocal(ctx context.Context, tx pgx.Tx, name, value string) error {
 	conn := tx.Conn()
 	if strings.ContainsRune(value, 0) {
@@ -202,4 +221,14 @@ func (s *Switch) AccountBound(ctx context.Context, tx pgx.Tx, id string) (bool, 
 		return false, ErrIdentity
 	}
 	return true, nil
+}
+
+// SetAccount keeps the existing transaction-local setting for login sessions.
+// Managed transactions must already belong to this account.
+func SetAccount(ctx context.Context, tx pgx.Tx, id string) error {
+	if st := sessionOf(tx.Conn()); st != nil && st.current.base != "" {
+		return st.policy.SetLocal(ctx, tx, "app.current_user_id", id)
+	}
+	_, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", id)
+	return err
 }

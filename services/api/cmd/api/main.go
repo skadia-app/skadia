@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
@@ -31,6 +32,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -80,24 +82,20 @@ func loadServerConfig() *config.Config {
 
 func runServer() {
 	startProfiler()
-	cfg := loadServerConfig()
+	serveWithAccounts(dbaccount.Off, loadServerConfig())
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Database. The server's sessions carry its task worker id, so every job
-	// row this process sets running names its owner (worker stamping).
-	workerID := newTaskWorkerID()
-	db, err := database.NewForWorker(ctx, cfg.DatabaseURL, workerID)
+func startServerDatabase(ctx context.Context, cfg *config.Config, workerID string, mode dbaccount.Mode) (*database.DB, *settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
+	db, err := database.NewSetup(ctx, cfg.DatabaseURL, workerID, mode)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
 
-	exitIfMaintenanceMode(ctx, db.Pool, os.Exit)
+	setupCtx := dbaccount.Setup(ctx)
+	exitIfMaintenanceMode(setupCtx, db.Pool, os.Exit)
 
-	if err := migrate.Run(ctx, db.Pool); err != nil {
+	if err := migrate.Run(setupCtx, db.Pool); err != nil {
 		slog.Error("failed to run migrations", "error", err)
 		os.Exit(1)
 	}
@@ -107,11 +105,35 @@ func runServer() {
 
 	backends := newStorageBackends(cfg)
 	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
-	if err := storageReady(ctx, cfg, store); err != nil {
+	if err := storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store); err != nil {
 		slog.Error("storage check failed, server cannot start", "error", storageFailure(cfg, err, "restart the API service"))
 		os.Exit(1)
 	}
 	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
+
+	if db.Accounts.Enabled() {
+		if !prepareInstallation(ctx, db, cfg) {
+			os.Exit(1)
+		}
+		if err := db.StartRuntime(ctx, cfg.DatabaseURL); err != nil {
+			slog.Error("failed to open runtime pools", "error", err)
+			os.Exit(1)
+		}
+		store = backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
+	}
+
+	return db, settingsStore, backends, store
+}
+
+func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Database. The server's sessions carry its task worker id, so every job
+	// row this process sets running names its owner (worker stamping).
+	workerID := newTaskWorkerID()
+	db, settingsStore, backends, store := startServerDatabase(ctx, cfg, workerID, mode)
+	defer db.Close()
 
 	// Register the worker before any job can reference its ID. Claims
 	// start only after all task definitions and resume hooks are installed.
@@ -122,6 +144,7 @@ func runServer() {
 		os.Exit(1)
 	}
 	taskCfg.Accounts = db.Accounts
+	taskCfg.MapPool = db.MapPool()
 	taskEngine, err := tasks.New(db.Pool, taskCfg, resumeHooks.hooks())
 	if err != nil {
 		slog.Error("failed to create the task engine", "error", err)
@@ -144,7 +167,7 @@ func runServer() {
 	if !prepareDatabase(ctx, db, cfg) {
 		exitStartup(1)
 	}
-	exitIfMaintenanceMode(ctx, db.Pool, exitStartup)
+	exitIfMaintenanceMode(dbaccount.System(ctx, dbaccount.Settings), db.Pool, exitStartup)
 
 	// Bootstrap admin from env vars (for headless/CI setup). An unusable
 	// configuration stops the server instead of leaving first-user
@@ -159,7 +182,7 @@ func runServer() {
 	pmcService := &pmc.Service{DB: db}
 	bestEffortsService := &bestefforts.Service{Store: db}
 
-	seedLibraryDefaults(ctx, settingsStore)
+	seedLibraryDefaults(dbaccount.System(ctx, dbaccount.Admin), settingsStore)
 
 	artifactStore, err := buildGDPRArtifactStore(cfg)
 	if err != nil {
@@ -238,11 +261,11 @@ func runServer() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
+	registerGeodataTasks(func(def tasks.Definition) { def.MapProgress = true; tasks.Register(def) }, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	startGeodataAdoption(cfg, db, taskCfg, geo)
-	seedRoutingProfiles(ctx, cfg, h)
+	seedRoutingProfiles(dbaccount.System(ctx, dbaccount.Maps), cfg, h)
 
 	r := chi.NewRouter()
 	mountAPIRoutes(r, cfg, db, settingsStore, authHandler.RL, authHandler, h, analyticsHandler, ctx)
@@ -265,7 +288,7 @@ func runServer() {
 
 	go func() {
 		slog.Info("course eligibility projection backfill starting")
-		if err := db.EnsureCourseEligibilityProjections(ctx); err != nil {
+		if err := db.EnsureCourseEligibilityProjections(dbaccount.System(ctx, dbaccount.Compare)); err != nil {
 			slog.Error("course eligibility projection backfill failed", "error", err)
 			return
 		}

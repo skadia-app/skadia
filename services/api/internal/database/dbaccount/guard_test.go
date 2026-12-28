@@ -21,6 +21,8 @@ import (
 var sqlComment = regexp.MustCompile(`(?s)/\*.*?\*/|--[^\n]*`)
 var sessionSQL = regexp.MustCompile(`(?i)(?:\bset_config\s*\(\s*'|(?:^|;|\bbegin\b)\s*(?:set|reset)\s+(?:(?:local|session)\s+)?"?)(role|search_path|session\s+authorization|app\.(?:current_user_id|admin|link_token_hash))\b`)
 var sessionSchema = regexp.MustCompile(`(?i)\bset\s+(?:(?:local|session)\s+)?schema\s+'`)
+var tempSQL = regexp.MustCompile(`(?i)\bcreate\s+temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?([^\s(;]*)[^;]*`)
+var dropOnCommit = regexp.MustCompile(`(?i)\bon\s+commit\s+drop\b`)
 var chunkSQL = regexp.MustCompile(`(?i)\b(?:_timescaledb_internal|_hyper_|_compressed_hypertable_|compress_hyper_)`)
 
 func sourceUses(path string, src []byte) (string, error) {
@@ -32,7 +34,7 @@ func sourceUses(path string, src []byte) (string, error) {
 	for _, imp := range file.Imports {
 		name, _ := strconv.Unquote(imp.Path.Value)
 		switch name {
-		case "database/sql", "github.com/jackc/pgx/v5/stdlib", "github.com/skadia-app/skadia/services/api/internal/database", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn":
+		case "database/sql", "github.com/jackc/pgx/v5/stdlib", "github.com/skadia-app/skadia/services/api/internal/database", "github.com/skadia-app/skadia/services/api/internal/database/dbaccount", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn":
 			name = filepath.Base(name)
 		case "github.com/jackc/pgx/v5":
 			name = "pgx"
@@ -61,13 +63,17 @@ func sourceUses(path string, src []byte) (string, error) {
 		for n := range ast.Preorder(decl) {
 			switch e := n.(type) {
 			case *ast.SelectorExpr:
+				switch e.Sel.Name {
+				case "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
+					add(e.Sel.Name)
+				}
 				if x, ok := e.X.(*ast.Ident); ok {
 					op := packages[x.Name] + "." + e.Sel.Name
 					switch op {
 					case "pgxpool.New", "pgxpool.NewWithConfig", "stdlib.OpenDB", "stdlib.OpenDBFromPool",
 						"pgx.Connect", "pgx.ConnectConfig", "pgx.ConnectWithOptions",
 						"pgconn.Connect", "pgconn.ConnectConfig", "pgconn.ConnectWithOptions", "sql.Open", "sql.OpenDB",
-						"database.New", "database.NewForWorker":
+						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup":
 						add(op)
 					}
 				}
@@ -77,6 +83,11 @@ func sourceUses(path string, src []byte) (string, error) {
 					sql = sqlComment.ReplaceAllString(sql, " ")
 					for _, m := range sessionSQL.FindAllStringSubmatch(sql, -1) {
 						add(strings.ToLower(m[1]))
+					}
+					for _, m := range tempSQL.FindAllStringSubmatch(sql, -1) {
+						if !dropOnCommit.MatchString(m[0]) {
+							add("temp:" + strings.ToLower(m[1]))
+						}
 					}
 					if sessionSchema.MatchString(sql) {
 						add("schema")
@@ -151,6 +162,7 @@ func TestSourceUses(t *testing.T) {
  _="SELECT 1 FROM _timescaledb_internal._hyper_1_2_chunk" }
  func (b B) f(){_=stdlib.OpenDB; _="UPDATE t SET role = $1"; _="SET "+fields; _="RESET "+name
  _="DO $$ BEGIN SET ROLE example; END $$"; _="-- setup\nSET SCHEMA 'abc'" }
+ func staging(){ _="CREATE TEMPORARY TABLE IF NOT EXISTS old(i int); CREATE TEMP TABLE tmp(i int) ON COMMIT DROP" }
  func move(){_="ALTER TABLE "+table+" SET SCHEMA public"}
  func ordinary(){_=x.PgConn(); _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
 	got, err := sourceUses("sample.go", src)
@@ -161,7 +173,8 @@ A.f:role
 A.f:search_path
 B.f:role
 B.f:schema
-B.f:stdlib.OpenDB` {
+B.f:stdlib.OpenDB
+staging:temp:old` {
 		t.Fatalf("got %q: %v", got, err)
 	}
 }

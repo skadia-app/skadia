@@ -58,7 +58,7 @@ func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (f
 	defer cancel()
 	key := "!multisport:" + userID
 	cfg := db.Pool.Config()
-	if cfg.MaxConns >= 40 {
+	if db.ProcessConnections() >= 40 {
 		return db.AcquireActivityPostProcessLock(ctx, key)
 	}
 	conn, err := db.Accounts.Connect(ctx, cfg.ConnConfig)

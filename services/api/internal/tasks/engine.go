@@ -159,6 +159,7 @@ type Config struct {
 	// DatabaseURL is used for the dedicated heartbeat connection.
 	DatabaseURL string
 	Accounts    *dbaccount.Switch
+	MapPool     *pgxpool.Pool
 	// Catalog nil = the default catalogue (Register).
 	Catalog *Catalog
 	// Settings reads the tasks.* settings; *settings.SettingsStore. It must
@@ -417,6 +418,7 @@ const DefaultLease = database.WorkerAliveLease
 // again.
 func (e *Engine) RegisterWorker(ctx context.Context) error {
 	probes := e.probeVolumes(ctx)
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	vols := e.currentVolumes()
 	if vols == nil {
 		vols = []string{}
@@ -476,7 +478,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if !e.started.CompareAndSwap(false, true) {
 		return errors.New("tasks: engine already started")
 	}
-	if err := e.seedBuiltins(ctx); err != nil {
+	if err := e.seedBuiltins(dbaccount.System(ctx, dbaccount.Jobs)); err != nil {
 		slog.Warn("tasks: seeding built-in schedules failed", "error", err)
 	}
 	e.loopsWG.Go(e.reaperLoop)

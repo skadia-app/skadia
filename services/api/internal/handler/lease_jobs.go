@@ -196,7 +196,7 @@ func (h *Handler) leaseJobConcurrency() (n, configured int, maxConns int32) {
 		configured = h.Config.LeaseJobConcurrency
 	}
 	if h.DB != nil && h.DB.Pool != nil {
-		maxConns = h.DB.Pool.Config().MaxConns
+		maxConns = h.DB.ProcessConnections()
 	}
 	return boundLeaseJobConcurrency(configured, maxConns), configured, maxConns
 }

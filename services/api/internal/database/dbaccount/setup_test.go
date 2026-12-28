@@ -1,0 +1,85 @@
+package dbaccount
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+func loginPool(t *testing.T, install func(*pgxpool.Config) error) *pgxpool.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	if err = install(cfg); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestReaderLogin(t *testing.T) {
+	for name, mode := range map[string]Mode{"report": Report, "strict": Strict} {
+		t.Run(name, func(t *testing.T) {
+			s := NewSwitch(mode)
+			pool := loginPool(t, s.InstallReadonly)
+			ctx := t.Context()
+			if err := pool.Ping(FreeSQL(ctx)); err != nil {
+				t.Fatal(err)
+			}
+			err := pool.Ping(ctx)
+			if mode == Strict && !errors.Is(err, ErrMissing) || mode == Report && err != nil || s.ReportCounts()["missing identity"] != 1 {
+				t.Fatal(err, s.ReportCounts())
+			}
+			if err = pool.Ping(AsGuest(ctx)); !errors.Is(err, ErrIdentity) {
+				t.Fatal(err)
+			}
+			if err = pool.Ping(FreeSQL(ctx)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestLoginTransaction(t *testing.T) {
+	s := NewSwitch(Strict)
+	for name, tc := range map[string]struct {
+		install func(*pgxpool.Config) error
+		mark    func(context.Context) context.Context
+	}{
+		"setup": {s.InstallSetup, Setup}, "maps": {s.InstallMaps, MapStructure}, "reader": {s.InstallReadonly, FreeSQL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := tc.mark(t.Context())
+			tx, err := loginPool(t, tc.install).Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			deny := func(context.Context) error { t.Fatal("unexpected transaction scope"); return nil }
+			if err = s.InAccount(ctx, tx, a, deny); !errors.Is(err, ErrIdentity) {
+				t.Fatal(err)
+			}
+			if err = s.InSystem(ctx, tx, Admin, deny); !errors.Is(err, ErrIdentity) {
+				t.Fatal(err)
+			}
+			if name != "maps" {
+				if err = s.InSystem(ctx, tx, Maps, deny); !errors.Is(err, ErrIdentity) {
+					t.Fatal(err)
+				}
+			} else if err = s.InSystem(ctx, tx, Maps, func(ctx context.Context) error { _, err := tx.Exec(ctx, "SELECT 1"); return err }); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

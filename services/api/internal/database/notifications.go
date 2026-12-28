@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -76,10 +77,20 @@ func NotifyAdminsKeyed(ctx context.Context, q notificationExecer, category, titl
 	if err != nil {
 		return 0, fmt.Errorf("marshal notification data: %w", err)
 	}
-	tag, err := q.Exec(ctx, `
+	var tag pgconn.CommandTag
+	insert := func(part context.Context) error {
+		var execErr error
+		tag, execErr = q.Exec(part, `
 		INSERT INTO notifications (user_id, category, title, body, data)
 		SELECT id, $1, $2, $3, $4 FROM users WHERE is_admin AND deleted_at IS NULL`,
-		category, title, body, payload)
+			category, title, body, payload)
+		return execErr
+	}
+	if tx, ok := q.(pgx.Tx); ok {
+		err = dbaccount.InSystem(ctx, tx, dbaccount.Admin, insert)
+	} else {
+		err = insert(dbaccount.System(ctx, dbaccount.Admin))
+	}
 	if err != nil {
 		return 0, fmt.Errorf("notify admins: %w", err)
 	}
