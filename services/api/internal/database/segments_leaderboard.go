@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -43,7 +44,9 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 		return []model.SegmentEffort{}, nil
 	}
 	query, args := scope.leaderboardSQL(q)
-	rows, err := db.Pool.Query(ctx, query, args...)
+	// Resolve the course and requested scope with the caller's rights before
+	// calculating the rankings across its participating accounts.
+	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Compare), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get leaderboard: %w", err)
 	}
@@ -302,6 +305,12 @@ func (db *DB) UpdateSegmentEffortRanks(ctx context.Context, segmentID string) er
 }
 
 func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+		return updateSegmentEffortRanksTx(part, tx, segmentID)
+	})
+}
+
+func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
 	// One update per segment at a time: the ranks are computed from what the
 	// one before has stored. The callers' transactions lock the segment first too.
 	if _, err := tx.Exec(ctx, `SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE`, segmentID); err != nil {

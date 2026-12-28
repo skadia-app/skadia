@@ -410,7 +410,7 @@ const (
 // effortReaders lists every function outside internal/migrate whose SQL reads
 // segment_efforts. Keys are "<path relative to services/api>:<function>".
 var effortReaders = map[string]effortReaderClass{
-	"internal/database/segments_leaderboard.go:UpdateSegmentEffortRanksTx":             effortsOfOthers,
+	"internal/database/segments_leaderboard.go:updateSegmentEffortRanksTx":             effortsOfOthers,
 	"internal/database/segments_leaderboard.go:leaderboardSQL":                         effortsOfOthers,
 	"internal/database/segments_detail.go:leaderboardSportsSQL":                        effortsOfOthers,
 	"internal/database/target_overlays.go:observedEffortSQL":                           effortsOfOthers,

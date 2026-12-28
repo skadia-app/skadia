@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -298,6 +299,12 @@ func leaderboardSportsSQL() string {
 }
 
 func readLeaderboardSports(ctx context.Context, tx pgx.Tx, segmentID, viewerID string, result *model.SegmentVersions) error {
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+		return readLeaderboardSportsTx(part, tx, segmentID, viewerID, result)
+	})
+}
+
+func readLeaderboardSportsTx(ctx context.Context, tx pgx.Tx, segmentID, viewerID string, result *model.SegmentVersions) error {
 	rows, err := tx.Query(ctx, leaderboardSportsSQL(), segmentID, viewerID)
 	if err != nil {
 		return fmt.Errorf("get leaderboard sports: %w", err)

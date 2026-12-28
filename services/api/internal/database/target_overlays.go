@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -1175,6 +1176,12 @@ func rebuildTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, 
 	if err := validateOverlaySubjectKind(subjectKind); err != nil {
 		return err
 	}
+	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+		return storeTargetOverlaySummaryTx(part, tx, subjectKind, subjectID, targetVersionID)
+	})
+}
+
+func storeTargetOverlaySummaryTx(ctx context.Context, tx pgx.Tx, subjectKind, subjectID string, targetVersionID *string) error {
 	version := ""
 	if targetVersionID != nil {
 		version = *targetVersionID
