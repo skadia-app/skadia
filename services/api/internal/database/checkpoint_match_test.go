@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -224,11 +225,12 @@ func finishForIndex(index int, finish model.CheckpointControl) model.CheckpointC
 }
 
 func TestInsertCheckpointMatchedEffortsTxIsIdempotentWithEvidence(t *testing.T) {
-	db, userID := activitiesParentTestDB(t)
-	ctx := context.Background()
+	fixture, userID := activitiesParentTestDB(t)
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), userID)
 	radius := 30.0
 	startedAt := time.Date(2026, 5, 21, 10, 0, 0, 0, time.UTC)
-	activityID := insertVersioningTestActivity(t, db, userID, startedAt)
+	activityID := insertVersioningTestActivity(t, fixture, userID, startedAt)
 
 	course, err := db.CreateCheckpointCourse(ctx, userID, &model.CheckpointCourseCreate{
 		Name:       "checkpoint-evidence",
@@ -243,9 +245,9 @@ func TestInsertCheckpointMatchedEffortsTxIsIdempotentWithEvidence(t *testing.T) 
 		t.Fatalf("CreateCheckpointCourse: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, course.ID)
+		_, _ = fixture.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, course.ID)
 	})
-	versionID := latestSegmentVersionID(t, db, course.ID)
+	versionID := latestSegmentVersionID(t, fixture, course.ID)
 	controls, err := db.GetCheckpointControls(ctx, versionID)
 	if err != nil {
 		t.Fatalf("GetCheckpointControls: %v", err)
@@ -281,6 +283,10 @@ func TestInsertCheckpointMatchedEffortsTxIsIdempotentWithEvidence(t *testing.T) 
 		tx, err := db.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatalf("begin tx: %v", err)
+		}
+		if err := rebuildCheckpointCourseProjectionTx(ctx, tx, course.ID); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
 		}
 		if err := InsertCheckpointMatchedEffortsTx(ctx, tx, []model.CheckpointMatchedEffort{match}); err != nil {
 			_ = tx.Rollback(ctx)
