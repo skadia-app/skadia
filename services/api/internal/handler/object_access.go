@@ -2,9 +2,9 @@ package handler
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
+
 	"encoding/base64"
-	"encoding/hex"
+
 	"errors"
 	"net/http"
 	"strings"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -196,6 +197,5 @@ func generateObjectAccessLinkToken() (string, error) {
 }
 
 func hashObjectAccessLinkToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return middleware.HashObjectAccessLinkToken(token)
 }

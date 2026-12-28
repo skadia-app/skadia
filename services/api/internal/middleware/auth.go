@@ -413,7 +413,7 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 		return
 	}
 
-	j.touchAPIKeyLastUsedAsync(keyID, clientIP)
+	j.touchAPIKeyLastUsedAsync(userID, keyID, clientIP)
 
 	// CRITICAL: IsAdminKey stays false for all API-key requests until the scope
 	// enforcer authorizes a specific /api/v1/admin/* route with admin:ops/admin:full.
@@ -431,7 +431,7 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
-func (j *JWTAuth) touchAPIKeyLastUsedAsync(keyID, rawIP string) {
+func (j *JWTAuth) touchAPIKeyLastUsedAsync(userID, keyID, rawIP string) {
 	var ipArg *string
 	if trimmed := strings.TrimSpace(rawIP); trimmed != "" {
 		if addr, err := netip.ParseAddr(trimmed); err == nil {
@@ -449,7 +449,7 @@ func (j *JWTAuth) touchAPIKeyLastUsedAsync(keyID, rawIP string) {
 			if baseCtx == nil {
 				baseCtx = context.Background()
 			}
-			touchCtx, cancel := context.WithTimeout(baseCtx, 3*time.Second)
+			touchCtx, cancel := context.WithTimeout(dbaccount.As(baseCtx, userID), 3*time.Second)
 			defer cancel()
 			if _, err := j.db.Pool.Exec(touchCtx, `
 				UPDATE user_api_keys

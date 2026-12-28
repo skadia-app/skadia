@@ -132,15 +132,15 @@ func mountAPIRoutes(
 
 		r.Use(middleware.RequirePasswordChanged())
 		r.Use(apiScopeEnforcer.Middleware)
-		r.Use(middleware.DatabaseIdentity)
 		metricsHandler := observability.NewMetricsHandler(prometheus.DefaultGatherer)
-		mountMetricsRoute(r, metricsHandler)
+		mountMetricsRoute(r.With(middleware.DatabaseIdentity), metricsHandler)
 
 		r.Route("/api/v1", func(r chi.Router) {
 			// ── Admin routes (RequireAdmin) ──
 			mountAdminRoutes(r, authHandler, h, tasksAdmin, geodataH)
 
 			// ── Regular authenticated routes ──
+			r = r.With(middleware.DatabaseIdentity)
 			mountActivityRoutes(r, authRL, h)
 			mountMapRoutes(r, authRL, h, shutdownCtx)
 			mountTrainingRoutes(r, h, analyticsHandler)
