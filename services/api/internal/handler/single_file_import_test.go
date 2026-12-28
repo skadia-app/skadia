@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -130,10 +132,10 @@ func TestHotfolderImportOnlyFillsMissingField(t *testing.T) {
 	}
 }
 
-func gzipImport(t *testing.T, raw []byte, level int) []byte {
+func gzipImport(t *testing.T, raw []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	writer, err := gzip.NewWriterLevel(&buf, level)
+	writer, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +163,7 @@ func TestSingleFileImportFormats(t *testing.T) {
 		{"Legs.fit", twoLegFIT(t)},
 		{"Health.fit", monitoring},
 	} {
-		// Avoid a synthetic XML file with a compression ratio above the limit.
-		packed := gzipImport(t, sample.raw, gzip.HuffmanOnly)
+		packed := gzipImport(t, sample.raw)
 		for _, source := range []string{"upload", "url", "hotfolder"} {
 			for _, variant := range []string{"plain", "gzip", "decoded"} {
 				t.Run(source+"/"+sample.name+"/"+variant, func(t *testing.T) {
@@ -220,8 +221,13 @@ func TestSingleFileImportFormats(t *testing.T) {
 }
 
 func TestSingleFileImportRejectedInputs(t *testing.T) {
-	oversized := gzipImport(t, bytes.Repeat([]byte("repeat"), 1024), gzip.BestCompression)
+	aboveUpload := gzipImport(t, make([]byte, defaultActivityUploadLimit+1))
+	aboveDownload := gzipImport(t, make([]byte, maxImportDownload+1))
 	for _, source := range []string{"upload", "url", "hotfolder"} {
+		oversized := aboveUpload
+		if source == "url" {
+			oversized = aboveDownload
+		}
 		for _, tc := range []struct {
 			name string
 			raw  []byte
@@ -237,8 +243,9 @@ func TestSingleFileImportRejectedInputs(t *testing.T) {
 				want := 1
 				if source == "hotfolder" {
 					path := f.h.hotfolderFile(t, tc.name, tc.raw)
-					if err := f.h.UploadFromFile(t.Context(), f.userID, path); err == nil {
-						t.Fatal("import succeeded")
+					err := f.h.UploadFromFile(t.Context(), f.userID, path)
+					if err == nil || errors.Is(err, importdiag.ErrFileTooLarge) != (tc.name == "large.gpx.gz") {
+						t.Fatalf("unexpected result: %v", err)
 					}
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, tc.raw) {
 						t.Fatalf("source changed: %v", err)
@@ -280,7 +287,7 @@ func TestSingleFileImportGzipOnlyName(t *testing.T) {
 	for _, source := range []string{"upload", "url"} {
 		t.Run(source, func(t *testing.T) {
 			f := newSingleFileFixture(t)
-			raw := gzipImport(t, recordingGPX(false), gzip.HuffmanOnly)
+			raw := gzipImport(t, recordingGPX(false))
 			name := ".gz"
 			if source == "url" {
 				name = ".GZ"

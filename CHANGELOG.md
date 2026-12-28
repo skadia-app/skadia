@@ -9,7 +9,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Added
 
 - The chat assistant can find activities by their start or destination and tell you where a trip ended, even when the start is unknown. Activity details also show the destination country.
-- URL imports now accept gzip-compressed FIT, GPX and TCX files. The unpacked file can be at most ten times the size of the compressed file.
+- URL imports now accept gzip-compressed FIT, GPX and TCX files.
 - Recording groups list open sport questions separately. Choose a sport, keep each recording’s sport or merge without answering. You can change the group sport later on its detail page.
 - Segment pages now include a Versions section showing all versions newest first with their period, surface, difficulty, direction changes, comparability, gaps without a valid version and private notes for owners and administrators. Owners can record that the path changed without editing settings, adjust the start date or note of a version (moving the start adjusts the previous version and recalculates affected rides), and remove the newest version when another precedes it and it was not published from a route; the confirmation lists every restored setting and starts a recalculation for affected rides.
 - When editing a segment, you can correct a mistake or choose when a change took effect, whether times stay on one leaderboard and an optional note. A correction keeps the current version. Changing its rules also rechecks rides during that version. For a new version, only rides starting on or after the chosen day are evaluated again. If someone else saves first, the editor reloads the segment, keeps your edits and names those that no longer fit its type. The leaderboard and history include the time of day when the date alone would be ambiguous.
@@ -227,6 +227,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Uploads and the hot folder no longer reject gzip-compressed GPX and TCX files as too large just because they unpack to more than ten times their size. They accept them as long as the unpacked file is within the upload limit and no larger than 500 MiB.
 - The chat assistant can reuse activity IDs from activity details and route searches to look up the same recording again.
 - The assistant displays activity titles according to your preferences and finds both entered and automatic titles. Lists, statistics and records also match titles on legs and other recordings of the same outing. Bulk changes only match a recording’s own titles. Confirmations identify untitled activities by sport and local date.
 - Searches in the activity list and name searches in the assistant now treat `%`, `_` and `\` as ordinary characters.

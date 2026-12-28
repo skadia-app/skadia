@@ -31,14 +31,21 @@ func decompressGzip(data []byte, maxDecompressed int64) ([]byte, error) {
 	return out, nil
 }
 
+// maxUnpackedSize lets a packed file unpack to the size the import path accepts
+// for a plain file, because XML tracks often shrink to less than a tenth. Larger
+// contents are bound to ten times the packed size and ten times that limit.
+// Nothing may exceed 500 MiB.
+func maxUnpackedSize(packedSize, maxSize int64) int64 {
+	const maxAbsolute = 500 << 20
+	return min(max(maxSize, 10*min(packedSize, maxSize, maxAbsolute/10)), maxAbsolute)
+}
+
 // A download may already have been decoded by the HTTP transport. Prefer
 // gzip magic over a track signature inside a gzip header.
 func detectFormatAndDecompress(raw []byte, filename string, packed bool, maxSize int64) ([]byte, string, error) {
 	if packed && (bytes.HasPrefix(raw, []byte{0x1f, 0x8b}) || importutil.DetectFormat(raw, "") == "") {
-		const maxAbsolute = 500 << 20
-		limit := 10 * min(int64(len(raw)), maxSize, maxAbsolute/10)
 		var err error
-		raw, err = decompressGzip(raw, limit)
+		raw, err = decompressGzip(raw, maxUnpackedSize(int64(len(raw)), maxSize))
 		if err != nil {
 			return nil, "", fmt.Errorf("decompress .gz: %w", err)
 		}
