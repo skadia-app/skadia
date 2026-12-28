@@ -2,6 +2,7 @@ import { apiFetch } from '@/lib/auth'
 import { API_BASE } from '@/api/client'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
+import type { DateRange } from '@/lib/accountDay'
 
 export interface AuthConfig {
   registration_mode: 'invite' | 'open' | 'approval'
@@ -116,6 +117,8 @@ export async function logout(): Promise<void> {
   })
 }
 
+export type AccountDatePreset = '30d' | '90d' | '6m' | '1y' | 'thisYear' | 'ly'
+
 export interface MeData {
   user_id: string
   username: string
@@ -131,10 +134,12 @@ export interface MeData {
   /** ISO code offered for new amounts, if the account sets one. */
   currency?: string | null
   timezone?: string
+  account_today?: string
+  date_presets?: Record<AccountDatePreset, DateRange>
 }
 
-export async function getMe(): Promise<MeData> {
-  const res = await apiFetch('/api/v1/me')
+export async function getMe(options?: { signal?: AbortSignal }): Promise<MeData> {
+  const res = await apiFetch('/api/v1/me', { cache: 'no-store', signal: options?.signal })
   if (!res.ok) throw new Error('Failed to fetch user')
   return res.json() as Promise<MeData>
 }

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
@@ -11,8 +11,10 @@ import TagFilterInput from '@/components/TagFilterInput'
 import type { TagFilter } from '@/components/TagFilterInput'
 import GearFilterInput from '@/components/GearFilterInput'
 import type { GearFilter } from '@/components/GearFilterInput'
-import { addDays } from '@/lib/accountDay'
-import { useAccountToday } from '@/providers/UserProvider'
+import { Spinner } from '@/components/ui/Spinner'
+import { getMe, type AccountDatePreset, type MeData } from '@/api/auth'
+import { authSession } from '@/lib/authSession'
+import { isCalendarDay } from '@/lib/dateUtils'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, type CapabilityKey } from '@/lib/deploymentCapabilities'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -27,12 +29,21 @@ const tabs: Array<{ to: string; labelKey: string; requiresCapability?: Capabilit
 ]
 
 // Quick-select date presets
-const DATE_PRESETS: { labelKey: string; days: number | null }[] = [
-  { labelKey: 'days30', days: 30 },
-  { labelKey: 'days90', days: 90 },
-  { labelKey: 'months6', days: 180 },
-  { labelKey: 'year1', days: 365 },
-  { labelKey: 'all', days: null },
+type AnalyticsDatePreset = Exclude<AccountDatePreset, 'thisYear' | 'ly'> | 'all'
+
+function selectedRange(profile: MeData, preset: Exclude<AnalyticsDatePreset, 'all'>) {
+  const today = profile?.account_today
+  const range = profile?.date_presets?.[preset]
+  if (!isCalendarDay(today) || !isCalendarDay(range?.from) || range.to !== today || range.from > range.to) return null
+  return { from: range.from, to: range.to }
+}
+
+const DATE_PRESETS: { labelKey: string; value: AnalyticsDatePreset }[] = [
+  { labelKey: 'days30', value: '30d' },
+  { labelKey: 'days90', value: '90d' },
+  { labelKey: 'months6', value: '6m' },
+  { labelKey: 'year1', value: '1y' },
+  { labelKey: 'all', value: 'all' },
 ]
 
 // ── Sport Type Selector (checkbox tree — matches ActivityFilters layout) ─────
@@ -277,11 +288,33 @@ const WEEKDAY_OPTIONS = [
   { value: 0, labelKey: 'sun' },
 ]
 
-function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelProps) {
+function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
   const { t } = useTranslation()
+  const { key: locationKey } = useLocation()
   const [presets, setPresets] = useState<FilterPreset[]>(getPresets)
   const [presetName, setPresetName] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
+  const datePresetRequest = useRef<AbortController | null>(null)
+  const [datePresetStatus, setDatePresetStatus] = useState<{ locationKey: string; state: 'loading' | 'error' } | null>(
+    null,
+  )
+  if (datePresetStatus && datePresetStatus.locationKey !== locationKey) setDatePresetStatus(null)
+
+  // Cancel on navigation (including browser history) and when the panel unmounts.
+  useLayoutEffect(() => {
+    return () => datePresetRequest.current?.abort()
+  }, [locationKey])
+
+  function clearDatePresetRequest() {
+    datePresetRequest.current?.abort()
+    datePresetRequest.current = null
+    setDatePresetStatus(null)
+  }
+
+  function onFilterChange(updates: Partial<AnalyticsFilterState>) {
+    clearDatePresetRequest()
+    setFilters(updates)
+  }
 
   // Local state for tri-state tag/gear filters (name+color are resolved by the child components)
   const [tagFilters, setTagFilters] = useState<TagFilter[]>(() => [
@@ -322,13 +355,33 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
     setPresets(getPresets())
   }
 
-  const today = useAccountToday()
-  const applyDatePreset = (days: number | null) => {
-    if (days === null) {
-      onFilterChange({ from: '', to: '' })
-    } else {
-      onFilterChange({ from: addDays(today, -days), to: today })
+  async function applyDatePreset(preset: AnalyticsDatePreset) {
+    clearDatePresetRequest()
+    if (preset === 'all') {
+      setFilters({ from: '', to: '' })
+      return
     }
+
+    const request = new AbortController()
+    const session = authSession
+    datePresetRequest.current = request
+    setDatePresetStatus({ locationKey, state: 'loading' })
+
+    const profile = await getMe({ signal: request.signal }).catch(() => null)
+    if (datePresetRequest.current !== request) return
+    datePresetRequest.current = null
+    if (request.signal.aborted) return
+    if (session !== authSession) {
+      setDatePresetStatus(null)
+      return
+    }
+    const range = profile && selectedRange(profile, preset)
+    if (!range) {
+      setDatePresetStatus({ locationKey, state: 'error' })
+      return
+    }
+    setDatePresetStatus(null)
+    setFilters(range)
   }
 
   const toggleSeason = (season: string) => {
@@ -358,7 +411,10 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
         </h3>
         <div className="flex items-center gap-2">
           <button
-            onClick={onReset}
+            onClick={() => {
+              clearDatePresetRequest()
+              onReset()
+            }}
             className="text-xs px-2.5 py-1 rounded-md border border-neutral-200 dark:border-neutral-700
                        text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
           >
@@ -411,21 +467,23 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
           <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             {t('analyticsPage.filters.period')}
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap items-center gap-1" aria-busy={datePresetStatus?.state === 'loading'}>
             {DATE_PRESETS.map(p => (
               <button
                 key={p.labelKey}
-                onClick={() => applyDatePreset(p.days)}
+                onClick={() => void applyDatePreset(p.value)}
                 className="text-xs px-2 py-1 rounded-md border border-neutral-200 dark:border-neutral-700
                            text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
               >
                 {t(`analyticsPage.filters.datePresets.${p.labelKey}`)}
               </button>
             ))}
+            {datePresetStatus?.state === 'loading' && <Spinner className="text-neutral-500" />}
           </div>
           <div className="flex items-center gap-1.5">
             <input
               type="date"
+              aria-label={t('analyticsPage.filters.from')}
               value={filters.from}
               onChange={e => onFilterChange({ from: e.target.value })}
               className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
@@ -434,12 +492,18 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
             <span className="text-xs text-neutral-400">–</span>
             <input
               type="date"
+              aria-label={t('analyticsPage.filters.to')}
               value={filters.to}
               onChange={e => onFilterChange({ to: e.target.value })}
               className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
+          {datePresetStatus?.state === 'error' && (
+            <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+              {t('analyticsPage.filters.datePresetLoadError')}
+            </p>
+          )}
         </div>
 
         {/* Distance & elevation */}

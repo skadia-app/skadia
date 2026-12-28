@@ -1,14 +1,10 @@
 package database
 
 import (
-	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // An outing is what the user did as one activity: a multisport activity with
@@ -28,8 +24,9 @@ type OutingFilter struct {
 	transitions bool
 	// only is the placeholder of the outings to read.
 	only string
-	// unknownZones is the placeholder of zones to treat as not recorded.
-	unknownZones string
+	// zoneReplacements is the placeholder for the account's zone corrections.
+	zoneReplacements string
+	localDays        bool
 }
 
 // memberCondition is a condition on the recordings of an outing: at least one of
@@ -87,38 +84,6 @@ func (f OutingFilter) QueryArgs(userID string, more ...any) []any {
 
 func (f OutingFilter) nextArg() int { return len(f.args) + 2 }
 
-// withKnownActivityZonesTx runs query, which reads the local days of outings
-// from activities.timezone via outingDaysSQL, inside an already-bound request
-// transaction. It wraps the initial query in a savepoint so a PostgreSQL
-// unknown-time-zone error (SQLSTATE 22023) can be recovered within the same
-// REPEATABLE READ / READ ONLY snapshot without querying public.users.
-func withKnownActivityZonesTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	accountID string,
-	filter OutingFilter,
-	query func(Querier, OutingFilter) error,
-) error {
-	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-		return query(sp, filter)
-	})
-	if !isUnknownZoneError(err) {
-		return err
-	}
-	broken, findErr := unknownActivityZonesTx(ctx, tx, accountID)
-	if findErr != nil {
-		return findErr
-	}
-	if len(broken) == 0 {
-		return err
-	}
-	slog.Warn("activities have an unknown time zone", "user_id", accountID, "zones", broken)
-	known := filter
-	known.args = slices.Clone(filter.args)
-	known.unknownZones = known.Arg(broken)
-	return query(tx, known)
-}
-
 // UnitGearSQL returns the id of the primary gear a unit was done with: its own,
 // or else that of its multisport activity, such as the shoes entered for the
 // whole. The arguments are the ids of the unit and of the multisport activity,
@@ -151,7 +116,7 @@ func (f OutingFilter) UnitWithSportSQL() string {
 // Only a real leg inherits the switch of its parent. A fusion source does not.
 const outingParentJoinSQL = `
 		LEFT JOIN LATERAL (
-			SELECT parent.id, parent.started_at, parent.exclude_lift_subtraction FROM activities parent
+			SELECT parent.id, parent.started_at, parent.timezone, parent.exclude_lift_subtraction FROM activities parent
 			WHERE a.parent_id IS NOT NULL AND parent.id = a.parent_id AND parent.user_id IS NOT DISTINCT FROM a.user_id
 			  AND ` + multisportParentIDSQL + ` IS NOT NULL
 			OFFSET 0
@@ -216,9 +181,18 @@ func ActivityNetJoinSQL() string {
 // after a large import the planner expects a single row and would compare every
 // activity with every other.
 func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
-	zone := "a.timezone"
-	if f.unknownZones != "" {
-		zone = "CASE WHEN a.timezone <> ALL(" + f.unknownZones + "::text[]) THEN a.timezone END"
+	known := func(zone string) string {
+		if f.zoneReplacements == "" {
+			return zone
+		}
+		return "COALESCE(" + f.zoneReplacements + "::jsonb ->> (" + zone + "), " + zone + ")"
+	}
+	zone := known("a.timezone")
+	day := ""
+	if f.localDays {
+		// A missing zone on a parent never borrows the zone of the selected leg.
+		parentZone := known("CASE WHEN whole.id IS NULL THEN a.timezone ELSE whole.timezone END")
+		day = localDateSQL("COALESCE(whole.started_at, a.started_at)", "NULLIF("+parentZone+", '')") + " AS outing_day, "
 	}
 	countedOnly, activitiesOnly := "", ""
 	if f.only != "" {
@@ -233,7 +207,7 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	}
 	sql.WriteString(`recordings AS MATERIALIZED (
 		SELECT a.id, COALESCE(whole.id, a.id) AS outing_id, COALESCE(whole.started_at, a.started_at) AS outing_started_at,
-		       a.started_at, ` + zone + ` AS timezone, COALESCE(a.sport_type, 'unknown') AS sport_type, a.sub_type, a.visited_country_codes,
+		       a.started_at, ` + zone + ` AS timezone, ` + day + `COALESCE(a.sport_type, 'unknown') AS sport_type, a.sub_type, a.visited_country_codes,
 		       a.avg_speed_ms, a.avg_heart_rate, a.max_heart_rate, a.avg_power_w,
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.total_calories, a.tss,
@@ -262,6 +236,9 @@ func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
 	), outings AS MATERIALIZED (
 		SELECT * FROM (
 			SELECT outing_id AS id, outing_started_at AS started_at`)
+	if f.localDays {
+		sql.WriteString(", max(outing_day) FILTER (WHERE id = outing_id) AS outing_day")
+	}
 	for _, column := range []string{"elapsed_time_s", "timer_time_s", "moving_time_s"} {
 		fmt.Fprintf(&sql, `,
 			       COALESCE(CASE WHEN bool_and(selected) FILTER (WHERE id <> outing_id) IS NOT FALSE
@@ -366,8 +343,8 @@ func (f OutingFilter) ListedSQL() string {
 // began: day, and the net values of these units. The parts of a tour over
 // several days count on their own days, also a change between the disciplines. The
 // zone is that of the part, else of the whole, else of the first part that has
-// one, and at last UTC. Active days, streaks and Eddington numbers read this, in
-// withKnownActivityZonesTx. The day of a training load has its own rule
+// one, and at last UTC. Active days, streaks and Eddington numbers read this, with
+// the checked zones from ReadOutingCalendar. The day of a training load has its own rule
 // (activityLoadDaySQL). Weeks, months, years and the period of a filter go by the
 // start of the outing.
 //
