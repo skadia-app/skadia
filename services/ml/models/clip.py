@@ -15,6 +15,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -145,9 +146,13 @@ async def embed_text(query: str) -> list[float]:
 
 
 def _embed_text_sync(model, processor, query: str) -> list[float]:
+    # SigLIP2 was trained on lowercase text and its tokenizer keeps the case.
+    # Capitalized nouns and umlauts sent as a letter plus a combining mark
+    # would give a different vector and mostly unrelated photos.
+    text = unicodedata.normalize("NFC", query).lower()
     # padding="max_length" matches SigLIP2 training-time normalization.
     inputs = processor(
-        text=[query],
+        text=[text],
         return_tensors="pt",
         padding="max_length",
         truncation=True,
