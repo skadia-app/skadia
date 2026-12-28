@@ -76,3 +76,38 @@ func TestPermanentEntriesTakeNoCorrection(t *testing.T) {
 		}
 	}
 }
+
+func TestMergedCorrectionRequiresPriorConfirmation(t *testing.T) {
+	for _, kind := range []string{PartTarget, GearTarget} {
+		source, primary := Target{kind, "a"}, Target{kind, "b"}
+		for _, action := range []string{"service", "cost", "opening", "share"} {
+			t.Run(kind+"/"+action, func(t *testing.T) {
+				first := mergeTestOp(t, 1, "original", day(1), action, source, Effects{})
+				merge := mergeTestOp(t, 2, "merge", day(5), "merge", source, Effects{Merge: &Merge{PrimaryID: primary.ID}})
+				fix := mergeTestOp(t, 3, "fix", day(2), action, primary, Effects{})
+				fix.Supersedes = first.ID
+				cancel := mergeTestOp(t, 4, "cancel", day(3), "cancel", primary, Effects{})
+				cancel.Supersedes = fix.ID
+				got, err := ActiveOperations([]Operation{fix, first, cancel, merge})
+				if err != nil || len(got) != 1 || got[0].ID != merge.ID {
+					t.Fatalf("backdated correction and cancellation: %v %v", got, err)
+				}
+				for _, wrong := range []Target{source, {kind, "other"}, {"account", primary.ID}} {
+					bad := fix
+					bad.Target = wrong
+					if _, err := ActiveOperations([]Operation{first, merge, bad}); err == nil {
+						t.Errorf("accepted target %+v", wrong)
+					}
+				}
+				fix.Kind = "status"
+				if _, err := ActiveOperations([]Operation{first, merge, fix}); err == nil {
+					t.Error("accepted a different kind")
+				}
+				fix.Kind, merge.Sequence = action, 4
+				if _, err := ActiveOperations([]Operation{first, merge, fix}); err == nil {
+					t.Error("later confirmation authorized earlier edit")
+				}
+			})
+		}
+	}
+}

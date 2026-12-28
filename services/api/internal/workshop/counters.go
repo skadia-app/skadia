@@ -112,8 +112,9 @@ type Counter struct {
 // UsageIndex retains references to the resolved uses. Reuse it for all
 // views of one immutable account snapshot.
 type UsageIndex struct {
-	byTarget map[Target][]*Use
-	zone     *time.Location
+	openingSets openingSets
+	byTarget    map[Target][]*Use
+	zone        *time.Location
 }
 
 // NewUsageIndex takes the uses in the order of ResolveUsage. zone decides the
@@ -126,6 +127,13 @@ func NewUsageIndex(uses []Use, zone *time.Location) UsageIndex {
 			x.byTarget[u.Target] = append(x.byTarget[u.Target], u)
 		}
 	}
+	return x
+}
+
+// WithOpeningGaps returns a view of the same uses with the discarded
+// balances of one projection. Preview and recorded views stay independent.
+func (x UsageIndex) WithOpeningGaps(p Projection) UsageIndex {
+	x.openingSets = p.openingSets
 	return x
 }
 
@@ -178,7 +186,7 @@ func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
 		if q.opened(metric) {
 			covered = x.coveredUsage(q.Openings[metric], metric, q.Start, c.Confirmed)
 		}
-		c.resolve(q.Mode, q.End, q.gap(metric) || q.Mode == Period && covered.untimed, covered)
+		c.resolve(q.Mode, q.End, x.gap(q, metric) || q.Mode == Period && covered.untimed, covered)
 		if !validAmount(c.Value) || !validAmount(c.Minimum) {
 			return nil, fmt.Errorf("overflow in %s counter", metric)
 		}
@@ -196,11 +204,22 @@ func (x UsageIndex) Counters(q CounterQuery) (map[Metric]Counter, error) {
 			}
 		}
 	}
-	out[UseDays] = x.useDays(q, q.gap(Uses) || unproven)
+	out[UseDays] = x.useDays(q, x.gap(q, Uses) || unproven)
 	return out, nil
 }
 
-func (q CounterQuery) gap(metric Metric) bool { return q.StartUnknown || q.Gaps[metric] }
+func (x UsageIndex) gap(q CounterQuery, metric Metric) bool {
+	if q.StartUnknown || q.Gaps[metric] {
+		return true
+	}
+	// Periods count recorded uses only. A preview may also supply a
+	// replacement opening in place of the discarded balance.
+	if _, replaced := q.Openings[metric]; q.Mode == Period || replaced {
+		return false
+	}
+	set := x.openingSets[openingKey{q.Target, metric}]
+	return set != nil && set.selected == noOpening && q.Start.Before(set.discardedAt)
+}
 
 // opened reports whether the interval begins before the metric's balance.
 func (q CounterQuery) opened(metric Metric) bool {

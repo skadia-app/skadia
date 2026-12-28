@@ -110,7 +110,15 @@ describe('Corrections in the history', () => {
         ...seed.records,
         operations: [
           ...operations,
-          careOperation('wax-op', { kind: 'cost', at: waxed.at, sequence: 4, data: { anchor, cost: { posting } } }),
+          careOperation('wax-op', {
+            kind: 'cost',
+            target: { kind: 'part', id: 'duplicate' },
+            editTarget: chainTarget,
+            at: waxed.at,
+            sequence: 4,
+            data: { cost: { posting: { ...posting, amount: '9' } } },
+            editData: { anchor, cost: { posting } },
+          }),
         ],
         costs: {
           ...costs!,
@@ -121,11 +129,14 @@ describe('Corrections in the history', () => {
       },
     })
     fireEvent.click((await entry('wax-op')).getByRole('button', { name: 'Korrigieren' }))
-    fireEvent.change(await dialog().findByRole('textbox', { name: /^Betrag/ }), { target: { value: '14,50' } })
+    const amount = await dialog().findByRole('textbox', { name: /^Betrag/ })
+    expect(amount).toHaveValue('12,00')
+    fireEvent.change(amount, { target: { value: '14,50' } })
     review()
     expect(start.mock.lastCall?.[0]).toMatchObject([
       {
         kind: 'cost',
+        target: chainTarget,
         supersedes: 'wax-op',
         at: waxed.at,
         data: { anchor, cost: { posting: { amount: '14.5', currency: 'EUR', serviceId: waxed.id } } },

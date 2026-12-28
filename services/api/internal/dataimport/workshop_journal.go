@@ -258,6 +258,9 @@ func remapArchivedJournal(ctx context.Context, tx pgx.Tx, userID string, entries
 			// unresolved reference to an unrelated local activity by raw ID.
 			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("missing-activity:"+userID+":"+id)).String(), nil
 		}
+		if kind == workshop.GearOrigin {
+			kind = workshop.GearTarget
+		}
 		if _, ok := owners[kind]; !ok {
 			table := kind
 			if kind == workshop.PartTarget {

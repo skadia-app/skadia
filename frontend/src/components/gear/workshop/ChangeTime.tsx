@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   compareChangeInstants,
+  entryNumber,
   resolveChangeTime,
   withSeconds,
   type ChangeTimeContext,
@@ -172,7 +173,7 @@ export function ChangeTime({ value, onChange, allowDateOnly, disabled, loading, 
               <option key={op.id} value={op.id}>
                 {t('workshop.changes.time.beforeOperation', {
                   operation: t(operationKindLabel(op.kind)),
-                  number: op.order,
+                  number: entryNumber(op),
                 })}
               </option>
             ))}

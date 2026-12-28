@@ -100,8 +100,7 @@ func (db *DB) serviceEventDerived(ctx context.Context, userID, componentID strin
 		CreatedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
 
-// deleteServiceEventDerived cancels an entry of the service log with the
-// amounts booked for it. Its photos and receipts stay with the history.
+// The old endpoint cannot express whether to keep or reverse each charge.
 func (db *DB) deleteServiceEventDerived(ctx context.Context, userID, id string) error {
 	_, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		i := slices.IndexFunc(d.s.projection.Services.Events, func(e workshop.ServiceEvent) bool { return e.ID == id })
@@ -109,19 +108,10 @@ func (db *DB) deleteServiceEventDerived(ctx context.Context, userID, id string) 
 			return ErrServiceEventNotFound
 		}
 		event := d.s.projection.Services.Events[i]
-		if event.AssemblyWork() {
+		if event.AssemblyWork() || len(d.s.projection.Costs.ServicePostings(id)) != 0 {
 			return workshopConflict(WorkshopConflictHistory)
 		}
-		if err := d.removeService(event.Target, event.OperationID, event.Source()); err != nil {
-			return err
-		}
-		for _, p := range d.s.projection.Costs.ServicePostings(id) {
-			decision := workshop.CostDecision{PostingID: p.ID, Action: workshop.ReverseCost}
-			if err := d.addData("cost", p.Target, d.at, "", map[string]any{"cost": workshop.CostChange{Decision: &decision}}); err != nil {
-				return err
-			}
-		}
-		return nil
+		return d.removeService(event.Target, event.OperationID, event.Source())
 	})
 	return err
 }

@@ -26,6 +26,7 @@ import type { HistoryIntervalContext, HistorySection, RetroactiveContext, Histor
 import { intervalGroups } from './historyGroups'
 import { positionLabels } from '../positionLabels'
 import { operationTargets } from './historyModel'
+import { editTargetOf, operationForEdit } from '../operationEdit'
 import { legacyPointLink } from '../review/legacyPoints'
 import { PostingCorrection } from './PostingCorrection'
 import { useCorrectionRecords } from './useCorrectionRecords'
@@ -101,7 +102,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
       ...base,
       section: 'evidence',
       order: 'desc',
-      ...(chosen && { gear: chosen.kind === 'gear' ? chosen.id : undefined, part: partOf(chosen) }),
+      ...targetFilter(chosen),
     },
     !!range && (scoped || !!chosen) && section === 'evidence',
   )
@@ -123,7 +124,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         compareChangeInstants(item.start, detail.interval.start) === 0,
     )
   const detailRecords = useRecords(intervalQuery(detail, range), section === 'intervals' && !!availableInterval)
-  const correction = useCorrectionRecords(scope, scoped ? { ...range, position } : undefined, !!editor)
+  const correctionScope = { ...scope, ...targetFilter(scoped ? editor?.operation.editTarget : undefined) }
+  const correction = useCorrectionRecords(correctionScope, scoped ? { ...range, position } : undefined, !!editor)
 
   const operationsShown = pin(operations.view?.operations, section === 'operations' ? focusedEffective : undefined)
   const auditShown = pin(audit.view?.audit, section === 'audit' ? (focusedAudit ?? focusedEffective) : undefined)
@@ -139,11 +141,11 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   const shownTargets = [
     ...(listed ? Object.values(exchanges).flat() : []).flatMap(exchangeTargets),
     ...(section === 'operations'
-      ? operationsShown
+      ? operationsShown.map(operationForEdit)
       : section === 'audit'
         ? [...auditShown, ...Object.values(cancelled)]
         : []
-    ).flatMap(operationTargets),
+    ).flatMap(inventoryTargets),
     ...(section === 'intervals' ? (intervals.view?.intervals ?? []) : []).flatMap(item => [
       { kind: 'part' as const, id: item.partId },
       { kind: 'gear' as const, id: item.gearId },
@@ -158,7 +160,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
     return row && nameOf(row)
   }
   const activityTitles = titlesOf(
-    [active.view, detailRecords.view, correction.anchors, effectiveLookup.view, auditLookup.view],
+    [active.view, detailRecords.view, correction.anchors, correction.context, effectiveLookup.view, auditLookup.view],
     [evidence.view?.evidence, detailRecords.view?.evidence, correction.anchors?.evidence],
   )
   const canonical = active.view ?? effectiveLookup.view ?? auditLookup.view
@@ -247,6 +249,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         onSectionChange={setSection}
         operations={operationsShown}
         {...correction.dialog}
+        anchorIssues={active.view?.anchorIssues ?? effectiveLookup.view?.anchorIssues ?? auditLookup.view?.anchorIssues}
+        correctionAnchorIssues={correction.context?.anchorIssues}
         audit={auditShown}
         intervals={intervals.view?.intervals}
         evidence={section === 'intervals' ? (detailRecords.view?.evidence ?? []) : evidence.view?.evidence}
@@ -280,7 +284,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         onIntervalSelect={setDetail}
         onIntervalClose={() => setDetail(undefined)}
         onServiceCosts={operation => {
-          const { kind, id } = operation.target
+          const { kind, id } = editTargetOf(operation)
           if (kind === 'account') links.edit({ tab: 'costs', focus: null })
           else
             links.navigate(
@@ -408,7 +412,19 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   )
 }
 
-const partOf = (target: WorkshopTarget) => (target.kind === 'part' ? target.id : undefined)
+function targetFilter(target?: WorkshopTarget) {
+  if (!target) return {}
+  return {
+    gear: target.kind === 'gear' ? target.id : undefined,
+    part: target.kind === 'part' ? target.id : undefined,
+  }
+}
+
+function inventoryTargets(operation: WorkshopOperation) {
+  const targets = operationTargets(operation)
+  if (!operation.origin || !operation.evidenceOnly) return targets
+  return targets.filter(target => targetKey(target) !== targetKey(operation.target))
+}
 
 function exchangeTargets({ gearId, parentId, removedPartId, mountedPartId }: WorkshopExchange): WorkshopTarget[] {
   const parts = [parentId, removedPartId, mountedPartId].filter(id => id !== undefined)

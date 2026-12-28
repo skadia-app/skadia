@@ -8565,6 +8565,7 @@
         "conversionReplacedMount": "Controlla il periodo di montaggio che verrebbe sostituito dalla conversione.",
         "conversionEvidenceChanged": "I dati registrati sono cambiati. Controlla la selezione con i dati aggiornati.",
         "rotation_transfer": "Questo componente appartiene già a un altro gruppo di rotazione.",
+        "openingReplacement": "Scegli il valore iniziale da usare dopo l’annullamento.",
         "mergeOpening": "Entrambi hanno un valore iniziale diverso. Scegli quale vale.",
         "mergeDuplicateEvent": "Due voci potrebbero essere la stessa. Scegli se vanno insieme.",
         "mergeDocumentProcessing": "Un documento è ancora in elaborazione. Attendi la fine dell’elaborazione.",
@@ -8580,7 +8581,7 @@
         "mergeStatusHistory": "Questo elemento ha cambi di stato propri, che non possono essere trasferiti. Annullali prima nella sua cronologia.",
         "mergeAssembly": "Un montaggio o un lavoro del Workshop in corso impedisce l’unione.",
         "mergeRotation": "Risolvi il gruppo di rotazione prima di unire.",
-        "mergeOpeningCoverage": "Il valore iniziale scelto conterebbe due volte attività precedenti.",
+        "mergeOpeningCoverage": "Il valore iniziale scelto non permette di conteggiare correttamente l’utilizzo precedente.",
         "replacement_follower": "Un’operazione successiva riguarda un componente il cui montaggio viene ora rimosso. Mantienila invariata oppure correggila o annullala anch’essa.",
         "dependentOperation": "Una voce registrata in seguito si basa sullo stato attuale e diventerebbe non valida con questa modifica. Correggi o annulla prima quella voce.",
         "rotationUnconfirmed": "Il tipo di questo componente non è ancora confermato. Conferma prima il componente.",
@@ -8602,6 +8603,10 @@
       },
       "choices": {
         "opening": "{{metric}}: quale valore iniziale vale per {{name}}?",
+        "openingReplacement": {
+          "balance": "{{origin}} · {{value}} al {{at}} · Totale {{total}}",
+          "none": "Non usarne nessuno · Totale {{total}}"
+        },
         "openingChoice": {
           "source": "Prendi dal duplicato ({{value}})",
           "primary": "Mantieni ({{value}})"
@@ -9089,6 +9094,8 @@
         "others_one": "e {{count}} altro componente",
         "others_other": "e altri {{count}} componenti",
         "corrected": "Corretto",
+        "fromMergedRecord": "Registrato in origine per {{name}}",
+        "evidenceOnly": "Prova di una voce condivisa",
         "affected": "Attrezzatura e componenti interessati",
         "mountedAt": "Montato su",
         "detached": "Smontato",
@@ -9176,6 +9183,7 @@
         "relatedHelp": "Scegli esplicitamente le modifiche collegate. L’anteprima controlla la cronologia risultante.",
         "disposition": "Azione per questa operazione",
         "keep": "Mantieni l’operazione",
+        "completedTask": "Attività di manutenzione completata {{number}}",
         "readOnly": "Registrato come riferimento",
         "specialized": "Apri la funzione originale per modificare l’operazione.",
         "intervening": "Registrato tra i due momenti",

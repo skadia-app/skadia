@@ -415,6 +415,60 @@ describe('Workshop maintenance review batches', () => {
     expect(onReview.mock.lastCall?.[0]).toMatchObject([{ data: { service: { series: { limit: -0.5 } } } }])
   })
 
+  it.each([null, '2025-01-21T08:12:00Z'])(
+    'corrects a reading with its effective series and handles the changed activity boundary (%s)',
+    current => {
+      const duplicate = { kind: 'part', id: 'duplicate' }
+      const point = { ...reading('point', start, 1, 0.3), target, seriesId: 'old-series' }
+      const anchor = { activityId: 'old-ride', boundary: 'end' as const }
+      const operation = {
+        id: point.operationId!,
+        requestId: 'batch',
+        kind: 'service',
+        version: 1,
+        source: 'manual',
+        order: 1,
+        sequence: 10,
+        at: start,
+        target: duplicate,
+        editTarget: target,
+        data: { service: { point: { seriesId: 'old-series', value: 0.25 } } },
+        editData: { anchor, service: { point: { seriesId: series.id, value: 0.3 } } },
+      }
+      recorded.view = {
+        operations: [operation],
+        measurementSeries: { [series.id]: series },
+        anchorIssues: [
+          {
+            key: 'anchor',
+            code: 'activity_time_changed',
+            target,
+            severity: 'warning',
+            parameters: { operationId: operation.id, ...anchor, at: start, current },
+          },
+        ],
+      }
+      render(<EditorDialog editor={{ kind: 'point', target, point }} props={props} onClose={vi.fn()} />)
+      expect(dialog().getByLabelText('Messwert in %')).toHaveValue('0,3')
+      expect(dialog().getByText(/löst den veralteten Aktivitätsbezug/)).toBeVisible()
+      if (current) {
+        enter('Zeitpunkt', 'after')
+        enter('Aktivität', anchor.activityId)
+      }
+      enter('Messwert in %', '0,32')
+      fireEvent.click(button('Änderungen prüfen'))
+      const [change] = onReview.mock.calls[0][0]
+      expect(change).toMatchObject({
+        supersedes: operation.id,
+        target,
+        at: current ?? start,
+        data: { service: { point: { seriesId: series.id, value: 0.32 } } },
+      })
+      if (current) expect(change.data).toHaveProperty('anchor', anchor)
+      else expect(change.data).not.toHaveProperty('anchor.activityId')
+    },
+  )
+
   it('keeps the cost of an entry while its time is being typed', () => {
     const at = '2025-01-10T08:00:00Z'
     const mounted = vi.fn()
@@ -1146,6 +1200,25 @@ describe('Workshop care view with an earlier reminder', () => {
     expect(onReview.mock.lastCall?.[0]).toMatchObject([
       { at: enteredStart, data: { service: { event: { taskIds: [old.id] } } } },
     ])
+  })
+
+  it('lets the first imported service move its derived start but respects an explicit start', () => {
+    const event: ServiceEvent = { id: 'initial', legacy: true, order: -1, target, at: start, taskIds: [old.id] }
+    for (const stated of [true, false]) {
+      const definition = { ...old, unknownStart: false, startStated: stated }
+      const rows = [{ ...row, care: { ...care, definitions: [definition] } }]
+      const form = render(
+        <EditorDialog editor={{ kind: 'event', target, event }} props={{ ...props, rows }} onClose={vi.fn()} />,
+      )
+      enterStart()
+      fireEvent.click(button('Änderungen prüfen'))
+      if (stated) expect(onReview).not.toHaveBeenCalled()
+      else
+        expect(onReview.mock.lastCall?.[0]).toMatchObject([
+          { at: enteredStart, data: { service: { legacy: { id: event.id }, event: { taskIds: [old.id] } } } },
+        ])
+      form.unmount()
+    }
   })
 
   it('keeps an event-derived start open on rename but records a deliberate start', () => {

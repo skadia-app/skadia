@@ -41,6 +41,7 @@ func (l ServiceLedger) Evaluate(p Projection, x UsageIndex, asOf time.Time) (Ser
 			latest[id] = e
 		}
 	}
+	x = x.WithOpeningGaps(p)
 	reported := newReportedIntervals(p)
 	mounted := p.Timeline.FirstMounts()
 	v.byTarget = map[Target]*ServiceView{}

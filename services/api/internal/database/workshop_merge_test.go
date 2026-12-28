@@ -178,6 +178,7 @@ func TestWorkshopMergePartsOpeningChoiceAndService(t *testing.T) {
 	if _, err := loadWorkshopSnapshot(ctx, db.Pool, owner); err != nil {
 		t.Fatalf("replay after merge: %v", err)
 	}
+	x.checkSharedExpense(partB, services[partB], serviceAt)
 }
 
 // Equipment openings come from the takeover. A rule and a pending rule

@@ -5,12 +5,14 @@ import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
 import { recordedTime } from '../activityAnchors'
 import { movedTo } from '../changeRequest'
 import { compareChangeInstants, resolveChangeTime, type ChangeTimeContext } from '../changeTimeValue'
-import { careService, eventLegacy, eventRef } from './commands'
+import { careService, eventLegacy, eventRef, taskStartOrigin } from './commands'
 import { CareForm, fieldClass, inputClass, mutedClass } from '../controls'
 import { OpeningShareFields, openingShares, shareChanges, validShares, type ShareInput } from './OpeningShareFields'
 import type { CareEditorRecords } from './useCareEditorRecords'
 import type { CareChange, CareRow, MaintenanceProps } from './types'
 import type { ServiceEvent } from '@/api/workshop'
+import { CompletedTaskFields } from './CompletedTaskFields'
+import { editTargetOf, serviceForEdit } from '../operationEdit'
 
 interface WorkEditorProps extends Pick<MaintenanceProps, 'zone' | 'renderCostFields'>, CareEditorRecords {
   row: CareRow
@@ -31,6 +33,7 @@ export function WorkEditor({
   zone,
   activities,
   operations,
+  operation,
   drifts,
   sharesPending,
   renderCostFields,
@@ -41,17 +44,20 @@ export function WorkEditor({
   const {
     options: { units },
   } = useUnitFormatters()
+  const service = serviceForEdit(operation)
+  const original = service?.event ?? event
+  const target = operation ? editTargetOf(operation) : row.target
   const [shareInput, setShareInput] = useState<ShareInput>({})
   const [pickedNow, setPickedNow] = useState(() => new Date())
   const [time, setTime] = useState<ChangeTimeValue>({ mode: event || presetTime ? 'original' : 'now' })
-  const [taskIds, setTaskIds] = useState<string[]>(event?.taskIds ?? (taskId ? [taskId] : []))
-  const [description, setDescription] = useState(event?.description ?? '')
-  const [notes, setNotes] = useState(event?.notes ?? '')
+  const [taskIds, setTaskIds] = useState<string[]>(original?.taskIds ?? (taskId ? [taskId] : []))
+  const [description, setDescription] = useState(original?.description ?? '')
+  const [notes, setNotes] = useState(original?.notes ?? '')
   const [costChanges, setCostChanges] = useState<CareChange[] | null>([])
   const definitions = row.care?.definitions ?? []
   const tasks = definitions.filter(
     task =>
-      event?.taskIds?.includes(task.id) ||
+      original?.taskIds?.includes(task.id) ||
       (!task.invalidDefinition &&
         !task.importedCompletion &&
         row.care?.tasks?.find(status => status.id === task.id)?.state !== 'completed'),
@@ -66,12 +72,15 @@ export function WorkEditor({
   const resolved = resolveChangeTime(time, timeContext, now)
   const beginsBeforeTask = (at: string) =>
     definitions.some(
-      task => !task.unknownStart && taskIds.includes(task.id) && compareChangeInstants(at, task.start) < 0,
+      task =>
+        taskIds.includes(task.id) &&
+        !taskStartOrigin(task, task.date ? 'fixedDate' : 'recurring').unknownStart &&
+        compareChangeInstants(at, task.start) < 0,
     )
   const conditions = definitions.filter(task => taskIds.includes(task.id)).flatMap(task => task.conditions ?? [])
   const sharesSince = (since?: string) => openingShares({ row, conditions, since, units, operations }, shareInput)
   const shares = sharesSince(resolved.ok ? resolved.at : undefined)
-  const validEntry = taskIds.length > 0 || !!description.trim() || !!notes.trim() || event?.distanceM !== undefined
+  const validEntry = taskIds.length > 0 || !!description.trim() || !!notes.trim() || original?.distanceM !== undefined
 
   function problem() {
     if (!validEntry) return t('workshop.care.problems.work')
@@ -93,39 +102,22 @@ export function WorkEditor({
         if (!validShares(confirmedShares)) return
         const changes = [
           careService(
-            row.target,
+            target,
             confirmed,
             {
-              event: { taskIds, description: description.trim(), notes: notes.trim(), distanceM: event?.distanceM },
-              legacy: event ? eventLegacy(event) : undefined,
+              event: { taskIds, description: description.trim(), notes: notes.trim(), distanceM: original?.distanceM },
+              legacy: service?.legacy ?? (event && eventLegacy(event)),
             },
             event ? { supersedes: event.operationId } : { ref: eventRef },
           ),
-          ...shareChanges(row.target, confirmed.at, confirmedShares),
+          ...shareChanges(target, confirmed.at, confirmedShares),
           ...costChanges,
         ]
         // The cost fields need one instant while the form is open; the entry counts from the moment it is sent.
         onReview(now ? movedTo(changes, confirmed.at, new Date().toISOString()) : changes)
       }}
     >
-      {tasks.length > 0 && (
-        <fieldset className="space-y-2">
-          <legend className="mb-1 text-sm font-medium">{t('workshop.care.fields.completedTasks')}</legend>
-          {tasks.map(task => (
-            <label key={task.id} className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1 accent-accent-DEFAULT"
-                checked={taskIds.includes(task.id)}
-                onChange={change =>
-                  setTaskIds(ids => (change.target.checked ? [...ids, task.id] : ids.filter(id => id !== task.id)))
-                }
-              />
-              <span className="min-w-0 break-words">{task.name}</span>
-            </label>
-          ))}
-        </fieldset>
-      )}
+      <CompletedTaskFields tasks={tasks} selected={taskIds} onChange={setTaskIds} />
       <p className={mutedClass}>
         {t(taskIds.length ? 'workshop.care.fields.resetSelected' : 'workshop.care.fields.freeEntry')}
       </p>
@@ -154,7 +146,7 @@ export function WorkEditor({
       />
       {/* The cost keeps what was entered while the time is being changed. */}
       {renderCostFields?.({
-        target: row.target,
+        target,
         at: resolved.ok ? resolved.at : '',
         eventRef: event?.id ?? eventRef,
         legacyEvent: event?.legacy,

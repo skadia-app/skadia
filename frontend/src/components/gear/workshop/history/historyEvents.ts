@@ -1,6 +1,7 @@
 import type { WorkshopExchange, WorkshopMetric, WorkshopMove, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import { compareChangeInstants } from '../changeTimeValue'
 import { chronological, servicePayload } from './historyModel'
+import { operationForEdit } from '../operationEdit'
 
 /** Entries recorded together for one instant: a change with its new part, cost and work. */
 export interface HistoryEvent {
@@ -93,10 +94,13 @@ export function documentsSide(move: WorkshopMove) {
 /** The entries that add to the old and new part: neither the bare move nor the creation of a moved part does. */
 export function eventFacts({ operations, exchanges, moved }: HistoryEvent) {
   const parts = new Set(exchanges.flatMap(item => [item.removedPartId, item.mountedPartId]))
-  return operations.filter(({ id, kind, target, data }) =>
-    moved.has(id)
-      ? data?.reason || data?.anchor || data?.actions?.length || data?.moves?.some(documentsSide)
-      : !((kind === 'create' || kind === 'edit') && parts.has(target.id)),
+  return operations.filter(
+    ({ id, kind, target, data, origin, evidenceOnly }) =>
+      origin ||
+      evidenceOnly ||
+      (moved.has(id)
+        ? data?.reason || data?.anchor || data?.actions?.length || data?.moves?.some(documentsSide)
+        : !((kind === 'create' || kind === 'edit') && parts.has(target.id))),
   )
 }
 
@@ -131,8 +135,9 @@ export type HistoryFilter = (typeof historyFilters)[number]
 
 export function matchesFilter(operation: WorkshopOperation, filter: HistoryFilter) {
   if (filter === 'all') return true
+  const effective = operationForEdit(operation)
   const mounts = operation.kind === 'move' || operation.kind === 'status' || operation.kind === 'rotation'
-  const wear = operation.kind === 'work' || !!operation.data?.actions?.length || !!servicePayload(operation)
+  const wear = operation.kind === 'work' || !!effective.data?.actions?.length || !!servicePayload(effective)
   const costs = operation.kind === 'cost'
   if (filter === 'mounts') return mounts
   if (filter === 'wear') return wear

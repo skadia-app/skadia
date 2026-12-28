@@ -177,7 +177,9 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		v.AnchorIssues = append(v.AnchorIssues, issue)
 	}
 	x.serviceHistory()
-	x.operations()
+	if err := x.operations(); err != nil {
+		return empty, err
+	}
 	if err := x.audit(); err != nil {
 		return empty, err
 	}

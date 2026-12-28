@@ -24,24 +24,26 @@ type ReviewDecision struct {
 // Effects holds the changes made together by a single operation. References
 // live in typed fields so restoring an archive never rewrites names or notes.
 type Effects struct {
-	Merge      *Merge                `json:"merge,omitempty"`
-	Rotation   *RotationChange       `json:"rotation,omitempty"`
-	Service    *ServiceChange        `json:"service,omitempty"`
-	Cost       *CostChange           `json:"cost,omitempty"`
-	Conversion *Conversion           `json:"conversion,omitempty"`
-	Actions    []AssemblyAction      `json:"actions,omitempty"`
-	Identity   *Identity             `json:"identity,omitempty"`
-	Review     *ReviewDecision       `json:"review,omitempty"`
-	Catalog    *gear.PersonalCatalog `json:"catalog,omitempty"`
-	Anchor     *ActivityAnchor       `json:"anchor,omitempty"`
-	Legacy     *Takeover             `json:"legacy,omitempty"`
-	Moves      []Move                `json:"moves,omitempty"`
-	State      string                `json:"state,omitempty"`
-	Zone       string                `json:"zone,omitempty"`
-	Reason     string                `json:"reason,omitempty"`
-	Since      time.Time             `json:"since,omitzero"`
-	Balances   map[Metric]float64    `json:"balances,omitempty"`
-	Estimated  bool                  `json:"estimated,omitempty"`
+	MergedEdit       bool                  `json:"mergedEdit,omitempty"`
+	OpeningSelection *OpeningSelection     `json:"openingSelection,omitempty"`
+	Merge            *Merge                `json:"merge,omitempty"`
+	Rotation         *RotationChange       `json:"rotation,omitempty"`
+	Service          *ServiceChange        `json:"service,omitempty"`
+	Cost             *CostChange           `json:"cost,omitempty"`
+	Conversion       *Conversion           `json:"conversion,omitempty"`
+	Actions          []AssemblyAction      `json:"actions,omitempty"`
+	Identity         *Identity             `json:"identity,omitempty"`
+	Review           *ReviewDecision       `json:"review,omitempty"`
+	Catalog          *gear.PersonalCatalog `json:"catalog,omitempty"`
+	Anchor           *ActivityAnchor       `json:"anchor,omitempty"`
+	Legacy           *Takeover             `json:"legacy,omitempty"`
+	Moves            []Move                `json:"moves,omitempty"`
+	State            string                `json:"state,omitempty"`
+	Zone             string                `json:"zone,omitempty"`
+	Reason           string                `json:"reason,omitempty"`
+	Since            time.Time             `json:"since,omitzero"`
+	Balances         map[Metric]float64    `json:"balances,omitempty"`
+	Estimated        bool                  `json:"estimated,omitempty"`
 }
 
 // DecodeStrict reads one JSON value and rejects unknown fields and trailing
@@ -60,6 +62,9 @@ func DecodeEffects(op Operation) (Effects, error) {
 	if DecodeStrict(op.Data, &e) != nil || op.Version != 1 {
 		return e, fmt.Errorf("invalid payload for operation %q", op.ID)
 	}
+	if e.MergedEdit && !op.supportsMergedEdit() {
+		return e, fmt.Errorf("unexpected merged edit")
+	}
 	if a := e.Anchor; a != nil && (a.ActivityID == "" || (a.Boundary != "start" && a.Boundary != "end") || op.Kind == "takeover" || op.Kind == "cancel" || op.Kind == "zone") {
 		return e, fmt.Errorf("invalid activity boundary")
 	}
@@ -77,6 +82,9 @@ func DecodeEffects(op Operation) (Effects, error) {
 	}
 	if (op.Kind == "merge") != (e.Merge != nil) {
 		return e, fmt.Errorf("unexpected merge")
+	}
+	if err := e.validateOpening(op); err != nil {
+		return e, err
 	}
 	if (op.Kind == "conversion") != (e.Conversion != nil) {
 		return e, fmt.Errorf("unexpected conversion")
@@ -159,17 +167,7 @@ func DecodeEffects(op Operation) (Effects, error) {
 			return e, fmt.Errorf("invalid workshop zone")
 		}
 	case "opening", "share":
-		if op.Kind == "share" && (e.Since.IsZero() || !e.Since.Before(op.At)) {
-			return e, fmt.Errorf("share needs an earlier counter start")
-		}
-		if len(e.Balances) == 0 || !op.Target.valid() {
-			return e, fmt.Errorf("missing opening balance")
-		}
-		for m, v := range e.Balances {
-			if !validBalance(m, v) {
-				return e, fmt.Errorf("invalid opening balance for %q", m)
-			}
-		}
+		// Checked by validateOpening.
 	case "cancel":
 		if op.Supersedes == "" {
 			return e, fmt.Errorf("missing cancellation target")
@@ -210,6 +208,7 @@ func RemapOperation(op Operation, resolve ReferenceMapper) (Operation, error) {
 		r.refs(legacyDocument, m.DocumentIDs)
 		r.choices(m.EventChoices)
 	}
+	e.OpeningSelection.remap(&r)
 	if e.Conversion != nil {
 		r.nested(e.Conversion.Remap)
 	}

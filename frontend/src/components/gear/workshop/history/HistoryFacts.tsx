@@ -18,6 +18,7 @@ import { identityChanges } from '../identityChanges'
 import { legacyPointLabel } from '../review/legacyPoints'
 import type { RotationMutation } from '../rotation/types'
 import { unitLabel } from '@/lib/technicalUnits'
+import { entryNumber } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { formatCostAmount } from '../costs/ledgerCommands'
 import { ReceiptLinks } from '../costs/ReceiptControls'
@@ -105,14 +106,14 @@ export function TargetLink({
 
 /** What an operation is recorded for; one that moved several parts says how many more it concerns. */
 export function OperationTarget({
-  operation: { target, data },
+  operation: { target, data, evidenceOnly, origin },
   ...props
 }: Pick<FactProps, 'rows' | 'targetLabel' | 'onTargetSelect'> & { operation: WorkshopOperation }) {
   const { t } = useTranslation()
   const others = data?.moves?.filter(move => move.partId !== target.id).length ?? 0
   return (
     <>
-      <TargetLink target={target} {...props} />
+      {!(evidenceOnly && origin) && <TargetLink target={target} {...props} />}
       {others > 0 && <span>{t('workshop.history.event.others', { count: others })}</span>}
     </>
   )
@@ -167,6 +168,12 @@ export function OperationTitle({ operation }: { operation: WorkshopOperation }) 
   return <>{t(operationKindLabel(operation.kind))}</>
 }
 
+export function HistoryEntryNumber({ operation, grouped }: { operation: WorkshopOperation; grouped?: boolean }) {
+  const { t } = useTranslation()
+  if (!grouped && operation.displayOrder === undefined && operation.order <= 1) return null
+  return <span>{t('workshop.history.event.order', { order: entryNumber(operation) })}</span>
+}
+
 export function HistoryOperationFacts({
   operation,
   brief,
@@ -183,7 +190,7 @@ export function HistoryOperationFacts({
   moves?: ReactNode
 }) {
   const { t, i18n } = useTranslation()
-  const { at, order, target, data, supersedes } = operation
+  const { at, target, data, supersedes, origin, evidenceOnly } = operation
   const anchor = data?.anchor
   const recordedName = data?.identity?.name
   const label = historyTargetName(target, props.rows, props.targetLabel, t)
@@ -194,7 +201,7 @@ export function HistoryOperationFacts({
       {!brief && (
         <div className={`flex flex-wrap gap-x-2 gap-y-1 ${mutedClass}`}>
           <time dateTime={at}>{formatChangeInstant(at, i18n.language, props.zone, { dayAtMidnight: true })}</time>
-          {order > 1 && <span>{t('workshop.history.event.order', { order })}</span>}
+          <HistoryEntryNumber operation={operation} />
           {supersedes && operation.kind !== 'cancel' && <span>{t('workshop.history.event.corrected')}</span>}
         </div>
       )}
@@ -205,6 +212,12 @@ export function HistoryOperationFacts({
           </strong>
           <OperationTarget operation={operation} {...props} />
           {recordedName && !label.startsWith(recordedName) && <span>{recordedName}</span>}
+        </p>
+      )}
+      {(origin || evidenceOnly) && (
+        <p className={`flex flex-wrap gap-x-2 ${mutedClass}`}>
+          {origin && <span>{t('workshop.history.event.fromMergedRecord', { name: nameOf(origin) })}</span>}
+          {evidenceOnly && <span>{t('workshop.history.event.evidenceOnly')}</span>}
         </p>
       )}
       {data?.state && <p>{t(statusLabel(data.state))}</p>}

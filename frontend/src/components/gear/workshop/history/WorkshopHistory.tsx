@@ -396,9 +396,10 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         createPortal(
           <CorrectionDialog
             {...props}
+            operationBatches={props.operationBatches ?? view.batches}
             editor={editor}
             operations={operations}
-            drifts={drifts}
+            drifts={anchorDrifts(props.anchorIssues ?? view.anchorIssues, props.correctionAnchorIssues)}
             onClose={() => changeEditor(null)}
           />,
           document.body,

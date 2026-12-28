@@ -221,3 +221,11 @@ func mountingEffectIssue(m workshop.MountingEffect) WorkshopIssue {
 	return WorkshopIssue{Key: key, Code: m.Code,
 		Target: workshopPart(m.PartID), Severity: severity, Scope: WorkshopIssueChange, Parameters: parameters}
 }
+
+// Validate against the same effective versions as the unfiltered editor.
+func (s *workshopSnapshot) prepareCorrections(added []workshop.Operation) error {
+	if err := s.projection.Corrections().Prepare(added); err != nil {
+		return s.contradictsHistory(err)
+	}
+	return nil
+}

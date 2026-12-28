@@ -4,10 +4,18 @@ import type { WorkshopOperation } from '@/api/workshop'
 import { formatChangeInstant } from '../dates'
 import { linkClass, mutedClass } from '../controls'
 import { ExchangeList } from './ExchangeList'
-import { HistoryOperationFacts, OperationIcon, OperationTitle, OperationTarget, type FactProps } from './HistoryFacts'
+import {
+  HistoryEntryNumber,
+  HistoryOperationFacts,
+  OperationIcon,
+  OperationTitle,
+  OperationTarget,
+  type FactProps,
+} from './HistoryFacts'
 import { eventFacts, exchangeTitle, joinTransfers, type HistoryEvent } from './historyEvents'
 import { historyEditability, servicePayload } from './historyModel'
 import type { WorkshopHistoryProps, HistoryEdit } from './types'
+import { operationForEdit } from '../operationEdit'
 
 // A change of a whole build lists many parts; the rest opens on request.
 const shownEntries = 4
@@ -26,7 +34,7 @@ export function HistoryEventItem({ event, focusId, onEdit, onPrevious, ...props 
   const { t, i18n } = useTranslation()
   const { operations, at } = event
   const exchanges = joinTransfers(event.exchanges)
-  const lead = operations[0]
+  const lead = operationForEdit(operations[0])
   const single = operations.length === 1
   const focused = !single && operations.some(operation => operation.id === focusId)
   const [open, setOpen] = useState(focused)
@@ -65,7 +73,7 @@ export function HistoryEventItem({ event, focusId, onEdit, onPrevious, ...props 
         {facts.slice(0, limit).map(operation => (
           <HistoryOperationFacts
             key={operation.id}
-            operation={operation}
+            operation={operationForEdit(operation)}
             brief
             moved={event.moved.has(operation.id)}
             {...props}
@@ -113,15 +121,13 @@ export function HistoryEventItem({ event, focusId, onEdit, onPrevious, ...props 
                 {!single && (
                   <p className="flex flex-wrap gap-x-2">
                     <span className="font-medium">
-                      <OperationTitle operation={operation} />
+                      <OperationTitle operation={operationForEdit(operation)} />
                     </span>
-                    <OperationTarget operation={operation} {...props} />
+                    <OperationTarget operation={operationForEdit(operation)} {...props} />
                   </p>
                 )}
                 <p className={`flex flex-wrap gap-x-2 empty:hidden ${mutedClass}`}>
-                  {(!single || operation.order > 1) && (
-                    <span>{t('workshop.history.event.order', { order: operation.order })}</span>
-                  )}
+                  <HistoryEntryNumber operation={operation} grouped={!single} />
                   {operation.supersedes && <span>{t('workshop.history.event.corrected')}</span>}
                 </p>
                 <OperationActions operation={operation} onEdit={onEdit} onPrevious={onPrevious} {...props} />
@@ -152,11 +158,13 @@ function OperationActions({
           {t('workshop.history.actions.correct')}
         </button>
       )}
-      {(servicePayload(operation)?.event || operation.kind === 'cost') && onServiceCosts && (
-        <button type="button" className={linkClass} onClick={() => onServiceCosts(operation)}>
-          {t('workshop.costs.title')}
-        </button>
-      )}
+      {!operation.evidenceOnly &&
+        (servicePayload(operationForEdit(operation))?.event || operation.kind === 'cost') &&
+        onServiceCosts && (
+          <button type="button" className={linkClass} onClick={() => onServiceCosts(operation)}>
+            {t('workshop.costs.title')}
+          </button>
+        )}
       {editability !== 'recorded' && (
         <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'cancel' })}>
           {t('workshop.history.actions.cancelOperation')}

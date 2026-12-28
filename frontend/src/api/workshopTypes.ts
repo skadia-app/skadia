@@ -524,11 +524,23 @@ export interface WorkshopOperation {
   sequence: number
   at: string
   order: number
+  /** One-based position among simultaneous entries before filtering and paging. */
+  displayOrder?: number
   kind: string
   version: number
   source: string
   target: WorkshopTarget
   data: WorkshopEffects | null
+  /** Current target of an edit after a merge. The recorded target remains in the journal. */
+  editTarget?: WorkshopTarget
+  /** Complete effective effects for editing, including any combined service tasks or posting. */
+  editData?: WorkshopOperation['data']
+  /** Metrics for which this share contributes to the selected opening balance. */
+  activeShareMetrics?: string[]
+  /** Recorded identity of the source of a merged entry. */
+  origin?: { name: string; number?: number }
+  /** Journal evidence for a shared entry that is editable elsewhere. */
+  evidenceOnly?: boolean
   supersedes?: string
   beforeId?: string
   /** The entry is permanent; the server accepts neither a correction nor a cancellation. */

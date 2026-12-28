@@ -135,9 +135,15 @@ func (l ServiceLedger) applyTransfer(t identityTransfer, costs CostLedger) (Serv
 	}
 	out := ServiceLedger{
 		Aliases: aliases, destinations: maps.Clone(l.destinations), pairing: l.pairing,
+		starts: maps.Clone(l.starts), origins: maps.Clone(l.origins),
 		zone: l.zone, Conflicts: slices.Clone(l.Conflicts), repeats: l.repeats,
 	}
 	delete(out.destinations, source)
+	for id, original := range out.origins {
+		if original == source {
+			out.origins[id] = target
+		}
+	}
 	for i, c := range out.Conflicts {
 		if c.Target == source {
 			out.Conflicts[i].Target = target
@@ -154,6 +160,9 @@ func (l ServiceLedger) applyTransfer(t identityTransfer, costs CostLedger) (Serv
 	}
 	if err := out.convertEvents(l, source, target, pairs); err != nil {
 		return l, costs, err
+	}
+	if t.merge {
+		out.resolveStarts()
 	}
 	if err := out.validate(); err != nil {
 		return l, costs, err
@@ -207,9 +216,8 @@ func (out *ServiceLedger) convertDefinitions(l ServiceLedger, source, target Tar
 			return fmt.Errorf("conflicting recurring task %q", a.Key)
 		}
 		// The earlier known start keeps all historical completions valid.
-		if b.UnknownStart && !a.UnknownStart || a.UnknownStart == b.UnknownStart && a.Start.Before(b.Start) {
-			b.Start, b.UnknownStart, b.StartStated = a.Start, a.UnknownStart, a.StartStated
-		}
+		out.rememberStart(*b, a)
+		b.includeStart(a.Start, a.UnknownStart, a.StartStated)
 		out.Aliases[a.ID] = b.ID
 	}
 	for _, d := range l.Series {
@@ -228,6 +236,29 @@ func (out *ServiceLedger) convertDefinitions(l ServiceLedger, source, target Tar
 		out.Aliases[d.ID] = b.ID
 	}
 	return nil
+}
+
+func (a *ServiceTask) includeStart(at time.Time, unknown, stated bool) {
+	if a.UnknownStart && !unknown || a.UnknownStart == unknown && at.Before(a.Start) {
+		a.Start, a.UnknownStart, a.StartStated = at, unknown, stated
+	}
+}
+
+func (out *ServiceLedger) rememberStart(primary, other ServiceTask) {
+	if out.starts == nil || other.UnknownStart {
+		return
+	}
+	source, tracked := out.starts[primary.ID]
+	if !tracked {
+		// A native task's original start must survive a temporarily earlier log.
+		source.combined, source.combinedStated = primary.Start, primary.StartStated
+	}
+	if other.Source() != nil && !other.StartStated {
+		source.fromMergedLog = true
+	} else if source.combined.IsZero() || other.Start.Before(source.combined) {
+		source.combined, source.combinedStated = other.Start, other.StartStated
+	}
+	out.starts[primary.ID] = source
 }
 
 func mergedText(first, second string) string {

@@ -8565,6 +8565,7 @@
         "conversionReplacedMount": "Vérifie la période de montage existante que la conversion remplacerait.",
         "conversionEvidenceChanged": "Les données enregistrées ont changé. Vérifie ta sélection à partir des justificatifs actuels.",
         "rotation_transfer": "Cette pièce appartient déjà à un autre groupe de rotation.",
+        "openingReplacement": "Choisis le relevé initial à utiliser après l’annulation.",
         "mergeOpening": "Les deux ont une valeur initiale différente. Choisis laquelle s’applique.",
         "mergeDuplicateEvent": "Deux entrées pourraient être identiques. Choisis si elles vont ensemble.",
         "mergeDocumentProcessing": "Un document est encore en cours de traitement. Attends la fin du traitement.",
@@ -8580,7 +8581,7 @@
         "mergeStatusHistory": "Cet élément a ses propres changements de statut, qui ne peuvent pas être repris. Annule-les d’abord dans son historique.",
         "mergeAssembly": "Un montage ou un travail d’atelier en cours empêche la fusion.",
         "mergeRotation": "Règle le groupe de rotation avant la fusion.",
-        "mergeOpeningCoverage": "La valeur initiale choisie compterait deux fois des activités antérieures.",
+        "mergeOpeningCoverage": "La valeur initiale choisie ne permet pas de comptabiliser correctement l’utilisation antérieure.",
         "replacement_follower": "Une opération ultérieure concerne une pièce dont le montage est maintenant retiré. Garde-la telle quelle, ou corrige-la ou annule-la aussi.",
         "dependentOperation": "Une entrée enregistrée plus tard repose sur l’état actuel et deviendrait invalide avec cette modification. Corrige ou annule d’abord cette entrée.",
         "rotationUnconfirmed": "Le type de cette pièce n’est pas encore confirmé. Confirme d’abord la pièce.",
@@ -8602,6 +8603,10 @@
       },
       "choices": {
         "opening": "{{metric}} : quelle valeur initiale s’applique à {{name}} ?",
+        "openingReplacement": {
+          "balance": "{{origin}} · {{value}} au {{at}} · Total {{total}}",
+          "none": "N’en utiliser aucun · Total {{total}}"
+        },
         "openingChoice": {
           "source": "Reprendre du doublon ({{value}})",
           "primary": "Conserver ({{value}})"
@@ -9089,6 +9094,8 @@
         "others_one": "et {{count}} autre pièce",
         "others_other": "et {{count}} autres pièces",
         "corrected": "Corrigé",
+        "fromMergedRecord": "Enregistré à l’origine pour {{name}}",
+        "evidenceOnly": "Justificatif d’une entrée commune",
         "affected": "Équipements et pièces concernés",
         "mountedAt": "Monté sur",
         "detached": "Démonté",
@@ -9176,6 +9183,7 @@
         "relatedHelp": "Choisis explicitement chaque modification associée. L’aperçu vérifie l’historique résultant.",
         "disposition": "Action pour cette opération",
         "keep": "Conserver l’opération",
+        "completedTask": "Tâche terminée {{number}}",
         "readOnly": "Enregistré à titre indicatif",
         "specialized": "Ouvre la fonction d’origine pour modifier cette opération.",
         "intervening": "Enregistré entre ces deux dates",

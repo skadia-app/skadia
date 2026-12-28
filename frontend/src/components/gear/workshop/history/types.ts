@@ -101,9 +101,12 @@ export interface WorkshopHistoryProps {
   evidence?: readonly WorkshopEvidence[] | null
   legacyConflicts?: readonly WorkshopLegacyConflict[] | null
   anchorIssues?: readonly WorkshopIssue[] | null
+  correctionAnchorIssues?: readonly WorkshopIssue[]
   activities?: readonly ChangeTimeActivity[]
   orderOperations?: readonly WorkshopOperation[]
+  operationBatches?: WorkshopView['batches']
   serviceEvents?: readonly ServiceEvent[] | null
+  taskNames?: Readonly<Record<string, string>>
   /** Maintenance taken over from older records that has no operation yet; listed among the operations. */
   legacyServices?: readonly ServiceEvent[]
   servicePoints?: readonly ServicePoint[] | null
@@ -124,7 +127,7 @@ export interface WorkshopHistoryProps {
   onOperationFocus?: (id: string) => void
   onEditingChange?: (editor: HistoryEdit | null) => void
   /** Says what a cancellation depends on: bookings, and the entries of a removed task or series. */
-  onNeedCancellationContext?: (bookings: boolean, care: boolean) => void
+  onNeedCancellationContext?: (bookings: boolean, care: boolean, taskNames: boolean) => void
   /** What was recorded in the account, once a cancellation asked for it. */
   careRecords?: RemovableCare
   onIntervalClose?: () => void

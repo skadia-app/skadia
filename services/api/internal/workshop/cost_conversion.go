@@ -95,27 +95,13 @@ func (l CostLedger) ConversionEvents(events []ConversionEvent) []ConversionEvent
 func (l CostLedger) applyTransfer(t identityTransfer, resolved []ConversionEvent) (CostLedger, error) {
 	var empty CostLedger
 	source, target := t.Source, t.Target
-	aliases := map[string]string{}
-	services := map[string]string{}
-	serviceTargets := map[LegacyReference]bool{}
-	for _, event := range resolved {
-		if event.Kind == "service" {
-			serviceTargets[event.Record] = true
-		}
+	aliases := maps.Clone(l.Aliases)
+	if aliases == nil {
+		aliases = map[string]string{}
 	}
-	for _, d := range t.EventChoices {
-		if d.Decision == "same" && serviceTargets[d.Target] {
-			services[d.Source.ID] = d.Target.ID
-		}
-	}
-	input := LedgerInput{Receipts: l.Receipts()}
-	for _, p := range l.postings {
-		if l.reversed[p.ID] {
-			input.Postings = append(input.Postings, p)
-			input.Reversals = append(input.Reversals, p.ID)
-		}
-	}
-	out := CostLedger{Operations: maps.Clone(l.Operations), ReceiptOperations: l.ReceiptOperations, active: map[string]CostPosting{}}
+	services := t.mergedServices(resolved)
+	input := l.reversedPostings(t)
+	out := CostLedger{Aliases: aliases, Operations: maps.Clone(l.Operations), ReceiptOperations: l.ReceiptOperations, active: map[string]CostPosting{}}
 	seen := map[string]bool{}
 	for _, e := range resolved {
 		if e.PostingID == "" {
@@ -136,26 +122,8 @@ func (l CostLedger) applyTransfer(t identityTransfer, resolved []ConversionEvent
 		if next := services[p.ServiceID]; next != "" {
 			p.ServiceID = next
 		}
-		if e.MergedPostingID != "" {
-			old, ok := l.active[e.MergedPostingID]
-			old.PayerGearID = t.payer(old.PayerGearID)
-			if !ok || seen[old.ID] || old.Target != source || p.Target != target || !compatibleConversionCosts(old, p) {
-				return empty, fmt.Errorf("incompatible conversion posting")
-			}
-			seen[old.ID] = true
-			aliases[old.ID] = p.ID
-			delete(out.Operations, old.ID)
-			if p.Amount == "" && old.Amount != "" {
-				p.State, p.Amount = old.State, old.Amount
-			}
-			if p.At.IsZero() {
-				p.At = old.At
-			}
-			p.Currency = cmp.Or(p.Currency, old.Currency)
-			p.PayerGearID = cmp.Or(p.PayerGearID, old.PayerGearID)
-			p.Storage = p.Storage || old.Storage
-			p.SourceIDs = unionIDs(p.SourceIDs, old.SourceIDs)
-			p.ReceiptIDs = unionIDs(p.ReceiptIDs, old.ReceiptIDs)
+		if err := l.combinePosting(t, e, &p, &out, seen); err != nil {
+			return empty, err
 		}
 		input.Postings = append(input.Postings, p)
 	}
@@ -168,6 +136,11 @@ func (l CostLedger) applyTransfer(t identityTransfer, resolved []ConversionEvent
 			p.FundingPostingID = canonical
 		}
 	}
+	return out.withConvertedPostings(input)
+}
+
+func (out CostLedger) withConvertedPostings(input LedgerInput) (CostLedger, error) {
+	var empty CostLedger
 	var err error
 	out.Ledger, err = BuildLedger(input)
 	if err != nil {
@@ -187,4 +160,61 @@ func (l CostLedger) applyTransfer(t identityTransfer, resolved []ConversionEvent
 		out.active[p.ID] = p
 	}
 	return out, nil
+}
+
+func (t identityTransfer) mergedServices(resolved []ConversionEvent) map[string]string {
+	services := map[string]string{}
+	serviceTargets := map[LegacyReference]bool{}
+	for _, event := range resolved {
+		if event.Kind == "service" {
+			serviceTargets[event.Record] = true
+		}
+	}
+	for _, d := range t.EventChoices {
+		if d.Decision == "same" && serviceTargets[d.Target] {
+			services[d.Source.ID] = d.Target.ID
+		}
+	}
+	return services
+}
+
+func (l CostLedger) reversedPostings(t identityTransfer) LedgerInput {
+	source, target := t.Source, t.Target
+	input := LedgerInput{Receipts: l.Receipts()}
+	for _, p := range l.postings {
+		if l.reversed[p.ID] {
+			if t.merge && p.Target == source {
+				p.Target = target
+			}
+			input.Postings = append(input.Postings, p)
+			input.Reversals = append(input.Reversals, p.ID)
+		}
+	}
+	return input
+}
+
+func (l CostLedger) combinePosting(t identityTransfer, e ConversionEvent, p *CostPosting, out *CostLedger, seen map[string]bool) error {
+	source, target := t.Source, t.Target
+	if e.MergedPostingID != "" {
+		old, ok := l.active[e.MergedPostingID]
+		old.PayerGearID = t.payer(old.PayerGearID)
+		if !ok || seen[old.ID] || old.Target != source || p.Target != target || !compatibleConversionCosts(old, *p) {
+			return fmt.Errorf("incompatible conversion posting")
+		}
+		seen[old.ID] = true
+		out.Aliases[old.ID] = p.ID
+		delete(out.Operations, old.ID)
+		if p.Amount == "" && old.Amount != "" {
+			p.State, p.Amount = old.State, old.Amount
+		}
+		if p.At.IsZero() {
+			p.At = old.At
+		}
+		p.Currency = cmp.Or(p.Currency, old.Currency)
+		p.PayerGearID = cmp.Or(p.PayerGearID, old.PayerGearID)
+		p.Storage = p.Storage || old.Storage
+		p.SourceIDs = unionIDs(p.SourceIDs, old.SourceIDs)
+		p.ReceiptIDs = unionIDs(p.ReceiptIDs, old.ReceiptIDs)
+	}
+	return nil
 }

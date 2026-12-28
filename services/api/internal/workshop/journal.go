@@ -28,6 +28,22 @@ type Operation struct {
 	// Final tells readers of the history that the entry can be neither
 	// corrected nor cancelled (Correctable). Only views fill it.
 	Final bool `json:"final,omitempty"`
+	// DisplayOrder numbers simultaneous entries before filtering and paging.
+	// Order remains the internal rank used for placement and can be negative.
+	DisplayOrder int `json:"displayOrder,omitempty"`
+	// History supplies the current subject and combined values separately
+	// from the immutable evidence. Neither is stored in the journal.
+	EditTarget   *Target         `json:"editTarget,omitempty"`
+	EditData     json.RawMessage `json:"editData,omitempty"`
+	Origin       *RecordName     `json:"origin,omitempty"`
+	EvidenceOnly bool            `json:"evidenceOnly,omitempty"`
+	// An empty list means no metric of this share currently counts.
+	ActiveShareMetrics []Metric `json:"activeShareMetrics,omitzero"`
+}
+
+type RecordName struct {
+	Name   string `json:"name"`
+	Number int64  `json:"number,omitempty"`
 }
 
 func (op Operation) entry() ContradictingEntry {
@@ -49,6 +65,37 @@ func (op Operation) Correctable() bool {
 // from. It never appears in the effective history.
 type vacated struct{}
 
+type mergeRecord struct {
+	target  Target
+	request string
+}
+
+// Validation follows recording order. An earlier effective date does not
+// undo a confirmation or authorize a correction before it was confirmed.
+type journalRecords struct {
+	seen     map[string]bool
+	merges   map[Target]mergeRecord
+	sequence int64
+}
+
+func (r *journalRecords) accept(op Operation) error {
+	if op.ID == "" || r.seen[op.ID] || op.RequestID == "" || op.Sequence <= r.sequence ||
+		op.At.IsZero() || op.Version != 1 || op.Kind == "" || op.Source == "" ||
+		op.Target.Kind == "" || op.Target.ID == "" || !json.Valid(op.Data) {
+		return fmt.Errorf("invalid workshop operation %q at sequence %d", op.ID, op.Sequence)
+	}
+	r.seen[op.ID] = true
+	r.sequence = op.Sequence
+	if op.Kind == "merge" {
+		e, err := DecodeEffects(op)
+		if err != nil {
+			return err
+		}
+		r.merges[op.Target] = mergeRecord{Target{op.Target.Kind, e.Merge.PrimaryID}, op.RequestID}
+	}
+	return nil
+}
+
 // ActiveOperations returns the effective history without changing the audit
 // records. A correction at the original instant inherits its predecessor's
 // position unless it explicitly chooses another anchor. A correction that
@@ -68,20 +115,15 @@ func (roots correctionRoots) root(id string) string {
 func (roots correctionRoots) activeOperations(history []Operation) ([]Operation, error) {
 	ordered := slices.Clone(history)
 	slices.SortFunc(ordered, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	seen := make(map[string]bool, len(history))
+	records := journalRecords{seen: make(map[string]bool, len(history)), merges: map[Target]mergeRecord{}}
 	live := make(map[string]*list.Element, len(history))
 	byTime := map[time.Time]*list.List{}
 	places := map[string]map[time.Time]*list.Element{}
-	var sequence int64
 	for _, op := range ordered {
 		op.At = op.At.UTC()
-		if op.ID == "" || seen[op.ID] || op.RequestID == "" || op.Sequence <= sequence ||
-			op.At.IsZero() || op.Version != 1 || op.Kind == "" || op.Source == "" ||
-			op.Target.Kind == "" || op.Target.ID == "" || !json.Valid(op.Data) {
-			return nil, fmt.Errorf("invalid workshop operation %q at sequence %d", op.ID, op.Sequence)
+		if err := records.accept(op); err != nil {
+			return nil, err
 		}
-		seen[op.ID] = true
-		sequence = op.Sequence
 		root := op.ID
 		if op.Supersedes != "" {
 			root = roots.root(op.Supersedes)
@@ -98,7 +140,7 @@ func (roots correctionRoots) activeOperations(history []Operation) ([]Operation,
 				return nil, fmt.Errorf("inactive predecessor %q", op.Supersedes)
 			}
 			prior := previous.Value.(Operation)
-			if !prior.Correctable() || !op.corrects(prior) {
+			if !prior.Correctable() || !op.corrects(prior, records.merges) {
 				return nil, contradiction(fmt.Errorf("incompatible predecessor %q", op.Supersedes), prior.entry())
 			}
 			delete(live, op.Supersedes)
@@ -164,14 +206,15 @@ func (roots correctionRoots) activeOperations(history []Operation) ([]Operation,
 }
 
 // decodedJournal is a history whose payloads are decoded once for the whole
-// replay. Services, costs and rotations also need their replaced versions,
-// since a correction keeps the identity its chain began with.
+// replay. Keep the replaced versions needed to reconstruct earlier
+// confirmations and the identity of each correction chain.
 type decodedJournal struct {
-	recorded []Operation // Every version in recording order.
-	active   []Operation // Live versions in order of effect.
-	effects  map[string]Effects
-	index    map[string]int // place of each version in recorded
-	roots    correctionRoots
+	recorded    []Operation // Every version in recording order.
+	active      []Operation // Live versions in order of effect.
+	effects     map[string]Effects
+	index       map[string]int // place of each version in recorded
+	roots       correctionRoots
+	importOrder []int64 // Ranks of service records without journal entries.
 }
 
 func openJournal(history []Operation) (decodedJournal, error) {
@@ -188,8 +231,12 @@ func openJournal(history []Operation) (decodedJournal, error) {
 	}
 	for i, op := range j.recorded {
 		j.index[op.ID] = i
-		if !live[op.ID] && op.Kind != "service" && op.Kind != "cost" && op.Kind != "rotation" {
-			continue
+		if !live[op.ID] {
+			switch op.Kind {
+			case "service", "cost", "rotation", "opening", "cancel", "move", "work":
+			default:
+				continue
+			}
 		}
 		e, err := DecodeEffects(op)
 		if err != nil {
@@ -198,13 +245,35 @@ func openJournal(history []Operation) (decodedJournal, error) {
 		e.measureByMovingTime()
 		j.effects[op.ID] = e
 	}
+	if len(j.recorded) > 0 {
+		j.orderImports(j.effects[j.recorded[0].ID].Legacy)
+	}
 	return j, nil
+}
+
+// Only a cancellation can replace an entry of another kind.
+func (op Operation) replacesKind(prior Operation) bool {
+	return op.Kind == "cancel" || op.Kind == prior.Kind
 }
 
 // corrects reports whether an entry concerns the same item as the one it
 // supersedes. A mounting of several parts may go on under another of them.
-func (op Operation) corrects(prior Operation) bool {
+func (op Operation) corrects(prior Operation, merges map[Target]mergeRecord) bool {
+	if !op.replacesKind(prior) {
+		return false
+	}
+	if primary, merged := merges[prior.Target]; merged && prior.followsMerge() {
+		return op.RequestID != primary.request && op.Target == primary.target
+	}
 	return op.Target == prior.Target || op.Kind == "move" && prior.Kind == "move" && op.Target.Kind == PartTarget && prior.Target.Kind == PartTarget
+}
+
+func (op Operation) followsMerge() bool {
+	switch op.Kind {
+	case "service", "cost", "opening", "share":
+		return true
+	}
+	return false
 }
 
 // LeadPart puts a corrected mounting under the first part it still moves when

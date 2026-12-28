@@ -96,10 +96,7 @@ type WorkshopImpact struct {
 
 // WorkshopName is what the preview calls equipment, a part, a maintenance
 // task or a measurement series.
-type WorkshopName struct {
-	Name   string `json:"name"`
-	Number int64  `json:"number,omitempty"`
-}
+type WorkshopName = workshop.RecordName
 
 type WorkshopIssue struct {
 	Key      string          `json:"key"`
@@ -246,23 +243,39 @@ func (db *DB) PreviewWorkshop(ctx context.Context, userID string, r WorkshopRequ
 
 var workshopIDPattern = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
 
+func (preview *WorkshopPreview) addSuperseded(s *workshopSnapshot) error {
+	ids := map[string]bool{}
+	for _, op := range preview.Operations {
+		if op.Supersedes != "" {
+			ids[op.Supersedes] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	edits := s.projection.Corrections()
+	preview.Superseded = map[string]workshop.Operation{}
+	for _, op := range s.history {
+		if !ids[op.ID] {
+			continue
+		}
+		view, err := edits.History(op)
+		if err != nil {
+			return err
+		}
+		preview.Superseded[op.ID] = s.withOrigin(view)
+	}
+	return nil
+}
+
 // addTitles names what the preview mentions and adds the recorded operations
 // it replaces. It runs after the digest, so renaming never makes a preview
 // stale. The IDs are read from the encoded preview: every kind of operation,
 // issue and effect refers to equipment and activities in its own way, and one
 // that is left out here would show without a name.
 func (preview *WorkshopPreview) addTitles(ctx context.Context, tx pgx.Tx, s *workshopSnapshot, userID string) error {
-	superseded := map[string]bool{}
-	for _, op := range preview.Operations {
-		superseded[op.Supersedes] = op.Supersedes != ""
-	}
-	for _, op := range s.history {
-		if superseded[op.ID] {
-			if preview.Superseded == nil {
-				preview.Superseded = map[string]workshop.Operation{}
-			}
-			preview.Superseded[op.ID] = op
-		}
+	if err := preview.addSuperseded(s); err != nil {
+		return err
 	}
 	encoded, err := json.Marshal(preview)
 	if err != nil {
@@ -531,18 +544,26 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 // dependentPreview reports a change that leaves a recorded operation without
 // its basis, such as a confirmed share whose opening moved or a rotation
 // transfer whose approval no longer matches. The history cannot be
-// replayed, so the preview lists only the operations and one blocking
+// replayed, so the preview lists the proposed operations and a blocking
 // issue naming the dependent operation by ID, kind and effective time: the
 // user corrects or cancels it together with the change.
-func (s *workshopSnapshot) dependentPreview(preview WorkshopPreview, history []workshop.Operation, refs workshopReferences, dep *workshop.DependentOperationError, hash string) (WorkshopPreview, workshop.Projection, error) {
+func (s *workshopSnapshot) dependentPreview(preview WorkshopPreview, history []workshop.Operation, refs workshopReferences, dep *workshop.DependentOperationError, hash string, usage *workshop.UsageIndex) (WorkshopPreview, workshop.Projection, error) {
 	parameters := map[string]any{"operationId": dep.OperationID}
 	var target workshop.Target
+	var shareAt time.Time
 	for _, op := range history {
 		if op.ID == dep.OperationID {
 			target = op.Target
 			parameters = operationParameters(op)
+			if op.Kind == "share" {
+				shareAt = op.At
+				target = cmp.Or(s.projection.Merges[target], target)
+			}
 			break
 		}
+	}
+	if err := s.explainOpeningConflict(preview, usage, target, shareAt, parameters); err != nil {
+		return preview, workshop.Projection{}, err
 	}
 	parameters["reason"] = dep.Reason
 	preview.Issues = append(preview.Issues, WorkshopIssue{Key: "dependent:" + dep.OperationID, Code: "dependentOperation", Target: target,
@@ -762,6 +783,30 @@ func (s *workshopSnapshot) addAssemblyIssues(preview *WorkshopPreview, p worksho
 	}
 }
 
+// A conversion is planned separately against the replayed edits. Only the
+// server can record a selection or mark a correction as a joint edit.
+func (s *workshopSnapshot) prepareHistory(ctx context.Context, tx pgx.Tx, preview *WorkshopPreview, r *WorkshopRequest) ([]workshop.Operation, error) {
+	if err := validateWorkshopCostDocuments(ctx, tx, s.owner, s.history, preview.Operations); err != nil {
+		return nil, err
+	}
+	if err := s.prepareCorrections(preview.Operations); err != nil {
+		return nil, err
+	}
+	remaining, err := s.planOpenings(preview, r.Decisions)
+	if err != nil {
+		return nil, err
+	}
+	r.Decisions = remaining
+	history := make([]workshop.Operation, 0, len(s.history)+len(preview.Operations))
+	history = append(history, s.history...)
+	for _, op := range preview.Operations {
+		if op.Kind != "conversion" {
+			history = append(history, op)
+		}
+	}
+	return history, nil
+}
+
 func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r WorkshopRequest, hash string) (WorkshopPreview, workshop.Projection, error) {
 	var p workshop.Projection
 	preview := WorkshopPreview{Revision: s.revision, Issues: []WorkshopIssue{}, Impact: []WorkshopImpact{}}
@@ -783,7 +828,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	refs := workshopReferences{}
 	inputs := map[string]workshop.ConversionInput{}
 	bindings := operationBindings{}
-	history := slices.Clone(s.history)
+	history := s.history
 	var sequence int64
 	if len(history) > 0 {
 		sequence = history[len(history)-1].Sequence
@@ -846,22 +891,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			if change.Ref != "" {
 				bindings[change.Ref] = op.ID
 			}
-			op, err = workshop.RemapOperation(workshop.LeadPart(op), func(kind, id string) (string, error) {
-				if kind == "chain_rotation_groups" || kind == "chain_rotation_members" || kind == "gear_service_intervals" || kind == "gear_service_events" || kind == "gear_documents" || kind == "gear_components" {
-					if _, err := uuid.Parse(id); err != nil {
-						return "", ErrWorkshopTarget
-					}
-					return id, nil
-				}
-				if kind == "activity" {
-					// Verify all new anchors against their owner in a single query after replay.
-					if _, err := uuid.Parse(id); err != nil {
-						return "", ErrWorkshopTarget
-					}
-					return id, nil
-				}
-				return refs.resolve(s, kind, id)
-			})
+			op, err = workshop.RemapOperation(workshop.LeadPart(op), s.changeMapper(refs))
 			if err != nil {
 				if errors.Is(err, ErrWorkshopTarget) {
 					return preview, p, err
@@ -873,24 +903,27 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			return preview, p, err
 		}
 		preview.Operations = append(preview.Operations, op)
-		history = append(history, op)
 	}
-	if err := validateWorkshopCostDocuments(ctx, tx, s.owner, s.history, preview.Operations); err != nil {
+	history, err = s.prepareHistory(ctx, tx, &preview, &r)
+	if err != nil {
 		return preview, p, err
 	}
 	if err := s.prepareBikeMoves(&r, &preview, history); err != nil {
 		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
-			return s.dependentPreview(preview, history, refs, dep, hash)
+			return s.dependentPreview(preview, history, refs, dep, hash, nil)
 		}
 		return preview, p, err
 	}
-	if len(preview.blocking()) > 0 && slices.ContainsFunc(preview.Issues, func(i WorkshopIssue) bool { return strings.HasPrefix(i.Key, "bike:") }) {
+	if slices.ContainsFunc(preview.blocking(), func(i WorkshopIssue) bool { return strings.HasPrefix(i.Key, "bike:") }) {
+		// Opening totals depend on usage with the proposed mounts. Ask
+		// for a balance only after the mounting decisions are resolved.
+		preview.Issues = slices.DeleteFunc(preview.Issues, func(i WorkshopIssue) bool { return i.Code == openingReplacement })
 		preview.Digest, err = s.digest(hash, preview)
 		return preview, p, err
 	}
 	p, err = s.previewRotations(history, &preview, r.Decisions)
 	if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
-		return s.dependentPreview(preview, history, refs, dep, hash)
+		return s.dependentPreview(preview, history, refs, dep, hash, nil)
 	}
 	if err != nil {
 		return preview, p, s.contradictsHistory(err)
@@ -903,7 +936,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if len(inputs) > 0 || len(s.seeds) > 0 {
 		p, err = s.planConversions(ctx, tx, &preview, inputs, p, old)
 		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
-			return s.dependentPreview(preview, slices.Concat(s.history, preview.Operations), refs, dep, hash)
+			return s.dependentPreview(preview, slices.Concat(s.history, preview.Operations), refs, dep, hash, nil)
 		}
 		if err != nil {
 			return preview, p, err
@@ -971,9 +1004,13 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, err
 	}
+	if err := preview.openingTotals(current.index); err != nil {
+		return preview, p, err
+	}
+	preview.checkOpeningCoverage(s.projection, p, current.index)
 	if err := p.CheckShares(s.projection, preview.Operations, current.index); err != nil {
 		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
-			return s.dependentPreview(entries, history, refs, dep, hash)
+			return s.dependentPreview(entries, history, refs, dep, hash, &current.index)
 		}
 		return preview, p, s.contradictsHistory(err)
 	}

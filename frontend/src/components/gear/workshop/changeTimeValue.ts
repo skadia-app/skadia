@@ -35,8 +35,13 @@ export interface OriginalChangeTime {
 export interface ChangeTimeContext {
   zone: string
   activities?: readonly ChangeTimeActivity[]
-  operations?: readonly Pick<WorkshopOperation, 'id' | 'at' | 'order' | 'kind'>[]
+  operations?: readonly Pick<WorkshopOperation, 'id' | 'at' | 'order' | 'displayOrder' | 'kind'>[]
   original?: OriginalChangeTime
+}
+
+/** A lone earlier import can have a negative placement rank. */
+export function entryNumber(operation: Pick<WorkshopOperation, 'order' | 'displayOrder'>) {
+  return operation.displayOrder ?? Math.max(1, operation.order)
 }
 
 interface LocalCandidate {

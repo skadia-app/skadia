@@ -1,6 +1,7 @@
 import type { WorkshopEffects, WorkshopOperation } from '@/api/workshop'
 import { counterMetrics } from '@/lib/gearUsageMetrics'
 import { compareChangeInstants } from '../changeTimeValue'
+import { isActiveShareMetric } from '../operationEdit'
 import { validShare } from '../openingShare'
 import { targetKey } from '../rows'
 
@@ -23,6 +24,7 @@ export function shareAboveOpening(
       const whole = effects(opening)?.balances ?? {}
       const parts = effects(share)?.balances ?? {}
       const metric = counterMetrics.find(metric => {
+        if (!isActiveShareMetric(share, metric)) return false
         const [balance, part] = [whole[metric], parts[metric]]
         if (balance === undefined || part === undefined) return false
         const kept = balance === opening.data?.balances?.[metric] && part === share.data?.balances?.[metric]

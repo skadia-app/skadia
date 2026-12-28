@@ -165,3 +165,23 @@ func preserveRecordedIdentityForTextEdit(current *workshop.Identity, edited work
 	copyIdentity.Notes = edited.Notes
 	return copyIdentity, true
 }
+
+// Imported evidence and activity anchors are checked against the owner's
+// records after resolving the request's local equipment references.
+func (s *workshopSnapshot) changeMapper(refs workshopReferences) workshop.ReferenceMapper {
+	return func(kind, id string) (string, error) {
+		switch kind {
+		case workshop.GearOrigin:
+			if _, merged := s.projection.Merges[workshopGear(id)]; merged {
+				return id, nil
+			}
+			return s.resolve(workshop.GearTarget, id)
+		case "chain_rotation_groups", "chain_rotation_members", "gear_service_intervals", "gear_service_events", "gear_documents", "gear_components", "activity":
+			if _, err := uuid.Parse(id); err != nil {
+				return "", ErrWorkshopTarget
+			}
+			return id, nil
+		}
+		return refs.resolve(s, kind, id)
+	}
+}

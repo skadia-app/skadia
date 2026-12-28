@@ -19,6 +19,12 @@ type ServiceChange struct {
 	Legacy *LegacyReference  `json:"legacy,omitempty"`
 }
 
+// Removing an imported record requires a durable source-only change.
+// Cancelling its correction would expose the original evidence again.
+func (s *ServiceChange) allowsCancel() bool {
+	return s == nil || s.Legacy == nil
+}
+
 type TaskDefinition struct {
 	Key   string    `json:"key,omitempty"`
 	Name  string    `json:"name"`

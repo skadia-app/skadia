@@ -123,6 +123,20 @@ describe('Workshop history', () => {
     expect(onServiceCosts).toHaveBeenCalledExactlyOnceWith(cost)
   })
 
+  it('keeps cost navigation for permanent maintenance and bookings without offering edits', () => {
+    const service = operation({ kind: 'service', final: true, data: { service: { event: { notes: 'Inspect' } } } })
+    const cost = operation({ id: 'fee', kind: 'cost', final: true, order: 2, data: {} })
+    const onServiceCosts = vi.fn()
+    show({ operations: [service, cost], section: 'operations', onServiceCosts })
+    for (const entry of [service, cost]) {
+      const row = within(document.querySelector<HTMLElement>(`[data-operation="${entry.id}"]`)!)
+      expect(row.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+      expect(row.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+      fireEvent.click(row.getByRole('button', { name: 'Kosten' }))
+      expect(onServiceCosts).toHaveBeenLastCalledWith(entry)
+    }
+  })
+
   it('says that a part, equipment or activity is unknown instead of showing a piece of its id', () => {
     const anchor = { activityId: '0b1f7c52-aaaa', boundary: 'end' as const }
     const at = (kind: string, id: string) => ({ target: { kind, id }, requestId: id, id: `at-${id}` })
@@ -139,16 +153,21 @@ describe('Workshop history', () => {
     expect(document.body.textContent).not.toMatch(/0b1f7c52|1c2d3e4f|5a6b7c8d/)
   })
 
-  it('shows a reading with the name and unit of its series', () => {
+  it('shows the effective series in history and the recorded series in the audit', () => {
     const reading = operation({
       kind: 'service',
-      data: { service: { point: { seriesId: 'tread', value: 3.5 } } },
+      data: { service: { point: { seriesId: 'old-tread', value: 3.5 } } },
+      editData: { service: { point: { seriesId: 'tread', value: 3.5 } } },
     })
     const measurementSeries = {
       tread: { key: 'tread', name: 'Profiltiefe', unit: 'mm', direction: 'decreasing' },
+      'old-tread': { key: 'tread', name: 'Profil der Dublette', unit: 'mm', direction: 'decreasing' },
     } as const
-    show({ operations: [reading], section: 'operations', measurementSeries })
+    const { unmount } = show({ operations: [reading], section: 'operations', measurementSeries })
     expect(screen.getByText('Profiltiefe · 3,5 mm')).toBeVisible()
+    unmount()
+    show({ audit: [reading], section: 'audit', measurementSeries })
+    expect(screen.getByText('Profil der Dublette · 3,5 mm')).toBeVisible()
   })
 
   it('names the values an edit changed', () => {
@@ -261,23 +280,60 @@ describe('Workshop history', () => {
     expect(screen.getByText('Gruppe aufgelöst')).toBeVisible()
   })
 
+  it('uses the same entry numbers in history and when moving the first of three simultaneous entries', () => {
+    const others = [2, 3].map(order =>
+      operation({ id: `work-${order}`, requestId: `batch-${order}`, sequence: 10 + order, order }),
+    )
+    const { onReview } = show({ operations: [operation(), ...others] })
+    for (const op of others) {
+      const row = document.querySelector<HTMLElement>(`[data-operation="${op.id}"]`)!
+      expect(row).toHaveTextContent(`${op.order}. Eintrag zu dieser Uhrzeit`)
+    }
+    const first = within(document.querySelector<HTMLElement>('[data-operation="operation"]')!)
+    fireEvent.click(first.getByRole('button', { name: 'Korrigieren' }))
+    const order = dialog().getByRole('combobox', { name: 'Reihenfolge zur selben Uhrzeit' })
+    const options = within(order).getAllByRole('option')
+    expect(options).toHaveLength(3)
+    for (const op of others) {
+      expect(options[op.order - 1]).toHaveValue(op.id)
+      expect(options[op.order - 1]).toHaveTextContent(`(${op.order})`)
+    }
+    fireEvent.change(order, { target: { value: 'work-3' } })
+    fireEvent.click(confirm())
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([{ supersedes: 'operation', beforeId: 'work-3' }])
+  })
+
   it('keeps the original timestamp precision and can insert the corrected action before a distinct live same-instant operation', () => {
     const neighbor = operation({
       id: 'neighbor',
       sequence: 11,
+      displayOrder: 3,
       order: 2,
       kind: 'status',
       data: { state: 'stored' },
       requestId: 'other-batch',
     })
-    const { onReview } = show({ operations: [operation(), neighbor] })
+    const imported = operation({
+      id: 'imported',
+      order: -1,
+      displayOrder: 1,
+      kind: 'service',
+      requestId: 'earlier-batch',
+      data: { service: { event: { notes: 'Inspect' } } },
+    })
+    const { onReview } = show({ operations: [operation({ displayOrder: 2 }), neighbor, imported] })
     const item = screen.getByText('35 ml').closest('[data-operation]') as HTMLElement
     fireEvent.click(within(item).getByRole('button', { name: 'Korrigieren' }))
     const count = dialog().getByLabelText('Menge in ml')
     fireEvent.change(count, { target: { value: '46' } })
     const order = dialog().getByRole('combobox', { name: 'Reihenfolge zur selben Uhrzeit' })
-    expect(within(order).getAllByRole('option')).toHaveLength(2)
-    fireEvent.change(order, { target: { value: 'neighbor' } })
+    const options = within(order).getAllByRole('option')
+    expect(options).toHaveLength(3)
+    expect(options[1]).toHaveValue('imported')
+    expect(options[1]).toHaveTextContent('(1)')
+    expect(options[2]).toHaveValue('neighbor')
+    expect(options[2]).toHaveTextContent('(3)')
+    fireEvent.change(order, { target: { value: 'imported' } })
     fireEvent.click(confirm())
     expect(onReview).toHaveBeenCalledOnce()
     expect(onReview.mock.calls[0][0]).toMatchObject([
@@ -285,7 +341,7 @@ describe('Workshop history', () => {
         kind: 'work',
         target,
         at: instant,
-        beforeId: 'neighbor',
+        beforeId: 'imported',
         supersedes: 'operation',
         data: { actions: [{ kind: 'refill', partId: target.id, parentId: parent.id, volume: 46, unit: 'ml' }] },
       },
@@ -321,6 +377,210 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation]')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('corrects the full effective service from a partial history and keeps its provenance visible', () => {
+    const duplicate = { kind: 'part', id: 'duplicate' }
+    const active = operation({
+      kind: 'service',
+      target,
+      editTarget: target,
+      data: { service: { event: { taskIds: ['first'], description: 'Frühere Beschreibung' } } },
+      editData: { service: { event: { taskIds: ['first', 'second'], notes: 'Gemeinsame Notiz' } } },
+    })
+    const evidence = operation({
+      id: 'proof',
+      kind: 'service',
+      target: duplicate,
+      final: true,
+      evidenceOnly: true,
+      origin: { name: 'Frühere Füllung', number: 17 },
+      requestId: 'earlier',
+      data: { service: { event: { taskIds: ['second'] } } },
+    })
+    const { onReview } = show({
+      operations: [active, evidence],
+      onServiceCosts: vi.fn(),
+      hasMore: { operations: true },
+      taskNames: { first: 'Nachfüllen', second: 'Sitz kontrollieren' },
+    })
+    expect(screen.getByText('Ursprünglich erfasst für Frühere Füllung #17')).toBeVisible()
+    expect(screen.getByText('Nachweis zum gemeinsamen Eintrag')).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Kosten' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Stornieren' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Korrigieren' }))
+    expect(dialog().getByLabelText('Durchgeführte Arbeit')).toHaveValue('')
+    expect(dialog().getByLabelText('Notiz')).toHaveValue('Gemeinsame Notiz')
+    fireEvent.click(dialog().getByRole('checkbox', { name: 'Sitz kontrollieren' }))
+    fireEvent.change(dialog().getByLabelText('Notiz'), { target: { value: '' } })
+    fireEvent.click(confirm())
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'service',
+        at: active.at,
+        target,
+        supersedes: active.id,
+        data: { service: { event: { taskIds: ['first'], notes: '' } } },
+      },
+    ])
+    expect(onReview.mock.lastCall?.[0][0].data).not.toHaveProperty('service.event.description')
+  })
+
+  it.each(['Kontrolle A', 'Kontrolle B'])(
+    'corrects shared assembly work without reversing its booking when removing only %s',
+    removed => {
+      const taskNames = { ta: 'Kontrolle A', tb: 'Kontrolle B' }
+      const action = { kind: 'refill', partId: target.id, parentId: parent.id, volume: 35, unit: 'ml' } as const
+      const work = operation({
+        data: { actions: [{ ...action, taskIds: ['tb'] }] },
+        editData: { actions: [{ ...action, taskIds: ['ta', 'tb'] }] },
+      })
+      const serviceId = `${work.id}:${target.id}`
+      const { onReview } = show({
+        operations: [work],
+        taskNames,
+        serviceEvents: [{ id: serviceId, operationId: work.id, target, at: work.at, order: 1, taskIds: ['ta', 'tb'] }],
+        costs: {
+          totals: [],
+          relatedPurchases: [],
+          issues: [],
+          receipts: [],
+          operations: {},
+          receiptOperations: {},
+          postings: [
+            {
+              id: 'charge',
+              kind: 'service',
+              state: 'booked',
+              amount: '40',
+              currency: 'EUR',
+              target,
+              at: instant,
+              serviceId,
+            },
+          ],
+        },
+      })
+      fireEvent.click(button('Korrigieren'))
+      const [first, second] = dialog().getAllByRole('checkbox')
+      expect(first).toBeChecked()
+      expect(second).toBeChecked()
+      fireEvent.click(dialog().getByRole('checkbox', { name: removed }))
+      expect(confirm()).toBeEnabled()
+      fireEvent.click(confirm())
+      expect(onReview.mock.lastCall?.[0]).toMatchObject([
+        {
+          kind: 'work',
+          supersedes: work.id,
+          data: { actions: [{ ...action, taskIds: [removed === taskNames.ta ? 'tb' : 'ta'] }] },
+        },
+      ])
+      onReview.mockClear()
+      fireEvent.click(dialog().getByRole('checkbox', { name: removed === taskNames.ta ? taskNames.tb : taskNames.ta }))
+      expect(confirm()).toBeDisabled()
+      const choice = dialog().getByRole('combobox', { name: /40,00/ })
+      expect(choice.querySelector('option[value="keep"]')).toBeDisabled()
+      fireEvent.change(choice, { target: { value: 'reverse' } })
+      fireEvent.click(confirm())
+      expect(onReview.mock.lastCall?.[0]).toMatchObject([
+        { supersedes: work.id, data: { actions: [{ taskIds: [] }] } },
+        { data: { cost: { decision: { postingId: 'charge', action: 'reverse' } } } },
+      ])
+    },
+  )
+
+  it('edits the selected part of a merged share and retains its other recorded balances', () => {
+    const share = operation({
+      kind: 'share',
+      target: { kind: 'part', id: 'duplicate' },
+      editTarget: target,
+      activeShareMetrics: ['distance_m'],
+      data: { since: '2025-03-01T00:00:00Z', balances: { distance_m: 300, activity_count: 7 } },
+    })
+    const { onReview } = show({ operations: [share] })
+    fireEvent.click(button('Korrigieren'))
+    const fields = dialog().getAllByRole('textbox')
+    expect(fields).toHaveLength(1)
+    fireEvent.change(fields[0], { target: { value: '0,4' } })
+    fireEvent.click(confirm())
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'share', supersedes: share.id, target, data: { balances: { distance_m: 400, activity_count: 7 } } },
+    ])
+  })
+
+  it.each(['service', 'work'])('offers one decision per effective booking for %s', kind => {
+    const assembly = kind === 'work'
+    const active = operation({
+      kind,
+      target: assembly ? target : parent,
+      editTarget: target,
+      ...(assembly
+        ? {}
+        : {
+            data: { service: { event: { description: 'Erfassung' } } },
+            editData: {
+              service: { event: { taskIds: ['task'] }, legacy: { kind: 'gear_service_events', id: 'imported' } },
+            },
+          }),
+    })
+    const serviceId = assembly ? 'original-work:fill' : 'imported'
+    const booking = {
+      id: 'charge',
+      kind: 'service' as const,
+      state: 'booked' as const,
+      target,
+      currency: 'EUR',
+      amount: '40',
+      serviceId,
+      sourceIds: ['charge', 'duplicate-charge'],
+    }
+    const workPurchase = operation({
+      id: 'purchase-revision',
+      kind: 'cost',
+      requestId: 'purchase-amendment',
+      data: { cost: { posting: { kind: 'purchase', amount: '15', currency: 'EUR', storage: true, state: 'booked' } } },
+    })
+    const { onReview } = show({
+      operations: [active],
+      orderOperations: assembly ? [active, workPurchase] : [active],
+      operationBatches: assembly ? { [workPurchase.id]: active.requestId } : undefined,
+      serviceEvents: [{ id: serviceId, operationId: active.id, at: active.at, target, order: 1, legacy: !assembly }],
+      costs: {
+        totals: [],
+        relatedPurchases: [],
+        issues: [],
+        receipts: [],
+        operations: assembly ? { 'work-cost': workPurchase.id } : {},
+        receiptOperations: {},
+        postings: assembly
+          ? [
+              booking,
+              { ...booking, id: 'work-cost', kind: 'purchase', amount: '15', serviceId: undefined, sourceIds: [] },
+            ]
+          : [booking],
+      },
+    })
+    fireEvent.click(button('Stornieren'))
+    const [choice] = dialog().getAllByRole('combobox', { name: /40,00/ })
+    expect(dialog().getAllByRole('combobox', { name: /40,00/ })).toHaveLength(1)
+    expect(confirm()).toBeDisabled()
+    expect(choice.querySelector('option[value="keep"]')).toHaveProperty('disabled', assembly)
+    fireEvent.change(choice, { target: { value: assembly ? 'reverse' : 'keep' } })
+    if (assembly) {
+      expect(confirm()).toBeDisabled()
+      fireEvent.change(dialog().getByRole('combobox', { name: /15,00/ }), { target: { value: 'keep' } })
+    }
+    fireEvent.click(confirm())
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      assembly
+        ? { kind: 'cancel', supersedes: active.id, target }
+        : { kind: 'service', supersedes: active.id, target, data: { service: { legacy: { id: 'imported' } } } },
+      {
+        kind: 'cost',
+        target,
+        data: { cost: { decision: { postingId: 'charge', action: assembly ? 'reverse' : 'keep' } } },
+      },
+    ])
   })
 
   it('requires an explicit booking decision and supports cancelling a dependent operation in the same batch', () => {
@@ -518,6 +778,33 @@ describe('Workshop history', () => {
     show({ section: 'intervals', operations: [], intervals: [], anchorIssues: [issue], onOperationFocus })
     fireEvent.click(button('Eintrag ansehen'))
     expect(onOperationFocus).toHaveBeenCalledWith('elsewhere')
+  })
+
+  it.each([null, later])('releases an outdated anchor reported only at the effective target (%s)', current => {
+    const anchor = { activityId: 'old-ride', boundary: 'end' as const }
+    const anchored = operation({
+      target: { kind: 'part', id: 'duplicate' },
+      editTarget: target,
+      editData: { ...operation().data, anchor },
+    })
+    const issue: WorkshopIssue = {
+      key: 'anchor',
+      code: 'activity_time_changed',
+      target,
+      severity: 'warning',
+      parameters: { operationId: anchored.id, ...anchor, at: anchored.at, current },
+    }
+    const { onReview } = show({
+      operations: [anchored],
+      hasMore: { operations: true },
+      correctionAnchorIssues: [issue],
+    })
+    fireEvent.click(button('Korrigieren'))
+    expect(dialog().getByText(/löst den veralteten Aktivitätsbezug/)).toBeVisible()
+    fireEvent.click(confirm())
+    const [change] = onReview.mock.calls[0][0]
+    expect(change).toMatchObject({ supersedes: anchored.id, target, at: anchored.at })
+    expect(change.data).not.toHaveProperty('anchor.activityId')
   })
 
   it('uses half-open mounting intervals and preserves the snapshot when widening only the detail', () => {

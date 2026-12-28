@@ -5,6 +5,7 @@ import { isWholeMetric, metricInput } from '@/lib/gearUsageMetrics'
 import type { UnitSystem } from '@/lib/units'
 import { NumberField } from '../NumberField'
 import { compareChangeInstants } from '../changeTimeValue'
+import { editDataOf, editTargetOf, isActiveShareMetric } from '../operationEdit'
 import { validShare } from '../openingShare'
 import { targetKey } from '../rows'
 import { fieldClass, inputClass, mutedClass } from '../controls'
@@ -32,14 +33,12 @@ function recordedShare(
   metric: ShareMetric,
   operations?: readonly WorkshopOperation[],
 ) {
-  return operations?.find(
-    op =>
-      op.kind === 'share' &&
-      targetKey(op.target) === targetKey(target) &&
-      op.data?.since &&
-      compareChangeInstants(op.data.since, since) === 0 &&
-      op.data.balances?.[metric] !== undefined,
-  )
+  return operations?.find(op => {
+    if (op.kind !== 'share' || targetKey(editTargetOf(op)) !== targetKey(target) || !isActiveShareMetric(op, metric))
+      return false
+    const data = editDataOf(op)
+    return data?.since && compareChangeInstants(data.since, since) === 0 && data.balances?.[metric] !== undefined
+  })
 }
 
 /** The metrics whose opening balance can contain usage since the start, each with the share as recorded and as entered. */
@@ -51,7 +50,7 @@ export function openingShares({ row, conditions, since, units, operations }: Sha
     const opening = row.lifetime?.[metric]?.opening
     if (!opening || compareChangeInstants(since, opening.at) >= 0) return []
     const operation = recordedShare(row.target, since, metric, operations)
-    const recorded = operation?.data?.balances?.[metric]
+    const recorded = operation && editDataOf(operation)?.balances?.[metric]
     const input = metricInput(metric, units)
     const text = fields[metric] ?? (recorded === undefined ? '' : input.text(recorded))
     const value = text.trim() ? input.value(text.trim(), recorded, opening.value) : undefined
@@ -80,7 +79,7 @@ export function shareChanges(target: WorkshopTarget, since: string, shares: Shar
       change = {
         at: operation?.at ?? opening.at,
         supersedes: operation?.id,
-        balances: { ...operation?.data?.balances },
+        balances: { ...(operation && editDataOf(operation)?.balances) },
       }
       planned.set(key, change)
     }

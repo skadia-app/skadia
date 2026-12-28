@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
 // IDs point to the first version, OperationID to the version to supersede.
@@ -82,6 +80,7 @@ type ServiceLedger struct {
 	Aliases      map[string]string `json:"aliases,omitempty"`
 	destinations map[Target]Target
 	pairing      servicePairing
+	starts       map[string]serviceStart
 	// origins holds the target of every recorded event, cancelled or not.
 	origins map[string]Target
 	// Capture repeated completions before transfers can combine events.
@@ -99,9 +98,10 @@ type ServiceLedger struct {
 type serviceVersion struct {
 	id     string
 	change *ServiceChange
+	joint  bool
 }
 
-func (s *ServiceChange) compatible(prev *ServiceChange) bool {
+func (s *ServiceChange) compatible(prev *ServiceChange, aliases map[string]string) bool {
 	if s.Legacy != nil || prev.Legacy != nil {
 		return s.Legacy != nil && prev.Legacy != nil && *s.Legacy == *prev.Legacy
 	}
@@ -112,7 +112,7 @@ func (s *ServiceChange) compatible(prev *ServiceChange) bool {
 		// Never reinterpret existing readings as a different quantity or unit.
 		return s.Series.Key == prev.Series.Key && s.Series.Unit == prev.Series.Unit
 	case s.Point != nil && prev.Point != nil:
-		return s.Point.SeriesID == prev.Point.SeriesID
+		return s.Point.SeriesID == cmp.Or(aliases[prev.Point.SeriesID], prev.Point.SeriesID)
 	default:
 		return s.Event != nil && prev.Event != nil
 	}
@@ -120,26 +120,77 @@ func (s *ServiceChange) compatible(prev *ServiceChange) bool {
 
 // Resolve correction chains in recording order, including superseded
 // definitions. References from earlier events survive a rename.
-func serviceVersions(j decodedJournal) (map[string]serviceVersion, error) {
-	versions := map[string]serviceVersion{}
+func (r *careReplay) recordServices(j decodedJournal, legacy LegacyServices) error {
+	if r.serviceVersions == nil {
+		var err error
+		if r.sources, err = legacy.sources(); err != nil {
+			return err
+		}
+		r.serviceVersions = map[string]serviceVersion{}
+	}
 	for _, op := range j.recorded {
-		prev, wasService := versions[op.Supersedes]
-		if op.Kind != "service" {
-			if wasService && op.Kind != "cancel" {
-				return nil, contradiction(fmt.Errorf("service replaced by unrelated action"), op.entry())
-			}
+		if op.Sequence <= r.through {
 			continue
 		}
-		id, s := op.ID, j.effects[op.ID].Service
-		if op.Supersedes != "" {
-			if !wasService || !s.compatible(prev.change) {
-				return nil, contradiction(fmt.Errorf("incompatible service correction"), op.entry())
-			}
-			id = prev.id
+		if err := r.recordService(op, j.effects[op.ID]); err != nil {
+			return contradiction(err, op.entry())
 		}
-		versions[op.ID] = serviceVersion{id, s}
 	}
-	return versions, nil
+	return nil
+}
+
+func (r *careReplay) recordService(op Operation, e Effects) error {
+	prev, wasService := r.serviceVersions[op.Supersedes]
+	if wasService && r.previous.Services.Aliases[prev.id] != "" {
+		return fmt.Errorf("service evidence already merged")
+	}
+	joint := prev.joint || e.MergedEdit
+	if wasService && !prev.change.allowsCancel() && r.sources[*prev.change.Legacy] != op.Target {
+		// Only the new journal permits a correction on another target.
+		joint = true
+	}
+	// Older journals could undo a correction and reveal the import.
+	// Once marked, the source-only version is a permanent removal.
+	if joint && !prev.change.allowsCancel() && (op.Kind == "cancel" || prev.change.Task == nil && prev.change.Event == nil) {
+		return fmt.Errorf("cannot undo imported service replacement")
+	}
+	if op.Kind != "service" {
+		return nil
+	}
+	next, err := r.serviceVersion(op, e.Service, prev)
+	if err != nil {
+		return err
+	}
+	next.joint = joint
+	r.serviceVersions[op.ID] = next
+	return nil
+}
+
+func (ref LegacyReference) serviceID() string {
+	if ref.Kind == legacyInterval {
+		return ref.JournalID()
+	}
+	return ref.ID
+}
+
+func (r *careReplay) serviceVersion(op Operation, s *ServiceChange, prev serviceVersion) (serviceVersion, error) {
+	v := serviceVersion{id: op.ID, change: s}
+	if op.Supersedes != "" {
+		if prev.change == nil || !s.compatible(prev.change, r.previous.Services.Aliases) {
+			return v, fmt.Errorf("incompatible service correction")
+		}
+		v.id = prev.id
+	}
+	if ref := s.Legacy; ref != nil {
+		if op.Target != r.previous.current(r.sources[*ref]) {
+			return v, fmt.Errorf("unknown or unrelated service source")
+		}
+		v.id = ref.serviceID()
+		if r.previous.Services.Aliases[v.id] != "" {
+			return v, fmt.Errorf("imported evidence already merged")
+		}
+	}
+	return v, nil
 }
 
 // MeasuredSeries returns the measurement series ever set up in the history,
@@ -166,151 +217,115 @@ func MeasuredSeries(history []Operation) (map[string]SeriesDefinition, error) {
 	return series, nil
 }
 
-func buildServices(j decodedJournal, legacy LegacyServices, takeover time.Time, zone string, work []AssemblyEvent, transfers []identityTransfer) (ServiceLedger, error) {
-	var l ServiceLedger
-	if len(transfers) > 0 {
-		l.destinations = map[Target]Target{}
-		for _, t := range transfers {
-			if _, exists := l.destinations[t.Source]; exists {
-				return l, fmt.Errorf("duplicate service conversion")
-			}
-			l.destinations[t.Source] = t.Target
-		}
-	}
-	l.pairing = servicePairingAtConversion(j)
-	versions, err := serviceVersions(j)
-	if err != nil {
+func (r *careReplay) buildServices(j decodedJournal, legacy LegacyServices, takeover time.Time, zone string, work []AssemblyEvent, transfers []identityTransfer) (ServiceLedger, error) {
+	l := ServiceLedger{Aliases: r.previous.Services.Aliases, origins: map[string]Target{}}
+	if err := r.serviceDestinations(&l, transfers); err != nil {
 		return l, err
 	}
-	l.origins = map[string]Target{}
+	l.pairing = servicePairingAtConversion(j)
+	if err := r.recordServices(j, legacy); err != nil {
+		return l, err
+	}
 	for _, op := range j.recorded {
-		if v, ok := versions[op.ID]; ok && v.change.Event != nil && v.change.Legacy == nil {
-			l.origins[v.id] = op.Target
+		if v, ok := r.serviceVersions[op.ID]; ok && v.change.Event != nil && v.change.Legacy == nil {
+			l.origins[v.id] = r.previous.holder(op.Target)
 		}
 	}
-	replaced := map[LegacyReference]Target{}
+	prior := newServiceSnapshot(r.previous.Services)
+	if err := r.addServices(j, &l, prior); err != nil {
+		return l, err
+	}
+	l.addWork(j, work, prior.events)
+	if err := r.importServices(&l, legacy, takeover, zone, prior, j.importOrder); err != nil {
+		return l, err
+	}
+	err := l.validate()
+	return l, err
+}
+
+func (r *careReplay) serviceDestinations(l *ServiceLedger, transfers []identityTransfer) error {
+	for _, t := range transfers {
+		// A future merge cannot make an earlier cross-item reference valid.
+		if t.merge && !r.legacy {
+			continue
+		}
+		if l.destinations == nil {
+			l.destinations = map[Target]Target{}
+		}
+		if _, exists := l.destinations[t.Source]; exists {
+			return fmt.Errorf("duplicate service conversion")
+		}
+		l.destinations[t.Source] = t.Target
+	}
+	return nil
+}
+
+// An untouched version keeps the complete values confirmed at the last
+// merge, including selections and text contributed by the other evidence.
+type serviceSnapshot struct {
+	events   map[string]ServiceEvent
+	tasks    map[string]ServiceTask
+	replaced map[LegacyReference]Target
+}
+
+func newServiceSnapshot(l ServiceLedger) serviceSnapshot {
+	s := serviceSnapshot{events: map[string]ServiceEvent{}, tasks: map[string]ServiceTask{}, replaced: map[LegacyReference]Target{}}
+	for _, e := range l.Events {
+		s.events[e.ID] = e
+	}
+	for _, a := range l.Tasks {
+		s.tasks[a.ID] = a
+	}
+	return s
+}
+
+func (r *careReplay) addServices(j decodedJournal, l *ServiceLedger, prior serviceSnapshot) error {
 	for _, op := range j.active {
 		if op.Kind != "service" {
 			continue
 		}
-		v := versions[op.ID]
+		v := r.serviceVersions[op.ID]
 		id, s := v.id, v.change
+		subject := r.previous.holder(op.Target)
 		if ref := s.Legacy; ref != nil {
-			if _, exists := replaced[*ref]; exists {
-				return l, contradiction(fmt.Errorf("duplicate service correction"), op.entry())
+			if _, exists := prior.replaced[*ref]; exists {
+				return contradiction(fmt.Errorf("duplicate service correction"), op.entry())
 			}
-			replaced[*ref] = op.Target
-			id = ref.ID
-			if ref.Kind == legacyInterval {
-				id = ref.JournalID()
-			}
+			prior.replaced[*ref] = subject
 		}
-		switch {
-		case s.Task != nil:
-			l.Tasks = append(l.Tasks, ServiceTask{MaintenanceTask: s.Task.task(id, op.Target), OperationID: op.ID, Name: s.Task.Name, Key: s.Task.Key, UnknownStart: s.Task.UnknownStart, StartStated: s.Task.StartStated})
-		case s.Event != nil:
-			l.Events = append(l.Events, ServiceEvent{ServiceWork: *s.Event, Legacy: s.Legacy != nil, ID: id, OperationID: op.ID, Target: op.Target, At: op.At, Order: op.Order})
-		case s.Series != nil:
-			l.Series = append(l.Series, ServiceSeries{MeasurementSeries: s.Series.series(id, op.Target), OperationID: op.ID, Name: s.Series.Name})
-		case s.Point != nil:
-			p := MeasurementPoint{ID: id, SeriesID: s.Point.SeriesID, At: op.At, Order: int(op.Order), Value: *s.Point.Value}
-			l.Points = append(l.Points, ServicePoint{MeasurementPoint: p, OperationID: op.ID, Target: op.Target})
-		}
-	}
-	for _, e := range work {
-		if len(e.TaskIDs) == 0 {
+		if l.Aliases[id] != "" {
 			continue
 		}
-		l.Events = append(l.Events, ServiceEvent{TaskIDs: e.TaskIDs, Notes: e.Note, Work: e.Kind, ID: e.ChangeID + ":" + e.PartID, OperationID: e.ChangeID, Target: Target{PartTarget, e.PartID}, At: e.At, Order: e.Order})
-	}
-	if err := l.importServices(legacy, takeover, zone, replaced); err != nil {
-		return l, err
-	}
-	err = l.validate()
-	return l, err
-}
-
-func (l *ServiceLedger) importServices(s LegacyServices, takeover time.Time, zone string, replaced map[LegacyReference]Target) error {
-	seen := map[LegacyReference]bool{}
-	skip := func(ref LegacyReference, partID string) (bool, error) {
-		if ref.ID == "" || partID == "" || seen[ref] {
-			return false, fmt.Errorf("invalid imported service identity")
-		}
-		seen[ref] = true
-		t, ok := replaced[ref]
-		if ok && t != (Target{PartTarget, partID}) {
-			return false, fmt.Errorf("service correction targets different part")
-		}
-		delete(replaced, ref)
-		return ok, nil
-	}
-	// A cached last-service date can establish a boundary only when the
-	// original interval has no log. Removing an event must not revive its cache.
-	hasLog := map[string]bool{}
-	for i, e := range s.Events {
-		if e.IntervalID != "" {
-			hasLog[e.IntervalID] = true
-		}
-		if omit, err := skip(LegacyReference{legacyEvent, e.ID}, e.PartID); err != nil {
-			return err
-		} else if omit {
-			continue
-		}
-		work := ServiceWork{DistanceM: e.DistanceM}
-		if e.Description != nil {
-			work.Description = *e.Description
-		}
-		if e.Notes != nil {
-			work.Notes = *e.Notes
-		}
-		if e.IntervalID != "" {
-			work.TaskIDs = []string{LegacyTaskID(e.IntervalID)}
-		}
-		l.Events = append(l.Events, ServiceEvent{ServiceWork: work, Legacy: true, ID: e.ID, Target: Target{PartTarget, e.PartID}, At: e.At, Order: int64(i - len(s.Events))})
-	}
-	slices.SortFunc(l.Events, func(a, b ServiceEvent) int { return compareBoundary(a.At, a.Order, b.At, b.Order) })
-	first := map[string]*ServiceEvent{}
-	for i := range l.Events {
-		for _, id := range l.Events[i].TaskIDs {
-			if first[id] == nil {
-				first[id] = &l.Events[i]
-			}
-		}
-	}
-	corrections := map[string]int{}
-	for i, a := range l.Tasks {
-		if a.Source() != nil {
-			corrections[a.ID] = i
-		}
-	}
-	if len(s.Intervals) > 0 && takeover.IsZero() {
-		return fmt.Errorf("missing takeover time for services")
-	}
-	for _, d := range s.Intervals {
-		ref := LegacyReference{legacyInterval, d.ID}
-		id := ref.JournalID()
-		if omit, err := skip(ref, d.PartID); err != nil {
-			return err
-		} else if omit {
-			if i, ok := corrections[id]; ok {
-				l.resolveImportedStart(&l.Tasks[i], d, first[id], takeover, hasLog[d.ID])
-			}
-			continue
-		}
-		target := Target{PartTarget, d.PartID}
-		a := MaintenanceTask{ID: id, Target: target, Zone: cmp.Or(s.Zone, zone), OneOff: d.oneOff(),
-			Conditions: []MaintenanceCondition{{Metric: gearmetrics.LimitMetric(d.Metric), Limit: d.Limit}}}
-		if d.Recurring == nil || strings.TrimSpace(d.Name) == "" {
-			l.Conflicts = append(l.Conflicts, LegacyConflict{Target: target, Record: ref, Code: "service_definition_incomplete", Source: ref.Kind})
-		}
-		task := ServiceTask{MaintenanceTask: a, Name: d.Name}
-		l.resolveImportedStart(&task, d, first[id], takeover, hasLog[d.ID])
-		l.Tasks = append(l.Tasks, task)
-	}
-	if len(replaced) > 0 {
-		return fmt.Errorf("unknown imported service")
+		prior.append(l, op, v, subject, r.through)
 	}
 	return nil
+}
+
+func (prior serviceSnapshot) append(l *ServiceLedger, op Operation, v serviceVersion, subject Target, through int64) {
+	id, s := v.id, v.change
+	switch {
+	case s.Task != nil:
+		a := ServiceTask{MaintenanceTask: s.Task.task(id, subject), OperationID: op.ID, Name: s.Task.Name, Key: s.Task.Key, UnknownStart: s.Task.UnknownStart, StartStated: s.Task.StartStated}
+		if old := prior.tasks[id]; old.OperationID == op.ID && s.Legacy == nil {
+			a = old
+		}
+		l.Tasks = append(l.Tasks, a)
+	case s.Event != nil:
+		e := ServiceEvent{ServiceWork: *s.Event, Legacy: s.Legacy != nil, ID: id, OperationID: op.ID, Target: subject, At: op.At, Order: op.Order}
+		if old := prior.events[id]; old.OperationID == op.ID {
+			e.ServiceWork = old.ServiceWork
+			e.Target = old.Target
+		}
+		l.Events = append(l.Events, e)
+	case s.Series != nil:
+		l.Series = append(l.Series, ServiceSeries{MeasurementSeries: s.Series.series(id, subject), OperationID: op.ID, Name: s.Series.Name})
+	case s.Point != nil:
+		p := MeasurementPoint{ID: id, SeriesID: s.Point.SeriesID, At: op.At, Order: int(op.Order), Value: *s.Point.Value}
+		if op.Sequence <= through {
+			p.SeriesID = cmp.Or(l.Aliases[p.SeriesID], p.SeriesID)
+		}
+		l.Points = append(l.Points, ServicePoint{MeasurementPoint: p, OperationID: op.ID, Target: subject})
+	}
 }
 
 func (d LegacyServiceInterval) oneOff() bool {
@@ -319,30 +334,31 @@ func (d LegacyServiceInterval) oneOff() bool {
 
 // A correction can name a start or leave it to the surviving work. A cached
 // date is evidence only if the original interval never had its own log.
-func (l *ServiceLedger) resolveImportedStart(a *ServiceTask, d LegacyServiceInterval, work *ServiceEvent, takeover time.Time, hasLog bool) {
+func (l *ServiceLedger) resolveImportedStart(a *ServiceTask, source serviceStart, work *ServiceEvent) {
 	var first time.Time
 	if work != nil {
 		first = work.At
 	}
-	cached := !hasLog && !d.LastServiceAt.IsZero()
+	d := source.interval
+	cached := !source.hasLog && !d.LastServiceAt.IsZero()
 	corrected := a.OperationID != ""
 	// Decide from the definition before backdated work can move an inferred start.
-	completed := a.OneOff && cached && (!corrected || d.oneOff() && (a.UnknownStart || a.Start.Equal(d.LastServiceAt)))
+	completed := a.OneOff && cached && (!corrected || d.oneOff() && (source.stated.IsZero() || source.stated.Equal(d.LastServiceAt)))
 	switch {
-	case corrected && !a.UnknownStart:
+	case !source.stated.IsZero():
 		// Older corrections could name a start without the separate flag.
-		a.StartStated = true
+		a.Start, a.UnknownStart, a.StartStated = source.stated, false, true
 	case cached && (first.IsZero() || !d.LastServiceAt.After(first)):
 		a.Start, a.UnknownStart, a.StartStated = d.LastServiceAt, false, true
 	case !first.IsZero():
 		a.Start, a.UnknownStart, a.StartStated = first, false, false
 	default:
-		a.Start, a.UnknownStart, a.StartStated = takeover, true, false
+		a.Start, a.UnknownStart, a.StartStated = source.takeover, true, false
 	}
 	// Older journals may already contain work after a correction. Keep that
 	// entry visible and check its identity only when planning a write.
 	if completed && corrected && work != nil {
-		l.repeats = append(l.repeats, repeatedCompletion{a.ID, a.entry(), work.entry()})
+		l.repeats = append(l.repeats, repeatedCompletion{a.ID, work.ID, a.entry(), work.entry()})
 		return
 	}
 	a.ImportedCompletion = completed
