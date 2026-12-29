@@ -90,6 +90,12 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		return p
 	}
 	switch tool {
+	case "list_automation_rules", "list_tags":
+		if _, ok := data["entries"].([]any); ok && data["total"] != nil {
+			p.Coverage = "complete"
+			p.DetailsLimited = p.DetailsLimited || data["details_limited"] == true
+			delete(data, "details_limited")
+		}
 	case "query_gear_maintenance":
 		if data["summary"] != nil && data["filters"] != nil && data["as_of"] != nil {
 			p.Coverage = "complete"
@@ -125,6 +131,10 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 		}
 	case (tool == "tag_activity" || tool == "bulk_tag_activities") && p.Outcome == OutcomeSucceeded:
 		if fitTagAssignment(tool, obj, try) {
+			return p
+		}
+	case (tool == "list_automation_rules" || tool == "list_tags") && p.Outcome == OutcomeSucceeded:
+		if fitCatalogPage(obj, try) {
 			return p
 		}
 	case tool == "query_gear_maintenance" && p.Coverage == "complete":
@@ -201,6 +211,19 @@ func fitTagAssignment(tool string, obj map[string]any, try func(any) bool) bool 
 	}
 	delete(summary, "affected_ids")
 	return try(summary)
+}
+
+// Keep each entry with its diagnostics. Never present a nonempty page as empty.
+func fitCatalogPage(data map[string]any, try func(any) bool) bool {
+	rows, _ := data["entries"].([]any)
+	page := maps.Clone(data)
+	return fitPrefix(len(rows), 1, func(n int) bool {
+		page["entries"], page["count"] = rows[:n], n
+		if next := resultCount(data["offset"]) + n; next < resultCount(data["total"]) {
+			page["next_offset"] = next
+		}
+		return try(page)
+	})
 }
 
 func fitCountedRows(obj map[string]any, key, count string, minimum int, try func(any) bool) bool {

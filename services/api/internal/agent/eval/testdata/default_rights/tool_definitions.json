@@ -1929,6 +1929,33 @@
       "additionalProperties": false
     }
   },
+  "list_automation_rules": {
+    "name": "list_automation_rules",
+    "description": "Page own rules (2 by default). Filter by literal stored name fragment OR rule_id. Select by full name only if total=1 and intent clear. Labels may translate or collide: ask by ID, recheck it before edits. Never select by page position or shortened text. Total counts rules. Show each once, separating stored warning (possibly older) from current structure, reference and manual action checks. Report unchecked rows. Gear delivery false means preview only. No proof of runs, sending or consent.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    }
+  },
   "list_routing_profiles": {
     "name": "list_routing_profiles",
     "description": "List real Skadia routing profiles visible to the user, including profile keys for route preview selection and allowed override parameters.",
@@ -1959,6 +1986,25 @@
         },
         "is_commute": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "list_tags": {
+    "name": "list_tags",
+    "description": "Page selectable tags by stored name (5 by default), most outings first with activity access. Import eligibility is for conditions only. Labels may translate or collide. Page past capped searches, ask by ID if unclear. Never select by position, translation or shortened name. Restart if rights or order change.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
         }
       },
       "additionalProperties": false

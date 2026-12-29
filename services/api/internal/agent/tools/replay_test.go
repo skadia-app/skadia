@@ -6,7 +6,7 @@ import (
 )
 
 // TestReplayNeverTools pins the tools whose results are never shown to the
-// model again: they can hold document text, which has its own right.
+// model again because the returned fields depend on additional rights.
 func TestReplayNeverTools(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
@@ -18,7 +18,7 @@ func TestReplayNeverTools(t *testing.T) {
 		}
 	}
 	slices.Sort(never)
-	want := []string{"get_gear_documents", "search_documents"}
+	want := []string{"get_gear_documents", "list_automation_rules", "list_tags", "search_documents"}
 	if !slices.Equal(never, want) {
 		t.Fatalf("tools with ReplayNever = %v, want %v", never, want)
 	}

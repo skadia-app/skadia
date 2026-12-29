@@ -46,7 +46,7 @@
     "- gear: Gear lookup, stats, activity assignment, documents, components, service history, and maintenance status. (9 read, 10 write tools)",
     "- documents_photos: Search extracted document text and photo content when the user has enabled those data surfaces. (2 read, 0 write tools)",
     "- health_training: Health status, training load, analytics summaries, and trend-oriented aggregate reads. (3 read, 1 write tools)",
-    "- automation_tags: Tag and automation-rule management with previewed writes. (1 read, 12 write tools)",
+    "- automation_tags: Tag and automation-rule management with previewed writes. (3 read, 12 write tools)",
     "- geo: Stored geographic features and activity geographic context. (5 read, 0 write tools)",
     "- capabilities: Assistant tool and service capability discovery. (1 read, 0 write tools)",
     "- other: Other registered tools. (2 read, 0 write tools)"

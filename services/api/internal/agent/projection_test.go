@@ -243,3 +243,36 @@ func TestAssignmentProjectionBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogPageBudgets(t *testing.T) {
+	const tool = "list_automation_rules"
+	row := map[string]any{
+		"id": "10000000-0000-4000-8000-000000000001", "name": strings.Repeat(`"`, 40), "name_limited": true,
+		"is_active": false, "priority": 2147483647, "is_system": true, "system_type": "indoor_sync", "readonly_sync": true,
+		"version": 2147483647, "trigger_event": "on_gear_usage_update", "delivery_enabled": true,
+		"last_warning_code": "gear_reference_invalid", "last_warning_at": "2026-01-02T03:04:05.123456789Z",
+		"check": "checked", "diagnostic": map[string]string{"code": "external_suppressed", "path": strings.Repeat("a", 64)},
+	}
+	raw := marshalReplay(map[string]any{"total": 7, "count": 5, "offset": 2, "entries": []any{row, row, row, row, row}, "details_limited": true})
+	p := newProjection(tool, raw, ResultStatus{Outcome: OutcomeSucceeded})
+	for _, budget := range []int{2400, 1000, 500, 400, 300, 200} {
+		p = p.fitBudget(tool, budget)
+		if utf8.RuneCountInString(marshalReplay(p)) > budget || !p.DetailsLimited {
+			t.Fatal(budget, marshalReplay(p))
+		}
+		if budget < 1000 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Fatal(budget, marshalReplay(p))
+			}
+			continue
+		}
+		data := p.Data.(map[string]any)
+		rows := data["entries"].([]any)
+		if len(rows) == 0 || p.Coverage != "complete" || resultCount(data["total"]) != 7 || resultCount(data["offset"]) != 2 || data["count"] != len(rows) || data["next_offset"] != len(rows)+2 || marshalReplay(rows[0]) != marshalReplay(row) {
+			t.Fatal(budget, marshalReplay(p))
+		}
+	}
+	if p.fitBudget(tool, 2400).Data != nil {
+		t.Fatal("discarded entries reappeared")
+	}
+}

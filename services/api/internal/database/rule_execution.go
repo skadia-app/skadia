@@ -37,6 +37,31 @@ func (db *DB) SetRuleSourcesUnavailable(ctx context.Context, userID, activityID 
 	return err
 }
 
+// TagAllowedInImportCondition excludes weather tags, which are assigned later.
+func TagAllowedInImportCondition(system bool, category, code string) bool {
+	return !system || (category != "weather" && !strings.HasPrefix(code, "weather_"))
+}
+
+// RuleListWarnings interprets the result of checking a stored rule's targets.
+// A legacy manual rule can still be read even though it cannot send anything.
+func RuleListWarnings(rule model.AutomationRule, err error) ([]model.RuleDiagnostic, error) {
+	if e, ok := errors.AsType[*rules.ValidationError](err); ok {
+		return []model.RuleDiagnostic{{Path: e.Path, Code: e.Code}}, nil
+	}
+	if errors.Is(err, ErrRuleReference) {
+		return []model.RuleDiagnostic{{Path: "conditions", Code: "invalid_reference"}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rule.TriggerEvent == "on_manual_apply" {
+		if e, ok := errors.AsType[*rules.ValidationError](rules.NormalizeRule(&rule, nil)); ok && e.Code == "action_trigger" {
+			return []model.RuleDiagnostic{{Path: e.Path, Code: "external_suppressed"}}, nil
+		}
+	}
+	return nil, nil
+}
+
 // ValidateRuleTargets checks the comparison operands before evaluating any
 // branch. A missing target must never turn a negative condition into a hit.
 // Segments count as long as the activities of the user are matched against
@@ -86,59 +111,82 @@ func validateRuleTargets(ctx context.Context, q Querier, segments SegmentCheck, 
 	if err != nil {
 		return err
 	}
+	return validateConditionTargets(ctx, q, segments, userID, r, refs)
+}
+
+// RestrictedRuleWarnings checks a whole row or none of it. A list reader
+// cannot check stored segments. Inspect all reference kinds before doing any
+// lookup, even when an earlier target would already yield a warning.
+func RestrictedRuleWarnings(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule) ([]model.RuleDiagnostic, bool, error) {
+	refs, supported, err := rules.ConditionReferencesForCheck(rule, func(kind string) bool {
+		return slices.Contains([]string{"polygon", "gear", "tag", "device"}, kind)
+	})
+	if !supported {
+		return nil, false, nil
+	}
+	if err == nil {
+		err = validateConditionTargets(ctx, tx, nil, userID, rule, refs)
+	}
+	warnings, err := RuleListWarnings(rule, err)
+	return warnings, true, err
+}
+
+func validateConditionTargets(ctx context.Context, q Querier, segments SegmentCheck, userID string, r model.AutomationRule, refs []rules.Reference) error {
 	for _, ref := range refs {
-		var query string
-		switch ref.Kind {
-		case "polygon":
-			valid, err := IsValidGeofencePolygon(ctx, q, ref.ID)
-			if err != nil {
-				return fmt.Errorf("validate rule polygon: %w", err)
-			}
-			if !valid {
-				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_value"})
-			}
-			continue
-		case "gear":
-			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2 AND " + workshop.NotConvertedSQL
-			if r.TriggerEvent == "on_gear_usage_update" {
-				query += " AND NOT is_retired AND status<>'retired'"
-			}
-			query += ")"
-		case "tag":
-			var category, systemCode string
-			var isSystem bool
-			err := q.QueryRow(ctx, "SELECT COALESCE(category,''), COALESCE(system_code,''), is_system FROM tags WHERE id=$1 AND user_id=$2", ref.ID, userID).Scan(&category, &systemCode, &isSystem)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
-			}
-			if err != nil {
-				return fmt.Errorf("resolve rule reference: %w", err)
-			}
-			if r.TriggerEvent == "on_import" && isSystem && (category == "weather" || strings.HasPrefix(systemCode, "weather_")) {
-				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "field_trigger"})
-			}
-			continue
-		case "device":
-			query = "SELECT EXISTS(SELECT FROM devices WHERE id=$1 AND user_id=$2)"
-		case "segment":
-			ok, err := segments(ctx, userID, ref.ID)
-			if err != nil {
-				return fmt.Errorf("resolve rule reference: %w", err)
-			}
-			if !ok {
-				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
-			}
-			continue
-		default:
-			return ErrRuleReference
+		if err := validateConditionTarget(ctx, q, segments, userID, r.TriggerEvent, ref); err != nil {
+			return err
 		}
-		var ok bool
-		if err := q.QueryRow(ctx, query, ref.ID, userID).Scan(&ok); err != nil {
-			return fmt.Errorf("resolve rule reference: %w", err)
+	}
+	return nil
+}
+
+func validateConditionTarget(ctx context.Context, q Querier, segments SegmentCheck, userID, trigger string, ref rules.Reference) error {
+	invalid := func(code string) error {
+		return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: code})
+	}
+	var ok bool
+	var err error
+	switch ref.Kind {
+	case "polygon":
+		ok, err = IsValidGeofencePolygon(ctx, q, ref.ID)
+		if err != nil {
+			return fmt.Errorf("validate rule polygon: %w", err)
 		}
 		if !ok {
-			return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
+			return invalid("invalid_value")
 		}
+	case "gear":
+		query := "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2 AND " + workshop.NotConvertedSQL
+		if trigger == "on_gear_usage_update" {
+			query += " AND NOT is_retired AND status<>'retired'"
+		}
+		err = q.QueryRow(ctx, query+")", ref.ID, userID).Scan(&ok)
+	case "tag":
+		var category, systemCode string
+		var isSystem bool
+		err = q.QueryRow(ctx, "SELECT COALESCE(category,''), COALESCE(system_code,''), is_system FROM tags WHERE id=$1 AND user_id=$2", ref.ID, userID).Scan(&category, &systemCode, &isSystem)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalid("invalid_reference")
+		}
+		if err == nil && trigger == "on_import" && !TagAllowedInImportCondition(isSystem, category, systemCode) {
+			return invalid("field_trigger")
+		}
+		ok = err == nil
+	case "device":
+		err = q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM devices WHERE id=$1 AND user_id=$2)", ref.ID, userID).Scan(&ok)
+	case "segment":
+		if segments == nil {
+			return errors.New("missing stored segment check")
+		}
+		ok, err = segments(ctx, userID, ref.ID)
+	default:
+		return ErrRuleReference
+	}
+	if err != nil {
+		return fmt.Errorf("resolve rule reference: %w", err)
+	}
+	if !ok {
+		return invalid("invalid_reference")
 	}
 	return nil
 }

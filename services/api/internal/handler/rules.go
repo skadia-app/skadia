@@ -40,18 +40,10 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		rule := &items[i]
 		err := database.ValidateRuleTargets(r.Context(), h.DB.Pool, userID, *rule)
-		if e, ok := errors.AsType[*rules.ValidationError](err); ok {
-			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: e.Code}}
-		} else if errors.Is(err, database.ErrRuleReference) {
-			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: "conditions", Code: "invalid_reference"}}
-		} else if err != nil {
+		rule.ValidationWarnings, err = database.RuleListWarnings(*rule, err)
+		if err != nil {
 			httputil.WriteError(w, 500, "Internal Error", "failed to validate rules", r.URL.Path)
 			return
-		} else if rule.TriggerEvent == "on_manual_apply" {
-			copy := *rule
-			if e, ok := errors.AsType[*rules.ValidationError](rules.NormalizeRule(&copy, nil)); ok && e.Code == "action_trigger" {
-				rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: "external_suppressed"}}
-			}
 		}
 	}
 	httputil.WriteJSON(w, http.StatusOK, items)

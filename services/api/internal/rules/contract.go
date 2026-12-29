@@ -109,6 +109,46 @@ func ConditionReferences(r model.AutomationRule) ([]Reference, error) {
 	return p.refs, nil
 }
 
+// ConditionReferencesForCheck determines whether every source can be checked
+// before looking up any target. For invalid stored rules the parser may stop
+// before reaching a later condition. Inspect just the field names in that
+// case, without ever using unvalidated operands for a lookup.
+func ConditionReferencesForCheck(r model.AutomationRule, supports func(string) bool) ([]Reference, bool, error) {
+	refs, err := ConditionReferences(r)
+	if err != nil {
+		return nil, storedSourcesSupported(r, supports), err
+	}
+	for _, ref := range refs {
+		if !supports(ref.Kind) {
+			return nil, false, nil
+		}
+	}
+	return refs, true, nil
+}
+
+func storedSourcesSupported(r model.AutomationRule, supports func(string) bool) bool {
+	var flat []Condition
+	var groups []ConditionGroup
+	var branches []ParsedBranch
+	// Decode each surface independently. Keep the fields that can be read
+	// even if a sibling has the wrong type. The original error is retained.
+	_ = json.Unmarshal(r.Conditions, &flat)
+	_ = json.Unmarshal(r.ConditionGroups, &groups)
+	_ = json.Unmarshal(r.Branches, &branches)
+	groups = append(groups, ConditionGroup{Conditions: flat})
+	for _, branch := range branches {
+		groups = append(groups, branch.ConditionGroups...)
+	}
+	for _, group := range groups {
+		for _, c := range group.Conditions {
+			if kind := fieldIndex[c.Field].Reference; kind != "" && !supports(kind) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (p parsedRule) executable() []ruleBranch {
 	if len(p.branches) > 0 {
 		return p.branches
