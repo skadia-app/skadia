@@ -780,7 +780,6 @@ function LLMConfigCard({
   const [modelLoadError, setModelLoadError] = useState<string | null>(null)
   const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
-  const contextWindowInputID = useId()
   const conflicts = roles.some(role => {
     const outcome = feedback[role.role]
     return (
@@ -1124,7 +1123,6 @@ function LLMConfigCard({
             <LLMModelFields
               values={{ modelName, contextWindow, effort }}
               onChange={edit}
-              contextWindowInputID={contextWindowInputID}
               showReasoningEffort={backend !== 'anthropic'}
               modelPlaceholder={preset.modelPlaceholder}
               discoveredModels={discoveredModels}

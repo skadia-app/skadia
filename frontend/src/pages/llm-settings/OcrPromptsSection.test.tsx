@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
 import type { EnrichmentSettings } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
+import { SUPPORTED_LANGUAGES } from '@/i18n/languages'
 import OcrPromptsSection from './OcrPromptsSection'
 
 vi.mock('@/api/enrichment', () => ({
@@ -24,18 +25,12 @@ function renderSection() {
 describe('OcrPromptsSection', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    vi.mocked(fetchEnrichmentSettings).mockResolvedValue({
+    const initialSettings = {
       ocr_invoice_prompt: 'Invoice instruction',
       ocr_gear_prompt: 'Gear instruction',
-    } as EnrichmentSettings)
-    vi.mocked(updateEnrichmentSettings).mockImplementation(
-      async patch =>
-        ({
-          ocr_invoice_prompt: 'Invoice instruction',
-          ocr_gear_prompt: 'Gear instruction',
-          ...patch,
-        }) as EnrichmentSettings,
-    )
+    } as EnrichmentSettings
+    vi.mocked(fetchEnrichmentSettings).mockResolvedValue(initialSettings)
+    vi.mocked(updateEnrichmentSettings).mockImplementation(async patch => ({ ...initialSettings, ...patch }))
   })
 
   it('renders the two saved prompts and saves only the edited prompt on blur', async () => {
@@ -75,7 +70,7 @@ describe('OcrPromptsSection', () => {
     expect(screen.getByRole('textbox', { name: 'Rechnungen' })).toHaveValue('Invoice instruction')
   })
 
-  it.each(['de', 'en', 'fr', 'it', 'es'])('names each prompt by its visible heading in %s', async language => {
+  it.each(SUPPORTED_LANGUAGES)('names each prompt by its visible heading in %s', async language => {
     await i18n.changeLanguage(language)
     renderSection()
     const invoice = await screen.findByRole('textbox', { name: i18n.t('llmSettings.ocr.invoice') })
@@ -84,6 +79,25 @@ describe('OcrPromptsSection', () => {
     expect(gear).toHaveValue('Gear instruction')
     expect(invoice).toHaveAttribute('placeholder', i18n.t('llmSettings.ocr.placeholder'))
     expect(gear).toHaveAttribute('placeholder', i18n.t('llmSettings.ocr.placeholder'))
+  })
+
+  it('clears a reverted draft on blur so a later reset is reflected in the input', async () => {
+    const user = userEvent.setup()
+    renderSection()
+    const invoice = await screen.findByRole('textbox', { name: 'Rechnungen' })
+    await user.type(invoice, ' extra')
+    await user.clear(invoice)
+    await user.type(invoice, 'Invoice instruction')
+    await user.tab()
+    expect(updateEnrichmentSettings).not.toHaveBeenCalled()
+
+    await user.click(
+      within(screen.getByRole('group', { name: 'Rechnungen' })).getByRole('button', {
+        name: 'Auf Standard zurücksetzen',
+      }),
+    )
+    await waitFor(() => expect(invoice).toHaveValue(''))
+    expect(updateEnrichmentSettings).toHaveBeenCalledExactlyOnceWith({ ocr_invoice_prompt: null })
   })
 
   it('leaves an unchanged prompt alone when focus moves away', async () => {

@@ -46,6 +46,7 @@ export default function OcrPromptsSection() {
                 mut.mutate({ [key]: val })
               }
               setLocalPrompts(prev => {
+                if (!(key in prev)) return prev
                 const next = { ...prev }
                 delete next[key]
                 return next

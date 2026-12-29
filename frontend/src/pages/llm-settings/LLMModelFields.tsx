@@ -14,7 +14,6 @@ export interface LLMModelValues {
 interface LLMModelFieldsProps {
   values: LLMModelValues
   onChange: (changes: Partial<LLMModelValues>) => void
-  contextWindowInputID: string
   showReasoningEffort: boolean
   modelPlaceholder: string
   discoveredModels: LLMModelInfo[]
@@ -29,7 +28,6 @@ interface LLMModelFieldsProps {
 export default function LLMModelFields({
   values: { modelName, contextWindow, effort },
   onChange,
-  contextWindowInputID,
   showReasoningEffort,
   modelPlaceholder,
   discoveredModels,
@@ -42,6 +40,7 @@ export default function LLMModelFields({
 }: LLMModelFieldsProps) {
   const { t } = useTranslation()
   const modelInputID = useId()
+  const contextWindowInputID = useId()
   return (
     <>
       <div>
@@ -67,7 +66,6 @@ export default function LLMModelFields({
             <select
               id={modelInputID}
               value={modelName}
-              aria-label={t('llmSettings.fields.model')}
               onChange={e => onChange({ modelName: e.target.value })}
               className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
             >
@@ -86,7 +84,6 @@ export default function LLMModelFields({
               id={modelInputID}
               type="text"
               value={modelName}
-              aria-label={t('llmSettings.fields.model')}
               onChange={e => onChange({ modelName: e.target.value })}
               placeholder={modelPlaceholder}
               className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"

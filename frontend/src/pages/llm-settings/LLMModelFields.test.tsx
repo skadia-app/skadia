@@ -1,8 +1,9 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
+import { SUPPORTED_LANGUAGES } from '@/i18n/languages'
 import LLMModelFields, { type LLMModelValues } from './LLMModelFields'
 
 function ModelFieldsExample({
@@ -19,12 +20,10 @@ function ModelFieldsExample({
   const [values, setValues] = useState<LLMModelValues>({ modelName: 'saved-model', contextWindow: '', effort: null })
   const [dropdown, setDropdown] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const contextWindowInputID = useId()
   return (
     <LLMModelFields
       values={values}
       onChange={changes => setValues(current => ({ ...current, ...changes }))}
-      contextWindowInputID={contextWindowInputID}
       showReasoningEffort={showReasoningEffort}
       modelPlaceholder="model-name"
       discoveredModels={loaded ? [{ name: 'first-model', display_name: 'First model' }, { name: 'second-model' }] : []}
@@ -81,6 +80,22 @@ describe('LLMModelFields', () => {
     expect(dropdown).toHaveFocus()
   })
 
+  it('focuses the matching context field when more than one model form is shown', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <ModelFieldsExample />
+        <ModelFieldsExample />
+      </>,
+    )
+    const labels = screen.getAllByText('Kontextfenster', { selector: 'label' })
+    const contexts = screen.getAllByRole('spinbutton', { name: 'Kontextfenster' })
+    for (let index = 0; index < labels.length; index += 1) {
+      await user.click(labels[index])
+      expect(contexts[index]).toHaveFocus()
+    }
+  })
+
   it('edits the context window and reasoning effort without changing the model', async () => {
     const user = userEvent.setup()
     render(<ModelFieldsExample />)
@@ -127,7 +142,7 @@ describe('LLMModelFields', () => {
     expect(screen.getByRole('textbox', { name: 'Modell' })).toHaveValue('saved-model')
   })
 
-  it.each(['de', 'en', 'fr', 'it', 'es'])('uses the active %s translations for labels and help', async language => {
+  it.each(SUPPORTED_LANGUAGES)('uses the active %s translations for labels and help', async language => {
     await i18n.changeLanguage(language)
     render(<ModelFieldsExample />)
     expect(screen.getByRole('textbox', { name: i18n.t('llmSettings.fields.model') })).toBeInTheDocument()
