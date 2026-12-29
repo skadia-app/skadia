@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
@@ -82,12 +83,16 @@ func (h *Handler) setBackgroundJobI18nMetadata(ctx context.Context, jobID string
 	if h == nil || h.DB == nil || h.DB.Pool == nil || jobID == "" {
 		return
 	}
+	writeJobMetadata(ctx, h.DB, jobID, meta)
+}
+
+func writeJobMetadata(ctx context.Context, db *database.DB, jobID string, meta adminJobI18n) {
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		slog.Warn("background job i18n metadata marshal failed", "job_id", jobID, "error", err)
 		return
 	}
-	if _, err := h.DB.Pool.Exec(ctx, `
+	if _, err := db.Pool.Exec(dbaccount.System(ctx, dbaccount.Jobs), `
 		UPDATE background_jobs
 		SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
 		    updated_at = NOW()
@@ -105,20 +110,9 @@ func (r *jobReporter) SetMessageCode(code string, params map[string]any) {
 		return
 	}
 	meta := adminJobI18n{MessageCode: code, StatusCode: "failed", Params: params}
-	raw, err := json.Marshal(meta)
-	if err != nil {
-		slog.Warn("job reporter i18n metadata marshal failed", "job_id", r.jobID, "error", err)
-		return
-	}
-	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := r.db.Pool.Exec(dbCtx, `
-		UPDATE background_jobs
-		SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
-		    updated_at = NOW()
-		WHERE id = $1`, r.jobID, raw); err != nil {
-		slog.Warn("job reporter i18n metadata update failed", "job_id", r.jobID, "error", err)
-	}
+	writeJobMetadata(ctx, r.db, r.jobID, meta)
 }
 
 type osmStatusCounts struct {

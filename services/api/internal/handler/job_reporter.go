@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 type jobReporterDB interface {
@@ -43,15 +44,15 @@ func (r *jobReporter) reporterOps() jobReporterDB {
 }
 
 func (r *jobReporter) SetPhase(phase string) {
-	_ = r.reporterOps().UpdateBackgroundJobPhase(context.Background(), r.jobID, phase)
+	_ = r.reporterOps().UpdateBackgroundJobPhase(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, phase)
 }
 
 func (r *jobReporter) SetTotal(total int64) {
-	_ = r.reporterOps().UpdateBackgroundJobTotal(context.Background(), r.jobID, total)
+	_ = r.reporterOps().UpdateBackgroundJobTotal(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, total)
 }
 
 func (r *jobReporter) SetProgress(current int64) {
-	_ = r.reporterOps().UpdateBackgroundJobProgress(context.Background(), r.jobID, current)
+	_ = r.reporterOps().UpdateBackgroundJobProgress(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, current)
 }
 
 func (r *jobReporter) Fail(errMsg string) {
