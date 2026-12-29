@@ -108,6 +108,9 @@ type FileEntry struct {
 	// QuotaCreditFileID lets callers replace/assign one already-active file
 	// without temporarily mutating its status just to pass the quota precheck.
 	QuotaCreditFileID string
+	// LinkActivityEdits saves an editor draft and its activity link together.
+	// Account restores link their files separately, after importing activities.
+	LinkActivityEdits bool
 }
 
 // hasOwnObject reports whether the upload never shares its object and record

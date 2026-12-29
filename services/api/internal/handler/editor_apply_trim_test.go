@@ -23,17 +23,22 @@ var applyDraftScope = map[string]bool{"streams": true, "metrics": true, "details
 // putDraft saves an edit draft through the editor endpoint.
 func (f sportFlowFixture) putDraft(t *testing.T, activityID string, edits []editor.Edit) {
 	t.Helper()
+	w := f.putDraftResponse(t.Context(), activityID, edits)
+	if w.Code != http.StatusOK {
+		t.Fatalf("put draft status = %d, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func (f sportFlowFixture) putDraftResponse(ctx context.Context, activityID string, edits []editor.Edit) *httptest.ResponseRecorder {
 	raw, _ := json.Marshal(editor.EditSidecar{Version: 1, ActivityID: activityID, Edits: edits})
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/activities/"+activityID+"/edits", bytes.NewReader(raw))
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/api/v1/activities/"+activityID+"/edits", bytes.NewReader(raw))
 	req = req.WithContext(withUserAndAdmin(req.Context(), f.userID, false))
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", activityID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 	w := httptest.NewRecorder()
 	f.h.PutActivityEdits(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("put draft status = %d, body = %s", w.Code, w.Body.String())
-	}
+	return w
 }
 
 // applyDraft runs the editor's apply step on the stored draft.

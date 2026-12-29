@@ -579,7 +579,7 @@ func TestPurgeConcurrentMaintenance(t *testing.T) {
 	if removed, err := job.deleteMissing(t.Context(), "s3", f); err != nil || removed {
 		t.Fatalf("concurrent delete: %t, %v", removed, err)
 	}
-	if err := updateMigrRecord(t.Context(), u.pool, f.id, "s3", "earlier/new.fit", sha256Hex([]byte(f.path))); err == nil {
+	if err := updateMigrRecord(t.Context(), u.pool, migrateRecord{ID: f.id, StorageBackend: "s3", StoragePath: f.path}, "s3", "earlier/new.fit", sha256Hex([]byte(f.path))); err == nil {
 		t.Fatal("moved file after claim")
 	}
 	if before != storageSnapshot(t, u.pool) {

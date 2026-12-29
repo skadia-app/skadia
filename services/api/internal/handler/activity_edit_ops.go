@@ -9,14 +9,13 @@ package handler
 //   - For split: create a second activity record with a copy of the stored
 //     stream points of its window.
 //   - For merge: copy selected stream columns or metadata from source→target.
-//   - Every operation also appends a record to the .edits.json sidecar in S3.
+//   - Every operation also appends a record to the .edits.json sidecar.
 //
 // The rules and writes of trim and split, with their lock order, are in the
 // package activityedit; this file checks the request, takes the locks and runs
 // the follow-up steps.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +34,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // ── Trim ──────────────────────────────────────────────────────────────────────
@@ -648,7 +646,7 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 	}
 	defer unlock()
 
-	sidecar, sidecarFileID, recorded, err := h.loadEditDraft(ctx, userID, activityID)
+	sidecar, recorded, err := h.loadEditDraft(ctx, userID, activityID)
 	if err != nil {
 		slog.Warn("edit-ops: load edit sidecar failed", "activity_id", activityID, "error", err)
 		return
@@ -667,33 +665,7 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 		sidecar.Version = 1
 	}
 
-	data, _ := json.Marshal(sidecar)
-
-	// ── Save sidecar via ShadowFS ────────────────────────────────────────
-	// Delete the previous sidecar file to avoid orphans.
-	if sidecarFileID != "" {
-		if delErr := h.ShadowFS.Delete(ctx, userID, sidecarFileID); delErr != nil {
-			slog.Warn("edit-ops: ShadowFS.Delete old sidecar failed", "activity_id", activityID, "file_id", sidecarFileID, "error", delErr)
-		}
-	}
-	fileName := fmt.Sprintf("%s.edits.json", activityID)
-	rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-		UserID:      userID,
-		FileType:    "edit",
-		ContentType: "application/json",
-		FileName:    fileName,
-		SizeBytes:   int64(len(data)),
-		ParentType:  new("activity"),
-		ParentID:    &activityID,
-	}, bytes.NewReader(data))
-	if putErr != nil {
-		slog.Warn("edit-ops: ShadowFS.Put sidecar failed", "activity_id", activityID, "error", putErr)
-		return
-	}
-	if _, dbErr := h.DB.Pool.Exec(ctx,
-		`UPDATE activities SET has_edits = true, sidecar_file_id = $1 WHERE id = $2 AND user_id = $3`,
-		rec.ID, activityID, userID,
-	); dbErr != nil {
-		slog.Warn("edit-ops: failed to set sidecar_file_id", "activity_id", activityID, "error", dbErr)
+	if err := h.saveEditSidecar(ctx, userID, sidecar); err != nil {
+		slog.Warn("edit-ops: save sidecar failed", "activity_id", activityID, "error", err)
 	}
 }

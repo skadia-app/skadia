@@ -145,7 +145,7 @@ func TestUpdateMigrRecordDoesNotSilentlyFlipBackendOnDuplicatePath(t *testing.T)
 		FileHash:       migrateTestSHA256Hex([]byte("same2")),
 	})
 
-	err := updateMigrRecord(ctx, pool, migratingID, "s3", targetPath, migrateTestSHA256Hex([]byte("same2")))
+	err := updateMigrRecord(ctx, pool, migrateRecord{ID: migratingID, StorageBackend: "local", StoragePath: sourcePath}, "s3", targetPath, migrateTestSHA256Hex([]byte("same2")))
 	if err == nil {
 		t.Fatal("updateMigrRecord succeeded on duplicate target path; want hard failure")
 	}
@@ -1072,5 +1072,38 @@ func TestRunMigrateStorageToLocalKeepsFilesApart(t *testing.T) {
 		if got := readAllAndClose(t, mustReadBackend(t, target, path)); !bytes.Equal(got, content) {
 			t.Errorf("content at %q = %q, want %q", path, got, content)
 		}
+	}
+}
+
+func TestMigrateFileRejectsReplacedSource(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := createShadowFSTestUser(t, pool)
+	source, target := NewLocalBackend(t.TempDir()), NewLocalBackend(t.TempDir())
+	rec := migrateRecord{UserID: user, FileType: "edit", FileName: "draft.json", ContentType: "application/json",
+		StorageBackend: "local", StoragePath: user + "/old.json", SizeBytes: 3, FileHash: migrateTestSHA256Hex([]byte("old"))}
+	rec.ID = insertMigrateUserFile(t, pool, user, rec)
+	if _, _, err := source.Write(ctx, rec.StoragePath, strings.NewReader("old"), rec.ContentType, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	newPath := user + "/new.json"
+	race := &migrateRaceTargetBackend{StorageBackend: target, afterWrite: func(string) {
+		if _, _, err := source.Write(ctx, newPath, strings.NewReader("new"), rec.ContentType, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE user_files SET storage_path=$1,file_hash=$2 WHERE id=$3`, newPath, migrateTestSHA256Hex([]byte("new")), rec.ID); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	err := migrateFile(ctx, pool, rec, source, race, "s3", func(string) string { return "" }, target.BasePath(), nil, nil, new(localNames))
+	if err == nil {
+		t.Error("migration replaced a newer registration")
+	}
+	var backend, path string
+	if err := pool.QueryRow(ctx, "SELECT storage_backend,storage_path FROM user_files WHERE id=$1", rec.ID).Scan(&backend, &path); err != nil || backend != "local" || path != newPath {
+		t.Fatalf("current file: %s/%s, %v", backend, path, err)
+	}
+	if n := countFiles(t, target.BasePath()); n != 0 {
+		t.Errorf("%d stale copies left at the target", n)
 	}
 }
