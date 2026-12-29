@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -92,7 +93,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 	_ = db.UpdateBackgroundJobTotal(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(totalUsers))
 
 	var doneUsers int
-	var failedUsers int
+	failedUsers := checkpoint.FailedUsers
 	var firstUserErr string
 	doneUserIDs := append([]string(nil), checkpoint.DoneUserIDs...)
 	doneUserSet := make(map[string]bool, len(doneUserIDs))
@@ -101,6 +102,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 	}
 
 	resumeUserID := checkpoint.LastUserID
+	legacy := len(doneUserIDs) == 0 && slices.Contains(users, resumeUserID)
 	resumeAfterActivityID := checkpoint.LastActivityID
 	for _, userID := range users {
 		if ctx.Err() != nil {
@@ -114,7 +116,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		afterActivityID := ""
 		if resumeUserID != "" {
 			if userID != resumeUserID {
-				if len(doneUserSet) == 0 {
+				if legacy && doneUsers < checkpoint.DoneUsers {
 					doneUsers++
 					doneUserIDs = append(doneUserIDs, userID)
 					doneUserSet[userID] = true
@@ -215,6 +217,12 @@ func allUsersBestEffortsErrorText(failedUsers int, firstUserErr string, iterator
 	userSummary := fmt.Sprintf("%d user recalcs failed; first error: %s", failedUsers, firstUserErr)
 	if failedUsers == 1 {
 		userSummary = fmt.Sprintf("1 user recalc failed; first error: %s", firstUserErr)
+	}
+	if firstUserErr == "" {
+		userSummary = fmt.Sprintf("%d user recalcs failed", failedUsers)
+		if failedUsers == 1 {
+			userSummary = "1 user recalc failed"
+		}
 	}
 	if iteratorErr != nil {
 		return fmt.Sprintf("%s; iteration error: %v", userSummary, publicerr.Text(iteratorErr))

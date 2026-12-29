@@ -186,6 +186,30 @@ func TestRunAllUsersBestEffortsRecalcFromCheckpointDoesNotSkipNewUserBeforeResum
 	}
 }
 
+func TestAllUsersBestEffortsResumesAfterFailures(t *testing.T) {
+	db := &fakeAdminBestEffortsDB{users: []string{"first", "second", "active"}}
+	svc := &fakeAdminBestEffortsService{}
+	runAllUsersBestEffortsRecalcFromCheckpoint(t.Context(), db, svc, "job", allUsersBestEffortsCheckpoint{
+		LastUserID: "active", LastActivityID: "previous", FailedUsers: 1, DoneUsers: 2,
+	})
+	if !db.completedFail || !strings.Contains(db.completedErr, "1 user recalc failed") || strings.Join(svc.calls, ",") != "active" || svc.checkpointActivity[0] != "previous" {
+		t.Fatal(db.completedErr, svc.calls, svc.checkpointActivity)
+	}
+}
+
+func TestAllUsersFirstCheckpointKeepsEarlierAccounts(t *testing.T) {
+	db := &fakeAdminBestEffortsDB{users: []string{"new", "current"}}
+	svc := &fakeAdminBestEffortsService{}
+	updateAllUsersBestEffortsCheckpoint(t.Context(), db, "job", allUsersBestEffortsCheckpoint{
+		LastUserID: "current", LastActivityID: "previous", UserDone: 1, UserTotal: 2, TotalUsers: 1,
+	})
+	checkpoint := bestEffortsCheckpointFromJob(database.BackgroundJob{Metadata: db.metadata[0]})
+	runAllUsersBestEffortsRecalcFromCheckpoint(t.Context(), db, svc, "job", checkpoint)
+	if strings.Join(svc.calls, ",") != "new,current" || svc.checkpointActivity[0] != "" || svc.checkpointActivity[1] != "previous" {
+		t.Fatal(svc.calls, svc.checkpointActivity)
+	}
+}
+
 func TestBestEffortsLockedProgress(t *testing.T) {
 	env := newResumeTestEnv(t)
 	writes := &statementLog{}
