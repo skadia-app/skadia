@@ -17,6 +17,7 @@ import (
 	suncalc "github.com/sixdouglas/suncalc"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
@@ -384,7 +385,12 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 			// Import path: tracked by shutdown supervisor so graceful shutdown
 			// cancels in-flight weather fetches and waits for clean exit.
 			shutdown.Go("weather-enrichment:"+activityID, func(bgCtx context.Context) {
-				fetchAndInsertWeather(bgCtx, db, userID, activityID, data, weatherFetcher)
+				work, err := db.ActivityWork(dbaccount.InheritWork(bgCtx, ctx), activityID, userID)
+				if err != nil {
+					slog.Warn("stage1: resolve weather activity", "activity_id", activityID, "error", err)
+					return
+				}
+				fetchAndInsertWeather(work, db, userID, activityID, data, weatherFetcher)
 			})
 		} else {
 			fetchAndInsertWeather(ctx, db, userID, activityID, data, weatherFetcher)

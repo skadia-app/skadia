@@ -180,8 +180,10 @@ func TestLocalWorkIdentity(t *testing.T) {
 	parent, cancel := context.WithCancel(dbaccount.As(t.Context(), env.userID))
 	cancel()
 	done := make(chan error, 1)
-	h.goLocalJob(parent, id, id, kind, env.userID, func(ctx context.Context) {
-		done <- h.runWeatherBackfill(ctx, env.userID, id)
+	h.goBackfill(parent, id, kind, env.userID, func(ctx context.Context) error {
+		err := h.runWeatherBackfill(ctx, env.userID, id)
+		done <- err
+		return err
 	})
 	select {
 	case err := <-done:
@@ -202,6 +204,31 @@ func TestLocalWorkIdentity(t *testing.T) {
 	if status, _, _, _ := env.jobState(t, id); status != "failed" {
 		t.Fatal(status)
 	}
+}
+
+func TestRuleWorkIdentity(t *testing.T) {
+	e := newResumeTestEnv(t)
+	insertMinimalActivity(t, e.db, e.userID)
+	rule := ruleSafetyRule(t, e.pool, e.userID, true, nil, `[{"action":"set_visibility","params":{"visibility":"private"}}]`)
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	req := ruleSafetyRequest(http.MethodPost, "/apply", e.userID, rule, "")
+	ctx := dbaccount.As(req.Context(), e.userID)
+	w := httptest.NewRecorder()
+	h.ApplySingleRule(w, req.WithContext(ctx))
+	var result map[string]string
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := waitForJobEnd(t, e.pool, result["job_id"]); got != "completed" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocationWorkRejectsCrossedAccount(t *testing.T) {
+	pool, sw := strict.OpenProbe(t, dbaccount.Report, map[string]uint64{"invalid identity": 1})
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	h.backfillTagForAccount(dbaccount.As(t.Context(), uuid.NewString()), uuid.NewString(), uuid.NewString(), nil, true, nil)
 }
 
 func directJobID(t *testing.T, rec *httptest.ResponseRecorder) string {

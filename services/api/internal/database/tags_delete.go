@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // DeleteTag deletes a custom tag in a transaction, stamps any referencing
@@ -120,14 +122,14 @@ func deleteTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string) ([]string
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('skadia.tag_rename_in_progress', true), '')`).Scan(&prevRename); err != nil {
 			return fmt.Errorf("delete tag: read rename gate: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('skadia.tag_rename_in_progress', 'true', true)`); err != nil {
+		if err := dbaccount.SetLocal(ctx, tx, "skadia.tag_rename_in_progress", "true"); err != nil {
 			return fmt.Errorf("delete tag: set rename gate: %w", err)
 		}
 		_, execErr := tx.Exec(ctx,
 			`UPDATE activities SET tags = array_remove(tags, $1) WHERE user_id = $2 AND $1 = ANY(tags)`,
 			tagName, userID,
 		)
-		_, restoreErr := tx.Exec(ctx, `SELECT set_config('skadia.tag_rename_in_progress', $1, true)`, prevRename)
+		restoreErr := dbaccount.SetLocal(ctx, tx, "skadia.tag_rename_in_progress", prevRename)
 		if execErr != nil {
 			return fmt.Errorf("delete tag: clean activities.tags: %w", execErr)
 		}
