@@ -118,6 +118,7 @@
   "node_modules/remark-parse",
   "node_modules/remark-rehype",
   "node_modules/rolldown",
+  "node_modules/saxes",
   "node_modules/scheduler",
   "node_modules/space-separated-tokens",
   "node_modules/style-to-object",
@@ -139,6 +140,7 @@
   "node_modules/vfile-message",
   "node_modules/vite",
   "node_modules/warning",
+  "node_modules/xmlchars",
   "node_modules/zrender",
   "node_modules/zrender/node_modules/tslib"
 ]

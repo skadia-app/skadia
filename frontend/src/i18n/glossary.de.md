@@ -52,3 +52,4 @@
 - Ortsmenü — location tag = Standort-Tag, pointer coordinates = Mauskoordinaten, map scale = Kartenmaßstab.
 - Lineal (Karte) — ruler = Lineal, measurement = Messung, measurement point = Messpunkt, leg = Abschnitt, straight line = Luftlinie, along paths = entlang von Wegen, bearing = Richtung, perimeter = Umfang, area (enclosed) = Fläche, elevation profile = Höhenprofil.
 - Fotosuche — graphics card = Grafikkarte, graphics memory = Grafikspeicher, retry = erneuter Versuch.
+- GPX-Vorschau — course = Strecke, track = Track, GPX route = GPX-Route, standalone waypoint = freier Wegpunkt.

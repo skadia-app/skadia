@@ -1,3 +1,5 @@
+import { RoutesGpxPreview } from '@/components/GpxPreview'
+import { useGpxPreview } from '@/hooks/useGpxPreview'
 import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
@@ -378,7 +380,8 @@ function RouteCard({ route, onEdit, onDuplicate, onDelete, onExportGPX, isDuplic
 export default function RoutesPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { openModal } = useModal()
+  const { openModal, modals, prompts } = useModal()
+  const gpx = useGpxPreview(() => !modals.length && !prompts.length)
   const { addToast } = useToast()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -539,49 +542,55 @@ export default function RoutesPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (isLoading) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('routesPage.loading')}</div>
-  }
-
-  if (isError) {
-    return (
-      <div className="flex flex-col items-center justify-center h-64 gap-3 text-neutral-400">
-        <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126z"
-          />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 15.75h.007v.008H12v-.008z" />
+  const header = (
+    <div className="flex flex-wrap items-center gap-2 mb-6">
+      <h1 className="mr-auto text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('routesPage.title')}</h1>
+      <RoutesGpxPreview controls={gpx} />
+      <button
+        onClick={handleNewRoute}
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg
+                     bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors"
+      >
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
         </svg>
-        <p className="text-sm">{t('routesPage.loadError')}</p>
-        <button
-          onClick={() => queryClient.invalidateQueries({ queryKey: ['routes'] })}
-          className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-        >
-          {t('common.retry')}
-        </button>
+        {t('routesPage.actions.new')}
+      </button>
+    </div>
+  )
+
+  if (isLoading || isError) {
+    return (
+      <div className="relative">
+        {header}
+        {isLoading ? (
+          <div className="flex items-center justify-center h-64 text-neutral-400">{t('routesPage.loading')}</div>
+        ) : (
+          <div className="flex flex-col items-center justify-center h-64 gap-3 text-neutral-400">
+            <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126z"
+              />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 15.75h.007v.008H12v-.008z" />
+            </svg>
+            <p className="text-sm">{t('routesPage.loadError')}</p>
+            <button
+              onClick={() => queryClient.invalidateQueries({ queryKey: ['routes'] })}
+              className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        )}
       </div>
     )
   }
 
   return (
     <div className="relative">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('routesPage.title')}</h1>
-        <button
-          onClick={handleNewRoute}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg
-                     bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          {t('routesPage.actions.new')}
-        </button>
-      </div>
-
+      {header}
       <OpenSportRoutes />
 
       {/* Filter / Sort bar */}

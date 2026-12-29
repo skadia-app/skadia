@@ -52,3 +52,4 @@
 - Location menu — location tag = location tag, pointer coordinates = Pointer coordinates, map scale = Map scale.
 - Map ruler — ruler, measurement, measurement point, leg (between two consecutive points), straight line, along paths, bearing, perimeter, area (enclosed), elevation profile.
 - Photo search — graphics card, graphics memory, retry. Keep CPU unchanged.
+- GPX preview — course, track, GPX route, standalone waypoint.

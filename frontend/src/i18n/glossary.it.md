@@ -52,3 +52,4 @@
 - Menu del luogo — location tag = tag di luogo, pointer coordinates = Coordinate del puntatore, map scale = Scala della mappa.
 - Righello (mappa) — ruler = righello, measurement = misurazione, measurement point = punto di misurazione, leg = tratto, straight line = linea d’aria, along paths = lungo i percorsi, bearing = direzione, perimeter = perimetro, area (delimitata) = area, elevation profile = profilo altimetrico.
 - Ricerca di foto — graphics card = scheda grafica, graphics memory = memoria grafica, retry = nuovo tentativo.
+- Anteprima GPX — course = tracciato, track = traccia, GPX route = percorso GPX, standalone waypoint = punto indipendente.

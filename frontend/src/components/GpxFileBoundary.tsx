@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useMatch } from 'react-router-dom'
 import { externalFiles, useFileInput } from '@/hooks/useFileInput'
 
@@ -20,6 +21,7 @@ function droppedFiles(data: DataTransfer): File[] {
 /** Mount above route loading and error fallbacks. Only the explicit import control
  * opts out of capture on the two local preview pages. */
 export function GpxFileBoundary({ children, onUnavailable }: { children: ReactNode; onUnavailable: () => void }) {
+  const { t } = useTranslation()
   const map = useMatch('/map')
   const routes = useMatch('/routes')
   const target = map ? 'map' : routes ? 'routes' : null
@@ -69,7 +71,18 @@ export function GpxFileBoundary({ children, onUnavailable }: { children: ReactNo
       window.removeEventListener('blur', reset)
     }
   }, [target, receiver])
-  return <DropTarget.Provider value={{ receiver, dragging }}>{children}</DropTarget.Provider>
+  return (
+    <DropTarget.Provider value={{ receiver, dragging }}>
+      {children}
+      {target && dragging && (
+        <div className="pointer-events-none fixed inset-x-1 top-15 bottom-1 z-[100] grid place-items-center rounded-lg border-2 border-dashed border-accent-DEFAULT bg-accent-DEFAULT/10">
+          <span className="rounded-lg bg-white px-4 py-2 font-medium text-neutral-900 shadow-lg dark:bg-neutral-900 dark:text-neutral-100">
+            {t('gpx.drop')}
+          </span>
+        </div>
+      )}
+    </DropTarget.Provider>
+  )
 }
 
 export function useGpxInput(onFiles: Receiver) {

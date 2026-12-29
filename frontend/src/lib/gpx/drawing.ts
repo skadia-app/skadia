@@ -3,6 +3,17 @@ import { drawingBounds } from '@/lib/geoUtils'
 import { getSourceColor } from '@/lib/comparisonColors'
 import type { GpxPosition, GpxPreview } from './preview'
 
+export const gpxPatterns = [
+  [1, 0],
+  [4, 2],
+  [1, 2],
+]
+
+export function gpxStroke(id: number) {
+  const pattern = id % gpxPatterns.length
+  return { color: getSourceColor(id), pattern, dash: gpxPatterns[pattern] }
+}
+
 /** One continuous world copy for rendering, bounds and chart hover. The
  * validated coordinates remain untouched for saving or editing. */
 export function gpxDrawing(preview: GpxPreview) {
@@ -16,12 +27,7 @@ export function gpxDrawing(preview: GpxPreview) {
     return {
       id: line.id,
       coordinates,
-      color: getSourceColor(line.id),
-      dash: [
-        [1, 0],
-        [4, 2],
-        [1, 2],
-      ][line.id % 3],
+      ...gpxStroke(line.id),
       chartLine: { coords: coordinates, distancesM: line.profile.map(point => point.dist_m) },
     }
   })

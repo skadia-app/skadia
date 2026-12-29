@@ -22,7 +22,10 @@ FILES = {
 }
 RESOURCES = {"font", "icon", "data"}
 # Packages without a license file, and the reviewed text that the build adds.
-SUPPLIED_TEXTS = {"@protomaps/basemaps": ("LICENSE.md", "basemaps.txt")}
+SUPPLIED_TEXTS = {
+    "@protomaps/basemaps": ("LICENSE.md", "basemaps.txt"),
+    "saxes": ("LICENSE", "saxes.txt"),
+}
 
 
 def require(condition, detail):

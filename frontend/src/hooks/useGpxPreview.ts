@@ -75,7 +75,8 @@ export function useGpxPreview(canOpen: () => boolean) {
 
   function blocked(): Problem | null {
     if (!verified.current || revision !== authSession.revision) return { error: 'session' }
-    return allowed.current() ? null : { error: 'busy' }
+    if (!allowed.current() || otherDialogOpen()) return { error: 'busy' }
+    return null
   }
   function report(problem: Problem) {
     setView(old => ({ ...old, reading: false, problem }))
@@ -114,6 +115,12 @@ export function useGpxPreview(canOpen: () => boolean) {
   }
 
   const picker = useGpxInput(read)
+  function choose() {
+    const problem = blocked()
+    if (!problem) return picker.choose()
+    stop()
+    report(problem)
+  }
   function change(action: Choice) {
     setView(old =>
       old.selection && old.selection.preview === view.selection?.preview
@@ -134,5 +141,15 @@ export function useGpxPreview(canOpen: () => boolean) {
     if (problem) return report(problem)
     setView(old => (old.selection ? { ...old, open: true, problem: null } : old))
   }
-  return { ...view, ...picker, change, cancel, close, remove, reopen }
+  return { ...view, ...picker, choose, change, cancel, close, remove, reopen }
+}
+
+export type GpxControls = ReturnType<typeof useGpxPreview>
+
+// The local preview dialog itself accepts replacements. Other dialogs may
+// belong to the header or a child component outside the page's state.
+export function otherDialogOpen() {
+  return Array.from(
+    document.querySelectorAll('[aria-modal="true"], [data-file-import] [role="dialog"], dialog[open]'),
+  ).some(dialog => !dialog.querySelector('[data-gpx-preview]'))
 }
