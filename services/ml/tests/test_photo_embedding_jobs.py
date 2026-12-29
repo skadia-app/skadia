@@ -802,7 +802,7 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
         return {first, second}
 
     async def next_pass(seconds):
-        assert seconds == 60
+        assert seconds == 5
         passes.append(publisher.photos[:])
         publisher.photos.clear()
         publisher.pending = 50 if len(passes) < 4 else 0
@@ -825,6 +825,56 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
     assert passes[1:4] == [[], [], []]
     assert other_publisher.photos == []
     assert [row["user_id"] for row in passes[4]] == [second] * 50
+
+
+@pytest.mark.parametrize("event", ["last photo still running", "storage unavailable"])
+@pytest.mark.asyncio
+async def test_refill_continues_only_while_work_is_possible(photo_users, monkeypatch, event):
+    pool, users = photo_users
+    first, second = [await add_photo(pool, users[0]) for _ in range(2)]
+    publisher = Publisher()
+    waits = []
+    storage = True
+
+    async def storage_ready():
+        return storage, {}
+
+    async def only_own_account(_conn):
+        return {users[0]}
+
+    async with pool.acquire() as conn:
+        processing = conn.transaction()
+
+        async def next_pass(seconds):
+            nonlocal storage
+            waits.append(seconds)
+            if len(waits) == 1:
+                await conn.execute("UPDATE user_files SET status='archived' WHERE id=$1", first["file_id"])
+                await processing.start()
+                if event == "storage unavailable":
+                    storage = False
+                else:
+                    assert await nats_photo_state.lock_account(conn, users[0], shared=True)
+            else:
+                await processing.rollback()
+                raise asyncio.CancelledError()
+
+        monkeypatch.setattr(nats_photo, "CATCHUP_BATCH", 1)
+        monkeypatch.setattr(nats_photo, "list_photo_accounts", only_own_account)
+        monkeypatch.setattr(nats_photo.asyncio, "sleep", next_pass)
+        with pytest.raises(asyncio.CancelledError):
+            await nats_photo._catchup_missing_embeddings(
+                pool,
+                publisher,
+                publisher,
+                _full_only_processing_disabled=lambda: False,
+                _storage_read_ready_for_full_processing=storage_ready,
+            )
+    assert [row["photo_id"] for row in publisher.photos] == [first["photo_id"]]
+    assert waits == [5, 5 if event == "last photo still running" else 60]
+    # The account has been scanned again, so the next photo follows at once.
+    if event == "last photo still running":
+        assert await catchup_ids(pool, nats_photo.PhotoCatchup()) == [second["photo_id"]]
 
 
 @pytest.mark.parametrize(

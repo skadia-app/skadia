@@ -37,6 +37,9 @@ logger = logging.getLogger("nats_consumer")
 MAX_CONCURRENT_PHOTO_EMBED = 1
 # JetStream reports unacknowledged deliveries across all replicas.
 MAX_BUSY_DELIVERIES = 2
+CATCHUP_BATCH = 50
+CATCHUP_INTERVAL = 60
+REFILL_INTERVAL = 5
 PHOTO_INFERENCE_TIMEOUT_SECONDS = 300
 PHOTO_WORK_TIMEOUT_SECONDS = 360
 # The registered pull loop admits one photo handler, matching the
@@ -240,19 +243,22 @@ async def _infer_photo(
     return await embed_image(image_bytes)
 
 
-async def _catchup_limit(subscription: Any, storage_ready: Callable[[], Awaitable[tuple[bool, dict]]]) -> int:
+async def _catchup_limit(subscription: Any, storage_ready: Callable[[], Awaitable[tuple[bool, dict]]]) -> int | None:
+    """Return the room for new photos, or None if nobody could process them now."""
     try:
-        ready, readiness = await storage_ready()
-        if not ready:
-            logger.warning("photo_embed catch-up: storage_read not ready: %s", readiness)
-            return 0
         info = await subscription.consumer_info()
         # num_pending omits returned messages that wait for another delivery.
         # They count as unacknowledged, like the photos being processed.
-        return 50 if info.num_pending == 0 and info.num_ack_pending <= MAX_BUSY_DELIVERIES else 0
+        if info.num_pending != 0 or info.num_ack_pending > MAX_BUSY_DELIVERIES:
+            return 0
+        ready, readiness = await storage_ready()
+        if not ready:
+            logger.warning("photo_embed catch-up: storage_read not ready: %s", readiness)
+            return None
+        return CATCHUP_BATCH
     except Exception as exc:
         logger.warning("photo_embed catch-up: cannot determine publication readiness: %s", exc)
-        return 0
+        return None
 
 
 class PhotoCatchup:
@@ -261,7 +267,10 @@ class PhotoCatchup:
         self.next_retry: float | None = None
         self.retry_due: set[str] = set()
 
-    async def run_pass(self, pool: Any, js: Any, remaining: int) -> None:
+    async def run_pass(self, pool: Any, js: Any, remaining: int, *, refill: bool = False) -> bool:
+        """Publish pending photos. Return whether the next pass should follow soon."""
+        published = 0
+        busy = False
         async with pool.acquire(timeout=5) as conn:
             users = await list_photo_accounts(conn)
             now = monotonic()
@@ -282,6 +291,7 @@ class PhotoCatchup:
                     rows, settled, pending = await scan_account(
                         conn, user, remaining if image_model.accepting else 0, retry=user in self.retry_due
                     )
+                busy = busy or pending is None
                 if pending:
                     image_model.request()
                 if settled:
@@ -291,9 +301,13 @@ class PhotoCatchup:
                         break
                     remaining -= 1
                     await js.publish("skadia.photo.embed", json.dumps(row).encode())
+                    published += 1
                     self.last_published = user
             except Exception as exc:
                 logger.warning("photo_embed catch-up: account scan failed: %s", exc)
+        # The last photo of a batch still locks its account. Keep polling until
+        # that account has been scanned.
+        return published == CATCHUP_BATCH or (refill and busy and image_model.accepting)
 
 
 async def _catchup_missing_embeddings(
@@ -306,20 +320,30 @@ async def _catchup_missing_embeddings(
 ) -> None:
     """Reconcile account jobs and publish up to 50 runnable photos per pass.
 
-    A pass starts 60 seconds after the previous one, in every worker. It skips
+    After a full batch, poll the queue every five seconds until it drains.
+    Even with a backlog, reconcile jobs once a minute. A pass skips
     accounts with a photo in progress. The next pass continues the job of a
     worker whose connection ended. If the connection is lost without being
     closed, PostgreSQL first ends its transaction, at most 345 seconds after
     the last statement (see _embed_current_photo).
     """
     catchup = PhotoCatchup()
+    refill = False
+    next_scan = 0.0
     while True:
         try:
             if _full_only_processing_disabled():
-                await asyncio.sleep(60)
-                continue
-            remaining = await _catchup_limit(subscription, _storage_read_ready_for_full_processing)
-            await catchup.run_pass(pool, js, remaining)
+                refill = False
+            else:
+                limit = await _catchup_limit(subscription, _storage_read_ready_for_full_processing)
+                if limit is None:
+                    refill = False
+                if limit or not refill or monotonic() >= next_scan:
+                    full = await catchup.run_pass(pool, js, limit or 0, refill=refill)
+                    next_scan = monotonic() + CATCHUP_INTERVAL
+                    if limit or not image_model.accepting:
+                        refill = full
         except Exception as exc:
             logger.warning("photo_embed catch-up scan failed: %s", exc)
-        await asyncio.sleep(60)
+            refill = False
+        await asyncio.sleep(REFILL_INTERVAL if refill else CATCHUP_INTERVAL)
