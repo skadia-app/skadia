@@ -36,7 +36,7 @@ func (db *DB) GetOwnedRuleInput(ctx context.Context, userID, activityID string) 
 }
 
 func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID string) (map[string]any, error) {
-	row := q.QueryRow(ctx, activityRuleMapSQL+`
+	row := q.QueryRow(ctx, activityRuleMapSQL(true)+`
 		WHERE a.id = $1 AND ($2::text='' OR a.user_id=NULLIF($2,'')::uuid)`,
 		activityID, userID,
 	)
@@ -59,7 +59,22 @@ type activityRuleInput struct {
 	fields     map[string]any
 }
 
-var activityRuleMapSQL = `
+// Keep the scan shape identical without consulting assignment or gear rows
+// when the caller can evaluate the rule from activity data alone.
+func activityRuleMapSQL(includeGear bool) string {
+	assignment := " CROSS JOIN (SELECT NULL::text AS gear_id, NULL::text AS gear_name) assigned "
+	if includeGear {
+		assignment = `
+		LEFT JOIN LATERAL (
+			SELECT g.id::text AS gear_id, g.name AS gear_name
+			FROM activity_gear_assignments aga
+			JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
+			WHERE aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary'
+			LIMIT 1
+		) assigned ON true
+`
+	}
+	return `
 		SELECT
 			a.id, a.user_id,
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, NULLIF(a.description, ''),
@@ -132,13 +147,7 @@ var activityRuleMapSQL = `
 			d.id::text, d.product_name, d.manufacturer
 		FROM activities a
 		LEFT JOIN devices d ON d.id = a.recording_device_id AND d.user_id = a.user_id
-		LEFT JOIN LATERAL (
-			SELECT g.id::text AS gear_id, g.name AS gear_name
-			FROM activity_gear_assignments aga
-			JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
-			WHERE aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary'
-			LIMIT 1
-		) assigned ON true
+` + assignment + `
 		LEFT JOIN LATERAL (
 			SELECT COUNT(*)::int AS cnt FROM activity_photos WHERE activity_id = a.id
 		) pc ON true
@@ -191,6 +200,7 @@ var activityRuleMapSQL = `
 			FROM activity_enrichments WHERE activity_id = a.id AND category = 'surface'
 		) sf ON true
 `
+}
 
 func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	var (

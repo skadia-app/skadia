@@ -14,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // validateAutomationRuleJSON is the full stateless save-time check for a
@@ -39,6 +40,54 @@ var (
 	// branches of an editable system rule.
 	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
 )
+
+// The workshop also scans nested objects for references when saving. An
+// operand must never introduce a lookup outside the typed condition and
+// action targets checked by the preview.
+func draftGearTargets(r model.AutomationRule) ([]string, error) {
+	refs, err := rules.ConditionReferences(r)
+	if err != nil {
+		return nil, err
+	}
+	_, ids, _, err := rules.ExtractReferencedActionIDs(r.Actions, r.Branches)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range refs {
+		if ref.Kind == "gear" {
+			ids = append(ids, ref.ID)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	workshopIDs, err := workshopRuleGearIDs(rules.SportTaxonomyRuleJSON{
+		Conditions: r.Conditions, ConditionGroups: r.ConditionGroups, Actions: r.Actions, Branches: r.Branches,
+	})
+	if err != nil || !slices.Equal(ids, workshopIDs) {
+		return nil, ErrInvalidRuleReference
+	}
+	return ids, nil
+}
+
+// ValidateDraftTargets uses the save-time reference policies without taking
+// workshop locks or reserving capacity for a rule that will never be saved.
+func ValidateDraftTargets(ctx context.Context, tx pgx.Tx, userID string, r model.AutomationRule) error {
+	ids, err := draftGearTargets(r)
+	if err != nil {
+		return err
+	}
+	if len(ids) != 0 {
+		var n int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) AND `+workshop.ConfirmedSQL, userID, ids).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n != len(ids) {
+			return ErrInvalidRuleReference
+		}
+	}
+	return validateRuleReferences(ctx, tx, userID, r.Actions, r.Branches, nil)
+}
 
 // validateRuleReferences checks that every tag_id and gear_id referenced by
 // the given actions and branches belongs to userID, and that every

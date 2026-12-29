@@ -76,12 +76,16 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 
 // executePreview runs an authorized call of a preview tool.
 func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
+	auditArgs := req.Args
+	if tool.Name == "dry_run_rule" {
+		auditArgs = agent.PublicRulePreviewArgs(req.Args)
+	}
 	detail, executed, err := e.audit().WithAuditSlot(ctx, database.AgentAuditRow{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
 		ToolName:   tool.Name,
-		Args:       auditArgsJSON(req.Args),
+		Args:       auditArgsJSON(auditArgs),
 	}, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
 		deps := &PreviewExecutionDeps{
 			Readonly:          e.Deps.Readonly,
@@ -350,7 +354,17 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 	if err != nil {
 		return err
 	}
+	return validateInstance(toolName, compiled, args)
+}
+
+func validateInstance(toolName string, compiled *jsonschema.Schema, args json.RawMessage) error {
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
+	if toolName == "dry_run_rule" {
+		if err != nil || hasExtremeExponent(instance) || compiled.Validate(instance) != nil {
+			return agent.ToolInputError("invalid rule preview arguments: check source, dates and limits")
+		}
+		return nil
+	}
 	if err == nil {
 		if hasExtremeExponent(instance) {
 			return exponentInputError(toolName, instance)

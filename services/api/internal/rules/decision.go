@@ -16,6 +16,7 @@ import (
 type Decision struct {
 	Status      string
 	BranchIndex int
+	BranchType  string
 	Actions     []Action `json:"-"`
 	Suppressed  map[int]string
 	Reason      string
@@ -76,6 +77,7 @@ func Decide(r model.AutomationRule, input map[string]any, allowExternal bool) De
 			continue
 		}
 		d.Status = "matched"
+		d.BranchType = b.Type
 		if len(p.branches) > 0 {
 			d.BranchIndex = i
 		}

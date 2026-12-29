@@ -36,39 +36,20 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, segments database.
 		if len(activityIDs) > PreviewLimit {
 			activityIDs = activityIDs[:PreviewLimit]
 		}
-		specs := collectTrackGeofences([]model.AutomationRule{rule})
-		for chunk := range slices.Chunk(activityIDs, ruleBatchSize) {
-			inputs, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
+		return WalkRulePreview(ctx, tx, userID, rule, activityIDs, true, func(id string, input map[string]any, d rules.Decision) error {
+			if input == nil {
+				return nil
+			}
+			if d.Status != "matched" {
+				return nil
+			}
+			data, err := json.Marshal(PreviewActions(d, len(d.Actions)))
 			if err != nil {
 				return err
 			}
-			// Keep the requested order and duplicates, but only query tracks for owned rows.
-			ids := make([]string, 0, len(chunk))
-			for _, id := range chunk {
-				if inputs[id] != nil {
-					ids = append(ids, id)
-				}
-			}
-			if err := injectTrackSpecs(ctx, tx, ids, inputs, specs); err != nil {
-				return err
-			}
-			for _, id := range ids {
-				d := rules.Decide(rule, inputs[id], false)
-				if d.Status != "matched" {
-					continue
-				}
-				actions := make([]map[string]any, 0, len(d.Actions))
-				for i, a := range d.Actions {
-					actions = append(actions, map[string]any{"action": a.Action, "suppressed": d.Suppressed[i] != ""})
-				}
-				data, err := json.Marshal(actions)
-				if err != nil {
-					return err
-				}
-				matches = append(matches, RulePreviewMatch{ActivityID: id, BranchIndex: branchIndex(d), Actions: data})
-			}
-		}
-		return nil
+			matches = append(matches, RulePreviewMatch{ActivityID: id, BranchIndex: branchIndex(d), Actions: data})
+			return nil
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -76,9 +57,53 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, segments database.
 	return matches, nil
 }
 
+// PreviewActions exposes action kinds and suppression without raw parameters.
+func PreviewActions(d rules.Decision, limit int) []map[string]any {
+	actions := make([]map[string]any, min(limit, len(d.Actions)))
+	for i := range actions {
+		actions[i] = map[string]any{"action": d.Actions[i].Action, "suppressed": d.Suppressed[i] != ""}
+	}
+	return actions
+}
+
 func branchIndex(d rules.Decision) *int {
 	if d.BranchIndex < 0 {
 		return nil
 	}
 	return &d.BranchIndex
+}
+
+// WalkRulePreview visits each requested ID in order, preserving duplicates.
+// A missing row is reported without a decision so callers that selected the
+// IDs in this snapshot can reject an inconsistent read.
+func WalkRulePreview(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, activityIDs []string, includeGear bool, visit func(string, map[string]any, rules.Decision) error) error {
+	if rule.TriggerEvent == "on_gear_usage_update" || rule.UserID != userID || userID == "" {
+		return database.ErrNotFound
+	}
+	specs := collectTrackGeofences([]model.AutomationRule{rule})
+	for chunk := range slices.Chunk(activityIDs, ruleBatchSize) {
+		inputs, err := database.PreviewRuleInputs(ctx, tx, userID, chunk, includeGear)
+		if err != nil {
+			return err
+		}
+		owned := make([]string, 0, len(chunk))
+		for _, id := range chunk {
+			if inputs[id] != nil {
+				owned = append(owned, id)
+			}
+		}
+		if err := injectTrackSpecs(ctx, tx, owned, inputs, specs); err != nil {
+			return err
+		}
+		for _, id := range chunk {
+			var d rules.Decision
+			if inputs[id] != nil {
+				d = rules.Decide(rule, inputs[id], false)
+			}
+			if err := visit(id, inputs[id], d); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

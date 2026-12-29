@@ -108,7 +108,7 @@
     "- record_health_metric [write]: Record one health measurement.",
     "",
     "### automation_tags: Tag and automation-rule management with previewed writes.",
-    "- dry_run_rule: Preview which owned activities an automation rule would match without mutating user data.",
+    "- dry_run_rule: Test rule conditions only.",
     "- list_automation_rules: Page own rules (2 by default).",
     "- list_tags: Page selectable tags by stored name (5 by default), most outings first with activity…",
     "- apply_automation_rule_retroactively [write]: Apply one existing automation rule to the current user's activities in a background job…",

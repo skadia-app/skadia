@@ -214,3 +214,20 @@ func TestReusedCallIDsKeepDecisionsAndOrphanResultsSeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleSampleHistoricalCards(t *testing.T) {
+	for _, args := range []string{`{"rule_body":{"name":"private"}}`, `{"Rule_body":"private"}`, `{"rule_body":"private","rule_body":{}}`, `{"rule_id":"00000000-0000-4000-8000-000000000001","filter":{"unknown":"private"}}`} {
+		raw := json.RawMessage(`[{"tool":"dry_run_rule","step":1,"args":` + args + `,"model_args":{"rule_body":"private"},"model_result":"private","result":"historical decision"}]`)
+		public := string(clientToolCalls(raw))
+		if strings.Contains(public, "private") || !strings.Contains(public, "historical decision") {
+			t.Fatal(public)
+		}
+		steps := historyToolSteps(raw)
+		if len(steps) != 1 || len(steps[0]) != 1 || len(steps[0][0].Args) > 0 || steps[0][0].Result != "" {
+			t.Fatal(steps)
+		}
+		if calls := historyToolCalls(raw); len(calls) != 1 || strings.Contains(string(calls[0].Args), "private") {
+			t.Fatal(calls)
+		}
+	}
+}

@@ -11268,6 +11268,7 @@
       "partial": "Risultato parziale",
       "limited": "Dettagli ridotti",
       "complete": "Il conteggio riguarda l’intera selezione.",
+      "changesUnchecked": "Modifiche non verificate",
       "unknownScope": "Non è chiaro se il risultato sia completo.",
       "status": {
         "succeeded": "Eseguito",
@@ -11298,6 +11299,10 @@
         "sql_operation": "Questo tipo di richiesta non è consentito.",
         "sql_statement": "Il formato della richiesta non è valido.",
         "sql_limit": "Dopo due errori, le query SQL sono sospese per questo messaggio.",
+        "invalid_reference": "Non è stato possibile verificare un riferimento nella condizione della regola.",
+        "legacy_time_of_day": "Non è possibile verificare la vecchia condizione sull’ora del giorno.",
+        "source_unavailable": "Mancano i dati per verificare alcune registrazioni.",
+        "not_manual": "Questa regola non può essere applicata manualmente.",
         "sql_repeat": "Una query già fallita è stata saltata."
       },
       "preview": "Anteprima",

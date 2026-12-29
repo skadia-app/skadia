@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 )
 
@@ -13,13 +14,24 @@ import (
 // per-step limit. The model may call the tool again in the next step.
 const notExecutedToolResult = `{"status":"not_executed","reason":"per_step_limit"}`
 
+// Keep call IDs paired with results even when a draft is rejected or skipped.
+func callsForNextRequest(calls []pendingToolCall) []pendingToolCall {
+	historyCalls := slices.Clone(calls)
+	for i, c := range historyCalls {
+		if c.Name == "dry_run_rule" {
+			historyCalls[i].Args = string(PublicRulePreviewArgs(json.RawMessage(c.Args)))
+		}
+	}
+	return historyCalls
+}
+
 // runTools pairs calls with results in delivery order. A user question ends
 // the turn immediately, even when the response contains more calls.
 func (t *chatTurn) runTools(ctx context.Context, res collectedStreamResult, routing bool) (askedUser bool, err error) {
 	t.messages = append(t.messages, conversationMessage{
 		Role:             "assistant",
 		Content:          res.content,
-		ToolCalls:        res.toolCalls,
+		ToolCalls:        callsForNextRequest(res.toolCalls),
 		ReasoningContent: res.reasoningContent,
 		ReasoningDetails: res.reasoningDetails,
 	})

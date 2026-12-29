@@ -209,6 +209,59 @@ func TestHealthProjectionBudget(t *testing.T) {
 	}
 }
 
+func TestRuleSampleProjection(t *testing.T) {
+	const name = "dry_run_rule"
+	data := map[string]any{"check": "conditions_only", "target": "activity", "changes_checked": false, "rule_id": "draft", "is_active": false, "sample_size": 50, "filter": map[string]string{}, "total_activities": 12, "total_evaluated": 12, "scan_capped": false, "total_matched": 12, "condition_matched": 7, "else_matched": 5, "no_match": 0, "skipped": 0, "invalid": 0}
+	rows := []any{}
+	for i := range 10 {
+		branch, index := "if", 0
+		if i%2 == 0 {
+			branch, index = "else", 1
+		}
+		rows = append(rows, map[string]any{"branch_type": branch, "branch_index": index, "title": strings.Repeat("ü", 150), "activity_id": i})
+	}
+	data["examples"] = rows
+	RuleSamplePage(data, 2, len(rows), 12)
+	project := func() toolProjection {
+		return newProjection(name, marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded, PreviewOnly: true})
+	}
+	p := project()
+	for _, budget := range []int{2400, 1000, 500, 200} {
+		p = p.fitBudget(name, budget)
+		if utf8.RuneCountInString(marshalReplay(p)) > budget || !p.DetailsLimited {
+			t.Fatal(budget, marshalReplay(p))
+		}
+		if budget == 200 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Fatal(p)
+			}
+			continue
+		}
+		page, ok := p.Data.(map[string]any)
+		if !ok || p.Coverage != "complete" || resultCount(page["total_matched"]) != 12 || resultCount(page["else_matched"]) != 5 || page["changes_checked"] != false {
+			t.Fatal(budget, marshalReplay(p))
+		}
+		visible, _ := page["examples"].([]any)
+		if budget >= 1000 && len(visible) == 0 {
+			t.Fatal("lost examples")
+		}
+		if len(visible) > 0 {
+			if resultCount(page["next_offset"]) != 2+len(visible) || visible[0].(map[string]any)["branch_type"] != "else" {
+				t.Fatal(page)
+			}
+		} else if page["next_offset"] != nil || page["truncated"] != true {
+			t.Fatal(page)
+		}
+	}
+	for _, reason := range []string{"legacy_time_of_day", "invalid_reference", "source_unavailable", "not_manual"} {
+		data["reason"] = reason
+		p = project().fitBudget(name, 200)
+		if p.Data != nil || p.ReasonCode != reason || p.Coverage != "unknown" || !p.DetailsLimited || utf8.RuneCountInString(marshalReplay(p)) > 200 {
+			t.Fatal(marshalReplay(p))
+		}
+	}
+}
+
 // Results saved before the counts existed still name the recording.
 func TestAssignmentProjectionWithoutCounts(t *testing.T) {
 	const id = "10000000-0000-4000-8000-000000000001"

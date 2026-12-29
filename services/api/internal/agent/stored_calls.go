@@ -2,8 +2,14 @@ package agent
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Card events are sent immediately. Persist replay content only after the
@@ -54,6 +60,11 @@ func StoreToolEvent(calls []StoredToolCall, e SSEEvent) []StoredToolCall {
 		return calls
 	}
 	call := StoredToolCall{ID: e.ToolCallID, CallIndex: e.CallIndex, Tool: e.Tool, Args: slices.Clone(e.Args), Step: e.ToolStep, ModelArgs: slices.Clone(e.ModelArgs)}
+	if call.Tool == "dry_run_rule" {
+		call.Args = PublicRulePreviewArgs(call.Args)
+		call.ModelArgs = nil
+		e.ModelResult = ""
+	}
 	if e.Type == EventToolCall {
 		return append(calls, call)
 	}
@@ -81,6 +92,10 @@ func StoredToolSteps(calls []StoredToolCall) [][]HistoryToolCall {
 	byStep := map[int][]HistoryToolCall{}
 	steps := []int{}
 	for _, call := range calls {
+		if call.Tool == "dry_run_rule" {
+			call.ModelArgs = nil
+			call.ModelResult = ""
+		}
 		if call.Step <= 0 {
 			continue
 		}
@@ -112,4 +127,87 @@ func sanitizePersistedToolSummary(value string) string {
 		}
 	}
 	return value
+}
+
+// RulePreviewArgs carries a raw draft only until the creation schema is checked.
+type RulePreviewArgs struct {
+	RuleID     string          `json:"rule_id,omitempty"`
+	RuleBody   json.RawMessage `json:"rule_body,omitempty"`
+	SampleSize int             `json:"sample_size,omitempty"`
+	Limit      int             `json:"limit,omitempty"`
+	Offset     int             `json:"offset,omitempty"`
+	Filter     struct {
+		SportType string `json:"sport_type,omitempty"`
+		Since     string `json:"since,omitempty"`
+		Until     string `json:"until,omitempty"`
+	} `json:"filter,omitzero"`
+}
+
+// ParseRulePreviewArgs checks the selection shared by execution, cards and
+// history. Defaults apply only during execution. JSON null cannot stand in
+// for an omitted source, date or limit.
+func ParseRulePreviewArgs(raw json.RawMessage) (RulePreviewArgs, database.ActivityRuleFilter, error) {
+	var in RulePreviewArgs
+	var filter database.ActivityRuleFilter
+	const invalid = ToolInputError("use a valid rule selection, inclusive UTC dates and integer limits")
+	if !jsontext.Value(raw).IsValid() || jsonv2.Unmarshal(raw, &in, jsonv2.RejectUnknownMembers(true)) != nil || !validPreviewMembers(raw) {
+		return in, filter, invalid
+	}
+	if (in.RuleID == "") == (in.RuleBody == nil) || in.RuleID != "" && !model.IsCanonicalUUID(in.RuleID) {
+		return in, filter, ToolInputError("exactly one rule_id UUID or rule_body is required")
+	}
+	if in.SampleSize < 0 || in.SampleSize > 500 || in.Limit < 0 || in.Limit > 10 || in.Offset < 0 {
+		return in, filter, invalid
+	}
+	for _, day := range []string{in.Filter.Since, in.Filter.Until} {
+		if day != "" && len(day) != len(time.DateOnly) {
+			return in, filter, invalid
+		}
+	}
+	filter, err := database.ParseActivityRuleFilter(in.Filter.Since, in.Filter.Until, in.Filter.SportType)
+	if err != nil {
+		return in, filter, invalid
+	}
+	return in, filter, nil
+}
+
+func validPreviewMembers(raw json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return false
+	}
+	for key, value := range fields {
+		if string(value) == "null" || string(value) == `""` {
+			return false
+		}
+		switch key {
+		case "filter":
+			if !validPreviewMembers(value) {
+				return false
+			}
+		case "sample_size", "limit":
+			if string(value) == "0" || string(value) == "-0" {
+				return false
+			}
+		case "rule_body":
+			if value[0] != '{' && string(value) != `"[draft]"` {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// PublicRulePreviewArgs also protects historical cards. Only typed selection
+// fields survive. A second pass over an already redacted card is harmless.
+func PublicRulePreviewArgs(raw json.RawMessage) json.RawMessage {
+	in, _, err := ParseRulePreviewArgs(raw)
+	if err != nil {
+		return json.RawMessage(`{"rule_body":"[draft]"}`)
+	}
+	if in.RuleBody != nil {
+		in.RuleBody = json.RawMessage(`"[draft]"`)
+	}
+	out, _ := json.Marshal(in)
+	return out
 }

@@ -11268,6 +11268,7 @@
       "partial": "Resultado parcial",
       "limited": "Detalles abreviados",
       "complete": "El recuento incluye toda la selección.",
+      "changesUnchecked": "Cambios sin comprobar",
       "unknownScope": "Se desconoce si el resultado está completo.",
       "status": {
         "succeeded": "Ejecutado",
@@ -11298,6 +11299,10 @@
         "sql_operation": "Este tipo de consulta no está permitido.",
         "sql_statement": "El formato de la consulta no es válido.",
         "sql_limit": "Tras dos errores, se han suspendido las consultas SQL para este mensaje.",
+        "invalid_reference": "No se pudo comprobar una referencia en la condición de la regla.",
+        "legacy_time_of_day": "No se puede comprobar la condición antigua de hora del día.",
+        "source_unavailable": "Faltan datos para comprobar algunas grabaciones.",
+        "not_manual": "Esta regla no se puede aplicar manualmente.",
         "sql_repeat": "Se ha omitido una consulta que ya había fallado."
       },
       "preview": "Vista previa",
