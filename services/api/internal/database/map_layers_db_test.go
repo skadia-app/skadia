@@ -16,7 +16,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -76,8 +78,9 @@ func newRasterLayer(key, name string) *model.MapLayer {
 // ─── map_layers ──────────────────────────────────────────────────────────────
 
 func TestInsertAndListMapLayers(t *testing.T) {
-	db := mapLayerTestDB(t)
-	ctx := context.Background()
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), uuid.NewString())
+	admin := dbaccount.System(ctx, dbaccount.Admin)
 
 	before, err := db.ListMapLayers(ctx, true)
 	if err != nil {
@@ -85,7 +88,12 @@ func TestInsertAndListMapLayers(t *testing.T) {
 	}
 
 	m := newRasterLayer("test-raster-"+uuid.New().String()[:8], "Test Raster")
-	if err := db.InsertMapLayer(ctx, m); err != nil {
+	denied := &DB{}
+	denied.Pool, denied.Accounts = strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"permission denied": 1})
+	if err := denied.InsertMapLayer(ctx, m); err == nil {
+		t.Fatal("account created a global layer")
+	}
+	if err := db.InsertMapLayer(admin, m); err != nil {
 		t.Fatalf("InsertMapLayer: %v", err)
 	}
 	if m.ID == 0 {
@@ -95,7 +103,9 @@ func TestInsertAndListMapLayers(t *testing.T) {
 		t.Fatal("InsertMapLayer: CreatedAt not populated")
 	}
 	t.Cleanup(func() {
-		db.Pool.Exec(context.Background(), "DELETE FROM map_layers WHERE id = $1", m.ID) //nolint:errcheck
+		if err := db.DeleteMapLayer(context.WithoutCancel(admin), m.ID); err != nil {
+			t.Error(err)
+		}
 	})
 
 	after, err := db.ListMapLayers(ctx, true)
@@ -350,9 +360,9 @@ func TestUpdateSystemLayerVisibility_UpdatesExistingRow(t *testing.T) {
 // ─── user_map_layers ─────────────────────────────────────────────────────────
 
 func TestInsertUserMapLayer_RoundTrip(t *testing.T) {
-	db := mapLayerTestDB(t)
-	uid := insertTestUser(t, db)
-	ctx := context.Background()
+	uid := insertTestUser(t, mapLayerTestDB(t))
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), uid)
 
 	tpl := "https://tiles.example.com/{z}/{x}/{y}.png"
 	m := &model.UserMapLayer{
@@ -380,6 +390,9 @@ func TestInsertUserMapLayer_RoundTrip(t *testing.T) {
 	}
 	if len(list) != 1 {
 		t.Fatalf("expected 1 layer, got %d", len(list))
+	}
+	if other, err := db.ListUserMapLayers(dbaccount.As(t.Context(), uuid.NewString()), uid); err != nil || len(other) != 0 {
+		t.Fatalf("other account saw %d layers: %v", len(other), err)
 	}
 	if list[0].Name != "My Tiles" {
 		t.Errorf("name mismatch: %q", list[0].Name)
