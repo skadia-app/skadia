@@ -4,6 +4,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // mountRoutePlanningRoutes registers the routing, routing profile and
@@ -27,6 +28,7 @@ func mountRoutePlanningRoutes(r chi.Router, h *handler.Handler) {
 	// Planned Routes (CRUD)
 	r.Get("/routes", h.ListRoutes)
 	r.Post("/routes", h.CreateRoute)
+	r.With(middleware.RequireSessionJWT()).Post("/routes/gpx", h.CreateGPXRoute)
 	r.Post("/routes/sport-assignments", h.AssignRouteSports)
 	r.Get("/routes/{id}", h.GetRoute)
 	r.Patch("/routes/{id}", h.UpdateRoute)
