@@ -61,8 +61,8 @@ func sourceUses(path string, src []byte) (string, error) {
 		}
 		add := func(op string) {
 			// This package implements session management. Its own code
-			// must still never call the two tool transitions.
-			if filepath.Dir(path) == "internal/database/dbaccount" && op != "InAgent" && op != "SavedWork" {
+			// must still never open audit slots or call tool transitions.
+			if filepath.Dir(path) == "internal/database/dbaccount" && op != "InAgent" && op != "SavedWork" && op != "BeginAuditSlot" {
 				return
 			}
 			uses = append(uses, owner+":"+op)
@@ -71,7 +71,12 @@ func sourceUses(path string, src []byte) (string, error) {
 			switch e := n.(type) {
 			case *ast.SelectorExpr:
 				switch e.Sel.Name {
-				case "InAgent", "SavedWork", "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
+				case "InAgent", "SavedWork", "BeginAuditSlot":
+					if slices.Contains(uses, owner+":"+e.Sel.Name) {
+						return "", fmt.Errorf("%s: repeated %s in %s", path, e.Sel.Name, owner)
+					}
+					add(e.Sel.Name)
+				case "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
 					add(e.Sel.Name)
 				}
 				if x, ok := e.X.(*ast.Ident); ok {
@@ -188,8 +193,12 @@ staging:temp:old` {
 
 func TestLocalToolTransitionUses(t *testing.T) {
 	got, err := sourceUses("internal/database/dbaccount/extra.go", []byte(`package dbaccount
-func extra(){ _=s.InAgent; s.SavedWork(ctx) }`))
-	if err != nil || got != "extra:InAgent\nextra:SavedWork" {
+func extra(){ _=s.InAgent; s.SavedWork(ctx); _=d.BeginAuditSlot }`))
+	if err != nil || got != "extra:BeginAuditSlot\nextra:InAgent\nextra:SavedWork" {
 		t.Fatalf("untracked caller: %q, %v", got, err)
+	}
+	if _, err := sourceUses("extra.go", []byte(`package tools
+func extra(){ d.BeginAuditSlot(); d.BeginAuditSlot() }`)); err == nil {
+		t.Fatal("duplicate audit opener")
 	}
 }
