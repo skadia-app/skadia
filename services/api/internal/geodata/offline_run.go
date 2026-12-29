@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -294,7 +295,7 @@ func (r *offlineRun) recordMetadata(ctx context.Context) {
 		"overview_built":     r.overviewBuilt,
 	})
 	if err == nil {
-		_, err = r.db.Exec(ctx, `
+		_, err = r.db.Exec(dbaccount.System(ctx, dbaccount.Jobs), `
 			UPDATE background_jobs SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb
 			 WHERE id = $1::uuid AND status = 'running'`, r.jobID, string(meta))
 	}

@@ -218,7 +218,7 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_import_statistics.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_map_workers.up.sql", func(before, expected, after, roles map[string]string, owner string) {
 		for signature, caller := range map[string]string{
 			"skadia_writer_gone(text,inet)": "jobs", "skadia_reap_worker_sessions(double precision)": "jobs",
 			"skadia_document_source(uuid)": "jobs", "skadia_analyze_imports()": "upkeep",
@@ -252,6 +252,11 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		}
 		const started = "(event_type = 'gdpr_purge_started'::text)"
 		expected["policy public.auth_audit_log.sk_rule_removal"] = "{" + roles["removal"] + "}|ALL|PERMISSIVE|" + started + "|" + started
+		key := "purpose maps task_workers"
+		expected[key] = strings.Replace(before[key], "worker_id)", "worker_id,heartbeat_at,runs_tasks,volumes)", 1)
+		for _, col := range []string{"heartbeat_at", "runs_tasks", "volumes"} {
+			expected["column task_workers."+col+" "+roles["maps"]+" SELECT"] = owner + " f"
+		}
 		requireSame(t, "worker grants", after, expected)
 	})
 }
