@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -11,6 +11,7 @@ import {
   dryRunSingleRule,
   setGearDelivery,
   type ApplyResult,
+  type ApplyRuleOptions,
   type ComparisonState,
   type RuleComparison,
   type DryRunSingleResult,
@@ -20,8 +21,9 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { displayAutomationRuleName, displayTagName } from '@/lib/i18nDisplay'
 import { canonicalSportOptions, sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { authSession } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { TRIGGER_LABEL_KEYS, currentLanguage, inputClass } from './catalog'
+import { isReadonlySyncRule, TRIGGER_LABEL_KEYS, currentLanguage, inputClass } from './catalog'
 import { RuleSummary, actionLabel, formatCountingParams } from './Summary'
 import { effectiveBranches } from './normalize'
 import { fmtNumber } from '@/lib/format'
@@ -233,6 +235,121 @@ function GearMatches({ result, tags }: { result: DryRunSingleResult; tags?: Tag[
   )
 }
 
+function previewTarget(selected: string, rules: AutomationRule[]) {
+  const all = selected === 'all' || selected === 'preview'
+  const rule = rules.find(item => item.id === selected)
+  const gear = rule?.trigger_event === 'on_gear_usage_update'
+  const relevantRules = all
+    ? rules.filter(item => item.is_active && item.trigger_event !== 'on_gear_usage_update' && !isReadonlySyncRule(item))
+    : rule
+      ? [rule]
+      : []
+  const revisions = relevantRules.map(item => [
+    item.id,
+    item.version,
+    item.trigger_event,
+    item.is_active,
+    item.delivery_enabled,
+  ])
+  return { selected, all, rule, gear, revisions }
+}
+
+function usePreviewRequest(
+  userId: string,
+  target: ReturnType<typeof previewTarget>,
+  applyOptions: ApplyRuleOptions | undefined,
+  invalidRange: boolean,
+) {
+  const session = useId()
+  const queryClient = useQueryClient()
+  const { selected, all, rule, gear, revisions } = target
+  const enabled = !invalidRange && (all || !!rule)
+  const scope = JSON.stringify([userId, selected, applyOptions, revisions])
+  // Reset before subscribing so a rule change never requests the old page.
+  const [page, setPage] = useState({ scope, offset: 0 })
+  if (page.scope !== scope) setPage({ scope, offset: 0 })
+  const offset = page.scope === scope ? page.offset : 0
+  const queryKey = useMemo(() => ['rule-preview', userId, session, scope, offset], [userId, session, scope, offset])
+  const query = useQuery<DryRunSingleResult | null>({
+    queryKey,
+    queryFn: ({ signal }) =>
+      all
+        ? dryRunAllRules(offset, applyOptions, signal)
+        : dryRunSingleRule(selected, !gear, offset, applyOptions, signal),
+    enabled,
+    // Invalidating a query without data joins the first fetch. A stale null
+    // makes even that fetch replaceable without ever authorizing an action.
+    initialData: null,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+    gcTime: 0,
+  })
+  // Offline starts have not yet consumed the signal. Don't resume them
+  // on reconnect after leaving this dialog or selection.
+  useEffect(
+    () => () => {
+      void queryClient.cancelQueries({ queryKey, exact: true, fetchStatus: 'paused' })
+    },
+    [queryClient, queryKey],
+  )
+  const settled = enabled && query.fetchStatus === 'idle'
+  const result = settled && query.isSuccess ? query.data : undefined
+  // A paused or failed refresh cannot enable delivery. After an error,
+  // keep revocation available if either the list or last preview confirmed it.
+  const confirmed = query.data?.definition?.id === selected ? query.data.definition.delivery_enabled : undefined
+  function isCurrent() {
+    // Invalidations reach the cache before React updates the button.
+    const current = queryClient.getQueryState(queryKey)
+    return (
+      current?.status === 'success' &&
+      !current.isInvalidated &&
+      current.fetchStatus === 'idle' &&
+      current.data === result
+    )
+  }
+  return {
+    result,
+    approved: query.isError ? confirmed || rule?.delivery_enabled : (confirmed ?? rule?.delivery_enabled),
+    isCurrent,
+    offset,
+    setOffset: (offset: number) => setPage({ scope, offset }),
+    checking: enabled && !settled,
+    failed: settled && query.isError,
+    isFetching: query.isFetching,
+  }
+}
+
+type PreviewWrite =
+  | { kind: 'apply'; ruleId?: string; options?: ApplyRuleOptions }
+  | { kind: 'delivery'; ruleId: string; body: Parameters<typeof setGearDelivery>[1] }
+
+function previewWrite(
+  target: ReturnType<typeof previewTarget>,
+  result: DryRunSingleResult | null | undefined,
+  approved: boolean | undefined,
+  options?: ApplyRuleOptions,
+): PreviewWrite | undefined {
+  const { selected, rule, all, gear } = target
+  if (!gear) {
+    if (selected !== 'preview' && (all || rule?.is_active) && result?.comparison)
+      return { kind: 'apply', ruleId: all ? undefined : selected, options }
+    return
+  }
+  if (approved) return { kind: 'delivery', ruleId: selected, body: { enabled: false } }
+  const definition = result?.definition
+  if (
+    definition?.id === selected &&
+    definition.trigger_event === 'on_gear_usage_update' &&
+    result?.target === 'gear' &&
+    result.definition_digest &&
+    !definition.validation_warnings?.length &&
+    effectiveBranches(definition)
+  )
+    return { kind: 'delivery', ruleId: selected, body: { enabled: true, definition_digest: result.definition_digest } }
+}
+
 export function RulePreview({
   selected,
   rules,
@@ -247,12 +364,9 @@ export function RulePreview({
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const userId = useCurrentUserId()
-  const session = useId()
-  const [offset, setOffset] = useState(0)
   const [overrideTagRemovals, setOverrideTagRemovals] = useState(false)
-  const all = selected === 'all' || selected === 'preview'
-  const rule = rules.find(rule => rule.id === selected)
-  const gear = rule?.trigger_event === 'on_gear_usage_update'
+  const target = previewTarget(selected, rules)
+  const { rule, gear } = target
   const { data: tags } = useQuery({
     queryKey: ['tags', userId],
     queryFn: fetchTags,
@@ -263,7 +377,6 @@ export function RulePreview({
   const invalidRange = !gear && !!from && !!to && from > to
   function changeFilter(key: keyof typeof filters, value: string) {
     setFilters(current => ({ ...current, [key]: value }))
-    setOffset(0)
   }
   const applyOptions =
     !gear && (overrideTagRemovals || from || to || sport_type)
@@ -274,36 +387,13 @@ export function RulePreview({
           ...(overrideTagRemovals && { override_tag_removals: true }),
         }
       : undefined
-  const query = useQuery<DryRunSingleResult>({
-    queryKey: ['rule-preview', userId, session, selected, gear, offset, applyOptions],
-    queryFn: () =>
-      all
-        ? applyOptions
-          ? dryRunAllRules(offset, applyOptions)
-          : dryRunAllRules(offset)
-        : applyOptions
-          ? dryRunSingleRule(selected, !gear, offset, applyOptions)
-          : dryRunSingleRule(selected, !gear, offset),
-    enabled: !invalidRange && (all || !!rule),
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-    gcTime: 0,
-  })
-  const result = !invalidRange && query.isSuccess ? query.data : undefined
-  const definition = result?.definition
-  const approved = definition?.delivery_enabled ?? rule?.delivery_enabled
-  const digest = result?.definition_digest
-  const grant =
-    gear &&
-    !approved &&
-    definition?.id === selected &&
-    definition.trigger_event === 'on_gear_usage_update' &&
-    result?.target === 'gear' &&
-    !!digest &&
-    !definition.validation_warnings?.length &&
-    !!effectiveBranches(definition)
-  const canApply = !gear && selected !== 'preview' && (all || rule?.is_active) && !!result?.comparison
+  const { result, approved, isCurrent, offset, setOffset, checking, failed, isFetching } = usePreviewRequest(
+    userId,
+    target,
+    applyOptions,
+    invalidRange,
+  )
+  const write = previewWrite(target, result, approved, applyOptions)
   const fallbackManualRemovalCount =
     result?.comparison?.items.reduce(
       (count, item) => count + (item.after.effects?.filter(effect => effect.reason === 'removed_by_user').length ?? 0),
@@ -317,19 +407,14 @@ export function RulePreview({
     ? result.suppressed_tag_removal_activities_total
     : undefined
   const mutation = useMutation({
-    mutationFn: async () => {
-      if (gear) {
-        if (approved) await setGearDelivery(selected, { enabled: false })
-        else if (grant && digest) await setGearDelivery(selected, { enabled: true, definition_digest: digest })
-      } else if (canApply)
+    // A paused mutation resumes with the latest callbacks. Keep the intent
+    // and account from the click even if a refresh replaces the preview.
+    mutationFn: async ({ action, owner, revision }: { action: PreviewWrite; owner: string; revision: number }) => {
+      if (owner !== userId || revision !== authSession.revision) throw new Error('No active account')
+      if (action.kind === 'delivery') await setGearDelivery(action.ruleId, action.body)
+      else
         onApplied(
-          all
-            ? applyOptions
-              ? await applyRules(applyOptions)
-              : await applyRules()
-            : applyOptions
-              ? await applySingleRule(selected, applyOptions)
-              : await applySingleRule(selected),
+          action.ruleId ? await applySingleRule(action.ruleId, action.options) : await applyRules(action.options),
         )
     },
     onSuccess: () => {
@@ -384,8 +469,8 @@ export function RulePreview({
           </fieldset>
         )}
         {invalidRange && <p role="alert">{t('automationRules.preview.invalidRange')}</p>}
-        {query.isLoading && <p>{t('automationRules.actions.checking')}</p>}
-        {query.isError && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
+        {checking && <p>{t('automationRules.actions.checking')}</p>}
+        {failed && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
         {result &&
           (gear ? (
             <GearMatches result={result} tags={tags} />
@@ -440,10 +525,7 @@ export function RulePreview({
               type="checkbox"
               checked={overrideTagRemovals}
               disabled={pending}
-              onChange={e => {
-                setOverrideTagRemovals(e.target.checked)
-                setOffset(0)
-              }}
+              onChange={e => setOverrideTagRemovals(e.target.checked)}
               className="mt-0.5 accent-accent-DEFAULT"
             />
             <span>
@@ -455,7 +537,7 @@ export function RulePreview({
           </label>
         </div>
       )}
-      {canApply && (
+      {write?.kind === 'apply' && (
         <p className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
           {t('automationRules.comparison.warning')}
         </p>
@@ -487,11 +569,14 @@ export function RulePreview({
         <button disabled={pending} className="ml-auto cursor-pointer hover:underline" onClick={close}>
           {t('common.cancel')}
         </button>
-        {(canApply || grant || (gear && approved)) && (
+        {write && (
           <button
-            disabled={pending || query.isFetching || mutation.isError}
+            disabled={pending || isFetching || mutation.isError}
             className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            onClick={() => mutation.mutate()}
+            onClick={() => {
+              if ((write.kind === 'delivery' && !write.body.enabled) || isCurrent())
+                mutation.mutate({ action: write, owner: userId, revision: authSession.revision })
+            }}
           >
             {t(
               gear

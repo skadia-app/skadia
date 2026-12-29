@@ -27,6 +27,16 @@ const SOURCE_OPTIONS = [
 
 export const inputClass =
   'border border-neutral-300 dark:border-neutral-700 rounded-lg px-2 py-1.5 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent'
+const READONLY_SYNC_SYSTEM_TYPES = ['electric_sync', 'virtual_sync', 'indoor_sync'] as const
+
+export function isReadonlySyncRule(rule: AutomationRule): boolean {
+  return Boolean(
+    rule.is_system &&
+      rule.system_type &&
+      READONLY_SYNC_SYSTEM_TYPES.includes(rule.system_type as (typeof READONLY_SYNC_SYSTEM_TYPES)[number]),
+  )
+}
+
 export const TRIGGER_LABEL_KEYS: Record<AutomationRule['trigger_event'], string> = {
   on_import: 'ruleEditor.triggers.onImport',
   on_enrichment_complete: 'ruleEditor.triggers.onEnrichmentComplete',

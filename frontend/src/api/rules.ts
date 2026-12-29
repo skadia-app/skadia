@@ -162,9 +162,14 @@ function applyQuery(options?: ApplyRuleOptions, preview?: { compare: boolean; of
   return params.size ? `?${params}` : ''
 }
 
-export async function dryRunAllRules(offset = 0, options?: ApplyRuleOptions): Promise<DryRunAllResult> {
+export async function dryRunAllRules(
+  offset = 0,
+  options?: ApplyRuleOptions,
+  signal?: AbortSignal,
+): Promise<DryRunAllResult> {
   return apiClient<DryRunAllResult>(`/automation-rules/apply${applyQuery(options, { compare: true, offset })}`, {
     method: 'POST',
+    signal,
   })
 }
 
@@ -173,9 +178,11 @@ export async function dryRunSingleRule(
   compare = true,
   offset = 0,
   options?: ApplyRuleOptions,
+  signal?: AbortSignal,
 ): Promise<DryRunSingleResult> {
   return apiClient<DryRunSingleResult>(`/automation-rules/${ruleId}/apply${applyQuery(options, { compare, offset })}`, {
     method: 'POST',
+    signal,
   })
 }
 
