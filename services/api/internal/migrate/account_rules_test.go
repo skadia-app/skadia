@@ -192,10 +192,21 @@ func registerIntermediateTables(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	var shared []byte
 	err = pool.QueryRow(ctx, `SELECT rules FROM skadia_rules.predicate_revision
-        CROSS JOIN (SELECT replace($1::jsonb::text,'FROM public.skadia_accounts WHERE deleted_at IS NOT NULL',
+        CROSS JOIN (
+            -- The removed copy used the same segment predicates as a version,
+            -- with a different parent key and a target-kind discriminator.
+            SELECT $1::jsonb || jsonb_build_object('target_course_eligibility_projection',
+                jsonb_object_agg(key, '(CASE t.target_kind WHEN ''segment'' THEN ' ||
+                    replace(replace(substr(value,2,length(value)-2),'parent_t','p'),'t.segment_id','t.target_id') ||
+                    ' ELSE false END)') ||
+                '{"add":"true","remove":"true","write":"false",
+                  "content":["compatibility_preset","activity_group","leaderboard_partition_template","deny_reason_code"]}'::jsonb
+            ) AS former FROM jsonb_each_text($1::jsonb->'segment_versions') WHERE key IN ('read','open')
+        ) previous
+        CROSS JOIN LATERAL (SELECT replace(former::text,'FROM public.skadia_accounts WHERE deleted_at IS NOT NULL',
             'FROM users WHERE deleted_at IS NOT NULL')::jsonb AS prior) initial
         CROSS JOIN LATERAL (VALUES
-            ($1::jsonb), (prior),
+            ($1::jsonb), (former), (prior),
             (jsonb_set(prior, '{segment_versions,content}',
                 ($1::jsonb #> '{segment_versions,content}') - 'climb_type' - 'terrain_type'))
         ) AS revisions(rules)

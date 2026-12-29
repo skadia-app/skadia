@@ -168,7 +168,6 @@ var GDPRRegistry = map[string]TableCategory{
 	"segment_leaderboard_equivalence_group_versions": Derived,
 	"segment_version_revisions":                      Derived,
 	"route_course_profile_projection":                Derived,
-	"target_course_eligibility_projection":           Derived,
 	"target_object_search_projection":                Derived,
 	"target_collection_summary_projection":           Derived,
 	"governance_actor_target_projection":             Derived,
@@ -253,8 +252,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"map_layers":              Global,
 	"system_layer_visibility": Global,
 	// sport_taxonomy removed — table never existed in DB (stale aspirational entry, Mig cleanup)
-	"activity_trait_projection": Global,
-	"system_flags":              Global,
+	"system_flags": Global,
 	// Task engine worker registry — one row per API process, no user_id.
 	"task_workers": Global,
 	// Geodata areas, source files and grid cells — instance-wide, no user_id.

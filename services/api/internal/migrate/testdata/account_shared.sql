@@ -5,8 +5,7 @@ INSERT INTO family(rel,category) SELECT regexp_split_to_table(btrim(rels,E' \n')
     ('course','segments'),
     ('course_part','segment_versions course_version_controls checkpoint_course_projection
         segment_zone_confirmations segment_leaderboard_equivalence_groups segments_legacy_sub_type_hints
-        segment_recalculation_segment_state segment_recalculation_runs segment_leaderboard_equivalence_group_versions
-        target_course_eligibility_projection'),
+        segment_recalculation_segment_state segment_recalculation_runs segment_leaderboard_equivalence_group_versions'),
     ('revision','segment_version_revisions'),
     ('object','target_places target_regions target_collections'),
     ('member','target_collection_members'),
@@ -46,7 +45,7 @@ BEGIN
     FOR r IN SELECT * FROM class WHERE kind='shared' ORDER BY rel LOOP
         EXECUTE format('DELETE FROM public.%I',r.rel);
         EXECUTE format('ALTER TABLE public.%I ADD COLUMN new_field int',r.rel);
-        IF r.rel IN ('segment_versions','target_course_eligibility_projection','checkpoint_course_projection',
+        IF r.rel IN ('segment_versions','checkpoint_course_projection',
                 'target_collection_members','segment_recalculation_runs') THEN
             EXECUTE format('ALTER TABLE public.%I ADD COLUMN visibility text',r.rel);
         END IF;
@@ -70,7 +69,6 @@ BEGIN
         IF EXISTS (SELECT FROM pg_attribute WHERE attrelid=r.rel::regclass AND attname='owner_user_id') THEN
             base:=base||jsonb_build_object('created_by',(SELECT id FROM subjects WHERE n=5));
         END IF;
-        IF r.rel='target_course_eligibility_projection' THEN base:=base||jsonb_build_object('target_kind','segment','target_id',pg_temp.key_for('segments',1)); END IF;
         IF r.rel IN ('governance_actor_roles','governance_actor_target_projection') THEN
             base:=base||jsonb_build_object('actor_user_id',manager);
         END IF;
@@ -133,11 +131,11 @@ BEGIN
     PERFORM pg_temp.set_state('valid');
     PERFORM set_config('app.current_user_id',editor::text,true);
     FOREACH tab IN ARRAY ARRAY['target_object_search_projection','target_collection_summary_projection',
-        'segment_versions','target_course_eligibility_projection','checkpoint_course_projection',
+        'segment_versions','checkpoint_course_projection',
         'target_collection_members','segment_recalculation_runs'] LOOP
         BEGIN
             change:=NULL;
-            writable:=tab NOT IN ('target_collection_summary_projection','target_course_eligibility_projection');
+            writable:=tab <> 'target_collection_summary_projection';
             EXECUTE format('CREATE TEMP TABLE candidate AS SELECT x AS src FROM public.%I x',tab);
             EXECUTE format('GRANT SELECT ON candidate TO %I',actor);
             EXECUTE format('DELETE FROM public.%I',tab);
@@ -209,7 +207,7 @@ BEGIN
             can_read:=can_write OR published;
             can_open:=privileged;
     END CASE;
-    IF r.rel IN ('target_collection_summary_projection','target_course_eligibility_projection') THEN
+    IF r.rel = 'target_collection_summary_projection' THEN
         can_write:=false; can_open:=false;
     END IF;
     n:=CASE WHEN family_name='rights' THEN 4 WHEN r.rel='route_course_publications' THEN 2 ELSE 1 END;
@@ -343,7 +341,7 @@ BEGIN
     UPDATE target_activity_observations SET user_id=(SELECT id FROM subjects WHERE n=1);
     FOR r IN SELECT f.*,a.attname FROM family f JOIN pg_attribute a ON a.attrelid=f.rel::regclass
         WHERE a.attname IN ('overlay_subject_kind','object_kind','target_kind','member_kind')
-            AND f.rel<>'target_course_eligibility_projection' AND NOT a.attisdropped LOOP
+            AND NOT a.attisdropped LOOP
         kind_count:=CASE r.attname WHEN 'object_kind' THEN 2 WHEN 'overlay_subject_kind' THEN 5 WHEN 'member_kind' THEN 8 ELSE 7 END;
         FOR k IN SELECT idx,kind,pg_temp.key_for(src,1) id FROM (VALUES
             (2,'region','target_regions'),(3,'collection','target_collections'),(4,'course','segments'),

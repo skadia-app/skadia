@@ -327,15 +327,6 @@ func TestTargetOverlayExportsDoNotIncludeRowsOnlyBecauseUserOwnsSubject(t *testi
 	}
 }
 
-func TestCourseEligibilityProjectionGDPRClassification(t *testing.T) {
-	if got := GDPRRegistry["target_course_eligibility_projection"]; got != Derived {
-		t.Fatalf("target_course_eligibility_projection category = %v, want Derived", got)
-	}
-	if got := GDPRRegistry["activity_trait_projection"]; got != Global {
-		t.Fatalf("activity_trait_projection category = %v, want Global", got)
-	}
-}
-
 // TestRegistryCategoryMatchesSchema verifies that each table's GDPRRegistry
 // category is consistent with the actual columns/foreign keys in the live
 // schema. This catches *misclassification on schema drift* — the failure mode
@@ -613,7 +604,6 @@ func TestDeleteCoversAllUserTables(t *testing.T) {
 		"segment_leaderboard_equivalence_groups":         true, // segment-owned rows cascade through explicit segment purge; created_by SET NULL otherwise
 		"segment_leaderboard_equivalence_group_versions": true, // cascades through segment/version/equivalence purge
 		"segment_version_revisions":                      true, // segment-owned rows cascade through explicit segment purge; actor_user_id SET NULL otherwise
-		"target_course_eligibility_projection":           true, // derived segment projection; explicit delete before segment purge
 		"segments_legacy_sub_type_hints":                 true, // segment_id handoff table; explicit delete before segment purge
 		"route_photos":                                   true, // user_id NO ACTION
 		"planned_routes":                                 true, // user_id NO ACTION
