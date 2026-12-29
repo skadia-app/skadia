@@ -346,7 +346,12 @@ func (s *pacedStream) Err() error {
 }
 
 func liveStreamFunc(pacer *livePacer) agent.ChatStreamFunc {
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	// testdb limits the default transport to this machine. The model may run
+	// elsewhere.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = http.ProxyFromEnvironment
+	transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Minute}
 	return func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 		pacer.wait(ctx)
 		// The resolver maps loopback hosts to the container host name; the
