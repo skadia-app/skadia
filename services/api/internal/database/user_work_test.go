@@ -41,6 +41,11 @@ func TestAccountSweep(t *testing.T) {
 	if n, err := db.RunUserWork(ctx, []string{ids[0], ids[0], ids[2]}, visit); n != 2 || err == nil || !slices.Equal(visited, []string{ids[0], ids[2]}) {
 		t.Fatal(n, err)
 	}
+	type candidate struct{ Number int }
+	page, err := CollectWork[candidate](ctx, db.Pool, "SELECT generate_series(1,$1::integer)", 257)
+	if err != nil || len(page) != 257 || page[256].Number != 257 {
+		t.Fatal(len(page), err)
+	}
 	const selection = "SELECT md5(i::text)::uuid user_id FROM generate_series(1,101) i"
 	for _, stop := range []bool{true, false} {
 		run, cancel := context.WithCancel(ctx)

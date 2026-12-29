@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -29,6 +30,10 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 	}
 
 	ctx := r.Context()
+	if !h.DB.Accounts.AllowsAdminWork(ctx) {
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "admin required", r.URL.Path)
+		return
+	}
 
 	// Resolve the set of user IDs to process.
 	targetUserID := r.URL.Query().Get("user_id")
@@ -37,7 +42,7 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 		userIDs = []string{targetUserID}
 	} else {
 		var err error
-		userIDs, err = h.DB.ListActiveUserIDs(ctx)
+		userIDs, err = h.DB.ListActiveUserIDs(dbaccount.System(ctx, dbaccount.Upkeep))
 		if err != nil {
 			slog.Error("backfill dev columns: list active users failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list users", r.URL.Path)
@@ -59,16 +64,16 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 	shutdown.Go("backfill-dev-columns", func(bgCtx context.Context) {
 		totalUpdated := int64(0)
 
-		for _, uid := range userIDs {
-			userCtx, cancel := context.WithTimeout(bgCtx, 5*time.Minute)
+		_, err := h.DB.RunUserWork(bgCtx, userIDs, func(account context.Context, uid string) (bool, error) {
+			userCtx, cancel := context.WithTimeout(account, 5*time.Minute)
 			updated, err := backfillSuuntoColumnsForUser(userCtx, h, uid)
 			cancel()
-			if err != nil {
-				slog.Error("backfill dev columns: suunto update failed",
-					"user_id", uid, "error", err)
-				continue
-			}
 			totalUpdated += updated
+			return err == nil, err
+		})
+		if err != nil {
+			slog.Error("backfill dev columns: failed", "error", err)
+			return
 		}
 
 		slog.Info("backfill dev columns: completed",

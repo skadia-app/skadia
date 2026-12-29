@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
@@ -88,4 +89,53 @@ func (db *DB) ForEachRenameUser(ctx context.Context, fileType string, fn func(co
  WHERE u.is_active AND u.deleted_at IS NULL AND EXISTS (
  SELECT FROM user_files uf WHERE uf.user_id=u.id AND uf.file_type=$3
  AND uf.storage_backend='local' AND uf.status='active')`, fn, fileType)
+}
+
+// CollectWork snapshots a selection whose total or order is needed before
+// dispatch. Fetch in pages without repeating the scan or retaining a reader
+// while an account is working.
+func CollectWork[T any](ctx context.Context, pool *pgxpool.Pool, query string, args ...any) ([]T, error) {
+	var selected []T
+	err := ScanWork(ctx, pool, query, func(row pgx.CollectableRow) error {
+		item, err := pgx.RowToStructByPos[T](row)
+		if err == nil {
+			selected = append(selected, item)
+		}
+		return err
+	}, args...)
+	return selected, err
+}
+
+// ScanWork visits a selection in bounded pages. The callback may collect
+// candidates but must leave account work until the cursor has closed.
+func ScanWork(ctx context.Context, pool *pgxpool.Pool, query string, scan func(pgx.CollectableRow) error, args ...any) error {
+	return scanWork(dbaccount.System(ctx, dbaccount.Upkeep), pool, query, scan, args...)
+}
+
+func scanWork(ctx context.Context, pool *pgxpool.Pool, query string, scan func(pgx.CollectableRow) error, args ...any) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DECLARE work_page NO SCROLL CURSOR FOR "+query, args...); err != nil {
+			return err
+		}
+		for {
+			rows, err := tx.Query(ctx, "FETCH FORWARD 256 FROM work_page", pgx.QueryExecModeDescribeExec)
+			if err != nil {
+				return err
+			}
+			n := 0
+			for rows.Next() {
+				if err := scan(rows); err != nil {
+					rows.Close()
+					return errors.Join(errUserPageRead, err)
+				}
+				n++
+			}
+			if rows.Err() != nil {
+				return errors.Join(errUserPageRead, rows.Err())
+			}
+			if n < 256 {
+				return nil
+			}
+		}
+	})
 }

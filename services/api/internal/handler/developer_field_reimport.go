@@ -16,6 +16,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -144,6 +145,7 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	}
 	passStart := time.Now()
 
+	ctx = dbaccount.System(ctx, dbaccount.Upkeep)
 	lock, err := dbutil.TrySessionLock(ctx, h.DB.Pool, database.LockDeveloperFieldReimport, "developer field reimport")
 	if err != nil {
 		return err
@@ -178,7 +180,11 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 				return err // interrupted: not recorded, the next start runs again
 			}
 		}
-		res, err := h.reimportActivityDeveloperFields(ctx, c)
+		account, err := h.DB.Accounts.WorkAccount(ctx, c.UserID)
+		if err != nil {
+			return err
+		}
+		res, err := h.reimportActivityDeveloperFields(account, c)
 		var rerr *reimportError
 		switch {
 		case errors.As(err, &rerr):
@@ -206,13 +212,13 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 				users = append(users, c.UserID) // candidates are ordered by user
 			}
 			if res.Consolidated {
-				if _, err := h.DB.ApplyActivityTotals(ctx, c.ActivityID, database.TotalsOptions{ExistingOnly: true, Bulk: true}); err != nil {
+				if _, err := h.DB.ApplyActivityTotals(account, c.ActivityID, database.TotalsOptions{ExistingOnly: true, Bulk: true}); err != nil {
 					slog.Warn("developer field reimport: apply totals failed",
 						"activity_id", c.ActivityID, "user_id", c.UserID, "error", err)
 				}
 			}
 			if res.PowerChanged {
-				h.recomputeReimportedPower(ctx, c)
+				h.recomputeReimportedPower(account, c)
 			}
 		}
 		if (i+1)%reimportProgressEvery == 0 {
@@ -220,17 +226,9 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 		}
 	}
 
-	for _, uid := range users {
-		userCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		if _, err := backfillSuuntoColumnsForUser(userCtx, h, uid); err != nil {
-			slog.Warn("developer field reimport: Suunto column backfill failed", "user_id", uid, "error", err)
-		}
-		cancel()
-		if h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(uid); err != nil {
-				slog.Warn("developer field reimport: analytics invalidate failed", "user_id", uid, "error", err)
-			}
-		}
+	columnFailures, err := h.backfillReimportColumns(ctx, users)
+	if err != nil {
+		return err
 	}
 
 	failed := len(candidates) - stats.rewritten - stats.noMatch
@@ -252,10 +250,36 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	if err := h.DB.MarkDeveloperFieldReimportCompleted(ctx, passStart); err != nil {
 		return err
 	}
-	if len(candidates) > 0 || completedAt == nil {
+	if columnFailures == 0 && (len(candidates) > 0 || completedAt == nil) {
 		slog.Info("developer field reimport complete", stats.logAttrs()...)
 	}
 	return nil
+}
+
+func (h *Handler) backfillReimportColumns(ctx context.Context, users []string) (int, error) {
+	var columnFailures int
+	completed, err := h.DB.RunUserWork(ctx, users, func(account context.Context, uid string) (bool, error) {
+		userCtx, cancel := context.WithTimeout(account, 5*time.Minute)
+		_, columnErr := backfillSuuntoColumnsForUser(userCtx, h, uid)
+		if columnErr != nil {
+			columnFailures++
+		}
+		cancel()
+		if h.AnalyticsInvalidator != nil {
+			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(uid); err != nil {
+				slog.Warn("developer field reimport: analytics invalidate failed", "user_id", uid, "error", err)
+			}
+		}
+		return columnErr == nil, columnErr
+	})
+	if err != nil {
+		if completed+columnFailures != len(users) || ctx.Err() != nil {
+			return columnFailures, err
+		}
+		// Column repairs are independent of the file format marker.
+		slog.Warn("developer field reimport: column backfill incomplete", "failed_users", columnFailures, "error", err)
+	}
+	return columnFailures, nil
 }
 
 // recomputeReimportedPower queues the derived results of an activity whose

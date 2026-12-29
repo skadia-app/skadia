@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -81,12 +82,16 @@ func (db *DB) ListDeveloperFieldReimportCandidates(ctx context.Context, filter D
 			ORDER BY a.user_id, a.id`
 	} else {
 		// Scoped pass: probe the streams of the selected activities only.
-		args = append(args, filter.UserID, filter.CreatedSince)
+		var owner *string
+		if filter.UserID != "" {
+			owner = &filter.UserID
+		}
+		args = append(args, owner, filter.CreatedSince)
 		query = `WITH ` + developerFieldPossiblyScaledKeysSQL + `
 			SELECT a.id::text, a.user_id::text
 			FROM activities a
 			CROSS JOIN possibly_scaled p
-			WHERE ($2 = '' OR a.user_id = $2::uuid)
+			WHERE ($2::uuid IS NULL OR a.user_id = $2)
 			  AND ($3::timestamptz IS NULL OR a.created_at >= $3::timestamptz)
 			  AND EXISTS (
 				SELECT 1 FROM activity_streams s
@@ -95,27 +100,14 @@ func (db *DB) ListDeveloperFieldReimportCandidates(ctx context.Context, filter D
 			)
 			ORDER BY a.user_id, a.id`
 	}
-	rows, err := db.Pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list developer field reimport candidates: %w", err)
-	}
-	defer rows.Close()
-	var out []DeveloperFieldReimportCandidate
-	for rows.Next() {
-		var c DeveloperFieldReimportCandidate
-		if err := rows.Scan(&c.ActivityID, &c.UserID); err != nil {
-			return nil, fmt.Errorf("scan developer field reimport candidate: %w", err)
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return CollectWork[DeveloperFieldReimportCandidate](ctx, db.Pool, query, args...)
 }
 
 // DeveloperFieldReimportCompletedAt returns the start time of the last
 // completed developer field re-import pass, or nil when none completed.
 func (db *DB) DeveloperFieldReimportCompletedAt(ctx context.Context) (*time.Time, error) {
 	var value string
-	err := db.Pool.QueryRow(ctx,
+	err := db.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Upkeep),
 		`SELECT value FROM server_settings WHERE key = $1`, developerFieldReimportSettingKey).Scan(&value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -133,7 +125,7 @@ func (db *DB) DeveloperFieldReimportCompletedAt(ctx context.Context) (*time.Time
 // MarkDeveloperFieldReimportCompleted records passStart as the start time of
 // the last completed developer field re-import pass.
 func (db *DB) MarkDeveloperFieldReimportCompleted(ctx context.Context, passStart time.Time) error {
-	if _, err := db.Pool.Exec(ctx, `
+	if _, err := db.Pool.Exec(dbaccount.System(ctx, dbaccount.Admin), `
 		INSERT INTO server_settings (key, value, encrypted, updated_at)
 		VALUES ($1, $2, false, now())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,

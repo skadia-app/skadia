@@ -284,16 +284,12 @@ func (h startupReports) Handle(ctx context.Context, r slog.Record) error {
 
 // These loops can start before readiness and run independently of setup.
 func backgroundCaller(caller string) bool {
-	allowed := false
 	switch caller {
 	case "internal/agent.(*ConfirmationManager).listenLoop",
 		"internal/geodata.ReadVersion",
 		// Worker loops begin independently of synchronous registration.
 		"internal/geodata.Adopt",
 		"internal/geodata.RecordSegmentBuild":
-		allowed = true
-	case "internal/dbutil.trySessionLock":
-	// Only the asynchronous field reimport may use this shared helper here.
 	default:
 		return false
 	}
@@ -308,11 +304,8 @@ func backgroundCaller(caller string) bool {
 		if strings.HasSuffix(f.Function, ".serveWithAccounts") {
 			return false
 		}
-		if strings.HasSuffix(f.Function, "/internal/handler.(*Handler).RunDeveloperFieldReimport") {
-			allowed = true
-		}
 		if !more {
-			return allowed
+			return true
 		}
 	}
 }
