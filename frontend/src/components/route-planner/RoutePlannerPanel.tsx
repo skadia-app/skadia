@@ -1,6 +1,6 @@
-import { memo, useState, useCallback, useRef } from 'react'
+import { memo, useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment, PlannedRoute } from '@/api/routes'
 import { useToast } from '@/lib/toast'
@@ -16,9 +16,9 @@ import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
 import ProfileEditor from './ProfileEditor'
 import RouteFailureNotice from './RouteFailureNotice'
 import { useSliderValue } from './useSliderValue'
+import { profileConfigForEntry, ROUTING_PROFILES_QUERY_KEY, usePlannerProfileChoices } from './usePlannerProfileChoices'
 import { UndoRedoButtons, type UndoControls } from '@/components/shared/UndoRedoButtons'
 import {
-  fetchAllProfiles,
   createProfile,
   deleteProfile,
   importProfiles,
@@ -204,16 +204,6 @@ const WaypointItem = memo(function WaypointItem({
   )
 })
 
-// Offline fallback for BRouter profiles (used when API is not available)
-const BROUTER_PROFILES_FALLBACK: { value: string; labelKey: string }[] = [
-  { value: 'hiking-mountain', labelKey: 'routePlanner.metadata.brouterProfiles.hikingMountain' },
-  { value: 'fastbike', labelKey: 'routePlanner.metadata.brouterProfiles.fastbike' },
-  { value: 'mtb', labelKey: 'routePlanner.metadata.brouterProfiles.mtb' },
-  { value: 'gravel', labelKey: 'routePlanner.metadata.brouterProfiles.gravel' },
-  { value: 'trekking', labelKey: 'routePlanner.panel.brouterProfiles.trekkingBike' },
-  { value: 'shortest', labelKey: 'routePlanner.metadata.brouterProfiles.shortest' },
-]
-
 export function buildCreateProfilePayload(
   name: string,
   profileConfig: ProfileConfig,
@@ -262,6 +252,7 @@ export interface RoutePlannerPanelProps {
   estimatedTimeMin?: number
   // Callbacks
   onProfileChange: (config: ProfileConfig) => void
+  onProfileDialogChange?: (open: boolean) => void
   onRemoveWaypoint: (id: string) => void
   onReorderWaypoints: (waypoints: RouteWaypoint[]) => void
   /** Draws the segment between two neighbouring waypoints offroad (also when routing it failed). */
@@ -301,6 +292,7 @@ export default function RoutePlannerPanel({
   totalElevationLoss,
   estimatedTimeMin,
   onProfileChange,
+  onProfileDialogChange,
   onRemoveWaypoint,
   onReorderWaypoints,
   onMakeSegmentOffroad,
@@ -332,20 +324,14 @@ export default function RoutePlannerPanel({
   const [saveProfileName, setSaveProfileName] = useState('')
   const importInputRef = useRef<HTMLInputElement | null>(null)
 
-  // Fetch all profiles from the API
-  const { data: profilesData } = useQuery({
-    queryKey: ['routing-profiles'],
-    queryFn: fetchAllProfiles,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-  })
+  const showProfileEditor = routingEngine === 'badrouter' && badRouterAvailable
+  useLayoutEffect(() => {
+    if (!showProfileEditor || !showSaveDialog) return
+    onProfileDialogChange?.(true)
+    return () => onProfileDialogChange?.(false)
+  }, [showProfileEditor, showSaveDialog, onProfileDialogChange])
 
-  // Derived lists
-  const badRouterProfiles = profilesData?.profiles.filter(p => p.engine === 'badrouter') ?? []
-  const brouterProfiles = profilesData?.profiles.filter(p => p.engine === 'brouter') ?? []
-  const brouterOptions =
-    brouterProfiles.length > 0
-      ? brouterProfiles.map(p => ({ value: p.name, label: p.name }))
-      : BROUTER_PROFILES_FALLBACK.map(p => ({ value: p.value, label: t(p.labelKey) }))
+  const { badRouterProfiles, customBadRouterProfiles, brouterOptions } = usePlannerProfileChoices()
 
   // Current BadRouter profile entry from API (for defaults reset and delete)
   const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig.profile)
@@ -357,9 +343,10 @@ export default function RoutePlannerPanel({
 
   // Mutations
   const createMutation = useMutation({
+    mutationKey: ROUTING_PROFILES_QUERY_KEY,
     mutationFn: createProfile,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['routing-profiles'] })
+      void queryClient.invalidateQueries({ queryKey: ROUTING_PROFILES_QUERY_KEY })
       setShowSaveDialog(false)
       setSaveProfileName('')
       addToast({ type: 'success', title: t('routePlanner.panel.profileSaved') })
@@ -375,9 +362,10 @@ export default function RoutePlannerPanel({
   })
 
   const deleteMutation = useMutation({
+    mutationKey: ROUTING_PROFILES_QUERY_KEY,
     mutationFn: deleteProfile,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['routing-profiles'] })
+      void queryClient.invalidateQueries({ queryKey: ROUTING_PROFILES_QUERY_KEY })
       addToast({ type: 'success', title: t('routePlanner.panel.profileDeleted') })
     },
     onError: (err: Error) => {
@@ -398,9 +386,9 @@ export default function RoutePlannerPanel({
     createMutation.mutate(buildCreateProfilePayload(name, config, currentBadRouterEntry))
   }
 
-  function handleSelectProfile(p: { base_profile: string; config?: Record<string, unknown> | null }) {
+  function handleSelectProfile(p: RoutingProfileEntry) {
     if (!badRouterAvailable) return
-    onProfileChange({ profile: p.base_profile, ...p.config })
+    onProfileChange(profileConfigForEntry(p))
   }
 
   async function handleExportProfile(id: string, name: string) {
@@ -423,16 +411,18 @@ export default function RoutePlannerPanel({
     }
   }
 
+  const importMutation = useMutation({ mutationKey: ROUTING_PROFILES_QUERY_KEY, mutationFn: importProfiles })
+
   async function handleImportFiles(files: FileList | null) {
     if (!badRouterAvailable) return
     if (!files || files.length === 0) return
     const fileArr = Array.from(files)
     try {
-      const res = await importProfiles(fileArr)
+      const res = await importMutation.mutateAsync(fileArr)
       const failed = res.results.filter(r => !r.success)
       const succeeded = res.results.filter(r => r.success)
       if (succeeded.length > 0) {
-        void queryClient.invalidateQueries({ queryKey: ['routing-profiles'] })
+        void queryClient.invalidateQueries({ queryKey: ROUTING_PROFILES_QUERY_KEY })
         addToast({
           type: 'success',
           title: t('routePlanner.panel.profilesImported', { count: succeeded.length }),
@@ -605,7 +595,7 @@ export default function RoutePlannerPanel({
           </div>
 
           {/* Profile editor (BadRouter) or BRouter profile selector */}
-          {routingEngine === 'badrouter' && badRouterAvailable ? (
+          {showProfileEditor ? (
             <>
               {/* Hidden file input for import */}
               <input
@@ -694,80 +684,78 @@ export default function RoutePlannerPanel({
               </div>
 
               {/* BadRouter: user/filesystem profiles list (editable entries) */}
-              {badRouterProfiles.filter(p => p.editable || p.source === 'filesystem').length > 0 && (
+              {customBadRouterProfiles.length > 0 && (
                 <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800">
                   <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide mb-1.5">
                     {t('routePlanner.panel.customProfiles')}
                   </div>
                   <div className="space-y-1">
-                    {badRouterProfiles
-                      .filter(p => p.editable || p.source === 'filesystem')
-                      .map(p => (
-                        <div key={p.id} className="flex items-center gap-1.5">
+                    {customBadRouterProfiles.map(p => (
+                      <div key={p.id} className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => handleSelectProfile(p)}
+                          className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
+                            profileConfig.profile === p.base_profile &&
+                            !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig.profile)
+                              ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
+                              : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                          }`}
+                          title={p.name}
+                        >
+                          {p.name}
+                          {p.source === 'filesystem' && (
+                            <span className="ml-1 text-[9px] text-neutral-400 dark:text-neutral-500">(fs)</span>
+                          )}
+                        </button>
+                        {/* Export */}
+                        <button
+                          onClick={() => void handleExportProfile(p.id, p.name)}
+                          title={t('routePlanner.panel.exportProfileAction')}
+                          className="text-neutral-300 dark:text-neutral-600 hover:text-accent-DEFAULT dark:hover:text-accent-DEFAULT transition-colors cursor-pointer flex-shrink-0"
+                        >
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                            <path
+                              fillRule="evenodd"
+                              d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-9.707a1 1 0 000 1.414L9 11.414V3a1 1 0 112 0v8.414l2.707-2.707a1 1 0 111.414 1.414l-4.414 4.414a1 1 0 01-1.414 0L4.293 8.707a1 1 0 010-1.414z"
+                              clipRule="evenodd"
+                            />
+                          </svg>
+                        </button>
+                        {/* Delete — editable profiles only (not system or filesystem) */}
+                        {p.editable && (
                           <button
-                            onClick={() => handleSelectProfile(p)}
-                            className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
-                              profileConfig.profile === p.base_profile &&
-                              !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig.profile)
-                                ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
-                                : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                            }`}
-                            title={p.name}
-                          >
-                            {p.name}
-                            {p.source === 'filesystem' && (
-                              <span className="ml-1 text-[9px] text-neutral-400 dark:text-neutral-500">(fs)</span>
-                            )}
-                          </button>
-                          {/* Export */}
-                          <button
-                            onClick={() => void handleExportProfile(p.id, p.name)}
-                            title={t('routePlanner.panel.exportProfileAction')}
-                            className="text-neutral-300 dark:text-neutral-600 hover:text-accent-DEFAULT dark:hover:text-accent-DEFAULT transition-colors cursor-pointer flex-shrink-0"
+                            onClick={() => {
+                              openModal({
+                                title: t('routePlanner.panel.deleteProfileConfirmTitle'),
+                                message: t('routePlanner.panel.deleteProfileConfirmMessage', { name: p.name }),
+                                buttons: [
+                                  {
+                                    label: t('routePlanner.panel.cancel'),
+                                    variant: 'default',
+                                    onClick: () => {},
+                                  },
+                                  {
+                                    label: t('routePlanner.panel.delete'),
+                                    variant: 'destructive',
+                                    onClick: () => deleteMutation.mutate(p.id),
+                                  },
+                                ],
+                              })
+                            }}
+                            title={t('routePlanner.panel.deleteProfileAction')}
+                            className="text-neutral-300 dark:text-neutral-600 hover:text-red-500 dark:hover:text-red-400 transition-colors cursor-pointer flex-shrink-0"
                           >
                             <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
                               <path
                                 fillRule="evenodd"
-                                d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-9.707a1 1 0 000 1.414L9 11.414V3a1 1 0 112 0v8.414l2.707-2.707a1 1 0 111.414 1.414l-4.414 4.414a1 1 0 01-1.414 0L4.293 8.707a1 1 0 010-1.414z"
+                                d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 11.25a.75.75 0 01.75.75v2a.75.75 0 01-1.5 0v-2a.75.75 0 01.75-.75zM7.75 12a.75.75 0 00-1.5 0v2a.75.75 0 001.5 0v-2zm4 .75a.75.75 0 01.75-.75.75.75 0 01.75.75v2a.75.75 0 01-1.5 0v-2z"
                                 clipRule="evenodd"
                               />
                             </svg>
                           </button>
-                          {/* Delete — editable profiles only (not system or filesystem) */}
-                          {p.editable && (
-                            <button
-                              onClick={() => {
-                                openModal({
-                                  title: t('routePlanner.panel.deleteProfileConfirmTitle'),
-                                  message: t('routePlanner.panel.deleteProfileConfirmMessage', { name: p.name }),
-                                  buttons: [
-                                    {
-                                      label: t('routePlanner.panel.cancel'),
-                                      variant: 'default',
-                                      onClick: () => {},
-                                    },
-                                    {
-                                      label: t('routePlanner.panel.delete'),
-                                      variant: 'destructive',
-                                      onClick: () => deleteMutation.mutate(p.id),
-                                    },
-                                  ],
-                                })
-                              }}
-                              title={t('routePlanner.panel.deleteProfileAction')}
-                              className="text-neutral-300 dark:text-neutral-600 hover:text-red-500 dark:hover:text-red-400 transition-colors cursor-pointer flex-shrink-0"
-                            >
-                              <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-                                <path
-                                  fillRule="evenodd"
-                                  d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 11.25a.75.75 0 01.75.75v2a.75.75 0 01-1.5 0v-2a.75.75 0 01.75-.75zM7.75 12a.75.75 0 00-1.5 0v2a.75.75 0 001.5 0v-2zm4 .75a.75.75 0 01.75-.75.75.75 0 01.75.75v2a.75.75 0 01-1.5 0v-2z"
-                                  clipRule="evenodd"
-                                />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
