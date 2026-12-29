@@ -125,7 +125,8 @@
         "Write tools require user-enabled permissions and per-action confirmation."
       ],
       "read_tools": [
-        "dry_run_rule"
+        "dry_run_rule",
+        "list_automation_rules"
       ],
       "write_tools": [
         "apply_automation_rule_retroactively",

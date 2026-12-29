@@ -1,0 +1,63 @@
+package tools
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+type catalogArgs struct {
+	Offset int     `json:"offset"`
+	Limit  int     `json:"limit"`
+	Query  *string `json:"query"`
+	RuleID *string `json:"rule_id"`
+}
+
+func parseCatalogArgs(raw json.RawMessage, defaultLimit int) (catalogArgs, error) {
+	in := catalogArgs{Limit: defaultLimit}
+	if len(raw) != 0 && json.Unmarshal(raw, &in) != nil {
+		return in, agent.ToolInputError("use whole numbers for offset and limit")
+	}
+	if in.Query != nil && in.RuleID != nil {
+		return in, agent.ToolInputError("choose query or rule_id, or omit both")
+	}
+	if in.Query != nil {
+		*in.Query = strings.TrimSpace(*in.Query)
+		if *in.Query == "" || strings.ContainsRune(*in.Query, 0) {
+			return in, agent.ToolInputError("provide a nonblank name fragment or omit query")
+		}
+	}
+	if in.RuleID != nil {
+		*in.RuleID = strings.TrimSpace(*in.RuleID)
+		if !model.IsCanonicalUUID(*in.RuleID) {
+			return in, agent.ToolInputError("provide a UUID or omit rule_id")
+		}
+	}
+	return in, nil
+}
+
+func catalogText(row map[string]any, key, value string, limit int) {
+	text := cleanName(value, limit)
+	row[key] = text
+	if text != value {
+		row[key+"_limited"] = true
+	}
+}
+
+func catalogPage(total, offset int, rows []map[string]any) map[string]any {
+	page := map[string]any{"total": total, "offset": offset, "count": len(rows), "entries": rows}
+	limited := offset > 0 && total > 0
+	if next := offset + len(rows); len(rows) > 0 && next < total {
+		page["next_offset"] = next
+		limited = true
+	}
+	for _, row := range rows {
+		limited = limited || row["name_limited"] == true || row["category_limited"] == true || row["check"] == "not_checked"
+	}
+	if limited {
+		page["details_limited"] = true
+	}
+	return page
+}

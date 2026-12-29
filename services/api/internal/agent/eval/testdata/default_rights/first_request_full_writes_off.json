@@ -293,6 +293,7 @@
     "get_isochrone",
     "get_routing_coverage",
     "get_training_load",
+    "list_automation_rules",
     "list_routing_profiles",
     "plan_route",
     "plan_route_between",

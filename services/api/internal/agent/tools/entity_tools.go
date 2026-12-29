@@ -30,6 +30,7 @@ type backgroundJobStatusArgs struct {
 func EntityTools() []*Tool {
 	return []*Tool{
 		ResolveEntityTool(),
+		ListAutomationRulesTool(),
 		FindGearTool(),
 		GetBackgroundJobStatusTool(),
 	}

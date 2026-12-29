@@ -109,6 +109,7 @@
     "",
     "### automation_tags: Tag and automation-rule management with previewed writes.",
     "- dry_run_rule: Preview which owned activities an automation rule would match without mutating user data.",
+    "- list_automation_rules: Page own rules (2 by default).",
     "- apply_automation_rule_retroactively [write]: Apply one existing automation rule to the current user's activities in a background job…",
     "- bulk_tag_activities [write]: Add or remove an existing tag on a prepared activity selection after user confirmation.",
     "- create_automation_rule [write]: Create an automation rule after user confirmation.",

@@ -547,3 +547,34 @@ func sameIDSet(a, b []string) bool {
 	}
 	return true
 }
+
+// RulePage reads full definitions for delivery status and target checks, but
+// skips the display counters. Run both statements in one repeatable snapshot.
+func RulePage(ctx context.Context, tx pgx.Tx, userID, query, id string, offset, limit int) ([]model.AutomationRule, int, error) {
+	filter := " FROM automation_rules WHERE user_id = $1"
+	args := []any{userID}
+	switch {
+	case id != "":
+		filter += " AND id = $2"
+		args = append(args, id)
+	case query != "":
+		filter += " AND name ILIKE $2"
+		args = append(args, "%"+EscapeLike(query)+"%")
+	}
+	var total int
+	if err := tx.QueryRow(ctx, "SELECT count(*)"+filter, args...).Scan(&total); err != nil || offset >= total {
+		return nil, total, err
+	}
+	order := fmt.Sprintf(" ORDER BY priority, name, id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	rows, err := tx.Query(ctx, "SELECT "+ruleSelectCols+filter+order, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := scanList(rows, scanRuleRow, "rule", "rules")
+	return items, total, err
+}
+
+// IsReadonlySyncRule matches the guard used for rule updates.
+func IsReadonlySyncRule(rule model.AutomationRule) bool {
+	return isReadonlySyncRuleType(rule.SystemType)
+}

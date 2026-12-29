@@ -124,6 +124,8 @@ var toolRights = map[string]ToolRights{
 	"geocode_place":         rightsIn(agent.ScopeRoutes),
 	"resolve_user_location": rightsIn(agent.ScopeRoutes),
 
+	"list_automation_rules": rightsIn(agent.ScopeTags),
+
 	// Evaluates free conditions over the user's activities and lists the hits.
 	"dry_run_rule": rightsIn(agent.ScopeTags, agent.ScopeActivities),
 
