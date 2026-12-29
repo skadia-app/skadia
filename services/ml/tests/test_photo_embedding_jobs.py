@@ -11,6 +11,7 @@ import types
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import asyncpg
 import pytest
@@ -24,6 +25,8 @@ except ImportError:
     sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
 import nats_photo
+import nats_photo_state
+from db import ACTIVE_FILE_SQL
 from nats_runtime import MAX_RETRIES, get_metrics
 from tests.conftest import seed_user
 
@@ -134,8 +137,14 @@ def end_catch_up_after_one_pass(patch) -> None:
 
 
 async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
+    """Run an ordinary pass between scheduled retries."""
+
+    async def no_scheduled_retries(conn: asyncpg.Connection) -> set[str]:
+        return set()
+
     publisher = Publisher()
     with monkeypatch.context() as patch:
+        patch.setattr(nats_photo, "list_failed_accounts", no_scheduled_retries)
         end_catch_up_after_one_pass(patch)
         with pytest.raises(asyncio.CancelledError):
             await nats_photo._catchup_missing_embeddings(
@@ -752,20 +761,18 @@ async def test_photo_slot_expiry_naks_final_delivery_without_fake_terminal_failu
 
 @pytest.mark.asyncio
 async def test_photo_catchup_omits_quiescent_account_but_reconciles_old_running_job(photo_users):
-    from nats_photo_state import list_photo_accounts
-
     pool, users = photo_users
     await add_photo(pool, users[0], active=False)
     photo = await add_photo(pool, users[1])
     await process(pool, photo, failing_download, delivery=MAX_RETRIES)
     async with pool.acquire() as conn:
-        assert users[0] not in await list_photo_accounts(conn)
+        assert users[0] not in await nats_photo_state.list_photo_accounts(conn)
         # A now-terminal photo still belongs to a job requiring settlement.
-        assert users[1] in await list_photo_accounts(conn)
+        assert users[1] in await nats_photo_state.list_photo_accounts(conn)
         await conn.execute(
             "UPDATE background_jobs SET status='failed' WHERE user_id=$1 AND job_type='photo_clip_embed'", users[1]
         )
-        assert users[1] not in await list_photo_accounts(conn)
+        assert users[1] not in await nats_photo_state.list_photo_accounts(conn)
 
 
 @pytest.mark.asyncio
@@ -777,15 +784,19 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
         await add_photo(pool, second)
     publisher = Publisher()
     passes = []
+    other = nats_photo.PhotoCatchup()
+    other_publisher = Publisher()
 
     async def only_own_accounts(_conn):
-        return [first, second]
+        return {first, second}
 
     async def next_pass(seconds):
         assert seconds == 60
         passes.append(publisher.photos[:])
         publisher.photos.clear()
         publisher.pending = 50 if len(passes) < 4 else 0
+        if publisher.pending:
+            await other.run_pass(pool, other_publisher, await nats_photo._catchup_limit(publisher, ready))
         if len(passes) == 5:
             raise asyncio.CancelledError()
 
@@ -801,6 +812,7 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
         )
     assert [row["user_id"] for row in passes[0]] == [first] * 50
     assert passes[1:4] == [[], [], []]
+    assert other_publisher.photos == []
     assert [row["user_id"] for row in passes[4]] == [second] * 50
 
 
@@ -834,3 +846,275 @@ async def test_backlog_or_unknown_depth_pauses_only_publication(photo_users, mon
     assert publisher.photos == []
     assert (await photo_jobs(pool, users[0]))[0][1:] == ("running", 0, 1)
     assert (await photo_jobs(pool, users[1]))[0][1:] == ("completed", 1, 1)
+
+
+async def catchup_ids(pool: asyncpg.Pool, catchup: nats_photo.PhotoCatchup, limit: int = 50) -> list[str]:
+    publisher = Publisher()
+    await catchup.run_pass(pool, publisher, limit)
+    return [row["photo_id"] for row in publisher.photos]
+
+
+async def fail_photo(pool: asyncpg.Pool, user: str) -> dict:
+    photo = await add_photo(pool, user)
+    assert (await process(pool, photo, failing_download, delivery=MAX_RETRIES)).acked == 1
+    return photo
+
+
+@pytest.mark.asyncio
+async def test_startup_retries_idle_account_while_peer_drains_then_retries_daily(photo_users, monkeypatch):
+    pool, (busy, idle) = photo_users
+    now = 100.0
+    monkeypatch.setattr(nats_photo, "monotonic", lambda: now)
+    failed = await fail_photo(pool, busy)
+    pending = await add_photo(pool, busy)
+    old = await fail_photo(pool, idle)
+    await scan(pool, monkeypatch)
+    [(previous, status, *_)] = await photo_jobs(pool, idle)
+    assert status == "failed"
+    [(original, *_)] = await photo_jobs(pool, busy)
+
+    worker = nats_photo.PhotoCatchup()
+    assert set(await catchup_ids(pool, worker)) == {pending["photo_id"], old["photo_id"]}
+    assert await photo_jobs(pool, busy) == [(original, "running", 1, 2)]
+    assert (previous, "failed", 1, 1) in await photo_jobs(pool, idle)
+    assert (await process(pool, old, failing_download, delivery=MAX_RETRIES)).acked == 1
+    assert (await process(pool, pending, successful_download)).acked == 1
+    assert await catchup_ids(pool, worker) == [failed["photo_id"]]
+    jobs = await photo_jobs(pool, busy)
+    assert (original, "failed", 2, 2) in jobs
+    assert [job[1:] for job in jobs if job[0] != original] == [("running", 1, 2)]
+    assert (await process(pool, failed, successful_download)).acked == 1
+
+    now += 86399
+    assert await catchup_ids(pool, worker) == []
+    now += 1
+    assert await catchup_ids(pool, worker) == [old["photo_id"]]
+    assert (await process(pool, old, failing_download, delivery=MAX_RETRIES)).acked == 1
+    assert await catchup_ids(pool, worker) == []
+    assert await catchup_ids(pool, nats_photo.PhotoCatchup()) == [old["photo_id"]]
+
+
+@pytest.mark.asyncio
+async def test_daily_retry_cannot_starve_photo_101_after_timeouts(photo_users, monkeypatch):
+    pool, users = photo_users
+    user = users[0]
+    now = 0.0
+    monkeypatch.setattr(nats_photo, "monotonic", lambda: now)
+    photos = [await add_photo(pool, user) for _ in range(101)]
+    worker = nats_photo.PhotoCatchup()
+    assert len(await catchup_ids(pool, worker)) == 50
+    [(original, *_)] = await photo_jobs(pool, user)
+
+    async def timeout(*args, **kwargs):
+        raise TimeoutError
+
+    for photo in photos[:100]:
+        assert (await process(pool, photo, timeout, delivery=MAX_RETRIES)).acked == 1
+    now += 86401
+    assert await catchup_ids(pool, worker) == [photos[-1]["photo_id"]]
+    assert await photo_jobs(pool, user) == [(original, "running", 100, 101)]
+    assert (await process(pool, photos[-1], successful_download)).acked == 1
+    assert len(await catchup_ids(pool, worker)) == 50
+    jobs = await photo_jobs(pool, user)
+    assert (original, "failed", 101, 101) in jobs
+    assert [job[1:] for job in jobs if job[0] != original] == [("running", 1, 101)]
+    async with pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT clip_embedding IS NOT NULL FROM activity_photos WHERE id=$1", photos[-1]["photo_id"]
+        )
+
+
+@pytest.mark.asyncio
+async def test_retry_skips_disabled_archived_and_deleted_sources(photo_users):
+    pool, (user, disabled) = photo_users
+    eligible, archived, deleted = [await fail_photo(pool, user) for _ in range(3)]
+    off = await fail_photo(pool, disabled)
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE user_files SET status='archived' WHERE id=$1", archived["file_id"])
+        await conn.execute("DELETE FROM user_files WHERE id=$1", deleted["file_id"])
+        await conn.execute(
+            "UPDATE user_enrichment_settings SET enable_photo_clip_embedding=false WHERE user_id=$1", disabled
+        )
+    assert await catchup_ids(pool, nats_photo.PhotoCatchup()) == [eligible["photo_id"]]
+    async with pool.acquire() as conn:
+        errors = await conn.fetch(
+            "SELECT id::text FROM activity_photos WHERE user_id=ANY($1::uuid[]) AND clip_embedding_error IS NOT NULL",
+            [user, disabled],
+        )
+    assert {row["id"] for row in errors} == {archived["photo_id"], deleted["photo_id"], off["photo_id"]}
+
+
+@pytest.mark.asyncio
+async def test_retry_waits_for_changed_source_and_survives_busy_account(photo_users):
+    pool, users = photo_users
+    user = users[0]
+    failed = await fail_photo(pool, user)
+    changed = await fail_photo(pool, user)
+    worker = nats_photo.PhotoCatchup()
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE user_files SET updated_at=clock_timestamp() WHERE id=$1", changed["file_id"])
+        assert await catchup_ids(pool, worker) == [changed["photo_id"]]
+        assert (
+            await conn.fetchval("SELECT clip_embedding_error FROM activity_photos WHERE id=$1", changed["photo_id"])
+            == "embedding_failed"
+        )
+        assert (await process(pool, changed, successful_download)).acked == 1
+        async with conn.transaction():
+            assert await nats_photo.lock_account(conn, user, shared=True)
+            assert await asyncio.wait_for(catchup_ids(pool, worker), 2) == []
+    assert await catchup_ids(pool, worker) == [failed["photo_id"]]
+
+
+@pytest.mark.asyncio
+async def test_retry_drops_deleted_account_and_reconciles_with_zero_limit(photo_users):
+    pool, (user, deleted) = photo_users
+    photo = await fail_photo(pool, user)
+    await fail_photo(pool, deleted)
+    worker = nats_photo.PhotoCatchup()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            assert await nats_photo.lock_account(conn, deleted, shared=False)
+            assert await catchup_ids(pool, worker, 0) == []
+            assert worker.retry_due == {deleted}
+        await conn.execute("DELETE FROM users WHERE id=$1", deleted)
+    assert await catchup_ids(pool, worker) == [photo["photo_id"]]
+    assert not worker.retry_due
+
+
+def manual_retry_sql() -> str:
+    # Exercise the actual API writer, including its unordered multi-row update.
+    source = (Path(__file__).resolve().parents[2] / "api/internal/database/activity_photos.go").read_text()
+    function = source.split("func (db *DB) RetryPhotosWithoutEmbedding(", 1)[1]
+    sql = function.split("db.Pool.Query(ctx, `", 1)[1].split("`, userID)", 1)[0]
+    return sql.replace("`+ActiveFileSQL+`", ACTIVE_FILE_SQL)
+
+
+@pytest.mark.parametrize("first", ["manual", "automatic", "manual_rollback"])
+@pytest.mark.asyncio
+async def test_manual_and_automatic_retry_preserve_vectors_in_both_orders(photo_users, first):
+    pool, users = photo_users
+    user = users[0]
+    done = await add_photo(pool, user)
+    assert (await process(pool, done, successful_download)).acked == 1
+    failed = [await fail_photo(pool, user) for _ in range(3)]
+    expected = {photo["photo_id"] for photo in failed}
+    worker = nats_photo.PhotoCatchup()
+    sql = manual_retry_sql()
+    async with pool.acquire() as manual, pool.acquire() as automatic:
+        if first == "automatic":
+            async with automatic.transaction(isolation="repeatable_read"):
+                batch, settled = await nats_photo.scan_account(automatic, user, 50, retry=True)
+                assert settled and {row["photo_id"] for row in batch} == expected
+                click = asyncio.create_task(manual.fetch(sql, user, timeout=5))
+                async with asyncio.timeout(2):
+                    while not await automatic.fetchval(
+                        "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", manual.get_server_pid()
+                    ):
+                        await asyncio.sleep(0.01)
+            rows = await asyncio.wait_for(click, 2)
+        else:
+            tx = manual.transaction()
+            await tx.start()
+            try:
+                rows = await manual.fetch(sql, user, timeout=5)
+                assert await asyncio.wait_for(catchup_ids(pool, worker), 2) == []
+                assert worker.retry_due == {user}
+                # The conflict postpones the retry, not the end of the finished job.
+                assert [job[1:] for job in await photo_jobs(pool, user)] == [("failed", 4, 4)]
+            finally:
+                if first == "manual_rollback":
+                    await tx.rollback()
+                else:
+                    await tx.commit()
+        assert {str(row["id"]) for row in rows} == expected
+        assert set(await catchup_ids(pool, worker)) == expected
+        if first == "manual":
+            # The click committed new pending work before the scheduled retry could run.
+            assert worker.retry_due == {user}
+            for photo in failed:
+                assert (await process(pool, photo, successful_download)).acked == 1
+            assert await catchup_ids(pool, worker) == []
+        assert not worker.retry_due
+        assert (
+            await automatic.fetchval("SELECT clip_embedding::text FROM activity_photos WHERE id=$1", done["photo_id"])
+            == "[" + ",".join(["0.1"] * 1152) + "]"
+        )
+
+
+@pytest.mark.asyncio
+async def test_retry_conflict_with_restored_source_is_rechecked_next_pass(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await fail_photo(pool, users[0])
+    worker = nats_photo.PhotoCatchup()
+    clear = nats_photo_state._clear_failures
+
+    async def restore_before_update(conn, user):
+        async with pool.acquire() as other:
+            await other.execute(
+                "UPDATE activity_photos SET clip_embedding_error='embedding_timeout' WHERE id=$1", photo["photo_id"]
+            )
+        await clear(conn, user)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nats_photo_state, "_clear_failures", restore_before_update)
+        assert await catchup_ids(pool, worker) == []
+    assert [job[1:] for job in await photo_jobs(pool, users[0])] == [("failed", 1, 1)]
+    async with pool.acquire() as conn:
+        assert (
+            await conn.fetchval("SELECT clip_embedding_error FROM activity_photos WHERE id=$1", photo["photo_id"])
+            == "embedding_timeout"
+        )
+    assert await catchup_ids(pool, worker) == [photo["photo_id"]]
+
+
+@pytest.mark.asyncio
+async def test_two_starting_workers_defer_retry_during_inference(photo_users):
+    pool, users = photo_users
+    user = users[0]
+    failed = await fail_photo(pool, user)
+    current = await add_photo(pool, user)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def download(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return b"synthetic-image"
+
+    workers = [nats_photo.PhotoCatchup() for _ in range(2)]
+    task = asyncio.create_task(process(pool, current, download))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        async with asyncio.timeout(2):
+            assert await asyncio.gather(*(catchup_ids(pool, w) for w in workers)) == [[], []]
+        assert all(w.retry_due == {user} for w in workers)
+    finally:
+        release.set()
+        await asyncio.wait_for(task, 2)
+    assert task.result().acked == 1
+    async with pool.acquire() as conn:
+        async with conn.transaction(isolation="repeatable_read"):
+            batch, settled = await nats_photo.scan_account(conn, user, 50, retry=True)
+            assert settled and [row["photo_id"] for row in batch] == [failed["photo_id"]]
+            msg = await asyncio.wait_for(process(pool, failed, successful_download), 2)
+            assert (msg.acked, msg.naked) == (0, 1)
+        assert (await process(pool, failed, successful_download)).acked == 1
+        assert await catchup_ids(pool, workers[1]) == []
+        assert await conn.fetchval("SELECT count(clip_embedding) FROM activity_photos WHERE user_id=$1", user) == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_discovery_error_does_not_skip_jobs_or_consume_the_day(photo_users, monkeypatch):
+    pool, (user, peer) = photo_users
+    failed = await fail_photo(pool, user)
+    pending = await add_photo(pool, peer)
+    worker = nats_photo.PhotoCatchup()
+
+    async def unavailable(conn: asyncpg.Connection) -> set[str]:
+        await conn.fetchval("SELECT 1 / 0")
+        pytest.fail("expected a database error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nats_photo, "list_failed_accounts", unavailable)
+        assert await catchup_ids(pool, worker) == [pending["photo_id"]]
+    assert (await photo_jobs(pool, user))[0][1] == "failed"
+    assert set(await catchup_ids(pool, worker)) == {failed["photo_id"], pending["photo_id"]}
