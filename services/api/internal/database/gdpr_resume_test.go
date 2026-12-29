@@ -37,7 +37,7 @@ func gdprResumeFixture(t *testing.T, pool *pgxpool.Pool, deleted bool) string {
 // than leave an account that can neither be restored nor retried by the job.
 func TestPurgeDeletedUsersResumesCanceledClaimBeforeGraceExpiry(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &DB{Pool: pool}
+	db := strictDB(t)
 	id := gdprResumeFixture(t, pool, true)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -144,7 +144,7 @@ func TestDeleteUserDataSkippedClaimPreservesHealthData(t *testing.T) {
 // its original claim time is immutable.
 func TestPurgeDeletedUsersRotatesRetries(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &DB{Pool: pool}
+	db := strictDB(t)
 	ctx := t.Context()
 	recent, oldest, untried := gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true)
 	if _, err := pool.Exec(ctx, `UPDATE users SET deleted_at = now() - interval '60 days',
@@ -193,7 +193,7 @@ func TestPurgeDeletedUsersRotatesRetries(t *testing.T) {
 
 func TestPurgeDeletedUsersOrdersFirstAttempts(t *testing.T) {
 	pool := testdb.Open(t)
-	db := &DB{Pool: pool}
+	db := strictDB(t)
 	ctx := t.Context()
 	later := gdprResumeFixture(t, pool, true)
 	ids := []string{gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true)}

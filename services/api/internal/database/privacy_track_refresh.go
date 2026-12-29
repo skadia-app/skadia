@@ -73,9 +73,5 @@ func (db *DB) InsertPrivacyTrackJob(ctx context.Context, userID string) (bool, e
 }
 
 func (db *DB) EnsurePrivacyTrackJobs(ctx context.Context) (int, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "privacy_track_refreshes", privacyTrackPending, JobTypePrivacyTracks)
-	if err != nil {
-		return 0, err
-	}
-	return startUserJobs(users, func(id string) (bool, error) { return db.InsertPrivacyTrackJob(ctx, id) })
+	return db.startUserJobs(ctx, "SELECT q.user_id FROM privacy_track_refreshes q WHERE "+privacyTrackPending, JobTypePrivacyTracks)
 }

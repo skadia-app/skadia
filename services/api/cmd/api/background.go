@@ -122,7 +122,7 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).
 	if pub != nil {
 		maintenance.readinessReconcile = func(ctx context.Context) error {
-			return analytics.ReconcileReadiness(ctx, db.Pool, pub)
+			return analytics.ReconcileReadiness(ctx, db, pub)
 		}
 		maintenance.readinessInterval = analytics.LoadReconcileConfig().TickInterval
 	}

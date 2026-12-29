@@ -27,9 +27,9 @@ type fakeAdminBestEffortsDB struct {
 	completedErr  string
 }
 
-func (db *fakeAdminBestEffortsDB) ForEachUser(_ context.Context, fn func(userID string) error) error {
+func (db *fakeAdminBestEffortsDB) ForEachUser(ctx context.Context, fn func(context.Context, string) error) error {
 	for _, userID := range db.users {
-		if err := fn(userID); err != nil {
+		if err := fn(ctx, userID); err != nil {
 			return err
 		}
 	}

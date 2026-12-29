@@ -103,7 +103,7 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 	// Give the longest-waiting account the first turn. A retry waits from
 	// its last audited start, even if short job retention has already
 	// removed the tracking row. The original claim covers missing events.
-	rows, err := db.Pool.Query(ctx,
+	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Removal),
 		`SELECT id FROM users WHERE deleted_at IS NOT NULL
 		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - `+purgeGracePeriodSQL+`)
 		  ORDER BY CASE WHEN purge_started_at IS NULL THEN deleted_at + `+purgeGracePeriodSQL+`
@@ -124,19 +124,17 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 
 	var failures PurgeFailures
 	var failedAccounts int
-	for _, uid := range userIDs {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("purge of deleted users stopped: %w", err)
-		}
+	_, err = db.RunUserWork(ctx, userIDs, func(ctx context.Context, uid string) (bool, error) {
 		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// The run was canceled, which says nothing about this account.
 				// A later run rechecks any remaining claim.
 				slog.Info("GDPR purge stopped", "user_id", uid, "reason", importdiag.LogReason(ctxErr))
-				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
+				return false, ctxErr
 			}
 			if errors.Is(err, ErrPurgeSkipped) {
 				slog.Info("GDPR purge skipped (user no longer eligible, or account storage is busy)", "user_id", uid)
+				return false, nil
 			} else {
 				failedAccounts++
 				if !failures.Collect(err) {
@@ -144,8 +142,15 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 					slog.Error("GDPR purge failed", "user_id", uid, "reason", importdiag.LogReason(err))
 				}
 			}
-			// Continue with other users — don't let one failure block the rest.
 		}
+		return true, nil
+	})
+	if ctx.Err() != nil {
+		return fmt.Errorf("purge of deleted users stopped: %w", ctx.Err())
+	}
+	if err != nil {
+		slog.Error("bind scheduled purge", "reason", importdiag.LogReason(err))
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("%d account purges failed: %s. See the log for details", failedAccounts, failures.Error())

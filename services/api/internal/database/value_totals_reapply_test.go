@@ -692,7 +692,8 @@ func TestDeleteOrphanDevices_RechecksRuleDecisions(t *testing.T) {
 	e.exec(`DELETE FROM activity_sensors WHERE device_id = $1`, dev)
 	recheckDrain(e)
 
-	n, err := e.db.DeleteOrphanDevices(e.ctx)
+	db := strictDB(t)
+	n, err := db.DeleteOrphanDevices(e.ctx)
 	if err != nil || n < 1 {
 		t.Fatalf("DeleteOrphanDevices = %d, %v", n, err)
 	}
@@ -707,7 +708,7 @@ func TestDeleteOrphanDevices_RechecksRuleDecisions(t *testing.T) {
 	}
 
 	// Nothing orphaned: nothing deleted, nothing queued.
-	if n, err := e.db.DeleteOrphanDevices(e.ctx); err != nil || n != 0 {
+	if n, err := db.DeleteOrphanDevices(e.ctx); err != nil || n != 0 {
 		t.Fatalf("second cleanup = %d, %v; want 0", n, err)
 	}
 	if q := e.srCountQueue(); q != 0 {

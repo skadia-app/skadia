@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // derivedRecomputeMaxAttempts is the number of failed runs after which a
@@ -404,51 +406,51 @@ func (db *DB) CountDerivedRecompute(ctx context.Context, userID string) (int64, 
 // activities that can run and no running job of jobType (the sweep that restores a job
 // lost by a crash or a complete-vs-enqueue race).
 func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType string) ([]string, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "activity_derived_recompute_queue", derivedRecomputeReadySQL, jobType)
-	if err != nil {
-		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
-	}
-	return users, nil
+	var pending []string
+	err := db.visitMissingJobs(ctx, derivedCandidates, jobType, func(users []string) error {
+		pending = append(pending, users...)
+		return nil
+	})
+	return pending, err
 }
 
-// usersWithoutRunningJob returns, in order, the distinct users with a row
-// of the queue table that matches pending (a condition on the row q) and no
-// running job of jobType.
-func (db *DB) usersWithoutRunningJob(ctx context.Context, table, pending, jobType string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT DISTINCT q.user_id::text
-		FROM `+table+` q
-		WHERE (`+pending+`)
-		  AND NOT EXISTS (
-			SELECT 1 FROM background_jobs j
-			WHERE j.user_id = q.user_id::text
-			  AND j.job_type = $1
-			  AND j.status = 'running'
-		)
-		ORDER BY 1
-	`, jobType)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
+const derivedCandidates = "SELECT q.user_id FROM activity_derived_recompute_queue q WHERE " + derivedRecomputeReadySQL
 
-// startUserJobs calls insert for every user, in order, and returns how many
-// jobs it started (the sweep that restores a job lost by a crash or a
-// complete-vs-enqueue race). Concurrent sweeps of several processes are
-// safe: the unique running-job index lets one insert win.
-func startUserJobs(users []string, insert func(userID string) (bool, error)) (int, error) {
-	n := 0
-	for _, u := range users {
-		started, err := insert(u)
+func (db *DB) visitMissingJobs(ctx context.Context, selection, jobType string, visit func([]string) error) error {
+	return db.userPages(ctx, dbaccount.Upkeep, selection, func(users []string) error {
+		rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Jobs), `
+			SELECT u FROM unnest($1::text[]) WITH ORDINALITY AS candidates(u,pos)
+			WHERE NOT EXISTS (SELECT FROM background_jobs j
+			                  WHERE j.user_id=u AND j.job_type=$2 AND j.status='running')
+			ORDER BY pos`, users, jobType)
 		if err != nil {
-			return n, err
+			return err
 		}
-		if started {
-			n++
+		missing, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
 		}
-	}
-	return n, nil
+		return visit(missing)
+	})
+}
+
+// Recheck the same eligibility condition under the account. The insert
+// locks the account against removal and the unique index arbitrates races.
+func (db *DB) startUserJobs(ctx context.Context, selection, jobType string) (int, error) {
+	total := 0
+	err := db.visitMissingJobs(ctx, selection, jobType, func(users []string) error {
+		n, err := db.RunUserWork(ctx, users, func(account context.Context, id string) (bool, error) {
+			var due bool
+			if err := db.Pool.QueryRow(account, "SELECT EXISTS (SELECT FROM ("+selection+") candidates WHERE user_id=$1)", id).Scan(&due); err != nil || !due {
+				return false, err
+			}
+			_, started, err := db.insertUserLeaseJob(account, id, jobType)
+			return started, err
+		})
+		total += n
+		return err
+	})
+	return total, err
 }
 
 // SetLeaseJobWake installs the function that wakes this process's
@@ -484,11 +486,7 @@ var skipStreamRecomputeJobInsert func() bool
 // with queued activities that can run and no running job, and returns how many
 // it inserted (startUserJobs).
 func (db *DB) EnsureDerivedRecomputeJobs(ctx context.Context) (int, error) {
-	users, err := db.UsersWithPendingDerivedRecompute(ctx, JobTypeStreamRecompute)
-	if err != nil {
-		return 0, err
-	}
-	return startUserJobs(users, func(u string) (bool, error) { return db.InsertStreamRecomputeJob(ctx, u) })
+	return db.startUserJobs(ctx, derivedCandidates, JobTypeStreamRecompute)
 }
 
 // IsMultisportParent reports whether the activity is a multisport parent

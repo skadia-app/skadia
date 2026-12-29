@@ -16,7 +16,7 @@ import (
 )
 
 type allUsersBestEffortsDB interface {
-	ForEachUser(ctx context.Context, fn func(userID string) error) error
+	ForEachUser(ctx context.Context, fn func(context.Context, string) error) error
 	UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error
 	UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error
 	UpdateBackgroundJobMetadata(ctx context.Context, jobID string, metadata []byte) error
@@ -84,7 +84,7 @@ func runAllUsersBestEffortsRecalc(ctx context.Context, db allUsersBestEffortsDB,
 
 func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsersBestEffortsDB, svc allUsersBestEffortsService, jobID string, checkpoint allUsersBestEffortsCheckpoint) {
 	var users []string
-	iterErr := db.ForEachUser(ctx, func(userID string) error {
+	iterErr := db.ForEachUser(ctx, func(_ context.Context, userID string) error {
 		users = append(users, userID)
 		return nil
 	})

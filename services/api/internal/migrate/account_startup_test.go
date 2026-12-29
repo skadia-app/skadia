@@ -218,7 +218,7 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_modifier_sync_setting.up.sql", func(_, expected, after, roles map[string]string, owner string) {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_sweep_candidates.up.sql", func(before, expected, after, roles map[string]string, owner string) {
 		// Only the jobs role may check worker sessions and resolve document events.
 		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)", "skadia_document_source(uuid)"} {
 			expected["owner function "+signature] = owner
@@ -231,6 +231,24 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 				}
 			}
 		}
+		// Selection may see login time, queue ownership and scheduling state.
+		role := roles["upkeep"]
+		expected["purpose upkeep users"] = strings.Replace(before["purpose upkeep users"], "hotfolder_enabled)", "hotfolder_enabled,last_login_at)", 1)
+		expected["column users.last_login_at "+role+" SELECT"] = owner + " f"
+		for rel, cols := range map[string]string{"recording_groups": "id,user_id,sport_retry_at", "recording_group_members": "group_id,sport_sync", "activity_sport_changes": "activity_id,retry_at"} {
+			expected["purpose upkeep "+rel] = `{"rel": "` + rel + `", "task": "upkeep", "locks": false, "rights": "SELECT (` + cols + `)", "rows_only": null}`
+			for col := range strings.SplitSeq(cols, ",") {
+				expected["column "+rel+"."+col+" "+role+" SELECT"] = owner + " f"
+			}
+			expected["policy public."+rel+".sk_rule_upkeep"] = "{" + role + "}|ALL|PERMISSIVE|true|true"
+		}
+		// Deletion retries use the last start even after job retention expires.
+		expected["purpose removal auth_audit_log"] = `{"rel": "auth_audit_log", "task": "removal", "locks": false, "rights": "SELECT (user_id,event_type,created_at)", "rows_only": "event_type = 'gdpr_purge_started'"}`
+		for _, col := range []string{"user_id", "event_type", "created_at"} {
+			expected["column auth_audit_log."+col+" "+roles["removal"]+" SELECT"] = owner + " f"
+		}
+		const started = "(event_type = 'gdpr_purge_started'::text)"
+		expected["policy public.auth_audit_log.sk_rule_removal"] = "{" + roles["removal"] + "}|ALL|PERMISSIVE|" + started + "|" + started
 		requireSame(t, "worker grants", after, expected)
 	})
 }
