@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -156,30 +157,36 @@ func applyRouteImportModifierPatch(route *model.RouteImportData, patch sport.Mod
 
 // CreateRoute inserts a new planned route and returns its UUID.
 func (db *DB) CreateRoute(ctx context.Context, route *model.PlannedRoute) (string, error) {
-	return db.createRouteOn(ctx, db.Pool, route, normalizePlannedRouteSportTuple)
+	if routing.HasGPXOriginal(route.Segments) {
+		return "", routing.ErrGPXOriginal
+	}
+	return db.createRouteOn(ctx, db.Pool, route, normalizePlannedRouteSportTuple, routeSource{})
 }
 
 // CreateRouteTx inserts a planned route using an existing transaction.
 func (db *DB) CreateRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute) (string, error) {
-	return db.createRouteOn(ctx, tx, route, normalizePlannedRouteSportTuple)
+	if routing.HasGPXOriginal(route.Segments) {
+		return "", routing.ErrGPXOriginal
+	}
+	return db.createRouteOn(ctx, tx, route, normalizePlannedRouteSportTuple, routeSource{})
 }
 
 // copyRouteTx creates a route from a stored one, whose sport may still be open.
 func (db *DB) copyRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute) (string, error) {
-	return db.createRouteOn(ctx, tx, route, normalizeStoredRouteSportTuple)
+	if routing.HasGPXOriginal(route.Segments) {
+		if err := routing.NormalizeGPXMetadata(route); err != nil {
+			return "", fmt.Errorf("%w: %v", ErrRoutePublicationValidation, err)
+		}
+	}
+	return db.createRouteOn(ctx, tx, route, normalizeStoredRouteSportTuple, routeSource{})
 }
 
 type routeSportNormalizer func(sportType string, subType *string) (string, *string, sport.ModifierPatch, error)
 
-func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.PlannedRoute, normalizeSport routeSportNormalizer) (string, error) {
-	sportType, subType, patch, err := normalizeSport(route.SportType, route.SubType)
-	if err != nil {
-		return "", fmt.Errorf("normalize route sport tuple: %w", err)
+func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.PlannedRoute, normalizeSport routeSportNormalizer, source routeSource) (string, error) {
+	if err := normalizeRouteSport(route, normalizeSport); err != nil {
+		return "", err
 	}
-	route.SportType = sportType
-	route.SubType = subType
-	applyPlannedRouteModifierPatch(route, patch)
-
 	waypointsJSON, err := json.Marshal(route.Waypoints)
 	if err != nil {
 		return "", fmt.Errorf("marshal waypoints: %w", err)
@@ -189,10 +196,42 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 		return "", fmt.Errorf("marshal segments: %w", err)
 	}
 
+	return insertPlannedRoute(ctx, q, route, waypointsJSON, segmentsJSON, source)
+}
+
+// NormalizeNewRouteSport applies the selectable sport and modifier rules before
+// request validation and before persistence.
+func NormalizeNewRouteSport(route *model.PlannedRoute) error {
+	return normalizeRouteSport(route, normalizePlannedRouteSportTuple)
+}
+
+func normalizeRouteSport(route *model.PlannedRoute, normalize routeSportNormalizer) error {
+	sportType, subType, patch, err := normalize(route.SportType, route.SubType)
+	if err != nil {
+		return fmt.Errorf("normalize route sport tuple: %w", err)
+	}
+	route.SportType, route.SubType = sportType, subType
+	applyPlannedRouteModifierPatch(route, patch)
+	return nil
+}
+
+// Source identity is supplied separately so ordinary writes and copies never
+// inherit an import key from a route payload.
+type routeSource struct {
+	platform, id, url      *string
+	imported, skipConflict bool
+}
+
+func insertPlannedRoute(ctx context.Context, q Querier, route *model.PlannedRoute, waypointsJSON, segmentsJSON []byte, source routeSource) (string, error) {
 	schemaVersion := t0SchemaVersion(route.Segments, route.ElevationProfile)
 
+	conflict := ""
+	if source.skipConflict {
+		conflict = ` ON CONFLICT (user_id, source_platform, source_id)
+			WHERE source_platform IS NOT NULL AND source_id IS NOT NULL DO NOTHING`
+	}
 	var id string
-	err = q.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		INSERT INTO planned_routes (
 			user_id, name, description, sport_type, sub_type,
 			is_electric, is_indoor, is_virtual, is_commute,
@@ -201,7 +240,7 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 			total_distance_m, total_elevation_gain, total_elevation_loss,
 			estimated_time_min, time_override, auto_tag,
 			elevation_profile, enrichment, routing_engine,
-			route_schema_version
+			route_schema_version, source_platform, source_id, source_url, geometry_hash
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
@@ -210,9 +249,8 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 			$15, $16, $17,
 			$18, $19, $20,
 			$21, $22, $23,
-			$24
-		)
-		RETURNING id, version
+			$24, $25, $26, $27, CASE WHEN $28 THEN `+routeGeometryHash("$12")+` END
+		)`+conflict+` RETURNING id, version
 	`,
 		route.UserID, route.Name, route.Description, route.SportType, route.SubType,
 		route.IsElectric, route.IsIndoor, route.IsVirtual, route.IsCommute,
@@ -221,7 +259,7 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 		route.TotalDistanceM, route.TotalElevationGain, route.TotalElevationLoss,
 		route.EstimatedTimeMin, route.TimeOverride, route.AutoTag,
 		route.ElevationProfile, route.Enrichment, route.RoutingEngine,
-		schemaVersion,
+		schemaVersion, source.platform, source.id, source.url, source.imported,
 	).Scan(&id, &route.Version)
 	if err != nil {
 		return "", fmt.Errorf("create route: %w", err)
@@ -294,6 +332,18 @@ func getRoute(ctx context.Context, q Querier, id, userID string) (*model.Planned
 	}
 	if err := json.Unmarshal(segmentsJSON, &route.Segments); err != nil {
 		return nil, fmt.Errorf("unmarshal segments: %w", err)
+	}
+	// ST_AsGeoJSON rounds coordinates. A metadata edit or fork must never
+	// feed this rounded copy back into the stored line.
+	if routing.HasGPXOriginal(route.Segments) {
+		line, err := routing.StoredLine(route, nil)
+		if err != nil || len(line) < 2 {
+			return nil, routing.ErrGPXOriginal
+		}
+		route.GeometryGeoJSON, err = routing.LineJSON(line)
+		if err != nil {
+			return nil, err
+		}
 	}
 	photos, err := getRoutePhotos(ctx, q, route.ID, userID)
 	if err != nil {
@@ -398,28 +448,55 @@ func listRoutes(ctx context.Context, q Querier, userID string, limit, offset int
 	return routes, nil
 }
 
-// UpdateRoute updates all mutable fields of a planned route.
-// Ownership is enforced via WHERE user_id = $2.
-//
-// Optimistic concurrency: when expectedVersion > 0 the WHERE clause adds
-// `version = expectedVersion`. A RowsAffected = 0 result then has two
-// possible causes — wrong owner / missing row, or version mismatch — which
-// the function disambiguates with a follow-up ownership probe so the
-// handler can return 404 vs. 412 correctly.
-//
-// Pass expectedVersion = 0 to skip the version check (legacy callers that
-// never observed an ETag) — the row is updated unconditionally.
-//
-// On success, route.Version is updated to the new (incremented) value.
-func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expectedVersion int64) error {
-	sportType, subType, patch, err := normalizeStoredRouteSportTuple(route.SportType, route.SubType)
-	if err != nil {
-		return fmt.Errorf("normalize route sport tuple: %w", err)
-	}
-	route.SportType = sportType
-	route.SubType = subType
-	applyPlannedRouteModifierPatch(route, patch)
+var ErrRouteVersionRequired = errors.New("If-Match is required for a route with GPX originals")
 
+// EditRoute binds the read, version check, validation and write to the same
+// account and row. On a stale version it returns the current route unchanged.
+func (db *DB) EditRoute(ctx context.Context, id, userID string, expectedVersion int64, edit func(*model.PlannedRoute) error) (*model.PlannedRoute, error) {
+	var current *model.PlannedRoute
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		var version int64
+		if err := tx.QueryRow(ctx, `SELECT version FROM planned_routes WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&version); err != nil {
+			return err
+		}
+		var err error
+		current, err = getRoute(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		if expectedVersion > 0 && version != expectedVersion {
+			return ErrVersionMismatch
+		}
+		if expectedVersion == 0 && routing.HasGPXOriginal(current.Segments) {
+			return ErrRouteVersionRequired
+		}
+		if err := edit(current); err != nil {
+			return err
+		}
+		return updateRouteTx(ctx, tx, current, version)
+	})
+	return current, err
+}
+
+// UpdateRoute is the full replacement path for ordinary, unprotected routes.
+func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expectedVersion int64) error {
+	updated, err := db.EditRoute(ctx, route.ID, route.UserID, expectedVersion, func(current *model.PlannedRoute) error {
+		if routing.HasGPXOriginal(current.Segments) || routing.HasGPXOriginal(route.Segments) {
+			return routing.ErrGPXOriginal
+		}
+		*current = *route
+		return nil
+	})
+	if err == nil {
+		*route = *updated
+	}
+	return err
+}
+
+func updateRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute, expectedVersion int64) error {
+	if err := normalizeRouteSport(route, normalizeStoredRouteSportTuple); err != nil {
+		return err
+	}
 	waypointsJSON, err := json.Marshal(route.Waypoints)
 	if err != nil {
 		return fmt.Errorf("marshal waypoints: %w", err)
@@ -431,9 +508,6 @@ func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expect
 
 	schemaVersion := t0SchemaVersion(route.Segments, route.ElevationProfile)
 
-	// Build the WHERE-clause tail conditionally so the legacy path (no
-	// ETag) keeps the previous semantics exactly.
-	whereTail := ""
 	args := []any{
 		route.ID, route.UserID,
 		route.Name, route.Description, route.SportType, route.SubType,
@@ -443,13 +517,8 @@ func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expect
 		route.TotalDistanceM, route.TotalElevationGain, route.TotalElevationLoss,
 		route.EstimatedTimeMin, route.TimeOverride, route.AutoTag,
 		route.ElevationProfile, route.Enrichment, route.RoutingEngine,
-		schemaVersion,
+		schemaVersion, expectedVersion,
 	}
-	if expectedVersion > 0 {
-		whereTail = " AND version = $26"
-		args = append(args, expectedVersion)
-	}
-
 	query := `
 		UPDATE planned_routes SET
 			name               = $3,
@@ -476,33 +545,13 @@ func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expect
 			routing_engine     = $24,
 			route_schema_version = $25,
 			version            = version + 1
-		WHERE id = $1 AND user_id = $2` + whereTail + `
+		WHERE id = $1 AND user_id = $2 AND version = $26
 		RETURNING version
 	`
 
 	var newVersion int64
-	err = db.Pool.QueryRow(ctx, query, args...).Scan(&newVersion)
+	err = tx.QueryRow(ctx, query, args...).Scan(&newVersion)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Disambiguate version-mismatch from missing/foreign row when
-			// the optimistic path is in use. Without the probe a stale ETag
-			// would surface as 404 and confuse the client.
-			if expectedVersion > 0 {
-				var dummy string
-				probeErr := db.Pool.QueryRow(ctx,
-					`SELECT id FROM planned_routes WHERE id = $1 AND user_id = $2`,
-					route.ID, route.UserID,
-				).Scan(&dummy)
-				if probeErr == nil {
-					return ErrVersionMismatch
-				}
-				if errors.Is(probeErr, pgx.ErrNoRows) {
-					return pgx.ErrNoRows
-				}
-				return fmt.Errorf("update route ownership probe: %w", probeErr)
-			}
-			return pgx.ErrNoRows
-		}
 		return fmt.Errorf("update route: %w", err)
 	}
 	route.Version = newVersion
@@ -530,6 +579,8 @@ func (db *DB) DeleteRoute(ctx context.Context, id, userID string) error {
 // route_schema_version is copied from the source row: a Pre-T0 duplicate remains
 // Pre-T0 (triggering migration on next load) rather than being silently promoted.
 func (db *DB) DuplicateRoute(ctx context.Context, id, userID string) (string, error) {
+	const suffix = " (Kopie)"
+	stemLimit := routing.MaxGPXNameRunes - utf8.RuneCountInString(suffix)
 	var newID string
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO planned_routes (
@@ -542,7 +593,12 @@ func (db *DB) DuplicateRoute(ctx context.Context, id, userID string) (string, er
 			route_schema_version
 		)
 		SELECT
-			user_id, name || ' (Kopie)', description, sport_type, sub_type,
+			user_id,
+			CASE WHEN char_length(name) > $3::int AND segments @> '[{"gpx_original":true}]'::jsonb
+				THEN left(name, $3 - 1) || '…'
+				ELSE name
+			END || $4::text,
+			description, sport_type, sub_type,
 			is_electric, is_indoor, is_virtual, is_commute, difficulty,
 			profile, geometry, waypoints, segments,
 			total_distance_m, total_elevation_gain, total_elevation_loss,
@@ -552,7 +608,7 @@ func (db *DB) DuplicateRoute(ctx context.Context, id, userID string) (string, er
 		FROM planned_routes
 		WHERE id = $1 AND user_id = $2
 		RETURNING id
-	`, id, userID).Scan(&newID)
+	`, id, userID, stemLimit, suffix).Scan(&newID)
 	if err != nil {
 		return "", fmt.Errorf("duplicate route: %w", err)
 	}
@@ -574,17 +630,20 @@ func countRoutes(ctx context.Context, q Querier, userID string, filter RouteList
 	return count, nil
 }
 
-// GetRouteTags returns all tags assigned to the given route.
-// Ownership is enforced implicitly: only the route owner can call handlers that
-// call this function (ownership checked in the handler layer via GetRoute).
-func (db *DB) GetRouteTags(ctx context.Context, routeID string) ([]model.Tag, error) {
-	rows, err := db.Pool.Query(ctx, `
+// GetRouteTags returns an account's current assignments for this route.
+func (db *DB) GetRouteTags(ctx context.Context, routeID, userID string) ([]model.Tag, error) {
+	return getRouteTags(ctx, db.Pool, routeID, userID)
+}
+
+func getRouteTags(ctx context.Context, q Querier, routeID, userID string) ([]model.Tag, error) {
+	rows, err := q.Query(ctx, `
 		SELECT `+tagSelectColsAliased("t")+`
 		FROM tags t
 		JOIN route_tags rt ON rt.tag_id = t.id
-		WHERE rt.route_id = $1
+		JOIN planned_routes r ON r.id = rt.route_id AND r.user_id = t.user_id
+		WHERE rt.route_id = $1 AND r.user_id = $2
 		ORDER BY t.name ASC
-	`, routeID)
+	`, routeID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get route tags: %w", err)
 	}
@@ -625,18 +684,25 @@ func (db *DB) SetRouteTags(ctx context.Context, routeID, userID string, tagIDs [
 		return fmt.Errorf("set route tags delete: %w", err)
 	}
 
-	// Insert the new set — only tags belonging to the user are accepted.
-	for _, tagID := range tagIDs {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO route_tags (route_id, tag_id)
-			SELECT $1, id FROM tags WHERE id = $2 AND user_id = $3
-			ON CONFLICT DO NOTHING
-		`, routeID, tagID, userID); err != nil {
-			return fmt.Errorf("set route tags insert %s: %w", tagID, err)
-		}
+	if _, err := insertRouteTagsTx(ctx, tx, routeID, userID, tagIDs); err != nil {
+		return err
 	}
-
 	return tx.Commit(ctx)
+}
+
+func insertRouteTagsTx(ctx context.Context, tx pgx.Tx, routeID, userID string, tagIDs []string) (int64, error) {
+	if len(tagIDs) == 0 {
+		return 0, nil
+	}
+	result, err := tx.Exec(ctx, `
+		INSERT INTO route_tags (route_id, tag_id)
+		SELECT $1, id FROM tags WHERE id = ANY($2::uuid[]) AND user_id = $3
+		ORDER BY id ON CONFLICT DO NOTHING
+	`, routeID, tagIDs, userID)
+	if err != nil {
+		return 0, fmt.Errorf("insert route tags: %w", err)
+	}
+	return result.RowsAffected(), nil
 }
 
 // AssignRouteTag adds a single tag to a route.
@@ -768,17 +834,19 @@ func (db *DB) CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, userID, g
 	return &id, nil
 }
 
+const routeCandidateArea = `WHERE user_id = $1
+		   AND ST_Intersects(
+		       ST_Expand(ST_GeomFromGeoJSON($2)::geometry, 0.01),
+		       geometry
+		   )`
+
 // FindRouteCandidatesByBBox finds routes in the bounding box of a given geometry for Hausdorff comparison.
 func (db *DB) FindRouteCandidatesByBBox(ctx context.Context, userID string, geojson string) ([]PlannedRouteCandidate, error) {
 	rows, err := db.Pool.Query(ctx,
 		`SELECT id, name, total_distance_m,
 		        ST_AsGeoJSON(geometry) AS geojson
 		 FROM planned_routes
-		 WHERE user_id = $1
-		   AND ST_Intersects(
-		       ST_Expand(ST_GeomFromGeoJSON($2)::geometry, 0.01),
-		       geometry
-		   )`,
+		 `+routeCandidateArea,
 		userID, geojson,
 	)
 	if err != nil {
@@ -815,46 +883,19 @@ func (db *DB) createRouteFromImport(ctx context.Context, userID string, r *model
 	if r.SegmentsJSON != "" && r.SegmentsJSON != "[]" {
 		_ = json.Unmarshal([]byte(r.SegmentsJSON), &segs) // best-effort; invalid JSON → empty slice → v=0
 	}
-	schemaVersion := t0SchemaVersion(segs, r.ElevationProfile)
-	conflict := ""
-	if skipSourceConflict {
-		conflict = ` ON CONFLICT (user_id, source_platform, source_id)
-			WHERE source_platform IS NOT NULL AND source_id IS NOT NULL DO NOTHING`
+	if routing.HasGPXOriginal(segs) {
+		return "", routing.ErrGPXOriginal
 	}
-
-	var id string
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO planned_routes (
-			user_id, name, description, sport_type, sub_type,
-			is_electric, is_indoor, is_virtual, is_commute,
-			profile,
-			geometry, waypoints, segments,
-			total_distance_m, total_elevation_gain, total_elevation_loss,
-			source_platform, source_id, source_url,
-			geometry_hash,
-			route_schema_version
-		) VALUES (
-			$1, $2, $3, $4, $5,
-			$6, $7, $8, $9,
-			$10,
-			ST_Force2D(ST_GeomFromGeoJSON($11)), $12, $13,
-			$14, $15, $16,
-			$17, $18, $19,
-			`+routeGeometryHash("$11")+`,
-			$20
-		)`+conflict+` RETURNING id`,
-		userID, r.Name, r.Description, r.SportType, r.SubType,
-		r.IsElectric, r.IsIndoor, r.IsVirtual, r.IsCommute,
-		r.Profile,
-		r.GeometryGeoJSON, r.WaypointsJSON, r.SegmentsJSON,
-		r.TotalDistanceM, r.TotalElevationGain, r.TotalElevationLoss,
-		r.SourcePlatform, r.SourceID, r.SourceURL,
-		schemaVersion,
-	).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("create route from import: %w", err)
+	route := &model.PlannedRoute{
+		UserID: userID, Name: r.Name, Description: r.Description, SportType: r.SportType, SubType: r.SubType,
+		IsElectric: r.IsElectric, IsIndoor: r.IsIndoor, IsVirtual: r.IsVirtual, IsCommute: r.IsCommute,
+		Profile: r.Profile, GeometryGeoJSON: r.GeometryGeoJSON, Segments: segs,
+		TotalDistanceM: r.TotalDistanceM, TotalElevationGain: r.TotalElevationGain, TotalElevationLoss: r.TotalElevationLoss,
+		ElevationProfile: r.ElevationProfile,
 	}
-	return id, nil
+	return insertPlannedRoute(ctx, db.Pool, route, []byte(r.WaypointsJSON), []byte(r.SegmentsJSON), routeSource{
+		platform: r.SourcePlatform, id: r.SourceID, url: r.SourceURL, imported: true, skipConflict: skipSourceConflict,
+	})
 }
 
 // GetKnownKomootRouteIDs returns the set of Komoot tour IDs already imported as

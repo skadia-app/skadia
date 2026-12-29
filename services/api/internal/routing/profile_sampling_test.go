@@ -21,6 +21,7 @@ func TestProfileSampleBoundariesAndGaps(t *testing.T) {
 		{"interpolated", []ElevationPoint{p(0, -10), p(20, 30)}, 5, 0, true},
 		{"left gap", []ElevationPoint{{DistM: 0}, p(20, 30)}, 5, 0, false},
 		{"right gap", []ElevationPoint{p(0, 10), {DistM: 20}}, 5, 0, false},
+		{"sea level before gap", []ElevationPoint{p(0, 10), p(10, 0), {DistM: 20}}, 10, 0, true},
 		{"between known and missing", []ElevationPoint{p(0, 10), p(10, 20), {DistM: 20}}, 15, 0, false},
 		{"first duplicate", []ElevationPoint{p(0, 10), p(0, 20), p(10, 30)}, 0, 10, true},
 		{"interior duplicate", []ElevationPoint{p(0, 10), p(10, 20), p(10, 30), p(20, 40)}, 10, 30, true},

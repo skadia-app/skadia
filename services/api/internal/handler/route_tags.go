@@ -40,7 +40,7 @@ func (h *Handler) SetRouteTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tags, err := h.DB.GetRouteTags(r.Context(), routeID)
+	tags, err := h.DB.GetRouteTags(r.Context(), routeID, userID)
 	if err != nil {
 		slog.Error("set route tags: get tags failed", "route_id", routeID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read updated tags", r.URL.Path)

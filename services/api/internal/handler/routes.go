@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routefilter"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -280,8 +281,12 @@ func (h *Handler) CreateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if routing.HasGPXOriginal(route.Segments) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "original sections require GPX import", r.URL.Path)
+		return
+	}
 	route.UserID = userID
-	if err := normalizeRouteSportForRequest(&route); err != nil {
+	if err := database.NormalizeNewRouteSport(&route); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
@@ -443,6 +448,10 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20)) // 16 MiB cap
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Content Too Large", "route body too large", r.URL.Path)
+		return
+	}
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to read body", r.URL.Path)
 		return
@@ -454,37 +463,6 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch existing route (also enforces ownership — returns ErrNoRows for
-	// other users or missing rows, mapped to 404 without leaking existence).
-	existing, err := h.DB.GetRoute(r.Context(), id, userID)
-	if httputil.HandleDBErr(w, r, err, "route not found", "id", id, "user_id", userID) {
-		return
-	}
-
-	sportWasOpen := existing.SportType == sport.UnknownSportType
-	if err := applyRoutePatch(existing, fields); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	// An imported route whose sport is still open stays editable. A known sport
-	// cannot be opened again.
-	if !sportWasOpen || sport.CanonicalSportTypeID(existing.SportType) != sport.UnknownSportType {
-		if err := normalizeRouteSportForRequest(existing); err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-			return
-		}
-	}
-
-	// IDs are never patchable — reassert from URL/context for UpdateRoute's
-	// WHERE id = $1 AND user_id = $2 clause.
-	existing.ID = id
-	existing.UserID = userID
-
-	// Optimistic-concurrency: parse If-Match.
-	//   absent   → legacy silent-overwrite path (backwards compat; emits Warn)
-	//   valid    → concurrency check; ErrVersionMismatch → 412
-	//   malformed → 400 so that a buggy proxy injecting a broken header does
-	//               not silently disable the guard
 	expectedVersion, ifMatchState := parseIfMatchVersion(r.Header.Get("If-Match"))
 	switch ifMatchState {
 	case ifMatchAbsent:
@@ -495,20 +473,27 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.DB.UpdateRoute(r.Context(), existing, expectedVersion)
-	if errors.Is(err, database.ErrVersionMismatch) {
-		// 412 body carries the current resource state so the client can
-		// diff/merge or reload without an extra GET roundtrip. Same shape
-		// as GET /routes/{id}.
-		current, getErr := h.DB.GetRoute(r.Context(), id, userID)
-		if getErr != nil {
-			// Race: row was deleted between the failed UPDATE and the
-			// follow-up GET. Surface as 404 — the entity is genuinely gone.
-			httputil.HandleDBErr(w, r, getErr, "route not found", "id", id)
-			return
-		}
-		w.Header().Set("ETag", routeETag(current.Version))
-		httputil.WriteJSON(w, http.StatusPreconditionFailed, current)
+	var invalid error
+	existing, err := h.DB.EditRoute(r.Context(), id, userID, expectedVersion, func(current *model.PlannedRoute) error {
+		invalid = patchPlannedRoute(current, fields)
+		return invalid
+	})
+	switch {
+	case errors.Is(err, database.ErrVersionMismatch):
+		w.Header().Set("ETag", routeETag(existing.Version))
+		httputil.WriteJSON(w, http.StatusPreconditionFailed, existing)
+		return
+	case errors.Is(err, database.ErrRouteVersionRequired):
+		httputil.WriteError(w, http.StatusPreconditionRequired, "Precondition Required", err.Error(), r.URL.Path)
+		return
+	case errors.Is(err, errGPXEditVersion), errors.Is(err, routing.ErrGPXOriginal), errors.Is(err, routing.ErrGPXReplacement):
+		httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
+		return
+	case errors.Is(err, routing.ErrGPXSize):
+		httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Content Too Large", err.Error(), r.URL.Path)
+		return
+	case invalid != nil:
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", invalid.Error(), r.URL.Path)
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "route not found", "id", id) {
@@ -517,30 +502,6 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("ETag", routeETag(existing.Version))
 	httputil.WriteJSON(w, http.StatusOK, existing)
-}
-
-func normalizeRouteSportForRequest(route *model.PlannedRoute) error {
-	rawSubType := ""
-	if route.SubType != nil {
-		rawSubType = *route.SubType
-	}
-	tuple, patch, err := sport.NormalizeSelectableSportTuple(route.SportType, rawSubType)
-	if err != nil {
-		return err
-	}
-	route.SportType = tuple.SportType
-	if tuple.SubType == "" {
-		route.SubType = nil
-	} else {
-		route.SubType = &tuple.SubType
-	}
-	if patch.IsElectric != nil && *patch.IsElectric {
-		route.IsElectric = true
-	}
-	if patch.IsIndoor != nil && *patch.IsIndoor {
-		route.IsIndoor = true
-	}
-	return nil
 }
 
 func parseRouteModifierFilters(r *http.Request) sport.ModifierFilters {
@@ -809,8 +770,7 @@ func (h *Handler) ForkRoute(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusPreconditionFailed, "Precondition Failed", "route version changed", r.URL.Path)
 		return
 	}
-	if errors.Is(err, database.ErrRoutePublicationConflict) {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "operation_id was already used with different input", r.URL.Path)
+	if writeRelationshipError(w, r, err) {
 		return
 	}
 	if httputil.HandleDBErr(w, r, err, "route not found", "id", routeID, "user_id", userID) {
