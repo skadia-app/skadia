@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // lockTagWithModifiersTx locks tagID together with all 4 registry-backed system
@@ -150,7 +152,7 @@ func (db *DB) applyModifierFlagToActivities(
 		return nil, nil, nil, fmt.Errorf("lock modifier tags: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_system_modifier_tag_sync = 'true'`); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "skadia.skip_system_modifier_tag_sync", "true"); err != nil {
 		return nil, nil, nil, fmt.Errorf("set skip flag: %w", err)
 	}
 

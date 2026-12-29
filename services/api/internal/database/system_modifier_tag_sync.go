@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // systemModifierTagSyncQuerier is the minimal pgx surface tx-aware methods
@@ -174,7 +176,7 @@ func (db *DB) withSystemModifierTagSyncSuspended(
 	}
 
 	gateStart = time.Now()
-	if _, e := tx.Exec(ctx, `SET LOCAL skadia.skip_system_modifier_tag_sync = 'true'`); e != nil {
+	if e := dbaccount.SetLocal(ctx, tx, "skadia.skip_system_modifier_tag_sync", "true"); e != nil {
 		err = fmt.Errorf("set skip flag: %w", e)
 		return err
 	}

@@ -75,6 +75,10 @@ func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verif
 		}
 	}
 	install()
+	modifierSync := func() map[string]string {
+		return textRows(t, pool, "SELECT proname,pg_get_functiondef(oid) FROM pg_proc WHERE oid='public.skadia_resync_system_modifier_tags(uuid[])'::regprocedure")
+	}
+	definition := modifierSync()
 	before := startupGrants(t, pool)
 	rules := ruleSnapshot(t, pool)
 	for _, m := range all[start : end+1] {
@@ -98,6 +102,7 @@ func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verif
 		}
 		execRuleSQL(t, pool, string(down))
 	}
+	requireSame(t, "modifier sync after rollback", modifierSync(), definition)
 	requireSame(t, "rollback before installation", startupGrants(t, pool), before)
 	execRuleSQL(t, pool, "UPDATE schema_migrations SET version=$1", all[start-1].version)
 	install()
@@ -213,7 +218,7 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_document_source.up.sql", func(_, expected, after, roles map[string]string, owner string) {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_modifier_sync_setting.up.sql", func(_, expected, after, roles map[string]string, owner string) {
 		// Only the jobs role may check worker sessions and resolve document events.
 		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)", "skadia_document_source(uuid)"} {
 			expected["owner function "+signature] = owner
