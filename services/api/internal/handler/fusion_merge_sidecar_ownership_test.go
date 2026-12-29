@@ -51,10 +51,7 @@ func (m fusionSidecarShadowFS) DeleteCompanionAt(_ context.Context, path string)
 func newFusionSidecarFixture(t *testing.T) (sportFlowFixture, fusionSidecarShadowFS) {
 	t.Helper()
 	f := newEditWindowFixture(t)
-	sfs := fusionSidecarShadowFS{
-		sportFlowShadowFS: f.fs,
-		pool:              f.pool,
-	}
+	sfs := fusionSidecarShadowFS{f.h.ShadowFS.(editWindowShadowFS)}
 	f.h.ShadowFS = sfs
 	return f, sfs
 }
@@ -361,10 +358,12 @@ func TestEditorSidecarOwnership_LegacySharedSidecarProtected(t *testing.T) {
 	}
 	f.putDraft(t, srcA, []editor.Edit{{Type: "smooth_hr", Timestamp: &mergedTS}})
 	newSrcSidecarID := sidecarFileIDFor(t, f, srcA)
-	if newSrcSidecarID == "" || newSrcSidecarID == srcSidecarID {
-		t.Fatalf("owner srcA expected replaced sidecar_file_id, got %q (old=%q)", newSrcSidecarID, srcSidecarID)
+	if newSrcSidecarID != srcSidecarID || sidecarFileIDFor(t, f, mergedApply) != srcSidecarID {
+		t.Fatal("saving the owner's edits removed a shared file reference")
 	}
-	assertBlobDeleted(t, sfs, srcSidecarID)
+	if draft := f.getEditDraft(t, srcA); len(draft.Edits) != 1 {
+		t.Fatalf("owner edits were not updated: %+v", draft.Edits)
+	}
 	assertBlobExists(t, sfs, newSrcSidecarID)
 }
 

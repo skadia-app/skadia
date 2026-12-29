@@ -28,13 +28,24 @@ import (
 // user_files row the activity's sidecar_file_id points at.
 type editWindowShadowFS struct {
 	sportFlowShadowFS
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	edits *shadowfs.UnifiedShadowFS
 }
 
 func (m editWindowShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
 	raw, err := io.ReadAll(data)
 	if err != nil {
 		return shadowfs.FileRecord{}, err
+	}
+	if entry.LinkActivityEdits {
+		rec, err := m.edits.Put(ctx, entry, bytes.NewReader(raw))
+		if err != nil {
+			return shadowfs.FileRecord{}, err
+		}
+		m.mu.Lock()
+		m.blobs[rec.ID] = raw
+		m.mu.Unlock()
+		return rec, nil
 	}
 	id := uuid.NewString()
 	if _, err := m.pool.Exec(ctx, `
@@ -65,7 +76,9 @@ func (m editWindowShadowFS) Delete(ctx context.Context, _, fileID string) error 
 func newEditWindowFixture(t *testing.T) sportFlowFixture {
 	t.Helper()
 	f := newSportFlowFixture(t)
-	f.h.ShadowFS = editWindowShadowFS{sportFlowShadowFS: f.fs, pool: f.pool}
+	base := t.TempDir()
+	f.h.ShadowFS = editWindowShadowFS{sportFlowShadowFS: f.fs, pool: f.pool,
+		edits: shadowfs.NewUnifiedShadowFS(f.pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")}
 	return f
 }
 

@@ -24,7 +24,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-// GetActivityEdits loads the edit sidecar for an activity from S3.
+// GetActivityEdits loads the edit sidecar for an activity.
 //
 // GET /api/v1/activities/{id}/edits
 func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +46,7 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sidecar, _, _, err := h.loadEditDraft(r.Context(), userID, activityID)
+	sidecar, _, err := h.loadEditDraft(r.Context(), userID, activityID)
 	if err != nil {
 		slog.Error("editor: load edit sidecar failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
@@ -96,7 +96,7 @@ type editTimeRange struct {
 	To   *time.Time `json:"to,omitempty"`
 }
 
-// PutActivityEdits saves the edit sidecar for an activity to S3.
+// PutActivityEdits saves the edit sidecar for an activity.
 //
 // PUT /api/v1/activities/{id}/edits
 func (h *Handler) PutActivityEdits(w http.ResponseWriter, r *http.Request) {
@@ -138,15 +138,8 @@ func (h *Handler) PutActivityEdits(w http.ResponseWriter, r *http.Request) {
 		sidecar.CreatedAt = time.Now()
 	}
 
-	raw, err := json.Marshal(&sidecar)
-	if err != nil {
-		slog.Error("editor: marshal sidecar failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to encode sidecar", r.URL.Path)
-		return
-	}
-
 	// Serialize sidecar updates against concurrent edits, discards, and deletes
-	// of the same activity so an upsert cannot race with a pending sidecar delete.
+	// of the same activity so a save cannot race with a pending sidecar delete.
 	unlock, lockErr := h.DB.AcquireActivityPostProcessLock(r.Context(), activityID)
 	if lockErr != nil {
 		slog.Error("editor: acquire activity lock failed", "id", activityID, "error", lockErr)
@@ -155,56 +148,26 @@ func (h *Handler) PutActivityEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 
-	// Resolve existing owned sidecar_file_id so we only delete this activity's
-	// own previous sidecar before writing the new one.
-	oldSidecarFileID, err := ownedEditSidecarFileID(r.Context(), h.DB.Pool, userID, activityID)
-	if err != nil {
-		slog.Error("editor: resolve old sidecar failed", "id", activityID, "error", err)
+	if err := h.saveEditSidecar(r.Context(), userID, &sidecar); err != nil {
+		slog.Error("editor: save sidecar failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to store edit sidecar", r.URL.Path)
 		return
 	}
-
-	// Delete the previous sidecar file to avoid orphans.
-	if oldSidecarFileID != "" {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, oldSidecarFileID); delErr != nil {
-			slog.Warn("editor: ShadowFS.Delete old sidecar failed", "id", activityID, "file_id", oldSidecarFileID, "error", delErr)
-		}
-	}
-	fileName := fmt.Sprintf("%s.edits.json", activityID)
-	rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-		UserID:      userID,
-		FileType:    "edit",
-		ContentType: "application/json",
-		FileName:    fileName,
-		SizeBytes:   int64(len(raw)),
-		ParentType:  new("activity"),
-		ParentID:    &activityID,
-	}, bytes.NewReader(raw))
-	if putErr != nil {
-		slog.Error("editor: ShadowFS.Put sidecar failed", "id", activityID, "error", putErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to store edit sidecar", r.URL.Path)
-		return
-	}
-	sidecarFileID := rec.ID
-
-	// Mark activity as having edits and link sidecar file.
-	_, err = h.DB.Pool.Exec(r.Context(),
-		`UPDATE activities SET has_edits = true WHERE id = $1 AND user_id = $2`,
-		activityID, userID,
-	)
-	if err != nil {
-		slog.Warn("editor: failed to set has_edits flag", "id", activityID, "error", err)
-	}
-	if sidecarFileID != "" {
-		if _, dbErr := h.DB.Pool.Exec(r.Context(),
-			`UPDATE activities SET sidecar_file_id = $1 WHERE id = $2 AND user_id = $3`,
-			sidecarFileID, activityID, userID,
-		); dbErr != nil {
-			slog.Warn("editor: failed to set sidecar_file_id", "id", activityID, "error", dbErr)
-		}
-	}
-
 	httputil.WriteJSON(w, http.StatusOK, &sidecar)
+}
+
+// The caller holds the activity post-process lock across the entire edit.
+func (h *Handler) saveEditSidecar(ctx context.Context, userID string, sidecar *editor.EditSidecar) error {
+	raw, err := json.Marshal(sidecar)
+	if err != nil {
+		return err
+	}
+	_, err = h.ShadowFS.Put(ctx, shadowfs.FileEntry{
+		UserID: userID, FileType: "edit", ContentType: "application/json",
+		FileName: sidecar.ActivityID + ".edits.json", SizeBytes: int64(len(raw)),
+		ParentType: new("activity"), ParentID: &sidecar.ActivityID, LinkActivityEdits: true,
+	}, bytes.NewReader(raw))
+	return err
 }
 
 // DeleteActivityEdits discards an activity's edits: it removes the edit
@@ -252,10 +215,9 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		sidecarFileID = ""
 		trimsRemoved, change = false, database.TotalsChange{}
-		var resolveErr error
-		sidecarFileID, resolveErr = ownedEditSidecarFileID(ctx, tx, userID, activityID)
+		loc, resolveErr := shadowfs.OwnedEditSidecar(ctx, tx, userID, activityID)
+		sidecarFileID = loc.ID
 		if resolveErr != nil {
 			return fmt.Errorf("resolve edit sidecar: %w", resolveErr)
 		}
@@ -481,7 +443,7 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	draft, _, err := h.loadEditSidecar(r.Context(), userID, activityID)
+	draft, err := h.loadEditSidecar(r.Context(), userID, activityID)
 	if err != nil {
 		slog.Error("editor: load edit sidecar failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load edit sidecar", r.URL.Path)
@@ -793,83 +755,55 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 // edits, for example by an import, and a draft without the trim would remove it
 // when it is applied. recorded reports the second case; sidecar is nil without
 // either.
-func (h *Handler) loadEditDraft(ctx context.Context, userID, activityID string) (sidecar *editor.EditSidecar, fileID string, recorded bool, err error) {
-	sidecar, fileID, err = h.loadEditSidecar(ctx, userID, activityID)
+func (h *Handler) loadEditDraft(ctx context.Context, userID, activityID string) (*editor.EditSidecar, bool, error) {
+	sidecar, err := h.loadEditSidecar(ctx, userID, activityID)
 	if err != nil || sidecar != nil {
-		return sidecar, fileID, false, err
+		return sidecar, false, err
 	}
 	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
 	if err != nil {
-		return nil, "", false, err
+		return nil, false, err
 	}
 	trim, err := editor.RecordedTrimDraft(edits)
 	if err != nil || trim == nil {
-		return nil, fileID, false, err
+		return nil, false, err
 	}
 	now := time.Now()
-	return &editor.EditSidecar{Version: 1, ActivityID: activityID, CreatedAt: now, UpdatedAt: now, Edits: trim}, fileID, true, nil
+	return &editor.EditSidecar{Version: 1, ActivityID: activityID, CreatedAt: now, UpdatedAt: now, Edits: trim}, true, nil
 }
 
-// loadEditSidecar returns the saved edits of an activity with the ID of their
-// file, and nil if there are none or their file is missing. With any other
-// error the edits exist, so the caller must not store others in their place.
-func (h *Handler) loadEditSidecar(ctx context.Context, userID, activityID string) (*editor.EditSidecar, string, error) {
-	fileID, err := ownedEditSidecarFileID(ctx, h.DB.Pool, userID, activityID)
-	if err != nil || fileID == "" || h.ShadowFS == nil {
-		return nil, "", err
+// A save can retire the path between resolving a file and opening it. Retry
+// only if the location changed. A genuinely missing file has no saved edits.
+func (h *Handler) loadEditSidecar(ctx context.Context, userID, activityID string) (*editor.EditSidecar, error) {
+	var missing shadowfs.EditLocation
+	var missingErr error
+	for {
+		loc, err := shadowfs.OwnedEditSidecar(ctx, h.DB.Pool, userID, activityID)
+		if err != nil || loc.ID == "" || h.ShadowFS == nil {
+			return nil, err
+		}
+		if loc == missing {
+			return nil, missingErr
+		}
+		file, err := h.ShadowFS.Get(ctx, userID, loc.ID)
+		// Consolidating a legacy link can retire the entire old row.
+		// Preserve a registry error if the link itself did not change.
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, os.ErrNotExist) {
+			missing, missingErr = loc, err
+			if errors.Is(err, os.ErrNotExist) {
+				missingErr = nil
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		var sidecar editor.EditSidecar
+		if err := json.NewDecoder(file).Decode(&sidecar); err != nil {
+			return nil, fmt.Errorf("read edits: %w", err)
+		}
+		sidecar.ActivityID = activityID // Restored edits name the activity of the exported account.
+		return &sidecar, nil
 	}
-	file, err := h.ShadowFS.Get(ctx, userID, fileID)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fileID, nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	defer file.Close()
-	var sidecar editor.EditSidecar
-	if err := json.NewDecoder(file).Decode(&sidecar); err != nil {
-		return nil, "", fmt.Errorf("read edits: %w", err)
-	}
-	sidecar.ActivityID = activityID // Restored edits name the activity of the exported account.
-	return &sidecar, fileID, nil
-}
-
-// ownedEditSidecarFileID returns activityID's edit sidecar file ID only when
-// the referenced user_files row is an edit sidecar owned by this activity
-// (or a legacy row without parent_id that no other activity references).
-// Shared pointers inherited from another activity are ignored so editor
-// reads, updates, and deletes never expose or destroy another activity's
-// edit sidecar.
-func ownedEditSidecarFileID(ctx context.Context, q database.Querier, userID, activityID string) (string, error) {
-	var sidecarFileID string
-	err := q.QueryRow(ctx, `
-		SELECT a.sidecar_file_id::text
-		FROM activities a
-		JOIN user_files uf ON uf.id = a.sidecar_file_id
-		WHERE a.id = $1
-		  AND a.user_id = $2
-		  AND uf.user_id = $2
-		  AND uf.file_type = 'edit'
-		  AND (uf.parent_type IS NULL OR uf.parent_type = 'activity')
-		  AND (
-		      uf.parent_id = a.id
-		      OR (
-		          uf.parent_id IS NULL
-		          AND NOT EXISTS (
-		              SELECT 1 FROM activities other
-		              WHERE other.user_id = $2
-		                AND other.sidecar_file_id = a.sidecar_file_id
-		                AND other.id <> a.id
-		          )
-		      )
-		  )`,
-		activityID, userID,
-	).Scan(&sidecarFileID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return sidecarFileID, nil
 }

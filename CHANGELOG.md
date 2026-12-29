@@ -245,6 +245,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.
+
 - Rule previews stop loading when you change the selection or close the dialog. Applying rules or enabling delivery requires a fresh preview for the current selection.
 - Transfer maintenance keeps records for files on a previous storage backend, bucket or prefix. It logs the affected job and continues with other transfers.
 
