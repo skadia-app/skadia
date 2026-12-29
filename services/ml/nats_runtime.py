@@ -153,11 +153,14 @@ def _track_active():
         _metrics["active_tasks"] -= 1
 
 
+def delivery_count(msg: Any) -> int:
+    num_delivered = getattr(getattr(msg, "metadata", None), "num_delivered", None)
+    return num_delivered if num_delivered is not None else MAX_RETRIES + 1
+
+
 def _should_give_up(msg) -> bool:
     """Return True on the JetStream delivery that reaches the configured max."""
-    num_delivered = getattr(getattr(msg, "metadata", None), "num_delivered", None)
-    retry_count = num_delivered if num_delivered is not None else (MAX_RETRIES + 1)
-    return retry_count >= MAX_RETRIES
+    return delivery_count(msg) >= MAX_RETRIES
 
 
 async def _decode_or_ack(msg, label: str) -> "dict | None":

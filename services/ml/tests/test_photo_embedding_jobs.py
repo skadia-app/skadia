@@ -1217,7 +1217,7 @@ async def test_startup_is_heartbeating_before_work_timeout_or_connection(photo_u
     observed = []
 
     @asynccontextmanager
-    async def failed_start():
+    async def failed_start(_force_cpu):
         await asyncio.wait_for(pulse.wait(), 1)
         await asyncio.sleep(0.3)
         observed.append((pool.get_idle_size() == pool.get_size(), await photo_jobs(pool, user)))

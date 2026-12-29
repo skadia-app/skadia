@@ -28,6 +28,7 @@ from nats_runtime import (
     _should_give_up,
     _track_active,
     _valid_uuid,
+    delivery_count,
     run_with_in_progress_heartbeat,
 )
 from s3_client import s3_client_kwargs
@@ -104,7 +105,8 @@ async def _process_photo_embed(
             _run_with_photo_slot(
                 lambda: _embed_current_photo(
                     pool, data, photo_id, user_id, file_id, msg, download_user_file, max_image_bytes, max_video_bytes
-                )
+                ),
+                force_cpu=delivery_count(msg) != 1,
             ),
             None,
             PHOTO_HEARTBEAT_SECONDS,
@@ -118,7 +120,7 @@ async def _process_photo_embed(
     await msg.ack()
 
 
-async def _run_with_photo_slot(operation: Callable[[], Awaitable[None]]) -> None:
+async def _run_with_photo_slot(operation: Callable[[], Awaitable[None]], *, force_cpu: bool = False) -> None:
     try:
         async with asyncio.timeout(PHOTO_QUEUE_TIMEOUT_SECONDS):
             await _photo_embed_semaphore.acquire()
@@ -126,7 +128,7 @@ async def _run_with_photo_slot(operation: Callable[[], Awaitable[None]]) -> None
         # Saturation isn't a terminal failure for this source.
         raise RuntimeError("waiting for photo embedding slot timed out") from exc
     try:
-        async with image_model.photo(), asyncio.timeout(PHOTO_WORK_TIMEOUT_SECONDS):
+        async with image_model.photo(force_cpu), asyncio.timeout(PHOTO_WORK_TIMEOUT_SECONDS):
             await operation()
     finally:
         _photo_embed_semaphore.release()

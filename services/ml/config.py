@@ -48,6 +48,7 @@ ML_LLM_ROLES = (ML_DOCUMENT_ROLE, ML_MARKDOWN_ROLE, ML_VISION_ROLE)
 
 NATS_URL = os.getenv("NATS_URL", "nats://nats:4222")
 HF_HOME = os.getenv("HF_HOME", "/data/models/huggingface")
+ML_GPU_DEVICE = os.getenv("SKADIA_ML_GPU_DEVICE", "")
 
 ML_CALLBACK_URL = os.getenv("ML_CALLBACK_URL", "")
 ML_CALLBACK_SECRET = _ML_CALLBACK_SECRET
