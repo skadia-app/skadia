@@ -56,6 +56,15 @@ func checkCriteria(t *testing.T, result, want map[string]any) {
 	}
 }
 
+func TestActivityDistanceBoundsFitMetres(t *testing.T) {
+	// Equal bounds remain valid even near the upper end of the metre range.
+	c := activitySelectionCriteria{MinDistanceKM: new(1e305), MaxDistanceKM: new(1e305)}
+	got, err := normalizeActivityFilters(c)
+	if err != nil || got.MinDistanceKM == nil || got.MaxDistanceKM == nil || *got.MinDistanceKM != 1e305 || *got.MaxDistanceKM != 1e305 {
+		t.Fatalf("representable distance bounds changed: %v, %v", got, err)
+	}
+}
+
 func TestActivityHistoryScope(t *testing.T) {
 	f := newActivityFixture(t)
 	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type,sub_type) VALUES
@@ -295,7 +304,7 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 }
 
 func TestActivityCommuteConflict(t *testing.T) {
-	criteria := activitySportArgs{IsCommute: new(false)}.criteria()
+	criteria := activityFilterArgs{IsCommute: new(false)}.criteria()
 	patch := sport.ModifierPatch{IsCommute: new(true)}
 	if err := applySportQueryModifierPatch(&criteria, patch); err != agent.ToolInputError("sport_query conflicts with is_commute") {
 		t.Fatal(err)

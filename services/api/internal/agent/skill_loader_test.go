@@ -184,7 +184,7 @@ func TestActivityExamplesAndPrompt(t *testing.T) {
 		{"aggregate_stats", map[string]any{"metric": "total_distance", "sport_type": "running", "date_from": "2026-04-06", "date_to": "2026-04-12"}},
 		{"query_activities", map[string]any{"sport_type": "running", "days": 30.0, "sort_by": "duration", "limit": 2.0}},
 		{"aggregate_stats", map[string]any{"metric": "count", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}},
-		{"aggregate_time_series", map[string]any{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650.0}},
+		{"aggregate_time_series", map[string]any{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "tag_name": "Training", "days": 3650.0}},
 		{"query_activities", map[string]any{"title_search": "Lake Loop", "date_from": "2026-04-01", "date_to": "2026-04-30"}},
 		{"aggregate_stats", map[string]any{"metric": "total_distance", "sport_type": "alpine_skiing", "date_from": "2026-03-02", "date_to": "2026-03-02"}},
 	} {

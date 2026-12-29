@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -541,6 +542,20 @@ func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (act
 	return c, err
 }
 
+func validateDistanceBound(field string, km *float64) error {
+	if km == nil {
+		return nil
+	}
+	if *km < 0 {
+		return agent.ToolInputError(field + " must be non-negative")
+	}
+	// The database compares distances in metres, which can overflow even for finite kilometres.
+	if !activityutil.IsFinite(*km * 1000) {
+		return distanceRangeError(field)
+	}
+	return nil
+}
+
 // Normalize shared filters before applying the caller's date contract.
 func normalizeActivityFilters(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
 	criteria.SportType = strings.TrimSpace(criteria.SportType)
@@ -555,11 +570,11 @@ func normalizeActivityFilters(criteria activitySelectionCriteria) (activitySelec
 	if criteria.Days != nil && *criteria.Days <= 0 {
 		return criteria, agent.ToolInputError("days must be positive")
 	}
-	if criteria.MinDistanceKM != nil && *criteria.MinDistanceKM < 0 {
-		return criteria, agent.ToolInputError("min_distance_km must be non-negative")
+	if err := validateDistanceBound("min_distance_km", criteria.MinDistanceKM); err != nil {
+		return criteria, err
 	}
-	if criteria.MaxDistanceKM != nil && *criteria.MaxDistanceKM < 0 {
-		return criteria, agent.ToolInputError("max_distance_km must be non-negative")
+	if err := validateDistanceBound("max_distance_km", criteria.MaxDistanceKM); err != nil {
+		return criteria, err
 	}
 	if criteria.MinDistanceKM != nil && criteria.MaxDistanceKM != nil && *criteria.MinDistanceKM > *criteria.MaxDistanceKM {
 		return criteria, agent.ToolInputError("min_distance_km exceeds max_distance_km")
