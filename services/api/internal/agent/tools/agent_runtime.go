@@ -76,7 +76,10 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 		ToolExecutionRequest: toExecutionRequest(req, tool.AuditMode),
 		CanAsk:               sink != nil && r.Deps.Confirm != nil,
 	}
-	if tool.Name != "dry_run_rule" {
+	switch tool.Name {
+	case "dry_run_rule", "get_activity_detail", "get_activity_tags":
+		// Validate the original keys and numbers before any consent stripping or rounding.
+	default:
 		call.Args = stripExternalReadConsentArgs(req.Args)
 	}
 	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {

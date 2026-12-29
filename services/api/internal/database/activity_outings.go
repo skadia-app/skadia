@@ -116,7 +116,7 @@ func (f OutingFilter) UnitWithSportSQL() string {
 // Only a real leg inherits the switch of its parent. A fusion source does not.
 const outingParentJoinSQL = `
 		LEFT JOIN LATERAL (
-			SELECT parent.id, parent.started_at, parent.timezone, parent.exclude_lift_subtraction FROM activities parent
+			SELECT parent.id, parent.started_at, parent.timezone, parent.is_group_secondary, parent.exclude_lift_subtraction FROM activities parent
 			WHERE a.parent_id IS NOT NULL AND parent.id = a.parent_id AND parent.user_id IS NOT DISTINCT FROM a.user_id
 			  AND ` + multisportParentIDSQL + ` IS NOT NULL
 			OFFSET 0
@@ -181,12 +181,7 @@ func ActivityNetJoinSQL() string {
 // after a large import the planner expects a single row and would compare every
 // activity with every other.
 func CountedOutingsSQL(area CountingArea, f OutingFilter) string {
-	known := func(zone string) string {
-		if f.zoneReplacements == "" {
-			return zone
-		}
-		return "COALESCE(" + f.zoneReplacements + "::jsonb ->> (" + zone + "), " + zone + ")"
-	}
+	known := f.knownZoneSQL
 	zone := known("a.timezone")
 	day := ""
 	if f.localDays {

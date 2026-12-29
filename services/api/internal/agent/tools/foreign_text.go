@@ -100,6 +100,7 @@ var toolForeignText = map[string]ForeignText{
 	"gear_service_events":           ForeignTextNone,
 	"gear_summary":                  ForeignTextNone,
 	"get_activity_detail":           ForeignTextNone,
+	"get_activity_tags":             ForeignTextNone,
 	"get_agent_capability_manifest": ForeignTextNone,
 	"get_analytics":                 ForeignTextNone,
 	"get_background_job_status":     ForeignTextNone,

@@ -282,6 +282,7 @@
     "gear_summary",
     "geocode_place",
     "get_activity_detail",
+    "get_activity_tags",
     "get_agent_capability_manifest",
     "get_agent_service_status",
     "get_analytics",

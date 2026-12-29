@@ -218,6 +218,7 @@ var readCallsWithoutReader = map[string]string{
 	"gear_service_events":         `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
 	"geocode_place":               `{"query":"Synthetic Place"}`,
 	"get_activity_detail":         `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
+	"get_activity_tags":           `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
 	"get_gear_documents":          `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,
 	"get_gear_for_activity":       `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
 	"query_weather_at_point_time": `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,

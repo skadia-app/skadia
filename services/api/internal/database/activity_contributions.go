@@ -135,10 +135,24 @@ func (db *DB) GroupTags(ctx context.Context, userID, activityID string) ([]model
 }
 
 func groupTags(ctx context.Context, q Querier, userID, activityID string) ([]model.GroupTag, error) {
-	// The view tells which recordings belong to the outing. It would have to read
-	// the whole account to find them, so the query looks up those that can: legs of
-	// the outing, and the groups of which it or one of its legs is the primary.
 	rows, err := q.Query(ctx, `
+        SELECT tag_id, name, activity_id, source FROM (`+otherTagsSQL+`) other
+		ORDER BY lower(name), tag_id
+	`, activityID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowToStructByPos[model.GroupTag])
+	if err != nil {
+		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
+	}
+	return tags, nil
+}
+
+// The view tells which recordings belong to the outing. It would have to read
+// the whole account to find them, so the query looks up those that can: legs of
+// the outing, and the groups of which it or one of its legs is the primary.
+const otherTagsSQL = `
 		WITH own AS MATERIALIZED (
 			SELECT c.outing_id FROM skadia_activity_contributions c
 			WHERE c.activity_id = $1 AND c.top_id = $1 AND c.user_id IS NOT DISTINCT FROM $2::uuid
@@ -155,9 +169,9 @@ func groupTags(ctx context.Context, q Querier, userID, activityID string) ([]mod
 			SELECT id FROM devices
 			UNION SELECT leg.id FROM devices JOIN activities leg ON leg.parent_id = devices.id
 		)
-		SELECT tag_id, name, activity_id, source FROM (
+		SELECT tag_id, name, activity_id, source, is_system, assigned_by FROM (
 			SELECT DISTINCT ON (t.id) t.id::text AS tag_id, t.name, recording.id::text AS activity_id,
-			       CASE WHEN c.top_id = $1 THEN 'part' ELSE 'recording' END AS source
+			       CASE WHEN c.top_id = $1 THEN 'part' ELSE 'recording' END AS source, t.is_system, at.assigned_by
 			FROM own
 			CROSS JOIN candidates
 			CROSS JOIN LATERAL (
@@ -167,19 +181,32 @@ func groupTags(ctx context.Context, q Querier, userID, activityID string) ([]mod
 			) c
 			JOIN activities recording ON recording.id = candidates.id
 			JOIN activity_tags at ON at.activity_id = recording.id
-			JOIN tags t ON t.id = at.tag_id
-			WHERE recording.id <> $1
+			JOIN tags t ON t.id = at.tag_id AND t.user_id = $2
+			WHERE recording.id <> $1 AND recording.user_id = $2
 			  AND NOT EXISTS (SELECT 1 FROM activity_tags mine WHERE mine.activity_id = $1 AND mine.tag_id = t.id)
 			ORDER BY t.id, c.top_id = $1 DESC, recording.id = own.outing_id DESC, recording.started_at, recording.id
-		) tagged
-		ORDER BY lower(name), tag_id
-	`, activityID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
-	}
-	tags, err := pgx.CollectRows(rows, pgx.RowToStructByPos[model.GroupTag])
-	if err != nil {
-		return nil, fmt.Errorf("get tags of the other recordings: %w", err)
-	}
-	return tags, nil
+		) tagged`
+
+// RecordingTagsTx returns a page of distinct assignments in the caller's
+// snapshot. A missing recording produces no row, even for an empty page.
+func RecordingTagsTx(ctx context.Context, tx pgx.Tx, userID, activityID string, offset int64) ([]map[string]any, int64, error) {
+	var tags []map[string]any
+	var total int64
+	err := tx.QueryRow(ctx, `
+		WITH assignments AS MATERIALIZED (
+			SELECT t.id::text AS tag_id, t.name, 'own' AS source, t.is_system, at.assigned_by
+			FROM activity_tags at JOIN tags t ON t.id = at.tag_id AND t.user_id = $2
+			WHERE at.activity_id = $1
+			UNION ALL
+			SELECT tag_id, name, source, is_system, assigned_by FROM (`+otherTagsSQL+`) other
+		)
+		SELECT (SELECT count(*) FROM assignments),
+		       (SELECT COALESCE(jsonb_agg(page), '[]') FROM (
+		             SELECT tag_id, name, source, is_system, assigned_by
+		             FROM assignments
+		             ORDER BY source = 'own' DESC, lower(name), tag_id
+		             LIMIT 10 OFFSET $3
+		       ) page)
+		FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID, offset).Scan(&total, &tags)
+	return tags, total, err
 }

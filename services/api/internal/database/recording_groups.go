@@ -33,8 +33,11 @@ const (
 )
 
 const (
-	deviceNameSelect = "COALESCE(rd.custom_name, rd.product_name) AS recording_device_name"
-	deviceNameJoin   = "LEFT JOIN devices rd ON rd.id = a.recording_device_id"
+	// RecordingDeviceNameSQL selects the activity's linked recorder name (alias rd).
+	// A stored empty name is distinct from a missing custom name.
+	RecordingDeviceNameSQL = "COALESCE(rd.custom_name, rd.product_name)"
+	deviceNameSelect       = RecordingDeviceNameSQL + " AS recording_device_name"
+	deviceNameJoin         = "LEFT JOIN devices rd ON rd.id = a.recording_device_id"
 )
 
 // RecordingGroup represents a group of N recordings of the same event.

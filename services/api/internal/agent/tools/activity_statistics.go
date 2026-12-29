@@ -89,23 +89,9 @@ func (m activityMetric) aggregateSQL(filter database.OutingFilter, group string)
 // same as in the filter of the app: sport, modifiers and gear select the legs of
 // a multisport activity, date, title, tag, commute and countries the activity as
 // a whole. The distance limits a result, so for records that of each ranked leg,
-// and otherwise that of the selected legs together. It also returns the criteria
-// for the response.
-func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria, now time.Time, defaultDays int) (database.OutingFilter, map[string]any, string, error) {
-	criteria, err := normalizeActivitySelectionCriteria(criteria)
-	if err != nil {
-		return database.OutingFilter{}, nil, "", err
-	}
-	period, defaultDaysApplied := resolveActivityPeriod(&criteria, now, defaultDays)
-	filter, pattern := outingFilterForPeriod(area, criteria, period)
-	return filter, activitySelectionCriteriaResponse(criteria, defaultDaysApplied), pattern, nil
-}
-
-func outingFilterForPeriod(area database.CountingArea, criteria activitySelectionCriteria, period []periodBound) (database.OutingFilter, string) {
+// and otherwise that of the selected legs together. The second result is the title pattern.
+func activityOutingFilter(area database.CountingArea, criteria activitySelectionCriteria) (database.OutingFilter, string) {
 	var filter database.OutingFilter
-	for _, bound := range period {
-		filter.Whole("a.started_at " + bound.operator + " " + filter.Arg(bound.at))
-	}
 	switch {
 	case criteria.SportType != "":
 		filter.Sports([]sport.Predicate{{Sport: criteria.SportType, SubType: criteria.SubType}})
@@ -180,35 +166,61 @@ func statisticsToday(ctx context.Context, deps *Deps, userID string) (time.Time,
 }
 
 type statisticsSelection struct {
-	filter   database.OutingFilter
+	filter database.OutingFilter
+	activityWindow
+}
+
+// The list bounds each recording, while records and statistics bound the
+// whole outing. All three expose exactly the window they used.
+type activityWindow struct {
+	filters  activitySelectionCriteria
 	criteria map[string]any
 	dates    calendar.Range
 }
 
-func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsSelection, error) {
-	c, err := normalizeActivityFilters(a.criteria)
+func prepareWindow(criteria activitySelectionCriteria, defaultDays int, today func() (time.Time, error)) (activityWindow, error) {
+	c, err := normalizeActivityFilters(criteria)
 	if err != nil {
-		return statisticsSelection{}, err
+		return activityWindow{}, err
 	}
 	dates, err := calendar.ParseFields(c.DateFrom, c.DateTo, "date_from", "date_to", false)
 	if err != nil {
-		return statisticsSelection{}, agent.ToolInputError(err.Error())
+		return activityWindow{}, agent.ToolInputError(err.Error())
 	}
-	applied := c.applyPeriodDefault(a.defaultDays)
+	applied := c.applyPeriodDefault(defaultDays)
 	if c.Days != nil {
 		day, err := today()
 		if err != nil {
-			return statisticsSelection{}, err
+			return activityWindow{}, err
 		}
 		window, err := calendar.LastDays(day, *c.Days)
 		if err != nil {
-			return statisticsSelection{}, agent.ToolInputError(err.Error())
+			return activityWindow{}, agent.ToolInputError(err.Error())
 		}
 		dates = dates.Intersect(window)
 	}
-	filter, _ := outingFilterForPeriod(database.CountingTotals, c, nil)
-	filter.LocalDates(dates)
-	return statisticsSelection{filter, activitySelectionCriteriaResponse(c, applied), dates}, nil
+	return activityWindow{c, activitySelectionCriteriaResponse(c, applied), dates}, nil
+}
+
+func (w activityWindow) withWindowCriteria(result map[string]any) map[string]any {
+	result["criteria"] = w.criteria
+	if w.filters.Days != nil {
+		result["effective_range"] = nil
+		if !w.dates.Empty() {
+			result["effective_range"] = w.dates
+		}
+	}
+	return result
+}
+
+func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsSelection, error) {
+	w, err := prepareWindow(a.criteria, a.defaultDays, today)
+	if err != nil {
+		return statisticsSelection{}, err
+	}
+	filter, _ := activityOutingFilter(database.CountingTotals, w.filters)
+	filter.LocalDates(w.dates)
+	return statisticsSelection{filter, w}, nil
 }
 
 func (a activityAggregate) query(userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
@@ -242,11 +254,11 @@ func statisticsRows(ctx context.Context, tx pgx.Tx, sql string, args []any) ([]m
 	return collectToolRows(rows)
 }
 
-func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
-	filter, criteria, pattern, err := activityOutingFilter(database.CountingRecords, args.criteria(args.AllHistory), now, defaultActivityTrendDays)
-	if err != nil {
-		return "", nil, nil, err
-	}
+func (args queryRecordsArgs) query(userID string, w activityWindow, cal database.OutingCalendar) (string, []any) {
+	filter, pattern := activityOutingFilter(database.CountingRecords, w.filters)
+	filter.LocalDates(w.dates)
+	filter = cal.Apply(filter)
+	params := filter.QueryArgs(userID)
 	recordType := args.recordType()
 	order := recordOrderSQL[recordType] + ", started_at DESC NULLS LAST, id"
 	// Ranked before the activities are read, so only the listed ones are.
@@ -255,17 +267,19 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 		prefix = outingTitleMatches(pattern, true) + ", "
 	}
 	sql := "WITH " + prefix + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
-		fmt.Sprintf("SELECT id, outing_id, net_distance_m, net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
-		"SELECT " + activityRowColumns(pattern, "net.outing_id") + ", a.sport_type, a.sub_type, a.started_at, " +
+		fmt.Sprintf("SELECT id, outing_id, outing_day, net_distance_m, net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
+		"SELECT " + activityRowColumns(pattern, "net.outing_id") + ", a.sport_type, a.sub_type, a.started_at, local_day, net.outing_day, " +
 		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, " +
 		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", " +
 		recordValueSQL[recordType] + " AS record_value " +
-		"FROM ranked net JOIN activities a ON a.id = net.id ORDER BY net.position"
-	return sql, filter.QueryArgs(userID), criteria, nil
+		`FROM ranked net JOIN activities a ON a.id = net.id AND a.user_id = $1
+		LEFT JOIN activities whole ON whole.id = net.outing_id AND whole.id <> a.id AND whole.user_id = a.user_id ` +
+		cal.RecordingDayJoinSQL(&params) + " ORDER BY net.position"
+	return sql, params
 }
 
 func buildComparePeriodSQL(userID string, period calendar.Range, criteria activitySelectionCriteria, cal database.OutingCalendar) (string, []any) {
-	filter, _ := outingFilterForPeriod(database.CountingTotals, criteria, nil)
+	filter, _ := activityOutingFilter(database.CountingTotals, criteria)
 	filter.LocalDates(period)
 	filter = cal.Apply(filter)
 	sql := "WITH " + database.CountedOutingsSQL(database.CountingTotals, filter) + " SELECT COUNT(*) AS count, " +

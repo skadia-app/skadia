@@ -17,7 +17,7 @@ var followUpWriteTools = map[string][]string{
 // loaded for the following steps, so the model can look the entity up
 // without loading tools first.
 var entityReadTools = map[string][]string{
-	"activity": {"get_activity_detail", "get_gear_for_activity"},
+	"activity": {"get_activity_detail", "get_activity_tags", "get_gear_for_activity"},
 	"gear":     {"get_gear_stats", "gear_component_detail", "query_gear_maintenance"},
 	"segment":  {"query_segments"},
 }
@@ -50,6 +50,7 @@ func unroutedCoreReadTools(profile *ModelProfile) []string {
 		"query_records",
 		"compare_periods",
 		"get_activity_detail",
+		"get_activity_tags",
 		"get_health_status",
 		"get_training_load",
 		"get_analytics",

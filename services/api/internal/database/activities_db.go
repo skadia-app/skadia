@@ -63,7 +63,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 		a.sport_conflict_pending, a.parsed_sport_type, a.parsed_sub_type,
 		iq.metadata AS sport_conflict_meta,
 		a.recording_device_id,
-		COALESCE(rd.custom_name, rd.product_name) AS recording_device_name,
+		`+deviceNameSelect+`,
 		ST_Y(a.start_location) AS start_lat,
 		ST_X(a.start_location) AS start_lon,
 		ST_Y(a.end_location) AS end_lat,
@@ -128,7 +128,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 			  AND iq.user_id = a.user_id
 			LIMIT 1
 		) iq ON true
-		LEFT JOIN devices rd ON rd.id = a.recording_device_id
+		`+deviceNameJoin+`
 		LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 		LEFT JOIN activity_tracks at ON at.activity_id = a.id
 		WHERE a.id = $1`, id,

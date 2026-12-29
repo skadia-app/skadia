@@ -18,6 +18,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Browse your tags in chat, including system tags and restrictions on import conditions. With activity access, the list shows the number of outings for each tag and puts the most used tags first.
 - Find automation rules in chat by stored name or ID. See saved warnings separately from current reference checks and check whether a gear rule is still limited to previews.
 - Filter activity trends and period comparisons in chat by title, tag, gear or distance. Both periods use the same filters.
+- The chat assistant can explain which tags belong to a recording, a multisport leg or another device. Ask about effort, measurements, the recording device or stored weather for one activity.
 - Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor. Paste coordinates into the map search to find the point again. The map also shows a distance scale and optional pointer coordinates.
 - The Workshop tracks cranksets, bottom brackets and left and right shifters on the bike or on a frame or handlebar. Review conflicts and choose which parts to transfer when replacing an assembly. Adding a missing side keeps the original installation date and mileage.
 - On a segment page, owners can redraw a section, trim the course or extend either end on the map. Compare lengths, undo individual steps and save the result as a correction or a change from a chosen day.
@@ -255,6 +256,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `GET /api/v1/target-collections` no longer takes `bbox`, and collections no longer contain `bounds`. No page of Skadia used either. Stop all older API processes before the upgrade: they still need the stored values.
 
 ### Fixed
+
+- When you search by date in chat, each recording now appears on its local start day. Records use the start day of the whole outing and also show the leg’s own date if it started after midnight.
 
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.
 

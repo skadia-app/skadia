@@ -65,6 +65,8 @@ func marshalReplay(value any) string {
 
 func resultCount(value any) int {
 	switch n := value.(type) {
+	case int64:
+		return int(n)
 	case int:
 		return n
 	case json.Number:
@@ -96,6 +98,8 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 			p.DetailsLimited = p.DetailsLimited || data["details_limited"] == true
 			delete(data, "details_limited")
 		}
+	case "get_activity_tags":
+		p.DetailsLimited = p.DetailsLimited || data["next_offset"] != nil || resultCount(data["offset"]) > 0
 	case "query_gear_maintenance":
 		if data["summary"] != nil && data["filters"] != nil && data["as_of"] != nil {
 			p.Coverage = "complete"
@@ -139,45 +143,36 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	}
 	p.DetailsLimited = true
 	original := p.Data
-	obj, _ := original.(map[string]any)
 	try := func(v any) bool { p.Data = v; return fits() }
-	switch {
-	case tool == "dry_run_rule" && p.Outcome == OutcomeSucceeded:
-		if fitRuleSample(obj, try) {
-			return p
-		}
-	case tool == "record_health_metric" && p.Outcome == OutcomeSucceeded:
-		if fitHealthResult(obj, try) || fitGeneric(tool, original, try) {
-			return p
-		}
-	case (tool == "tag_activity" || tool == "bulk_tag_activities") && p.Outcome == OutcomeSucceeded:
-		if fitTagAssignment(tool, obj, try) {
-			return p
-		}
-	case (tool == "list_automation_rules" || tool == "list_tags") && p.Outcome == OutcomeSucceeded:
-		if fitCatalogPage(obj, try) {
-			return p
-		}
-	case tool == "query_gear_maintenance" && p.Coverage == "complete":
-		if fitMaintenance(obj, try) {
-			return p
-		}
-	case tool == "run_sql" && obj["rows"] != nil:
-		if fitCountedRows(obj, "rows", "visible_count", 0, try) {
-			return p
-		}
-	case tool == "query_records" && obj["records"] != nil:
-		if fitCountedRows(obj, "records", "count", 1, try) {
-			return p
-		}
-	default:
-		if fitGeneric(tool, original, try) {
-			return p
-		}
+	if !fitToolResult(tool, p.ResultStatus, original, try) {
+		p.Coverage = "unknown"
+		p.Data = nil
 	}
-	p.Coverage = "unknown"
-	p.Data = nil
 	return p
+}
+
+func fitToolResult(tool string, status ResultStatus, original any, try func(any) bool) bool {
+	obj, _ := original.(map[string]any)
+	switch {
+	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
+		return fitRuleSample(obj, try)
+	case (tool == "list_automation_rules" || tool == "list_tags") && status.Outcome == OutcomeSucceeded:
+		return fitResultPage(obj, "entries", try)
+	case tool == "record_health_metric" && status.Outcome == OutcomeSucceeded:
+		return fitHealthResult(obj, try) || fitGeneric(tool, original, try)
+	case (tool == "tag_activity" || tool == "bulk_tag_activities") && status.Outcome == OutcomeSucceeded:
+		return fitTagAssignment(tool, obj, try)
+	case tool == "query_gear_maintenance" && status.Coverage == "complete":
+		return fitMaintenance(obj, try)
+	case tool == "run_sql" && obj["rows"] != nil:
+		return fitCountedRows(obj, "rows", "visible_count", 0, try)
+	case tool == "get_activity_tags" && obj["tags"] != nil:
+		return fitResultPage(obj, "tags", try)
+	case tool == "query_records" && obj["records"] != nil:
+		return fitCountedRows(obj, "records", "count", 1, try)
+	default:
+		return fitGeneric(tool, original, try)
+	}
 }
 
 // A prior action wraps the original result with its completion time.
@@ -234,14 +229,15 @@ func fitTagAssignment(tool string, obj map[string]any, try func(any) bool) bool 
 	return try(summary)
 }
 
-// Keep each entry with its diagnostics. Never present a nonempty page as empty.
-func fitCatalogPage(data map[string]any, try func(any) bool) bool {
-	rows, _ := data["entries"].([]any)
+// Keep each tag or catalog entry intact. Only advance past visible rows.
+func fitResultPage(data map[string]any, key string, try func(any) bool) bool {
+	rows, _ := data[key].([]any)
 	page := maps.Clone(data)
+	offset, total := resultCount(data["offset"]), resultCount(data["total"])
 	return fitPrefix(len(rows), 1, func(n int) bool {
-		page["entries"], page["count"] = rows[:n], n
-		if next := resultCount(data["offset"]) + n; next < resultCount(data["total"]) {
-			page["next_offset"] = next
+		page[key], page["count"] = rows[:n], n
+		if offset < total-n {
+			page["next_offset"] = offset + n
 		}
 		return try(page)
 	})
@@ -302,6 +298,10 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 	if try(data) {
 		return true
 	}
+	if section, ok := data["section"].(string); ok {
+		data["activity"] = pickFields(row, "id", "local_date", section)
+		return try(data)
+	}
 	maps.DeleteFunc(row, func(_ string, value any) bool {
 		return value == nil || value == ""
 	})
@@ -315,6 +315,7 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 	// and lift pairs stay intact even when none of the extras fit.
 	omitOrder := [...]string{
 		"photo_count", "geo_tag_count", "visited_country_codes",
+		"recording_group_id", "parent_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats",
 		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",
 		"max_heart_rate", "avg_heart_rate", "avg_power_w",
 	}

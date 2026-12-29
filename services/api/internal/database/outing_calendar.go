@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"slices"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -122,4 +123,31 @@ func (f *OutingFilter) LocalDates(r calendar.Range) {
 // OutingPeriodSQL truncates a date as a timestamp without a session zone.
 func OutingPeriodSQL(granularity string) string {
 	return "date_trunc('" + safeGranularity(granularity) + "', outing_day::timestamp)::date"
+}
+
+func (f OutingFilter) knownZoneSQL(zone string) string {
+	if f.zoneReplacements == "" {
+		return zone
+	}
+	return "COALESCE(" + f.zoneReplacements + "::jsonb ->> (" + zone + "), " + zone + ")"
+}
+
+// RecordingDayJoinSQL supplies local_day for activity a with its real parent
+// whole (from ActivityNetJoinSQL or a ranked outing). Only a leg can borrow a
+// zone. Its siblings include legs excluded by any of the caller's filters.
+func (c OutingCalendar) RecordingDayJoinSQL(args *[]any) string {
+	f := OutingFilter{}
+	if len(c.replacements) > 0 {
+		*args = append(*args, c.replacements)
+		f.zoneReplacements = "$" + strconv.Itoa(len(*args))
+	}
+	zone := func(alias string) string { return "NULLIF(" + f.knownZoneSQL(alias+".timezone") + ", '')" }
+	return ` CROSS JOIN LATERAL (
+		SELECT COALESCE(` + zone("a") + `, ` + zone("whole") + `, (
+			SELECT ` + zone("a") + ` FROM activities a
+			WHERE a.user_id = $1 AND a.parent_id = whole.id AND ` + multisportParentIDSQL + ` IS NOT NULL
+			  AND ` + zone("a") + ` IS NOT NULL
+			ORDER BY a.started_at, a.id LIMIT 1
+		)) AS zone OFFSET 0
+	) local_zone CROSS JOIN LATERAL (SELECT ` + localDateSQL("a.started_at", "local_zone.zone") + ` AS local_day) recording_date `
 }
