@@ -30,17 +30,17 @@ func CleanupUpload(ctx context.Context, store Store, prefix ArtifactPrefix) erro
 // current store cannot stand in for objects published into another store.
 func cleanupJob(ctx context.Context, store Store, prefix ArtifactPrefix, uploading bool, refs []ObjectRef) error {
 	if !storagecleanup.ValidID(prefix.UserID) || !storagecleanup.ValidID(prefix.JobID) {
-		return errors.New("invalid transfer scope")
+		return storagecleanup.Failure("invalid transfer scope")
 	}
 	for _, ref := range refs {
 		if ref.UserID != prefix.UserID || ref.JobID != prefix.JobID || ref.Kind != prefix.Kind || !matchesStore(ctx, store, ref) {
-			return errors.New("transfer reference outside current store")
+			return storagecleanup.Failure("transfer reference outside current store")
 		}
 	}
 	var abortErr error
 	if aborter, ok := store.(IncompleteMultipartAborter); ok {
 		if err := aborter.AbortIncompleteUploads(ctx, prefix); err != nil {
-			abortErr = errors.New("transfer upload cleanup failed")
+			abortErr = storagecleanup.Failure(storagecleanup.Reason(err))
 			if uploading {
 				return abortErr
 			}

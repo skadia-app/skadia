@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 func TestStartupSweepDeletesExpiredArtifactsAndKeepsHistorySummary(t *testing.T) {
@@ -400,5 +402,14 @@ func TestExpiredExportRetainsPreviousStoreReference(t *testing.T) {
 	var retained bool
 	if err := pool.QueryRow(t.Context(), `SELECT metadata ? 'artifact' FROM background_jobs WHERE id=$1`, job).Scan(&retained); err != nil || !retained {
 		t.Fatalf("reference retained: %v %v", retained, err)
+	}
+}
+
+func TestTransferCleanupDatabaseReason(t *testing.T) {
+	cause := &pgconn.PgError{Code: "23505", Message: "example account", Detail: "sample object"}
+	err := transferDBError("job lookup failure", "", cause)
+	const want = "job lookup failure: database error (SQLSTATE 23505)"
+	if err.Error() != want || storagecleanup.Reason(err) != want {
+		t.Fatalf("unexpected diagnostic: %v", err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -317,7 +318,7 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err := h.ArtifactStore.Delete(context.Background(), ref); err != nil {
-			slog.Warn("import part cleanup failed")
+			slog.Warn("import part cleanup failed", "job_id", jobID, "reason", importdiag.LogReason(err))
 		}
 	}()
 	if part.SHA256 != "" && !strings.EqualFold(part.SHA256, ref.SHA256) {

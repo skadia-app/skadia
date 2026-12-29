@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
@@ -161,5 +162,45 @@ func TestArtifactStorageSharedBucket(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCleanupPathsRejectSymlinkParentWithoutPrintingPath(t *testing.T) {
+	base := t.TempDir()
+	link := filepath.Join(t.TempDir(), "example-link")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []func(string) error{checkHotfolderPath, validateWritableArtifactDir} {
+		err := check(filepath.Join(link, "data"))
+		if err == nil || !strings.Contains(err.Error(), "symbolic link") || strings.Contains(err.Error(), "example-link") {
+			t.Fatalf("path diagnostic: %v", err)
+		}
+	}
+	if err := checkHotfolderPath(filepath.Join(base, "missing")); err != nil {
+		t.Fatal(err)
+	}
+	err := storageDirectoryError(&os.PathError{Op: "open", Path: "example-parent", Err: os.ErrPermission})
+	if !strings.Contains(err.Error(), "permissions") || strings.Contains(err.Error(), "example-parent") {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageDirectoryErrorHidesPath(t *testing.T) {
+	err := storageDirectoryError(&os.PathError{Op: "open", Path: "example-parent", Err: syscall.EIO})
+	if err.Error() != "cannot open storage directory" {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageWriteErrorHidesPath(t *testing.T) {
+	for cause, want := range map[error]string{syscall.ENOSPC: "space", syscall.EIO: "write failed", syscall.EPERM: "ownership", syscall.EROFS: "read-only"} {
+		err := storageWriteError(&os.PathError{Path: "example-path", Op: "chmod", Err: cause})
+		if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "example-path") {
+			t.Fatalf("cause %v: %v", cause, err)
+		}
 	}
 }

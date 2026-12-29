@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
-	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 // isValidImportPath validates that a file path from DB metadata points to
@@ -38,7 +37,7 @@ func (h *Handler) cleanupImportJobs(ctx context.Context, query string, cleanup f
 			continue
 		}
 		if err := cleanup(ctx, j.ID, j.UserID); err != nil {
-			slog.Warn("import cleanup pending", "job_id", j.ID, "reason", importdiag.LogReason(err))
+			slog.Warn("import cleanup pending", "job_id", j.ID, "reason", storagecleanup.Reason(err))
 			errs = append(errs, err)
 		}
 	}

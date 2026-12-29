@@ -582,19 +582,45 @@ func TestDataImportAdmissionBlocksRunningGDPRExport(t *testing.T) {
 	}
 }
 
-func TestMultipartImportCancelDeletesArtifactsAndReleasesReservation(t *testing.T) {
-	h, userID, store := newMultipartImportHandlerForTest(t)
-	data := minimalImportZip(t)
-	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
-	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+type disconnectOnDelete struct {
+	*recordingArtifactStore
+	cancel context.CancelFunc
+}
 
-	w := httptest.NewRecorder()
-	h.DataImportMultipartCancel(w, newJobActionRequest(t, userID, http.MethodPost, "/api/v1/auth/data-import/"+jobID+"/cancel", jobID))
-	if w.Code != http.StatusOK {
-		t.Fatalf("cancel status = %d body=%s", w.Code, w.Body.String())
-	}
-	if err := assertImportArtifactPrefixMissing(t, store.LocalStore, userID, jobID); err != nil {
-		t.Fatal(err)
+func (s disconnectOnDelete) DeletePrefix(ctx context.Context, p gdprartifacts.ArtifactPrefix) error {
+	s.cancel()
+	return s.recordingArtifactStore.DeletePrefix(ctx, p)
+}
+
+func TestMultipartImportCancelDeletesArtifactsAndReleasesReservation(t *testing.T) {
+	for _, disconnect := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disconnect=%t", disconnect), func(t *testing.T) {
+			h, userID, store := newMultipartImportHandlerForTest(t)
+			data := minimalImportZip(t)
+			jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+			uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+
+			w := httptest.NewRecorder()
+			req := newJobActionRequest(t, userID, http.MethodPost, "/api/v1/auth/data-import/"+jobID+"/cancel", jobID)
+			if disconnect {
+				ctx, cancel := context.WithCancel(req.Context())
+				defer cancel()
+				req = req.WithContext(ctx)
+				h.ArtifactStore = disconnectOnDelete{store, cancel}
+			}
+			h.DataImportMultipartCancel(w, req)
+			if disconnect && req.Context().Err() == nil {
+				t.Fatal("client stayed connected")
+			}
+			if w.Code != http.StatusOK {
+				t.Fatalf("cancel status = %d body=%s", w.Code, w.Body.String())
+			}
+			if err := assertImportArtifactPrefixMissing(t, store.LocalStore, userID, jobID); err != nil {
+				t.Fatal(err)
+			}
+
+			assertMultipartStateAndReservationForTest(t, h, jobID, "failed", true)
+		})
 	}
 }
 
@@ -834,17 +860,11 @@ func zipWithEntry(t *testing.T, name string, content []byte) []byte {
 
 func assertImportArtifactPrefixMissing(t *testing.T, store gdprartifacts.Store, userID, jobID string) error {
 	t.Helper()
-	_, err := store.Open(context.Background(), gdprartifacts.ObjectRef{
-		Backend: "local",
-		Kind:    "import",
-		UserID:  userID,
-		JobID:   jobID,
-		Role:    gdprartifacts.RoleSingleZIP,
-		Name:    "metadata.zip",
-		Path:    "imports/" + userID + "/" + jobID + "/metadata.zip",
-	}, nil)
-	if err == nil {
-		return fmt.Errorf("import artifact prefix still readable for job %s", jobID)
+	for name, role := range map[string]gdprartifacts.ObjectRole{"metadata.zip": gdprartifacts.RoleMetadataZIP, "manifest.json": gdprartifacts.RoleManifest} {
+		stat, err := store.Stat(t.Context(), gdprartifacts.ObjectRef{Backend: "local", Kind: "import", UserID: userID, JobID: jobID, Role: role, Name: name, Path: "imports/" + userID + "/" + jobID + "/" + name})
+		if err != nil || stat.State != gdprartifacts.ObjectMissing {
+			return fmt.Errorf("expected missing %s, state %s: %v", name, stat.State, err)
+		}
 	}
 	return nil
 }

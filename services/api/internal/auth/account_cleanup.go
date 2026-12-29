@@ -31,7 +31,7 @@ func (h *Handler) DeleteAccountTransfers(ctx context.Context, user string) error
 			expected, lookupErr := h.expectsLocalTransfer(ctx, user, kind)
 			switch {
 			case lookupErr != nil:
-				reason = "job lookup failure"
+				reason = transferDBError("job lookup failure", "", lookupErr).Error()
 			case expected:
 				reason = "missing storage directory, restore access or create an empty directory only after confirming permanent storage loss"
 			default:
