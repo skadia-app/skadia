@@ -506,7 +506,7 @@ func migrateFile(
 				return err
 			}
 		}
-		return updateMigrRecord(ctx, pool, rec.ID, targetName, targetPath, rec.FileHash)
+		return updateMigrRecord(ctx, pool, rec, targetName, targetPath, rec.FileHash)
 	}
 
 	// Read from source.
@@ -550,7 +550,7 @@ func migrateFile(
 		finalHash = computedHash
 	}
 
-	if err := updateMigrRecord(ctx, pool, rec.ID, targetName, targetPath, finalHash); err != nil {
+	if err := updateMigrRecord(ctx, pool, rec, targetName, targetPath, finalHash); err != nil {
 		cleanupMigrateTargetAfterFailure(ctx, pool, target, targetName, targetPath, targetOpts, rec.HasSidecar)
 		return fmt.Errorf("update DB record: %w", err)
 	}
@@ -642,11 +642,11 @@ func computeTargetPath(
 	return path, opts, nil
 }
 
-func updateMigrRecord(ctx context.Context, pool *pgxpool.Pool, id, targetName, targetPath, fileHash string) error {
+func updateMigrRecord(ctx context.Context, pool *pgxpool.Pool, source migrateRecord, targetName, targetPath, fileHash string) error {
 	tag, err := pool.Exec(ctx,
 		`UPDATE user_files SET storage_backend = $1, storage_path = $2, file_hash = $3, updated_at = NOW()
-		 WHERE id = $4 AND `+AvailableFileSQL,
-		targetName, targetPath, fileHash, id)
+		 WHERE id = $4 AND storage_backend = $5 AND storage_path = $6 AND `+AvailableFileSQL,
+		targetName, targetPath, fileHash, source.ID, source.StorageBackend, source.StoragePath)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("registration no longer available for migration")
 	}

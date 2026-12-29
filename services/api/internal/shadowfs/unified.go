@@ -205,21 +205,36 @@ func (u *UnifiedShadowFS) effectiveMaxUserBytes(ctx context.Context) int64 {
 	return u.maxUserBytes
 }
 
-func diskUsageWithQuotaCredit(ctx context.Context, q database.Querier, userID, creditFileID string) (int64, error) {
+func diskUsageBeforeUpload(ctx context.Context, q database.Querier, entry FileEntry) (int64, error) {
+	if entry.FileType != "edit" {
+		return diskUsageWithQuotaCredit(ctx, q, entry.UserID, entry.QuotaCreditFileID)
+	}
+	old, err := previousEdits(ctx, q, entry, false)
+	if err != nil {
+		return 0, err
+	}
+	credits := make([]string, len(old))
+	for i, loc := range old {
+		credits[i] = loc.ID
+	}
+	return diskUsageWithQuotaCredit(ctx, q, entry.UserID, credits...)
+}
+
+func diskUsageWithQuotaCredit(ctx context.Context, q database.Querier, userID string, creditFileIDs ...string) (int64, error) {
 	used, err := diskUsage(ctx, q, userID)
 	if err != nil {
 		return 0, err
 	}
-	if creditFileID == "" {
+	if len(creditFileIDs) == 0 || (len(creditFileIDs) == 1 && creditFileIDs[0] == "") {
 		return used, nil
 	}
 	var credit int64
 	err = q.QueryRow(ctx,
-		`SELECT COALESCE(size_bytes, 0)
+		`SELECT COALESCE(SUM(size_bytes), 0)
 		 FROM user_files
-		 WHERE id = $1 AND user_id = $2 AND status = 'active'
+		 WHERE id = ANY($1::uuid[]) AND user_id = $2 AND status = 'active'
 		   AND file_type NOT IN ('thumb', 'preview')`,
-		creditFileID, userID,
+		creditFileIDs, userID,
 	).Scan(&credit)
 	if err != nil && err != pgx.ErrNoRows {
 		return 0, err
@@ -331,13 +346,17 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		}
 	}
 
+	if entry.FileType == "edit" {
+		entry.DistinctUpload = true
+	}
+
 	// 3. Quota pre-check (excludes thumb/preview — they don't count toward quota).
 	maxUserBytes := int64(0) // unlimited
 	if entry.FileType != "thumb" && entry.FileType != "preview" {
 		maxUserBytes = u.effectiveMaxUserBytes(ctx)
 	}
 	if maxUserBytes > 0 {
-		used, err := diskUsageWithQuotaCredit(ctx, u.pool, entry.UserID, entry.QuotaCreditFileID)
+		used, err := diskUsageBeforeUpload(ctx, u.pool, entry)
 		if err != nil {
 			return FileRecord{}, fmt.Errorf("shadowfs: quota check: %w", err)
 		}
@@ -352,6 +371,9 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	be, targetName, err := u.targetBackend()
 	if err != nil {
 		return FileRecord{}, err
+	}
+	if entry.FileType == "edit" && (entry.LinkActivityEdits || targetName == "local") && (entry.ParentID == nil || *entry.ParentID == "") {
+		return FileRecord{}, errors.New("shadowfs: edit sidecar requires ParentID")
 	}
 	opts := u.bucketOpts(entry.FileType)
 
@@ -380,10 +402,9 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		}
 
 		if entry.FileType == "edit" {
-			if entry.ParentID == nil {
-				return FileRecord{}, fmt.Errorf("shadowfs: edit sidecar requires ParentID")
-			}
-			storagePath = filepath.Join(userDir, DirForType("edit"), *entry.ParentID+".json")
+			// Leave the fixed name free for older writers and never reuse a
+			// location that a reader could still have open.
+			storagePath = filepath.Join(userDir, dir, *entry.ParentID+"_"+uuid.NewString()+".json")
 		} else {
 			schema, schemaErr := ResolveUserSchema(ctx, u.pool, u.settings, u.renderer, entry.UserID, entry.FileType)
 			if schemaErr != nil {
@@ -398,18 +419,14 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 			return FileRecord{}, err
 		}
 
-		if entry.FileType == "edit" { // Edit sidecars replace the previous one.
-			written, fileHash, err = streamingBE.WriteStream(ctx, storagePath, stream, contentType, false, expectedHash, opts)
-		} else {
-			newFileBE, ok := be.(newFileBackend)
-			if !ok {
-				return FileRecord{}, fmt.Errorf("shadowfs: backend %q cannot name new files", targetName)
-			}
-			wanted := storagePath
-			storagePath, written, fileHash, err = newFileBE.WriteNew(ctx, wanted, stream, expectedHash, func() (string, error) {
-				return freeName(ctx, u.pool, u.basePath, wanted, "")
-			})
+		newFileBE, ok := be.(newFileBackend)
+		if !ok {
+			return FileRecord{}, fmt.Errorf("shadowfs: backend %q cannot name new files", targetName)
 		}
+		wanted := storagePath
+		storagePath, written, fileHash, err = newFileBE.WriteNew(ctx, wanted, stream, expectedHash, func() (string, error) {
+			return freeName(ctx, u.pool, u.basePath, wanted, "")
+		})
 		if err != nil {
 			return FileRecord{}, fmt.Errorf("shadowfs: write: %w", err)
 		}
@@ -496,6 +513,9 @@ func (u *UnifiedShadowFS) requireStored(ctx context.Context, rec FileRecord) err
 // The lock is per user and held for this short transaction only, not while the
 // file is written.
 func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file FileRecord, maxUserBytes int64) (FileRecord, error) {
+	if entry.FileType == "edit" {
+		return u.registerEdit(ctx, entry, file, maxUserBytes)
+	}
 	if !entry.OncePerContent && maxUserBytes <= 0 {
 		return insertFile(ctx, u.pool, entry, file)
 	}
@@ -516,22 +536,26 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 		if entry.OncePerContent && rec.Status != "active" {
 			return errors.New("shadowfs: file is being deleted; retry import")
 		}
-		if maxUserBytes <= 0 {
-			return nil
-		}
-		used, err := diskUsageWithQuotaCredit(ctx, tx, entry.UserID, entry.QuotaCreditFileID)
-		if err != nil {
-			return fmt.Errorf("quota check: %w", err)
-		}
-		if used > maxUserBytes {
-			return fmt.Errorf("%w: used %d > %d", ErrQuotaExceeded, used, maxUserBytes)
-		}
-		return nil
+		return checkRegisteredQuota(ctx, tx, entry.UserID, entry.QuotaCreditFileID, maxUserBytes)
 	})
 	if err != nil {
 		return FileRecord{}, err
 	}
 	return rec, nil
+}
+
+func checkRegisteredQuota(ctx context.Context, tx pgx.Tx, userID, creditID string, maxUserBytes int64) error {
+	if maxUserBytes <= 0 {
+		return nil
+	}
+	used, err := diskUsageWithQuotaCredit(ctx, tx, userID, creditID)
+	if err != nil {
+		return fmt.Errorf("quota check: %w", err)
+	}
+	if used > maxUserBytes {
+		return fmt.Errorf("%w: used %d > %d", ErrQuotaExceeded, used, maxUserBytes)
+	}
+	return nil
 }
 
 func lockFileRegistration(ctx context.Context, tx pgx.Tx, entry FileEntry) error {
@@ -554,15 +578,7 @@ func lockFileRegistration(ctx context.Context, tx pgx.Tx, entry FileEntry) error
 func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file FileRecord) (FileRecord, error) {
 	// Local: plain insert, the file has a name of its own.
 	onConflict := ""
-	if entry.FileType == "edit" {
-		// Edit sidecar: upsert by (user_id, file_type, parent_id) per spec §3.2.
-		onConflict = `
-			 ON CONFLICT (user_id, file_type, parent_id) WHERE file_type = 'edit' AND parent_id IS NOT NULL DO UPDATE SET
-			    size_bytes = EXCLUDED.size_bytes, file_hash = EXCLUDED.file_hash,
-			    content_type = EXCLUDED.content_type, storage_backend = EXCLUDED.storage_backend,
-			    storage_path = EXCLUDED.storage_path,
-			    updated_at = NOW()`
-	} else if file.StorageBackend == "s3" {
+	if file.StorageBackend == "s3" && entry.FileType != "edit" {
 		// S3: files without an object of their own have the same key when their
 		// content is stored again for the same parent.
 		onConflict = `

@@ -28,7 +28,7 @@ package handler
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
 //	handler/library_dir_validation.go           | derived: dbutil.AdvisoryLockKey("shadowfs:library-names") | global serialization of library directory assignments (tx-scoped)
 //	shadowfs/purge.go                           | derived: dbutil.AdvisoryLockKey("shadowfs:"+userID)      | per-user purge of all files (session-level; its statements on user_files run on the locked connection)
-//	shadowfs/relocate.go                        | derived: dbutil.AdvisoryLockKey("shadowfs:register:"+userID) | per-user registration of files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
+//	shadowfs/relocate.go                        | derived: dbutil.AdvisoryLockKey("shadowfs:register:"+userID) | per-user registration of edits and files with a quota or stored once per content, moves of local files and clean-up after failed ones (tx-scoped)
 //	database/best_efforts.go                    | derived: dbutil.AdvisoryLockKey("best_effort:"+userID)   | per-user best-effort computation
 //	database/workshop_takeover.go (HoldWorkshopRestore) | derived: hashtextextended('workshop_restore:'||userID, 0) | mark of a restore without a job row, read by the automatic workshop takeover (session-level; the server computes the key)
 //	database/lift_detection_db.go (TryLiftLock) | derived: 0x4C494654<<32 | fnv32a(activityID)             | per-activity lift enrichment run and insert of a single lift candidate

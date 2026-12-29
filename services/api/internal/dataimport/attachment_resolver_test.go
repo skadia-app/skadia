@@ -676,7 +676,7 @@ func TestAttachmentRestoreRequestsDistinctNonEditRecords(t *testing.T) {
 				t.Fatal("record identities collapsed")
 			}
 			for id, entry := range store.entries {
-				if entry.DistinctUpload != (typ != "edit") {
+				if !entry.DistinctUpload {
 					t.Fatalf("DistinctUpload = %t for %s", entry.DistinctUpload, typ)
 				}
 				if typ != "edit" && len(store.companions[id+".meta"]) == 0 {

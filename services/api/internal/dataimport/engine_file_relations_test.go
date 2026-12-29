@@ -217,3 +217,62 @@ func TestEditSidecarPhase6(t *testing.T) {
 		t.Error("edit sidecar ParentID was nil — activity was not in IDMap when importEditSidecars ran (Phase 6 ordering bug)")
 	}
 }
+
+// A save holds the activity while it replaces the file. A restore waiting
+// for that activity must leave the file available to the save.
+func TestLinkEditSidecarsLocksActivityFirst(t *testing.T) {
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var id, file string
+	if err := pool.QueryRow(ctx, `INSERT INTO activities(user_id,started_at,sport_type)
+		VALUES($1,now(),'running') RETURNING id`, user).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO user_files(user_id,file_type,storage_backend,storage_path,
+		content_type,file_name,size_bytes,parent_type,parent_id)
+		VALUES($1,'edit','local',$2,'application/json','draft.json',2,'activity',$3) RETURNING id`,
+		user, user+"/draft.json", id).Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(ctx, "SELECT id FROM activities WHERE id=$1 FOR UPDATE", id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- linkEditSidecars(ctx, pool, user) }()
+	for {
+		var waiting bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("restore did not wait for the activity: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	_, lockErr := tx.Exec(ctx, "SELECT id FROM user_files WHERE id=$1 FOR UPDATE NOWAIT", file)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if lockErr != nil {
+		t.Fatalf("restore already holds the file: %v", lockErr)
+	}
+	var linked string
+	if err := pool.QueryRow(ctx, "SELECT sidecar_file_id FROM activities WHERE id=$1", id).Scan(&linked); err != nil || linked != file {
+		t.Fatalf("linked file = %q, want %q, error %v", linked, file, err)
+	}
+}

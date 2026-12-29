@@ -261,7 +261,7 @@ func (e *Engine) importFileByID(
 		FileHash:       fileHash,
 		ParentType:     parentType,
 		ParentID:       parentID,
-		DistinctUpload: rec.FileType != "edit",
+		DistinctUpload: true,
 	}
 	if isActivityFileRecord(rec) {
 		if input, ok := activityTags[oldFileID]; ok {
@@ -567,11 +567,20 @@ func linkEditSidecars(ctx context.Context, pool *pgxpool.Pool, userID string) er
 		if err := setImportUserRLS(ctx, tx, userID); err != nil {
 			return err
 		}
+		// Match the editor's lock order. Take the activity before protecting
+		// its file against deletion, even when restoring several activities.
 		_, err := tx.Exec(ctx, `
-			WITH edits AS (
-			    SELECT id, parent_id FROM user_files
-			    WHERE user_id = $1 AND file_type = 'edit' AND parent_type = 'activity'
-			    FOR KEY SHARE
+			WITH owners AS MATERIALIZED (
+			    SELECT a.id, f.id AS file_id FROM activities a
+			    JOIN user_files f ON f.parent_id = a.id AND f.user_id = a.user_id
+			    WHERE a.user_id = $1 AND a.sidecar_file_id IS NULL
+			      AND f.file_type = 'edit' AND f.parent_type = 'activity'
+			    ORDER BY a.id FOR UPDATE OF a
+			), edits AS (
+			    SELECT f.id, f.parent_id FROM owners o
+			    JOIN user_files f ON f.id = o.file_id AND f.parent_id = o.id
+			    WHERE f.user_id = $1 AND f.file_type = 'edit' AND f.parent_type = 'activity'
+			    FOR KEY SHARE OF f
 			)
 			UPDATE activities a SET sidecar_file_id = edits.id FROM edits
 			WHERE a.id = edits.parent_id AND a.user_id = $1 AND a.sidecar_file_id IS NULL`, userID)
