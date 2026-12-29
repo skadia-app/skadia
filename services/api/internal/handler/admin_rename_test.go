@@ -5,8 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -194,6 +201,50 @@ func TestAdminRenameBulkAdvisoryLockSerializes(t *testing.T) {
 }
 
 // TestAdminRenameBulkSkipsUsersWithRunningPerUserJob:
+func captureRenameDispatch(t *testing.T) func(string, int, int, int) {
+	t.Helper()
+	previous := slog.Default()
+	logs := &capturedLogs{}
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func(result string, busy, failed, stopped int) {
+		t.Helper()
+		counts := fmt.Sprintf("already_running=%d failed=%d not_started=%d", busy, failed, stopped)
+		deadline := time.Now().Add(10 * time.Second)
+		for !logs.contains("admin-rename-bulk: dispatch "+result, counts) {
+			if time.Now().After(deadline) {
+				t.Fatalf("missing dispatch %s with %s", result, counts)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+func TestAdminRenameBulkRegistrationFailure(t *testing.T) {
+	setup := fusionTestPool(t)
+	id := insertTestUser(t, setup)
+	seedLocalActivityFileForRename(t, setup, id)
+	pool, sw := strict.Open(t, testdb.FailQueries("INSERT INTO background_jobs"))
+	h := newAdminRenameHandler(t, pool)
+	h.DB.Accounts = sw
+	check := captureRenameDispatch(t)
+	ctx := dbaccount.Authenticated(t.Context(), insertTestUser(t, setup), true, true)
+	rr := httptest.NewRecorder()
+	h.PostAdminRenameBulk(rr, httptest.NewRequestWithContext(ctx, "POST", "/", strings.NewReader(`{"file_type":"activity"}`)))
+	check("incomplete", 0, renameCandidates(t, rr), 0)
+}
+
+func renameCandidates(t *testing.T, rr *httptest.ResponseRecorder) int {
+	t.Helper()
+	var reply struct {
+		Count int `json:"candidate_count"`
+	}
+	if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &reply) != nil || reply.Count < 1 {
+		t.Fatal(rr.Code, rr.Body.String())
+	}
+	return reply.Count
+}
+
 // User X already has a running shadowfs_rename row → bulk iterates, finds
 // the running job of X, skips X, proceeds for the remaining users. Verified via
 // returned user_count (all users enumerated) + X's bg-job row not replaced.
@@ -222,6 +273,7 @@ func TestAdminRenameBulkSkipsUsersWithRunningPerUserJob(t *testing.T) {
 		t.Fatalf("seed running job: %v", err)
 	}
 
+	check := captureRenameDispatch(t)
 	rr := doAdminRenameBulk(t, h, `{"file_type":"activity"}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
@@ -241,9 +293,7 @@ func TestAdminRenameBulkSkipsUsersWithRunningPerUserJob(t *testing.T) {
 		t.Fatalf("expected user_count>=2, got %v", uc)
 	}
 
-	// Give the bg goroutine a short moment to attempt its INSERTs.
-	// (It will either skip X or succeed for Y and run the rename.)
-	time.Sleep(200 * time.Millisecond)
+	check("complete", 1, 0, 0)
 
 	// Verify the seeded running job for X is still there (not replaced).
 	var stillRunning int
@@ -386,7 +436,9 @@ func TestAdminRenameBulkStopsRegisteringJobsAtShutdown(t *testing.T) {
 	seedLocalActivityFileForRename(t, pool, userY)
 	t.Cleanup(func() { cleanupBgJobs(t, pool, userX, userY) })
 
-	if rr := doAdminRenameBulk(t, h, `{"file_type":"activity"}`); rr.Code != http.StatusOK {
+	check := captureRenameDispatch(t)
+	rr := doAdminRenameBulk(t, h, `{"file_type":"activity"}`)
+	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
 	}
 
@@ -408,6 +460,7 @@ func TestAdminRenameBulkStopsRegisteringJobsAtShutdown(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 
+	check("incomplete", 0, 0, renameCandidates(t, rr)-1)
 	var jobs int
 	if err := pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM background_jobs
@@ -426,7 +479,7 @@ func TestAdminRenameBulkStopsRegisteringJobsAtShutdown(t *testing.T) {
 func TestAdminRenameBulkReleasesLockWhenRequestIsCancelled(t *testing.T) {
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	pool := hookedTestPool(t, queryHook{text: "LEFT JOIN user_file_schemas", onStart: cancel})
+	pool := hookedTestPool(t, queryHook{text: "SELECT FROM user_files uf WHERE uf.user_id=u.id", onStart: cancel})
 	h := newAdminRenameHandler(t, pool)
 
 	req := httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/api/v1/admin/rename-execute-bulk",
@@ -448,4 +501,25 @@ func TestAdminRenameBulkReleasesLockWhenRequestIsCancelled(t *testing.T) {
 		t.Fatal("the bulk rename lock is still held after the cancelled request")
 	}
 	unlock()
+}
+
+func TestAdminRenameSelection(t *testing.T) {
+	setup := fusionTestPool(t)
+	pool, sw := strict.Open(t)
+	h := newAdminRenameHandler(t, pool)
+	h.DB.Accounts = sw
+	owner, admin := insertTestUser(t, setup), insertTestUser(t, setup)
+	seedLocalActivityFileForRename(t, setup, owner)
+	ctx := dbaccount.Authenticated(t.Context(), admin, true, true)
+	for _, target := range []*string{&owner, nil} {
+		snaps, err := h.renameSnapshots(ctx, "activity", target)
+		if err != nil || !slices.ContainsFunc(snaps, func(s renameSnapshot) bool { return s.uid == owner && s.dir == owner }) {
+			t.Fatal(snaps, err)
+		}
+	}
+	for _, invalid := range []context.Context{dbaccount.As(t.Context(), admin), dbaccount.AsReadOnly(ctx), dbaccount.As(ctx, owner)} {
+		if _, err := h.renameSnapshots(invalid, "activity", &owner); !errors.Is(err, dbaccount.ErrInvalid) {
+			t.Fatal(err)
+		}
+	}
 }

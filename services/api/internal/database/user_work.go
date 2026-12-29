@@ -43,13 +43,13 @@ var errUserPageRead = errors.New("read account page")
 
 // userPages closes each reader before visiting the page, including on a
 // single-connection pool. A failed visit does not discard later pages.
-func (db *DB) userPages(ctx context.Context, purpose dbaccount.Purpose, selection string, visit func([]string) error) error {
+func (db *DB) userPages(ctx context.Context, purpose dbaccount.Purpose, selection string, visit func([]string) error, args ...any) error {
 	const size = 100
 	var cursor *string
 	var failures error
 	for {
 		rows, err := db.Pool.Query(dbaccount.System(ctx, purpose),
-			"SELECT DISTINCT user_id FROM ("+selection+") candidates(user_id) WHERE ($1::uuid IS NULL OR user_id>$1) ORDER BY user_id LIMIT $2", cursor, size)
+			"SELECT DISTINCT user_id FROM ("+selection+") candidates(user_id) WHERE ($1::uuid IS NULL OR user_id>$1) ORDER BY user_id LIMIT $2", append([]any{cursor, size}, args...)...)
 		if err != nil {
 			return errors.Join(failures, err)
 		}
@@ -75,9 +75,17 @@ func (db *DB) ForEachUser(ctx context.Context, fn func(context.Context, string) 
 	return db.forSelectedUsers(ctx, dbaccount.Upkeep, "SELECT id FROM users WHERE deleted_at IS NULL", fn)
 }
 
-func (db *DB) forSelectedUsers(ctx context.Context, purpose dbaccount.Purpose, selection string, fn func(context.Context, string) error) error {
+func (db *DB) forSelectedUsers(ctx context.Context, purpose dbaccount.Purpose, selection string, fn func(context.Context, string) error, args ...any) error {
 	return db.userPages(ctx, purpose, selection, func(users []string) error {
 		_, err := db.RunUserWork(ctx, users, func(account context.Context, id string) (bool, error) { return true, fn(account, id) })
 		return err
-	})
+	}, args...)
+}
+
+// ForEachRenameUser reads only IDs until the account callback.
+func (db *DB) ForEachRenameUser(ctx context.Context, fileType string, fn func(context.Context, string) error) error {
+	return db.forSelectedUsers(ctx, dbaccount.Upkeep, `SELECT u.id FROM users u
+ WHERE u.is_active AND u.deleted_at IS NULL AND EXISTS (
+ SELECT FROM user_files uf WHERE uf.user_id=u.id AND uf.file_type=$3
+ AND uf.storage_backend='local' AND uf.status='active')`, fn, fileType)
 }

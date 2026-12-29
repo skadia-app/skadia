@@ -24,13 +24,30 @@ func ResolveUserSchema(ctx context.Context, pool *pgxpool.Pool,
 	store *settings.SettingsStore, renderer *SchemaRenderer,
 	userID, fileType string) (string, error) {
 
-	canEdit := store.Get("library.user_can_edit_schemas").Value == "true"
+	return SnapshotSchema(store, renderer, fileType).Resolve(ctx, pool, userID)
+}
 
-	if canEdit {
+// SchemaSnapshot holds the shared settings for one file type across a batch.
+type SchemaSnapshot struct {
+	fileType, fallback string
+	canEdit            bool
+}
+
+func SnapshotSchema(store *settings.SettingsStore, renderer *SchemaRenderer, fileType string) SchemaSnapshot {
+	canEdit := store.Get("library.user_can_edit_schemas").Value == "true"
+	fallback := store.Get("library.default_schema." + fileType).Value
+	if fallback == "" {
+		fallback = renderer.DefaultSchema(fileType)
+	}
+	return SchemaSnapshot{fileType: fileType, fallback: fallback, canEdit: canEdit}
+}
+
+func (s SchemaSnapshot) Resolve(ctx context.Context, pool *pgxpool.Pool, userID string) (string, error) {
+	if s.canEdit {
 		var userSchema string
 		err := pool.QueryRow(ctx,
 			`SELECT schema_template FROM user_file_schemas WHERE user_id = $1 AND file_type = $2`,
-			userID, fileType).Scan(&userSchema)
+			userID, s.fileType).Scan(&userSchema)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", fmt.Errorf("resolve user schema: query user override: %w", err)
 		}
@@ -39,12 +56,7 @@ func ResolveUserSchema(ctx context.Context, pool *pgxpool.Pool,
 		}
 	}
 
-	globalDefault := store.Get("library.default_schema." + fileType).Value
-	if globalDefault != "" {
-		return globalDefault, nil
-	}
-
-	return renderer.DefaultSchema(fileType), nil
+	return s.fallback, nil
 }
 
 // ErrUserNotFound is returned by ResolveLibraryDirName when the queried user

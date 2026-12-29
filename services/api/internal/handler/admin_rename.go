@@ -6,9 +6,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -35,7 +38,7 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	basePath := h.Config.LibraryBasePath
-	ctx := r.Context()
+	ctx := dbaccount.System(r.Context(), dbaccount.Upkeep)
 	if basePath == "" {
 		var localCount int
 		if err := h.DB.Pool.QueryRow(ctx,
@@ -60,16 +63,7 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Foreground-Snapshot: resolve schema + library-dir once so background
-	// goroutine uses a stable view even if admin changes settings mid-job.
-	renderer := shadowfs.NewSchemaRenderer()
-	schemaSnap, err := shadowfs.ResolveUserSchema(ctx, h.DB.Pool, h.Settings, renderer, targetID, fileType)
-	if err != nil {
-		slog.Error("admin-rename: resolve schema", "error", err, "target_id", targetID)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "resolve", r.URL.Path)
-		return
-	}
-	dirSnap, err := shadowfs.ResolveLibraryDirName(ctx, h.DB.Pool, targetID)
+	snaps, err := h.renameSnapshots(r.Context(), fileType, &targetID)
 	if errors.Is(err, shadowfs.ErrUserNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "user not found", r.URL.Path)
 		return
@@ -80,7 +74,7 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, registered, err := h.registerRenameJob(ctx, targetID)
+	jobID, registered, err := h.registerRenameJob(dbaccount.System(ctx, dbaccount.Jobs), targetID)
 	if err != nil {
 		slog.Error("admin-rename: insert job", "error", err, "target_id", targetID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "db", r.URL.Path)
@@ -91,8 +85,8 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shutdown.Go("admin-rename:"+targetID+":"+fileType, func(bgCtx context.Context) {
-		h.executeFileRenameBackground(bgCtx, targetID, fileType, basePath, jobID, schemaSnap, dirSnap)
+	h.goLocalJob(context.Background(), "admin-rename:"+targetID+":"+fileType, jobID, renameJobType, targetID, func(bgCtx context.Context) {
+		h.executeFileRenameBackground(bgCtx, targetID, fileType, basePath, jobID, snaps[0].schema, snaps[0].dir)
 	})
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "job_id": jobID})
 }
@@ -103,8 +97,7 @@ func (h *Handler) PostAdminRenameUser(w http.ResponseWriter, r *http.Request) {
 //   - Cluster-wide serialization via pg_try_advisory_lock on a constant key
 //     — avoids requiring a new background_jobs row with NULL user_id
 //     (column is NOT NULL) and avoids 23505 races on a dedicated unique index.
-//   - Batch-JOIN against users ⟕ user_file_schemas to pre-resolve ALL user
-//     snapshots in one round-trip (scales to 100k users).
+//   - Resolve all snapshots under their owners before responding.
 //   - Per-user shadowfs_rename rows are inserted iteratively in the
 //     background goroutine. A user who has a running per-user job already
 //     (user-triggered or from a previous bulk) is skipped and does not block
@@ -127,7 +120,7 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown file type", r.URL.Path)
 		return
 	}
-	ctx := r.Context()
+	ctx := dbaccount.System(r.Context(), dbaccount.Upkeep)
 	if h.Config.LibraryBasePath == "" {
 		var localCount int
 		if err := h.DB.Pool.QueryRow(ctx,
@@ -171,69 +164,10 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Batch-JOIN: one query, all users + their schema override (if any).
-	canEditSchemas := h.Settings != nil && h.Settings.Get("library.user_can_edit_schemas").Value == "true"
-	var globalDefault string
-	if h.Settings != nil {
-		globalDefault = h.Settings.Get("library.default_schema." + body.FileType).Value
-	}
-
-	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT u.id,
-		       COALESCE(u.library_dir_name, u.id::text) AS effective_dir,
-		       ufs.schema_template
-		FROM users u
-		LEFT JOIN user_file_schemas ufs
-		  ON ufs.user_id = u.id AND ufs.file_type = $1
-		WHERE u.is_active = true AND u.deleted_at IS NULL
-		  AND EXISTS (
-		      SELECT 1 FROM user_files uf
-		      WHERE uf.user_id = u.id
-		        AND uf.file_type = $1
-		        AND uf.storage_backend = 'local'
-		        AND uf.status = 'active'
-		  )
-	`, body.FileType)
+	snaps, err := h.renameSnapshots(r.Context(), body.FileType, nil)
 	if err != nil {
 		slog.Error("admin-rename-bulk: batch query", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "batch query", r.URL.Path)
-		return
-	}
-
-	type snap struct{ uid, dir, schema string }
-	snaps := make([]snap, 0, 1024)
-	renderer := shadowfs.NewSchemaRenderer()
-	builtIn := renderer.DefaultSchema(body.FileType)
-
-	for rows.Next() {
-		var uid, effDir string
-		var userSchema *string
-		if err := rows.Scan(&uid, &effDir, &userSchema); err != nil {
-			slog.Warn("admin-rename-bulk: scan row", "error", err)
-			continue
-		}
-
-		// NOTE: We duplicate ResolveUserSchema's priority logic inline here
-		// (builtin → globalDefault → user-override if canEditSchemas) to enable
-		// a batch-JOIN and avoid N+1 SELECTs across 100k users.
-		// Spec §10.5 +  explicitly accept this duplication.
-		// If resolver.go:ResolveUserSchema priority changes, UPDATE THIS BLOCK IN
-		// LOCKSTEP (e.g. add new priority stage).
-		// See also: services/api/internal/shadowfs/resolver.go:ResolveUserSchema
-		// (R2 MED #5)
-		schema := builtIn
-		if globalDefault != "" {
-			schema = globalDefault
-		}
-		if canEditSchemas && userSchema != nil && *userSchema != "" {
-			schema = *userSchema
-		}
-		snaps = append(snaps, snap{uid, effDir, schema})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		slog.Error("admin-rename-bulk: rows err", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "rows err", r.URL.Path)
 		return
 	}
 
@@ -256,25 +190,22 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 		// and also when bgCtx ends during a graceful shutdown.
 		defer unlock()
 
-		skipped := 0
-		// "started" reflects goroutines dispatched; actual rename completion is async.
-		// Each started goroutine may still produce 0 renames if files need no path change.
-		started := 0
+		var started, skipped, failed, stopped int
 
 		for i, s := range snaps {
 			// Registering a job does not end with bgCtx, so a shutdown has
 			// to stop the loop here: every remaining user would otherwise
 			// get a job that renames nothing.
 			if bgCtx.Err() != nil {
-				skipped += len(snaps) - i
+				stopped = len(snaps) - i
 				break
 			}
 			// Register the per-user job. A user who already has a running
 			// rename job is skipped.
-			perUserJobID, registered, err := h.registerRenameJob(bgCtx, s.uid)
+			perUserJobID, registered, err := h.registerRenameJob(dbaccount.System(bgCtx, dbaccount.Jobs), s.uid)
 			if err != nil {
 				slog.Warn("admin-rename-bulk: insert per-user job", "error", err, "uid", s.uid)
-				skipped++
+				failed++
 				continue
 			}
 			if !registered {
@@ -282,14 +213,61 @@ func (h *Handler) PostAdminRenameBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			h.executeFileRenameBackground(bgCtx, s.uid, fileType, basePath, perUserJobID, s.schema, s.dir)
+			work, ok := h.jobContext(bgCtx, perUserJobID, renameJobType, s.uid)
+			if !ok {
+				failed++
+				continue
+			}
+			h.executeFileRenameBackground(work, s.uid, fileType, basePath, perUserJobID, s.schema, s.dir)
 			started++
 		}
 
-		slog.Info("admin-rename-bulk: done",
-			"file_type", fileType,
-			"total", len(snaps),
-			"started", started,
-			"skipped", skipped)
+		attrs := []any{"file_type", fileType, "total", len(snaps), "started", started, "already_running", skipped, "failed", failed, "not_started", stopped}
+		if stopped > 0 || failed > 0 {
+			slog.Warn("admin-rename-bulk: dispatch incomplete", attrs...)
+		} else {
+			slog.Info("admin-rename-bulk: dispatch complete", attrs...)
+		}
 	})
+}
+
+type renameSnapshot struct{ uid, dir, schema string }
+
+// Wait for the worker while the caller still owns the bulk lock. The
+// request can cancel selection but never supplies the target identity.
+func (h *Handler) renameSnapshots(request context.Context, fileType string, target *string) ([]renameSnapshot, error) {
+	if !h.DB.Accounts.AllowsAdminWork(request) {
+		return nil, dbaccount.ErrInvalid
+	}
+	var snaps []renameSnapshot
+	done := make(chan error)
+	shutdown.Go("rename-selection:"+uuid.NewString(), func(worker context.Context) {
+		ctx, cancel := context.WithTimeout(worker, 5*time.Minute)
+		defer cancel()
+		stop := context.AfterFunc(request, cancel)
+		defer stop()
+		schemas := shadowfs.SnapshotSchema(h.Settings, shadowfs.NewSchemaRenderer(), fileType)
+		snapshot := func(account context.Context, id string) error {
+			schema, err := schemas.Resolve(account, h.DB.Pool, id)
+			if err != nil {
+				return err
+			}
+			dir, err := shadowfs.ResolveLibraryDirName(account, h.DB.Pool, id)
+			if err == nil {
+				snaps = append(snaps, renameSnapshot{id, dir, schema})
+			}
+			return err
+		}
+		if target == nil {
+			done <- h.DB.ForEachRenameUser(ctx, fileType, snapshot)
+		} else {
+			account, err := h.DB.Accounts.WorkAccount(ctx, *target)
+			if err == nil {
+				err = snapshot(account, *target)
+			}
+			done <- err
+		}
+	})
+	err := <-done
+	return snaps, errors.Join(err, request.Err())
 }

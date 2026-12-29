@@ -3,12 +3,14 @@ package shadowfs
 
 import (
 	"context"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -170,5 +172,35 @@ func TestResolveLibraryDirNameFallbackToUUID(t *testing.T) {
 	got, _ := ResolveLibraryDirName(ctx, pool, userID)
 	if got != userID {
 		t.Errorf("got %q, want userID %q", got, userID)
+	}
+}
+
+func TestResolveUserSchemaSnapshot(t *testing.T) {
+	setup := resolverTestPool(t)
+	user := resolverTestUser(t, setup)
+	resolverSetSetting(t, setup, "library.user_can_edit_schemas", "true")
+	resolverSetSetting(t, setup, "library.default_schema.activity", "before")
+	pool, sw := strict.Open(t)
+	ctx := dbaccount.As(t.Context(), user)
+	store := settings.NewSettingsStore(&database.DB{Pool: pool, Accounts: sw}, nil, "local")
+	if err := store.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := SnapshotSchema(store, NewSchemaRenderer(), "activity")
+	resolverSetSetting(t, setup, "library.default_schema.activity", "after")
+	if err := store.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snapshot.Resolve(ctx, pool, user); err != nil || got != "before" {
+		t.Fatal(got, err)
+	}
+	if got, err := ResolveUserSchema(ctx, pool, store, NewSchemaRenderer(), user, "activity"); err != nil || got != "after" {
+		t.Fatal(got, err)
+	}
+	if _, err := setup.Exec(t.Context(), `INSERT INTO user_file_schemas (user_id,file_type,schema_template) VALUES ($1,'activity','personal')`, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snapshot.Resolve(ctx, pool, user); err != nil || got != "personal" {
+		t.Fatal(got, err)
 	}
 }
