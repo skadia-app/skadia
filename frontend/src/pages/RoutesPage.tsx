@@ -2,6 +2,9 @@ import { RoutesGpxPreview } from '@/components/GpxPreview'
 import { useGpxPreview } from '@/hooks/useGpxPreview'
 import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
+import { consumeGpxReturnSelection, stageGpxPlannerHandoff } from '@/lib/gpx/handoff'
+import type { GpxSelection } from '@/lib/gpx/selection'
+import { ANONYMOUS_USER_ID, useCurrentUserId } from '@/providers/UserProvider'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -381,8 +384,28 @@ export default function RoutesPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { openModal, modals, prompts } = useModal()
+  const currentUserId = useCurrentUserId()
   const gpx = useGpxPreview(() => !modals.length && !prompts.length)
   const { addToast } = useToast()
+
+  useEffect(() => {
+    if (!currentUserId || currentUserId === ANONYMOUS_USER_ID) return
+    const returned = consumeGpxReturnSelection(currentUserId)
+    if (!returned) return
+    const error =
+      returned.reason === 'unavailable' ? 'plannerUnavailable' : returned.reason === 'busy' ? 'busy' : 'handoffFailed'
+    gpx.restore(returned.selection, { error })
+  }, [currentUserId, gpx.restore])
+
+  const handleEditInPlanner = useCallback(
+    (draft: PlannedRoute, selection: GpxSelection) => {
+      if (!currentUserId || currentUserId === ANONYMOUS_USER_ID) return
+      const staged = stageGpxPlannerHandoff({ userId: currentUserId, draft, selection })
+      if (!staged) return
+      navigate('/map')
+    },
+    [currentUserId, navigate],
+  )
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sportOptions = useMemo(() => routeSportOptions(language), [language])
@@ -545,7 +568,7 @@ export default function RoutesPage() {
   const header = (
     <div className="flex flex-wrap items-center gap-2 mb-6">
       <h1 className="mr-auto text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('routesPage.title')}</h1>
-      <RoutesGpxPreview controls={gpx} />
+      <RoutesGpxPreview controls={gpx} onEditInPlanner={handleEditInPlanner} />
       <button
         onClick={handleNewRoute}
         className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg

@@ -34,6 +34,11 @@ export function GpxFileBoundary({ children, onUnavailable }: { children: ReactNo
   useLayoutEffect(() => {
     if (!target) return
     const reset = () => setDragging(false)
+    function receive(data: DataTransfer) {
+      reset()
+      if (receiver.current) receiver.current(droppedFiles(data))
+      else unavailable.current()
+    }
     function capture(event: DragEvent) {
       const data = event.dataTransfer
       if (!data || (!externalFiles(event) && !data.types?.includes('text/uri-list'))) return
@@ -44,9 +49,7 @@ export function GpxFileBoundary({ children, onUnavailable }: { children: ReactNo
       event.preventDefault()
       event.stopPropagation()
       if (event.type === 'drop') {
-        reset()
-        if (receiver.current) receiver.current(droppedFiles(data))
-        else unavailable.current()
+        receive(data)
       } else {
         data.dropEffect = 'copy'
         setDragging(true)

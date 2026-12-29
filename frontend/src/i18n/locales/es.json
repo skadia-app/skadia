@@ -847,6 +847,7 @@
     "routePlanner": "Planificador de rutas",
     "showRoutePlanner": "Mostrar planificador",
     "hideRoutePlanner": "Ocultar planificador",
+    "tools": "Herramientas",
     "planner": "Planificador",
     "assignment": "Asignación",
     "segments": "Segmentos",
@@ -3176,7 +3177,36 @@
       "title": "¿Descartar los cambios?",
       "message": "Los cambios en esta ruta no están guardados.",
       "confirm": "Descartar",
-      "keep": "Seguir planificando"
+      "keep": "Seguir planificando",
+      "switchTitle": "¿Reemplazar el borrador actual?",
+      "switchMessage": "El planificador tiene cambios o historial sin guardar. Puedes guardarlo primero, descartarlo o volver a la selección.",
+      "cannotSaveEmpty": "La ruta actual está vacía. Cancela para deshacer el vaciado.",
+      "cannotSaveSinglePoint": "Una ruta necesita al menos dos puntos para poder guardarse.",
+      "cannotSaveRedoOnly": "El estado actual ya está guardado; solo se perderían los pasos por rehacer. Cancela para recuperarlos.",
+      "cannotSaveIncomplete": "Solo puedes guardar cuando todos los tramos hayan terminado de calcularse."
+    },
+    "originalProtection": {
+      "waitForReplacement": "Este tramo todavía se está calculando. Espera un momento y vuelve a intentarlo.",
+      "editTitle": "¿Reemplazar el tramo GPX original?",
+      "removeTitle": "¿Eliminar el tramo GPX original?",
+      "editWholeRoute": "Esta acción reemplaza o elimina todo el recorrido GPX original resaltado.",
+      "editSections_one": "Esta acción cambia el tramo GPX original resaltado ({{distance}}). Solo los tramos reemplazados pierden los datos originales.",
+      "editSections_other": "Esta acción cambia {{count}} tramos GPX originales resaltados ({{distance}}). Solo los tramos reemplazados pierden los datos originales.",
+      "editCancelHint": "Si cancelas, la línea original permanece sin cambios.",
+      "confirmReplace": "Reemplazar tramo",
+      "confirmRemove": "Eliminar tramo",
+      "saveTitle": "¿Guardar el reemplazo del recorrido GPX original?",
+      "saveWholeRoute": "Al guardar se reemplaza o elimina de forma permanente todo el recorrido GPX original resaltado.",
+      "saveSections_one": "Al guardar se reemplaza o elimina de forma permanente el tramo GPX original resaltado.",
+      "saveSections_other": "Al guardar se reemplazan o eliminan de forma permanente {{count}} tramos GPX originales resaltados.",
+      "saveAsNew": "Guardar como ruta nueva",
+      "saveSwitchNotice": "Al cambiar de ruta, se borra el historial actual y ya no podrás deshacer la sustitución. Para conservar el trazado y las altitudes anteriores, cancela el cambio, guarda la sustitución en el planificador y elige «Deshacer» y «Guardar como ruta nueva».",
+      "saveUndoCopyNotice": "Tras guardar, Deshacer recupera el trazado y las altitudes anteriores. Selecciona «Guardar como ruta nueva» para conservarlos en una copia GPX. Los tramos sustituidos pierden su marca de original en la ruta existente.",
+      "confirmSave": "Guardar reemplazo",
+      "saveConfirmRequired": "Confirma primero el reemplazo de los tramos GPX originales.",
+      "saveBlockedLine": "Al menos un tramo no conecta con su punto de paso. Corrige ese hueco antes de guardar.",
+      "saveBlockedLimit": "El recorrido supera el límite permitido de puntos o distancia para guardar.",
+      "saveBlockedProfile": "La geometría o el perfil de elevación de esta ruta GPX aún no es coherente."
     }
   },
   "records": {
@@ -6369,6 +6399,42 @@
     }
   },
   "gpx": {
+    "save": {
+      "select": "Seleccionar {{label}}",
+      "review": "Guardar como ruta",
+      "fallback": "Ruta {{number}}",
+      "scope_one": "Un recorrido seleccionado · {{omitted}} omitidos. Solo se enviará este recorrido, sin puntos de paso independientes.",
+      "scope_other": "{{count}} recorridos seleccionados · {{omitted}} omitidos. Cada recorrido seleccionado se enviará como una ruta independiente, sin puntos de paso independientes.",
+      "shared": "Deporte para todos los recorridos seleccionados",
+      "edit": "Editar datos",
+      "hidden": "(oculto)",
+      "confirm_one": "Guardar una ruta",
+      "confirm_other": "Guardar {{count}} rutas",
+      "saved": "Guardada",
+      "changed": "Ya se creó y se ha modificado desde entonces",
+      "changedDraftNotice": "Tu borrador local sigue sin guardar. Puedes guardarlo como copia aparte, seguir editando en local o recargar la versión actual del servidor.",
+      "reloadServer": "Recargar versión del servidor",
+      "continueLocal": "Seguir editando en local",
+      "duplicate": "El recorrido ya existe",
+      "copy": "Guardar una copia de todos modos",
+      "failed": "No se pudo guardar",
+      "uncertain": "Se desconoce el resultado. Vuelve a intentarlo para comprobar la misma solicitud.",
+      "size": "Los datos de la ruta superan los 12 MiB. La vista previa sigue disponible.",
+      "name": "Escribe un nombre de entre 1 y 200 caracteres.",
+      "sport": "Elige un deporte.",
+      "invalid": "No se puede importar el recorrido completo."
+    },
+    "edit": {
+      "action": "Editar en el planificador",
+      "title": "Editar en el planificador",
+      "confirm": "Abrir en el planificador",
+      "singleRequired": "Selecciona un único recorrido para editarlo en el planificador.",
+      "scopeSingle": "Este recorrido se abrirá en el planificador como un nuevo borrador sin guardar.",
+      "scopeOmitted_one": "Este recorrido se abrirá como un nuevo borrador sin guardar · se omite otro recorrido.",
+      "scopeOmitted_other": "Este recorrido se abrirá como un nuevo borrador sin guardar · se omiten otros {{count}} recorridos.",
+      "omittedWaypoints_one": "Un punto de paso independiente no se transferirá al planificador.",
+      "omittedWaypoints_other": "{{count}} puntos de paso independientes no se transferirán al planificador."
+    },
     "title": "Vista previa GPX",
     "import": "Importar ruta",
     "open": "Abrir GPX",
@@ -6423,7 +6489,9 @@
       "waypoints": "Hasta {{limit}} puntos de paso independientes por archivo.",
       "parts": "Hasta {{limit}} tracks, rutas y tramos de track en total.",
       "depth": "El XML admite hasta {{limit}} niveles de anidamiento.",
-      "distanceM": "Los recorridos no pueden superar los {{limit}} km en total."
+      "distanceM": "Los recorridos no pueden superar los {{limit}} km en total.",
+      "plannerUnavailable": "El planificador de rutas no está disponible en este momento. La vista previa y el guardado directo siguen funcionando.",
+      "handoffFailed": "No se pudo abrir el recorrido en el planificador. Tu selección se mantiene."
     }
   },
   "routesPage": {

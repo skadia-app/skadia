@@ -3,6 +3,7 @@ import { act } from '@testing-library/react'
 import { getCachedETag } from '@/api/client'
 import type { CreateGpxRouteRequest } from '@/api/routes'
 import {
+  addToastMock,
   createCurrentStateFixture,
   getElevationAtVerticesChunkedMock,
   holdRequests,
@@ -199,6 +200,38 @@ describe('GPX originals in the route planner', () => {
       ]),
     )
     expect(Object.keys(withRetriedLegs({ ...state, failedLegs }).pendingLegs)).toEqual([keys[1]])
+  })
+
+  it('explains why a split or join must wait for the replacement of the affected leg', async () => {
+    const { result } = await renderReady()
+    const requests = await holdRequests()
+    const route = gpxRoute()
+    const leg = route.segments[0]
+    leg.geometry!.coordinates.splice(1, 0, [11.05, 47.05])
+    const axis = cumulativeDistancesM(leg.geometry!.coordinates)
+    leg.distance_m = axis.at(-1)!
+    leg.elevation_profile = axis.map(dist_m => ({ dist_m, ele_m: null }))
+    route.elevation_profile = leg.elevation_profile
+    act(() => result.current.loadRoute(route))
+    const split = () => result.current.insertViaWaypoint('a', [47.05, 11.05], { vertexIndex: 1 })
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }, { replaceOriginals: true }))
+    addToastMock.mockClear()
+    act(split)
+    expect(result.current.waypoints).toHaveLength(2)
+    expect(addToastMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'info', title: expect.any(String) }))
+    await requests[0].fail()
+    act(split)
+    expect(result.current.waypoints).toHaveLength(3)
+    const remove = () => result.current.removeWaypoint(result.current.waypoints[1].id)
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'hiking' }, { replaceOriginals: true }))
+    addToastMock.mockClear()
+    act(remove)
+    expect(result.current.waypoints).toHaveLength(3)
+    expect(addToastMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'info', title: expect.any(String) }))
+    for (const request of requests.slice(1)) await request.fail()
+    act(remove)
+    expect(result.current.waypoints).toHaveLength(2)
+    expect(result.current.segments[0].gpx_original).toBe(true)
   })
 
   it('retires failure of the replaced leg when splitting the retained original at a vertex', async () => {

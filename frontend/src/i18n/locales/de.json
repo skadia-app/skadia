@@ -847,6 +847,7 @@
     "routePlanner": "Routenplaner",
     "showRoutePlanner": "Routenplaner einblenden",
     "hideRoutePlanner": "Routenplaner ausblenden",
+    "tools": "Werkzeuge",
     "planner": "Planer",
     "assignment": "Zuweisung",
     "segments": "Segmente",
@@ -3176,7 +3177,36 @@
       "title": "Änderungen verwerfen?",
       "message": "Die Änderungen an dieser Route sind nicht gespeichert.",
       "confirm": "Verwerfen",
-      "keep": "Weiter planen"
+      "keep": "Weiter planen",
+      "switchTitle": "Aktuellen Entwurf ersetzen?",
+      "switchMessage": "Der aktuelle Stand im Planer hat ungesicherte Änderungen oder Historie. Du kannst ihn zuerst speichern, verwerfen oder zur Auswahl zurückkehren.",
+      "cannotSaveEmpty": "Die aktuelle Route ist leer. Brich ab, um das Leeren rückgängig zu machen.",
+      "cannotSaveSinglePoint": "Zum Speichern braucht die Route mindestens zwei Wegpunkte.",
+      "cannotSaveRedoOnly": "Der aktuelle Stand ist gespeichert; nur wiederholbare Schritte würden verloren gehen. Brich ab, um sie wiederherzustellen.",
+      "cannotSaveIncomplete": "Speichern geht erst, wenn alle Abschnitte vollständig berechnet sind."
+    },
+    "originalProtection": {
+      "waitForReplacement": "Dieser Abschnitt wird noch berechnet. Warte kurz und versuche es erneut.",
+      "editTitle": "Originalen GPX-Abschnitt ersetzen?",
+      "removeTitle": "Originalen GPX-Abschnitt entfernen?",
+      "editWholeRoute": "Dieser Schritt ersetzt oder entfernt die gesamte markierte originale GPX-Strecke.",
+      "editSections_one": "Dieser Schritt ändert den markierten originalen GPX-Abschnitt ({{distance}}). Nur geänderte Abschnitte verlieren die Originaldaten.",
+      "editSections_other": "Dieser Schritt ändert {{count}} markierte originale GPX-Abschnitte ({{distance}}). Nur geänderte Abschnitte verlieren die Originaldaten.",
+      "editCancelHint": "Bei Abbruch bleibt die originale Linie unverändert stehen.",
+      "confirmReplace": "Abschnitt ersetzen",
+      "confirmRemove": "Abschnitt entfernen",
+      "saveTitle": "Ersatz der originalen GPX-Strecke speichern?",
+      "saveWholeRoute": "Beim Speichern wird die gesamte markierte originale GPX-Strecke dauerhaft ersetzt oder entfernt.",
+      "saveSections_one": "Beim Speichern wird der markierte originale GPX-Abschnitt dauerhaft ersetzt oder entfernt.",
+      "saveSections_other": "Beim Speichern werden {{count}} markierte originale GPX-Abschnitte dauerhaft ersetzt oder entfernt.",
+      "saveAsNew": "Als neue Route speichern",
+      "saveSwitchNotice": "Beim Wechsel geht der bisherige Verlauf verloren. Du kannst den Ersatz danach nicht mehr rückgängig machen. Um die frühere Linie und ihre Höhen zu behalten, brich den Wechsel ab, speichere den Ersatz im Planer und wähle „Rückgängig“ und „Als neue Route speichern“.",
+      "saveUndoCopyNotice": "Nach dem Speichern stellt „Rückgängig“ die frühere Linie und die Höhen wieder her. Mit „Als neue Route speichern“ kannst du sie als neue GPX-Kopie sichern. Die ersetzten Abschnitte bleiben in der bisherigen Route ohne Originalkennzeichnung.",
+      "confirmSave": "Ersatz speichern",
+      "saveConfirmRequired": "Bitte bestätige zuerst das Ersetzen der originalen GPX-Abschnitte.",
+      "saveBlockedLine": "Mindestens ein Abschnitt schließt nicht am Wegpunkt an. Korrigiere die Lücke vor dem Speichern.",
+      "saveBlockedLimit": "Die Strecke überschreitet das zulässige Punkt- oder Distanzlimit zum Speichern.",
+      "saveBlockedProfile": "Geometrie oder Höhenprofil der GPX-Route sind noch nicht konsistent."
     }
   },
   "records": {
@@ -6369,6 +6399,42 @@
     }
   },
   "gpx": {
+    "save": {
+      "select": "{{label}} auswählen",
+      "review": "Als Route speichern",
+      "fallback": "Route {{number}}",
+      "scope_one": "Eine Strecke ausgewählt · {{omitted}} ausgelassen. Nur die ausgewählte Strecke wird übertragen, ohne freie Wegpunkte.",
+      "scope_other": "{{count}} Strecken ausgewählt · {{omitted}} ausgelassen. Jede ausgewählte Strecke wird als eigene Route übertragen, ohne freie Wegpunkte.",
+      "shared": "Sportart für alle ausgewählten Strecken",
+      "edit": "Angaben ändern",
+      "hidden": "(ausgeblendet)",
+      "confirm_one": "Eine Route speichern",
+      "confirm_other": "{{count}} Routen speichern",
+      "saved": "Gespeichert",
+      "changed": "Bereits angelegt und inzwischen geändert",
+      "changedDraftNotice": "Deine lokale Fassung bleibt ungespeichert. Du kannst sie als eigene Kopie speichern, lokal weiterarbeiten oder den aktuellen Serverstand neu laden.",
+      "reloadServer": "Serverstand neu laden",
+      "continueLocal": "Lokal weiterarbeiten",
+      "duplicate": "Strecke bereits vorhanden",
+      "copy": "Trotzdem als Kopie speichern",
+      "failed": "Speichern fehlgeschlagen",
+      "uncertain": "Speicherstand unklar. Versuche es erneut, um denselben Auftrag zu prüfen.",
+      "size": "Die Routendaten überschreiten 12 MiB. Die Vorschau bleibt erhalten.",
+      "name": "Gib einen Namen mit 1 bis 200 Zeichen ein.",
+      "sport": "Wähle eine Sportart aus.",
+      "invalid": "Die Strecke lässt sich nicht vollständig übernehmen."
+    },
+    "edit": {
+      "action": "Im Planer bearbeiten",
+      "title": "Im Planer bearbeiten",
+      "confirm": "Im Planer öffnen",
+      "singleRequired": "Wähle genau eine Strecke, um sie im Planer zu bearbeiten.",
+      "scopeSingle": "Diese Strecke wird als neuer, ungespeicherter Entwurf in den Planer übernommen.",
+      "scopeOmitted_one": "Diese Strecke wird als neuer, ungespeicherter Entwurf übernommen · eine weitere Strecke ausgelassen.",
+      "scopeOmitted_other": "Diese Strecke wird als neuer, ungespeicherter Entwurf übernommen · {{count}} weitere Strecken ausgelassen.",
+      "omittedWaypoints_one": "Ein freier Wegpunkt wird nicht in den Planer übernommen.",
+      "omittedWaypoints_other": "{{count}} freie Wegpunkte werden nicht in den Planer übernommen."
+    },
     "title": "GPX-Vorschau",
     "import": "Route importieren",
     "open": "GPX öffnen",
@@ -6423,7 +6489,9 @@
       "waypoints": "Höchstens {{limit}} freie Wegpunkte pro Datei.",
       "parts": "Tracks, Routen und Trackabschnitte dürfen zusammen höchstens {{limit}} sein.",
       "depth": "Das XML darf höchstens {{limit}} Ebenen haben.",
-      "distanceM": "Alle Strecken zusammen dürfen höchstens {{limit}} km lang sein."
+      "distanceM": "Alle Strecken zusammen dürfen höchstens {{limit}} km lang sein.",
+      "plannerUnavailable": "Der Routenplaner ist derzeit nicht verfügbar. Vorschau und direktes Speichern bleiben nutzbar.",
+      "handoffFailed": "Die Strecke konnte nicht in den Planer übernommen werden. Deine Auswahl bleibt erhalten."
     }
   },
   "routesPage": {

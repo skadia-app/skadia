@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Crosshair, Mountain, Ruler, Trash2, X } from 'lucide-react'
+import { Check, Crosshair, Mountain, Trash2, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { formatMapCoordinates } from '@/lib/mapCoordinates'
@@ -229,25 +229,6 @@ export function RulerActions({ editor }: { editor: RulerEditor }) {
       aria-label={t('map.ruler.clear')}
     >
       <Trash2 className="size-4" aria-hidden="true" />
-    </button>
-  )
-}
-
-export function RulerButton({ open, disabled }: { open: () => void; disabled: boolean }) {
-  const { t } = useTranslation()
-  return (
-    <button
-      type="button"
-      className={cn(
-        secondary,
-        'bg-white/90 dark:bg-neutral-800/90 text-neutral-700 dark:text-neutral-200 shadow-md backdrop-blur-sm',
-      )}
-      onClick={open}
-      disabled={disabled}
-      title={t('map.ruler.title')}
-    >
-      <Ruler aria-hidden="true" className="size-4" />
-      <span className="max-sm:sr-only">{t('map.ruler.title')}</span>
     </button>
   )
 }

@@ -14,15 +14,23 @@ import { boundsOfRange, positionAtDistance, routeLineOf } from '@/hooks/routePla
 import { ROUTING_PROFILES_QUERY_KEY } from '@/components/route-planner/usePlannerProfileChoices'
 import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { authSession } from '@/lib/authSession'
 import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
+import { useOriginalProtection } from './useOriginalProtection'
 import { usePlannerUndo } from './usePlannerUndo'
 import { useRouteDescriptorLayers } from './useRouteDescriptorLayers'
 import { useSuggestionLayers } from './useSuggestionLayers'
 
-export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: UseBaseMapStyleResult, paused = false) {
+export function useMapPlanner(
+  mapRef: MapRef,
+  styleVersion: number,
+  catalog: UseBaseMapStyleResult,
+  paused = false,
+  selection?: ReadonlySet<number>,
+) {
   const { t } = useTranslation()
   // Profile charts and notices can retain handlers from before the tool changed.
   const pausedRef = useRef(paused)
@@ -72,6 +80,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   const roomBesidePanel = useMediaQuery('(min-width: 40rem) and (min-height: 30rem)', true)
 
   const planner = useRoutePlanner(paused)
+  const originalProtection = useOriginalProtection(planner, paused)
   const { addToast, removeToast, toasts } = useToast()
   const preT0HoverToastRef = useRef<symbol | null>(null)
   useLayoutEffect(() => {
@@ -144,8 +153,28 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   }, [])
 
   const { editSession } = planner
+  const switchSaveResolverRef = useRef<((saved: boolean) => void) | null>(null)
+  const settleSwitchSave = useCallback((saved: boolean) => {
+    const resolve = switchSaveResolverRef.current
+    switchSaveResolverRef.current = null
+    resolve?.(saved)
+  }, [])
   // The dialog was opened for the route planned until now.
-  useEffect(() => setShowSaveDialog(false), [editSession])
+  useEffect(() => {
+    setShowSaveDialog(false)
+    settleSwitchSave(false)
+  }, [editSession, settleSwitchSave])
+  useEffect(() => () => settleSwitchSave(false), [settleSwitchSave])
+
+  const handleSaveDialogSaved = useCallback(() => {
+    setShowSaveDialog(false)
+    settleSwitchSave(true)
+  }, [settleSwitchSave])
+
+  const handleSaveDialogClose = useCallback(() => {
+    setShowSaveDialog(false)
+    settleSwitchSave(false)
+  }, [settleSwitchSave])
 
   // When planner is deactivated: clear route state and hide sub-panels
   const closePlanner = useCallback(() => {
@@ -153,13 +182,168 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     setPlannerPanelOpen(false)
     setShowSuggestionDialog(false)
     setShowSaveDialog(false)
+    settleSwitchSave(false)
     setRouteSuggestions(null)
     setSuggestionPartialSearch(false)
     awaitsRoute.current = null
     setLoadingRoute(false)
     planner.close()
-  }, [planner, setShowSuggestionDialog])
-  const { requestClose, ...discardQuestion } = useDiscardQuestion(planner.hasUnsavedChanges, closePlanner)
+  }, [planner, setShowSuggestionDialog, settleSwitchSave])
+
+  const canSaveBeforeSwitch = planner.canSave && !planner.hasUnresolvedLine
+  const onSaveBeforeSwitch = useCallback(async (): Promise<boolean> => {
+    if (!canSaveBeforeSwitch) return false
+    const targetSession = planner.getEditSession()
+    const targetRevision = planner.getRevision()
+    const targetVersion = planner.loadedRoute?.version
+
+    const stillCurrent = () => planner.getEditSession() === targetSession && planner.getRevision() === targetRevision
+    if (planner.editingRouteId === null) {
+      const saved = await new Promise<boolean>(resolve => {
+        switchSaveResolverRef.current = resolve
+        setShowSaveDialog(true)
+      })
+      return saved && stillCurrent()
+    }
+
+    if (planner.revision === planner.savedRevision) return false
+    const replaceOriginal = planner.needsOriginalReplacementConfirmationOnSave
+    if (replaceOriginal && !(await originalProtection.confirmSaveForSwitch())) return false
+    if (!stillCurrent() || planner.loadedRoute?.version !== targetVersion) return false
+    try {
+      await planner.profile.saveRouteAsync(
+        {},
+        {
+          replaceOriginal,
+          expectedRevision: targetRevision,
+          expectedServerVersion: targetVersion,
+        },
+      )
+      return stillCurrent()
+    } catch {
+      return false
+    }
+  }, [canSaveBeforeSwitch, planner, originalProtection])
+
+  const { requestClose, requestSwitch, cancelSwitch, ...discardQuestion } = useDiscardQuestion<PlannedRoute>(
+    planner.hasUnsavedChanges,
+    closePlanner,
+    {
+      hasProtectedSwitch: plannerActive && planner.hasProtectedWork,
+      onSaveBeforeSwitch,
+    },
+  )
+
+  const switchSaveDisabledReason = useMemo(() => {
+    if (planner.waypoints.length === 0) return 'empty' as const
+    if (planner.waypoints.length === 1) return 'singlePoint' as const
+    if (planner.editingRouteId !== null && planner.revision === planner.savedRevision && planner.canRedo) {
+      return 'redoOnly' as const
+    }
+    if (planner.gpxSaveError !== null) return planner.gpxSaveError
+    if (!canSaveBeforeSwitch) return 'incomplete' as const
+    return null
+  }, [
+    planner.waypoints.length,
+    planner.editingRouteId,
+    planner.revision,
+    planner.savedRevision,
+    planner.canRedo,
+    planner.gpxSaveError,
+    canSaveBeforeSwitch,
+  ])
+
+  const latestSwitchGuardRef = useRef({
+    selection,
+    paused,
+    plannerAvailable,
+    loadingRoute,
+    isSaving: planner.profile.isSaving,
+    profileWrites,
+  })
+  useLayoutEffect(() => {
+    latestSwitchGuardRef.current = {
+      selection,
+      paused,
+      plannerAvailable,
+      loadingRoute,
+      isSaving: planner.profile.isSaving,
+      profileWrites,
+    }
+  }, [selection, paused, plannerAvailable, loadingRoute, planner.profile.isSaving, profileWrites])
+
+  const requestGpxDraft = useCallback(
+    (
+      draft: PlannedRoute,
+      options?: { onAccepted?: () => void; onCancelled?: () => void; expectedSessionRevision?: number },
+    ): boolean => {
+      const sessionRevision = options?.expectedSessionRevision ?? authSession.revision
+      if (sessionRevision !== authSession.revision) {
+        options?.onCancelled?.()
+        return false
+      }
+      if (
+        !plannerAvailable ||
+        loadingRoute ||
+        planner.profile.isSaving ||
+        profileWrites > 0 ||
+        showSaveDialog ||
+        showSuggestionDialog ||
+        profileDialogOpen ||
+        routeSuggestions !== null ||
+        originalProtection.prompt !== null ||
+        draft.waypoints.length < 2 ||
+        draft.segments.length === 0
+      ) {
+        options?.onCancelled?.()
+        return false
+      }
+      return requestSwitch({
+        target: draft,
+        guard: phase => {
+          const current = latestSwitchGuardRef.current
+          return (
+            authSession.revision === sessionRevision &&
+            current.paused === paused &&
+            current.selection === selection &&
+            current.plannerAvailable &&
+            !current.loadingRoute &&
+            (phase === 'afterSave' || !current.isSaving) &&
+            current.profileWrites === 0
+          )
+        },
+        apply: acceptedDraft => {
+          awaitsRoute.current = null
+          setLoadingRoute(false)
+          setShowSuggestionDialog(false)
+          setShowSaveDialog(false)
+          setRouteSuggestions(null)
+          setSuggestionPartialSearch(false)
+          setPlannerActive(true)
+          setPlannerPanelOpen(true)
+          planner.loadGpxDraft(acceptedDraft)
+          setFitPending(true)
+          options?.onAccepted?.()
+        },
+        onCancel: options?.onCancelled,
+      })
+    },
+    [
+      selection,
+      paused,
+      plannerAvailable,
+      loadingRoute,
+      planner,
+      profileWrites,
+      showSaveDialog,
+      showSuggestionDialog,
+      profileDialogOpen,
+      routeSuggestions,
+      originalProtection.prompt,
+      requestSwitch,
+      setShowSuggestionDialog,
+    ],
+  )
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
     const out: GeoJSON.Position[] = []
@@ -260,18 +444,19 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       waypoints: planner.waypoints,
       segments: planner.segments,
       addWaypoint: (latlng: [number, number]) => void planner.addWaypoint(latlng),
-      moveWaypoint: planner.moveWaypoint,
-      removeWaypoint: planner.removeWaypoint,
-      insertWaypoint: planner.insertViaWaypoint,
+      moveWaypoint: originalProtection.actions.moveWaypoint,
+      removeWaypoint: originalProtection.actions.removeWaypoint,
+      insertWaypoint: originalProtection.actions.insertViaWaypoint,
       setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
         // type assignment is managed automatically by useRoutePlanner
       },
-      makeSegmentOffroad: planner.makeSegmentOffroad,
+      makeSegmentOffroad: originalProtection.actions.makeSegmentOffroad,
       putSegmentOnWays: planner.putSegmentOnWays,
       updateControlPoint: planner.updateControlPoint,
       insertControlPoint: planner.insertControlPoint,
       removeControlPoint: planner.removeControlPoint,
       highlightedType: highlight.effective,
+      highlightedLines: originalProtection.highlightLines,
       isCalculating: planner.isCalculating,
       // Keep dependencies granular. Rebuilding the editor on every planner
       // update would republish all route sources during hover.
@@ -281,10 +466,11 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       planner.segments,
       planner.isCalculating,
       planner.addWaypoint,
-      planner.moveWaypoint,
-      planner.removeWaypoint,
-      planner.insertViaWaypoint,
-      planner.makeSegmentOffroad,
+      originalProtection.actions.moveWaypoint,
+      originalProtection.actions.removeWaypoint,
+      originalProtection.actions.insertViaWaypoint,
+      originalProtection.actions.makeSegmentOffroad,
+      originalProtection.highlightLines,
       planner.putSegmentOnWays,
       planner.updateControlPoint,
       planner.insertControlPoint,
@@ -295,7 +481,13 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
 
   // Register MapLibre click handlers for route editing
   const drag = useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion, { paused })
-  const dialogOpen = showSaveDialog || showSuggestionDialog || profileDialogOpen || discardQuestion.isAsking
+  const dialogOpen =
+    showSaveDialog ||
+    showSuggestionDialog ||
+    profileDialogOpen ||
+    discardQuestion.isAsking ||
+    discardQuestion.isResolvingSwitch ||
+    originalProtection.prompt !== null
   const canPause =
     !dialogOpen &&
     !routeSuggestions &&
@@ -346,16 +538,21 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     routePlannerMapRef,
     plannerCombinedCoords,
     plannerAvailable,
+    capabilitiesSettled: planner.capabilitiesSettled,
     plannerActive,
     canPause,
+    resolvingSwitch: discardQuestion.isResolvingSwitch,
     plannerPanelOpen,
     togglePlanner,
+    requestGpxDraft,
+    cancelSwitch,
     scale: planner.scaleEffective,
     hasUnknownVf: Boolean(planner.routeStats?.vf_unknown_ranges?.length),
     dialogOpen,
     undoControls,
     sidebar: {
       planner,
+      originalProtection,
       undoControls,
       plannerActive,
       plannerPanelOpen,
@@ -370,6 +567,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     dialogs: {
       mapRef,
       planner,
+      originalProtection,
       showSuggestionDialog,
       routeSuggestionAvailable,
       setShowSuggestionDialog,
@@ -382,7 +580,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       highlight,
       showSaveDialog,
       setShowSaveDialog,
+      handleSaveDialogSaved,
+      handleSaveDialogClose,
       discardQuestion,
+      switchSaveDisabledReason,
     },
     profile: {
       planner,

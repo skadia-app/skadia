@@ -2,11 +2,13 @@ import { fmtNumber } from '@/lib/format'
 import { useId, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eye, EyeOff, FileUp, Scan, X } from 'lucide-react'
+import type { PlannedRoute } from '@/api/routes'
 import type { GpxControls } from '@/hooks/useGpxPreview'
 import { gpxStroke } from '@/lib/gpx/drawing'
 import { limits, type GpxLine, type GpxNotice } from '@/lib/gpx/preview'
 import type { GpxSelection } from '@/lib/gpx/selection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { GpxImportActions, GpxResultLabel } from './GpxImportActions'
 import { GpxProfile, GpxSketch } from './GpxPreviewCharts'
 import { ModalHeader } from './ui/ModalHeader'
 import { ModalShell } from './ui/ModalShell'
@@ -105,6 +107,7 @@ interface PreviewProps {
   selection: GpxSelection
   fitLine?: (id: number) => void
   onHoverFraction?: (fraction: number | null) => void
+  onEditInPlanner?: (draft: PlannedRoute, selection: GpxSelection) => void
   actions?: ReactNode
 }
 
@@ -121,6 +124,13 @@ function LineRow({ controls, selection, fitLine, line }: PreviewProps & { line: 
     <li
       className={`flex items-center gap-1 rounded-lg px-1 ${focused ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : ''}`}
     >
+      <input
+        type="checkbox"
+        className="size-4 shrink-0 cursor-pointer accent-accent-DEFAULT"
+        aria-label={t('gpx.save.select', { label })}
+        checked={selection.selected.has(id)}
+        onChange={() => controls.change({ kind: 'select', id })}
+      />
       <Visibility
         visible={selection.visible.has(id)}
         label={t('gpx.visible', { label })}
@@ -150,6 +160,7 @@ function LineRow({ controls, selection, fitLine, line }: PreviewProps & { line: 
         <span className="text-xs text-neutral-600 dark:text-neutral-400">
           {type} · {formatDistance(distanceM)}
         </span>
+        <GpxResultLabel result={controls.saves.results.get(id)} />
       </button>
       {fitLine && (
         <button
@@ -169,7 +180,7 @@ function LineRow({ controls, selection, fitLine, line }: PreviewProps & { line: 
   )
 }
 
-export function GpxContents({ controls, selection, fitLine, onHoverFraction, actions }: PreviewProps) {
+export function GpxContents({ controls, selection, fitLine, onHoverFraction, onEditInPlanner, actions }: PreviewProps) {
   const { t } = useTranslation()
   const { lines, waypoints, notices } = selection.preview
   const points = t('gpx.waypoints', { count: waypoints.length })
@@ -196,6 +207,10 @@ export function GpxContents({ controls, selection, fitLine, onHoverFraction, act
           ))}
         </ul>
       )}
+      {lines.length > 0 && (
+        <GpxImportActions controls={controls} selection={selection} onEditInPlanner={onEditInPlanner} />
+      )}
+      {actions}
       {waypoints.length > 0 && (
         <div className="flex items-start gap-1 px-1">
           <Visibility
@@ -224,13 +239,18 @@ export function GpxContents({ controls, selection, fitLine, onHoverFraction, act
           <GpxProfile selection={selection} noElevation={t('gpx.noElevation')} onHoverFraction={onHoverFraction} />
         </section>
       )}
-      {actions}
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t(fitLine ? 'gpx.mapPrivacy' : 'gpx.privacy')}</p>
     </div>
   )
 }
 
-export function RoutesGpxPreview({ controls }: { controls: GpxControls }) {
+export function RoutesGpxPreview({
+  controls,
+  onEditInPlanner,
+}: {
+  controls: GpxControls
+  onEditInPlanner?: (draft: PlannedRoute, selection: GpxSelection) => void
+}) {
   const { t } = useTranslation()
   const titleId = useId()
   return (
@@ -251,7 +271,7 @@ export function RoutesGpxPreview({ controls }: { controls: GpxControls }) {
             {t('gpx.title')}
           </ModalHeader>
           <div className="min-h-0 overflow-y-auto overscroll-contain">
-            <GpxContents controls={controls} selection={controls.selection} />
+            <GpxContents controls={controls} selection={controls.selection} onEditInPlanner={onEditInPlanner} />
           </div>
         </ModalShell>
       )}

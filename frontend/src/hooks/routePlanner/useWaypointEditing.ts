@@ -1,5 +1,7 @@
 import { useCallback } from 'react'
-import type { RouteWaypoint } from '@/api/routes'
+import { useTranslation } from 'react-i18next'
+import type { RouteSegment, RouteWaypoint } from '@/api/routes'
+import { useToast } from '@/lib/toast'
 import { isDrawn, type ControlPoint } from './geometry'
 import { adjacentOriginals, findOriginalVertexAt } from './gpxOriginal'
 import {
@@ -28,6 +30,10 @@ export interface InsertWaypointOptions extends EditOriginalOptions {
   vertexIndex?: number
 }
 
+function linesReady(state: RoutePlannerState, legs: RouteSegment[]) {
+  return legs.every(leg => !isRouting(state, segmentKey(leg)))
+}
+
 /** Join a file split or an imported marker without losing the underlying line. */
 function withoutLineMarker(s: RoutePlannerState, wpId: string): RoutePlannerState | null {
   const waypoint = s.waypoints.find(w => w.id === wpId)
@@ -36,7 +42,7 @@ function withoutLineMarker(s: RoutePlannerState, wpId: string): RoutePlannerStat
   const into = s.segments.find(seg => seg.to_waypoint === wpId)
   const from = s.segments.find(seg => seg.from_waypoint === wpId)
   // A line that is being replaced is not the current one.
-  if (!into || !from || isRouting(s, segmentKey(into)) || isRouting(s, segmentKey(from))) return null
+  if (!into || !from || !linesReady(s, [into, from])) return null
   if (!isMarker && !isGpxOriginal(into)) return null
   const joined = joinLegs(into, from)
   if (!joined) return null
@@ -89,6 +95,17 @@ function withMovedWaypoint(
 }
 
 export function useWaypointEditing({ getState, commit }: Planner) {
+  const { addToast } = useToast()
+  const { t } = useTranslation()
+  const readyForOriginalEdit = useCallback(
+    (state: RoutePlannerState, legs: RouteSegment[]) => {
+      if (linesReady(state, legs)) return true
+      addToast({ type: 'info', title: t('routePlanner.originalProtection.waitForReplacement') })
+      return false
+    },
+    [addToast, t],
+  )
+
   const addWaypoint = useCallback(
     (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
       const added: RouteWaypoint = {
@@ -110,6 +127,11 @@ export function useWaypointEditing({ getState, commit }: Planner) {
 
   const removeWaypoint = useCallback(
     (wpId: string, options?: EditOriginalOptions) => {
+      if (!options?.replaceOriginals) {
+        const state = getState()
+        const originals = adjacentOriginals(state.segments, wpId)
+        if (originals.length === 2 && !readyForOriginalEdit(state, originals)) return
+      }
       commit('removeWaypoint', s => {
         const idx = s.waypoints.findIndex(w => w.id === wpId)
         if (idx < 0) return s
@@ -122,7 +144,7 @@ export function useWaypointEditing({ getState, commit }: Planner) {
         return withJoinedDrawings(s, idx) ?? withPendingLegs(withWaypoints(s, remaining), gap)
       })
     },
-    [commit],
+    [commit, getState, readyForOriginalEdit],
   )
 
   const moveWaypoint = useCallback(
@@ -163,7 +185,8 @@ export function useWaypointEditing({ getState, commit }: Planner) {
         const coords = leg.geometry?.coordinates ?? []
         const cutIndex = findOriginalVertexAt(leg, latlng, options?.vertexIndex)
 
-        if (cutIndex !== null && !isRouting(s, key)) {
+        if (cutIndex !== null) {
+          if (!readyForOriginalEdit(s, [leg])) return
           const coord = coords[cutIndex]
           const added: RouteWaypoint = { id: crypto.randomUUID(), latlng: [coord[1], coord[0]], type: 'via' }
           const split = splitAtWaypoints(leg, [before, added, after], [cutIndex])
@@ -187,7 +210,7 @@ export function useWaypointEditing({ getState, commit }: Planner) {
       const next = withWaypoints(s, [...s.waypoints.slice(0, idx + 1), added, ...s.waypoints.slice(idx + 1)])
       commit('insertWaypoint', () => withPendingLegs(next, [legKey(before, added), legKey(added, after)]))
     },
-    [getState, commit],
+    [getState, commit, readyForOriginalEdit],
   )
 
   return { addWaypoint, removeWaypoint, moveWaypoint, reorderWaypoints, insertViaWaypoint }

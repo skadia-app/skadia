@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { gpxSaveMessage } from '@/components/route-planner/gpxSaveMessage'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ConfirmModal from '@/components/ConfirmModal'
+import { ModalShell } from '@/components/ui/ModalShell'
 import RoutePlannerPanel from '@/components/route-planner/RoutePlannerPanel'
 import RouteSuggestionDialog from '@/components/route-planner/RouteSuggestionDialog'
 import RouteSaveDialog from '@/components/route-planner/RouteSaveDialog'
@@ -9,6 +11,7 @@ import RouteSurfacesBar from '@/components/route-planner/RouteSurfacesBar'
 import RouteComparisonPanel from '@/components/route-planner/RouteComparisonPanel'
 import { useToast } from '@/lib/toast'
 import { isInteractiveDescriptorKey } from '@/lib/descriptorFilter'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { ViewMode } from '@/lib/mapFilterState'
 import type { useMapPlanner } from './useMapPlanner'
 
@@ -17,6 +20,7 @@ type SidebarProps = Planner['sidebar'] & { viewMode: ViewMode; setViewMode: (mod
 
 export function PlannerSidebar({
   planner,
+  originalProtection,
   undoControls,
   plannerActive,
   plannerPanelOpen,
@@ -71,24 +75,27 @@ export function PlannerSidebar({
             brouterProfile={planner.brouterProfile}
             badRouterAvailable={badRouterAvailable}
             routeSuggestionAvailable={routeSuggestionAvailable}
-            onRoutingEngineChange={planner.setRoutingEngine}
-            onBrouterProfileChange={planner.setBrouterProfile}
+            onRoutingEngineChange={originalProtection.actions.setRoutingEngine}
+            onBrouterProfileChange={originalProtection.actions.setBrouterProfile}
             totalDistanceM={planner.totals.distance_m}
             totalElevationGain={planner.totals.elevation_gain}
             totalElevationLoss={planner.totals.elevation_loss}
             estimatedTimeMin={undefined}
             onProfileDialogChange={setProfileDialogOpen}
-            onProfileChange={cfg => void planner.profile.setAndRecalculate(cfg)}
-            onRemoveWaypoint={planner.removeWaypoint}
-            onReorderWaypoints={planner.reorderWaypoints}
-            onMakeSegmentOffroad={planner.makeSegmentOffroad}
+            onProfileChange={cfg => void originalProtection.actions.setProfileAndRecalculate(cfg)}
+            onRemoveWaypoint={originalProtection.actions.removeWaypoint}
+            onReorderWaypoints={originalProtection.actions.reorderWaypoints}
+            onMakeSegmentOffroad={originalProtection.actions.makeSegmentOffroad}
             onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
-            onClearRoute={planner.clear}
+            onClearRoute={originalProtection.actions.clear}
             undoControls={plannerPanelOpen ? undoControls : undefined}
+            onSaveAsNew={
+              planner.editingRouteId && planner.profile.gpxSave.active ? () => setShowSaveDialog(true) : undefined
+            }
             onSave={() => {
               if (planner.editingRouteId) {
-                // Loaded route: always silent-PATCH, never open dialog (would create duplicate).
-                planner.profile.saveRoute()
+                // Loaded route: update via PATCH (confirming first if original GPX sections are replaced).
+                originalProtection.actions.saveExistingRoute()
               } else {
                 setShowSaveDialog(true)
               }
@@ -103,6 +110,7 @@ export function PlannerSidebar({
             editingRoute={planner.loadedRoute}
             isSaving={planner.profile.isSaving}
             canSave={planner.canSave}
+            gpxSaveError={planner.gpxSaveError}
             lazyFillPendingSave={planner.lazyFillPendingSave}
           />
         </div>
@@ -114,6 +122,7 @@ export function PlannerSidebar({
 export function PlannerDialogs({
   mapRef,
   planner,
+  originalProtection,
   showSuggestionDialog,
   routeSuggestionAvailable,
   setShowSuggestionDialog,
@@ -125,11 +134,30 @@ export function PlannerDialogs({
   setHoveredSuggestion,
   highlight,
   showSaveDialog,
-  setShowSaveDialog,
+  handleSaveDialogSaved,
+  handleSaveDialogClose,
   discardQuestion,
+  switchSaveDisabledReason,
 }: Planner['dialogs']) {
   const { t } = useTranslation()
   const { addToast } = useToast()
+  const { formatDistance } = useUnitFormatters()
+  const switchTitleId = useId()
+  const originalPrompt = originalProtection.prompt
+  const switchReasonText = (() => {
+    switch (switchSaveDisabledReason) {
+      case null:
+        return null
+      case 'empty':
+        return t('routePlanner.discard.cannotSaveEmpty')
+      case 'singlePoint':
+        return t('routePlanner.discard.cannotSaveSinglePoint')
+      case 'redoOnly':
+        return t('routePlanner.discard.cannotSaveRedoOnly')
+      default:
+        return t(gpxSaveMessage(switchSaveDisabledReason) ?? 'routePlanner.discard.cannotSaveIncomplete')
+    }
+  })()
   return (
     <>
       {/* Route Suggestion Dialog */}
@@ -176,8 +204,7 @@ export function PlannerDialogs({
           hoveredIndex={hoveredSuggestion}
           onHover={setHoveredSuggestion}
           onSelect={index => {
-            planner.loadSuggestion(routeSuggestions[index])
-            setRouteSuggestions(null)
+            originalProtection.actions.loadSuggestion(routeSuggestions[index], () => setRouteSuggestions(null))
           }}
           onCancel={() => setRouteSuggestions(null)}
           onHoverDescriptor={key => {
@@ -198,15 +225,18 @@ export function PlannerDialogs({
       {/* Route Save Dialog */}
       {showSaveDialog && (
         <RouteSaveDialog
+          initialName={planner.loadedRoute?.name ?? planner.draftName}
           sportType={planner.sportType}
           subType={planner.subType}
           isElectric={planner.isElectric}
           onSave={planner.profile.saveRouteAsync}
-          onClose={() => setShowSaveDialog(false)}
+          gpxSave={planner.profile.gpxSave}
+          onSaved={handleSaveDialogSaved}
+          onClose={handleSaveDialogClose}
         />
       )}
 
-      {discardQuestion.isAsking && (
+      {discardQuestion.isAsking && discardQuestion.mode === 'close' && (
         <ConfirmModal
           title={t('routePlanner.discard.title')}
           message={t('routePlanner.discard.message')}
@@ -214,6 +244,91 @@ export function PlannerDialogs({
           cancelLabel={t('routePlanner.discard.keep')}
           onConfirm={discardQuestion.discard}
           onClose={discardQuestion.keep}
+        />
+      )}
+
+      {discardQuestion.isAsking && discardQuestion.mode === 'switch' && (
+        <ModalShell onClose={discardQuestion.keep} maxWidth="max-w-md" ariaLabelledBy={switchTitleId}>
+          <div className="space-y-4">
+            <h2 id={switchTitleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('routePlanner.discard.switchTitle')}
+            </h2>
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('routePlanner.discard.switchMessage')}</p>
+            {switchReasonText && (
+              <p className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-2 text-xs text-neutral-700 dark:text-neutral-300">
+                {switchReasonText}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={discardQuestion.keep}
+                className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={discardQuestion.discard}
+                className="cursor-pointer rounded-lg border border-red-300 dark:border-red-800 px-3 py-1.5 text-sm font-medium text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+              >
+                {t('routePlanner.discard.confirm')}
+              </button>
+              <button
+                type="button"
+                disabled={switchSaveDisabledReason !== null}
+                onClick={() => void discardQuestion.saveAndSwitch()}
+                className="cursor-pointer rounded-lg bg-accent-DEFAULT hover:bg-accent-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {t('routePlanner.save.save')}
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {originalPrompt?.kind === 'edit' && (
+        <ConfirmModal
+          title={
+            originalPrompt.action === 'remove'
+              ? t('routePlanner.originalProtection.removeTitle')
+              : t('routePlanner.originalProtection.editTitle')
+          }
+          message={[
+            originalPrompt.wholeRoute
+              ? t('routePlanner.originalProtection.editWholeRoute')
+              : t('routePlanner.originalProtection.editSections', {
+                  count: originalPrompt.affectedCount,
+                  distance: formatDistance(originalPrompt.affectedDistanceM),
+                }),
+            t('routePlanner.originalProtection.editCancelHint'),
+          ]}
+          confirmLabel={
+            originalPrompt.action === 'remove'
+              ? t('routePlanner.originalProtection.confirmRemove')
+              : t('routePlanner.originalProtection.confirmReplace')
+          }
+          cancelLabel={t('common.cancel')}
+          onConfirm={originalProtection.confirm}
+          onClose={originalProtection.cancel}
+        />
+      )}
+
+      {originalPrompt?.kind === 'save' && (
+        <ConfirmModal
+          title={t('routePlanner.originalProtection.saveTitle')}
+          message={[
+            originalPrompt.wholeRoute
+              ? t('routePlanner.originalProtection.saveWholeRoute')
+              : t('routePlanner.originalProtection.saveSections', { count: originalPrompt.affectedCount }),
+            originalPrompt.beforeSwitch
+              ? t('routePlanner.originalProtection.saveSwitchNotice')
+              : t('routePlanner.originalProtection.saveUndoCopyNotice'),
+          ]}
+          confirmLabel={t('routePlanner.originalProtection.confirmSave')}
+          cancelLabel={t('common.cancel')}
+          onConfirm={originalProtection.confirm}
+          onClose={originalProtection.cancel}
         />
       )}
     </>

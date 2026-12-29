@@ -1,4 +1,5 @@
-import { memo, useState, useCallback, useLayoutEffect, useRef } from 'react'
+import { gpxSaveMessage } from './gpxSaveMessage'
+import { memo, useMemo, useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -8,11 +9,12 @@ import { useModal } from '@/lib/modal'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { effectiveProfile, withProfileValue } from '@/lib/routingProfiles'
 import { useRoutingProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
-import { isDrawn } from '@/hooks/routePlanner/geometry'
-import { segmentLengthM } from '@/hooks/routePlanner/routeAxis'
+import { extractElevationProfile, isDrawn } from '@/hooks/routePlanner/geometry'
+import { isGpxOriginal, segmentLengthM } from '@/hooks/routePlanner/routeAxis'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
+import type { GpxSaveBlockReason } from '@/hooks/routePlanner/routePayload'
 import ProfileEditor from './ProfileEditor'
 import RouteFailureNotice from './RouteFailureNotice'
 import { useSliderValue } from './useSliderValue'
@@ -107,6 +109,14 @@ const WaypointItem = memo(function WaypointItem({
   formatElevation,
 }: WaypointItemProps) {
   const { t } = useTranslation()
+  const partialClimb = useMemo(
+    () =>
+      segmentAfter &&
+      isGpxOriginal(segmentAfter) &&
+      (segmentAfter.elevation_gain > 0 || segmentAfter.elevation_loss > 0) &&
+      extractElevationProfile(segmentAfter.elevation_profile)?.some(p => p.ele_m === null),
+    [segmentAfter],
+  )
   const label = waypoint.poi_name ?? `${waypoint.latlng[0].toFixed(4)}, ${waypoint.latlng[1].toFixed(4)}`
 
   // Per-item closures built inside the component — stable across parent re-renders
@@ -176,6 +186,7 @@ const WaypointItem = memo(function WaypointItem({
         {segmentAfter && (
           <div className="flex items-center gap-2 mt-0.5 text-[10px] text-neutral-400 dark:text-neutral-500">
             <span>{formatDistanceCompact(segmentLengthM(segmentAfter))}</span>
+            {partialClimb && <span>{t('counting.partial')}</span>}
             {segmentAfter.elevation_gain > 0 && (
               <span className="text-green-600 dark:text-green-500">
                 ↑{segmentAfter.elevation_estimated ? '~' : ''}
@@ -261,6 +272,7 @@ export interface RoutePlannerPanelProps {
   onClearRoute: () => void
   /** Left out while the panel is folded away. */
   undoControls?: UndoControls
+  onSaveAsNew?: () => void
   onSave: () => void // opens RouteSaveDialog in parent
   onSuggest: () => void // opens RouteSuggestionDialog in parent
   onClose: () => void
@@ -273,7 +285,34 @@ export interface RoutePlannerPanelProps {
   isSaving?: boolean
   /** False while lines or elevations are still to come: a saved gap would never be filled. */
   canSave: boolean
+  gpxSaveError?: GpxSaveBlockReason | null
   lazyFillPendingSave?: boolean
+}
+
+function useSaveHints({
+  hasRoute,
+  canSave,
+  isSaving,
+  gpxSaveError,
+  lazyFillPendingSave,
+}: {
+  hasRoute: boolean
+  canSave: boolean
+  isSaving: boolean
+  gpxSaveError: GpxSaveBlockReason | null
+  lazyFillPendingSave: boolean
+}) {
+  const { t } = useTranslation()
+  const reason = gpxSaveMessage(gpxSaveError)
+  const gpxBlockMessage = reason && hasRoute && !isSaving ? t(reason) : undefined
+  const saveHint =
+    hasRoute && !canSave && !isSaving
+      ? (gpxBlockMessage ?? t('routePlanner.panel.saveWaits'))
+      : lazyFillPendingSave
+        ? t('routePlanner.panel.lazyFillSaveHint')
+        : undefined
+
+  return { gpxBlockMessage, saveHint }
 }
 
 export default function RoutePlannerPanel({
@@ -300,6 +339,7 @@ export default function RoutePlannerPanel({
   onClearRoute,
   undoControls,
   onSave,
+  onSaveAsNew,
   onSuggest,
   onClose,
   calculationError,
@@ -308,6 +348,7 @@ export default function RoutePlannerPanel({
   editingRoute,
   isSaving = false,
   canSave,
+  gpxSaveError = null,
   lazyFillPendingSave = false,
 }: RoutePlannerPanelProps) {
   const { t } = useTranslation()
@@ -452,12 +493,7 @@ export default function RoutePlannerPanel({
   const keepFocusInPanel = () => failureAreaRef.current?.focus({ preventScroll: true })
 
   const hasRoute = waypoints.length >= 2
-  const saveHint =
-    hasRoute && !canSave && !isSaving
-      ? t('routePlanner.panel.saveWaits')
-      : lazyFillPendingSave
-        ? t('routePlanner.panel.lazyFillSaveHint')
-        : undefined
+  const { gpxBlockMessage, saveHint } = useSaveHints({ hasRoute, canSave, isSaving, gpxSaveError, lazyFillPendingSave })
 
   const handleDragStart = useCallback((e: React.DragEvent, index: number) => {
     dragIndexRef.current = index
@@ -968,6 +1004,15 @@ export default function RoutePlannerPanel({
 
           {/* Action buttons */}
           <div className="px-3 pb-3 pt-1 space-y-2">
+            {gpxBlockMessage && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{gpxBlockMessage}</span>
+              </div>
+            )}
             {/* Suggest route button */}
             {routeSuggestionAvailable && (
               <button
@@ -981,6 +1026,16 @@ export default function RoutePlannerPanel({
               </button>
             )}
 
+            {onSaveAsNew && (
+              <button
+                type="button"
+                onClick={onSaveAsNew}
+                disabled={isSaving}
+                className="w-full cursor-pointer rounded-lg border border-accent-DEFAULT px-3 py-2 text-xs font-medium text-accent-DEFAULT hover:bg-accent-100 disabled:opacity-50 dark:hover:bg-accent-DEFAULT/10"
+              >
+                {t('routePlanner.originalProtection.saveAsNew')}
+              </button>
+            )}
             {/* Save / Clear row */}
             <div className="flex gap-2">
               <button
