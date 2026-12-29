@@ -8,10 +8,12 @@ set -euo pipefail
 step "Step 0: OS Detection"
 
 OS="$(uname -s)"
+WSL=false
 
 case "$OS" in
     Linux)
         if grep -qi microsoft /proc/version 2>/dev/null; then
+            WSL=true
             info "WSL2 detected."
             if grep -qE '^/mnt/[A-Za-z]/' <<<"$PROJECT_ROOT"; then
                 warn "Your project is on the Windows filesystem (/mnt/<drive>/)."

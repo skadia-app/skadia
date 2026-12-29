@@ -97,6 +97,7 @@ new_fixture() {
     mkdir -p "$tmp/scripts/lib/setup" "$tmp/bin"
     cp "$ROOT/scripts/setup.sh" "$tmp/scripts/setup.sh"
     cp "$ROOT/scripts/lib/setup/"*.sh "$tmp/scripts/lib/setup/"
+    sed -i 's|nodes=/dev/dri drm=/sys/class/drm|nodes=./dev/dri drm=./sys/class/drm|; s/-c "$node"/-f "$node"/' "$tmp/scripts/lib/setup/graphics.sh"
     cp "$ROOT/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_temp.sh"
     cp "$ROOT/scripts/lib/secure_env.sh" "$tmp/scripts/lib/secure_env.sh"
     cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
@@ -1968,6 +1969,139 @@ ENV
     run_setup "$tmp"
 
     assert_env "$tmp/.env" "S3_SECRET_KEY" 'abc&def|ghi\jkl'
+}
+
+# The fixture has a private copy of the device tree. Use ordinary files in
+# place of character devices, so tests never inspect the host's actual cards.
+fake_graphics_card() {
+    local tmp="$1" name="renderD$2"
+    mkdir -p "$tmp/dev/dri" "$tmp/sys/class/drm/$name/device"
+    touch "$tmp/dev/dri/$name"
+    chmod "$4" "$tmp/dev/dri/$name"
+    echo "$3" > "$tmp/sys/class/drm/$name/device/vendor"
+}
+
+test_graphics_new_install_selection_and_repeat() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    fake_graphics_card "$tmp" 128 0x1002 666
+    fake_graphics_card "$tmp" 129 0x10de 666
+    fake_graphics_card "$tmp" 130 0x8086 666
+
+    run_setup_interactive_input "$tmp" $'\n\n\ny\nn\n\n2\n\n\n\n\n'
+    assert_contains "1) AMD /dev/dri/renderD128" "$tmp/out"
+    assert_contains "2) Intel /dev/dri/renderD130" "$tmp/out"
+    assert_not_contains "renderD129" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD130
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP ""
+    run_setup_interactive_input "$tmp" $'\n\n\n\n\n'
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD130
+    run_setup "$tmp"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD130
+    rm "$tmp/dev/dri/renderD130"
+    run_setup "$tmp"
+    assert_contains "Switching photo indexing to the CPU" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP ""
+}
+
+test_graphics_upgrade_stays_on_cpu_until_selected() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    sed -i '/^COMPOSE_PROFILES=/s/$/,ml/' "$tmp/.env"
+    fake_graphics_card "$tmp" 128 0x1002 666
+    run_setup "$tmp"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    run_setup_interactive_input "$tmp" $'\n\n\n\n'
+    assert_contains "Photo indexing can use a graphics card" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    run_setup_interactive_input "$tmp" $'y\n\n\n\n'
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD128
+    run_setup_interactive_input "$tmp" $'n\n\n\n\n'
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+}
+
+test_graphics_group_access_respects_the_runtime() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    enable_fake_docker "$tmp"
+    fake_graphics_card "$tmp" 128 0x1002 660
+    stub_command "$tmp" stat 'if [[ "$*" == *"/dev/dri/renderD128" ]]; then echo "660 123"; exit; fi'
+    printf '%s\n' COMPOSE_PROFILES=ml SKADIA_ML_GPU_DEVICE=/dev/dri/renderD128 > "$tmp/.env"
+    run_setup_args "$tmp" --runtime docker --quiet
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD128
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP 123
+    assert_contains "Adding device group 123" "$tmp/out"
+    stub_command "$tmp" docker 'if [[ "$*" == *OperatingSystem* ]]; then exit 1; fi'
+    run_setup_args "$tmp" --runtime docker --quiet
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD128
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP 123
+    fake_graphics_card "$tmp" 129 0x8086 666
+    stub_command "$tmp" docker 'if [[ "$*" == *OperatingSystem* ]]; then echo "Example Linux [name=seccomp,profile=builtin name=rootless name=cgroupns]"; exit; fi'
+    run_setup_args "$tmp" --runtime docker --quiet
+    assert_contains "Rootless Docker cannot pass that group" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP ""
+    sed -i 's|^SKADIA_ML_GPU_DEVICE=.*|SKADIA_ML_GPU_DEVICE=/dev/dri/renderD129|' "$tmp/.env"
+    run_setup_args "$tmp" --runtime docker --quiet
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD129
+    sed -i 's|^SKADIA_ML_GPU_DEVICE=.*|SKADIA_ML_GPU_DEVICE=/dev/dri/renderD128|' "$tmp/.env"
+    stub_command "$tmp" id 'if [ "$1" = -u ]; then echo 1001; exit; fi'
+    run_setup_args "$tmp" --runtime podman --quiet
+    assert_contains "Rootless Podman cannot pass that group" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP ""
+    assert_file_mode "$tmp/dev/dri/renderD128" 660
+}
+
+test_graphics_unsupported_platforms_clear_the_device() {
+    local tmp platform
+    for platform in WSL2 Darwin MINGW64_NT DockerDesktop; do
+        tmp="$(new_fixture)"
+        enable_fake_docker "$tmp"
+        fake_graphics_card "$tmp" 128 0x8086 666
+        case "$platform" in
+            WSL2) stub_command "$tmp" grep 'if [[ "$*" == *"microsoft /proc/version" ]]; then exit 0; fi' ;;
+            DockerDesktop) stub_command "$tmp" docker 'if [[ "$*" == *OperatingSystem* ]]; then echo "Docker Desktop"; exit; fi' ;;
+            *) stub_command "$tmp" uname "echo $platform; exit" ;;
+        esac
+        write_completed_local_env "$tmp/.env"
+        sed -i '/^COMPOSE_PROFILES=/s/$/,ml/' "$tmp/.env"
+        printf '%s\n' SKADIA_ML_GPU_DEVICE=/dev/dri/renderD128 SKADIA_ML_GPU_GROUP=123 >> "$tmp/.env"
+        run_setup "$tmp"
+        assert_contains "Switching photo indexing to the CPU" "$tmp/out"
+        assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+        assert_env "$tmp/.env" SKADIA_ML_GPU_GROUP ""
+        run_setup_interactive_input "$tmp" $'\n\n\n'
+        assert_not_contains "Photo indexing can use a graphics card" "$tmp/out"
+    done
+}
+
+test_graphics_core_and_disabled_ml_never_prompt() {
+    local tmp profile
+    for profile in core full; do
+        tmp="$(new_fixture)"
+        fake_graphics_card "$tmp" 128 0x1002 666
+        write_completed_local_env "$tmp/.env"
+        sed -i "s/^SKADIA_DEPLOYMENT_PROFILE=.*/SKADIA_DEPLOYMENT_PROFILE=$profile/" "$tmp/.env"
+        run_setup_interactive_input "$tmp" $'\n\n\n'
+        assert_not_contains "Photo indexing can use a graphics card" "$tmp/out"
+        assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE ""
+    done
+}
+
+test_graphics_bad_device_stops_before_changing_env() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    echo 'SKADIA_ML_GPU_DEVICE=/dev/dri/renderD128:/dev/other' > "$tmp/.env"
+    if run_setup "$tmp"; then fail "accepted an invalid device"; fi
+    assert_contains "SKADIA_ML_GPU_DEVICE must be empty" "$tmp/out"
+    assert_env "$tmp/.env" SKADIA_ML_GPU_DEVICE /dev/dri/renderD128:/dev/other
 }
 
 test_legacy_torch_template_is_ignored() {

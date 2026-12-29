@@ -118,6 +118,7 @@ SETUP_STEPS=(
     database
     profile
     services
+    graphics
     storage
     compose_profiles
     accounts
