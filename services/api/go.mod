@@ -21,7 +21,7 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/muktihari/fit v0.28.8
 	github.com/nats-io/nats.go v1.56.0
-	github.com/paulmach/orb v0.14.0
+	github.com/paulmach/orb v0.15.0
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
