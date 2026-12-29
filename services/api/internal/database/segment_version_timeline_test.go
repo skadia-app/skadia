@@ -52,18 +52,14 @@ func TestParseSegmentVersionUpdateValues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.hasStart != !tt.wantStart.IsZero() || !got.startAt.Equal(tt.wantStart) {
-				t.Errorf("start = (%v, %v), want %v", got.hasStart, got.startAt, tt.wantStart)
+			if got.hasStart != tt.update.ValidFromDay.Set || !got.startAt.Equal(tt.wantStart) {
+				t.Errorf("start = (%v, %v), want (%v, %v)", got.hasStart, got.startAt, tt.update.ValidFromDay.Set, tt.wantStart)
 			}
 			if got.noteSet != tt.update.Note.Set {
 				t.Errorf("noteSet = %v, want %v", got.noteSet, tt.update.Note.Set)
 			}
-			if tt.wantNote == nil {
-				if got.noteValue != nil {
-					t.Errorf("note = %q, want nil", *got.noteValue)
-				}
-			} else if got.noteValue == nil || *got.noteValue != *tt.wantNote {
-				t.Errorf("note = %v, want %q", got.noteValue, *tt.wantNote)
+			if !equalStringPtr(got.noteValue, tt.wantNote) {
+				t.Error("parsed note differs from expected normalized note")
 			}
 		})
 	}
