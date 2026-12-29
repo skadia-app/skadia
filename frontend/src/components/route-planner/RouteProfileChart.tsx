@@ -15,7 +15,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
-import { isDrawn } from '@/hooks/routePlanner/geometry'
+import { elevationBlocks, elevationTotals, isDrawn } from '@/hooks/routePlanner/geometry'
 import { placeSegments, vertexDistancesM } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
@@ -41,7 +41,7 @@ echarts.use([
 interface ProfilePoint {
   distanceKm: number
   elevation: number | null // null = DEM coverage gap (Spec §6 Class A); ECharts renders as gap
-  grade: number // gradient in percent; 0 for null/gap points
+  grade: number | null // unavailable at gaps and isolated samples
   isOffroad: boolean
 }
 
@@ -49,6 +49,8 @@ interface Props {
   /** Elevation profile: RouteElevationPoint[] with cumulative dist_m/ele_m.
    *  null renders the unavailable placeholder. */
   profile: RouteElevationPoint[] | null
+  /** Keep original file samples on their full, unzoomed distance axis. */
+  fileHeights?: boolean
   /** Total route distance in meters — used for hover fraction calculation and
    *  x-axis max when profile is shorter than the full route (e.g. partial fill). */
   totalDistanceM: number
@@ -85,68 +87,33 @@ interface Props {
 /**
  * Build a flat ProfilePoint array from a RouteElevationPoint list.
  * Uses cumulative dist_m directly (no fraction back-calculation).
- * Grade is computed as a centred finite difference (m/m → %).
- *
- * Null ele_m values (DEM coverage gaps, Spec §6 Class A) are preserved in the
- * output so ECharts can render them as transparent gaps rather than interpolating
- * fake heights. Grade is set to 0 for gap points.
- *
- * @internal Exported for unit-testing only.
+ * Use centred differences within each continuous run of known heights.
  */
 export function buildProfile(raw: RouteElevationPoint[], segments: RouteSegment[]): ProfilePoint[] {
   const safeRaw = raw.filter(
     (pt): pt is RouteElevationPoint =>
       pt != null && Number.isFinite(pt.dist_m) && (pt.ele_m === null || Number.isFinite(pt.ele_m)),
   )
-  if (safeRaw.length < 2) return []
+  if (!safeRaw.some(p => p.ele_m !== null)) return []
 
   const offroadRanges = placeSegments(segments)
     .filter(({ segment }) => isDrawn(segment))
     .map(({ startM, lengthM }) => ({ start: startM, end: startM + lengthM }))
 
-  // Spec §6 Class A: null ele_m = DEM coverage gap. Keep null points so ECharts
-  // renders an honest visual gap rather than linearly interpolating fake heights.
-  // Require ≥2 non-null points to have a renderable chart at all.
-  const nonNullCount = safeRaw.reduce((n, pt) => (pt.ele_m !== null ? n + 1 : n), 0)
-  if (nonNullCount < 2) return []
-
-  // Build a lookup of non-null points for grade computation — grade is only
-  // meaningful between points with actual elevation data.
-  const nonNullPts = safeRaw.filter((pt): pt is RouteElevationPoint & { ele_m: number } => pt.ele_m !== null)
-
-  // O(1) lookup: dist_m → index into nonNullPts. Built once here so the
-  // raw.map below does not call findIndex for every point (was O(N²)).
-  const nonNullIdxByDist = new Map<number, number>(nonNullPts.map((pt, i) => [pt.dist_m, i]))
-
-  const points: ProfilePoint[] = safeRaw.map(pt => {
-    const distanceKm = pt.dist_m / 1000
-
-    // Grade via centred finite difference using nearest non-null neighbours.
-    // For gap (null) points: grade = 0 (no colour, no numeric meaning).
-    let grade = 0
-    if (pt.ele_m !== null) {
-      const idx = nonNullIdxByDist.get(pt.dist_m) ?? -1
-      if (idx > 0 && idx < nonNullPts.length - 1) {
-        const prev = nonNullPts[idx - 1]
-        const next = nonNullPts[idx + 1]
-        const dDist = next.dist_m - prev.dist_m
-        grade = dDist > 0 ? ((next.ele_m - prev.ele_m) / dDist) * 100 : 0
-      } else if (idx === 0 && nonNullPts.length > 1) {
-        const next = nonNullPts[1]
-        const dDist = next.dist_m - pt.dist_m
-        grade = dDist > 0 ? ((next.ele_m - pt.ele_m) / dDist) * 100 : 0
-      } else if (idx === nonNullPts.length - 1 && nonNullPts.length > 1) {
-        const prev = nonNullPts[nonNullPts.length - 2]
-        const dDist = pt.dist_m - prev.dist_m
-        grade = dDist > 0 ? ((pt.ele_m - prev.ele_m) / dDist) * 100 : 0
-      }
+  const points: ProfilePoint[] = safeRaw.map(pt => ({
+    distanceKm: pt.dist_m / 1000,
+    elevation: pt.ele_m,
+    grade: null,
+    isOffroad: offroadRanges.some(r => pt.dist_m >= r.start && pt.dist_m <= r.end),
+  }))
+  for (const { start, end } of elevationBlocks(points.map(p => p.elevation))) {
+    for (let i = start; i <= end; i++) {
+      const prev = safeRaw[Math.max(start, i - 1)]
+      const next = safeRaw[Math.min(end, i + 1)]
+      const distance = next.dist_m - prev.dist_m
+      if (distance > 0) points[i].grade = ((next.ele_m! - prev.ele_m!) / distance) * 100
     }
-
-    const isOffroad = offroadRanges.some(r => pt.dist_m >= r.start && pt.dist_m <= r.end)
-
-    return { distanceKm, elevation: pt.ele_m, grade, isOffroad }
-  })
-
+  }
   return points
 }
 
@@ -167,6 +134,31 @@ function gradeColor(grade: number): string {
   return 'rgba(37,99,235,0.90)' // blue-700
 }
 
+function profileColor(point: ProfilePoint) {
+  return point.isOffroad ? 'rgba(139,92,246,0.85)' : gradeColor(point.grade ?? 0)
+}
+
+// Looking up one visual-map interval per sample scans the interval list
+// for every point. A fixed axis can draw the same colour changes in one pass.
+function profileStroke(points: ProfilePoint[]) {
+  const first = points.findIndex(p => p.elevation !== null)
+  let last = points.length - 1
+  while (last > first && points[last].elevation === null) last--
+  const start = points[first].distanceKm
+  const length = points[last].distanceKm - start
+  if (!(length > 0)) return profileColor(points[first])
+  const stops: { offset: number; color: string }[] = []
+  for (let i = first + 1; i <= last; i++) {
+    const color = profileColor(points[i])
+    if (stops.at(-1)?.color === color) continue
+    const offset = (points[i - 1].distanceKm - start) / length
+    const previous = stops.at(-1)
+    if (previous) stops.push({ offset, color: previous.color })
+    stops.push({ offset, color })
+  }
+  return new echarts.graphic.LinearGradient(0, 0, 1, 0, stops)
+}
+
 function formatGrade(grade: number): string {
   const sign = grade >= 0 ? '+' : ''
   return `${sign}${fmtNumber(grade, 1)} %`
@@ -174,7 +166,7 @@ function formatGrade(grade: number): string {
 
 /** The grade in the tooltip. A gap has none. */
 function gradeMarkup({ elevation, grade }: ProfilePoint): string {
-  if (elevation === null) return '<strong style="color:#f9fafb">—</strong>'
+  if (elevation === null || grade === null) return '<strong style="color:#f9fafb">—</strong>'
   return `<strong style="color:${gradeColor(grade)}">${formatGrade(grade)}</strong>`
 }
 
@@ -282,6 +274,7 @@ function lookupWaySurface(ranges: DistRangeWaySurface[], distM: number): { highw
 
 function RouteProfileChart({
   profile,
+  fileHeights = false,
   totalDistanceM,
   segments = [],
   onHoverFraction,
@@ -354,13 +347,13 @@ function RouteProfileChart({
       const yData = points.map(p => p.elevation)
 
       // Piece-wise visual mapping: each segment coloured by grade
-      const visualPieces = points.map((p, i) => ({
-        gt: i === 0 ? undefined : xData[i - 1],
-        lte: xData[i],
-        color: p.isOffroad
-          ? 'rgba(139,92,246,0.85)' // violet for offroad
-          : gradeColor(p.grade),
-      }))
+      const visualPieces = fileHeights
+        ? undefined
+        : points.map((p, i) => ({
+            gt: i === 0 ? undefined : xData[i - 1],
+            lte: xData[i],
+            color: profileColor(p),
+          }))
 
       return {
         backgroundColor: 'transparent',
@@ -433,14 +426,16 @@ function RouteProfileChart({
           },
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
-        visualMap: {
-          show: false,
-          type: 'piecewise',
-          dimension: 0,
-          pieces: visualPieces,
-          seriesIndex: 0,
-          outOfRange: { color: 'rgba(34,197,94,0.80)' },
-        },
+        visualMap: fileHeights
+          ? undefined
+          : {
+              show: false,
+              type: 'piecewise',
+              dimension: 0,
+              pieces: visualPieces,
+              seriesIndex: 0,
+              outOfRange: { color: 'rgba(34,197,94,0.80)' },
+            },
         toolbox: onBrushZoom
           ? {
               show: false,
@@ -476,9 +471,10 @@ function RouteProfileChart({
           {
             type: 'line',
             data: xData.map((x, i) => [x, yData[i]]),
-            symbol: 'none',
-            smooth: 0.2,
-            lineStyle: { width: 2 },
+            symbol: (_value: unknown, { dataIndex }: { dataIndex: number }) =>
+              points[dataIndex]?.elevation != null && points[dataIndex].grade === null ? 'circle' : 'none',
+            smooth: fileHeights ? false : 0.2,
+            lineStyle: fileHeights ? { width: 2, color: profileStroke(points) } : { width: 2 },
             areaStyle: {
               color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                 { offset: 0, color: 'rgba(34,197,94,0.35)' },
@@ -491,7 +487,17 @@ function RouteProfileChart({
         ],
       } as EChartsCoreOption
     },
-    [points, yRange, effectiveTotalM, onHoverFraction, onBrushZoom, t, formatDistanceCompact, formatElevation],
+    [
+      points,
+      yRange,
+      effectiveTotalM,
+      fileHeights,
+      onHoverFraction,
+      onBrushZoom,
+      t,
+      formatDistanceCompact,
+      formatElevation,
+    ],
     chart => {
       chartInstanceRef.current = chart
       const cleanups: Array<() => void> = []
@@ -655,23 +661,7 @@ function RouteProfileChart({
     [routeStats?.vf_ranges, parsedCoords],
   )
 
-  // ── Elevation statistics — skip null (gap) points ────────────────────────
-  const stats = useMemo(() => {
-    if (points.length < 2) return null
-    let gain = 0
-    let loss = 0
-    let prevEle: number | null = null
-    for (const pt of points) {
-      if (pt.elevation === null) continue
-      if (prevEle !== null) {
-        const delta = pt.elevation - prevEle
-        if (delta > 0) gain += delta
-        else loss += Math.abs(delta)
-      }
-      prevEle = pt.elevation
-    }
-    return { gain: Math.round(gain), loss: Math.round(loss) }
-  }, [points])
+  const stats = useMemo(() => elevationTotals(points.map(point => point.elevation)), [points])
 
   // ── Legend items ──────────────────────────────────────────────────────────
   const legendItems = [
@@ -704,16 +694,21 @@ function RouteProfileChart({
       {/* Bottom bar: stats + legend */}
       <div className="flex items-center justify-between flex-wrap gap-x-4 gap-y-1 px-1">
         {/* Stats */}
-        {stats && (
+        {(stats || routeStats) && (
           <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400 flex-wrap">
-            <span>
-              <span className="text-green-500">↑</span>{' '}
-              <strong className="text-neutral-700 dark:text-neutral-200">{formatElevation(stats.gain)}</strong>
-            </span>
-            <span>
-              <span className="text-blue-400">↓</span>{' '}
-              <strong className="text-neutral-700 dark:text-neutral-200">{formatElevation(stats.loss)}</strong>
-            </span>
+            {stats && (
+              <>
+                {stats.partial && <span>{t('counting.partial')}</span>}
+                <span>
+                  <span className="text-green-500">↑</span>{' '}
+                  <strong className="text-neutral-700 dark:text-neutral-200">{formatElevation(stats.gain)}</strong>
+                </span>
+                <span>
+                  <span className="text-blue-400">↓</span>{' '}
+                  <strong className="text-neutral-700 dark:text-neutral-200">{formatElevation(stats.loss)}</strong>
+                </span>
+              </>
+            )}
             {routeStats && (
               <>
                 {/* Threshold mirrors StatsRow.tsx (Math.round(pct) >= 1 on 0..100 scale).

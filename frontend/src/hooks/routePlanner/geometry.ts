@@ -134,19 +134,38 @@ export function drawnSegment(
   }
 }
 
-/** Climb and descent over all known elevations. */
-export function climbAndDescent(elevations: (number | null | undefined)[]): [number, number] {
-  let up = 0
-  let down = 0
-  let last: number | undefined
-  for (const elevation of elevations) {
-    if (elevation == null || !Number.isFinite(elevation)) continue
-    const diff = elevation - (last ?? elevation)
-    if (diff > 0) up += diff
-    else down -= diff
-    last = elevation
+type Elevation = number | null | undefined
+
+/** Each range is inclusive. A lone value has a position but no slope. */
+export function* elevationBlocks(values: readonly Elevation[]) {
+  let start = 0
+  for (let i = 0; i < values.length; i++) {
+    if (Number.isFinite(values[i])) continue
+    if (start < i) yield { start, end: i - 1 }
+    start = i + 1
   }
-  return [up, down]
+  if (start < values.length) yield { start, end: values.length - 1 }
+}
+
+/** Missing samples separate climbs. A level pair is distinct from no pair. */
+export function elevationTotals(values: readonly Elevation[]) {
+  let gain = 0,
+    loss = 0,
+    pairs = 0
+  for (const { start, end } of elevationBlocks(values)) {
+    pairs += end - start
+    for (let i = start + 1; i <= end; i++) {
+      const diff = values[i]! - values[i - 1]!
+      if (diff > 0) gain += diff
+      else loss -= diff
+    }
+  }
+  return pairs ? { gain, loss, partial: pairs !== values.length - 1 } : null
+}
+
+export function climbAndDescent(elevations: readonly Elevation[]): [number, number] {
+  const totals = elevationTotals(elevations)
+  return [totals?.gain ?? 0, totals?.loss ?? 0]
 }
 
 /** A drawn segment with the elevations of its line. No router provides its climb. */
