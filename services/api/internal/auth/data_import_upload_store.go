@@ -49,6 +49,10 @@ func (h *Handler) loadImportUpload(ctx context.Context, jobID, userID string) ([
 	if status != "uploading" {
 		return nil, importUploadMetadata{}, fmt.Errorf("job is not uploading")
 	}
+	return decodeImportUpload(metadata)
+}
+
+func decodeImportUpload(metadata []byte) ([]byte, importUploadMetadata, error) {
 	var envelope struct {
 		ImportUpload importUploadMetadata `json:"import_upload"`
 	}
@@ -61,34 +65,50 @@ func (h *Handler) loadImportUpload(ctx context.Context, jobID, userID string) ([
 	return metadata, envelope.ImportUpload, nil
 }
 
+// Check the manifest and all previously received parts under the same row
+// lock that guards the receiving lease. A job must stay on a single store.
+func (h *Handler) lockImportUpload(ctx context.Context, tx pgx.Tx, jobID, userID string) ([]byte, importUploadMetadata, error) {
+	var metadata []byte
+	var backend string
+	if err := tx.QueryRow(ctx, `
+		SELECT j.metadata, COALESCE(r.backend,'')
+		FROM background_jobs j
+		LEFT JOIN gdpr_artifact_reservations r ON r.job_id=j.id AND r.user_id::text=j.user_id
+		WHERE j.id=$1 AND j.user_id=$2 AND j.job_type='data_import' AND j.status='uploading'
+		FOR UPDATE OF j`, jobID, userID).Scan(&metadata, &backend); err != nil {
+		return nil, importUploadMetadata{}, err
+	}
+	_, upload, err := decodeImportUpload(metadata)
+	if err != nil {
+		return nil, importUploadMetadata{}, err
+	}
+	if upload.Manifest == nil {
+		return nil, importUploadMetadata{}, fmt.Errorf("incomplete import upload")
+	}
+	if !time.Now().Before(upload.ExpiresAt) {
+		return nil, importUploadMetadata{}, errImportUploadExpired
+	}
+	if h.previousTransferBackend(backend) {
+		return nil, importUploadMetadata{}, gdprartifacts.ErrPreviousStore
+	}
+	prefix := gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}
+	if err := gdprartifacts.CheckJobStore(ctx, h.ArtifactStore, prefix, artifactFromImportUpload(upload).Objects); err != nil {
+		return nil, importUploadMetadata{}, err
+	}
+	return metadata, upload, nil
+}
+
 func (h *Handler) claimImportUploadPart(ctx context.Context, jobID, userID, partName string) ([]byte, importUploadMetadata, int, error) {
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, importUploadMetadata{}, -1, err
 	}
 	defer tx.Rollback(ctx)
-	var metadata []byte
-	if err := tx.QueryRow(ctx, `
-		SELECT metadata
-		FROM background_jobs
-		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'
-		FOR UPDATE`, jobID, userID).Scan(&metadata); err != nil {
+	metadata, upload, err := h.lockImportUpload(ctx, tx, jobID, userID)
+	if err != nil {
 		return nil, importUploadMetadata{}, -1, err
-	}
-	var envelope struct {
-		ImportUpload importUploadMetadata `json:"import_upload"`
-	}
-	if err := json.Unmarshal(metadata, &envelope); err != nil {
-		return nil, importUploadMetadata{}, -1, err
-	}
-	upload := envelope.ImportUpload
-	if upload.State == "" {
-		return nil, importUploadMetadata{}, -1, fmt.Errorf("import_upload missing")
 	}
 	now := time.Now().UTC()
-	if now.After(upload.ExpiresAt) {
-		return nil, importUploadMetadata{}, -1, errImportUploadExpired
-	}
 	partIndex := -1
 	for i := range upload.Parts {
 		if upload.Parts[i].Name == partName {

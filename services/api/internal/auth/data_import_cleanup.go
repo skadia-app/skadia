@@ -2,13 +2,16 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
@@ -37,6 +40,9 @@ func (h *Handler) cleanupImportJobs(ctx context.Context, query string, cleanup f
 			continue
 		}
 		if err := cleanup(ctx, j.ID, j.UserID); err != nil {
+			if deferPreviousTransfer(err, "import", j.ID) {
+				continue
+			}
 			slog.Warn("import cleanup pending", "job_id", j.ID, "reason", storagecleanup.Reason(err))
 			errs = append(errs, err)
 		}
@@ -44,13 +50,63 @@ func (h *Handler) cleanupImportJobs(ctx context.Context, query string, cleanup f
 	return errors.Join(errs...)
 }
 
-func (h *Handler) removeImportFiles(ctx context.Context, jobID, userID string) error {
-	return gdprartifacts.CleanupUpload(ctx, h.ArtifactStore, gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID})
+// A multipart upload can have a manifest and staged parts before a
+// complete artifact exists. Expiry and cancellation read the locked row.
+type importStorage struct {
+	Artifact  *gdprartifacts.Artifact `json:"artifact"`
+	Upload    importUploadMetadata    `json:"import_upload"`
+	backend   string
+	uploading bool
+	reserved  bool
+}
+
+func readImportStorage(ctx context.Context, q database.Querier, jobID, userID string) (importStorage, error) {
+	var raw []byte
+	var files importStorage
+	// Older uploads can use a database timestamp instead of RFC 3339.
+	// The expiry lock reads that timestamp separately as timestamptz.
+	err := q.QueryRow(ctx, `SELECT j.metadata #- '{import_upload,expires_at}', COALESCE(r.backend,''),
+ j.status='uploading', r.job_id IS NOT NULL AND r.released_at IS NULL
+ FROM background_jobs j LEFT JOIN gdpr_artifact_reservations r
+ ON r.job_id=j.id AND r.user_id::text=j.user_id
+ WHERE j.id=$1 AND j.user_id=$2 AND j.job_type='data_import'`, jobID, userID).Scan(&raw, &files.backend, &files.uploading, &files.reserved)
+	if err != nil {
+		return files, transferDBError("read import storage failed", jobID, err)
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &files) != nil {
+		return files, storagecleanup.Failure("invalid import storage metadata")
+	}
+	return files, nil
+}
+
+func (h *Handler) removeImportFiles(ctx context.Context, q database.Querier, jobID, userID string) error {
+	files, err := readImportStorage(ctx, q, jobID, userID)
+	if err != nil {
+		return err
+	}
+	return h.removeStagedImport(ctx, files, jobID, userID)
+}
+
+func (h *Handler) removeStagedImport(ctx context.Context, files importStorage, jobID, userID string) error {
+	if h.previousTransferBackend(files.backend) {
+		return gdprartifacts.ErrPreviousStore
+	}
+	refs := artifactFromImportUpload(files.Upload).Objects
+	if files.Artifact != nil {
+		if len(files.Artifact.Objects) == 0 {
+			return storagecleanup.Failure("invalid import artifact")
+		}
+		refs = append(refs, files.Artifact.Objects...)
+	}
+	prefix := gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}
+	if files.uploading {
+		return gdprartifacts.CleanupUpload(ctx, h.ArtifactStore, prefix, refs...)
+	}
+	return gdprartifacts.CleanupJob(ctx, h.ArtifactStore, prefix, refs...)
 }
 
 func (h *Handler) releaseImportFiles(ctx context.Context, jobID, userID string) error {
-	prefix := gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}
-	if err := gdprartifacts.CleanupJob(ctx, h.ArtifactStore, prefix); err != nil {
+	if err := h.removeImportFiles(ctx, h.DB.Pool, jobID, userID); err != nil {
 		return err
 	}
 	if err := h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0); err != nil {
@@ -112,14 +168,15 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) error {
 		 WHERE job_type = 'data_import'
 		   AND status IN ('completed','failed')
 		   AND metadata ? 'artifact'
-		   AND updated_at < NOW() - INTERVAL '25 hours'`, h.expireImportFiles))
+		   AND (updated_at < NOW() - INTERVAL '25 hours'
+		        OR (status = 'failed' AND error = 'upload_expired'))`, h.expireImportFiles))
+	errs = append(errs, h.cleanupFailedImportArtifactsWithoutMetadata(ctx))
 	errs = append(errs, h.cleanupImportJobs(ctx, `
 		SELECT id, user_id
 		FROM background_jobs
 		WHERE job_type = 'data_import'
 		  AND status = 'uploading'
 		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz <= clock_timestamp()`, h.cleanupExpiredImportUpload))
-	errs = append(errs, h.cleanupFailedImportArtifactsWithoutMetadata(ctx))
 	return errors.Join(errs...)
 }
 
@@ -148,35 +205,44 @@ func (h *Handler) cleanupExpiredImportUpload(ctx context.Context, jobID, userID 
 		return transferDBError("expire import upload failed", jobID, err)
 	}
 	defer tx.Rollback(ctx)
-	var lockedJobID string
+	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM background_jobs
+		SELECT (metadata #>> '{import_upload,expires_at}')::timestamptz FROM background_jobs
 		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'
 		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz <= clock_timestamp()
-		FOR UPDATE`, jobID, userID).Scan(&lockedJobID)
+		FOR UPDATE`, jobID, userID).Scan(&expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return transferDBError("expire import upload failed", jobID, err)
 	}
-	if err := h.removeImportFiles(ctx, jobID, userID); err != nil {
+	files, err := readImportStorage(ctx, tx, jobID, userID)
+	if err != nil {
 		return err
 	}
-	// Release only after deletion, retaining the shared pending-cleanup guard.
-	if _, err := tx.Exec(ctx, `
-		UPDATE gdpr_artifact_reservations r
-		SET committed_bytes = 0, released_at = COALESCE(r.released_at, NOW()), updated_at = NOW()
-		FROM background_jobs j
-		WHERE r.job_id = $1 AND r.user_id = $2 AND j.id = r.job_id
-		  AND NOT (COALESCE(j.metadata, '{}'::jsonb) ? 'pending_artifact_cleanup')`, jobID, userID); err != nil {
+	// End admission even on a previous store. The regular artifact sweep
+	// and job retention must also see staged files from before reservations.
+	pending := []byte("{}")
+	if err := h.removeStagedImport(ctx, files, jobID, userID); err != nil {
+		if !deferPreviousTransfer(err, "import", jobID) {
+			return err
+		}
+		if files.Artifact == nil && !files.reserved {
+			files.Upload.ExpiresAt = expiresAt
+			pending, err = gdprartifacts.EncodeArtifact(artifactFromImportUpload(files.Upload))
+			if err != nil {
+				return storagecleanup.Failure("invalid expired import upload")
+			}
+		}
+	} else if err := releaseArtifactReservation(ctx, tx, jobID, userID, 0); err != nil {
 		return transferDBError("expire import upload failed", jobID, err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE background_jobs
 		SET status = 'failed', error = 'upload_expired', finished_at = NOW(), updated_at = NOW(),
-		    metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_upload,state}', to_jsonb('expired'::text), true)
-		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'`, jobID, userID); err != nil {
+		    metadata = jsonb_set(metadata || $3::jsonb, '{import_upload,state}', to_jsonb('expired'::text), true)
+		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'`, jobID, userID, pending); err != nil {
 		return transferDBError("expire import upload failed", jobID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {

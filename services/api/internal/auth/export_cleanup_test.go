@@ -62,6 +62,22 @@ func TestStartupSweepDeletesExpiredArtifactsAndKeepsHistorySummary(t *testing.T)
 	}
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	// A reservation on another backend must also protect a matching local object.
+	if _, err := pool.Exec(ctx, `INSERT INTO gdpr_artifact_reservations
+        (job_id, user_id, backend, kind, reserved_bytes, expires_at)
+        VALUES ($1, $2, 's3', 'export', 4096, NOW() - INTERVAL '1 hour')`, jobID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stat, err := store.Stat(ctx, ref); err != nil || stat.State != gdprartifacts.ObjectPresent {
+		t.Fatalf("export removed despite a different reservation backend: %v, %v", stat.State, err)
+	}
+	if tag, err := pool.Exec(ctx, `UPDATE gdpr_artifact_reservations SET backend='local'
+        WHERE job_id=$1 AND released_at IS NULL`, jobID); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("expected an outstanding reservation: %v, %v", tag, err)
+	}
 	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
 		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
 	}
@@ -396,8 +412,8 @@ func TestExpiredExportRetainsPreviousStoreReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	if err := h.cleanupExpiredExportArtifacts(t.Context()); err == nil {
-		t.Fatal("expected previous store error")
+	if err := h.cleanupExpiredExportArtifacts(t.Context()); err != nil {
+		t.Fatalf("maintenance should skip a previous store: %v", err)
 	}
 	var retained bool
 	if err := pool.QueryRow(t.Context(), `SELECT metadata ? 'artifact' FROM background_jobs WHERE id=$1`, job).Scan(&retained); err != nil || !retained {

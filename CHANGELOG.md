@@ -233,6 +233,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Transfer maintenance keeps records for files on a previous storage backend, bucket or prefix. It logs the affected job and continues with other transfers.
+
 - Startup explains when a symbolic link or missing permissions prevent access to a transfer directory or the watched import folder.
 
 - Account cleanup retries directory synchronization even when the previous run already removed the folder. The task reports when the filesystem does not support this operation.

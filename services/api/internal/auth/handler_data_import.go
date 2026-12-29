@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 var multipartFilesPartNameRE = regexp.MustCompile(`^files-[0-9]{4}\.zip$`)
@@ -258,6 +259,14 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 	partName := chi.URLParam(r, "partName")
 	_, upload, partIndex, err := h.claimImportUploadPart(ctx, jobID, userID, partName)
 	if err != nil {
+		if errors.Is(err, gdprartifacts.ErrPreviousStore) {
+			httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "upload_storage_changed"})
+			return
+		}
+		if _, ok := errors.AsType[storagecleanup.Failure](err); ok {
+			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+			return
+		}
 		if errors.Is(err, errImportUploadExpired) {
 			httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "upload_expired"})
 			return

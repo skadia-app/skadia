@@ -1455,3 +1455,170 @@ func (s *retryMultipartAbortStore) AbortIncompleteUploads(context.Context, gdpra
 	}
 	return nil
 }
+
+func TestPreviousStoreExpiresUploadAndKeepsReservation(t *testing.T) {
+	h, user, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	job := createMultipartImportSessionForTest(t, h, user, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE gdpr_artifact_reservations SET backend='s3' WHERE job_id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	uploadMultipartPartForTest(t, h, user, job, "metadata.zip", data, http.StatusConflict)
+	if store.createWriterCalls.Load() != 1 {
+		t.Fatal("created a part writer on the wrong backend")
+	}
+	setMultipartExpiryForTest(t, h, job, time.Now().Add(-time.Hour))
+	if err := h.cleanupStaleImportJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertMultipartStateAndReservationForTest(t, h, job, "failed", false)
+	createMultipartImportSessionForTest(t, h, user, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	if store.deletePrefixCalls.Load() != 0 {
+		t.Fatal("touched new storage")
+	}
+	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE gdpr_artifact_reservations SET backend='local' WHERE job_id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.cleanupStaleImportJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertMultipartStateAndReservationForTest(t, h, job, "failed", true)
+}
+
+func TestPreviousStoreRefusesMultipartWritesAndDefersCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name, manifestBucket, partPrefix string
+	}{
+		{"previous manifest bucket", "previous", "imports"},
+		{"previous part prefix", "current", "older"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, user, _ := newMultipartImportHandlerForTest(t)
+			data := minimalImportZip(t)
+			job := createMultipartImportSessionForTest(t, h, user, []multipartExpectedPart{
+				{name: "metadata.zip", role: "metadata", data: data},
+				{name: "files-0001.zip", role: "files", data: data},
+			})
+			uploadMultipartPartForTest(t, h, user, job, "metadata.zip", data, http.StatusAccepted)
+			ctx := t.Context()
+			raw, upload, err := h.loadImportUpload(ctx, job, user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for ref, location := range map[*gdprartifacts.ObjectRef][2]string{
+				upload.Manifest:          {tc.manifestBucket, "imports"},
+				upload.Parts[0].Artifact: {"current", tc.partPrefix},
+			} {
+				ref.Backend, ref.Bucket, ref.Path = "s3", location[0], ""
+				ref.Key = location[1] + "/" + user + "/" + job + "/multipart/" + ref.Name
+			}
+			if err := h.storeImportUploadMetadata(ctx, job, raw, upload, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.DB.Pool.Exec(ctx, `UPDATE gdpr_artifact_reservations SET backend='s3' WHERE job_id=$1`, job); err != nil {
+				t.Fatal(err)
+			}
+			useDifferentImportStoreForTest(t, h)
+			uploadMultipartPartForTest(t, h, user, job, "files-0001.zip", data, http.StatusConflict)
+			_, current, err := h.loadImportUpload(ctx, job, user)
+			if err != nil || current.Parts[1].Receiving || current.Parts[1].Received {
+				t.Fatalf("part claimed on a different store: %v", err)
+			}
+			setMultipartExpiryForTest(t, h, job, time.Now().Add(-time.Hour))
+			for range 2 {
+				if err := h.cleanupStaleImportJobs(ctx); err != nil {
+					t.Fatal(err)
+				}
+				assertMultipartStateAndReservationForTest(t, h, job, "failed", false)
+			}
+		})
+	}
+}
+
+func useDifferentImportStoreForTest(t *testing.T, h *Handler) {
+	t.Helper()
+	var err error
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("contacted storage for an upload on a different store")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	h.Config.GDPRArtifactBackend = "s3"
+	h.ArtifactStore, err = gdprartifacts.NewS3Store(gdprartifacts.S3Config{
+		Endpoint: server.URL, ForcePathStyle: true, AccessKey: "example", SecretKey: "example",
+		ImportBucket: "current", ImportPrefix: "imports", ExportBucket: "exports",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviousStoreRetainsLegacyUploadUntilCleanup(t *testing.T) {
+	ctx := t.Context()
+	h, user, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	parts := []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}}
+	job := createMultipartImportSessionForTest(t, h, user, parts)
+	uploadMultipartPartForTest(t, h, user, job, "metadata.zip", data, http.StatusAccepted)
+	if _, err := h.DB.Pool.Exec(ctx, `DELETE FROM gdpr_artifact_reservations WHERE job_id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs
+        SET metadata=jsonb_set(metadata,'{import_upload,expires_at}',to_jsonb((now()-interval '1 hour')::text))
+        WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	useDifferentImportStoreForTest(t, h)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET finished_at=now()-interval '3 days' WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	checkRetention := func(want bool) {
+		t.Helper()
+		if _, ran, err := h.DB.RunBackgroundJobRetention(ctx, database.BackgroundJobRetention{Days: 1}); err != nil || !ran {
+			t.Fatalf("retention ran=%t, err=%v", ran, err)
+		}
+		var present, retained bool
+		err := h.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) > 0, COUNT(*) FILTER (
+            WHERE status='failed' AND error='upload_expired'
+            AND metadata #>> '{import_upload,manifest,path}' IS NOT NULL
+            AND metadata #>> '{import_upload,parts,0,artifact,path}' IS NOT NULL
+        ) > 0 FROM background_jobs WHERE id=$1`, job).Scan(&present, &retained)
+		if err != nil || present != want || retained != want {
+			t.Fatalf("job present=%t, retained references=%t, want %t, err=%v", present, retained, want, err)
+		}
+	}
+	checkRetention(true)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkRetention(true)
+	h.Config.GDPRArtifactBackend = "local"
+	h.ArtifactStore = store
+	createMultipartImportSessionForTest(t, h, user, parts)
+	store.failDeletePrefix.Store(true)
+	if err := h.cleanupStaleImportJobs(ctx); err == nil {
+		t.Fatal("cleanup ignored a failed removal")
+	}
+	checkRetention(true)
+	store.failDeletePrefix.Store(false)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if store.deletePrefixCalls.Load() != 2 {
+		t.Fatal("expected one failed removal and one successful retry")
+	}
+	checkRetention(false)
+}
+
+func TestMultipartStoreValidationFailure(t *testing.T) {
+	h, user, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	job := createMultipartImportSessionForTest(t, h, user, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	h.ArtifactStore = unknownStatStore{Store: store}
+	uploadMultipartPartForTest(t, h, user, job, "metadata.zip", data, http.StatusInternalServerError)
+	h.ArtifactStore = store
+	uploadMultipartPartForTest(t, h, user, job, "metadata.zip", data, http.StatusAccepted)
+}

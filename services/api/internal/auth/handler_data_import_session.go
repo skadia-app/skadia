@@ -243,7 +243,7 @@ func (h *Handler) DataImportMultipartCancel(w http.ResponseWriter, r *http.Reque
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	if h.ArtifactStore != nil {
-		if err := h.removeImportFiles(ctx, lockedJobID, userID); err != nil {
+		if err := h.removeImportFiles(ctx, tx, lockedJobID, userID); err != nil {
 			slog.Warn("multipart import cancel: delete artifacts failed", "job_id", jobID, "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "artifact_cleanup_failed"})
 			return
