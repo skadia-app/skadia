@@ -13,7 +13,7 @@ import (
 )
 
 // smeSegment inserts a segment following the synthetic walk between the two
-// stream offsets (seconds) and rebuilds its eligibility projection.
+// stream offsets (seconds).
 func (e *wtEnv) smeSegment(fromS, toS int) string {
 	e.t.Helper()
 	pts := wtPoints()
@@ -35,9 +35,6 @@ func (e *wtEnv) smeSegment(fromS, toS int) string {
 		INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from)
 		VALUES ($1, $2, 1, ST_GeomFromText($3, 4326), '2000-01-01')`, uuid.New().String(), segID, wkt); err != nil {
 		e.t.Fatalf("insert segment version: %v", err)
-	}
-	if err := e.db.RebuildSegmentCourseEligibilityProjection(e.ctx, segID); err != nil {
-		e.t.Fatalf("rebuild eligibility: %v", err)
 	}
 	return segID
 }

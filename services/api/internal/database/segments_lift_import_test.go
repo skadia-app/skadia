@@ -22,6 +22,14 @@ func TestImportLiftSegmentsCreatesCompleteSegmentAndIsIdempotent(t *testing.T) {
 	}
 	assertImportedLiftShape(t, db, osmID, 1, 1)
 
+	revisions := func() string {
+		var rev string
+		if err := db.Pool.QueryRow(ctx, `SELECT s.xmin::text||'/'||sv.xmin::text FROM segments s JOIN segment_versions sv ON sv.segment_id=s.id WHERE s.osm_lift_id=$1`, osmID).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	first := revisions()
 	count, err = db.ImportLiftSegments(ctx, userID)
 	if err != nil {
 		t.Fatalf("ImportLiftSegments second: %v", err)
@@ -30,6 +38,9 @@ func TestImportLiftSegmentsCreatesCompleteSegmentAndIsIdempotent(t *testing.T) {
 		t.Fatalf("second import count = %d, want 0", count)
 	}
 	assertImportedLiftShape(t, db, osmID, 1, 1)
+	if revisions() != first {
+		t.Fatal("second import rewrote the lift or its version")
+	}
 }
 
 func TestImportLiftSegmentsRepairsExistingSegmentWithoutVersion(t *testing.T) {

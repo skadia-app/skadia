@@ -130,17 +130,6 @@ type CourseEligibilityInput struct {
 	AdapterVersion       int
 }
 
-type CourseEligibilityProjectionRow struct {
-	ActivityTraitBucketKey string
-	CompatibilityPreset    string
-	ActivityGroup          string
-	MatchAllowed           bool
-	CompletionAllowed      bool
-	RankAllowed            bool
-	LeaderboardTemplate    map[string]any
-	SourceHash             string
-}
-
 type RuleTupleOption struct {
 	SportType string `json:"sport_type"`
 	SubType   string `json:"sub_type,omitempty"`
@@ -556,36 +545,6 @@ func matchingCourseBucket(input CourseEligibilityInput, key string) (ActivityTra
 		return ActivityTraitBucket{}, "", false
 	}
 	return bucket, group, true
-}
-
-func CourseEligibilityRowsForSegment(input CourseEligibilityInput) []CourseEligibilityProjectionRow {
-	var rows []CourseEligibilityProjectionRow
-	for _, bucket := range generatedActivityTraitBuckets {
-		decision := CourseEligibilityForBucket(input, bucket.Key)
-		if !decision.MatchAllowed {
-			continue
-		}
-		group := activityGroupForBucket(bucket)
-		row := CourseEligibilityProjectionRow{
-			ActivityTraitBucketKey: bucket.Key,
-			CompatibilityPreset:    input.SegmentType,
-			ActivityGroup:          group,
-			MatchAllowed:           true,
-			CompletionAllowed:      true,
-			RankAllowed:            decision.RankAllowed,
-			LeaderboardTemplate: map[string]any{
-				"activity_trait_bucket_key": bucket.Key,
-				"assist_class":              "legacy",
-				"direction":                 "legacy",
-				"matching_contract_key":     "course_gps_v1",
-				"matching_contract_version": 1,
-				"ranking_scope":             "legacy_segment_wide",
-			},
-		}
-		row.SourceHash = decision.SourceHash
-		rows = append(rows, row)
-	}
-	return rows
 }
 
 func RuleTupleOptions() []RuleTupleOption {

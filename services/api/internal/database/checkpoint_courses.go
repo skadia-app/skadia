@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 type checkpointGeoJSONGeometry struct {
@@ -65,9 +66,6 @@ func (db *DB) CreateCheckpointCourse(ctx context.Context, userID string, input *
 
 	course, err := createCheckpointCourseTx(ctx, tx, userID, input, visibility)
 	if err != nil {
-		return nil, err
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, course.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -194,7 +192,7 @@ func (db *DB) GetCheckpointControls(ctx context.Context, segmentVersionID string
 }
 
 func (db *DB) GetCheckpointCourseExportMetadata(ctx context.Context, segmentID string) (*CheckpointCourseExportMetadata, error) {
-	meta := CheckpointCourseExportMetadata{EligibilityPolicyKey: courseEligibilityPolicyKey, EligibilityPolicyVersion: courseEligibilityPolicyVersion}
+	meta := CheckpointCourseExportMetadata{EligibilityPolicyKey: sport.CourseEligibilityPolicyKey, EligibilityPolicyVersion: sport.CourseEligibilityPolicyVersion}
 	err := db.Pool.QueryRow(ctx, `
 		SELECT sv.valid_from_at,sv.valid_until_at,sv.validity_basis
 		FROM segments s

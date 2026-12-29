@@ -248,10 +248,10 @@ func TestFollowUpSegmentVersionsConsistentAcrossSettingsReverseAndRoute(t *testi
 			t.Errorf("v2 predicates = %s (%v), want running", string(v2Preds), err)
 		}
 		if !courseEligibilityPresetExists(t, db, firstPub.CourseSegmentID, firstPub.CourseSegmentVersionID, "standard") {
-			t.Error("v1 eligibility projection lost standard preset")
+			t.Error("v1 eligibility rule lost standard preset")
 		}
 		if !courseEligibilityPresetExists(t, db, firstPub.CourseSegmentID, secondPub.CourseSegmentVersionID, "trail") {
-			t.Error("v2 eligibility projection missing trail preset")
+			t.Error("v2 eligibility rule missing trail preset")
 		}
 
 		// Revision log entry must be written with pre-change segment state in before_snapshot.

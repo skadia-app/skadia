@@ -124,7 +124,7 @@ func LoadLiftEligibilityTx(ctx context.Context, tx pgx.Tx, userID, activityID st
 		return result, fmt.Errorf("read lift activity: %w", err)
 	}
 	result.BucketKey, _ = SegmentMatchBucketKey(kind, sub, state)
-	result.PolicyKey, result.PolicyVersion = courseEligibilityPolicyKey, courseEligibilityPolicyVersion
+	result.PolicyKey, result.PolicyVersion = sport.CourseEligibilityPolicyKey, sport.CourseEligibilityPolicyVersion
 	rules, err := readCourseRules(ctx, tx, "sv.id=ANY($1::uuid[])", versionIDs)
 	if err != nil {
 		return result, err

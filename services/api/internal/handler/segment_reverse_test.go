@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 type ReverseResponse struct {
@@ -37,6 +39,13 @@ func TestReverseSegmentFlipsGeometryAndEfforts_DB(t *testing.T) {
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{
 		Track: "LINESTRING(0 0, 1 1, 2 2)",
 	})
+	if _, err := pool.Exec(t.Context(), `
+		WITH changed AS (
+			UPDATE segments SET sport_group = 'bike' WHERE id = $1 RETURNING id
+		)
+		UPDATE segment_versions SET eligibility_sport_group = 'bike' FROM changed WHERE segment_id = changed.id`, segmentID); err != nil {
+		t.Fatal(err)
+	}
 	effort1ID := insertTestEffort(t, pool, segmentID, userID, false)
 	effort2ID := insertTestEffort(t, pool, segmentID, userID, true)
 
@@ -105,22 +114,25 @@ func TestReverseSegmentFlipsGeometryAndEfforts_DB(t *testing.T) {
 		t.Fatalf("effort 2 metadata = %s/%s, want frozen reverse direction", e2Direction, e2Identity)
 	}
 
-	var projectedRows int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT COUNT(*)
-		FROM target_course_eligibility_projection cep
-		JOIN segment_versions sv ON sv.id = cep.target_version_id
-		WHERE cep.target_kind = 'segment'
-		  AND cep.target_id = $1
-		  AND sv.segment_id = $1
-		  AND sv.version_number = (
-			SELECT MAX(version_number) FROM segment_versions WHERE segment_id = $1
-		  )
-	`, segmentID).Scan(&projectedRows); err != nil {
-		t.Fatalf("query reversed-version projection rows: %v", err)
+	ctx := t.Context()
+	at := time.Now().UTC()
+	activity := insertTestActivityAt(t, pool, userID, at)
+	var version string
+	if err := pool.QueryRow(ctx, `SELECT id FROM segment_versions WHERE segment_id=$1 ORDER BY version_number DESC LIMIT 1`, segmentID).Scan(&version); err != nil {
+		t.Fatal(err)
 	}
-	if projectedRows == 0 {
-		t.Fatalf("reverse did not rebuild course eligibility projection for the new version")
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tracks(activity_id,track_full,point_count) VALUES($1,ST_GeomFromText($2,4326),3)`, activity, track); err != nil {
+		t.Fatal(err)
+	}
+	scope := database.SegmentMatchScope{UserID: userID, ActivityID: activity, SegmentIDs: []string{segmentID}}
+	for kind, want := range map[string]int{"cycling": 1, "running": 0} {
+		if _, err := pool.Exec(ctx, "UPDATE activities SET sport_type=$1 WHERE id=$2", kind, activity); err != nil {
+			t.Fatal(err)
+		}
+		basis, err := database.LoadSegmentMatchBasis(ctx, pool, scope)
+		if err != nil || basis == nil || len(basis.Courses) != want || want == 1 && basis.Courses[0].VersionID != version {
+			t.Fatalf("%s on reversed version %s: %+v, %v", kind, version, basis, err)
+		}
 	}
 }
 

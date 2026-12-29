@@ -200,9 +200,6 @@ func TestEnrichStreamLifts_Stage2CableHoldMerge_Persists(t *testing.T) {
 		t.Fatalf("insert segment_versions: %v", err)
 	}
 	db := &database.DB{Pool: pool}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection: %v", err)
-	}
 
 	// Build EnrichmentStreamPoint slice for enrichStreamLifts.
 	stream := make([]EnrichmentStreamPoint, len(samples))

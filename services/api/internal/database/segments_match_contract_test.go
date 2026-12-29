@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestFormatCourseGPSV1InstantUsesCanonicalMicroseconds(t *testing.T) {
@@ -190,8 +191,8 @@ func TestSegmentEffortBatchBindsDistinctRows(t *testing.T) {
 	second.ElapsedTimeS = 55
 	second.IsReverse = true
 	second.ActivityTraitBucketKey = "test-batch"
-	second.EligibilityPolicyKey = courseEligibilityPolicyKey
-	second.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	second.EligibilityPolicyKey = sport.CourseEligibilityPolicyKey
+	second.EligibilityPolicyVersion = sport.CourseEligibilityPolicyVersion
 	second.EligibilitySourceHash = "batch-source"
 	PrepareCourseGPSV1EffortMetadata(&first, SegmentMatchActivityContext{})
 	PrepareCourseGPSV1EffortMetadata(&second, SegmentMatchActivityContext{})
@@ -377,8 +378,8 @@ func TestSegmentEffortCurrentReadsIgnoreSupersededRows(t *testing.T) {
 	}
 	PrepareCourseGPSV1EffortMetadata(effort, SegmentMatchActivityContext{IsElectric: true})
 	effort.ActivityTraitBucketKey = "test-current-read"
-	effort.EligibilityPolicyKey = courseEligibilityPolicyKey
-	effort.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	effort.EligibilityPolicyKey = sport.CourseEligibilityPolicyKey
+	effort.EligibilityPolicyVersion = sport.CourseEligibilityPolicyVersion
 	effort.EligibilitySourceHash = "test-current-read"
 	if err := db.InsertSegmentEffort(ctx, effort); err != nil {
 		t.Fatalf("insert active effort: %v", err)
@@ -470,8 +471,8 @@ func TestSegmentEffortCountsIncludeCompletedNonLeaderboardRows(t *testing.T) {
 		SportType:                "cycling",
 		SubType:                  "mountain",
 		ActivityTraitBucketKey:   "cycling:mountain:real:outdoor:acoustic",
-		EligibilityPolicyKey:     courseEligibilityPolicyKey,
-		EligibilityPolicyVersion: courseEligibilityPolicyVersion,
+		EligibilityPolicyKey:     sport.CourseEligibilityPolicyKey,
+		EligibilityPolicyVersion: sport.CourseEligibilityPolicyVersion,
 		EligibilitySourceHash:    "test-non-rankable",
 		InLeaderboard:            false,
 	}
@@ -757,8 +758,8 @@ func insertPreparedLeaderboardEffort(t *testing.T, db *DB, userID, segmentID, ve
 	}
 	PrepareCourseGPSV1EffortMetadata(effort, SegmentMatchActivityContext{IsElectric: isElectric})
 	effort.ActivityTraitBucketKey = "test-leaderboard"
-	effort.EligibilityPolicyKey = courseEligibilityPolicyKey
-	effort.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	effort.EligibilityPolicyKey = sport.CourseEligibilityPolicyKey
+	effort.EligibilityPolicyVersion = sport.CourseEligibilityPolicyVersion
 	effort.EligibilitySourceHash = "test-leaderboard"
 	if err := db.InsertSegmentEffort(context.Background(), effort); err != nil {
 		t.Fatalf("insert segment effort: %v", err)
@@ -780,8 +781,8 @@ func insertPreparedCheckpointLeaderboardEffort(t *testing.T, db *DB, userID, seg
 	}
 	PrepareCheckpointSequenceV1EffortMetadata(effort, SegmentMatchActivityContext{})
 	effort.ActivityTraitBucketKey = "test-checkpoint-leaderboard"
-	effort.EligibilityPolicyKey = courseEligibilityPolicyKey
-	effort.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	effort.EligibilityPolicyKey = sport.CourseEligibilityPolicyKey
+	effort.EligibilityPolicyVersion = sport.CourseEligibilityPolicyVersion
 	effort.EligibilitySourceHash = "test-checkpoint-leaderboard"
 	if err := db.InsertSegmentEffort(context.Background(), effort); err != nil {
 		t.Fatalf("insert checkpoint segment effort: %v", err)

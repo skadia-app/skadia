@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
@@ -115,8 +114,6 @@ type Handler struct {
 
 	Settings *settings.SettingsStore // server settings store (DB-backed, cached)
 	Mailer   *auth.Mailer            // for admin test-email endpoint
-
-	StartupMaintenanceReady *atomic.Bool
 
 	// TxFactory is an optional override for transaction creation. When nil,
 	// beginTx falls through to DB.Pool.Begin().
@@ -238,14 +235,6 @@ func (h *Handler) Readyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.StartupMaintenanceReady != nil && !h.StartupMaintenanceReady.Load() {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"status":      "not ready",
-			"maintenance": "initializing",
-		})
-		return
-	}
-
 	if err := probeS3Ping(ctx, h); err != nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
 			"status": "not ready",
@@ -277,11 +266,6 @@ func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
 		status["status"] = "degraded"
 		status["nats"] = "disconnected"
 	}
-	if h.StartupMaintenanceReady != nil && !h.StartupMaintenanceReady.Load() {
-		status["status"] = "degraded"
-		status["maintenance"] = "initializing"
-	}
-
 	if err := probeS3Ping(ctx, h); err != nil {
 		status["status"] = "degraded"
 		status["s3"] = publicProbeDependencyValue("s3", err)

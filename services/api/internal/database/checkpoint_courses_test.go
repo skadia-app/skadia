@@ -288,19 +288,6 @@ func TestCreateCheckpointCourse(t *testing.T) {
 		t.Fatalf("projection control_count = %d, want 3", projectionCount)
 	}
 
-	var eligibilityCount int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT COUNT(*)::int
-		FROM target_course_eligibility_projection
-		WHERE target_id = $1
-		  AND matching_contract_key = 'checkpoint_sequence_v1'
-	`, course.ID).Scan(&eligibilityCount); err != nil {
-		t.Fatalf("query eligibility projection: %v", err)
-	}
-	if eligibilityCount == 0 {
-		t.Fatal("checkpoint course eligibility projection missing")
-	}
-
 	options := GetSegmentOptions{IncludeGeoJSON: true, IncludeControls: true}
 	if seg, err := db.GetSegmentWithOptions(ctx, course.ID, userID, false, options); err != nil || seg == nil || len(seg.Controls) != 3 || seg.ControlSummary == nil {
 		t.Fatalf("course valid today: %+v, %v", seg, err)
@@ -424,15 +411,9 @@ func TestCheckpointCourseSnapshotAndProjectionRebuild(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, course.ID)
 	})
-	for _, sql := range []string{
-		`DELETE FROM checkpoint_course_projection WHERE segment_id = $1`,
-		`DELETE FROM target_course_eligibility_projection WHERE target_kind = 'segment' AND target_id = $1`,
-	} {
-		if _, err := db.Pool.Exec(ctx, sql, course.ID); err != nil {
-			t.Fatalf("clear projections: %v", err)
-		}
+	if _, err := db.Pool.Exec(ctx, "DELETE FROM checkpoint_course_projection WHERE segment_id=$1", course.ID); err != nil {
+		t.Fatal(err)
 	}
-
 	versionID := latestSegmentVersionID(t, db, course.ID)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -440,9 +421,6 @@ func TestCheckpointCourseSnapshotAndProjectionRebuild(t *testing.T) {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if err := rebuildCheckpointCourseProjectionTx(ctx, tx, course.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, course.ID); err != nil {
 		t.Fatal(err)
 	}
 	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, course.ID)
@@ -455,16 +433,9 @@ func TestCheckpointCourseSnapshotAndProjectionRebuild(t *testing.T) {
 	if len(after.Versions) != 1 || len(after.Versions[0].Controls) != 2 {
 		t.Fatalf("snapshot versions = %+v, want one with two controls", after.Versions)
 	}
-	var controls, eligible int
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE((SELECT control_count FROM checkpoint_course_projection
-		                 WHERE segment_id = $1 AND active_segment_version_id = $2), 0),
-		       (SELECT COUNT(*) FROM target_course_eligibility_projection
-		        WHERE target_kind = 'segment' AND target_id = $1 AND target_version_id = $2)`, course.ID, versionID).Scan(&controls, &eligible); err != nil {
-		t.Fatalf("query projections: %v", err)
-	}
-	if controls != 2 || eligible == 0 {
-		t.Errorf("projections: %d controls, %d eligibility rows, want 2 and some", controls, eligible)
+	var controls int
+	if err := db.Pool.QueryRow(ctx, "SELECT control_count FROM checkpoint_course_projection WHERE segment_id=$1 AND active_segment_version_id=$2", course.ID, versionID).Scan(&controls); err != nil || controls != 2 {
+		t.Fatalf("controls: %d %v", controls, err)
 	}
 }
 

@@ -76,9 +76,6 @@ func TestFinishedRunIsNotReused(t *testing.T) {
 	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Finished Run")
 	// A run without activities would be finished at once.
 	insertVersioningTestActivity(t, db, ownerID, time.Date(2025, 8, 1, 9, 0, 0, 0, time.UTC))
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild eligibility projection: %v", err)
-	}
 	seed := func(userID, operationID string) string {
 		t.Helper()
 		runID, _, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{

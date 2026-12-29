@@ -158,9 +158,6 @@ func TestEnrichStreamLifts_RejectedOSMSnap_NotReinserted(t *testing.T) {
 		t.Fatalf("insert segment_versions: %v", err)
 	}
 	db := &database.DB{Pool: pool}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection: %v", err)
-	}
 
 	stream := make([]EnrichmentStreamPoint, len(samples))
 	for i, s := range samples {

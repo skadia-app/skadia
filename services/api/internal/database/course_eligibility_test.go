@@ -3,165 +3,28 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-func TestRebuildSegmentCourseEligibilityProjectionExplicitPredicates(t *testing.T) {
+func TestSegmentVersionEmptyPredicatesExcludeActivities(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	allowed := `[{"sport":"cycling","sub_type":"mountain"}]`
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", &allowed)
-
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
-	}
-
-	mountainKey := sport.BuildActivityTraitBucketKey(sport.ActivityTraitBucketInput{SportType: "cycling", SubType: "mountain"})
-	roadKey := sport.BuildActivityTraitBucketKey(sport.ActivityTraitBucketInput{SportType: "cycling", SubType: "road"})
-	if !courseEligibilityRowExists(t, db, segmentID, mountainKey) {
-		t.Fatalf("mountain cycling trait bucket missing")
-	}
-	if courseEligibilityRowExists(t, db, segmentID, roadKey) {
-		t.Fatalf("road cycling trait bucket matched explicit mountain-only predicate")
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionNullLegacyWildcard(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
 	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
+	key := candidateBucketKey(t, "cycling", "mountain")
+	if !versionRule(t, db, segmentID, latestSegmentVersionID(t, db, segmentID)).accepts(key) {
+		t.Fatal("cycling excluded before edit")
 	}
-
-	mountainKey := sport.BuildActivityTraitBucketKey(sport.ActivityTraitBucketInput{SportType: "cycling", SubType: "mountain"})
-	if !courseEligibilityRowExists(t, db, segmentID, mountainKey) {
-		t.Fatalf("legacy NULL predicates did not project bike-group rows")
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionEmptyPredicatesDeletesRows(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("initial rebuild: %v", err)
-	}
-	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
-		t.Fatalf("initial rebuild produced no rows")
-	}
-
 	emptyPredicates := json.RawMessage(`[]`)
 	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{AllowedPredicates: emptyPredicates, VersionChange: changedSinceDaysAgo(0, true)}); err != nil {
 		t.Fatalf("set empty predicates: %v", err)
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("empty-predicate rebuild: %v", err)
-	}
-	if got := countLatestCourseEligibilityRows(t, db, segmentID); got != 0 {
-		t.Fatalf("rows after empty predicates = %d, want 0", got)
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionWinterWaterNullDoesNotWildcard(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	for _, segmentType := range []string{"wintersport", "wassersport"} {
-		t.Run(segmentType, func(t *testing.T) {
-			segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, segmentType, "generic", nil)
-			if err := db.RebuildSegmentCourseEligibilityProjection(context.Background(), segmentID); err != nil {
-				t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
-			}
-			if got := countCourseEligibilityRows(t, db, segmentID); got != 0 {
-				t.Fatalf("%s NULL predicates projected %d wildcard rows, want 0", segmentType, got)
-			}
-		})
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionUpdatesAfterSegmentTypeChange(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("initial rebuild: %v", err)
-	}
-
-	liftType := "lift"
-	if _, err := updateSegmentWithState(t, db, segmentID, userID, false, model.SegmentUpdate{SegmentType: &liftType, VersionChange: changedSinceDaysAgo(0, true)}); err != nil {
-		t.Fatalf("UpdateSegment: %v", err)
-	}
-
-	var rankAllowed bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(bool_or(rank_allowed), false)
-		FROM target_course_eligibility_projection
-		WHERE target_kind = 'segment' AND target_id = $1 AND compatibility_preset = 'lift'
-	`, segmentID).Scan(&rankAllowed); err != nil {
-		t.Fatalf("query lift projection: %v", err)
-	}
-	if rankAllowed {
-		t.Fatalf("lift projection kept rank_allowed=true")
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionDeletesRowsWhenSegmentDeleted(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
-	}
-	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
-		t.Fatalf("rebuild produced no rows")
-	}
-
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM segments WHERE id = $1`, segmentID); err != nil {
-		t.Fatalf("delete segment: %v", err)
-	}
-	if got := countCourseEligibilityRows(t, db, segmentID); got != 0 {
-		t.Fatalf("rows after segment delete = %d, want 0", got)
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionRebuildsEveryExistingVersion(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if _, err := db.Pool.Exec(ctx, `
-		INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by)
-		VALUES ($1, $2, 2, ST_GeomFromText('LINESTRING(8 49, 8.02 49.02)', 4326), CURRENT_DATE, $3)
-	`, uuid.NewString(), segmentID, userID); err != nil {
-		t.Fatalf("insert second version: %v", err)
-	}
-
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
-	}
-	if got := countProjectedVersions(t, db, segmentID); got != 2 {
-		t.Fatalf("projected versions = %d, want 2", got)
-	}
-}
-
-func TestUpdateSegmentNewVersionRebuildsCourseEligibilityProjection(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", nil)
-	if got := countProjectedVersions(t, db, segment.ID); got != 1 {
-		t.Fatalf("initial projected versions = %d, want 1", got)
-	}
-
-	if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err != nil {
-		t.Fatalf("UpdateSegment new version: %v", err)
-	}
-	if got := countProjectedVersions(t, db, segment.ID); got != 2 {
-		t.Fatalf("projected versions after new version = %d, want 2", got)
+	if versionRule(t, db, segmentID, latestSegmentVersionID(t, db, segmentID)).accepts(key) {
+		t.Fatal("cycling still accepted after clearing the list")
 	}
 }
 
@@ -191,8 +54,11 @@ func TestUpdateSegmentNewVersionSnapshotsEligibilityAtVersionBoundary(t *testing
 	if courseEligibilityPresetExists(t, db, segment.ID, v2, "standard") {
 		t.Fatalf("version 2 kept previous standard eligibility")
 	}
-	if courseEligibilityAnyRankAllowed(t, db, segment.ID, v2, "lift") {
-		t.Fatalf("lift eligibility snapshot allowed ranking")
+	rule := versionRule(t, db, segment.ID, v2)
+	for _, bucket := range sport.ActivityTraitBuckets() {
+		if sport.CourseEligibilityForBucket(rule.CourseEligibilityInput, bucket.Key).RankAllowed {
+			t.Fatalf("lift ranks %s", bucket.Key)
+		}
 	}
 }
 
@@ -216,13 +82,14 @@ func TestUpdateSegmentToAllSports(t *testing.T) {
 			if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, tc.update); err != nil {
 				t.Fatal(err)
 			}
-			var groups string
-			if err := db.Pool.QueryRow(t.Context(), `
-				SELECT string_agg(DISTINCT p.activity_group, ' ' ORDER BY p.activity_group)
-				FROM target_course_eligibility_projection p WHERE p.target_version_id = $1`,
-				latestSegmentVersionID(t, db, segment.ID)).Scan(&groups); err != nil {
-				t.Fatal(err)
+			rule := versionRule(t, db, segment.ID, latestSegmentVersionID(t, db, segment.ID))
+			var accepted []string
+			for _, pair := range []struct{ group, kind string }{{"bike", "cycling"}, {"foot", "running"}, {"generic", "generic"}, {"paddle", "kayaking"}, {"ski", "alpine_skiing"}, {"swim", "swimming"}} {
+				if rule.accepts(candidateBucketKey(t, pair.kind, "")) {
+					accepted = append(accepted, pair.group)
+				}
 			}
+			groups := strings.Join(accepted, " ")
 			if groups != tc.want {
 				t.Errorf("groups = %q, want %q", groups, tc.want)
 			}
@@ -230,179 +97,49 @@ func TestUpdateSegmentToAllSports(t *testing.T) {
 	}
 }
 
-func TestUpdateSegmentNewVersionRollsBackVersionWhenProjectionRebuildFails(t *testing.T) {
+func TestUpdateSegmentRollsBackVersionWhenRevisionFails(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	segment := createCourseEligibilitySegment(t, db, userID, "standard", "bike", nil)
 	initialVersions := countSegmentVersions(t, db, segment.ID)
 
 	if _, err := db.Pool.Exec(ctx, `
-		CREATE OR REPLACE FUNCTION fail_course_eligibility_projection_insert()
+		CREATE OR REPLACE FUNCTION fail_segment_revision_insert()
 		RETURNS trigger
 		LANGUAGE plpgsql
 		AS $$
 		BEGIN
-			RAISE EXCEPTION 'forced projection failure';
+			RAISE EXCEPTION 'forced revision failure';
 		END;
 		$$;
-		CREATE TRIGGER fail_course_eligibility_projection_insert
-		BEFORE INSERT ON target_course_eligibility_projection
-		FOR EACH ROW EXECUTE FUNCTION fail_course_eligibility_projection_insert();
+		CREATE TRIGGER fail_segment_revision_insert
+		BEFORE INSERT ON segment_version_revisions
+		FOR EACH ROW EXECUTE FUNCTION fail_segment_revision_insert();
 	`); err != nil {
-		t.Fatalf("install failing projection trigger: %v", err)
+		t.Fatalf("install failing revision trigger: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `
-			DROP TRIGGER IF EXISTS fail_course_eligibility_projection_insert ON target_course_eligibility_projection;
-			DROP FUNCTION IF EXISTS fail_course_eligibility_projection_insert();
+			DROP TRIGGER IF EXISTS fail_segment_revision_insert ON segment_version_revisions;
+			DROP FUNCTION IF EXISTS fail_segment_revision_insert();
 		`)
 	})
 
 	if _, err := updateSegmentWithState(t, db, segment.ID, userID, false, model.SegmentUpdate{VersionChange: changedSinceDaysAgo(0, false)}); err == nil {
-		t.Fatalf("UpdateSegment new version succeeded despite forced projection failure")
+		t.Fatalf("UpdateSegment new version succeeded despite forced revision failure")
 	}
 	if got := countSegmentVersions(t, db, segment.ID); got != initialVersions {
 		t.Fatalf("segment versions after failed new-version update = %d, want %d", got, initialVersions)
 	}
 }
 
-func TestPublishSegmentRebuildsCourseEligibilityProjection(t *testing.T) {
+func TestPublishSegmentKeepsEligibility(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-
+	segmentID, versionID := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
 	publishTestSegment(t, db, segmentID, userID)
-	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
-		t.Fatalf("publish did not rebuild course eligibility projection")
-	}
-}
-
-func TestRebuildSegmentCourseEligibilityProjectionSeedsActivityTraitsBeforeRows(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
-	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM target_course_eligibility_projection`); err != nil {
-		t.Fatalf("clear course eligibility projection: %v", err)
-	}
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_trait_projection`); err != nil {
-		t.Fatalf("clear activity trait projection: %v", err)
-	}
-
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("RebuildSegmentCourseEligibilityProjection: %v", err)
-	}
-	rows, err := db.Pool.Query(ctx, `
-		SELECT activity_trait_bucket_key AS key, trait_policy_key, trait_policy_version, source_hash,
-		       sport_type, sub_type, is_indoor, is_virtual, is_electric,
-		       movement_families, propulsion_modes, equipment_families, activity_form, environment_state
-		FROM activity_trait_projection`)
-	if err != nil {
-		t.Fatalf("load activity traits: %v", err)
-	}
-	stored, err := pgx.CollectRows(rows, pgx.RowToStructByPos[sport.ActivityTraitBucket])
-	if err != nil {
-		t.Fatalf("load activity traits: %v", err)
-	}
-	traits := map[string]string{}
-	for _, trait := range stored {
-		traits[trait.Key] = fmt.Sprintf("%+v", trait)
-	}
-	for _, want := range sport.ActivityTraitBuckets() {
-		if got := traits[want.Key]; got != fmt.Sprintf("%+v", want) {
-			t.Fatalf("stored activity trait = %s, want %+v", got, want)
-		}
-		delete(traits, want.Key)
-	}
-	if len(traits) > 0 {
-		t.Fatalf("unexpected activity traits: %v", traits)
-	}
-	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
-		t.Fatalf("course eligibility rows were not inserted")
-	}
-}
-
-// A single segment gets the same rows as from the rebuild of all segments, which
-// copies them into the table.
-func TestCourseEligibilityProjectionRowsMatchFullRebuild(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	stored := func(segmentID string) (count int, rows string) {
-		t.Helper()
-		if err := db.Pool.QueryRow(t.Context(), `
-			SELECT count(*), COALESCE(string_agg(row, E'\n' ORDER BY row), '')
-			FROM (SELECT (to_jsonb(p) - 'generated_at')::text AS row
-			      FROM target_course_eligibility_projection p WHERE target_id = $1) r`, segmentID).Scan(&count, &rows); err != nil {
-			t.Fatal(err)
-		}
-		return count, rows
-	}
-	predicates := `[{"sport":"cycling","sub_type":"mountain"}]`
-	segments := map[string]string{}
-	for name, fixture := range map[string]struct {
-		segmentType, sportGroup string
-		predicates              *string
-	}{
-		"lift": {"lift", "ski", nil}, "standard": {"standard", "bike", nil}, "predicates": {"standard", "bike", &predicates},
-	} {
-		segments[name], _ = insertCourseEligibilitySegmentFixture(t, db, userID, fixture.segmentType, fixture.sportGroup, fixture.predicates)
-	}
-	single := map[string]string{}
-	for name, id := range segments {
-		if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-		count, rows := stored(id)
-		if count == 0 {
-			t.Fatalf("%s: no rows", name)
-		}
-		single[name] = rows
-	}
-	if err := db.RebuildAllCourseEligibilityProjections(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	for name, id := range segments {
-		if _, rows := stored(id); rows != single[name] {
-			t.Errorf("%s: the rows of the segment differ from those of the full rebuild", name)
-		}
-	}
-}
-
-// Two segments can be changed at the same time, although both need the traits of
-// all activities. A stored trait that differs is still replaced.
-func TestSegmentProjectionLeavesCurrentTraitsUnlocked(t *testing.T) {
-	db, userID := segmentPRTestDB(t)
-	ctx := t.Context()
-	first, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	second, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
-	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if outdated, err := db.Pool.Exec(ctx, `UPDATE activity_trait_projection SET source_hash = 'old' WHERE sport_type = 'cycling'`); err != nil || outdated.RowsAffected() == 0 {
-		t.Fatalf("%d traits, %v", outdated.RowsAffected(), err)
-	}
-	if err := db.RebuildActivityTraitProjection(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var old int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activity_trait_projection WHERE source_hash = 'old'`).Scan(&old); err != nil || old != 0 {
-		t.Fatalf("%d outdated traits, %v", old, err)
-	}
-
-	begin := func() pgx.Tx {
-		t.Helper()
-		tx, err := db.Pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
-			t.Fatal(err)
-		}
-		return tx
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), first); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, begin(), second); err != nil {
-		t.Errorf("second segment while the first is being changed: %v", err)
+	rule := versionRule(t, db, segmentID, versionID)
+	if rule.Visibility != "public" || !rule.accepts(candidateBucketKey(t, "cycling", "mountain")) {
+		t.Fatalf("published rule: %+v", rule)
 	}
 }
 
@@ -447,53 +184,6 @@ func createCourseEligibilitySegment(t *testing.T, db *DB, userID, segmentType, s
 	return segment
 }
 
-func countCourseEligibilityRows(t *testing.T, db *DB, segmentID string) int {
-	t.Helper()
-	var count int
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT COUNT(*)
-		FROM target_course_eligibility_projection
-		WHERE target_kind = 'segment' AND target_id = $1
-	`, segmentID).Scan(&count); err != nil {
-		t.Fatalf("count course eligibility rows: %v", err)
-	}
-	return count
-}
-
-func countLatestCourseEligibilityRows(t *testing.T, db *DB, segmentID string) int {
-	t.Helper()
-	var count int
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT COUNT(*)
-		FROM target_course_eligibility_projection cep
-		WHERE cep.target_kind = 'segment'
-		  AND cep.target_id = $1
-		  AND cep.target_version_id = (
-			SELECT id
-			FROM segment_versions
-			WHERE segment_id = $1
-			ORDER BY version_number DESC
-			LIMIT 1
-		  )
-	`, segmentID).Scan(&count); err != nil {
-		t.Fatalf("count latest course eligibility rows: %v", err)
-	}
-	return count
-}
-
-func countProjectedVersions(t *testing.T, db *DB, segmentID string) int {
-	t.Helper()
-	var count int
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT COUNT(DISTINCT target_version_id)
-		FROM target_course_eligibility_projection
-		WHERE target_kind = 'segment' AND target_id = $1
-	`, segmentID).Scan(&count); err != nil {
-		t.Fatalf("count projected versions: %v", err)
-	}
-	return count
-}
-
 func countSegmentVersions(t *testing.T, db *DB, segmentID string) int {
 	t.Helper()
 	var count int
@@ -507,56 +197,23 @@ func countSegmentVersions(t *testing.T, db *DB, segmentID string) int {
 	return count
 }
 
-func courseEligibilityRowExists(t *testing.T, db *DB, segmentID, bucketKey string) bool {
+func versionRule(t *testing.T, db *DB, segmentID, versionID string) courseRule {
 	t.Helper()
-	var exists bool
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT EXISTS (
-			SELECT 1
-			FROM target_course_eligibility_projection
-			WHERE target_kind = 'segment'
-			  AND target_id = $1
-			  AND activity_trait_bucket_key = $2
-			  AND match_allowed
-		)
-	`, segmentID, bucketKey).Scan(&exists); err != nil {
-		t.Fatalf("query course eligibility row: %v", err)
+	var r courseRule
+	err := db.Pool.QueryRow(t.Context(), "SELECT "+courseRuleColumns+" FROM segment_versions sv WHERE sv.segment_id=$1 AND sv.id=$2", segmentID, versionID).Scan(r.fields()...)
+	if err != nil || !r.decode(t.Context()) {
+		t.Fatalf("read version rule: %v", err)
 	}
-	return exists
+	return r
+}
+
+func (r courseRule) accepts(key string) bool {
+	return sport.CourseEligibilityForBucket(r.CourseEligibilityInput, key).MatchAllowed
 }
 
 func courseEligibilityPresetExists(t *testing.T, db *DB, segmentID, versionID, preset string) bool {
 	t.Helper()
-	var exists bool
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT EXISTS (
-			SELECT 1
-			FROM target_course_eligibility_projection
-			WHERE target_kind = 'segment'
-			  AND target_id = $1
-			  AND target_version_id = $2
-			  AND compatibility_preset = $3
-		)
-	`, segmentID, versionID, preset).Scan(&exists); err != nil {
-		t.Fatalf("query course eligibility preset: %v", err)
-	}
-	return exists
-}
-
-func courseEligibilityAnyRankAllowed(t *testing.T, db *DB, segmentID, versionID, preset string) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Pool.QueryRow(context.Background(), `
-		SELECT COALESCE(bool_or(rank_allowed), false)
-		FROM target_course_eligibility_projection
-		WHERE target_kind = 'segment'
-		  AND target_id = $1
-		  AND target_version_id = $2
-		  AND compatibility_preset = $3
-	`, segmentID, versionID, preset).Scan(&allowed); err != nil {
-		t.Fatalf("query course eligibility rank_allowed: %v", err)
-	}
-	return allowed
+	return versionRule(t, db, segmentID, versionID).SegmentType == preset
 }
 
 func segmentVersionIDByNumber(t *testing.T, db *DB, segmentID string, versionNumber int) string {

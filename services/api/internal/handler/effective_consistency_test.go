@@ -51,9 +51,6 @@ func (e *rvtEnv) ecSegment(fromS, toS int) string {
 	e.exec(`INSERT INTO segments (id, created_by, name, sport_group, segment_type) VALUES ($1, $2, 'consistency-test', 'foot', 'standard')`, segID, e.userID)
 	e.exec(`INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from)
 		VALUES ($1, $2, 1, ST_GeomFromText($3, 4326), '2000-01-01')`, uuid.New().String(), segID, wkt)
-	if err := e.h.DB.RebuildSegmentCourseEligibilityProjection(e.ctx, segID); err != nil {
-		e.t.Fatalf("rebuild eligibility: %v", err)
-	}
 	return segID
 }
 

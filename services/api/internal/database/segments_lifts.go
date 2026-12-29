@@ -52,11 +52,8 @@ func (db *DB) ImportLiftSegments(ctx context.Context, userID string) (int, error
 
 	count := 0
 	for _, c := range candidates {
-		segID, created, err := ensureImportedLiftSegment(ctx, tx, userID, c)
+		created, err := ensureImportedLiftSegment(ctx, tx, userID, c)
 		if err != nil {
-			return count, err
-		}
-		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segID); err != nil {
 			return count, err
 		}
 		if created {
@@ -70,10 +67,10 @@ func (db *DB) ImportLiftSegments(ctx context.Context, userID string) (int, error
 	return count, nil
 }
 
-func ensureImportedLiftSegment(ctx context.Context, tx pgx.Tx, userID string, c liftSegmentImportCandidate) (string, bool, error) {
+func ensureImportedLiftSegment(ctx context.Context, tx pgx.Tx, userID string, c liftSegmentImportCandidate) (bool, error) {
 	segID, created, err := findOrCreateImportedLiftSegment(ctx, tx, userID, c)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -86,9 +83,9 @@ func ensureImportedLiftSegment(ctx context.Context, tx pgx.Tx, userID string, c 
 			SELECT 1 FROM segment_versions WHERE segment_id = $1
 		)
 	`, segID, c.geojson, userID); err != nil {
-		return "", false, fmt.Errorf("ensure lift segment version osm_id=%d: %w", c.osmID, err)
+		return false, fmt.Errorf("ensure lift segment version osm_id=%d: %w", c.osmID, err)
 	}
-	return segID, created, nil
+	return created, nil
 }
 
 func findOrCreateImportedLiftSegment(ctx context.Context, tx pgx.Tx, userID string, c liftSegmentImportCandidate) (string, bool, error) {

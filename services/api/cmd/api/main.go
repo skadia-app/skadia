@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -178,7 +177,6 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		exitStartup(1)
 	}
 
-	courseEligibilityProjectionReady := &atomic.Bool{}
 	pmcService := &pmc.Service{DB: db}
 	bestEffortsService := &bestefforts.Service{Store: db}
 
@@ -208,17 +206,16 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	go demSvc.ScanTilesForDrift(cfg.TilesDir, 5)
 
 	h := &handler.Handler{
-		DB:                      db,
-		MartinBaseURL:           cfg.MartinURL,
-		PMC:                     pmcService,
-		BestEfforts:             bestEffortsService,
-		ShadowFS:                store,
-		ShadowFSConfig:          shadowFSCfg,
-		DEMSvc:                  demSvc,
-		StartupMaintenanceReady: courseEligibilityProjectionReady,
-		Config:                  handlerCfg,
-		Reencrypt:               reencrypt.New(db.Pool, cfg.Secrets),
-		ML:                      mlpkg.NewClient(cfg.MLServiceURL),
+		DB:             db,
+		MartinBaseURL:  cfg.MartinURL,
+		PMC:            pmcService,
+		BestEfforts:    bestEffortsService,
+		ShadowFS:       store,
+		ShadowFSConfig: shadowFSCfg,
+		DEMSvc:         demSvc,
+		Config:         handlerCfg,
+		Reencrypt:      reencrypt.New(db.Pool, cfg.Secrets),
+		ML:             mlpkg.NewClient(cfg.MLServiceURL),
 	}
 	h.ActivitySync = h.NewActivityReconciler()
 	if err := wireMapProxy(h, cfg); err != nil {
@@ -285,16 +282,6 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	startSegmentFormat(taskCfg, geo)
 	stopWatchers := startBackgroundJobs(ctx, cfg, h, authHandler)
 	defer stopWatchers()
-
-	go func() {
-		slog.Info("course eligibility projection backfill starting")
-		if err := db.EnsureCourseEligibilityProjections(dbaccount.System(ctx, dbaccount.Compare)); err != nil {
-			slog.Error("course eligibility projection backfill failed", "error", err)
-			return
-		}
-		courseEligibilityProjectionReady.Store(true)
-		slog.Info("course eligibility projection backfill complete")
-	}()
 
 	go func() {
 		slog.Info("server starting", "addr", cfg.ListenAddr)

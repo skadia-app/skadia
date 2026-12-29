@@ -87,8 +87,6 @@ func TestInsertSegmentEffortTxStoresCourseEligibilityProvenance(t *testing.T) {
 	`, activityID, userID, now, now.Add(30*time.Minute), uuid.New().String()); err != nil {
 		t.Fatalf("insert cycling activity: %v", err)
 	}
-	db := &database.DB{Pool: pool}
-
 	segmentID := uuid.New().String()
 	versionID := uuid.New().String()
 	if _, err := pool.Exec(ctx, `
@@ -103,10 +101,6 @@ func TestInsertSegmentEffortTxStoresCourseEligibilityProvenance(t *testing.T) {
 	`, versionID, segmentID, userID); err != nil {
 		t.Fatalf("insert lift segment version: %v", err)
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection: %v", err)
-	}
-
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -1054,11 +1048,6 @@ func liftBatchFixture(t *testing.T, pool *pgxpool.Pool) (string, string, []lifts
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by) VALUES ($1,$2,1,ST_GeomFromText($3,4326),CURRENT_DATE,$4)`, ver, seg, wkt, user); err != nil {
-			t.Fatal(err)
-		}
-		// Match the segment-import path, which builds eligibility projections
-		// before lift detection is allowed to create effort provenance.
-		if err := (&database.DB{Pool: pool}).RebuildSegmentCourseEligibilityProjection(ctx, seg); err != nil {
 			t.Fatal(err)
 		}
 		var length float64

@@ -81,9 +81,6 @@ func (e *fuEnv) course() {
 	e.exec(`INSERT INTO segments (id, created_by, name, sport_group, segment_type) VALUES ($1, $2, 'Half lap', 'foot', 'standard')`, segment, e.userID)
 	e.exec(`INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from) VALUES ($1, $2, 1, ST_GeomFromText($3, 4326), '2000-01-01')`,
 		uuid.NewString(), segment, "LINESTRING("+strings.Join(line, ",")+")")
-	if err := e.h.DB.RebuildSegmentCourseEligibilityProjection(e.ctx, segment); err != nil {
-		e.t.Fatal(err)
-	}
 	summit := 992_000_000_000 + time.Now().UnixNano()%1_000_000_000
 	e.exec(`INSERT INTO osm_pois (osm_id, osm_type, name, category, type, subtype, ele, geom)
 		VALUES ($1, 'N', 'Synthetic Peak', 'summit', 'natural', 'peak', 500, ST_SetSRID(ST_MakePoint($2, $3), 4326))`, summit, *points[fuLapS/4].Lng, *points[fuLapS/4].Lat)

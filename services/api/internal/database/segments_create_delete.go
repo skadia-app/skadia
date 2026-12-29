@@ -166,9 +166,6 @@ func (db *DB) insertSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		return nil, fmt.Errorf("re-fetch distance: %w", err)
 	}
 
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, s.ID); err != nil {
-		return nil, err
-	}
 	if err := confirmSegmentZoneOverlapTx(ctx, tx, s.ID, userID, create.PrivacyZoneConfirmed); err != nil {
 		return nil, err
 	}

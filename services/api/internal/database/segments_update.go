@@ -389,8 +389,8 @@ func (db *DB) updateVersionOfTodayTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if period == nil && len(change.fields) > 0 {
 		return nil, errNoSegmentVersionToday
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil || !change.rules {
-		return nil, err
+	if !change.rules {
+		return nil, nil
 	}
 	return createSegmentRecalculationRunTx(ctx, tx, segmentID, actorUserID, uuid.NewString(), "segment corrected", period.from, period.until, "")
 }

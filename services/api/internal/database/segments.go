@@ -206,8 +206,8 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 
 func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate CandidateSegment) {
 	e.ActivityTraitBucketKey = candidate.ActivityTraitBucketKey
-	e.EligibilityPolicyKey = courseEligibilityPolicyKey
-	e.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	e.EligibilityPolicyKey = sport.CourseEligibilityPolicyKey
+	e.EligibilityPolicyVersion = sport.CourseEligibilityPolicyVersion
 	e.EligibilitySourceHash = candidate.EligibilitySourceHash
 	e.InLeaderboard = candidate.RankAllowed
 }
