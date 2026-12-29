@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
@@ -24,7 +23,7 @@ type firstFixture struct {
 func newFirstFixture(t *testing.T) *firstFixture {
 	t.Helper()
 	ctx := t.Context()
-	url := testdb.EmptyDSN(t)
+	url := installation.DSN(t)
 	pool, job := osmtest.ImportWorker(t, url)
 	publisher, err := pool.Acquire(ctx)
 	if err != nil {

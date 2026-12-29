@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
@@ -21,7 +20,7 @@ func firstImportStep(t *testing.T) (*osm.Pipeline, *Reconciler, *areaRun) {
 	t.Helper()
 	osmtest.RequireTools(t, "osmium", "osm2pgsql")
 	ctx := t.Context()
-	url := testdb.EmptyDSN(t)
+	url := installation.DSN(t)
 	pool, job := osmtest.ImportWorker(t, url)
 	dirs := Dirs{OSM: t.TempDir()}
 	const id = "sample"
