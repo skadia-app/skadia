@@ -2,8 +2,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { LLMModelInfo, ReasoningEffort } from '@/api/llmSettings'
 
-export const CONTEXT_WINDOW_MIN = 1024
-export const CONTEXT_WINDOW_MAX = 2000000
+import { CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX } from './llmConfigForm'
 
 export interface LLMModelValues {
   modelName: string

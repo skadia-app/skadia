@@ -617,6 +617,33 @@ describe('LLMSettingsPage', () => {
     expect(contextWindow.value).toBe('24576')
   })
 
+  it('discovers and discards a model on one separate form without changing the others', async () => {
+    mockState.configs = mockState.configs.map(config => ({
+      ...config,
+      backend_type: 'llama_server',
+      api_base: 'https://models.example/v1',
+      model_name: 'saved-model',
+      enabled: true,
+    }))
+    vi.mocked(fetchLLMModels).mockResolvedValueOnce([{ name: 'new-model' }])
+    const user = userEvent.setup()
+    renderPage()
+    await enableSeparateRoles(user)
+    const shared = screen.getByRole('switch', { name: 'Ein Backend für alle Rollen verwenden' })
+    expect(screen.getAllByRole('textbox', { name: 'Modell' })).toHaveLength(2)
+    await user.click(screen.getAllByRole('button', { name: 'Modelle laden' })[0])
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Modell' }), 'new-model')
+    expect(screen.getByRole('textbox', { name: 'Modell' })).toHaveValue('saved-model')
+    expect(shared).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Entwurf verwerfen und gespeicherten Stand laden' }))
+    const modelInputs = screen.getAllByRole('textbox', { name: 'Modell' })
+    expect(modelInputs).toHaveLength(2)
+    for (const input of modelInputs) expect(input).toHaveValue('saved-model')
+    expect(shared).toBeEnabled()
+    expect(saveLLMRole).not.toHaveBeenCalled()
+  })
+
   it('passes matching role with stored key to testLLMConnection from shared card', async () => {
     vi.mocked(testLLMConnection).mockResolvedValueOnce({
       success: true,
