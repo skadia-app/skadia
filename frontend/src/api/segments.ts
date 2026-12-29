@@ -45,6 +45,7 @@ export interface CheckpointControlMapFeature {
 export const COURSE_LOCK_REASONS = ['lap', 'checkpoint', 'map_lift', 'from_route', 'read_only'] as const
 
 export interface Segment {
+  source_activity_id?: string
   course_editable?: boolean
   course_locked_reason?: (typeof COURSE_LOCK_REASONS)[number]
   state?: string
@@ -690,4 +691,28 @@ export async function reverseSegment(segmentID: string, state: string): Promise<
     method: 'POST',
     body: { state },
   })
+}
+
+export interface CoursePass {
+  started_at: string
+  ended_at: string
+  distance_m: number
+  reversed: boolean
+}
+
+export interface CourseActivity {
+  id: string
+  title: string
+  started_at: string
+  timezone: string | null
+  sport_type: string
+  device: string | null
+  passes: CoursePass[]
+}
+
+export function fetchCourseActivities(id: string, cursor: string, signal: AbortSignal) {
+  return apiClient<{ activities: CourseActivity[]; next: string }>(
+    `/segments/${id}/course-activities?cursor=${encodeURIComponent(cursor)}`,
+    { signal },
+  )
 }

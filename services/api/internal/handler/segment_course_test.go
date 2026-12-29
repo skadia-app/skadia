@@ -56,6 +56,7 @@ const courseCorrection = `{"kind":"correction"}`
 func courseServer(t *testing.T) *lapTestServer {
 	s := newLapTestServer(t)
 	s.mountVersionRemovalRoutes()
+	s.router.Get("/api/v1/segments/{id}/course-activities", s.h.SegmentCourseActivities)
 	s.router.Put("/api/v1/segments/{id}/course", s.h.UpdateSegmentCourse)
 	return s
 }
@@ -168,15 +169,19 @@ func TestSegmentCourseAccess_DB(t *testing.T) {
 		if strings.Contains(string(raw), "course_editable") || strings.Contains(string(raw), "course_locked_reason") {
 			t.Fatalf("non-owner edit fields %s", raw)
 		}
+		s.requestAs(t, http.MethodGet, path+"/course-activities", other, admin, "", 403)
 		s.requestAs(t, http.MethodPut, path+"/course", other, admin, "{}", 403)
 	}
+	s.request(t, http.MethodGet, path+"/course-activities", "", "", 401)
 	s.request(t, http.MethodPut, path+"/course", "", "{}", 401)
 	scope := s.createScope(t, s.userID, []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &other, Permission: "view"}})
 	s.request(t, http.MethodPut, path, s.userID, withSegmentStateJSON(t, s.h, id, s.userID, false,
 		fmt.Sprintf(`{"visibility":"shared","access_scope_id":%q}`, scope.ID)), 200)
 	s.request(t, http.MethodGet, path, other, "", 200)
+	s.request(t, http.MethodGet, path+"/course-activities", other, "", 403)
 	s.request(t, http.MethodPut, path+"/course", other, courseBody(segmentStateForTest(t, s.h, id, s.userID), courseLine("[1,1],[1,2]"), courseCorrection), 403)
 	private := s.createCourse(t, "private")
+	s.request(t, http.MethodGet, "/api/v1/segments/"+private+"/course-activities", other, "", 404)
 	s.request(t, http.MethodPut, "/api/v1/segments/"+private+"/course", other, "{}", 404)
 	for reason, query := range map[string]string{
 		"map_lift":   `UPDATE segments SET segment_type='lift',osm_lift_id=12345678 WHERE id=$1`,
@@ -193,11 +198,13 @@ func TestSegmentCourseAccess_DB(t *testing.T) {
 		if err := json.Unmarshal(s.request(t, http.MethodGet, path, s.userID, "", 200), &seg); err != nil || seg.CourseEditable == nil || *seg.CourseEditable || seg.CourseLockedReason != reason {
 			t.Fatalf("%s: %+v, %v", reason, seg, err)
 		}
+		checkCourseProblem(t, s.request(t, http.MethodGet, path+"/course-activities", s.userID, "", 422), "segment_course_not_editable", reason)
 		checkCourseProblem(t, s.request(t, http.MethodPut, path+"/course", s.userID, courseBody(seg.State, "invalid", ""), 422), "segment_course_not_editable", reason)
 	}
 	if _, err := s.pool.Exec(t.Context(), `UPDATE segments SET segment_type='lift' WHERE id=$1`, private); err != nil {
 		t.Fatal(err)
 	}
+	s.request(t, http.MethodGet, "/api/v1/segments/"+private+"/course-activities", s.userID, "", 200)
 	s.saveCourse(t, private, courseLine("[1,1],[1,2]"), courseCorrection)
 }
 

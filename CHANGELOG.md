@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Extend either end of a segment along its original activity. Choose where to join the recording and preview the connecting line before applying the change.
+- Segment owners can choose a passage from one of their rides, adjust it on the elevation profile and use it as the new course. The original activity stays unchanged. The list is available through `GET /api/v1/segments/{id}/course-activities`.
 - Right-click or long-press the main map to copy coordinates, create a location tag without assigning activities, or open the point in an editor. Paste coordinates into the map search to find the point again. The map also shows a distance scale and optional pointer coordinates.
 - The Workshop tracks cranksets, bottom brackets and left and right shifters on the bike or on a frame or handlebar. Review conflicts and choose which parts to transfer when replacing an assembly. Adding a missing side keeps the original installation date and mileage.
 - On a segment page, owners can redraw a section, trim the course or extend either end on the map. Compare lengths, undo individual steps and save the result as a correction or a change from a chosen day.

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { boundsOfRange } from '@/hooks/routePlanner/routeLine'
 import { lngNear } from '@/lib/catmull-rom'
 import { attachPointDrag, TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
 import type * as maplibregl from '@/lib/maplibre'
@@ -16,7 +17,9 @@ import {
   type Mark,
   type MeasuredCourse,
 } from './measuredCourse'
-import { addArrowLayer, type useSegmentEditorMap } from './useSegmentEditorMap'
+import { needsBridge } from './rideCourse'
+import type { RideTool } from './useCourseRide'
+import { openingPadding, addArrowLayer, type useSegmentEditorMap } from './useSegmentEditorMap'
 
 interface Selection {
   range: CourseRange
@@ -49,7 +52,33 @@ function layers(map: maplibregl.Map) {
     type: 'line',
     paint: { 'line-color': EDIT_COLOR_ALTERNATE, 'line-opacity': 0.4, 'line-width': 6 },
   })
+  map.addLayer({
+    id: 'ride-background',
+    source: 'ride-background',
+    type: 'line',
+    paint: { 'line-color': EDIT_COLOR, 'line-opacity': 0.35, 'line-width': 4 },
+  })
   for (const layer of editLineLayers('course-preview', 'course-preview')) map.addLayer(layer)
+  for (const layer of editLineLayers('ride-extension', 'ride-extension', EDIT_COLOR_ALTERNATE)) map.addLayer(layer)
+  map.addLayer({
+    id: 'ride-bridge',
+    source: 'ride-bridge',
+    type: 'line',
+    paint: { 'line-color': EDIT_COLOR, 'line-width': 6, 'line-dasharray': [1, 1] },
+  })
+  map.addLayer({
+    id: 'ride-direction',
+    source: 'ride-extension',
+    type: 'symbol',
+    layout: {
+      'symbol-placement': 'line',
+      'symbol-spacing': 100,
+      'icon-image': 'arrow',
+      'icon-size': 0.7,
+      'icon-allow-overlap': true,
+    },
+  })
+  for (const layer of editPointLayers('ride-visits', 'ride-visit-labels', 'ride-visits')) map.addLayer(layer)
   const [ends, labels] = editPointLayers('course-ends', 'course-labels', 'course-ends')
   map.addLayer(ends)
   map.addLayer({ ...labels, layout: { ...labels.layout, 'text-allow-overlap': true, 'text-ignore-placement': true } })
@@ -120,20 +149,116 @@ function tapLine(
   if (at !== null) selection.move(mark, at)
 }
 
-/** Moving a mark updates only the two rings, never the large line sources. */
+const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
+
+function showExtension(map: maplibregl.Map, preview: MeasuredCourse, extension: RideTool['extension'], anchor: number) {
+  const ends = { start: preview.coords[0], end: preview.coords.at(-1)! }
+  if (!extension) {
+    put(map, 'ride-bridge', empty)
+    put(map, 'ride-extension', empty)
+    return ends
+  }
+  const { line: guide, side, visit, piece } = extension
+  const bridge = needsBridge(visit.offset)
+  put(
+    map,
+    'ride-bridge',
+    bridge ? line(unwrapSegmentLine([ends[side], pointAtMetres(guide, visit.at)], anchor)) : empty,
+  )
+  const points = piece ? unwrapSegmentLine(piece.section, anchor) : []
+  if (bridge) points.shift()
+  if (points.length) {
+    ends[side] = points.at(-1)!
+    if (side === 'start') points.reverse()
+  }
+  put(map, 'ride-extension', points.length > 1 ? line(points) : empty)
+  return ends
+}
+
+function frameVisit(
+  map: maplibregl.Map,
+  container: HTMLElement,
+  track: MeasuredCourse,
+  at: number,
+  base: CoursePoint,
+  changed: boolean,
+) {
+  const padding = openingPadding(container)
+  const { clientWidth: w, clientHeight: h } = container
+  const [x, y] = pointAtMetres(track, at)
+  const point: CoursePoint = [lngNear(x, track.mapCoords[0][0]), y]
+  const endpoint: CoursePoint = [lngNear(base[0], point[0]), base[1]]
+  const visible = (coord: CoursePoint) => {
+    const p = map.project(coord)
+    return p.x >= padding.left && p.x <= w - padding.right && p.y >= padding.top && p.y <= h - padding.bottom
+  }
+  if (changed && visible(point) && visible(endpoint)) return
+  const bounds = boundsOfRange(
+    { ...track, coords: track.mapCoords },
+    Math.max(0, at - 500),
+    Math.min(track.lengthM, at + 500),
+  )
+  if (!bounds) return
+  const [west, south, east, north] = bounds
+  map.fitBounds(
+    [
+      Math.min(west, endpoint[0]),
+      Math.min(south, endpoint[1]),
+      Math.max(east, endpoint[0]),
+      Math.max(north, endpoint[1]),
+    ],
+    { padding, duration: 0 },
+  )
+}
+
+/** While extending, leave the large background lines in place and update only the new piece. */
 export function useCourseMap(
-  { mapRef, styleVersion, hasStyle }: EditorMap,
+  { mapRef, mapContainerRef, styleVersion, hasStyle, takeCamera }: EditorMap,
   current: CoursePoint[],
   preview: MeasuredCourse,
   selection: Selection | null,
   fixed?: FixedEnds,
+  ride?: RideTool,
 ) {
   const { t } = useTranslation()
   const cancel = useRef<() => boolean>(null)
   const latest = useRef(selection)
   latest.current = selection
   const enabled = !!selection
-  const anchor = preview.coords[0][0]
+  const extension = ride?.extension
+  const recording = ride?.picked?.line ?? extension?.line
+  const fit = ride?.mapRange
+  const guide = recording ?? preview
+  const anchor = guide.mapCoords[0][0]
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion) return
+    put(map, 'ride-background', recording ? line(recording.mapCoords) : { type: 'FeatureCollection', features: [] })
+  }, [mapRef, styleVersion, recording])
+  const lastRecording = useRef<MeasuredCourse | undefined>(undefined)
+  const draft = recording ? undefined : preview
+  const visit = extension?.visit
+  const base = extension ? preview.coords[extension.side === 'start' ? 0 : preview.coords.length - 1] : undefined
+  useEffect(() => {
+    const map = mapRef.current
+    const container = mapContainerRef.current
+    if (!map || !container || !hasStyle) return
+    const previous = lastRecording.current
+    lastRecording.current = recording
+    if (!recording && !previous) return
+    takeCamera()
+    // Read the new grid size before fitting, ahead of the map's resize observer.
+    map.resize()
+    if (recording && visit && base) {
+      frameVisit(map, container, recording, visit.at, base, previous === recording)
+      return
+    }
+    const padding = openingPadding(container)
+    const track = recording ?? draft!
+    const [a, b] = fit && recording ? fit : [0, track.coords.length - 1]
+    const bounds = boundsOfRange({ ...track, coords: track.mapCoords }, track.distancesM[a], track.distancesM[b])
+    if (bounds) map.fitBounds(bounds, { padding, duration: 0 })
+  }, [mapRef, mapContainerRef, hasStyle, takeCamera, recording, fit, draft, visit, base])
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
@@ -143,25 +268,52 @@ export function useCourseMap(
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
-    put(map, 'course-preview', line(preview.mapCoords))
+    put(
+      map,
+      'course-preview',
+      preview.coords.length > 1
+        ? line(unwrapSegmentLine(preview.coords, anchor))
+        : { type: 'FeatureCollection', features: [] },
+    )
+  }, [mapRef, styleVersion, preview, anchor])
+
+  const visits = extension?.visits
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion) return
+    put(map, 'ride-visits', {
+      type: 'FeatureCollection',
+      features:
+        visits?.map(({ at }, i) => {
+          const [x, y] = pointAtMetres(guide, at)
+          return dot([lngNear(x, anchor), y], { label: String(i + 1) })
+        }) ?? [],
+    })
+  }, [mapRef, styleVersion, guide, visits, anchor])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleVersion) return
+    const { start, end } = showExtension(map, preview, extension, anchor)
     put(map, 'course-ends', {
       type: 'FeatureCollection',
       features: [
-        dot(preview.mapCoords[0], { label: t('segmentEditor.checkpoint.startShort') }),
-        dot(preview.mapCoords.at(-1)!, { label: t('segmentEditor.checkpoint.finishShort') }),
+        dot([lngNear(start[0], anchor), start[1]], { label: t('segmentEditor.checkpoint.startShort') }),
+        dot([lngNear(end[0], anchor), end[1]], { label: t('segmentEditor.checkpoint.finishShort') }),
       ],
     })
-  }, [mapRef, styleVersion, preview, t])
+  }, [mapRef, styleVersion, preview, t, extension, anchor])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
     // A style replacement can start in an earlier effect of this very render.
     if (!map.getSource('course-preview')) return
-    const features = markFeatures(preview, selection, anchor, fixed)
+    const features = markFeatures(guide, selection, anchor, fixed)
+    if (extension) features.splice(extension.side === 'start' ? 1 : 0, 1)
     put(map, 'course-marks', { type: 'FeatureCollection', features })
     layers(map)
-  }, [mapRef, styleVersion, selection, preview, anchor, fixed])
+  }, [mapRef, styleVersion, selection, guide, anchor, fixed, extension])
 
   useEffect(() => {
     const map = mapRef.current
@@ -174,7 +326,7 @@ export function useCourseMap(
       pointAt: (at, touch) => {
         const selection = latest.current
         if (!selection) return null
-        const hit = hitMark(map, at, preview, selection)
+        const hit = hitMark(map, at, guide, selection)
         return hit.distance <= (touch ? TOUCH_RADIUS_PX : 20) ? hit : null
       },
       onDragStart: mark => {
@@ -183,7 +335,7 @@ export function useCourseMap(
         restore = move
       },
       onDrag: (mark, at) => {
-        const next = latest.current!.move(mark, followMark(preview, previous, [at.lng, at.lat]))
+        const next = latest.current!.move(mark, followMark(guide, previous, [at.lng, at.lat]))
         previous = next[mark === 'start' ? 0 : 1]
       },
       onDragCancel: mark => restore?.(mark, before),
@@ -195,7 +347,7 @@ export function useCourseMap(
           s.select(id)
           return
         }
-        tapLine(map, e, touch, preview, s)
+        tapLine(map, e, touch, guide, s)
       },
     })
     cancel.current = drag.cancel
@@ -203,6 +355,6 @@ export function useCourseMap(
       cancel.current = null
       drag.detach()
     }
-  }, [mapRef, hasStyle, enabled, preview])
+  }, [mapRef, hasStyle, enabled, guide])
   return () => cancel.current?.()
 }

@@ -85,8 +85,12 @@ export async function fetchActivities(
   return apiClient<ActivitiesResponse>(`/activities?${params}`)
 }
 
-export async function fetchActivity(id: string): Promise<Activity> {
-  return apiClient<Activity>(`/activities/${id}`)
+function readRecording<T>(path: string, signal?: AbortSignal) {
+  return signal ? apiClient<T>(path, { signal }) : apiClient<T>(path)
+}
+
+export async function fetchActivity(id: string, signal?: AbortSignal): Promise<Activity> {
+  return readRecording<Activity>(`/activities/${id}`, signal)
 }
 
 export interface ActivityTrackResponse {
@@ -97,9 +101,12 @@ export interface ActivityTrackResponse {
 // Default streams carry effective (corrected) distance, speed and grade.
 // `values: 'stored'` returns the values as stored in the file, for editing
 // and source-comparison views.
-export async function fetchActivityStreams(id: string, opts?: { values?: 'stored' }): Promise<StreamPoint[]> {
+export async function fetchActivityStreams(
+  id: string,
+  opts?: { values?: 'stored'; signal?: AbortSignal },
+): Promise<StreamPoint[]> {
   const query = opts?.values === 'stored' ? '?values=stored' : ''
-  return apiClient<StreamPoint[]>(`/activities/${id}/streams${query}`)
+  return readRecording<StreamPoint[]>(`/activities/${id}/streams${query}`, opts?.signal)
 }
 
 export async function fetchActivityTrack(id: string): Promise<ActivityTrackResponse> {

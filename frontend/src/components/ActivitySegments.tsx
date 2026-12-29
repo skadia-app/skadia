@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchActivitySegments } from '@/api/segments'
 import type { StreamPoint } from '@/api/types'
+import { recordedPoints } from './segment-editor/rideCourse'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { fmtDuration } from '@/lib/format'
@@ -32,13 +33,7 @@ export default function ActivitySegments({ activityId, streams }: Props) {
     queryFn: () => fetchActivitySegments(activityId),
   })
 
-  const trackPoints = useMemo(
-    () =>
-      (streams ?? []).flatMap(({ lat, lng, altitude_m, time }) =>
-        lat != null && lng != null ? [{ lat, lng, elevation: altitude_m ?? null, time }] : [],
-      ),
-    [streams],
-  )
+  const trackPoints = useMemo(() => recordedPoints(streams ?? []), [streams])
   const hasGps = trackPoints.length >= 2
 
   const clearScheduledRefreshes = () => {

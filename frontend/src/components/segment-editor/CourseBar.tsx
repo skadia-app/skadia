@@ -4,6 +4,7 @@ import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { MAX_LINE_POINTS } from '@/lib/catmull-rom'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { CourseRide } from './CourseRide'
 import type { CourseDraft } from './CourseEditor'
 import { DrawingTools } from './DrawModeBottomBar'
 import { DualRangeSlider } from './DualRangeSlider'
@@ -49,15 +50,34 @@ function Selection({ draft }: Pick<Props, 'draft'>) {
   )
 }
 
-function CourseTools({ draft }: Pick<Props, 'draft'>) {
+function CourseTools({ draft, request }: Pick<Props, 'draft' | 'request'>) {
   const { t } = useTranslation()
   const { history, range, line, begin, extending, setExtending } = draft
+  const id = request.baseline.source_activity_id
+  if (typeof extending === 'string')
+    return (
+      <>
+        <span className="text-sm">{t(`segmentEditor.course.${extending}`)}</span>
+        <BarButton label={t('segmentEditor.ride.draw')} onClick={() => begin(extending)} />
+        <BarButton
+          label={t('segmentEditor.ride.source')}
+          disabled={!id}
+          onClick={() => {
+            if (!id) return
+            setExtending(false)
+            draft.ride.extend(extending, id)
+          }}
+        />
+        <BarButton label={t('common.cancel')} onClick={() => setExtending(false)} />
+        {!id && <p className="text-sm">{t('segmentEditor.ride.missing')}</p>}
+      </>
+    )
   if (extending)
     return (
       <>
         <span className="text-sm">{t('segmentEditor.course.extend')}</span>
-        <BarButton label={t('segmentEditor.course.start')} onClick={() => begin('start')} />
-        <BarButton label={t('segmentEditor.course.end')} onClick={() => begin('end')} />
+        <BarButton label={t('segmentEditor.course.start')} onClick={() => setExtending('start')} />
+        <BarButton label={t('segmentEditor.course.end')} onClick={() => setExtending('end')} />
         <BarButton label={t('common.cancel')} onClick={() => setExtending(false)} />
       </>
     )
@@ -79,6 +99,7 @@ function CourseTools({ draft }: Pick<Props, 'draft'>) {
         disabled={empty || (range[0] === 0 && range[1] === line.lengthM)}
       />
       <BarButton label={t('segmentEditor.course.extend')} onClick={() => setExtending(true)} />
+      <BarButton label={t('segmentEditor.ride.take')} onClick={draft.ride.start} />
     </>
   )
 }
@@ -98,73 +119,107 @@ function DrawingHint({ draft: { drawing, piece } }: Pick<Props, 'draft'>) {
   )
 }
 
-export function CourseBar({ draft, request, addCenter, children }: Props) {
+function mainAction({ piece, ride, takeRide, canApply, apply, extending }: CourseDraft, request: Props['request']) {
+  if (ride.open) return { enabled: ride.canApply, run: takeRide }
+  if (piece) return { enabled: canApply, run: apply }
+  return { enabled: !extending && request.canSave, run: request.save }
+}
+
+function CourseLength({ draft: { ride, preview, piece, drawing }, request }: Pick<Props, 'draft' | 'request'>) {
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
-  const { piece, drawing, preview, active } = draft
-  const delta = preview.lengthM - request.current.lengthM
+  if (ride.listing) return null
+  const length = preview.lengthM + (ride.extension?.piece?.lengthM ?? 0)
+  const delta = length - request.current.lengthM
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums">
+      <span>
+        {formatDistanceCompact(request.current.lengthM, 2)} → <strong>{formatDistanceCompact(length, 2)}</strong> (
+        {delta > 0 ? '+' : ''}
+        {formatDistanceCompact(delta, 2)})
+      </span>
+      {piece && <span className="text-xs">{t('segmentEditor.draw.points', { count: drawing.line.length })}</span>}
+    </div>
+  )
+}
+
+export function CourseBar({ draft, request, addCenter, children }: Props) {
+  const { t } = useTranslation()
+  const { piece, drawing, active, ride } = draft
+  const { enabled, run } = mainAction(draft, request)
+  const editing = !!piece || ride.open
   const action = useRef<HTMLButtonElement>(null)
   const waiting = !!request.mutation.question || request.mutation.isPending
   const wasWaiting = useRef(false)
   const tools = useRef<HTMLDivElement>(null)
   const wasDrawing = useRef(false)
   useEffect(() => {
-    if (wasDrawing.current && !piece) {
+    if (wasDrawing.current && !editing) {
       const [start, end] = tools.current?.querySelectorAll<HTMLElement>('[role=slider]') ?? []
       ;(active === 'start' ? start : end)?.focus()
     }
-    wasDrawing.current = !!piece
-  }, [piece, active])
+    wasDrawing.current = editing
+  }, [editing, active])
   useEffect(() => {
     if (wasWaiting.current && !waiting && !request.conflict) action.current?.focus()
     wasWaiting.current = waiting
   }, [waiting, request.conflict])
   return (
     <div className="flex min-h-0 flex-col gap-2 border-t border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900 low:border-l low:border-t-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums">
-        <span>
-          {formatDistanceCompact(request.current.lengthM, 2)} →{' '}
-          <strong>{formatDistanceCompact(preview.lengthM, 2)}</strong> ({delta > 0 ? '+' : ''}
-          {formatDistanceCompact(delta, 2)})
-        </span>
-        {piece && <span className="text-xs">{t('segmentEditor.draw.points', { count: drawing.line.length })}</span>}
-      </div>
+      <CourseLength draft={draft} request={request} />
       <div ref={tools} className="min-h-0 space-y-2 overflow-y-auto p-1">
         {children}
-        {!piece && request.error && (
+        {!editing && request.error && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {request.error}
           </p>
         )}
-        {piece ? <DrawingHint draft={draft} /> : <Selection draft={draft} />}
-        <div className="flex flex-wrap items-center gap-2">
-          {piece ? (
-            <>
-              <DrawingTools drawing={drawing} />
-              {drawing.drawing && (
-                <BarButton label={t('segmentEditor.course.center')} onClick={addCenter} disabled={drawing.full} />
+        {ride.open ? (
+          <CourseRide
+            onDraw={() => {
+              if (ride.sourceSide) {
+                draft.begin(ride.sourceSide)
+                ride.close()
+              }
+            }}
+            ride={ride}
+            segment={request.baseline}
+            length={request.current.lengthM}
+          />
+        ) : (
+          <>
+            {piece ? <DrawingHint draft={draft} /> : <Selection draft={draft} />}
+            <div className="flex flex-wrap items-center gap-2">
+              {piece ? (
+                <>
+                  <DrawingTools drawing={drawing} />
+                  {drawing.drawing && (
+                    <BarButton label={t('segmentEditor.course.center')} onClick={addCenter} disabled={drawing.full} />
+                  )}
+                </>
+              ) : (
+                <CourseTools draft={draft} request={request} />
               )}
-            </>
-          ) : (
-            <CourseTools draft={draft} />
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
       <div className="flex items-center justify-end gap-2">
+        {ride.open && <BarButton label={t('common.cancel')} onClick={ride.cancel} />}
         {piece && <BarButton label={t('common.cancel')} onClick={draft.cancel} />}
         <button
           type="button"
-          key={piece ? 'apply' : 'save'}
+          hidden={ride.listing}
+          key={editing ? 'apply' : 'save'}
           ref={action}
-          disabled={piece ? !draft.canApply : !request.canSave}
+          disabled={!enabled}
           onClick={event => {
             if (event.detail > 1) return
-            if (piece) draft.apply()
-            else request.save()
+            run()
           }}
           className="rounded-lg bg-accent-DEFAULT px-4 py-1.5 text-sm font-medium text-white hover:bg-accent-600 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50"
         >
-          {piece ? t('segmentEditor.course.apply') : t('common.save')}
+          {editing ? t('segmentEditor.course.apply') : t('common.save')}
         </button>
       </div>
     </div>

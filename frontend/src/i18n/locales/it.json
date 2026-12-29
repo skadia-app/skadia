@@ -11464,6 +11464,23 @@
       "title": "Dettagli del segmento",
       "close": "Chiudi i dettagli"
     },
+    "ride": {
+      "take": "Usa un’uscita",
+      "reverse": "Inverti",
+      "empty": "Nessuna uscita adatta. Puoi disegnare il tracciato.",
+      "noPage": "Nessuna uscita adatta in questa pagina. Carica altre uscite o disegna il tracciato.",
+      "deleted": "L’attività è stata eliminata.",
+      "noTrack": "L’attività non ha una traccia.",
+      "loadError": "Impossibile caricare i dati dell’uscita.",
+      "draw": "Disegna",
+      "source": "Dall’attività",
+      "missing": "Il segmento non proviene da un’attività oppure l’attività è stata eliminata.",
+      "tooFar": "La traccia non passa entro 30 m. L’attività potrebbe essere stata accorciata o divisa.",
+      "visit": "Passaggio",
+      "bridge": "Raccordo ({{length}})",
+      "confirm": "Conferma il raccordo",
+      "backtracks": "Il nuovo tratto torna indietro sul tracciato. Usa «Accorcia» per ridurre la lunghezza."
+    },
     "course": {
       "switch": "Cambia indicatore",
       "hint": "{{mark}} · Frecce 10 m, con Maiusc 100 m",

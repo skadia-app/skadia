@@ -14,9 +14,11 @@ import { CourseBar } from './CourseBar'
 import { joinPiece, pieceRange, startPiece, type CoursePiece, type PieceKind } from './courseDraft'
 import { courseSlice, measureCourse, moveMark, type CoursePoint, type CourseRange, type Mark } from './measuredCourse'
 import { SegmentMutationQuestion } from './SegmentChangeQuestion'
+import { applyExtension } from './rideCourse'
 import { editDefaults } from './segmentEdits'
 import { SegmentEditorToolbar } from './SegmentEditorToolbar'
 import { useCourseMap } from './useCourseMap'
+import { useCourseRide } from './useCourseRide'
 import { useCourseSave } from './useCourseSave'
 import { isTextField } from './useSegmentDismissal'
 import { useSegmentDrawing } from './useSegmentDrawing'
@@ -41,21 +43,22 @@ export function CourseEditor({ segment, onClose }: Props) {
         confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
       />
     )
-  return <Editor segment={segment} points={points} onClose={onClose} />
+  return <Editor key={segment.id} segment={segment} points={points} onClose={onClose} />
 }
 
-function useDraft(points: CoursePoint[]) {
-  const history = useEditHistory<{ coords: CoursePoint[]; range?: CourseRange }, PieceKind | 'trim'>(
+function useDraft(points: CoursePoint[], segmentID: string) {
+  const history = useEditHistory<{ coords: CoursePoint[]; range?: CourseRange }, PieceKind | 'trim' | 'ride'>(
     () => ({ coords: points }),
     100,
   )
   const { coords, range: selection } = history.value
   const line = useMemo(() => measureCourse(coords), [coords])
+  const ride = useCourseRide(segmentID, line)
   const range: CourseRange = selection ?? [0, line.lengthM]
   const cancelSlider = useRef<() => boolean>(null)
   const [active, select] = useState<Mark>('start')
   const [piece, setPiece] = useState<CoursePiece | null>(null)
-  const [extending, setExtending] = useState(false)
+  const [extending, setExtending] = useState<boolean | Mark>(false)
   const drawing = useSegmentDrawing(piece?.fixed)
   const preview = useMemo(
     () => (piece ? measureCourse(joinPiece(line, piece, drawing.smooth.coords)) : line),
@@ -88,6 +91,13 @@ function useDraft(points: CoursePoint[]) {
   }
   return {
     history,
+    ride,
+    takeRide: () => {
+      if (!ride.canApply) return
+      if (ride.extension?.piece) history.commit(applyExtension(line, ride.extension.piece), ride.extension.side)
+      else if (ride.preview) history.commit({ coords: ride.preview.coords }, 'ride')
+      ride.close()
+    },
     cancelSlider,
     line,
     range,
@@ -103,31 +113,39 @@ function useDraft(points: CoursePoint[]) {
     trim,
     cancel: () => setPiece(null),
     drawing,
-    preview,
+    preview: ride.preview ?? preview,
   }
 }
 export type CourseDraft = ReturnType<typeof useDraft>
 
 function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] }) {
   const { t } = useTranslation()
-  const draft = useDraft(points)
-  const { history, line, drawing, piece, preview } = draft
+  const draft = useDraft(points, segment.id)
+  const { history, line, drawing, piece, preview, ride } = draft
   const request = useCourseSave(segment, line.coords, onClose)
   const { current, baseline, mutation, conflict, reload } = request
-  const discard = useDiscardQuestion(request.changed || !!piece, onClose)
+  const discard = useDiscardQuestion(request.changed || !!piece || !!ride.picked || !!ride.extension, onClose)
   const blocked = !!mutation.question || mutation.isPending || discard.isAsking
   const initial = useMemo(() => measureCourse(points).mapCoords.map(([lng, lat]) => ({ lng, lat })), [points])
   const map = useSegmentEditorMap({ mode: 'course', trackPoints: initial })
   const workArea = useRef<HTMLDivElement>(null)
-  const cancelMark = useCourseMap(map, current.coords, preview, piece || blocked ? null : draft, piece?.fixed)
+  const cancelMark = useCourseMap(
+    map,
+    current.coords,
+    preview,
+    piece || blocked ? null : ride.open ? ride.marks : draft,
+    piece?.fixed,
+    ride,
+  )
   const { stepBack, nudgeSelected } = useSegmentDrawingMap(!!piece && !blocked, map, drawing)
   useSegmentDrawingKeys(!!piece && !blocked, drawing, nudgeSelected, workArea)
   const { undo, redo } = piece ? drawing : history
-  useUndoShortcuts({ undo, redo, enabled: !blocked })
+  useUndoShortcuts({ undo, redo, enabled: !blocked && !ride.open && !draft.extending })
   const cancelDrag = () => draft.cancelSlider.current?.() || cancelMark()
   const focus = useDialogFocus(() => {
     if (blocked || cancelDrag() || stepBack()) return
-    if (draft.extending) draft.setExtending(false)
+    if (ride.open) ride.back()
+    else if (draft.extending) draft.setExtending(false)
     else if (!piece) discard.requestClose()
     else if (!drawing.line.length) draft.cancel()
   })
@@ -159,7 +177,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
         />
         <div
           ref={workArea}
-          className="grid flex-1 min-h-0 grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] low:grid-cols-[minmax(0,1fr)_20rem] low:grid-rows-[minmax(0,1fr)]"
+          className={`grid flex-1 min-h-0 grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] ${ride.listing ? '' : 'low:grid-cols-[minmax(0,1fr)_20rem] low:grid-rows-[minmax(0,1fr)]'}`}
         >
           <div className="relative min-h-0 min-w-0">
             <div className="h-full w-full" ref={map.mapContainerRef} />

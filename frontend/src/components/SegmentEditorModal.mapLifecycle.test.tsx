@@ -1,10 +1,10 @@
 import { testHeatmapLoads } from '@/test/heatmapTiles'
 import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Point, type LayerSpecification, type SourceSpecification, type StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type { LapPreview } from '@/api/segments'
 import { ToastProvider } from '@/lib/toast'
@@ -177,7 +177,9 @@ vi.mock('@/api/segments', async importOriginal => ({
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
-vi.mock('./segment-editor/TrackModeBottomBar', () => ({
+vi.mock('@/hooks/useECharts', () => ({ useECharts: () => null }))
+vi.mock('./segment-editor/TrackModeBottomBar', async original => ({
+  ...(await original<typeof import('./segment-editor/TrackModeBottomBar')>()),
   TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onSave: () => void }) => (
     <>
       <button onClick={props.onReverse}>reverse</button>
@@ -1381,7 +1383,7 @@ describe('Changing an existing course', () => {
     click('Kürzen')
   }
   const correction = () => screen.findByRole('radio', { name: /Nein, der Verlauf war ungenau/ })
-  function openCourse(coords = original) {
+  function openCourse(coords = original, source_activity_id?: string, loaded = true) {
     maps.length = 0
     baseMap.style = style
     const save = vi.spyOn(client, 'apiClient')
@@ -1393,7 +1395,12 @@ describe('Changing an existing course', () => {
         <QueryClientProvider client={qc}>
           <ToastProvider>
             <ModalProvider>
-              {open && <CourseEditor segment={{ ...segment, track_geojson: geo(coords) }} onClose={onClose} />}
+              {open && (
+                <CourseEditor
+                  segment={{ ...segment, source_activity_id, track_geojson: geo(coords) }}
+                  onClose={onClose}
+                />
+              )}
               <ModalContainer />
               <ToastContainer />
             </ModalProvider>
@@ -1406,7 +1413,7 @@ describe('Changing an existing course', () => {
     const fit = vi.spyOn(map, 'fitBounds')
     act(() => {
       map.emit('style.load')
-      map.emit('load')
+      if (loaded) map.emit('load')
     })
     return {
       map,
@@ -1414,10 +1421,10 @@ describe('Changing an existing course', () => {
       qc,
       onClose,
       fit,
-      restyle() {
+      restyle(done = true) {
         baseMap.style = { ...style, name: 'new' }
         view.rerender(editor())
-        act(() => map.emit('style.load'))
+        if (done) act(() => map.emit('style.load'))
       },
     }
   }
@@ -1428,6 +1435,402 @@ describe('Changing an existing course', () => {
   })
   const marks = () => screen.getAllByRole('slider').map(el => Number(el.getAttribute('aria-valuenow')))
   const escapeCourse = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+  const take = 'Aus einer Fahrt übernehmen'
+  const time = (i: number) => new Date(1000 * i).toISOString()
+  const ride = {
+    id: 'ride',
+    title: 'Loop',
+    device: 'Recorder',
+    sport_type: 'cycling',
+    started_at: time(0),
+    timezone: 'UTC',
+    passes: [{ started_at: time(1), ended_at: time(4), distance_m: 900, reversed: true }],
+  }
+  const recording = [12.05, 12.04, 12.03, 12.02, 12.01, 12].map((lng, i) => ({ lng, lat: 47, time: time(i) }))
+
+  it('switches passes locally, moves a reverse mark and saves only the chosen samples', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
+    const { map, save, fit, onClose } = openCourse()
+    const resize = vi.spyOn(map, 'resize')
+    const out = { ...ride.passes[0], started_at: time(0), ended_at: time(2), reversed: false }
+    save
+      .mockResolvedValueOnce({ activities: [{ ...ride, passes: [out, ...ride.passes] }], next: '' })
+      .mockResolvedValueOnce(recording)
+    click(take)
+    const row = await screen.findByRole('button', { name: /Loop/ })
+    expect(row).not.toHaveAttribute('aria-pressed')
+    expect(row).toHaveTextContent('Gegenrichtung')
+    fireEvent.click(row)
+    const forward = await screen.findByRole('button', { name: /Streckenrichtung/, pressed: true })
+    expect(forward).toHaveAttribute('aria-pressed', 'true')
+    // The dialog appears before its effects have moved the focus and the map.
+    await waitFor(() => expect(resize).toHaveBeenCalled())
+    expect(document.activeElement).toHaveTextContent('0 / 6')
+    expect(marks()).toEqual([0, 2])
+    expect(resize.mock.invocationCallOrder.at(-1)).toBeLessThan(fit.mock.invocationCallOrder.at(-1)!)
+    expect(fit).toHaveBeenLastCalledWith([12.03, 47, 12.05, 47], {
+      padding: { top: 80, bottom: 60, left: 40, right: 40 },
+      duration: 0,
+    })
+    click(/Gegenrichtung/)
+    expect(fit).toHaveBeenLastCalledWith([12.01, 47, 12.04, 47], expect.anything())
+    expect(marks()).toEqual([1, 4])
+    expect(button('Umdrehen')).toHaveAttribute('aria-pressed', 'true')
+    dragPoint(map, [12.04, 47], [12.03, 47])
+    expect(marks()).toEqual([2, 4])
+    expect(button(/Gegenrichtung/)).toHaveAttribute('aria-pressed', 'true')
+    click('Start plus 1')
+    expect(marks()).toEqual([3, 4])
+    click('Start minus 1')
+    click('Ende plus 1')
+    expect(marks()).toEqual([2, 5])
+    click('Ende minus 1')
+    click('Umdrehen')
+    click('Übernehmen')
+    expect(save).toHaveBeenCalledTimes(2)
+    save.mockResolvedValueOnce(segment)
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(JSON.parse((save.mock.lastCall![1]!.body as { geojson_track: string }).geojson_track).coordinates).toEqual([
+      [12.03, 47],
+      [12.02, 47],
+      [12.01, 47],
+    ])
+  })
+  it.each(['the first tiles', 'another style'])('keeps the chosen ride in view while %s load', async pending => {
+    const first = pending === 'the first tiles'
+    const { map, save, fit, restyle } = openCourse(original, undefined, !first)
+    if (!first) restyle(false)
+    fit.mockClear()
+    save.mockResolvedValueOnce({ activities: [ride], next: '' }).mockResolvedValueOnce(recording)
+    click(take)
+    fireEvent.click(await screen.findByRole('button', { name: /Loop/ }))
+    await waitFor(() => expect(fit).toHaveBeenCalledOnce())
+    act(() => void map.emit(first ? 'load' : 'style.load'))
+    expect(fit).toHaveBeenCalledOnce()
+    expect(map.jumpTo).not.toHaveBeenCalled()
+  })
+  it('keeps pages on cancel, returns focus to the ride and shows empty follow-up pages', async () => {
+    const { save } = openCourse()
+    save
+      .mockResolvedValueOnce({ activities: [ride], next: 'a' })
+      .mockResolvedValueOnce({ activities: [], next: 'b' })
+      .mockResolvedValueOnce({ activities: [{ ...ride, id: 'second', title: 'Second' }], next: '' })
+    click(take)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mehr laden' }))
+    expect(await screen.findByText(/Auf dieser Seite/)).toBeVisible()
+    click('Mehr laden')
+    await screen.findByRole('button', { name: /Second/ })
+    for (const cancel of [() => click('Abbrechen'), escapeCourse]) {
+      save.mockReturnValueOnce(new Promise(() => {}))
+      click(/Second/)
+      expect(screen.getByRole('status')).toBeVisible()
+      const signal = save.mock.lastCall![1]?.signal
+      cancel()
+      expect(signal?.aborted).toBe(true)
+      expect(button(/Loop/)).toBeEnabled()
+      expect(button(/Second/)).toHaveFocus()
+    }
+    save.mockRejectedValueOnce(new ApiError(404, '')).mockResolvedValueOnce(recording)
+    click(/Second/)
+    const error = await screen.findByRole('alert')
+    expect(button(/Second/).parentElement).toContainElement(error)
+    click(/Second/)
+    await screen.findByRole('button', { name: 'Umdrehen' })
+    click('Zurück')
+    expect(button(/Second/)).toHaveFocus()
+  })
+  it('keeps the chosen ride in view after going back past an empty page', async () => {
+    const { save } = openCourse()
+    const scrolled: string[] = []
+    const scroll = vi.fn(function (this: HTMLElement) {
+      scrolled.push(this.textContent ?? '')
+    })
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+    onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'))
+    save
+      .mockResolvedValueOnce({ activities: [ride], next: 'a' })
+      .mockResolvedValueOnce({ activities: [], next: 'b' })
+      .mockResolvedValueOnce(recording)
+    click(take)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mehr laden' }))
+    await screen.findByText(/Auf dieser Seite/)
+    await waitFor(() => expect(scrolled.at(-1)).toMatch(/Auf dieser Seite/))
+    click(/Loop/)
+    await screen.findByRole('button', { name: 'Umdrehen' })
+    scrolled.length = 0
+    click('Zurück')
+    expect(button(/Loop/)).toHaveFocus()
+    expect(scrolled).toEqual([])
+  })
+  it.each([
+    [404, /Segment nicht gefunden/, false],
+    [422, /Bei einem Rundkurs/, false],
+    [429, /Bitte warte/, true],
+    [500, /Fahrtdaten/, true],
+  ] as const)('explains list error %i and offers retry only when useful', async (status, label, retry) => {
+    const { save } = openCourse()
+    save.mockRejectedValueOnce(
+      new ApiError(status, '', status === 422 ? { code: 'segment_course_not_editable', reason: 'lap' } : {}),
+    )
+    click(take)
+    expect(await screen.findByRole('alert')).toHaveTextContent(label)
+    expect(!!screen.queryByRole('button', { name: 'Erneut versuchen' })).toBe(retry)
+  })
+
+  it('takes a reverse pass, redraws and trims in three separate steps and saves only the final line', async () => {
+    const { map, save, onClose } = openCourse()
+    fireEvent.keyDown(screen.getAllByRole('slider')[0], { key: 'ArrowRight' })
+    const initial = marks()
+    save
+      .mockResolvedValueOnce({ activities: [], next: 'more' })
+      .mockResolvedValueOnce({ activities: [ride], next: '' })
+      .mockResolvedValueOnce(recording)
+    click(take)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mehr laden' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Loop/ }))
+    const reverse = await screen.findByRole('button', { name: 'Umdrehen' })
+    expect(reverse).toHaveAttribute('aria-pressed', 'true')
+    const section = recording.slice(1, 5).map(p => [p.lng, p.lat])
+    await waitFor(() => expect(coordinates(mapData(map, 'course-preview'))).toEqual([...section].reverse()))
+    click('Umdrehen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(section)
+    click('Übernehmen')
+    click('Neu zeichnen')
+    drawPoints(map, [12.025, 47.005])
+    click('Übernehmen')
+    trim()
+    const final = coordinates(mapData(map, 'course-preview'))
+    for (let i = 0; i < 3; i++) click('Rückgängig')
+    expect(marks()).toEqual(initial)
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(original)
+    for (let i = 0; i < 3; i++) click('Wiederholen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(final)
+    save.mockResolvedValueOnce(segment)
+    submit()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(save.mock.calls.filter(([url]) => url.endsWith('/course'))).toHaveLength(1)
+    expect(JSON.parse((save.mock.lastCall![1]!.body as { geojson_track: string }).geojson_track).coordinates).toEqual(
+      final,
+    )
+  })
+
+  it('backs out one layer at a time and ignores a late ride response', async () => {
+    const { map, save, onClose } = openCourse()
+    trim()
+    const old = mapData(map, 'course-preview')
+    let finish!: (rows: typeof recording) => void
+    const pending = new Promise<typeof recording>(resolve => {
+      finish = resolve
+    })
+    save
+      .mockResolvedValueOnce({ activities: [ride], next: '' })
+      .mockResolvedValueOnce(recording)
+      .mockReturnValueOnce(pending)
+    click(take)
+    fireEvent.click(await screen.findByRole('button', { name: /Loop/ }))
+    await screen.findByRole('button', { name: 'Umdrehen' })
+    escapeCourse()
+    click(/Loop/)
+    const signal = save.mock.lastCall![1]?.signal
+    escapeCourse()
+    expect(signal?.aborted).toBe(true)
+    await act(async () => finish(recording))
+    expect(mapData(map, 'course-preview')).toEqual(old)
+    expect(button(/Loop/)).toHaveFocus()
+    escapeCourse()
+    expect(button(take)).toBeEnabled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  function extendSource(side = 'Ziel') {
+    click('Verlängern')
+    click(side)
+    click('Aus der Aktivität')
+  }
+  it('frames the attachment locally, leaves visible visits and drags alone, and refits the draft on cancel', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    const { map, fit, save } = openCourse(original, 'source')
+    save
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce([11, 12.02, 13, 12.02, 11].map((lng, i) => ({ lng, lat: 47.0001, time: time(i) })))
+    fit.mockClear()
+    extendSource()
+    const visits = await screen.findByRole('combobox', { name: 'Stelle' })
+    await waitFor(() => expect(visits).toHaveFocus())
+    expect(fit).toHaveBeenCalledOnce()
+    const [bounds] = fit.mock.calls[0] as unknown as [number[]]
+    expect(bounds[0]).toBeCloseTo(12.0134, 4)
+    expect(bounds[2]).toBeCloseTo(12.0266, 4)
+    expect(bounds[1]).toBe(47)
+    dragPoint(map, [12.02, 47.0001], [12.021, 47.0001])
+    expect(fit).toHaveBeenCalledOnce()
+    const position = vi.spyOn(map, 'project').mockReturnValue(new Point(350, 155))
+    fireEvent.change(visits, { target: { value: '1' } })
+    expect(fit).toHaveBeenCalledOnce()
+    position.mockReturnValue(new Point(350, 15))
+    fireEvent.change(visits, { target: { value: '0' } })
+    expect(fit).toHaveBeenCalledTimes(2)
+    click('Abbrechen')
+    expect(fit).toHaveBeenLastCalledWith([12, 47, 12.02, 47], expect.anything())
+  })
+  it.each(['loading', 'deleted', 'empty', 'ready'])('asks to discard only a loaded extension (%s)', async state => {
+    const { save, onClose } = openCourse(original, 'source')
+    save.mockResolvedValueOnce(ride)
+    if (state === 'loading') save.mockReturnValueOnce(new Promise(() => {}))
+    else if (state === 'deleted') save.mockRejectedValueOnce(new ApiError(404, ''))
+    else save.mockResolvedValueOnce(state === 'empty' ? [] : recording)
+    extendSource()
+    if (state === 'ready') await screen.findByRole('combobox', { name: 'Stelle' })
+    else if (state !== 'loading') await screen.findByRole('alert')
+    click('Schließen')
+    if (state === 'ready') {
+      expect(discardDialog()).toBeVisible()
+      expect(onClose).not.toHaveBeenCalled()
+    } else {
+      expect(discardDialog()).toBeNull()
+      expect(onClose).toHaveBeenCalledOnce()
+    }
+  })
+  it('uses the trimmed draft, guards an open extension and undoes both ends independently', async () => {
+    const { map, save } = openCourse(original, 'source')
+    trim()
+    const cut = coordinates(mapData(map, 'course-preview'))
+    const selection = marks()
+    expect(save).not.toHaveBeenCalled()
+    save
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce(recording)
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce(recording)
+    extendSource()
+    const slider = await screen.findByRole('slider', { name: 'Ziel' })
+    expect(save.mock.calls.map(([url]) => url)).toEqual(['/activities/source', '/activities/source/streams'])
+    expect(button('Übernehmen')).toBeDisabled()
+    fireEvent.keyDown(slider, { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(screen.queryByText(/über den Entwurf zurück/)).toBeNull()
+    fireEvent.keyDown(slider, { key: 'ArrowRight', shiftKey: true })
+    expect(screen.getByText(/über den Entwurf zurück/)).toBeInTheDocument()
+    fireEvent.keyDown(slider, { key: 'Home' })
+    expect(screen.queryByText(/über den Entwurf zurück/)).toBeNull()
+    click('Übernehmen')
+    const one = coordinates(mapData(map, 'course-preview'))
+    expect(one).toEqual([...cut, [12.03, 47], [12.04, 47], [12.05, 47]])
+    extendSource('Start')
+    const start = await screen.findByRole('slider', { name: 'Start' })
+    fireEvent.keyDown(start, { key: 'End' })
+    click('Übernehmen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual([[12, 47], ...one])
+    click('Rückgängig')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(one)
+    click('Rückgängig')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(cut)
+    expect(marks()).toEqual(selection)
+  })
+  it('clears the endpoint and bridge approval when switching passes after dragging', async () => {
+    const { map, save } = openCourse(original, 'source')
+    const rows = [12, 12.02, 12.03, 12.02, 12].map((lng, i) => ({ lng, lat: 47.0001, time: time(i) }))
+    save.mockResolvedValueOnce(ride).mockResolvedValueOnce(rows)
+    extendSource()
+    const visits = await screen.findByRole('combobox', { name: 'Stelle' })
+    expect(visits).toHaveValue('0')
+    const approval = screen.getByRole('checkbox')
+    // The map listens for drags once the effects of the loaded recording have run.
+    await waitFor(() => expect(visits).toHaveFocus())
+    dragPoint(map, [12.02, 47.0001], [12.021, 47.0001])
+    expect(coordinates(mapData(map, 'ride-bridge'))).toEqual([
+      [12.02, 47],
+      [12.02, 47.0001],
+    ])
+    expect(coordinates(mapData(map, 'ride-extension')).at(-1)?.[0]).toBeCloseTo(12.021)
+    expect(button('Übernehmen')).toBeDisabled()
+    fireEvent.click(approval)
+    expect(button('Übernehmen')).toBeEnabled()
+    fireEvent.change(visits, { target: { value: '1' } })
+    expect(approval).not.toBeChecked()
+    fireEvent.click(approval)
+    expect(button('Übernehmen')).toBeDisabled()
+    tap(map, [12.015, 47.0001], 1000)
+    expect(button('Übernehmen')).toBeEnabled()
+    expect(coordinates(mapData(map, 'ride-extension'))).toHaveLength(2)
+    click('Abbrechen')
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(original)
+  })
+  it('holds a phone slider window during a drag and steps by ten metres on a long activity', async () => {
+    setPhone(true)
+    const { save, onClose } = openCourse(original, 'source')
+    save
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce([10, 12.02, 13].map((lng, i) => ({ lng, lat: 47, time: time(i) })))
+    extendSource()
+    const slider = await screen.findByRole<HTMLInputElement>('slider', { name: 'Ziel' })
+    const at = Number(slider.value)
+    expect(at).toBeGreaterThan(100000)
+    const left = Number(slider.min)
+    slider.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(slider)
+    fireEvent.change(slider, { target: { value: String(at + 104) } })
+    expect(Number(slider.value)).toBeCloseTo(at + 100)
+    expect(Number(slider.min)).toBe(left)
+    fireEvent.pointerUp(slider)
+    expect(Number(slider.min)).toBeCloseTo(left + 100)
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(Number(slider.value)).toBeCloseTo(at + 110)
+    fireEvent.keyDown(slider, { key: 'ArrowLeft', shiftKey: true })
+    expect(Number(slider.value)).toBeCloseTo(at + 10)
+    fireEvent.keyDown(slider, { key: 'Escape' })
+    expect(button('Speichern')).toBeDisabled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+  it('keeps drawing available without a source or after deletion, trimming and empty recordings', async () => {
+    openCourse()
+    click('Verlängern')
+    click('Start')
+    expect(button('Aus der Aktivität')).toBeDisabled()
+    expect(button('Zeichnen')).toBeEnabled()
+    expect(screen.getByText(/stammt nicht aus einer Aktivität/)).toBeInTheDocument()
+    cleanup()
+    const { save } = openCourse(original, 'source')
+    save
+      .mockResolvedValueOnce(ride)
+      .mockRejectedValueOnce(new ApiError(404, ''))
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(ride)
+      .mockResolvedValueOnce(recording.slice(0, 2))
+    for (const reason of [/wurde gelöscht/, /keine Spur/, /30 m Nähe/]) {
+      extendSource()
+      expect(await screen.findByRole('alert')).toHaveTextContent(reason)
+      expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull()
+      click('Zeichnen')
+      expect(button('Punkt in Kartenmitte')).toBeEnabled()
+      click('Abbrechen')
+    }
+  })
+  it('retries transient errors and aborts both source requests on cancellation', async () => {
+    const { map, save } = openCourse(original, 'source')
+    let finish!: (rows: typeof recording) => void
+    const pending = new Promise<typeof recording>(resolve => {
+      finish = resolve
+    })
+    save
+      .mockRejectedValueOnce(new ApiError(503, ''))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(ride)
+      .mockReturnValueOnce(pending)
+    extendSource()
+    fireEvent.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    click('Abbrechen')
+    for (const [, options] of save.mock.calls.slice(-2)) expect(options?.signal?.aborted).toBe(true)
+    await act(async () => finish(recording))
+    expect(button('Verlängern')).toBeEnabled()
+    expect(coordinates(mapData(map, 'course-preview'))).toEqual(original)
+  })
 
   it('moves a mark to a distant tap across a hairpin', () => {
     const { map } = openCourse([
@@ -1467,6 +1870,7 @@ describe('Changing an existing course', () => {
     const length = marks()[1]
     click('Verlängern')
     click(side)
+    click('Zeichnen')
     drawPoints(map, [side === 'Start' ? 11.999 : 12.021, 47])
     click('Übernehmen')
     const [a, b] = marks()
@@ -1732,6 +2136,7 @@ describe('Changing an existing course', () => {
     const { onClose } = openCourse()
     click('Verlängern')
     click('Start')
+    click('Zeichnen')
     const add = button('Punkt in Kartenmitte')
     add.focus()
     fireEvent.click(add)
@@ -1786,11 +2191,13 @@ describe('Changing an existing course', () => {
     const cut = coordinates(mapData(map, 'course-preview'))
     click('Verlängern')
     click('Start')
+    click('Zeichnen')
     drawPoints(map, [11.999, 47])
     click('Abbrechen')
     expect(coordinates(mapData(map, 'course-preview'))).toEqual(cut)
     click('Verlängern')
     click('Ziel')
+    click('Zeichnen')
     drawPoints(map, [12.021, 47])
     click('Übernehmen')
     for (let i = 0; i < 3; i++) click('Rückgängig')
