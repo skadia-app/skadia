@@ -198,6 +198,18 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 - **Resource-intensive workloads:** Large local OpenStreetMap and DEM imports, local routing graph builds, and the optional `ml` and `llm` profiles use significantly more RAM, CPU, and disk space. CPU-only ML works without CUDA, and storage scales with imported map regions, elevation rasters, and media volume.
 - **Multi-user scaling:** Larger multi-user or multi-replica deployments require shared storage or S3, tuned PostgreSQL settings, and workload-appropriate worker sizing.
 
+### Using a graphics card for photo search
+
+The optional `ml` service can index photos and videos faster on an AMD or Intel graphics card with Vulkan on Linux. Search terms always run on the CPU, as do repeat deliveries of a photo-indexing request. A later catch-up request can use the card again. There is no need to reindex existing photos. Windows, WSL2, macOS, Docker Desktop and NVIDIA cards use the CPU.
+
+Run `./scripts/setup.sh` with the Full profile and the ML service enabled. Choose whether to use a graphics card and select one if several are available. Setup suggests yes on a new installation and keeps your previous choice on upgrades. Apply the change with `./scripts/compose.sh up -d --build ml`.
+
+- For manual setup, set `SKADIA_ML_GPU_DEVICE` in `.env` to a render device such as `/dev/dri/renderD128`. The number can change after a hardware change. While photos are being indexed, **Settings → Admin → System status** shows the name of the card.
+- If access requires membership in the device group, setup puts its numeric ID in `SKADIA_ML_GPU_GROUP`. This Compose setup cannot pass that group to a rootless Podman or rootless Docker container. Setup skips that card and leaves host permissions alone.
+- If a selected device disappears, the container can fail to start. Run `./scripts/setup.sh --quiet` to clear the missing device, or clear both settings in `.env`. Then run `./scripts/compose.sh up -d ml`. Use interactive setup to choose a replacement.
+
+Each time it loads the image model on the card, the service checks where the work runs and compares two test images with known results. If the check fails, the CPU takes over. System status shows the reason. The service retries the card between photos after 15 minutes, then after one, two and four hours, keeping the four-hour interval until a photo succeeds. Wrong test results disable the card until the service restarts. If a process on the card cannot be stopped, the CPU is used until it ends. If two image processes remain stuck at the same time, photo indexing pauses until the service restarts.
+
 ### Photo search model files
 
 The optional `ml` service downloads about 3.2 GB once. Pending photos trigger the image download, followed by the text files. A search can start the text download independently. An interrupted text download also continues when the service starts. Until the text files are ready, photo search can still match titles. Check both models under **Settings → Admin → System status**. Each response describes the ML container that answered.
@@ -211,7 +223,7 @@ For offline setup, copy the following files from [the pinned model revision](htt
 
 Keep the names unchanged. The service checks each file against the [SHA-256 digests](services/ml/models/model_files.py) before use. The user of the container must be able to read them. The cache directory must support file locking and atomic renames. Containers can share it or use one each. Run one server process per container.
 
-Allow about 7 GB of RAM for the service. In a test, it needed up to 5.4 GB with both models loaded and up to 6.3 GB while indexing a 4K video. Other files can need more. After five minutes without photos, it unloads the image model and frees that memory.
+Allow about 7 GB of RAM for the service, including when the CPU takes over. In a test with both models loaded, the service used up to 5.9 GB of RAM on the CPU and 4.1 GB with a graphics card. While indexing a 4K video, those peaks rose to 6.6 GB and 4.8 GB respectively. The card used another 1.9 GB of graphics memory. Other files can need more. After five minutes without photos, the service unloads the image model and frees its memory.
 
 Once all ML containers have switched and you no longer need to roll back, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory. Existing photo vectors remain usable.
 
@@ -269,7 +281,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 | **Web Frontend** | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, ECharts, i18next |
 | **Database** | PostgreSQL 18, TimescaleDB, PostGIS |
 | **Maps & Routing** | BRouter, local routing graph engine, Martin vector tile server |
-| **Optional Services** | Garage (S3), Python ML worker (ONNX Runtime on CPU), Ollama, Traefik |
+| **Optional Services** | Garage (S3), Python ML worker (ONNX Runtime), Ollama, Traefik |
 
 ---
 
