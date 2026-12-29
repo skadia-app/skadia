@@ -35,8 +35,8 @@ else
     echo "  ML service (Compose profile 'ml')"
     echo "    Daily readiness score, activity clustering, semantic photo search (describe a photo in"
     echo "    words to find it), and — once an LLM provider is configured — draft gear entries"
-    echo "    extracted from uploaded PDF receipts. Runs on the CPU; no GPU needed. Works with local"
-    echo "    file storage and S3. The first build downloads PyTorch and takes noticeably longer."
+    echo "    extracted from uploaded PDF receipts. Runs on the CPU. Works with local"
+    echo "    file storage and S3. Photo search downloads about 3.2 GB of model files on first use."
     ask_yes_no "  Enable ML service?" "$_ml_default"
     [ "$ANSWER" = "n" ] || ML_ENABLED=true
     echo ""
