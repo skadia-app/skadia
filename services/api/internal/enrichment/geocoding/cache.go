@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // CacheTTLDays is the time-to-live for cached entries. Negative results
@@ -82,7 +84,7 @@ func (c *Cache) Lookup(ctx context.Context, lat, lng float64, provider Provider)
 		country     *string
 		countryCode *string
 	)
-	err := c.Pool.QueryRow(ctx, `
+	err := c.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Common), `
 		SELECT city, state, country, country_code
 		FROM reverse_geocode_cache
 		WHERE lat_key = $1 AND lng_key = $2 AND provider = $3 AND endpoint = $4
@@ -142,7 +144,7 @@ func (c *Cache) Store(ctx context.Context, lat, lng float64, provider Provider, 
 		}
 	}
 
-	_, err := c.Pool.Exec(ctx, `
+	_, err := c.Pool.Exec(dbaccount.System(ctx, dbaccount.Common), `
 		INSERT INTO reverse_geocode_cache
 			(lat_key, lng_key, provider, endpoint, city, state, country, country_code, fetched_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
