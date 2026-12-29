@@ -40,21 +40,18 @@ def setUpModule():
 SHA_PINNED = "a" * 40
 SHA_NEXT = "b" * 40
 DIGEST = "sha256:" + "1" * 64
-INDEX = "https://download.example.test/whl/cpu"
 ISSUES = "https://api.github.com/repos/o/r/issues"
 ISSUE_LIST = ISSUES + "?state=all&creator=github-actions%5Bbot%5D&per_page=100&page=1"
 
 DOCKERFILE = f"""\
 FROM python:3.13-slim@{DIGEST}
-ARG TORCH_PACKAGE="torch==2.10.0+cpu"
-ARG TORCH_INDEX_URL="{INDEX}"
 """
 
 REQUIREMENTS = """\
 scikit-learn>=1.7.2,<1.8
 httpx==0.29.0
-torch>=2.10,<2.11
-transformers>=5.0.0,<6.0.0
+onnxruntime==1.32.0
+example-package>=5.0.0,<6.0.0
 # a comment
 """
 
@@ -64,10 +61,6 @@ updates:
     directory: /services/ml
     ignore:
       # a comment
-      - dependency-name: torch
-        versions: [">=2.11"]
-      - dependency-name: transformers
-        versions: [">=6"]
       - dependency-name: scikit-learn
         versions: [">=1.8"]
   - package-ecosystem: docker-compose
@@ -85,33 +78,12 @@ services:
     image: {nats}
   garage:
     image: dxflrs/garage:v2.6.0@{DIGEST}
-  ml:
-    build:
-      args:
-        TORCH_PACKAGE: ${{ML_TORCH_PACKAGE:-torch==2.10.0+cpu}}
 volumes:
   data:
 """
 
 
-DEPENDABOT_ML_NAMES = ["torch", "transformers", "scikit-learn"]
-
-
-def wheel_index(*wheels):
-    return "".join(
-        f'<a href="x">torch-{version}+cpu-cp{tag}-cp{tag}-manylinux_2_28_x86_64.whl</a>\n'
-        for version, tag in wheels
-    )
-
-
-WHEELS = wheel_index(
-    ("2.10.0", "313"),
-    ("2.10.0", "314"),
-    ("2.11.0", "313"),
-    ("2.11.0", "314"),
-    ("2.15.0", "313"),
-    ("2.15.0", "315"),
-)
+DEPENDABOT_ML_NAMES = ["scikit-learn"]
 
 
 class UnexpectedRequest(BaseException):
@@ -152,7 +124,12 @@ def python_answers():
         tags_url("library/python"): {
             "tags": ["3.12-slim", "3.13-slim", "3.14-slim", "3.15-slim", "3.16.0a1-slim"]
         },
-        INDEX + "/torch/": WHEELS,
+        "https://pypi.org/pypi/onnxruntime/json": {
+            "releases": {
+                "1.32.0": [{"filename": "onnxruntime-1.32.0-cp314-cp314-manylinux_2_28_x86_64.whl"}],
+                "1.33.0": [{"filename": "onnxruntime-1.33.0-cp315-cp315-manylinux_2_28_x86_64.whl"}],
+            }
+        },
         "https://pypi.org/pypi/scikit-learn/json": {
             "releases": {
                 "1.7.2": [
@@ -181,7 +158,6 @@ class RepoCase(TestCase):
             watch.ML_REQUIREMENTS: REQUIREMENTS,
             watch.DEPENDABOT_FILE: DEPENDABOT,
             watch.COMPOSE_FILE: compose(),
-            watch.ENV_EXAMPLE: "# ML_TORCH_PACKAGE=torch==2.10.0+cpu\n",
         }
 
     def ml_repo(self):
@@ -220,14 +196,12 @@ class ParsingTests(RepoCase):
         self.assertEqual(
             [(r["ecosystem"], r["directory"], r["name"]) for r in rules],
             [
-                ("pip", "/services/ml", "torch"),
-                ("pip", "/services/ml", "transformers"),
                 ("pip", "/services/ml", "scikit-learn"),
                 ("docker-compose", "/", "nats"),
             ],
         )
-        self.assertEqual(rules[0]["versions"], [">=2.11"])
-        block_list = DEPENDABOT.replace('[">=2.11"]', '\n          - ">=2.11"')
+        self.assertEqual(rules[0]["versions"], [">=1.8"])
+        block_list = DEPENDABOT.replace('[">=1.8"]', '\n          - ">=1.8"')
         with self.assertRaises(watch.WatchError):
             watch.parse_ignores(self.repo({watch.DEPENDABOT_FILE: block_list}))
 
@@ -272,7 +246,7 @@ class ParsingTests(RepoCase):
         self.assertEqual(self.rules(plain), [])
         # The other entries are still read.
         mixed = self.rules(plain + DEPENDABOT.removeprefix("updates:\n"))
-        self.assertEqual(mixed[0]["name"], "torch")
+        self.assertEqual(mixed[0]["name"], "scikit-learn")
         rule = "    ignore:\n      - dependency-name: x\n"
         for text in (
             plain + rule,
@@ -377,17 +351,6 @@ class ParsingTests(RepoCase):
         # A rule with neither ignores everything, whatever is known.
         self.assertTrue(watch.suppressed({"name": "x"}, None, "9.0.0"))
 
-    def test_torch_wheels_need_linux_x86_64_and_the_gil_build(self):
-        html = WHEELS + (
-            ">torch-2.16.0-cp313-cp313t-manylinux_2_28_x86_64.whl<"
-            ">torch-2.16.0-cp313-cp313-win_amd64.whl<"
-        )
-        wheels = watch.torch_wheels(FakeNet({INDEX + "/torch/": html}), INDEX, "+cpu")
-        self.assertNotIn("2.16.0", wheels)
-        self.assertEqual(wheels["2.10.0"], {"3.13", "3.14"})
-        with self.assertRaises(watch.WatchError):
-            watch.torch_wheels(FakeNet({INDEX + "/torch/": "<html></html>"}), INDEX, "+cpu")
-
     def test_upstream_values_cannot_inject_markup(self):
         for value in ("@someone", "1.0 <b>", "1|2", None):
             with self.assertRaises(watch.WatchError):
@@ -458,11 +421,9 @@ require (
         repo = self.repo({**self.ml_files(), watch.DEPENDABOT_FILE: extra})
         self.assertEqual([r["name"] for r in watch.ml_ignores(repo)], DEPENDABOT_ML_NAMES)
         answers = python_answers()
-        answers[INDEX + "/torch/"] = WHEELS
-        answers["https://pypi.org/pypi/transformers/json"] = {"releases": {"5.0.0": [{}]}}
         answers["https://pypi.org/pypi/scikit-learn/json"] = {"releases": {"1.7.2": [{}]}}
         items = watch.check_python_ignores(repo, FakeNet(answers))
-        self.assertEqual([i.component for i in items], ["torch"])
+        self.assertEqual(items, [])
         with self.assertRaises(watch.WatchError):
             watch.parse_ignores(
                 self.repo({watch.DEPENDABOT_FILE: "  - package-ecosystem: pip\n    ignore:\n"})
@@ -479,22 +440,12 @@ class MLTests(RepoCase):
     def test_python_held_reports_every_blocker(self):
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(python_answers()))
         self.assertEqual((item.current, item.available), ("3.13", "3.15 (held)"))
-        self.assertIn("3.14 passes the pin checks with torch 2.10.0", item.why)
-        self.assertIn(
-            "3.15 held: pinned torch 2.10.0+cpu has no wheel "
-            "(torch wheels for it start at 2.15.0); no scikit-learn wheel",
-            item.why,
-        )
-        self.assertIn("ignore rule hides", item.why)
+        self.assertIn("3.14 passes the pin checks", item.why)
+        self.assertIn("3.15 held: no onnxruntime wheel", item.why)
+        self.assertIn("no scikit-learn wheel", item.why)
         self.assertEqual(item.signal, "3.15 ready=3.14")
 
-    def test_python_without_any_torch_wheel_names_no_start_version(self):
-        answers = python_answers()
-        answers[INDEX + "/torch/"] = wheel_index(("2.10.0", "313"), ("2.10.0", "314"))
-        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
-        self.assertIn("3.15 held: pinned torch 2.10.0+cpu has no wheel;", item.why)
-
-    def test_alternative_torch_and_incompatible_sklearn_wheels_do_not_unblock_python(self):
+    def test_alternative_runtime_and_incompatible_sklearn_wheels_do_not_unblock_python(self):
         answers = python_answers()
         releases = answers["https://pypi.org/pypi/scikit-learn/json"]["releases"]
         releases["1.7.2"].extend(
@@ -508,25 +459,16 @@ class MLTests(RepoCase):
         )
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14")
-        self.assertIn("pinned torch 2.10.0+cpu has no wheel", item.why)
+        self.assertIn("no onnxruntime wheel", item.why)
         self.assertIn("no scikit-learn wheel", item.why)
-        answers[INDEX + "/torch/"] += wheel_index(("2.10.0", "315"))
+        answers["https://pypi.org/pypi/onnxruntime/json"]["releases"]["1.32.0"].append(
+            {"filename": "onnxruntime-1.32.0-cp315-cp315-manylinux_2_28_x86_64.whl"}
+        )
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14")
         releases["1.7.2"][-2]["yanked"] = False
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14,3.15")
-
-    def test_python_needs_the_pinned_torch_build(self):
-        for suffix in ("+other", ""):
-            answers = python_answers()
-            answers[INDEX + "/torch/"] = WHEELS.replace("2.10.0+cpu-cp314", f"2.10.0{suffix}-cp314")
-            [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
-            self.assertEqual(item.signal, "3.15 ready=")
-        files = self.ml_files()
-        files[watch.ENV_EXAMPLE] = files[watch.ENV_EXAMPLE].replace("+cpu", "+other")
-        with self.assertRaises(watch.WatchError):
-            watch.torch_pins(self.repo(files))
 
     def test_sklearn_candidate_selection(self):
         answers = python_answers()
@@ -552,37 +494,22 @@ class MLTests(RepoCase):
         [item] = watch.check_ml_python(self.repo(files), FakeNet(answers))
         self.assertIn("no scikit-learn wheel for 1.8.0 (requires a source build)", item.why)
 
-    def test_torch_patch_below_ignore_range(self):
-        answers = python_answers()
-        answers[INDEX + "/torch/"] += wheel_index(("2.10.1", "313"))
-        [item] = watch.check_torch_pin(self.ml_repo(), FakeNet(answers))
-        self.assertEqual((item.current, item.available), ("2.10.0+cpu", "2.10.1+cpu"))
-        self.assertEqual(watch.check_torch_pin(self.ml_repo(), FakeNet(python_answers())), [])
-
     def test_python_ready_changes_the_signal(self):
         answers = python_answers()
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14")
-        answers[INDEX + "/torch/"] = WHEELS.replace("cp314", "cp312")
+        answers["https://pypi.org/pypi/onnxruntime/json"]["releases"]["1.32.0"] = []
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=")
 
     def test_ignored_packages(self):
         answers = python_answers()
-        answers["https://pypi.org/pypi/transformers/json"] = {
-            "releases": {"5.0.0": [{}], "5.9.0": [{}], "6.0.0rc1": [{}]}
-        }
         answers["https://pypi.org/pypi/scikit-learn/json"] = {
             "releases": {"1.7.2": [{}], "1.10.0": [{}], "1.11.0": [{"yanked": True}]}
         }
         rows = watch.check_python_ignores(self.ml_repo(), FakeNet(answers))
         items = {i.component: i for i in rows}
-        self.assertEqual(sorted(items), ["scikit-learn", "torch"])
-        torch = items["torch"]
-        self.assertEqual((torch.current, torch.available), ("2.10.0", "2.15.0"))
-        self.assertEqual(
-            torch.where[1:], [watch.ML_DOCKERFILE, watch.COMPOSE_FILE, watch.ENV_EXAMPLE]
-        )
+        self.assertEqual(sorted(items), ["scikit-learn"])
         self.assertEqual(items["scikit-learn"].available, "1.10.0")
 
     def ml_rule_rows(self, rules, releases):
@@ -614,51 +541,36 @@ class MLTests(RepoCase):
 
     def test_update_types_of_a_range_requirement_have_no_effect(self):
         rule = (
-            "      - dependency-name: transformers\n"
+            "      - dependency-name: example-package\n"
             "        update-types: [version-update:semver-major]\n"
         )
         # Dependabot would propose 6.0.0, so the rule is a row although it hides nothing.
-        rows = self.ml_rule_rows(rule, {"transformers": ["5.0.0", "6.0.0"]})
-        row = rows["transformers"]
+        rows = self.ml_rule_rows(rule, {"example-package": ["5.0.0", "6.0.0"]})
+        row = rows["example-package"]
         self.assertEqual(
-            (row.key, row.current, row.available), ("pip-transformers", "5.0.0", "6.0.0")
+            (row.key, row.current, row.available), ("pip-example-package", "5.0.0", "6.0.0")
         )
         self.assertIn("update types have no effect", row.why)
         self.assertIn("`>=5.0.0,<6.0.0` is a range", row.why)
         # Nothing newer: the rule is still a mistake, shown without an update.
-        row = self.ml_rule_rows(rule, {"transformers": ["5.0.0"]})["transformers"]
+        row = self.ml_rule_rows(rule, {"example-package": ["5.0.0"]})["example-package"]
         self.assertEqual(row.available, "—")
         # Ranges of the same rule keep working; only the update types are void.
         both = rule + '        versions: [">=6"]\n'
-        hidden = self.ml_rule_rows(both, {"transformers": ["5.0.0", "5.9.0", "6.0.0"]})
-        self.assertEqual(hidden["transformers"].available, "6.0.0")
-        self.assertIn("update types have no effect", hidden["transformers"].why)
+        hidden = self.ml_rule_rows(both, {"example-package": ["5.0.0", "5.9.0", "6.0.0"]})
+        self.assertEqual(hidden["example-package"].available, "6.0.0")
+        self.assertIn("update types have no effect", hidden["example-package"].why)
         minor = rule.replace("major", "minor")
         self.assertEqual(
-            self.ml_rule_rows(minor, {"transformers": ["5.0.0", "5.9.0"]})[
-                "transformers"
+            self.ml_rule_rows(minor, {"example-package": ["5.0.0", "5.9.0"]})[
+                "example-package"
             ].available,
             "5.9.0",
         )
 
-    def test_torch_pins_are_cross_checked(self):
-        files = self.ml_files()
-        self.assertEqual(watch.torch_pins(self.repo(files))[0], "2.10.0")
-        bad = {
-            watch.COMPOSE_FILE: compose().replace("torch==2.10.0", "torch==2.10.1"),
-            watch.ENV_EXAMPLE: "# ML_TORCH_PACKAGE=torch==2.11.0+cpu\n",
-            watch.ML_REQUIREMENTS: REQUIREMENTS.replace("<2.11", "<2.10"),
-        }
-        for path, text in bad.items():
-            with self.assertRaises(watch.WatchError, msg=path):
-                watch.torch_pins(self.repo({**files, path: text}))
-        active = files[watch.ENV_EXAMPLE] + "ML_TORCH_PACKAGE=torch==2.10.0+cpu\n"
-        with self.assertRaisesRegex(watch.WatchError, "must not set"):
-            watch.torch_pins(self.repo({**files, watch.ENV_EXAMPLE: active}))
-
     def test_index_answer_older_than_the_pin_is_a_failure(self):
         answers = python_answers()
-        answers[INDEX + "/torch/"] = wheel_index(("2.9.0", "313"))
+        answers["https://pypi.org/pypi/scikit-learn/json"] = {"releases": {"1.6.0": [{}]}}
         results, failures = watch.run_checks(
             self.ml_repo(), FakeNet(answers), [("p", watch.check_python_ignores)]
         )
@@ -1793,7 +1705,6 @@ class TrackedFilesTests(TestCase):
         repo = watch.Repo(REPO_ROOT)
         dockerfile = repo.read(watch.ML_DOCKERFILE)
         watch.ml_python(dockerfile)
-        watch.torch_pins(repo)
         requirements = repo.read(watch.ML_REQUIREMENTS)
         images = watch.compose_images(repo)
         tags = {name.removeprefix("library/"): tag for _, name, tag, _ in images.values()}

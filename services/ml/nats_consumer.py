@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Callable
 
 import nats
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
@@ -21,6 +22,7 @@ from enrichment.document_vlm import (
     process_document,
 )
 from enrichment.user_files import download_user_file
+from models.image_process import image_model
 from nats_analytics import _process_analytics_message as _dispatch_analytics_message
 from nats_document import _process_document_message as _dispatch_document_message
 from nats_photo import MAX_CONCURRENT_PHOTO_EMBED, PHOTO_ACK_WAIT_SECONDS
@@ -136,7 +138,25 @@ async def _ensure_stream(js, name: str, subjects: list[str]) -> None:
         await js.add_stream(name=name, subjects=subjects, retention="workqueue")
 
 
-async def _pull_loop(sub, handler, name: str, *, max_inflight: int | None = None) -> None:
+async def _photo_ready(subscription) -> bool:
+    if _full_only_processing_disabled():
+        return True
+    if not image_model.files.ready.is_set():
+        # Inspect without reserving a delivery while this replica lacks files.
+        info = await subscription.consumer_info()
+        if info.num_pending or info.num_ack_pending:
+            image_model.request()
+    return await image_model.before_fetch()
+
+
+async def _pull_loop(
+    sub,
+    handler,
+    name: str,
+    *,
+    max_inflight: int | None = None,
+    before_fetch: Callable[[], Awaitable[bool]] | None = None,
+) -> None:
     """Generic pull-consumer loop: fetch one message at a time, dispatch to handler.
 
     Pull consumers don't bind exclusively to a subscription, so they survive
@@ -165,6 +185,9 @@ async def _pull_loop(sub, handler, name: str, *, max_inflight: int | None = None
                             # Backpressure before fetch: keep slots for other
                             # consumers rather than waiting with live deliveries.
                             await asyncio.wait(handlers, return_when=asyncio.FIRST_COMPLETED)
+                            continue
+                        if before_fetch is not None and not await before_fetch():
+                            await asyncio.sleep(2)
                             continue
                         await semaphore.acquire()
                         reserved = True
@@ -266,6 +289,7 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
                 lambda msg: _process_photo_embed(msg, pool, nc),
                 "photo-embed",
                 max_inflight=MAX_CONCURRENT_PHOTO_EMBED,
+                before_fetch=lambda: _photo_ready(sub_photo),
             )
         ),
         asyncio.create_task(_catchup_missing_embeddings(pool, js, sub_photo)),

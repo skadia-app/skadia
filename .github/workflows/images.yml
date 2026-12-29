@@ -9,8 +9,7 @@ name: Images
 #   - api:      the image also contains the frontend build, so it covers the
 #               frontend sources as well.
 #   - frontend: the standalone nginx image.
-#   - ml:       the Python service with its CPU-only torch build (about two
-#               minutes without a layer cache).
+#   - ml:       the Python service with CPU inference for photo search.
 #
 # The weekly run catches what changes without a commit in this repository:
 # the package sources and releases the builds fetch (several ml requirements

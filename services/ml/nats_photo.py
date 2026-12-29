@@ -12,6 +12,8 @@ from typing import Any
 import aioboto3
 
 from db import ACTIVE_FILE_SQL
+from models.clip import is_video
+from models.image_process import image_model
 from nats_photo_state import (
     PHOTO_WORK,
     ensure_photo_job,
@@ -32,29 +34,18 @@ from s3_client import s3_client_kwargs
 
 logger = logging.getLogger("nats_consumer")
 
-MAX_CONCURRENT_PHOTO_EMBED = 2
+MAX_CONCURRENT_PHOTO_EMBED = 1
+# JetStream reports unacknowledged deliveries across all replicas.
+MAX_BUSY_DELIVERIES = 2
 PHOTO_INFERENCE_TIMEOUT_SECONDS = 300
 PHOTO_WORK_TIMEOUT_SECONDS = 360
-# The registered pull loop admits at most two photo handlers, matching the
+# The registered pull loop admits one photo handler, matching the
 # semaphore. Direct callers still get a separate bounded admission wait.
 PHOTO_QUEUE_TIMEOUT_SECONDS = PHOTO_WORK_TIMEOUT_SECONDS + 30
 PHOTO_ACK_WAIT_SECONDS = 120
 PHOTO_HEARTBEAT_SECONDS = 30
 
-# Global semaphore for photo embedding (CPU/GPU-bound CLIP inference)
 _photo_embed_semaphore = asyncio.Semaphore(MAX_CONCURRENT_PHOTO_EMBED)
-
-
-def _looks_like_video(path: str, content_type: str = "") -> bool:
-    ext = os.path.splitext((path or "").lower())[1]
-    video_mimetypes = {
-        "video/mp4",
-        "video/quicktime",
-        "video/x-msvideo",
-        "video/x-matroska",
-        "video/webm",
-    }
-    return ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"} or (content_type or "").lower() in video_mimetypes
 
 
 async def _download_from_s3(bucket: str, key: str) -> bytes:
@@ -116,7 +107,7 @@ async def _process_photo_embed(
             PHOTO_HEARTBEAT_SECONDS,
         )
     except Exception as exc:
-        logger.warning("photo_embed: retrying photo %s: %s", photo_id, exc)
+        logger.warning("photo_embed: retrying photo %s: %r", photo_id, exc)
         await msg.nak()
         return
     # Acknowledge only AFTER the transaction has committed, including terminal
@@ -132,7 +123,7 @@ async def _run_with_photo_slot(operation: Callable[[], Awaitable[None]]) -> None
         # Saturation isn't a terminal failure for this source.
         raise RuntimeError("waiting for photo embedding slot timed out") from exc
     try:
-        async with asyncio.timeout(PHOTO_WORK_TIMEOUT_SECONDS):
+        async with image_model.photo(), asyncio.timeout(PHOTO_WORK_TIMEOUT_SECONDS):
             await operation()
     finally:
         _photo_embed_semaphore.release()
@@ -184,7 +175,7 @@ async def _embed_current_photo(
                     vector = "[" + ",".join(f"{v:.6f}" for v in embedding) + "]"
                 except Exception as exc:
                     _metrics["errors_total"] += 1
-                    logger.warning("photo_embed: inference failed for photo %s: %s", photo_id, exc)
+                    logger.warning("photo_embed: inference failed for photo %s: %r", photo_id, exc)
                     if not _should_give_up(msg):
                         raise
                     error = "embedding_timeout" if isinstance(exc, TimeoutError) else "embedding_failed"
@@ -228,11 +219,11 @@ async def _infer_photo(
     max_image_bytes: int,
     max_video_bytes: int,
 ) -> list[float]:
-    from models.clip import embed_image, embed_video_bytes, is_video
+    from models.clip import embed_image, embed_video_bytes
 
     content_type = source["content_type"] or data.get("content_type", "")
     path = source["storage_path"]
-    video = _looks_like_video(path, content_type)
+    video = is_video(path, content_type)
     image_bytes = await download(
         source["storage_backend"],
         path,
@@ -243,7 +234,7 @@ async def _infer_photo(
     )
     if not image_bytes:
         raise ValueError("storage bytes unavailable")
-    if video or is_video(path, content_type):
+    if video:
         frames = max(1, min(10, int(data.get("video_clip_frames", 4) or 4)))
         return await embed_video_bytes(image_bytes, num_frames=frames)
     return await embed_image(image_bytes)
@@ -258,7 +249,7 @@ async def _catchup_limit(subscription: Any, storage_ready: Callable[[], Awaitabl
         info = await subscription.consumer_info()
         # num_pending omits returned messages that wait for another delivery.
         # They count as unacknowledged, like the photos being processed.
-        return 50 if info.num_pending == 0 and info.num_ack_pending <= MAX_CONCURRENT_PHOTO_EMBED else 0
+        return 50 if info.num_pending == 0 and info.num_ack_pending <= MAX_BUSY_DELIVERIES else 0
     except Exception as exc:
         logger.warning("photo_embed catch-up: cannot determine publication readiness: %s", exc)
         return 0
@@ -288,10 +279,16 @@ class PhotoCatchup:
         for user in users[start:] + users[:start]:
             try:
                 async with pool.acquire(timeout=5) as conn:
-                    rows, settled = await scan_account(conn, user, remaining, retry=user in self.retry_due)
+                    rows, settled, pending = await scan_account(
+                        conn, user, remaining if image_model.accepting else 0, retry=user in self.retry_due
+                    )
+                if pending:
+                    image_model.request()
                 if settled:
                     self.retry_due.discard(user)
                 for row in rows:
+                    if not image_model.accepting:
+                        break
                     remaining -= 1
                     await js.publish("skadia.photo.embed", json.dumps(row).encode())
                     self.last_published = user
