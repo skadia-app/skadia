@@ -155,9 +155,9 @@
         }
       }
     ],
-    "reason": "Cover additional attributions in the bundled source maps and aggregate license. The separate triangulation adaptation beyond line 896 of earcut has no generated segments in either map. The production build replaces the segment distance function in both reviewed entries before bundling. The nested MLT 1.6.0 source map also identifies Bazel VarInt and pbf adaptations. The Bazel-derived code is emitted in both production bundles; pbf is already catalogued.",
+    "reason": "Cover additional attributions in the bundled source maps and aggregate license. The Earcut 3.2.5 Delaunator adaptation starts at line 918; the worker source map reaches only line 881 and the main bundle does not map Earcut. The production build replaces the segment distance function in both reviewed entries before bundling. The nested MLT 1.6.0 source map also identifies Bazel VarInt and pbf adaptations. The Bazel-derived code is emitted in both production bundles; pbf is already catalogued.",
     "entry": "dist/maplibre-gl.mjs",
-    "hash": "1ce86186e195e19e7c85ca7245183b3d939bd41d393b2345ba77361ddee72361",
+    "hash": "f99eb3be858d8282bb7d02c7b5523e733b5a1dbd2ed9fcd80ca0439d9ee2b2f5",
     "files": {
       "LICENSE.txt": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2"
     }
