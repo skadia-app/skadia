@@ -353,7 +353,9 @@ func (h *Handler) PatchActivityPhotoLocation(w http.ResponseWriter, r *http.Requ
 
 	// ShadowFS: write .meta companion when position was manually set.
 	if req.LocationSource == "manual" && photo.FileID != nil && *photo.FileID != "" {
-		h.writePhotoMetaSidecar(r.Context(), userID, *photo.FileID, req)
+		if err := h.writePhotoMetaSidecar(r.Context(), userID, *photo.FileID, req); err != nil {
+			slog.Warn("photo meta sidecar: write failed", "file_id", *photo.FileID, "error", err)
+		}
 	}
 
 	setPhotoURLs(&photo)
@@ -363,7 +365,7 @@ func (h *Handler) PatchActivityPhotoLocation(w http.ResponseWriter, r *http.Requ
 // writePhotoMetaSidecar writes a .meta companion alongside the photo file.
 // Uses PutCompanion (no own user_files entry — tracked via has_sidecar on the photo's
 // user_files row). The original photo file remains untouched.
-func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID string, req patchPhotoLocationRequest) {
+func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID string, req patchPhotoLocationRequest) error {
 	type metaSidecar struct {
 		Lat            *float64   `json:"lat"`
 		Lng            *float64   `json:"lng"`
@@ -381,17 +383,10 @@ func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID stri
 	}
 
 	sidecarBytes, err := json.Marshal(meta)
-	if err != nil {
-		slog.Error("photo meta sidecar: marshal failed", "error", err)
-		return
+	if err != nil || h.ShadowFS == nil {
+		return err
 	}
-
-	if h.ShadowFS != nil {
-		if putErr := h.ShadowFS.PutCompanion(ctx, userID, fileID, ".meta", sidecarBytes); putErr != nil {
-			slog.Warn("photo meta sidecar: PutCompanion failed", "file_id", fileID, "error", putErr)
-		}
-	}
-
+	return h.ShadowFS.PutCompanion(ctx, userID, fileID, ".meta", sidecarBytes)
 }
 
 func (h *Handler) StreamActivityPhotoPreview(w http.ResponseWriter, r *http.Request) {
@@ -516,16 +511,7 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
 			}
 
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "preview",
-				ContentType: "image/jpeg",
-				FileName:    hash + "_preview.jpg",
-				SizeBytes:   int64(len(previewData)),
-				FileHash:    hash + "_preview",
-				ParentType:  new("photo"),
-				ParentID:    new(photo.ID),
-			}, bytes.NewReader(previewData))
+			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "preview", previewData), bytes.NewReader(previewData))
 			if putErr != nil {
 				slog.Warn("recompute previews: put preview failed", "photo_id", photo.ID, "err", putErr)
 				continue
@@ -614,16 +600,7 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
 			}
 
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "thumb",
-				ContentType: "image/jpeg",
-				FileName:    hash + "_thumb.jpg",
-				SizeBytes:   int64(len(thumbData)),
-				FileHash:    hash + "_thumb",
-				ParentType:  new("photo"),
-				ParentID:    new(photo.ID),
-			}, bytes.NewReader(thumbData))
+			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "thumb", thumbData), bytes.NewReader(thumbData))
 			if putErr != nil {
 				slog.Warn("recompute thumbs: put thumb failed", "photo_id", photo.ID, "err", putErr)
 				continue

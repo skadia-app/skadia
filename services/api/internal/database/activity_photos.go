@@ -614,47 +614,34 @@ func (db *DB) UpdateActivityPhotoDimensions(ctx context.Context, photoID string,
 	return err
 }
 
-// ThumbnailBackfillRow holds data for thumbnail backfill processing.
-type ThumbnailBackfillRow struct {
-	FileID      string // user_files ID of the original media file
-	ParentID    string // photo ID (parent_id in user_files)
-	UserID      string
-	ContentType string
-	FileName    string
+// FileBackfillRow identifies a source file and its activity or photo.
+type FileBackfillRow struct {
+	FileID, ParentID, UserID string
 }
 
-// PhotosWithoutThumb returns user_files media entries with parent_type='photo'
-// that have no corresponding thumb entry in user_files, across ALL users.
-// Used by the admin thumbnail backfill endpoint.
-func (db *DB) PhotosWithoutThumb(ctx context.Context) ([]ThumbnailBackfillRow, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT uf.id, uf.parent_id, uf.user_id, uf.content_type, uf.file_name
-		FROM user_files uf
+const missingThumbnailSQL = `FROM user_files uf
 		WHERE uf.file_type = 'media'
 		  AND uf.parent_type = 'photo'
-		  AND `+ActiveFileSQL+`
+		  AND ` + ActiveFileSQL + `
 		  AND NOT EXISTS (
 			SELECT 1 FROM user_files t
 			WHERE t.parent_type = uf.parent_type
 			  AND t.parent_id = uf.parent_id
 			  AND t.file_type = 'thumb'
 			  AND t.status = 'active'
-		  )
-		ORDER BY uf.created_at
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var result []ThumbnailBackfillRow
-	for rows.Next() {
-		var r ThumbnailBackfillRow
-		if err := rows.Scan(&r.FileID, &r.ParentID, &r.UserID, &r.ContentType, &r.FileName); err != nil {
-			return nil, err
-		}
-		result = append(result, r)
-	}
-	return result, rows.Err()
+		  )`
+
+// PhotosWithoutThumb selects original media across all accounts.
+func (db *DB) PhotosWithoutThumb(ctx context.Context) ([]FileBackfillRow, error) {
+	return CollectWork[FileBackfillRow](ctx, db.Pool, "SELECT uf.id, uf.parent_id, uf.user_id "+missingThumbnailSQL+" ORDER BY uf.created_at")
+}
+
+// ThumbnailPending checks the current registration before reading the image.
+func (db *DB) ThumbnailPending(ctx context.Context, row FileBackfillRow) (bool, error) {
+	var pending bool
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 `+missingThumbnailSQL+`
+		  AND uf.id=$1 AND uf.parent_id=$2 AND uf.user_id=$3)`, row.FileID, row.ParentID, row.UserID).Scan(&pending)
+	return pending, err
 }
 
 // BackfillPhotoRow holds data for pHash backfill processing.
