@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,10 @@ func TestHandlersRegisterJobsIndependentlyOfTheRequest(t *testing.T) {
 			detached := false
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch n := n.(type) {
+				case *ast.CallExpr:
+					if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+						checkDirectOrigin(t, fset, sel.Sel.Name, n)
+					}
 				case *ast.SelectorExpr:
 					if jobInsertFuncs[n.Sel.Name] {
 						inserts = append(inserts, n)
@@ -137,5 +142,23 @@ func TestRecomputeAllTSSStartsRunWhenRequestIsCancelled(t *testing.T) {
 	runLoadJob(t, h, uid)
 	if status := waitForJobEnd(t, pool, resp["job_id"]); status != "completed" {
 		t.Fatalf("job ended as %q, want completed", status)
+	}
+}
+
+// Check literal job types at their registration and start sites as well
+// as the catalogs for lease claims and takeover.
+func checkDirectOrigin(t *testing.T, fset *token.FileSet, method string, call *ast.CallExpr) {
+	index := 2
+	switch method {
+	case "goLocalJob":
+		index = 3
+	case "registerJob", "registerJobGuarded", "goLegacyJob", "goDetachedJob", "goBackfill", "jobContext", "detachedJob", "insertGeodataJob":
+	default:
+		return
+	}
+	if lit, ok := call.Args[index].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		if kind, err := strconv.Unquote(lit.Value); err != nil || database.JobOrigin(kind).Source == 0 {
+			t.Errorf("%s: job %s has no origin", fset.Position(lit.Pos()), lit.Value)
+		}
 	}
 }

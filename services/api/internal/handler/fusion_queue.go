@@ -244,8 +244,12 @@ func (h *Handler) StopPendingTimers() {
 // process and is lost on pod eviction/restart; users.fusion_invalidated_at
 // remains stale in PostgreSQL so the next trigger or queue visit reconciles it
 // (per-replica startup recovery is tracked separately in issue #172).
-func (h *Handler) scheduleFusionQueueCompute(userID string, delay time.Duration) {
+func (h *Handler) scheduleFusionQueueCompute(parent context.Context, userID string, delay time.Duration) {
 	if userID == "" || shutdown.IsClosed() {
+		return
+	}
+	work, ok := h.detachedJob(parent, "", "fusion_queue_compute", userID)
+	if !ok {
 		return
 	}
 	if delay < 0 {
@@ -272,7 +276,7 @@ func (h *Handler) scheduleFusionQueueCompute(userID string, delay time.Duration)
 		delete(h.fusionQueueTimers, userID)
 		h.fusionQueueMu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(work, 30*time.Second)
 		defer cancel()
 		h.MaybeTriggerFusionQueueCompute(ctx, userID)
 	})
@@ -354,7 +358,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 		age := max(state.DBNow.Sub(*state.InvalidatedAt), 0)
 		if age < debounce {
 			remaining := debounce - age + fusionQueueRescheduleSlack
-			h.scheduleFusionQueueCompute(userID, remaining)
+			h.scheduleFusionQueueCompute(ctx, userID, remaining)
 			return false
 		}
 	}
@@ -367,7 +371,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 		return false
 	}
 	if start.RetryIn > 0 {
-		h.scheduleFusionQueueCompute(userID, start.RetryIn+fusionQueueRescheduleSlack)
+		h.scheduleFusionQueueCompute(ctx, userID, start.RetryIn+fusionQueueRescheduleSlack)
 		return false
 	}
 	if start.JobID == "" {
@@ -376,7 +380,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 	jobID := start.JobID
 
 	h.cancelPendingFusionQueueTimer(userID)
-	shutdown.Go("fusion-queue-compute-"+jobID, func(bgCtx context.Context) {
+	h.goLocalJob(ctx, "fusion-queue-compute-"+jobID, jobID, "fusion_queue_compute", userID, func(bgCtx context.Context) {
 		h.runFusionQueueCompute(bgCtx, jobID, userID)
 	})
 	return true
@@ -421,7 +425,7 @@ func (h *Handler) completeFusionJob(jobID string, failed bool, errorText string,
 
 func (h *Handler) completeFusionJobFailed(userID, jobID, errorText string) {
 	suppressNotif := false
-	checkCtx, cancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
+	checkCtx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), fusionNotifyTimeout)
 	recent, err := h.DB.HasRecentJobFailureNotification(checkCtx, userID, "fusion_queue_compute", fusionFailureNotifyWindow)
 	cancel()
 	if err == nil && recent {
@@ -663,7 +667,7 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 	}
 	pending := pass.Pending()
 	slog.Info("fusion queue compute: comparing", "job_id", jobID, "pairs", len(pending), "listed", len(pass.Pairs))
-	h.DB.StartBackgroundJobPhase(ctx, jobID, pass.JobPhase(), int64(len(pending))) //nolint:errcheck
+	h.DB.StartBackgroundJobPhase(dbaccount.System(ctx, dbaccount.Jobs), jobID, pass.JobPhase(), int64(len(pending))) //nolint:errcheck
 
 	comparison := fusionComparison{
 		h:       h,
@@ -675,7 +679,7 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 		},
 		ping: h.DB.Pool.Ping,
 		progress: func(done int) {
-			h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(done)) //nolint:errcheck
+			h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(done)) //nolint:errcheck
 		},
 	}
 	if comparison.compare == nil {
@@ -778,7 +782,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 	// Includes what interrupted passes have stored. The user is notified BEFORE
 	// the job is marked completed, so clients observing completion immediately
 	// see the updated unread count.
-	notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
+	notifCtx, notifCancel := context.WithTimeout(context.WithoutCancel(ctx), fusionNotifyTimeout)
 	totalNewCandidates, err := h.DB.AnnounceNewFusionCandidates(notifCtx, userID, func(tx pgx.Tx, count int) error {
 		const title = "New possible recording groups found"
 		return database.NotifyUserKeyed(notifCtx, tx, userID, "fusion", title, "",
@@ -800,7 +804,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 	})
 
 	if followUpDelay > 0 && ctx.Err() == nil {
-		h.scheduleFusionQueueCompute(userID, followUpDelay)
+		h.scheduleFusionQueueCompute(ctx, userID, followUpDelay)
 	}
 }
 

@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"net/http"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
 // jobInsertTimeout bounds the INSERT of a background job.
@@ -43,4 +46,14 @@ func (h *Handler) registerJobGuarded(ctx context.Context, userID, jobType string
 	insertCtx, cancel := jobInsertContext(ctx)
 	defer cancel()
 	return h.DB.InsertBackgroundJobGuarded(insertCtx, userID, jobType, entityID, entityName, total)
+}
+
+// requireAdminWork checks the route's authority before handing a selection
+// to an independent worker. A restricted caller cannot start an account sweep.
+func (h *Handler) requireAdminWork(w http.ResponseWriter, r *http.Request) bool {
+	if h.DB.Accounts.AllowsAdminWork(r.Context()) {
+		return true
+	}
+	httputil.WriteError(w, http.StatusForbidden, "Forbidden", "admin required", r.URL.Path)
+	return false
 }

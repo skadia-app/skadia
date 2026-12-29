@@ -166,3 +166,9 @@ func Viewer(ctx context.Context) (string, bool) {
 	i := wanted(ctx)
 	return i.account, i.base != "" && !i.login() && !i.system()
 }
+
+// AllowsAdminWork checks the route's authorization before a worker can take
+// over a selection. Restricted accounts cannot inherit this permission.
+func (s *Switch) AllowsAdminWork(ctx context.Context) bool {
+	return !s.Enabled() || wanted(ctx).admin
+}

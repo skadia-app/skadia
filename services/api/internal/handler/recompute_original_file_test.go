@@ -149,7 +149,7 @@ func TestRecomputeMultisportDevicesContinuesAfterFailedLeg(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID)
 	})
-	h.runMultisportRecompute(jobID, parent, userID, children, map[string]bool{"devices": true})
+	h.runMultisportRecompute(t.Context(), jobID, parent, userID, children, map[string]bool{"devices": true})
 
 	var status string
 	var failures, progress int

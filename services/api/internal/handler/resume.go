@@ -259,13 +259,13 @@ func (h *Handler) processSegmentRecalculationActivity(ctx context.Context, claim
 	h.refreshOrFinishSegmentRecalculation(ctx, claim)
 }
 
-// endingContext is for a short statement that ends a piece of work. It still
-// runs while the process is stopping, so that no other worker has to wait for
-// the claim to expire.
 func segmentComparison(ctx context.Context) context.Context {
 	return dbaccount.System(ctx, database.JobOrigin("segment_recalculation").Purpose)
 }
 
+// endingContext is for a short statement that ends a piece of work. It still
+// runs while the process is stopping, so that no other worker has to wait for
+// the claim to expire.
 func endingContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
@@ -297,7 +297,7 @@ func (h *Handler) refreshOrFinishSegmentRecalculation(ctx context.Context, claim
 	}
 	refreshCtx, cancel := context.WithTimeout(ctx, database.SegmentRecalculationFinishTimeout)
 	defer cancel()
-	if err := h.DB.RefreshSegmentResultsFully(segmentComparison(refreshCtx), claim.SegmentID); err != nil {
+	if err := h.DB.RefreshSegmentResultsFully(refreshCtx, claim.SegmentID); err != nil {
 		slog.Warn("segment recalculation run: refresh of the segment failed", "segment_id", claim.SegmentID, "error", err)
 	}
 }
@@ -325,7 +325,7 @@ func (h *Handler) finishAbandonedSegmentRecalculations(ctx context.Context) {
 func (h *Handler) finishSegmentRecalculation(ctx context.Context, finish database.SegmentRecalculationFinish) bool {
 	refreshCtx, cancel := context.WithTimeout(ctx, database.SegmentRecalculationFinishTimeout)
 	defer cancel()
-	refreshErr := h.DB.RefreshSegmentResultsFully(segmentComparison(refreshCtx), finish.SegmentID)
+	refreshErr := h.DB.RefreshSegmentResultsFully(refreshCtx, finish.SegmentID)
 	if refreshErr != nil {
 		giveUp := finish.GiveUp && ctx.Err() == nil
 		slog.Warn("segment recalculation run: refresh of the segment failed",
@@ -385,15 +385,39 @@ func bestEffortsCheckpointFromJob(job database.BackgroundJob) allUsersBestEffort
 	return checkpoint
 }
 
-// goLegacyJob uses the same source on the initial run and on takeover.
-// The caller has either registered the row or loaded it with the owner and type.
-func (h *Handler) goLegacyJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
+// jobContext uses the same source on the initial run and on takeover.
+// An empty id means there is no background_jobs row to end on refusal.
+func (h *Handler) jobContext(parent context.Context, id, kind, owner string) (context.Context, bool) {
 	ctx, err := database.JobOrigin(kind).Bind(parent, h.DB.Accounts, owner)
-	if err != nil {
+	if err != nil && id != "" {
 		h.failUnresumableJob(id)
-		return
 	}
-	tasks.GoJobContext(ctx, id, run)
+	return ctx, err == nil
+}
+
+// detachedJob keeps the caller's identity and restrictions, but leaves the
+// run independent of the request and of shutdown registration.
+func (h *Handler) detachedJob(parent context.Context, id, kind, owner string) (context.Context, bool) {
+	work, ok := h.jobContext(parent, id, kind, owner)
+	return dbaccount.InheritWork(context.Background(), work), ok
+}
+
+func (h *Handler) goDetachedJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
+	if ctx, ok := h.detachedJob(parent, id, kind, owner); ok {
+		go run(ctx)
+	}
+}
+
+func (h *Handler) goLegacyJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
+	if work, ok := h.jobContext(parent, id, kind, owner); ok {
+		tasks.GoJobContext(work, id, run)
+	}
+}
+
+func (h *Handler) goLocalJob(parent context.Context, name, id, kind, owner string, run func(context.Context)) {
+	if work, ok := h.jobContext(parent, id, kind, owner); ok {
+		shutdown.Go(name, func(ctx context.Context) { run(dbaccount.InheritWork(ctx, work)) })
+	}
 }
 
 func (h *Handler) resumeBestEffortsRecalc(job database.BackgroundJob) {

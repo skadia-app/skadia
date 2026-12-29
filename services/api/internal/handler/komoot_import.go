@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
@@ -222,6 +223,10 @@ func (h *Handler) KomootScan(w http.ResponseWriter, r *http.Request) {
 //
 // POST /api/v1/import/komoot/start
 func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
+	h.startKomootImport(w, r, komoot.Login)
+}
+
+func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, login func(context.Context, string, string) (*komoot.Client, error)) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
@@ -276,28 +281,28 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 	deleteCredentialsAfter := shouldDeleteKomootCredentialsAfterImport(req, creds)
 
 	// Run async
-	go func() {
+	h.goDetachedJob(r.Context(), jobID, "komoot_import", userID, func(bgCtx context.Context) {
+		jobs := dbaccount.System(bgCtx, dbaccount.Jobs)
 		defer func() {
 			if rec := recover(); rec != nil {
 				slog.Error("komoot import: panic", "job_id", jobID, "panic", rec)
-				_ = h.DB.FailBackgroundJob(context.Background(), jobID)
+				_ = h.DB.FailBackgroundJob(jobs, jobID)
 				// Ensure credentials are deleted even on panic
 				if deleteCredentialsAfter {
-					if delErr := h.DB.DeleteKomootCredentials(context.Background(), userID); delErr != nil {
+					if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
 						slog.Error("komoot import: delete credentials on panic failed", "job_id", jobID, "error", delErr)
 					}
 				}
 			}
 		}()
-		bgCtx := context.Background()
-		client, err := komoot.Login(bgCtx, creds.Email, password)
+		client, err := login(bgCtx, creds.Email, password)
 		if err != nil {
 			slog.Error("komoot import: login failed", "job_id", jobID, "error", err)
-			_ = h.DB.FailBackgroundJob(bgCtx, jobID)
+			_ = h.DB.FailBackgroundJob(jobs, jobID)
 			return
 		}
 
-		_ = h.DB.UpdateBackgroundJobPhase(bgCtx, jobID, "import")
+		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "import")
 
 		params := komoot.KomootImportParams{
 			DB:            h.DB,
@@ -308,7 +313,7 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			TourIDs:       req.TourIDs,
 			Options:       options,
 			OnProgress: func(current, total int, msg string) {
-				updateKomootImportProgress(bgCtx, h.DB, jobID, current, total)
+				updateKomootImportProgress(jobs, h.DB, jobID, current, total)
 				slog.Debug("komoot import progress", "job_id", jobID, "current", current, "total", total, "msg", msg)
 			},
 		}
@@ -370,7 +375,7 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if err := h.finishKomootImport(bgCtx, userID, jobID, report); err != nil {
+		if err := h.finishKomootImport(jobs, userID, jobID, report); err != nil {
 			slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
 		}
 
@@ -379,7 +384,7 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 			"errors", len(report.Errors),
 			"tour_activity_map_size", len(tourActivityMap),
 		)
-	}()
+	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }

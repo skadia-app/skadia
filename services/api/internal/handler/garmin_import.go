@@ -28,6 +28,7 @@ func (h *Handler) buildGarminRegistry() *garmin.ImportRegistry {
 func (h *Handler) garminJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
 		label:                "garmin",
+		kind:                 "garmin_import",
 		createJob:            h.DB.CreateGarminImportJob,
 		failJob:              h.DB.FailGarminImportJob,
 		completeJob:          h.DB.CompleteGarminImportJob,
@@ -67,7 +68,7 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 	h.startImportAsync(w, r, start.userID, start.sourcePath, start.isTemp, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &garmin.DirSource{DirSource: source}
-			params := newImportParams[garmin.ExportSource](h, cb, "garmin import", start.userID, jobID, src)
+			params := newImportParams[garmin.ExportSource](ctx, h, cb, "garmin import", start.userID, jobID, src)
 			params.Options = start.options
 			h.runGarminImport(ctx, cb, "garmin import", start.modules, params)
 		},
@@ -95,7 +96,7 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &garmin.DirSource{DirSource: source}
 			modules := availableModules(h.buildGarminRegistry().Detect(src))
-			params := newImportParams[garmin.ExportSource](h, cb, "garmin import (zip)", userID, jobID, src)
+			params := newImportParams[garmin.ExportSource](ctx, h, cb, "garmin import (zip)", userID, jobID, src)
 			h.runGarminImport(ctx, cb, "garmin import (zip)", modules, params)
 		},
 	)

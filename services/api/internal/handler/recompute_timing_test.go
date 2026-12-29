@@ -342,7 +342,7 @@ func TestRecomputeTimingMultisportPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.runMultisportRecompute(job, parent, user, children, map[string]bool{"metrics": true, "streams": true})
+	h.runMultisportRecompute(t.Context(), job, parent, user, children, map[string]bool{"metrics": true, "streams": true})
 	var partial int
 	if err := h.DB.Pool.QueryRow(ctx, `SELECT (metadata->'params'->'skipped_stages'->>'streams')::int FROM background_jobs WHERE id=$1`, job).Scan(&partial); err != nil || partial != 2 {
 		t.Fatalf("missing partial stages %d: %v", partial, err)
@@ -517,7 +517,7 @@ func TestRecomputeManualMultisportKeepsValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.runMultisportRecompute(job, id, f.userID, nil, map[string]bool{"metrics": true})
+	f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, map[string]bool{"metrics": true})
 	var status string
 	if err := f.pool.QueryRow(ctx, "SELECT status FROM background_jobs WHERE id=$1", job).Scan(&status); err != nil || status != "completed" {
 		t.Fatalf("single: status=%s err=%v", status, err)
@@ -552,7 +552,7 @@ func TestRecomputeManualMultisportReportsSkippedStages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.h.runMultisportRecompute(job, id, f.userID, nil, scope)
+			f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, scope)
 			var status string
 			var rawParams []byte
 			if err := f.pool.QueryRow(ctx, `SELECT status, metadata->'params' FROM background_jobs WHERE id=$1`, job).Scan(&status, &rawParams); err != nil || status != "completed" {

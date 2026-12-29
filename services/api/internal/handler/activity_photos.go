@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -29,7 +30,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
@@ -468,13 +468,13 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	shutdown.Go("photo-previews-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-previews-recompute", jobID, "photo_preview_recompute", userID, func(ctx context.Context) {
 		fixed := int64(0)
 		for i, photo := range photos {
 			if ctx.Err() != nil {
 				break
 			}
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 
 			// Skip if preview already exists in ShadowFS.
 			var exists bool
@@ -532,7 +532,7 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 			}
 			fixed++
 		}
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 		slog.Info("recompute previews done", "fixed", fixed, "total", len(photos))
 	})
 
@@ -566,13 +566,13 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	shutdown.Go("photo-thumbs-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-thumbs-recompute", jobID, "photo_thumb_recompute", userID, func(ctx context.Context) {
 		fixed := int64(0)
 		for i, photo := range photos {
 			if ctx.Err() != nil {
 				break
 			}
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 
 			// Skip if thumb already exists in ShadowFS.
 			var exists bool
@@ -630,7 +630,7 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 			}
 			fixed++
 		}
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 		slog.Info("recompute thumbs done", "fixed", fixed, "total", len(photos))
 	})
 
@@ -669,7 +669,7 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	shutdown.Go("photo-embeddings-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-embeddings-recompute", jobID, "photo_embed_backfill", userID, func(ctx context.Context) {
 		published := int64(0)
 		anyFailed := false
 
@@ -691,10 +691,10 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			published++
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, published)
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, published)
 		}
 
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, anyFailed, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, anyFailed, "")
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{

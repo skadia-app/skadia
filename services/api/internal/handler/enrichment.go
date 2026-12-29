@@ -18,12 +18,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // GetGeoTags returns geo tags for an activity.
@@ -60,14 +60,20 @@ func (h *Handler) BackfillWeather(w http.ResponseWriter, r *http.Request) {
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	h.goBackfill(r.Context(), jobID, "weather_backfill", userID, func(ctx context.Context) error {
+		return h.runWeatherBackfill(ctx, userID, jobID)
+	})
+}
+
+func (h *Handler) goBackfill(parent context.Context, id, kind, owner string, run func(context.Context) error) {
+	h.goDetachedJob(parent, id, kind, owner, func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
-		if err := h.runWeatherBackfill(ctx, userID, jobID); err != nil {
-			slog.Warn("weather backfill failed", "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		if err := run(ctx); err != nil {
+			slog.Warn("backfill failed", "kind", kind, "job_id", id, "error", err)
+			_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), id, true, publicerr.Text(err))
 		}
-	}()
+	})
 }
 
 func (h *Handler) runWeatherBackfill(ctx context.Context, userID, jobID string) error {
@@ -75,7 +81,7 @@ func (h *Handler) runWeatherBackfill(ctx context.Context, userID, jobID string) 
 	if err != nil {
 		return fmt.Errorf("get weather candidates: %w", err)
 	}
-	_ = h.DB.ResetBackgroundJobProgress(ctx, jobID, int64(len(ids)))
+	_ = h.DB.ResetBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(len(ids)))
 	var failed int
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -85,12 +91,12 @@ func (h *Handler) runWeatherBackfill(ctx context.Context, userID, jobID string) 
 			slog.Warn("weather backfill failed", "activity_id", id, "error", err)
 			failed++
 		}
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+		_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 	}
 	if failed != 0 {
 		return fmt.Errorf("weather backfill failed for %d activities", failed)
 	}
-	return h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	return h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 }
 
 func (h *Handler) backfillWeatherActivity(ctx context.Context, userID, id string) error {
@@ -137,7 +143,7 @@ func (h *Handler) BackfillEnrichment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tasks.GoJob(jobID, func(ctx context.Context) {
+	h.goLegacyJob(r.Context(), jobID, "enrichment_backfill", userID, func(ctx context.Context) {
 		h.runEnrichmentBackfill(ctx, userID, jobID, activities)
 	})
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "enrichment backfill started", "job_id": jobID})
@@ -194,7 +200,7 @@ func (h *Handler) backfillActivities(ctx context.Context, userID, jobID string, 
 			failed++
 			slog.Warn("enrichment backfill failed", "activity_id", id, "error", err)
 		}
-		if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)); err != nil {
+		if err := h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1)); err != nil {
 			return fmt.Errorf("update enrichment backfill progress: %w", err)
 		}
 	}
@@ -607,22 +613,9 @@ func (h *Handler) GeocodingBackfill(w http.ResponseWriter, r *http.Request) {
 		"total":  total,
 	})
 
-	// TODO(shutdown-ctx): The Handler struct has no central shutdownCtx today
-	// (every other backfill in this package uses context.Background() the same
-	// way — see weather_backfill, sport_conflict, recompute, training_zones).
-	// Introducing a shared shutdownCtx is a cross-cutting change that belongs
-	// into a separate refactor touching Handler/health.go plus all backfills.
-	// For now we continue with context.Background() + 30 min hard timeout,
-	// matching existing peers. Settings-change-driven early termination (#32)
-	// is handled explicitly in runGeocodingBackfill below.
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		if err := h.runGeocodingBackfill(ctx, userID, jobID, candidates); err != nil {
-			slog.Warn("geocoding backfill failed", "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
-		}
-	}()
+	h.goBackfill(r.Context(), jobID, "geocoding_backfill", userID, func(ctx context.Context) error {
+		return h.runGeocodingBackfill(ctx, userID, jobID, candidates)
+	})
 }
 
 // geocodingBackfillSettingsCheckEvery controls how often the goroutine re-reads
@@ -683,7 +676,7 @@ func (h *Handler) runGeocodingBackfill(ctx context.Context, userID, jobID string
 				// frontend to surface a user-recoverable warning toast instead
 				// of a generic error. Keep the human-readable suffix for logs
 				// and direct DB inspection.
-				return h.DB.CompleteBackgroundJob(ctx, jobID, true,
+				return h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, true,
 					"[provider_disabled] Abgebrochen: Provider deaktiviert")
 			} else {
 				settings = cur
@@ -715,14 +708,14 @@ func (h *Handler) runGeocodingBackfill(ctx context.Context, userID, jobID string
 		// Progress every 10 iterations + at the very end so small jobs
 		// (< 10 items) also reach 100% in the UI.
 		if (i+1)%10 == 0 || i+1 == len(candidates) {
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 		}
 	}
 
 	slog.Info("geocoding backfill complete",
 		"job_id", jobID, "user_id", userID,
 		"total", len(candidates), "filled", filled, "skipped", skipped, "failed", failed)
-	return h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	return h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 }
 
 // GetEnrichmentSettings returns the user's enrichment settings.

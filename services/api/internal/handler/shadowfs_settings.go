@@ -17,7 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // allowedFileTypes mirrors shadowfs.UserFacingFileTypes (canonical source).
@@ -489,7 +488,7 @@ func (h *Handler) ExecuteFileRename(w http.ResponseWriter, r *http.Request) {
 	// The job exists: start its run before anything else can go wrong. The
 	// actual rename work runs in background via shutdown.Go for
 	// graceful-shutdown awareness.
-	shutdown.Go("rename-execute:"+userID+":"+fileType, func(bgCtx context.Context) {
+	h.goLocalJob(ctx, "rename-execute:"+userID+":"+fileType, jobID, renameJobType, userID, func(bgCtx context.Context) {
 		h.executeFileRenameBackground(bgCtx, userID, fileType, basePath, jobID, schemaSnapshot, libraryDirSnapshot)
 	})
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -620,7 +619,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	// Safety net: clear any leftover is_renaming flags on exit (crash recovery).
 	// Uses detached context so the reset fires even during graceful shutdown (R2 HIGH #1).
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, clearErr := h.DB.Pool.Exec(cleanupCtx,
 			`UPDATE user_files SET is_renaming = false

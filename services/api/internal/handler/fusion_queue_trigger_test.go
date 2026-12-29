@@ -510,7 +510,7 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 	h.StopPendingTimers()
 
 	// After StopPendingTimers, scheduling new timers must be ignored.
-	h.scheduleFusionQueueCompute(userID, 10*time.Millisecond)
+	h.scheduleFusionQueueCompute(ctx, userID, 10*time.Millisecond)
 	h.fusionQueueMu.Lock()
 	remainingTimers := len(h.fusionQueueTimers)
 	h.fusionQueueMu.Unlock()

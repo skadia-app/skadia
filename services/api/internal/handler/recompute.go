@@ -86,8 +86,8 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A client disconnect must not cancel the job.
-	go func() {
-		ctx := context.Background()
+	h.goDetachedJob(r.Context(), jobID, "activity_recompute", userID, func(ctx context.Context) {
+		jobs := dbaccount.System(ctx, dbaccount.Jobs)
 		run := activityRecompute{h: h, activityID: id, userID: userID}
 		if err := run.execute(ctx, scope, smoothWindow); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
@@ -96,7 +96,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 					MessageCode: "jobs.recorderConfigured", StatusCode: "failed",
 				})
 			}
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "recompute failed")
+			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, "recompute failed")
 			return
 		}
 		if len(run.skipped) > 0 {
@@ -107,9 +107,9 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{Params: params})
 		}
 		slog.Info("reprocess: activity updated", "id", id)
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
-	}()
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
+	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"status": "running",
@@ -173,12 +173,14 @@ func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	go h.runMultisportRecompute(jobID, id, userID, children, scope)
+	h.goDetachedJob(r.Context(), jobID, "recompute_multisport", userID, func(ctx context.Context) {
+		h.runMultisportRecompute(ctx, jobID, id, userID, children, scope)
+	})
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }
 
-func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, children []model.Activity, scope map[string]bool) {
-	ctx := context.Background()
+func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, userID string, children []model.Activity, scope map[string]bool) {
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
 	failures := 0
 	var partial partialRecomputes
 	defer func() {
@@ -193,7 +195,7 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 		if len(meta.Params) > 0 {
 			h.setBackgroundJobI18nMetadata(ctx, jobID, meta)
 		}
-		if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
+		if err := h.DB.CompleteBackgroundJob(jobs, jobID, failures > 0, message); err != nil {
 			slog.Error("complete multisport recompute", "error", err)
 		}
 	}()
@@ -207,24 +209,24 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 	flags := buildRecomputeScopeFlags(scope)
 	titlesOnly := flags.autoTitleOnly()
 	if titlesOnly {
-		_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Multisport")
+		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "Multisport")
 		refreshParentTitle()
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
 	}
 
 	// Count failures independently so a failed leg never skips later ones.
 	for i := range children {
 		child := &children[i]
-		_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
+		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
 		if titlesOnly {
 			if err := h.refreshRecomputeTitle(ctx, child.UserID, child.ID); err != nil {
 				failures++
 				slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 			}
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+2))
+			_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(i+2))
 			continue
 		}
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(i))
 		run := activityRecompute{h: h, activityID: child.ID, userID: child.UserID}
 		if err := run.execute(ctx, scope, 0); err != nil {
 			failures++
@@ -238,11 +240,11 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 		return
 	}
 	if recomputeDevicesOnly(scope) {
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)+1))
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(len(children)+1))
 		return
 	}
-	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
-	_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
+	_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "Zusammenfassen")
+	_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(len(children)))
 	aggregated, aggrErr := h.DB.AggregateParentMetrics(ctx, parentID)
 	if aggrErr == nil && !aggregated && flags.doMetrics {
 		// A manual entry without legs only carries its own values.

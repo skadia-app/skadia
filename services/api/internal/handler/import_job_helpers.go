@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -20,6 +21,7 @@ import (
 type importJobCallbacks struct {
 	// label is used in log messages, e.g. "garmin" or "strava".
 	label string
+	kind  string
 	// createJob inserts a new import job row and returns the job UUID.
 	createJob func(ctx context.Context, userID, sourcePath string) (string, error)
 	// failJob marks a job as failed with all diagnostics up to the fatal error.
@@ -54,6 +56,12 @@ func (h *Handler) startImportAsync(
 		return
 	}
 	finish := func() { defer source.Close(); _ = source.RemoveUpload() }
+	ctx, ok := h.detachedJob(r.Context(), "", cb.kind, userID)
+	if !ok {
+		finish()
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create import job", r.URL.Path)
+		return
+	}
 	jobID, err := cb.createJob(r.Context(), userID, sourcePath)
 	if err != nil {
 		slog.Error("create "+cb.label+" import job failed", "reason", importdiag.LogReason(err))
@@ -64,7 +72,7 @@ func (h *Handler) startImportAsync(
 
 	go func() {
 		defer finish()
-		runFn(context.Background(), jobID, source)
+		runFn(ctx, jobID, source)
 	}()
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
@@ -72,18 +80,19 @@ func (h *Handler) startImportAsync(
 
 // makeProgressCallbacks builds the OnProgress / OnModuleComplete funcs used inside
 // ImportParams, wired to the correct DB update methods via cb.
-func makeProgressCallbacks(cb importJobCallbacks, logTag, jobID string) (
+func makeProgressCallbacks(ctx context.Context, cb importJobCallbacks, logTag, jobID string) (
 	onProgress func(current, total int, msg string),
 	onModuleComplete func(completed, total int, name string),
 ) {
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
 	onProgress = func(current, total int, msg string) {
 		progressMsg := importdiag.Progress(current, total, msg)
-		if err := cb.updateCurrentModule(context.Background(), jobID, progressMsg); err != nil {
+		if err := cb.updateCurrentModule(jobs, jobID, progressMsg); err != nil {
 			slog.Warn(logTag+": update current module failed", "job_id", jobID, "reason", importdiag.LogReason(err))
 		}
 	}
 	onModuleComplete = func(completed, total int, _ string) {
-		if err := cb.updateModuleProgress(context.Background(), jobID, completed, total); err != nil {
+		if err := cb.updateModuleProgress(jobs, jobID, completed, total); err != nil {
 			slog.Warn(logTag+": update module progress failed", "job_id", jobID, "reason", importdiag.LogReason(err))
 		}
 	}
@@ -95,7 +104,7 @@ func makeProgressCallbacks(cb importJobCallbacks, logTag, jobID string) (
 // report ends with the terminal failure, after any earlier errors. A run with
 // errors that achieved nothing is a failed job as well.
 func (cb importJobCallbacks) finish(ctx context.Context, jobID string, report importutil.RunReport, runErr error) bool {
-	ctx = context.WithoutCancel(ctx)
+	ctx = dbaccount.System(context.WithoutCancel(ctx), dbaccount.Jobs)
 	var err error
 	if runErr != nil {
 		errs := report.Errors
@@ -285,8 +294,8 @@ func (h *Handler) readImportStart(w http.ResponseWriter, r *http.Request) (start
 
 // newImportParams returns the parameters of an account import run that reports
 // its progress to the job.
-func newImportParams[S any](h *Handler, cb importJobCallbacks, logTag, userID, jobID string, src S) importutil.ImportParams[S] {
-	onProgress, onModuleComplete := makeProgressCallbacks(cb, logTag, jobID)
+func newImportParams[S any](ctx context.Context, h *Handler, cb importJobCallbacks, logTag, userID, jobID string, src S) importutil.ImportParams[S] {
+	onProgress, onModuleComplete := makeProgressCallbacks(ctx, cb, logTag, jobID)
 	return importutil.ImportParams[S]{
 		Source:           src,
 		UserID:           userID,
