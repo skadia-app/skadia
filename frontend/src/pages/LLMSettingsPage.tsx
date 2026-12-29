@@ -1,7 +1,9 @@
 import { useId, useState } from 'react'
 import { EvaluationSummary, failedCasesFromReport, type LLMOperations, useLLMOperations } from './LLMEvaluation'
 import Toggle from '@/components/Toggle'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import LLMModelFields, { CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX } from './llm-settings/LLMModelFields'
+import OcrPromptsSection from './llm-settings/OcrPromptsSection'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
@@ -18,9 +20,7 @@ import {
   type LLMAPIKeyState,
   type ReasoningEffort,
 } from '@/api/llmSettings'
-import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
 import LLMWriteTrustLimit from '@/components/LLMWriteTrustLimit'
-import type { EnrichmentSettings } from '@/api/types'
 
 const ROLE_ORDER = ['tool_agent', 'document_extract', 'markdown_extract', 'vision']
 const MANAGED_ROLE_KEYS = new Set(ROLE_ORDER)
@@ -191,9 +191,6 @@ function getPreset(id: ProviderPresetId): ProviderPreset {
   return PRESETS_BY_ID.get(id) ?? PROVIDER_PRESETS[1]
 }
 
-const CONTEXT_WINDOW_MIN = 1024
-const CONTEXT_WINDOW_MAX = 2000000
-
 function contextWindowToInput(value?: number | null): string {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
 }
@@ -314,69 +311,6 @@ function llmTestWarning(result: LLMTestResult, t: TFunction): string | null {
     default:
       return result.warning?.trim() || null
   }
-}
-
-function OcrPromptsSection() {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const [localPrompts, setLocalPrompts] = useState<Record<string, string>>({})
-
-  const { data: settings } = useQuery({
-    queryKey: ['enrichment-settings'],
-    queryFn: fetchEnrichmentSettings,
-  })
-
-  const mut = useMutation({
-    mutationFn: (patch: Partial<EnrichmentSettings>) => updateEnrichmentSettings(patch),
-    onSuccess: updated => queryClient.setQueryData(['enrichment-settings'], updated),
-  })
-
-  if (!settings) return null
-
-  const fields = [
-    { key: 'ocr_invoice_prompt' as const, label: t('llmSettings.ocr.invoice') },
-    { key: 'ocr_gear_prompt' as const, label: t('llmSettings.ocr.gearDocuments') },
-  ]
-
-  return (
-    <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
-      <div>
-        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('llmSettings.ocr.title')}</h2>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('llmSettings.ocr.description')}</p>
-      </div>
-      {fields.map(({ key, label }) => (
-        <div key={key} className="space-y-2">
-          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</h3>
-          <textarea
-            value={localPrompts[key] ?? settings[key] ?? ''}
-            placeholder={t('llmSettings.ocr.placeholder')}
-            onChange={e => setLocalPrompts(prev => ({ ...prev, [key]: e.target.value }))}
-            onBlur={e => {
-              const val = e.target.value || null
-              if (val !== (settings[key] ?? null)) {
-                mut.mutate({ [key]: val })
-              }
-              setLocalPrompts(prev => {
-                const next = { ...prev }
-                delete next[key]
-                return next
-              })
-            }}
-            rows={6}
-            className="w-full text-sm font-mono bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg p-3 resize-y text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-          />
-          {settings[key] && (
-            <button
-              onClick={() => mut.mutate({ [key]: null })}
-              className="cursor-pointer text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 transition-colors"
-            >
-              {t('settings.adminSystem.actions.reset')}
-            </button>
-          )}
-        </div>
-      ))}
-    </section>
-  )
 }
 
 interface Draft {
@@ -1187,103 +1121,20 @@ function LLMConfigCard({
           )}
 
           {needsURL && (
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                  {t('llmSettings.fields.model')}
-                </label>
-                {discoveredModels.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setUseModelDropdown(v => !v)}
-                    className="cursor-pointer text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
-                  >
-                    {useModelDropdown ? t('llmSettings.models.manualInput') : t('llmSettings.models.chooseFromList')}
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2 mt-1">
-                {useModelDropdown && discoveredModels.length > 0 ? (
-                  <select
-                    value={modelName}
-                    aria-label={t('llmSettings.fields.model')}
-                    onChange={e => edit({ modelName: e.target.value })}
-                    className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-                  >
-                    <option value="">{t('llmSettings.fields.selectModel')}</option>
-                    {modelName && !discoveredModels.some(m => m.name === modelName) && (
-                      <option value={modelName}>{modelName}</option>
-                    )}
-                    {discoveredModels.map(m => (
-                      <option key={m.name} value={m.name}>
-                        {m.display_name ? `${m.display_name} (${m.name})` : m.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={modelName}
-                    aria-label={t('llmSettings.fields.model')}
-                    onChange={e => edit({ modelName: e.target.value })}
-                    placeholder={preset.modelPlaceholder}
-                    className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={loadModels}
-                  disabled={isLoadingModels || !apiBase.trim()}
-                  className="cursor-pointer px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                >
-                  {isLoadingModels ? t('common.loading') : t('llmSettings.actions.loadModels')}
-                </button>
-              </div>
-              {modelLoadError && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{modelLoadError}</p>}
-            </div>
-          )}
-
-          {needsURL && (
-            <div>
-              <label
-                htmlFor={contextWindowInputID}
-                className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide"
-              >
-                {t('llmSettings.fields.contextWindow')}
-              </label>
-              <input
-                id={contextWindowInputID}
-                type="number"
-                min={CONTEXT_WINDOW_MIN}
-                max={CONTEXT_WINDOW_MAX}
-                step={1024}
-                value={contextWindow}
-                onChange={e => edit({ contextWindow: e.target.value })}
-                placeholder={t('llmSettings.fields.contextWindowPlaceholder')}
-                className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-              />
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                {t('llmSettings.fields.contextWindowHint')}
-              </p>
-            </div>
-          )}
-
-          {needsURL && backend !== 'anthropic' && (
-            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
-              {t('llmSettings.run.effort')}
-              <select
-                value={effort ?? ''}
-                onChange={event => edit({ effort: (event.target.value || null) as ReasoningEffort })}
-                className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-              >
-                <option value="">{t('llmSettings.run.default')}</option>
-                {['low', 'medium', 'high'].map(level => (
-                  <option key={level} value={level}>
-                    {t(`llmSettings.run.${level}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <LLMModelFields
+              values={{ modelName, contextWindow, effort }}
+              onChange={edit}
+              contextWindowInputID={contextWindowInputID}
+              showReasoningEffort={backend !== 'anthropic'}
+              modelPlaceholder={preset.modelPlaceholder}
+              discoveredModels={discoveredModels}
+              useModelDropdown={useModelDropdown}
+              onToggleModelDropdown={() => setUseModelDropdown(v => !v)}
+              onLoadModels={loadModels}
+              isLoadingModels={isLoadingModels}
+              canLoadModels={!!apiBase.trim()}
+              modelLoadError={modelLoadError}
+            />
           )}
           {needsURL && (
             <div>
