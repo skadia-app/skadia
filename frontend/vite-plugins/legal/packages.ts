@@ -109,6 +109,24 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
         value: read(legal, 'basemaps.txt', '74f975cfedd168098c43b5cfd6e587e40604684c4ffcec3e90d24b3b09c061b0'),
       })
     }
+    // The distributed parser omits the license from the matching upstream tag.
+    if (name === 'saxes') {
+      requireEvidence(pkgVersion === '6.0.0' && roots.get(key)?.has('saxes.js'), name)
+      checkReviewed(
+        name,
+        {
+          license: 'ISC',
+          files: {},
+          reason: 'License at v6.0.0, including the original parser notice.',
+          hash: 'd00e2ba27ed7d6ac961d03ff14d6b8c0eb5bf063ed2c996c22c6df06ac121423',
+        },
+        { license, files, entry: read(pkg, 'saxes.js') },
+      )
+      files.push({
+        label: 'LICENSE',
+        value: read(legal, 'saxes.txt', '0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e'),
+      })
+    }
     const id = catalog.add({ name, version: pkgVersion, license, kind: 'package' }, pin.integrity, files)
     for (const part of rule?.parts ?? []) {
       const texts = Object.entries(part.texts).map(([label, hash]) => ({
