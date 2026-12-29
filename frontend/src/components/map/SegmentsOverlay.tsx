@@ -105,9 +105,17 @@ interface SegmentsOverlayProps {
   filters?: Partial<SegmentsOverlayFilters>
   colorConfig?: Partial<SegmentColorConfig>
   styleVersion?: number
+  interactive?: boolean
 }
 
-export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersion }: SegmentsOverlayProps) {
+export function SegmentsOverlay({
+  map,
+  enabled,
+  filters,
+  colorConfig,
+  styleVersion,
+  interactive = true,
+}: SegmentsOverlayProps) {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const popupRef = useRef<maplibregl.Popup | null>(null)
@@ -544,6 +552,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
     // this overlay does not cover them.
     enforceRouteLayersOnTop(map)
 
+    if (!interactive) return cleanup
     // Hover tooltip.
     const popup = new maplibregl.Popup({
       closeButton: false,
@@ -659,7 +668,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       map.off('click', checkpointLineLayerId, onClickLine)
       cleanup()
     }
-  }, [map, enabled, segmentData, navigate, styleVersion, filters, colorConfig, t]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [map, enabled, segmentData, navigate, styleVersion, filters, colorConfig, t, interactive]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return null
 }

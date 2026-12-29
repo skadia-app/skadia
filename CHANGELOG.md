@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- The map ruler measures distances and bearings across multiple points, along paths or in a straight line. Explore the elevation profile or close the line to measure perimeter and area. You can pause route planning to measure and keep the result visible as you continue planning.
 - Extend either end of a segment along its original activity. Choose where to join the recording and preview the connecting line before applying the change.
 - Segment owners can choose a passage from one of their rides, adjust it on the elevation profile and use it as the new course. The original activity stays unchanged. The list is available through `GET /api/v1/segments/{id}/course-activities`.
 - Filter activity trends and period comparisons in chat by title, tag, gear or distance. Both periods use the same filters.

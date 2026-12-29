@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
@@ -11,6 +11,7 @@ import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
+import { updateMeasurementAccount } from '@/lib/measurementSession'
 import { resetAuthSession } from '@/lib/authSession'
 import type { StoredViewport } from '@/lib/mapViewport'
 import { UserProvider } from '@/providers/UserProvider'
@@ -56,6 +57,7 @@ function makeMap() {
     emit(event: string, data = {}) {
       act(() => handlers.get(event)?.forEach(handler => handler(data)))
     },
+    doubleClickZoom: { enable: vi.fn(), disable: vi.fn() },
     addControl: vi.fn(),
     setMissingStyleImageResolver: vi.fn(),
     isStyleLoaded: () => true,
@@ -149,6 +151,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
       unobserve() {}
     },
   )
+  updateMeasurementAccount(profile.user_id, false)
   mapOptions = null
   let serverViewport: StoredViewport = { center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }
   localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true }))
@@ -176,6 +179,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
       if (options?.method === 'PUT') serverViewport = options.body as StoredViewport
       return serverViewport as T
     }
+    if (path === '/routing/profiles') return { profiles: [] } as T
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
     if (path === '/tags' && withPin) return [pin] as T
@@ -208,6 +212,8 @@ afterEach(() => {
   vi.useRealTimers()
   cleanup()
   resetAuthSession()
+  updateMeasurementAccount(null, true)
+  sessionStorage.clear()
   localStorage.clear()
   vi.unstubAllGlobals()
   vi.resetAllMocks()
@@ -523,4 +529,117 @@ it('opens only at single-finger release, dismisses stale track details and prese
   touch('touchend', 1710)
   fireEvent.click(canvas)
   expect(tap).toHaveBeenCalledTimes(1)
+})
+
+function rulerPoints() {
+  const data = map.getSource('ruler-confirmed')?.setData.mock.calls.at(-1)?.[0]
+  return data?.features
+    .filter((f: GeoJSON.Feature) => f.geometry.type === 'Point')
+    .map((f: GeoJSON.Feature<GeoJSON.Point>) => f.geometry.coordinates)
+}
+
+function closeRuler() {
+  const panel = screen.getByRole('region', { name: i18n.t('map.ruler.title') })
+  fireEvent.click(within(panel).getByTitle(i18n.t('common.close')))
+}
+
+it('keeps planner and ruler keyboard history independent and leaves the measurement passive', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
+  const click = { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } }
+  map.emit('click', click)
+  const waypoints = () => map.getSource('route-planner-waypoints-source')?.setData.mock.calls.at(-1)?.[0].features
+  expect(waypoints()).toHaveLength(1)
+  fireEvent.click(screen.getAllByTitle(i18n.t('map.ruler.title'))[0])
+  const canvas = map.getCanvas()
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  map.unproject.mockReturnValue({ lng: 3, lat: 4.01 })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  expect(rulerPoints()).toEqual([
+    [3, 4],
+    [3, 4.01],
+  ])
+  fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true })
+  expect(rulerPoints()).toEqual([[3, 4]])
+  expect(waypoints()).toHaveLength(1)
+  fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true, shiftKey: true })
+  closeRuler()
+  expect(document.activeElement).toBe(canvas)
+  fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true })
+  expect(waypoints()).toHaveLength(0)
+  expect(rulerPoints()).toEqual([
+    [3, 4],
+    [3, 4.01],
+  ])
+  expect(localStorage.getItem('skadia-planner-panel-visible')).toBe('false')
+})
+
+it('routes only confirmed points, including when started from the location menu', async () => {
+  const client = await renderPage()
+  act(() => {
+    client.setQueryData(['capabilities'], { routing: true, badrouter: true })
+  })
+  map.emit('style.load')
+  contextMenu()
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.start')))
+  expect(rulerPoints()).toEqual([[3, 4]])
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.ways')))
+  fireEvent.click(screen.getByText(i18n.t('common.confirm')))
+  const requests = () => vi.mocked(apiClient).mock.calls.filter(([path]) => path === '/routing/route-internal')
+  map.unproject.mockReturnValue({ lng: 3.01, lat: 4.01 })
+  fireEvent.keyDown(map.getCanvas(), { key: 'ArrowRight' })
+  map.emit('move')
+  expect(screen.getByText(i18n.t('map.ruler.preview'))).toBeTruthy()
+  expect(requests()).toHaveLength(0)
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.set')))
+  await waitFor(() => expect(requests()).toHaveLength(1))
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.finish')))
+  map.unproject.mockReturnValue({ lng: 3, lat: 5 })
+  map.emit('move')
+  expect(screen.queryByText(i18n.t('map.ruler.preview'))).toBeNull()
+  expect(requests()).toHaveLength(1)
+  closeRuler()
+  contextMenu()
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.replace')))
+  expect(rulerPoints()).toEqual([[3, 5]])
+  fireEvent.keyDown(map.getCanvas(), { key: 'z', ctrlKey: true })
+  expect(rulerPoints()).toHaveLength(2)
+})
+
+it('explains a refused return leg even while the next point is a valid preview', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getAllByTitle(i18n.t('map.ruler.title'))[0])
+  for (const [lat, lng] of [
+    [80, 0],
+    [0, 70],
+    [80, 140],
+  ]) {
+    map.unproject.mockReturnValue({ lat, lng })
+    fireEvent.keyDown(map.getCanvas(), { key: 'Enter' })
+  }
+  map.unproject.mockReturnValue({ lat: 50, lng: 140 })
+  map.emit('move')
+  expect(screen.getByText(i18n.t('map.ruler.preview'))).toBeTruthy()
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.closeRing')))
+  expect(screen.getByText(i18n.t('map.ruler.problem.outside'))).toBeTruthy()
+  expect(rulerPoints()).toHaveLength(3)
+})
+
+it('clears a rejected placement when the keyboard target changes', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getAllByTitle(i18n.t('map.ruler.title'))[0])
+  fireEvent.keyDown(map.getCanvas(), { key: 'Enter' })
+  fireEvent.keyDown(map.getCanvas(), { key: 'Enter' })
+  const duplicate = i18n.t('map.ruler.problem.duplicate')
+  expect(screen.getByText(duplicate)).toBeTruthy()
+  map.unproject.mockReturnValue({ lat: 4.01, lng: 3 })
+  map.emit('move')
+  expect(screen.queryByText(duplicate)).toBeNull()
+  map.unproject.mockReturnValue({ lat: 89, lng: 3 })
+  map.emit('move')
+  expect(screen.getByText(i18n.t('map.ruler.problem.outside'))).toBeTruthy()
 })
