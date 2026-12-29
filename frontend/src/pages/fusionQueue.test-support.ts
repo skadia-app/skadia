@@ -32,6 +32,7 @@ export function decision(left: RecordingSide, right: RecordingSide): RecordingCa
     key: [kind, left.group_id ?? left.recordings[0].id, right.group_id ?? right.recordings[0].id].join(':'),
     kind,
     blocked: false,
+    blockers: [],
     sides: [left, right],
     pairs,
     possible_pairs: pairs.length,

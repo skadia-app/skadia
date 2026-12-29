@@ -18,13 +18,28 @@ type FusionCaseSide struct {
 	Recordings []RecordingPreview `json:"recordings"`
 }
 
+type FusionCaseActivity struct {
+	ID            string  `json:"id"`
+	Title         *string `json:"title"`
+	DisplayTitle  string  `json:"display_title"`
+	TitleAuto     *string `json:"title_auto,omitempty"`
+	TitleIsManual bool    `json:"title_is_manual"`
+}
+
+type FusionCaseBlocker struct {
+	RecordingID string              `json:"recording_id"`
+	Reason      string              `json:"reason"`
+	Activity    *FusionCaseActivity `json:"activity"`
+}
+
 type FusionCase struct {
-	Key           string            `json:"key"`
-	Kind          string            `json:"kind"`
-	Blocked       bool              `json:"blocked"`
-	Pairs         []FusionCasePair  `json:"pairs"`
-	PossiblePairs int               `json:"possible_pairs"`
-	Sides         [2]FusionCaseSide `json:"sides"`
+	Key           string              `json:"key"`
+	Kind          string              `json:"kind"`
+	Blocked       bool                `json:"blocked"`
+	Blockers      []FusionCaseBlocker `json:"blockers"`
+	Pairs         []FusionCasePair    `json:"pairs"`
+	PossiblePairs int                 `json:"possible_pairs"`
+	Sides         [2]FusionCaseSide   `json:"sides"`
 }
 
 type FusionCasePage struct {
@@ -74,21 +89,51 @@ const fusionCasesSQL = `
 // A join only checks the new recording. A merge checks every member of
 // both groups for multisport legs, including those without a comparison.
 // Fusion sources already in a group can stay there.
+// Keep a blocker even if its target is not visible. A source may supply
+// several fields to the same fusion, so list each result only once. Titles
+// and links are read for the returned page only.
 var fusionCasePageSQL = `
-	SELECT kind, first_id, second_id, pairs, count(*) OVER (),
-	       CASE WHEN kind = 'merge' THEN EXISTS (
-	           SELECT FROM recording_group_members m
-	           JOIN recording_groups g ON g.id = m.group_id AND g.user_id = $1
-	           JOIN activities a ON a.id = m.activity_id AND a.user_id = g.user_id
-	           WHERE m.group_id IN (first_id, second_id) AND ` + multisportParentIDSQL + ` IS NOT NULL
-	       ) ELSE EXISTS (
-	           SELECT FROM activities a
-	           WHERE a.user_id = $1 AND (a.id = first_id OR (kind = 'pair' AND a.id = second_id))
-	             AND ` + ungroupableActivitySQL + `
-	       ) END AS blocked
-	FROM (` + fusionCasesSQL + `) cases
-	ORDER BY blocked, best DESC, latest DESC NULLS LAST, kind, first_id, second_id
-	LIMIT $2`
+	WITH page AS (
+		SELECT cases.*, count(*) OVER () AS total, blocked.ids, blocked.leg_parents
+		FROM (` + fusionCasesSQL + `) cases
+		CROSS JOIN LATERAL (
+			SELECT array_agg(id) AS ids, array_agg(leg_parent) AS leg_parents FROM (
+				SELECT a.id, a.parent_id AS leg_parent
+				FROM recording_group_members m
+				JOIN recording_groups g ON g.id = m.group_id AND g.user_id = $1
+				JOIN activities a ON a.id = m.activity_id AND a.user_id = g.user_id
+				WHERE kind = 'merge' AND m.group_id IN (first_id, second_id)
+				  AND ` + multisportParentIDSQL + ` IS NOT NULL
+				UNION ALL
+				SELECT a.id, ` + multisportParentIDSQL + `::uuid AS leg_parent
+				FROM activities a
+				WHERE kind <> 'merge' AND a.user_id = $1
+				  AND (a.id = first_id OR (kind = 'pair' AND a.id = second_id))
+				  AND ` + ungroupableActivitySQL + `
+			) members
+		) blocked
+		ORDER BY blocked.ids IS NOT NULL, best DESC, latest DESC NULLS LAST, kind, first_id, second_id
+		LIMIT $2
+	)
+	SELECT kind, first_id, second_id, pairs, total, COALESCE(blockers, '[]'::json)
+	FROM page CROSS JOIN LATERAL (
+		SELECT json_agg(json_build_object(
+			'recording_id', blocked.id,
+			'reason', CASE WHEN blocked.leg_parent IS NOT NULL THEN 'multisport_leg' ELSE 'fusion_source' END,
+			'activity', CASE WHEN target.id IS NOT NULL THEN json_build_object(
+				'id', target.id, 'title', target.title, 'display_title', ` + ActivityDisplayTitleSQL("target") + `,
+				'title_auto', target.title_auto, 'title_is_manual', target.title_is_manual)
+			END
+		) ORDER BY blocked.id, target.id) AS blockers
+		FROM unnest(ids, leg_parents) AS blocked(id, leg_parent)
+		LEFT JOIN LATERAL (
+			SELECT DISTINCT f.merged_id FROM activity_fusion_memberships f
+			WHERE blocked.leg_parent IS NULL AND f.source_id = blocked.id AND f.user_id = $1
+		) fusion ON true
+		LEFT JOIN activities target ON target.id = COALESCE(blocked.leg_parent, fusion.merged_id)
+			AND target.user_id = $1
+	) details
+	ORDER BY ids IS NOT NULL, best DESC, latest DESC NULLS LAST, kind, first_id, second_id`
 
 // GetFusionCases batches the two independent counts even when no previews
 // are requested. The previews share the same snapshot as the decisions.
@@ -122,9 +167,10 @@ func (page *FusionCasePage) scanCases(rows pgx.Rows) ([][2]recordingSide, error)
 	for rows.Next() {
 		var c FusionCase
 		var first, second string
-		if err := rows.Scan(&c.Kind, &first, &second, &c.Pairs, &page.Total, &c.Blocked); err != nil {
+		if err := rows.Scan(&c.Kind, &first, &second, &c.Pairs, &page.Total, &c.Blockers); err != nil {
 			return nil, fmt.Errorf("scan fusion case: %w", err)
 		}
+		c.Blocked = len(c.Blockers) > 0
 		c.Key = c.Kind + ":" + first + ":" + second
 		sides = append(sides, [2]recordingSide{
 			{id: first, group: c.Kind == "merge"},

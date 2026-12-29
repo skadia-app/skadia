@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Recording groups now name the recordings that cannot be grouped and link to the multisport activity or merged recording they belong to. `GET /api/v1/fusion-queue/cases` lists each affected `recording_id`, its reason (`multisport_leg` or `fusion_source`) and the related `activity` in `blockers`. The activity is null when unavailable.
+- In Recording groups, jump straight to open decisions, sport questions or grouped recordings. The links show the totals and stay visible as you scroll.
 - Check an activity rule in chat against the latest 50 recordings or request up to 500. The preview shows how many recordings were selected, how many met the conditions, how many took the fallback branch and how many could not be checked. Examples show the selected actions. The preview does not predict actual changes.
 - Photo search can index pictures and videos on an AMD or Intel graphics card on Linux. Run `./scripts/setup.sh` with the ML service enabled to choose a card. Setup adds the device group when needed and skips cards that need a group with rootless Podman or rootless Docker. System status shows the card or explains why the CPU took over. If a missing card prevents startup, run `./scripts/setup.sh --quiet` and then `./scripts/compose.sh up -d ml`. Large photo collections now get the next batch sooner.
 - Open a GPX file on the map or in Routes to preview tracks, routes, waypoints and file elevations. Save connected stretches as separate planned routes or open one in the planner as an unsaved draft. The planner asks before replacing original sections. After saving a replacement, use Undo and Save as new route to keep the earlier line and elevations separately. The preview stays in the tab and creates no activity. Matching routes are skipped unless you choose to save a copy.
@@ -101,6 +103,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Recording groups explain when one track follows only part of another and show how much of that track it covers. Small positive values that round to zero now read “less than 1%”.
 - Photo search now runs faster on the CPU. Existing photos need no reindexing. ONNX Runtime product telemetry is disabled before model initialization. Administrators can check the image and text models separately in System status. The ML service downloads about 3.2 GB of model files once and resumes interrupted downloads. After all ML containers have switched, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory (default `data/ml`) if you no longer need the previous version. The ML service needs more RAM than before: in a test, up to 5.9 GB with both models loaded instead of 4.4 GB, and up to 6.6 GB while indexing a 4K video. Raise a memory limit you set for its container. Old `ML_TORCH_*` settings have no effect.
 - Startup no longer rebuilds segment eligibility data. Lift imports are faster and the database needs substantially less space for segments.
 - **Before upgrading, stop all processes running the old version.** The migration removes two tables they require. Restart any recalculation interrupted by the upgrade.

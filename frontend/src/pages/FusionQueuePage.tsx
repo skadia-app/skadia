@@ -1,10 +1,11 @@
-import { type FocusEvent, startTransition, useEffect, useMemo, useRef, useState } from 'react'
+import { type FocusEvent, type Ref, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchGroupOverview, GROUP_PAGE_SIZE } from '@/api/recordingGroups'
 import { getFusionCases, rescanFusionQueue, type RecordingCase, type RecordingCases } from '@/api/importWizard'
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
+import QueueJumpLinks, { type QueueSection } from '@/components/fusion/QueueJumpLinks'
 import MergeRecordingGroupsDialog from '@/components/fusion/MergeRecordingGroupsDialog'
 import { GroupSportPicks } from '@/components/fusion/RecordingGroupSport'
 import { RecordingCard, secondaryButton } from '@/components/fusion/RecordingCard'
@@ -120,13 +121,30 @@ function GroupCards({ page }: { page: GroupPageState }) {
   )
 }
 
-function Groups({ questionCount }: { questionCount: number }) {
-  const { t } = useTranslation()
-  const page = useGroupPages()
-  const questions = useGroupPages(questionCount)
+function QueueHeading({ section, ref }: { section: QueueSection; ref?: Ref<HTMLHeadingElement> }) {
+  return (
+    <h2 ref={ref} tabIndex={-1} id={section.id} className="text-lg font-semibold">
+      {section.label}{' '}
+      {section.count != null && (
+        <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(section.count)}</span>
+      )}
+    </h2>
+  )
+}
+
+function Groups({
+  page,
+  questions,
+  sport,
+  grouped,
+}: {
+  page: GroupPageState
+  questions: GroupPageState
+  sport?: QueueSection
+  grouped: QueueSection
+}) {
   const allHeading = useRef<HTMLHeadingElement>(null)
   const focused = useRef<{ target: HTMLElement; section: HTMLElement; cards: HTMLElement[] } | null>(null)
-  const total = questionCount && (questions.total ?? questionCount)
 
   function rememberFocus({ currentTarget: section, target }: FocusEvent<HTMLElement>) {
     const all = Array.from(section.querySelectorAll('article'))
@@ -153,26 +171,18 @@ function Groups({ questionCount }: { questionCount: number }) {
     const heading = section.isConnected ? section.querySelector('h2') : allHeading.current
     const target = control ?? heading
     target?.focus()
-  }, [total, questions.groups, page.groups])
+  }, [sport?.count, questions.groups, page.groups])
 
   return (
     <GroupSportPicks>
-      {total > 0 && (
-        <section aria-labelledby="sport-questions-heading" className="space-y-4" onFocusCapture={rememberFocus}>
-          <h2 tabIndex={-1} id="sport-questions-heading" className="scroll-mt-20 text-lg font-semibold">
-            {t('groupSport.heading')}{' '}
-            <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(total)}</span>
-          </h2>
+      {sport && (
+        <section aria-labelledby={sport.id} className="space-y-4" onFocusCapture={rememberFocus}>
+          <QueueHeading section={sport} />
           <GroupCards page={questions} />
         </section>
       )}
-      <section aria-labelledby="recording-groups-heading" className="space-y-4" onFocusCapture={rememberFocus}>
-        <h2 ref={allHeading} tabIndex={-1} id="recording-groups-heading" className="scroll-mt-20 text-lg font-semibold">
-          {t('workshopOperations.duplicateReview.groupedTitle')}{' '}
-          {page.total != null && (
-            <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(page.total)}</span>
-          )}
-        </h2>
+      <section aria-labelledby={grouped.id} className="space-y-4" onFocusCapture={rememberFocus}>
+        <QueueHeading ref={allHeading} section={grouped} />
         <GroupCards page={page} />
       </section>
     </GroupSportPicks>
@@ -207,19 +217,44 @@ export default function FusionQueuePage() {
     focusAfterMerge.current = null
   }, [merging])
 
-  const polls = useRef(0)
+  const computingSince = useRef<number | null>(null)
   const queue = useQuery({
     queryKey: ['fusion-queue'],
     queryFn: ({ signal }) => getFusionCases(100, signal),
     refetchInterval: query => {
       if (!query.state.data?.computing) {
-        polls.current = 0
+        computingSince.current = null
         return false
       }
-      return ++polls.current <= 15 ? 2000 : 10000
+      // Every render evaluates this again, so count responses, not calls.
+      const responses = query.state.dataUpdateCount
+      computingSince.current ??= responses
+      return responses - computingSince.current < 15 ? 2000 : 10000
     },
   })
   const { data, isError, isPending } = queue
+  const page = useGroupPages()
+  const questionCount = data?.sport_question_count ?? 0
+  const questions = useGroupPages(questionCount)
+  const total = questionCount && (questions.total ?? questionCount)
+  const open = {
+    id: 'open-pairs-heading',
+    label: t('workshopOperations.fusionQueue.gpsSimilarityPairs'),
+    count: isError ? undefined : data?.total,
+  }
+  const sport =
+    total > 0
+      ? {
+          id: 'sport-questions-heading',
+          label: t('groupSport.heading'),
+          count: questions.failed || (questions.total == null && isError) ? undefined : total,
+        }
+      : undefined
+  const grouped = {
+    id: 'recording-groups-heading',
+    label: t('workshopOperations.duplicateReview.groupedTitle'),
+    count: page.total,
+  }
   const computing = data?.computing ?? false
   const limit = useCardLimit(data?.cases.length ?? 0)
   const wasComputing = useRef(false)
@@ -285,14 +320,10 @@ export default function FusionQueuePage() {
           {t('workshopOperations.fusionQueue.rescan')}
         </button>
       </header>
-      <section aria-labelledby="open-pairs-heading" className="space-y-4">
+      <QueueJumpLinks sections={sport ? [open, sport, grouped] : [open, grouped]} />
+      <section aria-labelledby={open.id} className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 ref={heading} tabIndex={-1} id="open-pairs-heading" className="scroll-mt-20 text-lg font-semibold">
-            {t('workshopOperations.fusionQueue.gpsSimilarityPairs')}{' '}
-            {data && !isError && (
-              <span className="font-normal text-neutral-600 dark:text-neutral-400">{fmtNumber(data.total)}</span>
-            )}
-          </h2>
+          <QueueHeading ref={heading} section={open} />
           {computing && !isError && (
             <span role="status" className="text-sm">
               {t('workshopOperations.fusionQueue.computing')}
@@ -311,7 +342,6 @@ export default function FusionQueuePage() {
             )}
             {data.cases.slice(0, limit).map(item => (
               <RecordingCard key={item.key} value={item}>
-                {item.blocked && <p className="mb-2 text-sm">{t('recordingCards.blocked')}</p>}
                 <div className="flex flex-wrap gap-2">
                   {!item.blocked && (
                     <button
@@ -339,7 +369,7 @@ export default function FusionQueuePage() {
           </>
         )}
       </section>
-      <Groups questionCount={data?.sport_question_count ?? 0} />
+      <Groups page={page} questions={questions} sport={sport} grouped={grouped} />
       <button type="button" onClick={reloadLists} className={secondaryButton + ' w-full'}>
         {t('workshopOperations.duplicateReview.refreshList')}
       </button>

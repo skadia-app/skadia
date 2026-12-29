@@ -13,6 +13,11 @@ func (f recordingFixture) cases(limit int) FusionCasePage {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	for _, c := range page.Cases {
+		if c.Blockers == nil || c.Blocked != (len(c.Blockers) > 0) {
+			f.t.Fatalf("inconsistent blockers: %+v", c)
+		}
+	}
 	return page
 }
 
@@ -98,6 +103,46 @@ func TestFusionCasesMergeAndDismiss(t *testing.T) {
 	}
 }
 
+func TestFusionCasesMultipleBlockedMembers(t *testing.T) {
+	f := newRecordingFixture(t)
+	a, b, legA, legB := f.activity(1), f.activity(2), f.activity(3), f.activity(4)
+	// Legacy legs in both groups, neither with a comparison of its own.
+	for parent, leg := range map[string]string{a: legA, b: legB} {
+		insertPrimaryRuleFusion(t, f.db, f.user, parent, leg)
+		f.exec(`UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, leg)
+		f.group(parent, leg)
+		f.exec(`DELETE FROM activity_fusion_memberships WHERE source_id = $1`, leg)
+	}
+	f.pair(a, b, 95)
+	got := f.cases(1).Cases[0]
+	want := map[string]string{legA: a, legB: b}
+	for _, blocker := range got.Blockers {
+		if blocker.Reason != "multisport_leg" || blocker.Activity == nil || blocker.Activity.ID != want[blocker.RecordingID] {
+			t.Fatalf("unexpected leg: %+v", blocker)
+		}
+		delete(want, blocker.RecordingID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing blockers: %v", want)
+	}
+}
+
+func TestFusionCasesSourceWithParentAndSeveralFields(t *testing.T) {
+	f := newRecordingFixture(t)
+	source, result := f.activity(1), f.activity(2)
+	insertPrimaryRuleFusion(t, f.db, f.user, result, source)
+	f.exec(`INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+		VALUES ($1, $2, 'power', $3)`, result, source, f.user)
+	f.exec(`UPDATE activities SET parent_id = $1 WHERE id = $2`, result, source)
+	f.exec(`UPDATE activities SET title = 'Lake circuit', title_is_manual = true WHERE id = $1`, result)
+	f.pair(source, f.activity(3), 98)
+	got := f.cases(1).Cases[0].Blockers
+	if len(got) != 1 || got[0].RecordingID != source || got[0].Reason != "fusion_source" || got[0].Activity == nil ||
+		got[0].Activity.ID != result || got[0].Activity.DisplayTitle != "Lake circuit" || !got[0].Activity.TitleIsManual {
+		t.Fatalf("unexpected fusion: %+v", got)
+	}
+}
+
 func TestFusionCasesAccount(t *testing.T) {
 	f, other := newRecordingFixture(t), newRecordingFixture(t)
 	single, a, b, wrongGroup := f.activity(0), f.activity(1), f.activity(2), f.activity(3)
@@ -126,15 +171,21 @@ func TestFusionCasesBlockedMatchesGroupAdmission(t *testing.T) {
 	f, other := newRecordingFixture(t), newRecordingFixture(t)
 	source, peer, result := f.activity(1), f.activity(2), other.activity(3)
 	insertPrimaryRuleFusion(t, f.db, other.user, result, source)
+	f.exec(`UPDATE activities SET title = 'Private circuit' WHERE id = $1`, result)
 	f.pair(source, peer, 90)
 	page := f.cases(1)
 	if len(page.Cases) != 1 || !page.Cases[0].Blocked {
 		t.Fatalf("expected a blocked pair: %+v", page)
 	}
-	assertRecordingResponseOmits(t, page, result, other.user)
 	if _, err := f.db.GroupRecordings(t.Context(), f.user, []string{source, peer}); !errors.Is(err, ErrFusionSource) {
 		t.Fatalf("admission returned %v, want ErrFusionSource", err)
 	}
+	f.exec(`UPDATE activities SET parent_id = $1 WHERE id = $2`, result, peer)
+	page = f.cases(1)
+	if got := page.Cases[0].Blockers; len(got) != 2 || got[0].Activity != nil || got[1].Activity != nil {
+		t.Fatalf("foreign targets must stay hidden: %+v", got)
+	}
+	assertRecordingResponseOmits(t, page, result, other.user, "Private circuit")
 }
 
 func TestFusionCasesLimitOrderAndBlocks(t *testing.T) {
@@ -158,6 +209,13 @@ func TestFusionCasesLimitOrderAndBlocks(t *testing.T) {
 	for i, c := range page.Cases {
 		if c.Blocked != (i >= 3) || c.Pairs[0].OverlapPercent != []float64{91, 90, 90, 100, 99, 98}[i] {
 			t.Errorf("case %d = %+v", i, c)
+		}
+	}
+	for i, id := range []string{leg, source, source} {
+		got := page.Cases[i+3].Blockers
+		if len(got) != 1 || got[0].RecordingID != id || got[0].Activity == nil || got[0].Activity.ID != whole ||
+			got[0].Reason != []string{"multisport_leg", "fusion_source", "fusion_source"}[i] {
+			t.Fatalf("case %d blockers = %+v", i+3, got)
 		}
 	}
 	if page.Cases[2].Kind != "join" || page.Cases[1].Key != "pair:"+min(whole, other)+":"+max(whole, other) {
