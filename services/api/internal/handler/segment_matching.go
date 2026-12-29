@@ -17,7 +17,6 @@ import (
 
 const (
 	segmentMatchThresholdM     = 30.0 // Hausdorff threshold for sub-track match
-	endpointProximityM         = 40.0 // proximity to segment start/end
 	subTrackLengthTolerancePct = 0.40 // ±40% length tolerance
 	minSegmentEffortTimeS      = 5    // minimum effort duration
 	minSegmentMatchPoints      = 5    // minimum number of GPS points of an activity
@@ -280,8 +279,8 @@ type traversal struct {
 // points near the segment's start and end coordinates.
 func findTraversals(stream []database.GPSStreamPoint, ep *database.SegmentEndpoints) []traversal {
 	// Find all stream indices near segment start and end
-	nearStart := findProximityIndices(stream, ep.StartLat, ep.StartLng, endpointProximityM)
-	nearEnd := findProximityIndices(stream, ep.EndLat, ep.EndLng, endpointProximityM)
+	nearStart := findProximityIndices(stream, ep.StartLat, ep.StartLng, database.SegmentEndpointProximityM)
+	nearEnd := findProximityIndices(stream, ep.EndLat, ep.EndLng, database.SegmentEndpointProximityM)
 
 	if len(nearStart) == 0 || len(nearEnd) == 0 {
 		return nil

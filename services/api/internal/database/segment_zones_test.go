@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -923,6 +924,50 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 			t.Fatalf("step after the zone = %v, want a question", err)
 		}
 	}
+	zoneWaitsFor := func(t *testing.T, step func(context.Context, pgx.Tx) (string, error)) {
+		t.Helper()
+		f.clearZones(t)
+		tx, err := db.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background()) //nolint:errcheck
+		segmentID, err := step(t.Context(), tx)
+		if err != nil {
+			t.Fatalf("step before the zone: %v", err)
+		}
+		done := make(chan []model.SegmentRef, 1)
+		go func() {
+			_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
+			if err != nil {
+				t.Errorf("CreatePrivacyZone: %v", err)
+			}
+			done <- hidden.Segments
+		}()
+		waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if hidden := segmentRefIDs(<-done); !slices.Equal(hidden, []string{segmentID}) {
+			t.Fatalf("hidden segments = %v, want %s", hidden, segmentID)
+		}
+	}
+	course := f.create(t, "public", segmentZoneOutside)
+	request := model.SegmentCourseUpdate{
+		State: segmentEditStateForTest(t, db, course, f.ownerID, false), GeoJSONTrack: segmentZoneInside, VersionChange: segmentCorrection,
+	}
+	t.Run("course waits for the zone", func(t *testing.T) {
+		waitsForZone(t, func(ctx context.Context) error {
+			_, err := db.ChangeSegmentCourse(ctx, course, f.ownerID, request)
+			return err
+		})
+	})
+	t.Run("zone waits for course", func(t *testing.T) {
+		zoneWaitsFor(t, func(ctx context.Context, tx pgx.Tx) (string, error) {
+			_, err := db.applySegmentCourseChangeTx(ctx, tx, course, f.ownerID, request)
+			return course, err
+		})
+	})
 	for name, step := range steps {
 		t.Run(name+" waits for the zone", func(t *testing.T) {
 			waitsForZone(t, func(ctx context.Context) error {
@@ -933,31 +978,7 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 			})
 		})
 		t.Run("zone waits for "+name, func(t *testing.T) {
-			f.clearZones(t)
-			tx, err := db.Pool.Begin(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(context.Background()) //nolint:errcheck
-			segmentID, err := step(t.Context(), tx)
-			if err != nil {
-				t.Fatalf("step before the zone: %v", err)
-			}
-			done := make(chan []model.SegmentRef, 1)
-			go func() {
-				_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
-				if err != nil {
-					t.Errorf("CreatePrivacyZone: %v", err)
-				}
-				done <- hidden.Segments
-			}()
-			waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
-			if err := tx.Commit(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if hidden := segmentRefIDs(<-done); !slices.Equal(hidden, []string{segmentID}) {
-				t.Fatalf("hidden segments = %v, want %s", hidden, segmentID)
-			}
+			zoneWaitsFor(t, step)
 		})
 	}
 	t.Run("create a private one waits for the zone", func(t *testing.T) {
@@ -1449,4 +1470,145 @@ func TestConfirmSegmentCourseChangeInPrivacyZone(t *testing.T) {
 			t.Fatalf("moving v2 start when v1 (line A) and v2 (line B) differ: %v, want ErrPrivacyZoneConfirmationRequired", err)
 		}
 	})
+}
+
+func TestSegmentCourseRepublishedRouteClearsConfirmation(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	f.setZone(t, true)
+	first := f.firstRoute(t, segmentZoneInside, "public")
+	if f.confirmedVersion(t, first.CourseSegmentID) == nil {
+		t.Fatal("missing initial zone confirmation")
+	}
+	input := f.routeVersion(t, first, "private")
+	if _, err := f.db.Pool.Exec(t.Context(), `UPDATE planned_route_snapshots SET geometry=ST_SetSRID(ST_GeomFromGeoJSON($2),4326) WHERE id=$1`, input.RouteSnapshotID, segmentZoneOutside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.PublishRouteSnapshotAsCourse(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	if f.confirmedVersion(t, first.CourseSegmentID) != nil {
+		t.Fatal("confirmation survived a route change")
+	}
+}
+
+func TestSegmentCourseZoneConsent(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	ctx := t.Context()
+	f.setZone(t, true)
+	id := f.create(t, "public", segmentZoneOutside)
+	const nearby = `{"type":"LineString","coordinates":[[7,47],[7.002,47.002]]}`
+	change := func(track string, confirmed bool) error {
+		t.Helper()
+		_, err := f.db.ChangeSegmentCourse(ctx, id, f.ownerID, model.SegmentCourseUpdate{
+			State: segmentEditStateForTest(t, f.db, id, f.ownerID, false), GeoJSONTrack: track,
+			VersionChange: segmentCorrection, PrivacyZoneConfirmed: confirmed,
+		})
+		return err
+	}
+	for _, line := range []string{segmentZoneInside, nearby} {
+		before := f.state(t)
+		if err := change(line, false); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) || before != f.state(t) {
+			t.Fatalf("expected atomic question: %v", err)
+		}
+		if err := change(line, true); err != nil {
+			t.Fatal(err)
+		}
+		if v := f.confirmedVersion(t, id); v == nil || *v != latestSegmentVersionID(t, f.db, id) {
+			t.Fatal("missing updated confirmation")
+		}
+	}
+	if err := change(segmentZoneOutside, false); err != nil || f.confirmedVersion(t, id) != nil {
+		t.Fatalf("outside: %v", err)
+	}
+	if _, hidden := f.addZone(t, 7.1, 47.1, 80); len(hidden) != 1 || hidden[0].ID != id {
+		t.Fatalf("new zone: %v", hidden)
+	}
+
+	id = f.create(t, "public", segmentZoneInside)
+	if _, err := updateSegmentWithState(t, f.db, id, f.ownerID, false, model.SegmentUpdate{Visibility: new("private")}); err != nil {
+		t.Fatal(err)
+	}
+	if f.confirmedVersion(t, id) == nil {
+		t.Fatal("missing initial confirmation")
+	}
+	if err := change(nearby, false); err != nil || f.confirmedVersion(t, id) != nil {
+		t.Fatalf("private: %v", err)
+	}
+	if _, _, err := f.db.PublishSegmentAndSeedRecalculationRun(ctx, id, f.ownerID, false, uuid.NewString(), false, nil); !errors.Is(err, ErrPrivacyZoneConfirmationRequired) {
+		t.Fatalf("publish: %v", err)
+	}
+}
+
+func TestSegmentCoursePublicationAndBindings(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	db, user, ctx := f.db, f.ownerID, t.Context()
+	pub := f.firstRoute(t, segmentZoneInside, "private")
+	id := pub.CourseSegmentID
+	change := func(want string) {
+		t.Helper()
+		seg, err := db.GetSegmentWithOptions(ctx, id, user, false, GetSegmentOptions{IncludeState: true})
+		if err != nil || seg.CourseEditable == nil || *seg.CourseEditable != (want == "") || seg.CourseLockedReason != want {
+			t.Fatalf("detail: %+v, %v", seg, err)
+		}
+		_, err = db.ChangeSegmentCourse(ctx, id, user, model.SegmentCourseUpdate{State: seg.State, GeoJSONTrack: segmentZoneOutside, VersionChange: segmentCorrection})
+		if want == "" && err != nil || want != "" && !errors.Is(err, SegmentCourseLocked(want)) {
+			t.Fatalf("change: %v, want %q", err, want)
+		}
+	}
+	change("from_route")
+	other := f.firstRoute(t, segmentZoneOutside, "private")
+	relation, err := db.CreateRouteCourseRelationship(ctx, pub.ID, other.ID, user, "variant_of", uuid.NewString(), "course-variant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteRoute(ctx, *pub.RouteID, user); err != nil {
+		t.Fatal(err)
+	}
+	change("from_route")
+	if _, err := db.Pool.Exec(ctx, `UPDATE route_course_publications SET publication_state='retired',retired_at=NOW() WHERE id=$1`, pub.ID); err != nil {
+		t.Fatal(err)
+	}
+	change("")
+	var source, target string
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT source_course_segment_version_id, target_course_segment_version_id
+		FROM route_course_relationships WHERE id=$1 AND source_course_segment_id=$2`, relation, id).Scan(&source, &target); err != nil ||
+		source != pub.CourseSegmentVersionID || target != other.CourseSegmentVersionID || source == latestSegmentVersionID(t, db, id) {
+		t.Fatalf("route relationship after correction: %s/%s, %v", source, target, err)
+	}
+
+	id = f.create(t, "private", segmentZoneInside)
+	version := latestSegmentVersionID(t, db, id)
+	for _, v := range []*string{nil, &version} {
+		if _, err := db.CreateTargetReport(ctx, user, model.CreateTargetReportInput{
+			SubjectKind: "course", SubjectID: id, TargetVersionID: v, ReportType: "condition", Visibility: "private", Description: "Path condition",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.CreateTargetUserContent(ctx, user, model.CreateTargetUserContentInput{
+			SubjectKind: "course", SubjectID: id, TargetVersionID: v, ContentKind: "rating", Payload: json.RawMessage(`{"rating":4}`), Visibility: "private",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c := createTargetCollectionFixture(t, db, user, "Saved course", "private", nil)
+		member := model.TargetCollectionMemberCreate{MemberKind: "course", MemberID: &id, OriginKey: "manual"}
+		if v != nil {
+			member.BindingMode = new("pinned_version")
+			member.PinnedTargetVersionID = v
+		}
+		if _, err := db.AddTargetCollectionMember(ctx, user, c.ID, member); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("")
+	for _, query := range []string{
+		`SELECT count(*) FILTER(WHERE target_version_id IS NULL),count(*) FILTER(WHERE target_version_id=$2) FROM target_user_content WHERE subject_id=$1`,
+		`SELECT count(*) FILTER(WHERE target_version_id IS NULL),count(*) FILTER(WHERE target_version_id=$2) FROM target_reports WHERE subject_id=$1`,
+		`SELECT count(*) FILTER(WHERE pinned_target_version_id IS NULL),count(*) FILTER(WHERE pinned_target_version_id=$2) FROM target_collection_members WHERE member_id=$1`,
+	} {
+		var current, pinned int
+		if err := db.Pool.QueryRow(ctx, query, id, version).Scan(&current, &pinned); err != nil || current != 1 || pinned != 1 {
+			t.Fatalf("bindings: current=%d pinned=%d err=%v", current, pinned, err)
+		}
+	}
 }

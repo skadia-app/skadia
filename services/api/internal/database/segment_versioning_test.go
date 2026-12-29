@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -700,5 +701,41 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestSegmentCourseRevisionFormats(t *testing.T) {
+	db, user := segmentPRTestDB(t)
+	id, _ := insertVersioningTestSegment(t, db, user, "Revision formats")
+	ctx := t.Context()
+	var legacy string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO segment_version_revisions
+ (segment_id,actor_user_id,operation,before_snapshot,after_snapshot,before_snapshot_sha256,after_snapshot_sha256)
+ VALUES ($1,$2,'reverse','{"versions":[{"track_geojson":"legacy"}]}','{}','before','after') RETURNING id`, id, user).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	reverseVersionForTest(t, db, id, user, user)
+	for i := range 5 {
+		var line string
+		if err := db.Pool.QueryRow(ctx, `SELECT ST_AsGeoJSON(ST_MakeLine(ST_MakePoint(n*0.00001,$1::double precision) ORDER BY n)) FROM generate_series(1,5000) n`, i).Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ChangeSegmentCourse(ctx, id, user, model.SegmentCourseUpdate{
+			State: segmentEditStateForTest(t, db, id, user, false), GeoJSONTrack: line, VersionChange: segmentCorrection,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, err := db.GetSegmentVersionRevision(ctx, id, legacy, user, false)
+	if err != nil || old.SnapshotSchemaVersion != 1 || !strings.Contains(string(old.BeforeSnapshot), "legacy") {
+		t.Fatalf("legacy %+v: %v", old, err)
+	}
+	var small bool
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*)=6 AND bool_and(snapshot_schema_version=2 AND length(after_snapshot::text)<20000
+ AND before_snapshot::text NOT LIKE '%geojson%' AND after_snapshot::text NOT LIKE '%geojson%'
+ AND length(after_snapshot #>> '{versions,1,track_sha256}')=64
+ AND (after_snapshot #>> '{versions,1,distance_m}')::float8>0)
+ FROM segment_version_revisions WHERE segment_id=$1 AND id<>$2`, id, legacy).Scan(&small); err != nil || !small {
+		t.Fatalf("compact revision: %v, %v", small, err)
 	}
 }

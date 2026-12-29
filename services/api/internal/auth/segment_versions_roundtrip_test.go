@@ -126,7 +126,44 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 		VersionChange:     dayAgo(4),
 	})
 
+	changeCourse := func(id, track string, change *model.SegmentVersionChange) *model.UpdatedSegment {
+		t.Helper()
+		seg, err := db.GetSegmentWithOptions(ctx, id, source, false, database.GetSegmentOptions{IncludeState: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := db.ChangeSegmentCourse(ctx, id, source, model.SegmentCourseUpdate{
+			State: seg.State, GeoJSONTrack: track, VersionChange: change,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const corrected = `{"type":"LineString","coordinates":[[8.1,49.1],[8.12,49.12]]}`
+	for _, name := range []string{"roundtrip-corrected", "roundtrip-followup"} {
+		seg := makeSegment(name, "bergauf", "trail")
+		changeCourse(seg.ID, corrected, &model.SegmentVersionChange{Kind: model.SegmentVersionChangeCorrection})
+		if name == "roundtrip-followup" {
+			changeCourse(seg.ID, line, dayAgo(3))
+		}
+	}
+
+	restored := makeSegment("roundtrip-restored", "bergab", "trail")
+	newer := changeCourse(restored.ID, corrected, dayAgo(3))
+	var newest string
+	if err := pool.QueryRow(ctx, `SELECT id FROM segment_versions WHERE segment_id=$1 AND version_number=2`, restored.ID).Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RemoveSegmentVersion(ctx, restored.ID, newest, source, model.SegmentVersionRemovalRequest{State: newer.State}); err != nil {
+		t.Fatal(err)
+	}
+
 	type versionSnapshot struct {
+		track       string
+		reversed    bool
+		meta, note  *string
+		from        *time.Time
 		num         int
 		basis       string
 		fromAt      *time.Time
@@ -145,7 +182,8 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 			SELECT sv.version_number, sv.validity_basis, sv.valid_from_at, sv.valid_until_at,
 			       sv.eligibility_segment_type, sv.eligibility_allowed_predicates_set,
 			       sv.eligibility_allowed_predicates::text, sv.eligibility_bidirectional,
-			       sv.eligibility_elevation_kind, sv.climb_type, sv.terrain_type
+			       sv.eligibility_elevation_kind, sv.climb_type, sv.terrain_type,
+                   ST_AsGeoJSON(sv.track), sv.reversed, sv.segment_type_meta::text, sv.change_note, sv.valid_from
 			FROM segment_versions sv
 			JOIN segments s ON s.id = sv.segment_id
 			WHERE s.created_by = $1 AND s.name = $2
@@ -161,7 +199,7 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 			if err := rows.Scan(
 				&v.num, &v.basis, &v.fromAt, &v.untilAt,
 				&v.segType, &v.predSet, &v.preds, &v.bidir,
-				&v.elevKind, &v.climbType, &v.terrainType,
+				&v.elevKind, &v.climbType, &v.terrainType, &v.track, &v.reversed, &v.meta, &v.note, &v.from,
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -185,7 +223,7 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 		t.Fatalf("RunImport errors: %+v", res.Errors)
 	}
 
-	for _, name := range []string{"roundtrip-newer", "roundtrip-retired-last", "roundtrip-two-active"} {
+	for _, name := range []string{"roundtrip-newer", "roundtrip-retired-last", "roundtrip-two-active", "roundtrip-restored", "roundtrip-corrected", "roundtrip-followup"} {
 		want := loadVersions(source, name)
 		got := loadVersions(target, name)
 		if len(got) != len(want) {
@@ -193,7 +231,8 @@ func TestSegmentVersionsExportImportRoundTrip_DB(t *testing.T) {
 		}
 		for i := range want {
 			w, g := want[i], got[i]
-			if g.num != w.num || g.basis != w.basis ||
+			if g.track != w.track || g.reversed != w.reversed || !sameOptString(g.meta, w.meta) ||
+				!sameOptString(g.note, w.note) || !sameOptTime(g.from, w.from) || g.num != w.num || g.basis != w.basis ||
 				!sameOptTime(g.fromAt, w.fromAt) || !sameOptTime(g.untilAt, w.untilAt) ||
 				g.segType != w.segType || g.predSet != w.predSet ||
 				!sameOptString(g.preds, w.preds) || g.bidir != w.bidir ||

@@ -131,6 +131,9 @@ interface SegmentVersionRemoval {
 }
 
 export interface SegmentVersionPeriod {
+  course_differs?: boolean
+  distance_m?: number
+  track_geojson?: string
   id: string
   position: number
   valid_from_at: string | null
@@ -165,13 +168,14 @@ export interface UpdateSegmentVersionPayload {
 
 export interface DeleteSegmentVersionPayload {
   state: string
+  privacy_zone_confirmed?: boolean
 }
 
 export interface SegmentPerformance {
   id: string
   activity_id: string
   elapsed_time_s: number
-  moving_time_s: number
+  moving_time_s?: number
   started_at: string
   sport_type: string
   sub_type?: string | null
@@ -438,8 +442,12 @@ export async function fetchSegment(
   return apiClient<Segment>(`/segments/${id}${query ? `?${query}` : ''}`)
 }
 
-export async function fetchSegmentVersions(segmentId: string): Promise<SegmentVersions> {
-  return apiClient<SegmentVersions>(`/segments/${segmentId}/versions`)
+export async function fetchSegmentVersions(
+  segmentId: string,
+  options?: { includeGeometry?: boolean },
+): Promise<SegmentVersions> {
+  const search = options?.includeGeometry ? '?include=geometry' : ''
+  return apiClient<SegmentVersions>(`/segments/${segmentId}/versions${search}`)
 }
 
 export async function fetchSegmentPerformances(segmentId: string): Promise<SegmentPerformancesResponse> {

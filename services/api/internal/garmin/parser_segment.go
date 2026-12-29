@@ -90,7 +90,9 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 		return parsedSegmentData{Disabled: true}, nil
 	}
 
-	if len(points) < 2 {
+	// Files without a track keep their skip reason. A partial track goes
+	// through the same course validation as any other proposed line.
+	if len(points) == 0 {
 		return parsedSegmentData{
 			UUID: segUUID,
 		}, nil

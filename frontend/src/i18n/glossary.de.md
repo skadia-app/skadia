@@ -45,6 +45,7 @@
 - Compare recordings = Aufnahmen vergleichen, matches = Treffer, the same trip = dieselbe Tour.
 - Welche Sportart war es? — review sports = Sportart klären, keep as is = So lassen, change sport = Sportart ändern.
 - Doppelte Aktivitäten beim Import — enrich_missing = Ergänzen, bessere Aufnahme übernehmen, replace_all = Alles ersetzen, skip = Überspringen.
+- segment course = Verlauf eines Segments (die Linie auf der Karte).
 - Richtung an Segmenten: course direction = Streckenrichtung (wie das Segment heute verläuft), opposite direction = Gegenrichtung (nie „Reverse“ oder „Umgekehrt“); mit Höhenprofil Bergauf / Bergab, an Liften Bergfahrt / Talfahrt.
 - Auswertungen — totals = Summen und Diagramme, load = Trainingsbelastung, records = Bestleistungen und Maximalpuls, segments = Segment-Ranglisten, places = Gipfel und Orte, heatmap = Heatmap, gear = Ausrüstungs-Kilometer.
 - Herkunft der Messwerte — open recording = Geöffnete Aufzeichnung, combined = Kombiniert, selected at merge = Bei der Fusion ausgewählt, saved GPS source = Gespeicherte GPS-Quelle.

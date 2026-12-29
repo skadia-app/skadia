@@ -41,17 +41,37 @@ type SegmentMetadataSnapshotRow struct {
 	SegmentTypeMeta   json.RawMessage `json:"segment_type_meta"`
 }
 
+// Use the precision of the public line. The reverse digest is needed only
+// to distinguish a new course from a direction change during the transaction.
+type segmentLineSummary struct {
+	DistanceM     float64 `json:"distance_m"`
+	TrackSHA256   string  `json:"track_sha256"`
+	reverseSHA256 string
+	pointCount    int
+}
+
+// Use the precision exposed by the detail response for both requests and snapshots.
+func segmentTrackHashSQL(expr string) string {
+	return `encode(sha256(convert_to(ST_AsGeoJSON(ST_Force2D(` + expr + `)), 'UTF8')), 'hex')`
+}
+
+var segmentLineSummarySQL = `ST_Length(sv.track::geography), ` +
+	segmentTrackHashSQL("sv.track") + ", " + segmentTrackHashSQL("ST_Reverse(sv.track)")
+
+func (line segmentLineSummary) sameLine(other segmentLineSummary) bool {
+	return line.TrackSHA256 == other.TrackSHA256 || line.TrackSHA256 == other.reverseSHA256
+}
+
 type SegmentVersionSnapshotRow struct {
-	ID                              string                    `json:"id"`
-	VersionNumber                   int                       `json:"version_number"`
-	ValidFromAt                     *time.Time                `json:"valid_from_at,omitempty"`
-	ValidUntilAt                    *time.Time                `json:"valid_until_at,omitempty"`
-	ValidityBasis                   string                    `json:"validity_basis"`
-	MatchingContractKey             string                    `json:"matching_contract_key"`
-	MatchingContractVersion         int                       `json:"matching_contract_version"`
-	TrackGeoJSON                    string                    `json:"track_geojson"`
-	StartPointGeoJSON               string                    `json:"start_point_geojson"`
-	EndPointGeoJSON                 string                    `json:"end_point_geojson"`
+	changeNote              *string
+	ID                      string     `json:"id"`
+	VersionNumber           int        `json:"version_number"`
+	ValidFromAt             *time.Time `json:"valid_from_at,omitempty"`
+	ValidUntilAt            *time.Time `json:"valid_until_at,omitempty"`
+	ValidityBasis           string     `json:"validity_basis"`
+	MatchingContractKey     string     `json:"matching_contract_key"`
+	MatchingContractVersion int        `json:"matching_contract_version"`
+	segmentLineSummary
 	EligibilitySegmentType          string                    `json:"eligibility_segment_type"`
 	EligibilitySportGroup           string                    `json:"eligibility_sport_group"`
 	EligibilityAllowedPredicates    json.RawMessage           `json:"eligibility_allowed_predicates,omitempty"`
@@ -114,16 +134,14 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 
 	rows, err := tx.Query(ctx, `
 		SELECT id, version_number, valid_from_at, valid_until_at, validity_basis,
-		       matching_contract_key, matching_contract_version,
-		       ST_AsGeoJSON(track),
-		       ST_AsGeoJSON(COALESCE(start_point::geometry, ST_StartPoint(track))),
-		       ST_AsGeoJSON(COALESCE(end_point::geometry, ST_EndPoint(track))),
+		       matching_contract_key, matching_contract_version, change_note, ST_NPoints(sv.track),
+		       `+segmentLineSummarySQL+`,
 		       eligibility_segment_type, eligibility_sport_group,
 		       COALESCE(eligibility_allowed_predicates, 'null'::jsonb),
 		       eligibility_allowed_predicates_set, eligibility_bidirectional,
 		       eligibility_visibility, eligibility_elevation_kind,
 		       climb_type, terrain_type
-		FROM segment_versions
+		FROM segment_versions sv
 		WHERE segment_id = $1
 		ORDER BY version_number, id
 	`, segmentID)
@@ -141,10 +159,8 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 			&row.ValidUntilAt,
 			&row.ValidityBasis,
 			&row.MatchingContractKey,
-			&row.MatchingContractVersion,
-			&row.TrackGeoJSON,
-			&row.StartPointGeoJSON,
-			&row.EndPointGeoJSON,
+			&row.MatchingContractVersion, &row.changeNote, &row.pointCount,
+			&row.DistanceM, &row.TrackSHA256, &row.reverseSHA256,
 			&row.EligibilitySegmentType,
 			&row.EligibilitySportGroup,
 			&predicates,
@@ -226,10 +242,14 @@ func currentDBTimeTx(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 }
 
 type segmentFollowUpVersionInput struct {
-	SegmentID   string
-	ActorUserID string
-	Operation   string
-	Reason      string
+	// CourseOnly preserves the active version's orientation and settings.
+	CourseOnly           bool
+	Correction           bool
+	PrivacyZoneConfirmed bool
+	SegmentID            string
+	ActorUserID          string
+	Operation            string
+	Reason               string
 	// Now is the database clock read after locking the segment. It selects the
 	// version valid today and sets published_at.
 	Now time.Time
@@ -251,87 +271,121 @@ type segmentFollowUpVersionResult struct {
 }
 
 // createSegmentFollowUpVersionTx is the single write path for follow-up
-// versions of a line segment (settings, reverse, route republication).
+// versions of a line segment, including replacement of a mistaken course.
 // The caller must hold a FOR UPDATE lock on the segment row and must have
 // captured Before before the first modification to segments or segment_versions.
 func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, input segmentFollowUpVersionInput) (segmentFollowUpVersionResult, error) {
 	var res segmentFollowUpVersionResult
 	before, now := input.Before, input.Now
-	validFromAt := input.ValidFromAt
 	if before.Segment.CourseKind == string(model.CourseKindCheckpointSequence) {
 		return res, fmt.Errorf("%w: checkpoint course controls require a checkpoint version operation", ErrSegmentValidation)
 	}
-	operationID := uuid.NewString()
-	var (
-		versionID         string
-		previousVersionID string
-		nextFutureAt      *time.Time
-	)
-	// The insert triggers take the eligibility and path attributes from the
-	// updated segment. A second lookup using transaction time could hit its predecessor.
-	err := tx.QueryRow(ctx, `
-		WITH now_clock AS (
-			SELECT $3::timestamptz AS at
-		),
-		boundary AS (
-			SELECT $4::timestamptz AS at
-		),
-		next_version AS (
-			SELECT COALESCE(MAX(version_number), 0) + 1 AS number
-			FROM segment_versions
-			WHERE segment_id = $1
-		),
-		active AS (
-			SELECT sv.*, ST_SetSRID(ST_GeomFromGeoJSON(NULLIF($5::text, '')), 4326) AS replacement
-			FROM now_clock
-			`+activeCourseGPSV1VersionLateral("JOIN", "$1", "now_clock.at", "id, segment_id, track, start_point, end_point")+`
-		),
-		next_future AS (
-			SELECT MIN(valid_from_at) AS at
-			FROM segment_versions, now_clock
-			WHERE segment_id = $1
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND valid_from_at > now_clock.at
-		),
-		closed AS (
-			UPDATE segment_versions sv
-			SET valid_until_at = boundary.at
-			FROM active, boundary
-			WHERE sv.id = active.id
-			  AND (sv.valid_until_at IS NULL OR sv.valid_until_at > boundary.at)
-			RETURNING sv.id
-		)
-		INSERT INTO segment_versions (
-			segment_id, version_number, track, start_point, end_point,
-			valid_from, created_by, valid_from_at, valid_until_at, validity_basis,
-			matching_contract_key, matching_contract_version, published_at, change_note
-		)
-		SELECT active.segment_id,
-		       next_version.number,
-		       CASE WHEN $6 THEN ST_Reverse(active.track) ELSE COALESCE(replacement, active.track) END,
-		       CASE WHEN $6 THEN active.end_point ELSE COALESCE(ST_StartPoint(replacement), active.start_point) END,
-		       CASE WHEN $6 THEN active.start_point ELSE COALESCE(ST_EndPoint(replacement), active.end_point) END,
-		       (boundary.at AT TIME ZONE 'UTC')::date,
-		       $2,
-		       boundary.at,
-		       next_future.at,
-		       'editor_asserted',
-		       'course_gps_v1',
-		       1,
-		       now_clock.at,
-		       $7
-		FROM active, next_version, next_future, now_clock, boundary, closed
-		RETURNING id, (SELECT id FROM active), (SELECT at FROM next_future)
-	`, input.SegmentID, before.Segment.CreatedBy, now, validFromAt, input.TrackGeoJSON, input.ReverseTrack, input.ChangeNote).Scan(&versionID, &previousVersionID, &nextFutureAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	active := before.currentLine(now)
+	if active == nil {
 		return res, errNoSegmentVersionToday
 	}
-	if err != nil {
-		return res, segmentVersioningPgError("create follow-up segment version", err)
+	timeline := segmentTimelineChangeInput{
+		Now: now, SegmentID: input.SegmentID, ActorUserID: input.ActorUserID, OperationID: uuid.NewString(),
+		Operation: input.Operation, Reason: input.Reason, Before: before, Recalculate: input.Recalculate,
+		AffectedFromAt: &input.ValidFromAt, CheckCourseZone: input.CourseOnly, PrivacyZoneConfirmed: input.PrivacyZoneConfirmed,
 	}
+	if input.Correction {
+		timeline.RemovedVersionID = active.ID
+		timeline.AffectedFromAt = active.ValidFromAt
+		input.ChangeNote = active.changeNote
+		if err := retireSegmentVersionTx(ctx, tx, input.SegmentID, active.ID); err != nil {
+			return res, err
+		}
+	}
+	var err error
+	res.VersionID, timeline.AffectedUntilAt, err = insertSegmentVersionTx(ctx, tx, input, active)
+	if err != nil {
+		return res, err
+	}
+	if input.Correction {
+		err = replaceSegmentGroupMemberTx(ctx, tx, before, active.ID, res.VersionID)
+	} else {
+		res.CompatibilityEvidence, err = decideFollowUpGroupTx(ctx, tx, input, active.ID, res.VersionID, timeline.OperationID)
+	}
+	if err != nil {
+		return res, err
+	}
+	res.RecalculationRunID, err = db.finishSegmentTimelineChangeTx(ctx, tx, timeline)
+	return res, err
+}
 
+// For corrections the original row is already retired. Read its immutable
+// fields by ID, and use the period and note captured before retirement.
+func insertSegmentVersionTx(ctx context.Context, tx pgx.Tx, input segmentFollowUpVersionInput, active *SegmentVersionSnapshotRow) (string, *time.Time, error) {
+	var id string
+	var until *time.Time
+	err := tx.QueryRow(ctx, `
+		WITH source AS (
+		 SELECT sv.*, ST_SetSRID(ST_GeomFromGeoJSON(NULLIF($5::text, '')), 4326) AS replacement
+		 FROM segment_versions sv WHERE sv.segment_id = $1 AND sv.id = $2
+		), closed AS (
+		 UPDATE segment_versions SET valid_until_at = $4
+		 WHERE segment_id = $1 AND id = $2 AND NOT $8
+		  AND (valid_until_at IS NULL OR valid_until_at > $4)
+		 RETURNING id
+		)
+		INSERT INTO segment_versions (
+		 segment_id, version_number, track, start_point, end_point,
+		 valid_from, created_by, valid_from_at, valid_until_at, validity_basis,
+		 matching_contract_key, matching_contract_version, published_at, change_note,
+		 reversed, eligibility_segment_type, eligibility_sport_group, eligibility_allowed_predicates,
+		 eligibility_allowed_predicates_set, eligibility_bidirectional, eligibility_visibility,
+		 eligibility_elevation_kind, climb_type, terrain_type, segment_type_meta
+		)
+		SELECT segment_id,
+		  (SELECT MAX(version_number)+1 FROM segment_versions WHERE segment_id = $1),
+		  CASE WHEN $6 THEN ST_Reverse(track) ELSE COALESCE(replacement, track) END,
+		  CASE WHEN $6 THEN end_point ELSE COALESCE(ST_StartPoint(replacement), start_point) END,
+		  CASE WHEN $6 THEN start_point ELSE COALESCE(ST_EndPoint(replacement), end_point) END,
+		  CASE WHEN $8 THEN valid_from ELSE ($4::timestamptz AT TIME ZONE 'UTC')::date END,
+		  CASE WHEN $8 THEN created_by ELSE $9 END,
+		  CASE WHEN $8 THEN valid_from_at ELSE $4 END,
+		  CASE WHEN $8 THEN valid_until_at ELSE (
+		   SELECT MIN(valid_from_at) FROM segment_versions
+		   WHERE segment_id = $1 AND matching_contract_key = 'course_gps_v1'
+		    AND matching_contract_version = 1 AND validity_basis <> 'rollback_retired' AND valid_from_at > $3
+		  ) END,
+		  CASE WHEN $8 THEN $10 ELSE 'editor_asserted' END,
+		  matching_contract_key, matching_contract_version, $3, $7,
+		  CASE WHEN $11 THEN reversed END,
+		  CASE WHEN $11 THEN eligibility_segment_type END,
+		  CASE WHEN $11 THEN eligibility_sport_group END,
+		  CASE WHEN $11 THEN eligibility_allowed_predicates END,
+		  CASE WHEN $11 THEN eligibility_allowed_predicates_set END,
+		  CASE WHEN $11 THEN eligibility_bidirectional END,
+		  CASE WHEN $11 THEN eligibility_visibility END,
+		  CASE WHEN $11 THEN eligibility_elevation_kind END,
+		  CASE WHEN $11 THEN climb_type END,
+		  CASE WHEN $11 THEN terrain_type END,
+		  CASE WHEN $11 THEN segment_type_meta END
+		FROM source WHERE $8 OR EXISTS(SELECT FROM closed)
+		RETURNING id, valid_until_at`, input.SegmentID, active.ID, input.Now, input.ValidFromAt, input.TrackGeoJSON, input.ReverseTrack,
+		input.ChangeNote, input.Correction, input.Before.Segment.CreatedBy, active.ValidityBasis, input.CourseOnly).Scan(&id, &until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, errNoSegmentVersionToday
+	}
+	if err != nil {
+		return "", nil, segmentVersioningPgError("create follow-up segment version", err)
+	}
+	return id, until, nil
+}
+
+func replaceSegmentGroupMemberTx(ctx context.Context, tx pgx.Tx, before SegmentVersionSnapshot, oldID, newID string) error {
+	for _, membership := range before.EquivalenceGroups {
+		if membership.SegmentVersionID == oldID && membership.LeaderboardSurface == "default" && membership.RetiredAt == nil {
+			return setSegmentGroupTx(ctx, tx, membership.GroupID, "course_correction", []string{oldID, newID}, []string{newID})
+		}
+	}
+	return fmt.Errorf("current segment version has no leaderboard group")
+}
+
+func decideFollowUpGroupTx(ctx context.Context, tx pgx.Tx, input segmentFollowUpVersionInput, previousVersionID, versionID, operationID string) (map[string]any, error) {
+	var err error
 	decision := strings.TrimSpace(input.EquivalenceDecision)
 	continueFrom := strings.TrimSpace(input.ContinueFromVersionID)
 	var evidence map[string]any
@@ -341,69 +395,79 @@ func (db *DB) createSegmentFollowUpVersionTx(ctx context.Context, tx pgx.Tx, inp
 		}
 		evidence, err = trustedSegmentVersionCompatibilityEvidenceTx(ctx, tx, input.SegmentID, continueFrom, versionID, input.ActorUserID)
 		if err != nil {
-			return res, err
+			return nil, err
 		}
 	}
 	if err := applyEquivalenceDecisionTx(ctx, tx, input.SegmentID, versionID, continueFrom, input.ActorUserID, operationID, decision, input.Reason, evidence); err != nil {
-		return res, err
+		return nil, err
 	}
-	_, recalcRunID, err := db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
-		SegmentID:       input.SegmentID,
-		ActorUserID:     input.ActorUserID,
-		OperationID:     operationID,
-		Operation:       input.Operation,
-		Reason:          input.Reason,
-		Before:          before,
-		AffectedFromAt:  &validFromAt,
-		AffectedUntilAt: nextFutureAt,
-		Recalculate:     input.Recalculate,
-	})
-	if err != nil {
-		return res, err
-	}
-	return segmentFollowUpVersionResult{
-		VersionID:             versionID,
-		RecalculationRunID:    recalcRunID,
-		CompatibilityEvidence: evidence,
-	}, nil
+	return evidence, nil
 }
 
 type segmentTimelineChangeInput struct {
-	SegmentID        string
-	ActorUserID      string
-	OperationID      string
-	Operation        string
-	Reason           string
-	Before           SegmentVersionSnapshot
-	AffectedFromAt   *time.Time
-	AffectedUntilAt  *time.Time
-	Recalculate      bool
-	RemovedVersionID string
+	CheckCourseZone      bool
+	PrivacyZoneConfirmed bool
+	Now                  time.Time
+	SegmentID            string
+	ActorUserID          string
+	OperationID          string
+	Operation            string
+	Reason               string
+	Before               SegmentVersionSnapshot
+	AffectedFromAt       *time.Time
+	AffectedUntilAt      *time.Time
+	Recalculate          bool
+	RemovedVersionID     string
 }
 
 // finishSegmentTimelineChangeTx runs the shared tail of every segment timeline
 // write: rebuild the course eligibility projection, queue recalculation over
 // the affected interval, capture the after-snapshot and record the revision.
-func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, input segmentTimelineChangeInput) (SegmentVersionSnapshot, *string, error) {
+func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, input segmentTimelineChangeInput) (*string, error) {
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, input.SegmentID); err != nil {
-		return SegmentVersionSnapshot{}, nil, fmt.Errorf("rebuild course eligibility projection: %w", err)
+		return nil, fmt.Errorf("rebuild course eligibility projection: %w", err)
 	}
 	var recalcRunID *string
 	if input.Recalculate {
 		var err error
 		recalcRunID, err = createSegmentRecalculationRunTx(ctx, tx, input.SegmentID, input.ActorUserID, input.OperationID, input.Reason, input.AffectedFromAt, input.AffectedUntilAt, input.RemovedVersionID)
 		if err != nil {
-			return SegmentVersionSnapshot{}, nil, err
+			return nil, err
 		}
 	}
 	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, input.SegmentID)
 	if err != nil {
-		return SegmentVersionSnapshot{}, nil, err
+		return nil, err
 	}
 	if err := insertSegmentVersionRevisionTx(ctx, tx, input.SegmentID, input.ActorUserID, input.Operation, input.Reason, input.Before, after, input.AffectedFromAt, input.AffectedUntilAt, recalcRunID, input.OperationID); err != nil {
-		return SegmentVersionSnapshot{}, nil, err
+		return nil, err
 	}
-	return after, recalcRunID, nil
+	if err := clearChangedCourseConfirmationTx(ctx, tx, input.Before, after, input.Now); err != nil {
+		return nil, err
+	}
+	if input.RemovedVersionID != "" {
+		if err := supersedeRemovedVersionEffortsTx(ctx, tx, input.SegmentID, input.RemovedVersionID, recalcRunID); err != nil {
+			return nil, err
+		}
+	}
+	if err := UpdateSegmentEffortRanksTx(ctx, tx, input.SegmentID); err != nil {
+		return nil, err
+	}
+	if input.RemovedVersionID != "" {
+		// A run can be empty. Retire stale observations even then.
+		if err := lockSegmentEffortObservationsTx(ctx, tx, input.SegmentID); err != nil {
+			return nil, err
+		}
+		if err := retireStaleSegmentEffortObservations(ctx, tx, input.SegmentID); err != nil {
+			return nil, err
+		}
+	}
+	if input.CheckCourseZone {
+		if err := confirmSegmentCourseChangeTx(ctx, tx, input.Before, after, input.Now, input.ActorUserID, input.PrivacyZoneConfirmed); err != nil {
+			return nil, err
+		}
+	}
+	return recalcRunID, nil
 }
 
 func segmentVersionBelongs(ctx context.Context, q dbQueryer, segmentID, versionID string) (bool, error) {
@@ -418,11 +482,11 @@ func segmentVersionBelongs(ctx context.Context, q dbQueryer, segmentID, versionI
 }
 
 type segmentTimelineVersion struct {
-	ID                              string
-	ValidFromAt                     *time.Time
-	ValidUntilAt                    *time.Time
-	ChangeNote                      *string
-	TrackGeoJSON                    string
+	ID           string
+	ValidFromAt  *time.Time
+	ValidUntilAt *time.Time
+	ChangeNote   *string
+	segmentLineSummary
 	Reversed                        bool
 	EligibilitySegmentType          string
 	EligibilitySportGroup           string
@@ -437,9 +501,13 @@ type segmentTimelineVersion struct {
 }
 
 func loadSegmentVersionTimelineTx(ctx context.Context, q dbQueryer, segmentID string, forRemoval bool) ([]segmentTimelineVersion, error) {
+	summary := "0::float8, ''::text, ''::text"
+	if forRemoval {
+		summary = segmentLineSummarySQL
+	}
 	rows, err := q.Query(ctx, `
 		SELECT sv.id, sv.valid_from_at, sv.valid_until_at, sv.change_note,
-		       CASE WHEN $2 THEN ST_AsGeoJSON(sv.track) ELSE '' END, sv.reversed,
+		       `+summary+`, sv.reversed,
 		       sv.eligibility_segment_type, sv.eligibility_sport_group,
 		       sv.eligibility_allowed_predicates, sv.eligibility_allowed_predicates_set,
 		       sv.eligibility_bidirectional, sv.eligibility_elevation_kind,
@@ -464,7 +532,7 @@ func loadSegmentVersionTimelineTx(ctx context.Context, q dbQueryer, segmentID st
 	for rows.Next() {
 		var row segmentTimelineVersion
 		if err := rows.Scan(
-			&row.ID, &row.ValidFromAt, &row.ValidUntilAt, &row.ChangeNote, &row.TrackGeoJSON, &row.Reversed,
+			&row.ID, &row.ValidFromAt, &row.ValidUntilAt, &row.ChangeNote, &row.DistanceM, &row.TrackSHA256, &row.reverseSHA256, &row.Reversed,
 			&row.EligibilitySegmentType, &row.EligibilitySportGroup,
 			&row.EligibilityAllowedPredicates, &row.EligibilityAllowedPredicatesSet,
 			&row.EligibilityBidirectional, &row.EligibilityElevationKind,
@@ -664,7 +732,9 @@ func (db *DB) applySegmentVersionStartChangeTx(
 		return nil, err
 	}
 	affectedFrom, affectedUntil := affectedVersionStartChangeInterval(*target.ValidFromAt, parsed.startAt, prev)
-	after, recalcRunID, err := db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+	return db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+		CheckCourseZone: true, PrivacyZoneConfirmed: privacyZoneConfirmed,
+		Now:             now,
 		SegmentID:       segmentID,
 		ActorUserID:     userID,
 		OperationID:     uuid.NewString(),
@@ -675,13 +745,6 @@ func (db *DB) applySegmentVersionStartChangeTx(
 		AffectedUntilAt: &affectedUntil,
 		Recalculate:     true,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if err := confirmSegmentCourseChangeTx(ctx, tx, before, after, now, userID, privacyZoneConfirmed); err != nil {
-		return nil, err
-	}
-	return recalcRunID, nil
 }
 
 // lockOwnerSegmentWithStateTx locks a segment row for an owner-only timeline
@@ -733,54 +796,40 @@ func lockEditableSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, ver
 // version's end (closing any gap), recalculates affected efforts, records a
 // revision and runs the privacy zone course check.
 func (db *DB) UpdateSegmentVersion(ctx context.Context, segmentID, versionID, userID string, update *model.SegmentVersionUpdate) (*model.UpdatedSegment, error) {
+	return db.updateSegmentVersion(ctx, segmentID, versionID, userID, update, SegmentEffortAttempts)
+}
+
+func (db *DB) updateSegmentVersion(ctx context.Context, segmentID, versionID, userID string, update *model.SegmentVersionUpdate, attempts int) (*model.UpdatedSegment, error) {
 	if update == nil {
 		return nil, fmt.Errorf("%w: update body is required", ErrSegmentValidation)
 	}
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin segment version update tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	target, prev, now, err := lockEditableSegmentVersionTx(ctx, tx, segmentID, versionID, userID, update.State)
-	if err != nil {
-		return nil, err
-	}
-
-	parsed, err := parseSegmentVersionUpdate(update)
-	if err != nil {
-		return nil, err
-	}
-	if parsed.hasStart {
-		if err := validateSegmentVersionStartMove(target, prev, parsed.startAt, now); err != nil {
-			return nil, err
-		}
-	}
-
-	startChanged := parsed.hasStart && !parsed.startAt.Equal(*target.ValidFromAt)
-	noteChanged := parsed.noteSet && !equalStringPtr(target.ChangeNote, parsed.noteValue)
-
-	var runID *string
-	if startChanged {
-		runID, err = db.applySegmentVersionStartChangeTx(ctx, tx, segmentID, userID, target, prev, parsed, noteChanged, now, update.PrivacyZoneConfirmed)
+	return db.mutateSegmentTimeline(ctx, segmentID, userID, attempts, func(tx pgx.Tx) (*string, error) {
+		target, prev, now, err := lockEditableSegmentVersionTx(ctx, tx, segmentID, versionID, userID, update.State)
 		if err != nil {
 			return nil, err
 		}
-	} else if noteChanged {
-		if err := applySegmentVersionStartAndNoteTx(ctx, tx, segmentID, target, prev, time.Time{}, false, true, parsed.noteValue); err != nil {
+
+		parsed, err := parseSegmentVersionUpdate(update)
+		if err != nil {
 			return nil, err
 		}
-	}
+		if parsed.hasStart {
+			if err := validateSegmentVersionStartMove(target, prev, parsed.startAt, now); err != nil {
+				return nil, err
+			}
+		}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit segment version update tx: %w", err)
-	}
+		startChanged := parsed.hasStart && !parsed.startAt.Equal(*target.ValidFromAt)
+		noteChanged := parsed.noteSet && !equalStringPtr(target.ChangeNote, parsed.noteValue)
 
-	segment, err := db.GetSegmentWithOptions(ctx, segmentID, userID, false, GetSegmentOptions{IncludeState: true})
-	if err != nil || segment == nil {
-		return nil, err
-	}
-	return &model.UpdatedSegment{Segment: *segment, RecalculationRunID: runID}, nil
+		if startChanged {
+			return db.applySegmentVersionStartChangeTx(ctx, tx, segmentID, userID, target, prev, parsed, noteChanged, now, update.PrivacyZoneConfirmed)
+		}
+		if noteChanged {
+			return nil, applySegmentVersionStartAndNoteTx(ctx, tx, segmentID, target, prev, time.Time{}, false, true, parsed.noteValue)
+		}
+		return nil, nil
+	})
 }
 
 // Reasons why a segment version cannot be removed.
@@ -832,13 +881,6 @@ func evaluateSegmentVersionRemoval(timeline []segmentTimelineVersion, versionID 
 	if target.FromRoutePublication {
 		return segmentTimelineVersion{}, segmentTimelineVersion{}, &SegmentVersionNotRemovableError{Reason: SegmentVersionNotRemovableFromRoute}
 	}
-	same, err := sameSegmentLines(prev.TrackGeoJSON, target.TrackGeoJSON)
-	if err != nil {
-		return segmentTimelineVersion{}, segmentTimelineVersion{}, err
-	}
-	if !same {
-		return segmentTimelineVersion{}, segmentTimelineVersion{}, &SegmentVersionNotRemovableError{Reason: SegmentVersionNotRemovableFromRoute}
-	}
 	return target, prev, nil
 }
 
@@ -862,6 +904,9 @@ func segmentVersionRemovalChanges(current *segmentUpdateState, target, prev segm
 		return nil, err
 	}
 	changed := diff.fields
+	if !prev.sameLine(target.segmentLineSummary) {
+		changed = append(changed, segmentCourseField(target.DistanceM, prev.DistanceM))
+	}
 	if target.Reversed != prev.Reversed {
 		changed = append(changed, model.SegmentFieldChange{
 			Field:    "reversed",
@@ -908,7 +953,7 @@ func loadSegmentRemovalOwnerStateTx(ctx context.Context, q dbQueryer, segmentID,
 	`, segmentID, ownerID), "load segment for version removal view")
 }
 
-func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, viewerID string, editState segmentEditState, versions []model.SegmentVersionPeriod) error {
+func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, viewerID string, editState segmentEditState, versions []model.SegmentVersionPeriod, timeline []segmentTimelineVersion) error {
 	if viewerID == "" || len(versions) < 2 {
 		return nil
 	}
@@ -918,10 +963,6 @@ func attachSegmentVersionRemovalTx(ctx context.Context, q dbQueryer, segmentID, 
 	}
 	if checkSegmentVersionEditable(current, editState) != nil {
 		return nil
-	}
-	timeline, err := loadSegmentVersionTimelineTx(ctx, q, segmentID, true)
-	if err != nil {
-		return err
 	}
 	last := &versions[len(versions)-1]
 	target, prev, err := evaluateSegmentVersionRemoval(timeline, last.ID)
@@ -1000,19 +1041,25 @@ func restoreSegmentSettingsFromVersionTx(ctx context.Context, tx pgx.Tx, segment
 // RemoveSegmentVersion retires the newest version of a segment owned by userID,
 // reopens the previous version, restores its settings on the segment, supersedes
 // active efforts on the removed version, updates ranks and queues recalculation.
-func (db *DB) RemoveSegmentVersion(ctx context.Context, segmentID, versionID, userID, expectedState string) (*model.UpdatedSegment, error) {
-	return db.removeSegmentVersion(ctx, segmentID, versionID, userID, expectedState, SegmentEffortAttempts)
+func (db *DB) RemoveSegmentVersion(ctx context.Context, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest) (*model.UpdatedSegment, error) {
+	return db.removeSegmentVersion(ctx, segmentID, versionID, userID, request, SegmentEffortAttempts)
 }
 
-func (db *DB) removeSegmentVersion(ctx context.Context, segmentID, versionID, userID, expectedState string, attempts int) (*model.UpdatedSegment, error) {
+func (db *DB) removeSegmentVersion(ctx context.Context, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest, attempts int) (*model.UpdatedSegment, error) {
+	return db.mutateSegmentTimeline(ctx, segmentID, userID, attempts, func(tx pgx.Tx) (*string, error) {
+		return db.applySegmentVersionRemovalTx(ctx, tx, segmentID, versionID, userID, request)
+	})
+}
+
+func (db *DB) mutateSegmentTimeline(ctx context.Context, segmentID, userID string, attempts int, apply func(pgx.Tx) (*string, error)) (*model.UpdatedSegment, error) {
 	var updated *model.UpdatedSegment
 	err := db.beginWithDeadlockRetry(ctx, pgx.TxOptions{}, attempts, func(tx pgx.Tx) error {
-		runID, err := db.applySegmentVersionRemovalTx(ctx, tx, segmentID, versionID, userID, expectedState)
+		runID, err := apply(tx)
 		if err != nil {
 			return err
 		}
 		// Prepare the response under the segment lock. A failed read must not
-		// hide a committed removal from the caller that starts the worker.
+		// hide a committed change from the caller that starts the worker.
 		segment, err := readSegment(ctx, tx, segmentID, userID, false, GetSegmentOptions{IncludeState: true})
 		if err != nil {
 			return err
@@ -1029,8 +1076,8 @@ func (db *DB) removeSegmentVersion(ctx context.Context, segmentID, versionID, us
 	return updated, nil
 }
 
-func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segmentID, versionID, userID, expectedState string) (*string, error) {
-	current, editState, _, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, userID, expectedState)
+func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest) (*string, error) {
+	current, editState, now, err := lockOwnerSegmentWithStateTx(ctx, tx, segmentID, userID, request.State)
 	if err != nil {
 		return nil, err
 	}
@@ -1052,7 +1099,15 @@ func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segme
 	if err := retireAndReopenSegmentVersionTx(ctx, tx, segmentID, target.ID, prev); err != nil {
 		return nil, err
 	}
-	_, runID, err := db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+	courseChanged := !prev.sameLine(target.segmentLineSummary)
+	if courseChanged {
+		if err := setSegmentCourseDistanceTx(ctx, tx, segmentID, prev.DistanceM); err != nil {
+			return nil, err
+		}
+	}
+	return db.finishSegmentTimelineChangeTx(ctx, tx, segmentTimelineChangeInput{
+		CheckCourseZone: courseChanged, PrivacyZoneConfirmed: request.PrivacyZoneConfirmed,
+		Now:              now,
 		SegmentID:        segmentID,
 		ActorUserID:      userID,
 		OperationID:      uuid.NewString(),
@@ -1064,16 +1119,9 @@ func (db *DB) applySegmentVersionRemovalTx(ctx context.Context, tx pgx.Tx, segme
 		Recalculate:      true,
 		RemovedVersionID: target.ID,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if err := supersedeRemovedVersionEffortsTx(ctx, tx, segmentID, target.ID, runID); err != nil {
-		return nil, err
-	}
-	return runID, nil
 }
 
-func retireAndReopenSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, targetID string, prev segmentTimelineVersion) error {
+func retireSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, targetID string) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_versions
 		SET validity_basis = 'rollback_retired',
@@ -1081,6 +1129,13 @@ func retireAndReopenSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, 
 		WHERE segment_id = $1 AND id = $2
 	`, segmentID, targetID); err != nil {
 		return segmentVersioningPgError("retire segment version", err)
+	}
+	return nil
+}
+
+func retireAndReopenSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, targetID string, prev segmentTimelineVersion) error {
+	if err := retireSegmentVersionTx(ctx, tx, segmentID, targetID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_versions
@@ -1110,15 +1165,7 @@ func supersedeRemovedVersionEffortsTx(ctx context.Context, tx pgx.Tx, segmentID,
 	`, segmentID, targetID, runID); err != nil {
 		return fmt.Errorf("supersede efforts of removed segment version: %w", err)
 	}
-	if err := UpdateSegmentEffortRanksTx(ctx, tx, segmentID); err != nil {
-		return err
-	}
-	// The run can be empty. Retire stale observations now, serialized with
-	// batches that may have read the efforts before they were superseded.
-	if err := lockSegmentEffortObservationsTx(ctx, tx, segmentID); err != nil {
-		return err
-	}
-	return retireStaleSegmentEffortObservations(ctx, tx, segmentID)
+	return nil
 }
 
 func (db *DB) ListSegmentVersionRevisions(ctx context.Context, segmentID, actorUserID string, isAdmin bool, limit, offset int) ([]model.SegmentVersionRevision, error) {
@@ -1247,7 +1294,7 @@ func (db *DB) ReverseSegment(ctx context.Context, segmentID, actorUserID, expect
 		if _, err := db.reverseActiveSegmentVersionAtTx(ctx, tx, segmentID, actorUserID, at); err != nil {
 			return err
 		}
-		return UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
+		return nil
 	})
 }
 
@@ -1388,29 +1435,23 @@ func applyEquivalenceDecisionTx(ctx context.Context, tx pgx.Tx, segmentID, versi
 			return fmt.Errorf("upsert segment leaderboard equivalence group: %w", err)
 		}
 	}
+	members := equivalenceRetireVersionIDs(versionID, joinSourceVersionID)
+	return setSegmentGroupTx(ctx, tx, groupID, decision, members, members)
+}
+
+// Release all previous memberships before joining a version-specific group.
+func setSegmentGroupTx(ctx context.Context, tx pgx.Tx, groupID, decision string, retireIDs, joinIDs []string) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_leaderboard_equivalence_group_versions
 		SET retired_at = GREATEST(NOW(), joined_at + interval '1 microsecond')
 		WHERE segment_version_id = ANY($1::uuid[])
 		  AND leaderboard_surface = 'default'
 		  AND retired_at IS NULL
-	`, equivalenceRetireVersionIDs(versionID, joinSourceVersionID)); err != nil {
+	`, retireIDs); err != nil {
 		return fmt.Errorf("retire previous equivalence membership: %w", err)
 	}
-	if joinSourceVersionID != "" {
+	for _, versionID := range joinIDs {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO segment_leaderboard_equivalence_group_versions (
-				group_id, segment_version_id, leaderboard_surface, join_reason
-			)
-			VALUES ($1, $2, 'default', $3)
-			ON CONFLICT (group_id, segment_version_id, leaderboard_surface) DO UPDATE
-				SET retired_at = NULL,
-				    join_reason = EXCLUDED.join_reason
-		`, groupID, joinSourceVersionID, decision); err != nil {
-			return fmt.Errorf("insert source equivalence membership: %w", err)
-		}
-	}
-	if _, err := tx.Exec(ctx, `
 		INSERT INTO segment_leaderboard_equivalence_group_versions (
 			group_id, segment_version_id, leaderboard_surface, join_reason
 		)
@@ -1419,10 +1460,8 @@ func applyEquivalenceDecisionTx(ctx context.Context, tx pgx.Tx, segmentID, versi
 			SET retired_at = NULL,
 			    join_reason = EXCLUDED.join_reason
 	`, groupID, versionID, decision); err != nil {
-		return fmt.Errorf("insert equivalence membership: %w", err)
-	}
-	if err := UpdateSegmentEffortRanksTx(ctx, tx, segmentID); err != nil {
-		return fmt.Errorf("refresh segment effort ranks after equivalence change: %w", err)
+			return fmt.Errorf("insert equivalence membership: %w", err)
+		}
 	}
 	return nil
 }
@@ -1598,7 +1637,7 @@ func insertSegmentVersionRevisionTx(ctx context.Context, tx pgx.Tx, segmentID, a
 		)
 		VALUES (
 			$1, $2, $3, $4, NULLIF($5, ''),
-			$6, 1,
+			$6, 2,
 			$7, $8, $9, $10,
 			$11, $12, $13
 		)

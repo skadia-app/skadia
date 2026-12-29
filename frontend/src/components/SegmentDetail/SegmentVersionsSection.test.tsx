@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import type { Segment, SegmentVersionPeriod, SegmentVersions } from '@/api/segments'
 import { i18n } from '@/i18n/i18n'
 import * as taskSchedule from '@/lib/taskSchedule'
+import { useSegmentVersionHistory } from './useSegmentVersionHistory'
 import { buildVersionTimeline, SegmentVersionsSection } from './SegmentVersionsSection'
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,11 @@ vi.mock('@/api/segments', async () => {
     deleteSegmentVersion: mocks.deleteSegmentVersion,
   }
 })
+
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
 
 vi.mock('@/lib/modal', () => ({
   useModal: () => ({ openModal: mocks.openModal }),
@@ -74,14 +80,27 @@ function makeVersion(overrides: Partial<SegmentVersionPeriod> = {}): SegmentVers
 
 function renderSection(
   segment: Segment = makeSegment(),
-  opts: { viewerId?: string; ownRun?: boolean } = { viewerId: 'owner-1', ownRun: false },
+  opts: { viewerId?: string; ownRun?: boolean; admin?: boolean } = { viewerId: 'owner-1', ownRun: false },
 ) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  function Section() {
+    const history = useSegmentVersionHistory(segment, opts.viewerId, opts.admin)
+    return (
+      <>
+        <SegmentVersionsSection segment={segment} history={history} ownRun={opts.ownRun ?? false} />
+        {history.overlay && (
+          <button type="button" onClick={history.hide}>
+            {history.overlay.label}
+          </button>
+        )}
+      </>
+    )
+  }
   const view = render(
     <QueryClientProvider client={qc}>
-      <SegmentVersionsSection segment={segment} viewerId={opts.viewerId} ownRun={opts.ownRun ?? false} />
+      <Section />
     </QueryClientProvider>,
   )
   return { qc, ...view }
@@ -123,6 +142,93 @@ describe('SegmentVersionsSection', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['owner-1', false, true],
+    ['admin', true, true],
+    ['viewer', false, false],
+  ] as const)('compares only distinct courses for %s', async (viewerId, admin, allowed) => {
+    const line = (end: number, reverse = false) =>
+      JSON.stringify({
+        type: 'LineString',
+        coordinates: reverse
+          ? [
+              [end, 1],
+              [0, 1],
+            ]
+          : [
+              [0, 1],
+              [end, 1],
+            ],
+      })
+    const versions = [line(1), line(2), line(2, true), line(2)].map((track, i) =>
+      makeVersion({
+        id: String(i),
+        position: i + 1,
+        is_current: i === 3,
+        valid_from_at: i ? `2024-0${i}-01T00:00:00Z` : null,
+        valid_until_at: i === 3 ? null : `2024-0${i + 1}-01T00:00:00Z`,
+        track_geojson: track,
+        course_differs: allowed ? i === 0 : undefined,
+        distance_m: 2410 + i * 100,
+      }),
+    )
+    mocks.fetchSegmentVersions
+      .mockResolvedValueOnce({ versions: versions.map(v => ({ ...v, track_geojson: undefined })), sports: [] })
+      .mockResolvedValue({ versions, sports: [] })
+    const { qc } = renderSection(makeSegment({ track_geojson: line(2) }), { viewerId, admin })
+    expect(await screen.findByText('2,41 km')).toBeInTheDocument()
+    expect(mocks.fetchSegmentVersions).toHaveBeenCalledExactlyOnceWith('seg-1')
+    const toggles = screen.queryAllByRole('button', { name: /Verlauf .* einblenden/ })
+    expect(toggles).toHaveLength(allowed ? 1 : 0)
+    if (!allowed) return
+    fireEvent.click(toggles[0])
+    await waitFor(() => expect(toggles[0]).toHaveAttribute('aria-pressed', 'true'))
+    expect(mocks.fetchSegmentVersions).toHaveBeenLastCalledWith('seg-1', { includeGeometry: true })
+    fireEvent.click(screen.getByRole('button', { name: /Version 1.*01.01.2024/ }))
+    expect(toggles[0]).toHaveFocus()
+    expect(toggles[0]).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggles[0])
+    expect(mocks.fetchSegmentVersions).toHaveBeenCalledTimes(2)
+    mocks.fetchSegmentVersions.mockResolvedValue({ versions: versions.slice(1), sports: [] })
+    await qc.refetchQueries({ queryKey: ['segment-versions'] })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Version 1.*01.01.2024/ })).toBeNull())
+  })
+
+  it('loads earlier lines on demand and retries a failed request from the version list', async () => {
+    const earlier = makeVersion({ is_current: false, course_differs: true, valid_until_at: '2024-01-01T00:00:00Z' })
+    const future = makeVersion({
+      id: 'later',
+      position: 2,
+      is_current: false,
+      course_differs: true,
+      valid_from_at: '2098-01-01T00:00:00Z',
+      valid_until_at: '2099-01-01T00:00:00Z',
+    })
+    let fail!: (reason: Error) => void
+    const pending = new Promise<SegmentVersions>((_, reject) => {
+      fail = reject
+    })
+    mocks.fetchSegmentVersions
+      .mockResolvedValueOnce({ versions: [earlier, future], sports: [] })
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({
+        versions: [{ ...earlier, track_geojson: '{"type":"LineString","coordinates":[[1,2],[2,3]]}' }, future],
+        sports: [],
+      })
+    renderSection()
+    const button = await screen.findByRole('button', { name: /Verlauf .* einblenden/ })
+    fireEvent.click(button)
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    fail(new Error('unavailable'))
+    const error = await screen.findByRole('alert')
+    expect(button).toBeEnabled()
+    fireEvent.click(within(error).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByRole('button', { name: /Version 1.*01.01.2024/ })).toBeInTheDocument()
+    expect(mocks.fetchSegmentVersions).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('hides the section for imported lifts and checkpoint courses, and shows it for lap courses', async () => {
@@ -504,7 +610,7 @@ describe('SegmentVersionsSection', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
 
     // Simulate a background refresh delivering a newer state on the list query.
-    qc.setQueryData(['segment-versions', 'seg-1'], {
+    qc.setQueryData(['segment-versions', 'seg-1', 'owner-1', 'periods'], {
       state: 'st-background',
       sports: [],
       versions: [makeVersion(), v2],
@@ -862,7 +968,7 @@ describe('SegmentVersionsSection', () => {
     fireEvent.change(within(dialog).getByLabelText('Notiz (freiwillig)'), { target: { value: 'Ungespeicherte Notiz' } })
 
     // Background cache refresh with a newer state must not alter the snapshot state sent on DELETE.
-    qc.setQueryData(['segment-versions', 'seg-1'], {
+    qc.setQueryData(['segment-versions', 'seg-1', 'owner-1', 'periods'], {
       state: 'st-background',
       sports: [],
       versions: [v1, v2],
@@ -1006,6 +1112,47 @@ describe('SegmentVersionsSection', () => {
     expect(await dialog.findByText('Dieser Versionsverlauf kann derzeit nur angezeigt werden.')).toHaveFocus()
     expect(dialog.queryByRole('button', { name: 'Version entfernen' })).toBeNull()
     expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it.each([
+    [2410, 2630, '2,41 km'],
+    [2200, 2200, 'geändert'],
+  ] as const)('keeps the course removal question after a zone prompt (%s)', async (oldLength, newLength, label) => {
+    const segment = makeSegment({ state: 'st-1' })
+    const previous = makeVersion({ id: 'v1', is_current: false, valid_until_at: '2026-10-15T00:00:00Z' })
+    const current = makeVersion({
+      id: 'v2',
+      position: 2,
+      valid_from_at: previous.valid_until_at,
+      removal: { changed: [{ field: 'course', concerns: 'way', old: oldLength, new: newLength }] },
+    })
+    mocks.fetchSegment.mockResolvedValue(segment)
+    mocks.fetchSegmentVersions.mockResolvedValue({ state: 'st-1', sports: [], versions: [previous, current] })
+    mocks.deleteSegmentVersion.mockRejectedValue(
+      new ApiError(409, '', { code: 'segment_publish_privacy_confirmation_required' }),
+    )
+    renderSection(segment)
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2 bearbeiten' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Version 2 bearbeiten' })
+    const remove = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Version entfernen' }))
+    remove()
+    expect(within(dialog).getByText('Verlauf')).toBeInTheDocument()
+    expect(within(dialog).getByText(label)).toBeInTheDocument()
+    if (oldLength !== newLength) expect(within(dialog).getByText('2,63 km')).toBeInTheDocument()
+    remove()
+    await waitFor(() => expect(mocks.openModal).toHaveBeenCalledTimes(1))
+    mocks.openModal.mock.calls[0][0].buttons[0].onClick()
+    expect(within(dialog).getByText(label)).toBeInTheDocument()
+    remove()
+    await waitFor(() => expect(mocks.openModal).toHaveBeenCalledTimes(2))
+    mocks.deleteSegmentVersion.mockResolvedValueOnce(segment)
+    mocks.openModal.mock.calls[1][0].buttons[1].onClick()
+    await waitFor(() =>
+      expect(mocks.deleteSegmentVersion).toHaveBeenLastCalledWith('seg-1', 'v2', {
+        state: 'st-1',
+        privacy_zone_confirmed: true,
+      }),
+    )
   })
 
   it('handles 409 segment_changed during removal by reloading and requiring a new confirmation, and reports a vanished version', async () => {

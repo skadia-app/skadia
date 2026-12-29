@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { ApiError } from '@/api/client'
+import { segmentCourseReason, validateSegmentCourse } from '@/lib/segmentCourse'
 import { createCheckpointCourse, createSegment, type CheckpointControl } from '@/api/segments'
 import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
 import { useToast } from '@/lib/toast'
@@ -37,6 +39,27 @@ function firstMissingField(meta: SegmentMetadata): RequiredField | null {
   return meta.visibility === 'shared' && !meta.accessScopeId ? 'scope' : null
 }
 
+function geometryWarning(
+  mode: PublishSegmentOptions['mode'],
+  coursePoints: () => [number, number][],
+  controls: number,
+  t: ReturnType<typeof useTranslation>['t'],
+) {
+  if (mode === 'checkpoint' && controls < 2)
+    return {
+      title: t('segmentEditor.validation.checkpointsRequiredTitle'),
+      message: t('segmentEditor.validation.checkpointsRequiredMessage'),
+    }
+  if (mode !== 'track' && mode !== 'draw') return
+  const points = coursePoints()
+  if (points.length < 2) {
+    const key = mode === 'track' ? 'selectionTooShort' : 'segmentTooShort'
+    return { title: t(`segmentEditor.validation.${key}Title`), message: t(`segmentEditor.validation.${key}Message`) }
+  }
+  const reason = validateSegmentCourse(points)
+  if (reason) return { title: t('segmentEditor.toasts.saveFailed'), message: t(`segmentEditor.validation.${reason}`) }
+}
+
 export function useSegmentPublication({
   mode,
   meta,
@@ -46,6 +69,9 @@ export function useSegmentPublication({
   geometry,
 }: PublishSegmentOptions) {
   const { editedTrackPoints, range, drawnCoords, lapTrack, checkpointControls } = geometry
+  const coursePoints = useCallback((): [number, number][] => {
+    return mode === 'track' ? editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat]) : drawnCoords
+  }, [mode, editedTrackPoints, range, drawnCoords])
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -86,11 +112,7 @@ export function useSegmentPublication({
           ? lapTrack
           : JSON.stringify({
               type: 'LineString',
-              coordinates:
-                mode === 'track'
-                  ? // Includes a reversed direction.
-                    editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
-                  : drawnCoords,
+              coordinates: coursePoints(),
             })
       if (geojson_track === null) throw new Error('a lap course requires laps')
 
@@ -140,7 +162,14 @@ export function useSegmentPublication({
         setPrivacyConfirmOpen(true)
         return
       }
-      addToast({ type: 'error', title: t('segmentEditor.toasts.saveFailed'), message: String(err) })
+      const reason =
+        err instanceof ApiError && err.json?.code === 'segment_course_invalid' && segmentCourseReason(err.json.reason)
+      addToast({
+        type: 'error',
+        title: t('segmentEditor.toasts.saveFailed'),
+        message: reason ? t(`segmentEditor.validation.${reason}`) : String(err),
+        duration: 0,
+      })
     },
   })
 
@@ -155,35 +184,13 @@ export function useSegmentPublication({
       onMissingField()
       return
     }
-    if (mode === 'track') {
-      const count = range[1] - range[0] + 1
-      if (count < 2) {
-        addToast({
-          type: 'warning',
-          title: t('segmentEditor.validation.selectionTooShortTitle'),
-          message: t('segmentEditor.validation.selectionTooShortMessage'),
-        })
-        return
-      }
-    }
-    if (mode === 'draw' && drawnCoords.length < 2) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.segmentTooShortTitle'),
-        message: t('segmentEditor.validation.segmentTooShortMessage'),
-      })
-      return
-    }
-    if (mode === 'checkpoint' && checkpointControls.length < 2) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.checkpointsRequiredTitle'),
-        message: t('segmentEditor.validation.checkpointsRequiredMessage'),
-      })
+    const warning = geometryWarning(mode, coursePoints, checkpointControls.length, t)
+    if (warning) {
+      addToast({ type: 'warning', ...warning })
       return
     }
     saveMutation.mutate(false)
-  }, [meta, onMissingField, mode, range, drawnCoords.length, checkpointControls.length, saveMutation, addToast, t])
+  }, [meta, onMissingField, mode, coursePoints, checkpointControls.length, saveMutation, addToast, t])
 
   const cancelPublication = useCallback(() => setPrivacyConfirmOpen(false), [])
   const confirmPublication = useCallback(() => {

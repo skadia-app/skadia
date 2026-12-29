@@ -23,19 +23,12 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(context.Background()) //nolint:errcheck
-		// Supply the fixture's required settings but leave the writer solely
-		// responsible for closing v1. Roll back the DDL with the test insert.
+		// Leave the writer solely responsible for closing v1. Keep the settings of
+		// v1, because the trigger would supply those of the segment. Roll back the
+		// DDL with the test insert.
 		if _, err := tx.Exec(ctx, `
 			ALTER TABLE segment_versions
-				DISABLE TRIGGER trg_segment_versions_validity_defaults,
-				ALTER COLUMN eligibility_segment_type SET DEFAULT 'standard',
-				ALTER COLUMN eligibility_sport_group SET DEFAULT 'bike',
-				ALTER COLUMN eligibility_allowed_predicates_set SET DEFAULT false,
-				ALTER COLUMN eligibility_bidirectional SET DEFAULT true,
-				ALTER COLUMN eligibility_visibility SET DEFAULT 'public',
-				ALTER COLUMN eligibility_elevation_kind SET DEFAULT 'flat',
-				ALTER COLUMN climb_type SET DEFAULT 'standard',
-				ALTER COLUMN terrain_type SET DEFAULT 'standard'`); err != nil {
+				DISABLE TRIGGER trg_segment_versions_validity_defaults`); err != nil {
 			t.Fatal(err)
 		}
 		before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
@@ -49,7 +42,7 @@ func TestCreateNewSegmentVersionClosesPreviousValidity(t *testing.T) {
 		if _, err := db.createSegmentFollowUpVersionTx(ctx, tx, segmentFollowUpVersionInput{
 			SegmentID: segmentID, ActorUserID: userID, Now: now, ValidFromAt: now,
 			Before: before, Operation: "manual_new_version", Reason: "manual_new_version",
-			EquivalenceDecision: "version_specific",
+			EquivalenceDecision: "version_specific", CourseOnly: true,
 		}); err != nil {
 			t.Fatal(err)
 		}

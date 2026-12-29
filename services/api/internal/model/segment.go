@@ -10,6 +10,8 @@ import (
 )
 
 type Segment struct {
+	CourseEditable            *bool             `json:"course_editable,omitempty"`
+	CourseLockedReason        string            `json:"course_locked_reason,omitempty"`
 	State                     string            `json:"state,omitempty"`
 	VersionsReadOnly          bool              `json:"versions_read_only,omitempty"`
 	CurrentVersionValidFromAt *time.Time        `json:"current_version_valid_from_at,omitempty"`
@@ -138,6 +140,14 @@ type SegmentVersionChange struct {
 	Note         *string `json:"note,omitempty"`
 }
 
+// SegmentCourseUpdate replaces the whole line in the current or a new period.
+type SegmentCourseUpdate struct {
+	State                string                `json:"state"`
+	GeoJSONTrack         string                `json:"geojson_track"`
+	VersionChange        *SegmentVersionChange `json:"version_change,omitempty"`
+	PrivacyZoneConfirmed bool                  `json:"privacy_zone_confirmed,omitempty"`
+}
+
 // SegmentVersionUpdate changes the start day and/or note of one segment version.
 type SegmentVersionUpdate struct {
 	State                string           `json:"state"`
@@ -150,7 +160,8 @@ type SegmentVersionUpdate struct {
 // SegmentVersionRemovalRequest carries the edit state for removing the newest
 // version of a segment.
 type SegmentVersionRemovalRequest struct {
-	State string `json:"state"`
+	PrivacyZoneConfirmed bool   `json:"privacy_zone_confirmed,omitempty"`
+	State                string `json:"state"`
 }
 
 // SegmentVersionRemoval describes whether the newest version can be removed
@@ -418,6 +429,9 @@ type SegmentLeaderboardQuery struct {
 // SegmentVersionPeriod is the public part of a version used to compare times
 // and show the version list. Note is set for the owner and admins only.
 type SegmentVersionPeriod struct {
+	CourseDiffers          *bool                  `json:"course_differs,omitempty"`
+	DistanceM              float64                `json:"distance_m"`
+	TrackGeoJSON           *string                `json:"track_geojson,omitempty"`
 	ID                     string                 `json:"id"`
 	Position               int                    `json:"position"`
 	ValidFromAt            *time.Time             `json:"valid_from_at"`
@@ -469,7 +483,7 @@ type SegmentPerformance struct {
 	SegmentEffortID      string    `json:"id"`
 	ActivityID           string    `json:"activity_id"`
 	ElapsedTimeS         int       `json:"elapsed_time_s"`
-	MovingTimeS          int       `json:"moving_time_s"`
+	MovingTimeS          *int      `json:"moving_time_s,omitempty"`
 	StartedAt            time.Time `json:"started_at"`
 	SportType            string    `json:"sport_type"`
 	SubType              *string   `json:"sub_type,omitempty"`

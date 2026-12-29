@@ -122,17 +122,16 @@ type segmentVersionMutationMeta struct {
 	logOp        string
 	internalMsg  string
 	recalcReason string
-	checkZone    bool
 }
 
-func (h *Handler) requireOwnedSegmentVersionRequest(w http.ResponseWriter, r *http.Request, forbiddenMsg string) (userID, id, versionID string, ok bool) {
+func (h *Handler) requireOwnedSegmentRequest(w http.ResponseWriter, r *http.Request, forbiddenMsg string, needsVersion bool) (userID, id, versionID string, ok bool) {
 	userID, ok = httputil.RequireUserID(w, r)
 	if !ok {
 		return "", "", "", false
 	}
 	id = chi.URLParam(r, "id")
 	versionID = chi.URLParam(r, "version")
-	if id == "" || versionID == "" {
+	if id == "" || needsVersion && versionID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing segment or version id", r.URL.Path)
 		return "", "", "", false
 	}
@@ -148,7 +147,7 @@ func (h *Handler) requireOwnedSegmentVersionRequest(w http.ResponseWriter, r *ht
 }
 
 func writeSegmentVersionMutationError(w http.ResponseWriter, r *http.Request, id, versionID string, meta segmentVersionMutationMeta, err error) {
-	if meta.checkZone && writeSegmentExposureError(w, r, err) {
+	if writeSegmentExposureError(w, r, err) {
 		return
 	}
 	if errors.Is(err, database.ErrSegmentNotFound) {
@@ -194,7 +193,6 @@ var (
 		logOp:        "patch segment version failed",
 		internalMsg:  "failed to update segment version",
 		recalcReason: "segment-version-start",
-		checkZone:    true,
 	}
 	deleteSegmentVersionMeta = segmentVersionMutationMeta{
 		forbiddenMsg: "only the owner can remove segment versions",
@@ -204,10 +202,37 @@ var (
 	}
 )
 
+// UpdateSegmentCourse handles PUT /segments/{id}/course. Only the owner
+// can replace a complete line, even on a segment an admin can edit.
+func (h *Handler) UpdateSegmentCourse(w http.ResponseWriter, r *http.Request) {
+	meta := segmentVersionMutationMeta{
+		forbiddenMsg: "only the owner can change a segment course", logOp: "change segment course failed",
+		internalMsg: "failed to change segment course", recalcReason: "segment-course",
+	}
+	user, id, _, ok := h.requireOwnedSegmentRequest(w, r, meta.forbiddenMsg, false)
+	if !ok {
+		return
+	}
+	const limit = 16 << 20
+	var request model.SegmentCourseUpdate
+	if !decodeJSONObjectBody(w, r, &request, limit, false) {
+		return
+	}
+	segment, err := h.DB.ChangeSegmentCourse(r.Context(), id, user, request)
+	if errors.Is(err, database.ErrSegmentStateRequired) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", publicerr.Text(err), r.URL.Path)
+		return
+	}
+	if writeSegmentCourseError(w, r, err) {
+		return
+	}
+	h.finishSegmentVersionMutation(w, r, id, "", meta, segment, err)
+}
+
 // PatchSegmentVersion updates the start day and/or note of one version of a
 // segment owned by the caller.
 func (h *Handler) PatchSegmentVersion(w http.ResponseWriter, r *http.Request) {
-	userID, id, versionID, ok := h.requireOwnedSegmentVersionRequest(w, r, patchSegmentVersionMeta.forbiddenMsg)
+	userID, id, versionID, ok := h.requireOwnedSegmentRequest(w, r, patchSegmentVersionMeta.forbiddenMsg, true)
 	if !ok {
 		return
 	}
@@ -222,7 +247,7 @@ func (h *Handler) PatchSegmentVersion(w http.ResponseWriter, r *http.Request) {
 // DeleteSegmentVersion retires the newest version of a segment owned by the
 // caller, restores the previous version's settings and queues recalculation.
 func (h *Handler) DeleteSegmentVersion(w http.ResponseWriter, r *http.Request) {
-	userID, id, versionID, ok := h.requireOwnedSegmentVersionRequest(w, r, deleteSegmentVersionMeta.forbiddenMsg)
+	userID, id, versionID, ok := h.requireOwnedSegmentRequest(w, r, deleteSegmentVersionMeta.forbiddenMsg, true)
 	if !ok {
 		return
 	}
@@ -231,7 +256,7 @@ func (h *Handler) DeleteSegmentVersion(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	segment, err := h.DB.RemoveSegmentVersion(r.Context(), id, versionID, userID, req.State)
+	segment, err := h.DB.RemoveSegmentVersion(r.Context(), id, versionID, userID, req)
 	h.finishSegmentVersionMutation(w, r, id, versionID, deleteSegmentVersionMeta, segment, err)
 }
 
@@ -318,14 +343,25 @@ type segmentChangeKindProblem struct {
 	VersionsReadOnly          bool                       `json:"versions_read_only,omitempty"`
 }
 
-type segmentVersionStartProblem struct {
+type segmentReasonProblem struct {
 	model.ProblemDetail
 	Reason string `json:"reason"`
 }
 
-type segmentVersionNotRemovableProblem struct {
-	model.ProblemDetail
-	Reason string `json:"reason"`
+func writeSegmentCourseError(w http.ResponseWriter, r *http.Request, err error) bool {
+	code, title, reason := "segment_course_invalid", "Invalid Segment Course", ""
+	if invalid, ok := errors.AsType[database.SegmentCourseInvalid](err); ok {
+		reason = string(invalid)
+	} else if locked, ok := errors.AsType[database.SegmentCourseLocked](err); ok {
+		code, title, reason = "segment_course_not_editable", "Segment Course Cannot Be Changed", string(locked)
+	} else {
+		return false
+	}
+	httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
+		Type: "https://skadia.io/errors/" + code, Title: title, Status: http.StatusUnprocessableEntity,
+		Detail: publicerr.Text(err), Code: code, Instance: r.URL.Path, Reason: reason,
+	})
+	return true
 }
 
 // writeSegmentSettingsError answers a change of the settings of a segment that
@@ -341,7 +377,7 @@ func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error
 	}
 	if startErr, ok := errors.AsType[*database.SegmentVersionStartInvalidError](err); ok {
 		const code = "segment_version_start_invalid"
-		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionStartProblem{
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
 			Type: "https://skadia.io/errors/" + code, Title: "Invalid Version Start Date", Status: http.StatusUnprocessableEntity,
 			Detail: startErr.Error(), Code: code, Instance: r.URL.Path,
 			Reason: startErr.Reason,
@@ -350,7 +386,7 @@ func writeSegmentSettingsError(w http.ResponseWriter, r *http.Request, err error
 	}
 	if removeErr, ok := errors.AsType[*database.SegmentVersionNotRemovableError](err); ok {
 		const code = "segment_version_not_removable"
-		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentVersionNotRemovableProblem{
+		httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, segmentReasonProblem{
 			Type: "https://skadia.io/errors/" + code, Title: "Version Cannot Be Removed", Status: http.StatusUnprocessableEntity,
 			Detail: removeErr.Error(), Code: code, Instance: r.URL.Path,
 			Reason: removeErr.Reason,

@@ -962,7 +962,7 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 		}
 		segPath := "/api/v1/segments/" + seg.ID
 
-		// Clear confirmation to prove removal never triggers a zone prompt.
+		// An unchanged line needs no new confirmation.
 		if _, err := s.pool.Exec(t.Context(), `DELETE FROM segment_zone_confirmations WHERE segment_id = $1`, seg.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -983,7 +983,7 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 		s.request(t, http.MethodDelete, segPath+"/versions/"+versions.Versions[1].ID, s.userID,
 			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusOK)
 
-		// Simulated imported route version (no route_course_publications row) with DIFFERENT line -> from_route!
+		// Simulated imported route version (no route_course_publications row) with a different course.
 		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false, fmt.Sprintf(`{
 			"segment_type_meta":{"surface":"Asphalt"},
 			"version_change":{"kind":"changed_since","valid_from_day":%q,"time_zone":"UTC","comparable":false}
@@ -994,16 +994,36 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 			t.Fatal(err)
 		}
 		versions = s.fetchVersionsBody(t, seg.ID, s.userID, false)
-		if versions.Versions[1].Removal == nil || versions.Versions[1].Removal.BlockedReason != "from_route" {
-			t.Fatalf("imported route version with different line = %+v, want from_route", versions.Versions[1].Removal)
+		removal := versions.Versions[1].Removal
+		if removal == nil || removal.BlockedReason != "" {
+			t.Fatalf("imported version: %+v", removal)
 		}
-		raw := s.request(t, http.MethodDelete, segPath+"/versions/"+vImportedID, s.userID,
-			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusUnprocessableEntity)
-		if !strings.Contains(string(raw), `"from_route"`) {
-			t.Fatalf("different-line DELETE = %s, want from_route", raw)
+		var lengths bool
+		for _, c := range removal.Changed {
+			if c.Field == "course" && c.Concerns == model.SegmentChangeConcernsWay {
+				lengths = c.Old.(float64) > 290 && c.New.(float64) > 199 && c.New.(float64) < 202
+			}
+		}
+		if !lengths {
+			t.Fatalf("missing course lengths: %+v", removal)
+		}
+		path := segPath + "/versions/" + vImportedID
+		raw := s.request(t, http.MethodDelete, path, s.userID, fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusConflict)
+		if !strings.Contains(string(raw), "segment_publish_privacy_confirmation_required") {
+			t.Fatalf("zone: %s", raw)
+		}
+		s.request(t, http.MethodDelete, path, s.userID, fmt.Sprintf(`{"state":%q,"privacy_zone_confirmed":true}`, versions.State), http.StatusOK)
+		var confirmed string
+		if err := s.pool.QueryRow(t.Context(), `SELECT segment_version_id FROM segment_zone_confirmations WHERE segment_id=$1`, seg.ID).Scan(&confirmed); err != nil || confirmed != versions.Versions[0].ID {
+			t.Fatalf("confirmation: %s, %v", confirmed, err)
 		}
 
-		// Simulated imported route version with IDENTICAL line (and route-updated name/distance) -> removable, name & distance stay!
+		// An identical imported course preserves the name and distance.
+		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false, fmt.Sprintf(`{
+            "segment_type_meta":{"surface":"Asphalt"},
+            "version_change":{"kind":"changed_since","valid_from_day":%q,"time_zone":"UTC","comparable":false}
+        }`, d2)), http.StatusOK)
+		vImportedID = s.fetchVersionsBody(t, seg.ID, s.userID, false).Versions[1].ID
 		if _, err := s.pool.Exec(t.Context(), `UPDATE segment_versions SET track = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) WHERE id = $1`, vImportedID, insideTrack); err != nil {
 			t.Fatal(err)
 		}
@@ -1028,8 +1048,28 @@ func TestDeleteSegmentVersionAuthCourseTypesAndRoutes_DB(t *testing.T) {
 // Covers failed recalculation run + ride before start with active effort on
 // removed version, and shared segment access revocation/restoration.
 func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
-	s := newLapTestServer(t)
-	s.mountVersionRemovalRoutes()
+	testTimelineRecovery(t, false)
+}
+
+func TestSegmentCourseFailedRunAndAccessRevocation_DB(t *testing.T) {
+	testTimelineRecovery(t, true)
+}
+
+func testTimelineRecovery(t *testing.T, correct bool) {
+	s := courseServer(t)
+	want := 1
+	if correct {
+		want = 3
+	}
+	replace := func(t *testing.T, s *lapTestServer, path, version, state string) model.UpdatedSegment {
+		t.Helper()
+		method, url, body := timelineReplacement(correct, path, version, state)
+		var result model.UpdatedSegment
+		if err := json.Unmarshal(s.request(t, method, url, s.userID, body, http.StatusOK), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 
 	const zone = "UTC"
 	dOldStart := time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)
@@ -1038,7 +1078,7 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 	tAfterNewStart := time.Now().UTC().AddDate(0, 0, -2)
 	ridePts := lapRide([][2]float64{{0, 0}, {400, 0}})
 
-	t.Run("failed run leaves no v2 effort and earlier failed ride is included in removal run", func(t *testing.T) {
+	t.Run("failed run leaves no v2 effort and earlier failed ride is included in replacement run", func(t *testing.T) {
 		earlyRide := s.rideAt(t, ridePts, tBeforeNewStart)
 		lateRide := s.rideAt(t, ridePts, tAfterNewStart)
 
@@ -1082,14 +1122,10 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Remove v2: earlyRide (started BEFORE v2's start!) MUST be seeded into the
-		// removal run AND its v2 effort superseded immediately.
+		// Retire v2: earlyRide (started BEFORE v2's start!) MUST be seeded into the
+		// replacement run AND its v2 effort superseded immediately.
 		versions = s.fetchVersionsBody(t, seg.ID, s.userID, false)
-		var removed model.UpdatedSegment
-		if err := json.Unmarshal(s.request(t, http.MethodDelete, segPath+"/versions/"+v2ID, s.userID,
-			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusOK), &removed); err != nil {
-			t.Fatal(err)
-		}
+		removed := replace(t, s, segPath, v2ID, versions.State)
 		var earlyInRun bool
 		if err := s.pool.QueryRow(t.Context(), `
 			SELECT EXISTS (
@@ -1100,10 +1136,10 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !earlyInRun {
-			t.Fatal("ride before removed version start with active v2 effort was missing from removal recalculation run")
+			t.Fatal("ride before removed version start with active v2 effort was missing from replacement recalculation run")
 		}
 
-		// Simulate lateRide failing in the removal run while earlyRide completes.
+		// Simulate lateRide failing in the replacement run while earlyRide completes.
 		if _, err := s.pool.Exec(t.Context(), `
 			UPDATE segment_recalculation_run_activities
 			SET status = 'failed', processed_at = NOW()
@@ -1114,23 +1150,22 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 		s.h.processSegmentRecalculationRuns(t.Context())
 
 		if got := s.effortVersionNumber(t, seg.ID, earlyRide); got != 1 {
-			t.Fatalf("earlyRide after removal run = v%d, want v1", got)
+			t.Fatalf("earlyRide after replacement run = v%d, want v1", got)
 		}
 		if c := s.effortCountForActivity(t, seg.ID, lateRide); c != 0 {
 			t.Fatalf("failed lateRide still had %d active effort(s), want 0", c)
 		}
-		// User triggers own recompute -> recovers lateRide on v1!
+		// User triggers own recompute to recover the late ride.
 		s.request(t, http.MethodPost, segPath+"/recompute", s.userID,
 			fmt.Sprintf(`{"operation_id":%q}`, uuid.NewString()), http.StatusAccepted)
 		s.h.processSegmentRecalculationRuns(t.Context())
-		if got := s.effortVersionNumber(t, seg.ID, lateRide); got != 1 {
-			t.Fatalf("lateRide after user recompute = v%d, want v1", got)
+		if got := s.effortVersionNumber(t, seg.ID, lateRide); got != want {
+			t.Fatalf("lateRide after user recompute = v%d, want v%d", got, want)
 		}
 	})
 
-	t.Run("shared segment access revoked during removal then restored", func(t *testing.T) {
-		s := newLapTestServer(t)
-		s.mountVersionRemovalRoutes()
+	t.Run("shared segment access revoked during replacement then restored", func(t *testing.T) {
+		s := courseServer(t)
 		rider := insertTestUser(t, s.pool)
 		riderAct := s.rideForUserAt(t, rider, "cycling", "public", ridePts, tAfterNewStart)
 		scope := s.createScope(t, s.userID, []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &rider, Permission: "view"}})
@@ -1160,23 +1195,19 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 			}
 		}
 
-		// Revoke rider's access by making segment private, then remove v2.
+		// Revoke rider's access by making segment private, then retire v2.
 		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false, `{"visibility":"private"}`), http.StatusOK)
 		versions := s.fetchVersionsBody(t, seg.ID, s.userID, false)
 		v2ID := versions.Versions[1].ID
 		checkObservation(1)
-		var removed model.UpdatedSegment
-		if err := json.Unmarshal(s.request(t, http.MethodDelete, segPath+"/versions/"+v2ID, s.userID,
-			fmt.Sprintf(`{"state":%q}`, versions.State), http.StatusOK), &removed); err != nil {
-			t.Fatal(err)
-		}
+		removed := replace(t, s, segPath, v2ID, versions.State)
 		checkObservation(0)
 		var total int
 		if removed.RecalculationRunID == nil {
-			t.Fatal("missing removal run")
+			t.Fatal("missing replacement run")
 		}
 		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM segment_recalculation_run_activities WHERE run_id=$1`, *removed.RecalculationRunID).Scan(&total); err != nil || total != 0 {
-			t.Fatalf("removal run includes activities after revocation: %d, err=%v", total, err)
+			t.Fatalf("replacement run includes activities after revocation: %d, err=%v", total, err)
 		}
 		s.h.processSegmentRecalculationRuns(t.Context())
 
@@ -1184,7 +1215,7 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 		if c := s.effortCountForActivity(t, seg.ID, riderAct); c != 0 {
 			t.Fatalf("revoked rider still had %d active effort(s), want 0", c)
 		}
-		// Restore access: still no stale v2 effort; rider's own recompute brings back v1 effort.
+		// Restore access: still no stale v2 effort; rider's own recompute brings back an effort.
 		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, seg.ID, s.userID, false,
 			fmt.Sprintf(`{"visibility":"shared","access_scope_id":%q}`, scope.ID)), http.StatusOK)
 		if c := s.effortCountForActivity(t, seg.ID, riderAct); c != 0 {
@@ -1193,10 +1224,17 @@ func TestDeleteSegmentVersionFailedRunAndAccessRevocation_DB(t *testing.T) {
 		s.request(t, http.MethodPost, segPath+"/recompute", rider,
 			fmt.Sprintf(`{"operation_id":%q}`, uuid.NewString()), http.StatusAccepted)
 		s.h.processSegmentRecalculationRuns(t.Context())
-		if got := s.effortVersionNumber(t, seg.ID, riderAct); got != 1 {
-			t.Fatalf("restored rider effort after recompute = v%d, want v1", got)
+		if got := s.effortVersionNumber(t, seg.ID, riderAct); got != want {
+			t.Fatalf("restored rider effort after recompute = v%d, want v%d", got, want)
 		}
 	})
+}
+
+func timelineReplacement(correct bool, path, version, state string) (string, string, string) {
+	if correct {
+		return http.MethodPut, path + "/course", courseBody(state, courseLine("[0.0009,0],[0.0021,0]"), courseCorrection)
+	}
+	return http.MethodDelete, path + "/versions/" + version, fmt.Sprintf(`{"state":%q}`, state)
 }
 
 // Hold the rows the writers need until every operation has reached its lock.
@@ -1247,8 +1285,7 @@ func (s *lapTestServer) blockVersionWriters(t *testing.T, segmentID string, acti
 // with edit, multi-activity delete, account purge (viewer & non-viewer), and
 // running recalculation run.
 func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
-	s := newLapTestServer(t)
-	s.mountVersionRemovalRoutes()
+	s := courseServer(t)
 
 	send := func(method, path, userID, body string) int {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -1290,7 +1327,7 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		}
 	})
 
-	t.Run("concurrent remove and edit serialize cleanly", func(t *testing.T) {
+	race := func(t *testing.T, correct, edit bool) {
 		id := insertTestSegment(t, s.pool, s.userID, TestSegmentOpts{})
 		segPath := "/api/v1/segments/" + id
 		s.request(t, http.MethodPut, segPath, s.userID, withSegmentStateJSON(t, s.h, id, s.userID, false, fmt.Sprintf(`{
@@ -1300,6 +1337,7 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		versions := s.fetchVersionsBody(t, id, s.userID, false)
 		v2ID := versions.Versions[1].ID
 
+		method, path, body := timelineReplacement(correct, segPath, v2ID, versions.State)
 		release := s.blockVersionWriters(t, id)
 		codes := make([]int, 2)
 		start := make(chan struct{})
@@ -1308,11 +1346,15 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			codes[0] = send(http.MethodDelete, segPath+"/versions/"+v2ID, s.userID, fmt.Sprintf(`{"state":%q}`, versions.State))
+			codes[0] = send(method, path, s.userID, body)
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
+			if !edit {
+				codes[1] = send(http.MethodDelete, segPath+"/versions/"+v2ID, s.userID, fmt.Sprintf(`{"state":%q}`, versions.State))
+				return
+			}
 			codes[1] = send(http.MethodPut, segPath, s.userID, fmt.Sprintf(`{
 				"state":%q,"segment_type_meta":{"surface":"Pflaster"},"version_change":{"kind":"correction"}
 			}`, versions.State))
@@ -1322,11 +1364,14 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		wg.Wait()
 		slices.Sort(codes)
 		if !slices.Equal(codes, []int{http.StatusOK, http.StatusConflict}) {
-			t.Fatalf("concurrent DELETE+PUT statuses = %v, want [200 409]", codes)
+			t.Fatalf("concurrent write statuses = %v, want [200 409]", codes)
 		}
-	})
+	}
+	t.Run("remove and edit", func(t *testing.T) { race(t, false, true) })
+	t.Run("correct and edit", func(t *testing.T) { race(t, true, true) })
+	t.Run("correct and remove", func(t *testing.T) { race(t, true, false) })
 
-	t.Run("concurrent remove with multi-activity delete, account purge (viewer and non-viewer) and running run", func(t *testing.T) {
+	cleanup := func(t *testing.T, correct bool) {
 		viewerRider := insertTestUser(t, s.pool)
 		revokedRider := insertTestUser(t, s.pool)
 		scope := s.createScope(t, s.userID, []model.ObjectAccessGrantInput{
@@ -1401,8 +1446,9 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if code := send(http.MethodDelete, segPath+"/versions/"+v2ID, s.userID, fmt.Sprintf(`{"state":%q}`, versions.State)); code != http.StatusOK {
-				errs <- fmt.Errorf("DELETE version returned %d, want 200", code)
+			method, path, body := timelineReplacement(correct, segPath, v2ID, versions.State)
+			if code := send(method, path, s.userID, body); code != http.StatusOK {
+				errs <- fmt.Errorf("timeline edit returned %d, want 200", code)
 			}
 		}()
 		go func() {
@@ -1441,8 +1487,12 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 
 		// Finish any newly queued recalculation work and verify clean final state.
 		s.h.processSegmentRecalculationRuns(t.Context())
-		if got := s.effortVersionNumber(t, seg.ID, ownerActs[2]); got != 1 {
-			t.Fatalf("remaining owner ride = v%d, want v1", got)
+		want := 1
+		if correct {
+			want = 3
+		}
+		if got := s.effortVersionNumber(t, seg.ID, ownerActs[2]); got != want {
+			t.Fatalf("remaining owner ride = v%d, want v%d", got, want)
 		}
 		var activeOnV2 int
 		if err := s.pool.QueryRow(t.Context(), `
@@ -1453,7 +1503,9 @@ func TestDeleteSegmentVersionConcurrencyAndRetries_DB(t *testing.T) {
 		if activeOnV2 != 0 {
 			t.Fatalf("active efforts on removed v2 after concurrent race = %d, want 0", activeOnV2)
 		}
-	})
+	}
+	t.Run("remove during activity deletion, account purge and recalculation", func(t *testing.T) { cleanup(t, false) })
+	t.Run("correct during activity deletion, account purge and recalculation", func(t *testing.T) { cleanup(t, true) })
 }
 
 // An older ride outside the removal window can be locked while its missing

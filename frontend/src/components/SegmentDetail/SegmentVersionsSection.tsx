@@ -2,13 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, Pencil } from 'lucide-react'
-import {
-  fetchSegment,
-  fetchSegmentVersions,
-  isImportedLift,
-  type Segment,
-  type SegmentVersionPeriod,
-} from '@/api/segments'
+import { fetchSegment, type Segment, type SegmentVersionPeriod } from '@/api/segments'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { Spinner } from '@/components/ui/Spinner'
 import { ConflictNoticeBanner } from '@/components/segment-editor/ConflictNoticeBanner'
@@ -25,9 +19,8 @@ import {
   useSegmentConflictReload,
 } from '@/components/segment-editor/useSegmentChangeMutation'
 import { formatVersionListPeriod } from '@/lib/segmentVersionPeriod'
-import { browserTimeZone } from '@/lib/taskSchedule'
-import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { localeForLanguage } from '@/i18n/languages'
+import type { SegmentVersionHistory } from './useSegmentVersionHistory'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { SegmentSnapshotLoadModal, SegmentVersionEditDialog } from './SegmentVersionEditDialog'
 
 export type VersionTimelineItem =
@@ -216,6 +209,7 @@ function VersionTimelineRow({
   item,
   allStarts,
   periodOpts,
+  controls,
   canEdit,
   onEdit,
   registerEditButton,
@@ -223,11 +217,13 @@ function VersionTimelineRow({
   item: VersionTimelineItem
   allStarts: (string | null)[]
   periodOpts: { timeZone: string; locale: string }
+  controls: SegmentVersionHistory['controls']
   canEdit: boolean
   onEdit: (versionId: string) => void
   registerEditButton: (versionId: string, el: HTMLButtonElement | null) => void
 }) {
   const { t } = useTranslation()
+  const { formatDistanceCompact } = useUnitFormatters()
   if (item.kind === 'gap') {
     return (
       <li className="py-3 first:pt-0 last:pb-0 min-w-0">
@@ -242,6 +238,8 @@ function VersionTimelineRow({
   }
 
   const { version, previous } = item
+  const showing = controls.selectedId === version.id
+  const busy = controls.loadingId === version.id
   return (
     <li className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 min-w-0">
       <div className="min-w-0 flex-1 space-y-1.5">
@@ -262,10 +260,35 @@ function VersionTimelineRow({
               periodOpts,
             )}
           </span>
+          {version.distance_m != null && (
+            <span className="text-sm tabular-nums text-neutral-700 dark:text-neutral-300">
+              {formatDistanceCompact(version.distance_m, 2)}
+            </span>
+          )}
         </div>
 
         <VersionMetadataBadges version={version} previous={previous} />
 
+        {controls.courses.has(version.id) && (
+          <button
+            type="button"
+            aria-pressed={showing}
+            aria-busy={busy}
+            disabled={busy}
+            aria-controls="segment-map"
+            onClick={event => controls.toggle(version.id, event.currentTarget)}
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg px-2 text-sm text-neutral-800 hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT aria-pressed:bg-sky-100 dark:aria-pressed:bg-sky-950"
+          >
+            <span
+              className="w-6 shrink-0 border-t-[3px] border-dashed border-sky-700 dark:border-sky-300"
+              aria-hidden
+            />
+            {busy && <Spinner />}
+            {t(showing ? 'segmentDetail.versions.hideCourse' : 'segmentDetail.versions.showCourse', {
+              position: version.position,
+            })}
+          </button>
+        )}
         {version.note && (
           <p className="text-xs text-neutral-600 dark:text-neutral-300 break-words whitespace-pre-wrap">
             {version.note}
@@ -297,6 +320,7 @@ function VersionListContent({
   timeline,
   allStarts,
   periodOpts,
+  controls,
   canEdit,
   onRetry,
   onEdit,
@@ -309,6 +333,7 @@ function VersionListContent({
   timeline: VersionTimelineItem[]
   allStarts: (string | null)[]
   periodOpts: { timeZone: string; locale: string }
+  controls: SegmentVersionHistory['controls']
   canEdit: boolean
   onRetry: () => void
   onEdit: (versionId: string) => void
@@ -355,6 +380,7 @@ function VersionListContent({
               item={item}
               allStarts={allStarts}
               periodOpts={periodOpts}
+              controls={controls}
               canEdit={canEdit}
               onEdit={onEdit}
               registerEditButton={registerEditButton}
@@ -368,15 +394,13 @@ function VersionListContent({
 
 interface SegmentVersionsSectionProps {
   segment: Segment
-  viewerId?: string
+  history: SegmentVersionHistory
   ownRun: boolean
 }
 
-export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVersionsSectionProps) {
-  const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
-  const zone = browserTimeZone()
-
+export function SegmentVersionsSection({ segment, history, ownRun }: SegmentVersionsSectionProps) {
+  const { t } = useTranslation()
+  const { unsupported, isOwner, versionsQuery, versions, periodOpts, allStarts, controls } = history
   const [editingVersionId, setEditingVersionId] = useState<string | null>(null)
   const [showManualChange, setShowManualChange] = useState(false)
   const [pendingFocusTarget, setPendingFocusTarget] = useState<{ versionId: string | null } | null>(null)
@@ -399,26 +423,15 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
     setPendingFocusTarget(null)
   }, [editingVersionId, pendingFocusTarget])
 
-  const unsupported = isImportedLift(segment) || segment.course_kind === 'checkpoint_sequence'
-  const isOwner = Boolean(viewerId && viewerId === segment.created_by)
   const canEdit = isOwner && !segment.versions_read_only
-
-  const versionsQuery = useQuery({
-    queryKey: ['segment-versions', segment.id],
-    queryFn: () => fetchSegmentVersions(segment.id),
-    enabled: !unsupported && Boolean(segment.id),
-  })
 
   if (unsupported) return null
 
   const hasData = versionsQuery.data !== undefined
-  const versions = versionsQuery.data?.versions ?? []
   const hiddenForNonOwner = !isOwner && (versionsQuery.isLoading || (hasData && versions.length < 2))
   if (hiddenForNonOwner) return null
 
-  const allStarts = versions.map(v => v.valid_from_at)
   const timeline = buildVersionTimeline(versions)
-  const periodOpts = { timeZone: zone, locale }
 
   return (
     <section
@@ -454,14 +467,15 @@ export function SegmentVersionsSection({ segment, viewerId, ownRun }: SegmentVer
 
         <VersionListContent
           isLoading={versionsQuery.isLoading}
-          isError={versionsQuery.isError}
+          isError={versionsQuery.isError || history.geometryError}
           isFetching={versionsQuery.isFetching}
           hasData={hasData}
+          controls={controls}
           timeline={timeline}
           allStarts={allStarts}
           periodOpts={periodOpts}
           canEdit={canEdit}
-          onRetry={() => void versionsQuery.refetch()}
+          onRetry={() => void (history.geometryError ? history.retryGeometry() : versionsQuery.refetch())}
           onEdit={setEditingVersionId}
           registerEditButton={registerEditButton}
         />

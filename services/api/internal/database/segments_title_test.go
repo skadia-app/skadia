@@ -79,6 +79,32 @@ func insertSegmentTitleFixture(t *testing.T, db *DB, userID string) string {
 	return segmentID
 }
 
+// One ride without a recorded moving time must not hide all the others.
+func TestGetSegmentPerformancesWithoutMovingTime(t *testing.T) {
+	ctx := context.Background()
+	db, userID := segmentTitleTestDB(t)
+	segmentID := insertSegmentTitleFixture(t, db, userID)
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activities SET moving_time_s = NULL
+		WHERE user_id = $1 AND title = 'Manual title'`, userID); err != nil {
+		t.Fatalf("clear moving time: %v", err)
+	}
+
+	performances, err := db.GetSegmentPerformances(ctx, segmentID, userID, nil)
+	if err != nil {
+		t.Fatalf("GetSegmentPerformances: %v", err)
+	}
+	if len(performances) != 3 {
+		t.Fatalf("performances len = %d, want 3", len(performances))
+	}
+	if got := performances[0].MovingTimeS; got != nil {
+		t.Errorf("moving time of the ride without one = %d, want none", *got)
+	}
+	if got := performances[1].MovingTimeS; got == nil || *got != 120 {
+		t.Errorf("moving time of the next ride = %v, want 120", got)
+	}
+}
+
 func TestGetSegmentPerformancesUseAutoTitleForEmptySourceUnlessManual(t *testing.T) {
 	ctx := context.Background()
 	db, userID := segmentTitleTestDB(t)

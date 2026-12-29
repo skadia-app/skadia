@@ -144,7 +144,7 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	segment, err := h.DB.CreateSegment(r.Context(), userID, &create)
-	if writeSegmentExposureError(w, r, err) {
+	if writeSegmentCourseError(w, r, err) || writeSegmentExposureError(w, r, err) {
 		return
 	}
 	if err != nil {

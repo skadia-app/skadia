@@ -4,6 +4,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import SegmentDetailPage from './SegmentDetailPage'
 
 const mocks = vi.hoisted(() => ({
@@ -65,8 +66,71 @@ vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: { features: mockFeatures } }),
 }))
 
-vi.mock('@/components/SegmentDetail/SegmentMinimap', () => ({
-  SegmentMinimap: () => <div data-testid="segment-minimap" />,
+const mapSources = vi.hoisted(() => new Map<string, { data: GeoJSON.Feature }>())
+const mapLayers = vi.hoisted(() => new Set<string>())
+const mapEvents = vi.hoisted(() => ({
+  create: vi.fn(),
+  fit: vi.fn(),
+  setStyle: vi.fn(),
+  contains: vi.fn(),
+  extend: vi.fn(),
+  center: 1,
+  style: 'light',
+}))
+vi.mock('@/hooks/useBaseMapStyle', () => ({
+  useBaseMapStyle: () => ({ style: { version: 8, sources: {}, layers: [] }, styleKey: mapEvents.style }),
+}))
+vi.mock('@/lib/maplibre', () => ({
+  LngLatBounds: class {
+    extend() {
+      return this
+    }
+  },
+  Map: class {
+    styleLoaded?: () => void
+    constructor() {
+      mapEvents.create()
+    }
+    on(event: string, callback: () => void) {
+      if (event === 'load') callback()
+      if (event === 'style.load') this.styleLoaded = callback
+    }
+    setStyle() {
+      mapEvents.setStyle()
+      mapLayers.clear()
+      mapSources.clear()
+      this.styleLoaded?.()
+    }
+    getBounds() {
+      return { contains: mapEvents.contains, extend: mapEvents.extend }
+    }
+    getCenter() {
+      return { lng: mapEvents.center }
+    }
+    fitBounds = mapEvents.fit
+    getSource(id: string) {
+      return mapSources.get(id)
+    }
+    addSource(id: string, source: { data: GeoJSON.Feature }) {
+      mapSources.set(id, source)
+    }
+    removeSource(id: string) {
+      mapSources.delete(id)
+    }
+    getLayer(id: string) {
+      return mapLayers.has(id)
+    }
+    addLayer(layer: { id: string }) {
+      mapLayers.add(layer.id)
+    }
+    removeLayer(id: string) {
+      mapLayers.delete(id)
+    }
+    remove() {
+      mapSources.clear()
+      mapLayers.clear()
+    }
+  },
 }))
 vi.mock('@/components/SegmentDetail/SegmentActivityList', () => ({
   SegmentActivityList: ({ performances }: { performances: { id: string }[] }) => (
@@ -146,6 +210,13 @@ function renderPage() {
 
 describe('SegmentDetailPage publish privacy gate', () => {
   beforeEach(() => {
+    mapEvents.create.mockClear()
+    mapEvents.fit.mockClear()
+    mapEvents.setStyle.mockClear()
+    mapEvents.contains.mockReset().mockReturnValue(true)
+    mapEvents.extend.mockClear()
+    mapEvents.center = 1
+    mapEvents.style = 'light'
     mocks.fetchSegment.mockReset()
     mocks.fetchSegmentPerformances.mockReset()
     mocks.fetchSegmentVersions.mockReset().mockResolvedValue({ versions: [], sports: [] })
@@ -160,6 +231,138 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.fetchSegment.mockResolvedValue(segmentFixture())
     mocks.fetchSegmentPerformances.mockResolvedValue({ performances: [], count: 0 })
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
+  })
+
+  it('passes the selected version and its period to the segment map and restores focus on close', async () => {
+    const old = JSON.stringify({
+      type: 'LineString',
+      coordinates: [
+        [0, 1],
+        [2, 1],
+      ],
+    })
+    const current = JSON.stringify({
+      type: 'LineString',
+      coordinates: [
+        [0, 1],
+        [3, 1],
+      ],
+    })
+    const boundary = '2025-03-01T00:00:00Z'
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ track_geojson: current }))
+    let resolveAccount!: (value: { user_id: string; is_admin: boolean }) => void
+    mocks.getMe.mockReturnValue(
+      new Promise(resolve => {
+        resolveAccount = resolve
+      }),
+    )
+    const versions = [
+      { id: 'a', position: 1, valid_from_at: null, valid_until_at: boundary, is_current: false, course_differs: true },
+      { id: 'b', position: 2, valid_from_at: boundary, valid_until_at: null, is_current: true, course_differs: false },
+    ]
+    mocks.fetchSegmentVersions.mockResolvedValueOnce({ versions, sports: [] }).mockResolvedValue({
+      versions: [
+        { ...versions[0], track_geojson: old },
+        { ...versions[1], track_geojson: current },
+      ],
+      sports: [],
+    })
+    renderPage()
+    await waitFor(() => expect(mapSources.has('segment')).toBe(true))
+    expect(mocks.fetchSegmentVersions).not.toHaveBeenCalled()
+    resolveAccount({ user_id: 'user-1', is_admin: false })
+    const toggle = await screen.findByRole('button', { name: 'Verlauf von Version 1 einblenden' })
+    expect(mocks.fetchSegmentVersions).toHaveBeenCalledExactlyOnceWith('seg-1')
+    fireEvent.click(toggle)
+    const close = await screen.findByRole('button', { name: 'Früheren Verlauf ausblenden' })
+    expect(mocks.fetchSegmentVersions).toHaveBeenLastCalledWith('seg-1', { includeGeometry: true })
+    expect(mapEvents.fit).not.toHaveBeenCalled()
+    expect(close).toHaveFocus()
+    expect(close).toHaveAccessibleDescription(/Version 1.*2025/)
+    expect(mapSources.get('segment')?.data.geometry).toEqual(JSON.parse(current))
+    expect(mapSources.get('previous-segment')?.data.geometry).toEqual(JSON.parse(old))
+    fireEvent.click(close)
+    expect(toggle).toHaveFocus()
+    expect(mapSources.has('previous-segment')).toBe(false)
+    expect(mapLayers.has('previous-segment-line')).toBe(false)
+    expect(mapSources.get('segment')?.data.geometry).toEqual(JSON.parse(current))
+    expect(mapEvents.fit).not.toHaveBeenCalled()
+    mapEvents.contains.mockReturnValue(false)
+    fireEvent.click(toggle)
+    expect(mapEvents.fit).toHaveBeenCalledTimes(1)
+    mapEvents.style = 'dark'
+    // Make the next render resolve a different base style while the line stays selected.
+    fireEvent.click(await screen.findByRole('button', { name: 'Bestenliste' }))
+    expect(mapSources.get('previous-segment')?.data.geometry).toEqual(JSON.parse(old))
+    expect(mapEvents.setStyle).toHaveBeenCalledTimes(1)
+    expect(mapLayers.has('previous-segment-outline')).toBe(true)
+    expect(mapLayers.has('previous-segment-line')).toBe(true)
+    expect(mapEvents.fit).toHaveBeenCalledTimes(1)
+    expect(mapEvents.create).toHaveBeenCalledTimes(1)
+  })
+
+  describe('earlier course on the map', () => {
+    const line = (...points: number[][]) => JSON.stringify({ type: 'LineString', coordinates: points })
+    const boundary = '2025-03-01T00:00:00Z'
+    const earlier = { id: 'a', position: 1, valid_from_at: null, valid_until_at: boundary, is_current: false }
+    const today = { id: 'b', position: 2, valid_from_at: boundary, valid_until_at: null, is_current: true }
+    const answer = (state: string, course?: string) => ({
+      state,
+      versions: [
+        ...(course ? [{ ...earlier, course_differs: true, track_geojson: course }] : []),
+        { ...today, course_differs: false },
+      ],
+      sports: [],
+    })
+    const shown = () => mapSources.get('previous-segment')?.data.geometry
+    const show = async () =>
+      fireEvent.click(await screen.findByRole('button', { name: 'Verlauf von Version 1 einblenden' }))
+
+    beforeEach(() => mocks.fetchSegment.mockResolvedValue(segmentFixture({ track_geojson: line([0, 1], [3, 1]) })))
+
+    it('keeps the line and the focus while the line is read again after an edit', async () => {
+      const [before, after] = [line([0, 1], [2, 1]), line([0, 1], [1, 1])]
+      mocks.fetchSegmentVersions.mockResolvedValue(answer('one', before))
+      const client = renderPage()
+      await show()
+      await waitFor(() => expect(shown()).toEqual(JSON.parse(before)))
+      const other = screen.getByRole('button', { name: 'Bestenliste' })
+      other.focus()
+
+      let resolve!: (value: unknown) => void
+      mocks.fetchSegmentVersions.mockImplementation((_id: string, options?: { includeGeometry?: boolean }) =>
+        options?.includeGeometry ? new Promise(done => (resolve = done)) : Promise.resolve(answer('two', after)),
+      )
+      invalidateSegmentResults(client)
+      await waitFor(() =>
+        expect(client.getQueryState(['segment-versions', 'seg-1', 'user-1', 'geometry', 'two'])).toBeDefined(),
+      )
+      expect(shown()).toEqual(JSON.parse(before))
+      resolve(answer('two', after))
+      await waitFor(() => expect(shown()).toEqual(JSON.parse(after)))
+      expect(other).toHaveFocus()
+    })
+
+    it('reads the segment again when the version was removed elsewhere', async () => {
+      const course = line([0, 1], [2, 1])
+      mocks.fetchSegmentVersions.mockResolvedValueOnce(answer('one', course)).mockResolvedValue(answer('two'))
+      renderPage()
+      await show()
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Verlauf von Version 1/ })).toBeNull())
+      expect(mocks.fetchSegment).toHaveBeenCalledTimes(2)
+      expect(shown()).toBeUndefined()
+    })
+
+    it('looks for the line on the world copy of the camera', async () => {
+      mapEvents.center = -179.995
+      mapEvents.contains.mockImplementation(([lng]: [number, number]) => lng < -179)
+      mocks.fetchSegmentVersions.mockResolvedValue(answer('one', line([179.75, 1], [-179.75, 1])))
+      renderPage()
+      await show()
+      await waitFor(() => expect(shown()).toBeDefined())
+      expect(mapEvents.contains.mock.calls).toEqual([[[-180.25, 1]], [[-179.75, 1]]])
+      expect(mapEvents.fit).not.toHaveBeenCalled()
+    })
   })
 
   it('opens the same leaderboard from the detail page', async () => {

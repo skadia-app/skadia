@@ -14,6 +14,8 @@ import {
   fetchActivitySegments,
   fetchSegment,
   fetchSegments,
+  fetchSegmentVersions,
+  deleteSegmentVersion,
   importCheckpointCourseGeoJSON,
   publishSegment,
   suggestSegmentEnrichment,
@@ -60,6 +62,24 @@ describe('segment API', () => {
     await fetchSegments({ course_kinds: ['line', 'checkpoint_sequence'] })
 
     expect(apiClientMock).toHaveBeenCalledWith('/segments?course_kinds=line%2Ccheckpoint_sequence')
+  })
+
+  it('requests version geometry explicitly and passes zone consent only with the confirmed removal', async () => {
+    await fetchSegmentVersions('seg-1')
+    expect(apiClientMock).toHaveBeenLastCalledWith('/segments/seg-1/versions')
+    await fetchSegmentVersions('seg-1', { includeGeometry: true })
+    expect(apiClientMock).toHaveBeenLastCalledWith('/segments/seg-1/versions?include=geometry')
+    const confirmed = { state: 'current', privacy_zone_confirmed: true }
+    await deleteSegmentVersion('seg-1', 'v-2', confirmed)
+    expect(apiClientMock).toHaveBeenLastCalledWith('/segments/seg-1/versions/v-2', {
+      method: 'DELETE',
+      body: confirmed,
+    })
+    await deleteSegmentVersion('seg-1', 'v-3', { state: 'next' })
+    expect(apiClientMock).toHaveBeenLastCalledWith('/segments/seg-1/versions/v-3', {
+      method: 'DELETE',
+      body: { state: 'next' },
+    })
   })
 
   it('adds include_controls on segment detail requests', async () => {

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -193,6 +194,7 @@ func TestSegmentImport(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func()
 		files   [][]byte
+		invalid string
 		want    int
 	}{
 		"new":                         {files: [][]byte{bike(climb)}, want: 1},
@@ -210,7 +212,7 @@ func TestSegmentImport(t *testing.T) {
 		"other way of a one-way loop": {prepare: func() { existing(otherID, "public", false, loop) }, files: [][]byte{bike(reversed(loop))}, want: 1},
 		"up and down of a climb":      {prepare: func() { existing(otherID, "public", true, climb) }, files: [][]byte{bike(upAndDown)}, want: 1},
 		"two laps of a loop":          {prepare: func() { existing(otherID, "public", true, loop) }, files: [][]byte{bike(twoLaps)}, want: 1},
-		"too few points to compare":   {files: [][]byte{bike(climb[:1])}},
+		"too few points to compare":   {files: [][]byte{bike(climb[:1])}, invalid: "invalid segment course: too_few_points"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			deleteSegments()
@@ -218,7 +220,8 @@ func TestSegmentImport(t *testing.T) {
 				tc.prepare()
 			}
 			for _, file := range tc.files {
-				if result, err := RouteFITByType(ctx, db, &archiveOnly{}, file, userID, fitFileTypeSegment); !result.Handled || err != nil {
+				result, err := RouteFITByType(ctx, db, &archiveOnly{}, file, userID, fitFileTypeSegment)
+				if !result.Handled || importdiag.SafeErrorReason(err) != tc.invalid {
 					t.Fatalf("route = %+v, %v", result, err)
 				}
 			}
@@ -280,5 +283,54 @@ func TestSegmentImportAtTheSameTime(t *testing.T) {
 	}
 	if segments != 1 || runs != 1 || !slices.Equal(riders, []string{userID}) {
 		t.Errorf("%d segments with %d runs for the rides of %v, want one each for the ride of %s", segments, runs, riders, userID)
+	}
+}
+
+func TestSegmentImportExistingShortCourse(t *testing.T) {
+	db, user := garminCoursesTestDB(t)
+	ctx := t.Context()
+	file := syntheticSegmentFIT(t, typedef.SportCycling, [2]float64{10, 20}, [2]float64{10.0001, 20})
+	parsed, err := decodeSegment(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO segments (created_by, name, sport_group, segment_type, visibility, route_hash)
+		VALUES ($1,'Legacy course','bike','standard','private',$2) RETURNING id`, user, parsed.RouteHash).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO segment_versions (segment_id, version_number, track, start_point, end_point, valid_from, created_by)
+		SELECT $1,1,line,ST_StartPoint(line),ST_EndPoint(line),CURRENT_DATE,$2
+		FROM ST_SetSRID(ST_GeomFromGeoJSON($3),4326) line`, id, user, parsed.TrackGeoJSON); err != nil {
+		t.Fatal(err)
+	}
+	result, err := RouteFITByType(ctx, db, &archiveOnly{}, file, user, fitFileTypeSegment)
+	if err != nil || result.Skipped != skippedDuplicate {
+		t.Fatalf("legacy import: %+v, %v", result, err)
+	}
+	// Only a hash hit returns the existing ID and queues its missing run.
+	var runs int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM segment_recalculation_runs WHERE segment_id=$1`, id).Scan(&runs); err != nil || runs != 1 {
+		t.Fatalf("runs for original segment: %d, %v", runs, err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET route_hash=NULL WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	_, err = RouteFITByType(ctx, db, &archiveOnly{}, file, user, fitFileTypeSegment)
+	if importdiag.SafeErrorReason(err) != "invalid segment course: too_short" {
+		t.Fatalf("same line without the hash: %v", err)
+	}
+}
+
+func TestSegmentCourseImportDiagnostics(t *testing.T) {
+	db, user := garminCoursesTestDB(t)
+	for reason, last := range map[string][2]float64{"too_short": {10.0001, 20}, "coordinates": {100, 20}, "too_few_points": {10, 20}} {
+		file := syntheticSegmentFIT(t, typedef.SportCycling, [2]float64{10, 20}, last)
+		result, err := RouteFITByType(t.Context(), db, &archiveOnly{}, file, user, fitFileTypeSegment)
+		if !result.Handled || importdiag.SafeErrorReason(err) != "invalid segment course: "+reason {
+			t.Errorf("%s: %+v, %v", reason, result, err)
+		}
 	}
 }

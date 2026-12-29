@@ -45,6 +45,7 @@
 - Compare recordings = Comparer les enregistrements, matches = correspondances, the same trip = la même sortie.
 - Quel sport as-tu pratiqué ? — review sports = Vérifier les sports, keep as is = Laisser tel quel, change sport = Changer de sport.
 - Doublons à l’import — enrich_missing = Compléter, garder le meilleur fichier, replace_all = Tout remplacer, skip = Ignorer.
+- segment course = tracé d’un segment (la ligne sur la carte).
 - Sens sur les segments : course direction = sens du parcours (tel que le segment est tracé aujourd’hui), opposite direction = sens inverse ; avec un profil d’altitude et sur les remontées montée / descente.
 - Analyses — totals = Totaux et graphiques, load = Charge d’entraînement, records = Records personnels et fréquence cardiaque maximale, segments = Classements des segments, places = Sommets et lieux, heatmap = Heatmap, gear = Distance de l’équipement.
 - Origine des mesures — open recording = Enregistrement ouvert, combined = Combiné, selected at merge = Sélection lors de la fusion, saved GPS source = Source GPS enregistrée.
