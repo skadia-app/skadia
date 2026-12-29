@@ -27,3 +27,21 @@ export interface MapOverlayState {
   showAmenities: boolean
   showSegmentsOverlay: boolean
 }
+
+export const defaultMapFilters: MapFilterState = {
+  sportTypes: null,
+  dateFrom: '',
+  dateTo: '',
+  opacity: 70,
+  colorConfig: {
+    mode: 'uniform',
+    uniformColor: '#F97316',
+  },
+  showLocationTags: true,
+  heatmapColor: '#F97316',
+  tagFilters: [],
+  gearFilters: [],
+  countryCodes: [],
+  isElectric: null,
+  isCommute: null,
+}

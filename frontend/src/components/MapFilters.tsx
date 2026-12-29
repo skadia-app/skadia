@@ -1,11 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker } from 'react-day-picker'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
-import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
+import { ActivityFilters } from '@/components/map/ActivityFilters'
+import { defaultMapFilters, type MapFilterState, type ViewMode } from '@/lib/mapFilterState'
 import type { SportOption } from '@/lib/sportOptions'
 import { groupColorPatch, type SportColorPatch } from '@/lib/sportColors'
 import { sportsInCategory } from '@/lib/sportTaxonomy'
@@ -15,14 +16,8 @@ import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
 import { filterBySportStats } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
 import Toggle from '@/components/Toggle'
-import TagFilterInput from '@/components/TagFilterInput'
-import GearFilterInput, { gearTypeIcon } from '@/components/GearFilterInput'
-import type { TagFilter } from '@/components/TagFilterInput'
-import type { GearFilter, GearFilterState } from '@/components/GearFilterInput'
 import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
-import { SportFilter } from '@/components/sport/SportFilter'
-import { HeatmapApplicableModifierKeys } from '@/lib/generatedHeatmapApplicableModifiers'
 import type { SegmentColorConfig, SegmentsOverlayFilters } from '@/components/map/SegmentsOverlay'
 import { DEFAULT_SEGMENT_COLORS } from '@/components/map/SegmentsOverlay'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -46,17 +41,6 @@ function colorTarget(group: SportOption, used: SportOption[], full: SportOption[
     members.length === projected.size &&
     members.every(member => projected.has(member.sportType))
   return { group, keys, wholeSports, category: complete ? group.value : undefined }
-}
-
-function parseCountryCodes(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(',')
-        .map(v => v.trim().toUpperCase())
-        .filter(v => /^[A-Z]{2}$/.test(v)),
-    ),
-  ]
 }
 
 interface Props {
@@ -101,9 +85,6 @@ function MapFilters({
   const [collapsed, setCollapsed] = useState(false)
   const [expandedColorGroups, setExpandedColorGroups] = useState<Set<string>>(new Set())
   const [datePickerOpen, setDatePickerOpen] = useState(false)
-  const countryCodesValue = filters.countryCodes.join(', ')
-  const [countryInput, setCountryInput] = useState(countryCodesValue)
-  const previousCountryCodesValue = useRef(countryCodesValue)
   const datePickerRef = useRef<HTMLDivElement>(null)
   const { colorPicker, groupColorPicker, saveColors, stats, statsHint } = useSportColorEditor(
     previewColors,
@@ -119,13 +100,6 @@ function MapFilters({
 
   // Close date picker on click outside
   useClickOutside(datePickerRef, () => setDatePickerOpen(false), datePickerOpen)
-
-  useEffect(() => {
-    if (previousCountryCodesValue.current !== countryCodesValue) {
-      previousCountryCodesValue.current = countryCodesValue
-      setCountryInput(countryCodesValue)
-    }
-  }, [countryCodesValue])
 
   return (
     <div
@@ -192,200 +166,50 @@ function MapFilters({
             {
               viewMode !== 'terra_incognita' && (
                 <>
-                  <div className="pt-3">
-                    <SportFilter
-                      preset="MAP_PANEL_GPS"
-                      modifierKeys={MAP_MODIFIER_KEYS}
-                      value={{
-                        sportTypes: filters.sportTypes === null ? null : [...filters.sportTypes],
-                        modifiers: {
-                          is_electric: filters.isElectric ?? undefined,
-                          is_commute: filters.isCommute ?? undefined,
-                        },
-                      }}
-                      onChange={next =>
-                        onChange({
-                          ...filters,
-                          sportTypes: next.sportTypes === null ? null : new Set(next.sportTypes),
-                          isElectric: next.modifiers?.is_electric ?? null,
-                          isCommute: next.modifiers?.is_commute ?? null,
-                        })
-                      }
-                    />
-                  </div>
-
-                  {/* Date range */}
-                  <div>
-                    <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
-                      {t('map.filters.dateRange')}
-                    </div>
-                    <div className="space-y-2">
-                      <input
-                        type="date"
-                        value={filters.dateFrom}
-                        onChange={e => onChange({ ...filters, dateFrom: e.target.value })}
-                        className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-                      />
-                      <input
-                        type="date"
-                        value={filters.dateTo}
-                        onChange={e => onChange({ ...filters, dateTo: e.target.value })}
-                        className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-                      />
-                    </div>
-                    <button
-                      onClick={() => setDatePickerOpen(!datePickerOpen)}
-                      className={`mt-2 w-full flex items-center justify-between px-2.5 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
-                        datePickerOpen
-                          ? 'border-accent-DEFAULT bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
-                          : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
-                      }`}
-                    >
-                      <span>{t('map.filters.chooseDateRange')}</span>
-                      {(filters.dateFrom || filters.dateTo) && (
-                        <span
-                          onClick={e => {
-                            e.stopPropagation()
-                            onChange({ ...filters, dateFrom: '', dateTo: '' })
-                            setDatePickerOpen(false)
-                          }}
-                          className="text-neutral-400 hover:text-red-500 cursor-pointer ml-1"
-                        >
-                          &#x2715;
-                        </span>
-                      )}
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1 block">
-                      {t('map.filters.countries')}
-                    </label>
-                    <input
-                      value={countryInput}
-                      onChange={e => {
-                        const value = e.target.value
-                        setCountryInput(value)
-                        onChange({ ...filters, countryCodes: parseCountryCodes(value) })
-                      }}
-                      placeholder="CH, IT"
-                      className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-xs text-neutral-800 dark:text-neutral-200 focus:outline-none focus:ring-1 focus:ring-accent-400"
-                    />
-                  </div>
-
-                  {/* Tag & Gear filter — combined chips + compact search fields */}
-                  <div className="space-y-2">
-                    {/* Combined selected chips (tags + gear) */}
-                    {((filters.tagFilters?.length ?? 0) > 0 || (filters.gearFilters?.length ?? 0) > 0) && (
-                      <div>
-                        <div className="flex flex-wrap gap-1.5 mb-1">
-                          {(filters.tagFilters ?? [])
-                            .filter(f => f.state !== undefined)
-                            .map(chip => (
-                              <button
-                                key={`tag-${chip.id}`}
-                                type="button"
-                                onClick={() => {
-                                  const tags = filters.tagFilters ?? []
-                                  if (chip.state === 'include') {
-                                    onChange({
-                                      ...filters,
-                                      tagFilters: tags.map(f =>
-                                        f.id === chip.id ? { ...f, state: 'exclude' as const } : f,
-                                      ),
-                                    })
-                                  } else {
-                                    onChange({ ...filters, tagFilters: tags.filter(f => f.id !== chip.id) })
-                                  }
-                                }}
-                                className={[
-                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-all cursor-pointer',
-                                  chip.state === 'include'
-                                    ? 'bg-green-100 dark:bg-green-900/40 border-green-400 dark:border-green-600 text-green-800 dark:text-green-200'
-                                    : 'bg-red-100 dark:bg-red-900/40 border-red-400 dark:border-red-600 text-red-700 dark:text-red-300 line-through',
-                                ].join(' ')}
-                              >
-                                <span
-                                  className="w-2 h-2 rounded-full flex-shrink-0"
-                                  style={{ backgroundColor: chip.color }}
-                                />
-                                {chip.name}
-                                <span className="ml-0.5 opacity-60 text-[10px]">
-                                  {chip.state === 'include' ? '✓' : '✕'}
-                                </span>
-                              </button>
-                            ))}
-                          {(filters.gearFilters ?? [])
-                            .filter(f => f.state !== undefined)
-                            .map(chip => (
-                              <button
-                                key={`gear-${chip.id}`}
-                                type="button"
-                                onClick={() => {
-                                  const gear = filters.gearFilters ?? []
-                                  if (chip.state === 'include') {
-                                    onChange({
-                                      ...filters,
-                                      gearFilters: gear.map(f =>
-                                        f.id === chip.id ? { ...f, state: 'exclude' as GearFilterState } : f,
-                                      ),
-                                    })
-                                  } else {
-                                    onChange({ ...filters, gearFilters: gear.filter(f => f.id !== chip.id) })
-                                  }
-                                }}
-                                className={[
-                                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border transition-all cursor-pointer',
-                                  chip.state === 'include'
-                                    ? 'bg-green-100 dark:bg-green-900/40 border-green-400 dark:border-green-600 text-green-800 dark:text-green-200'
-                                    : 'bg-red-100 dark:bg-red-900/40 border-red-400 dark:border-red-600 text-red-700 dark:text-red-300 line-through',
-                                ].join(' ')}
-                              >
-                                <span className="flex-shrink-0" aria-hidden="true">
-                                  {gearTypeIcon(chip.type)}
-                                </span>
-                                {chip.name}
-                                <span className="ml-0.5 opacity-60 text-[10px]">
-                                  {chip.state === 'include' ? '✓' : '✕'}
-                                </span>
-                              </button>
-                            ))}
-                        </div>
-                        <p className="text-[10px] text-neutral-400 dark:text-neutral-500">
-                          {t('map.filters.chipCycleHint')}
-                        </p>
+                  <ActivityFilters filters={filters} onChange={onChange}>
+                    {/* Date range */}
+                    <div>
+                      <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+                        {t('map.filters.dateRange')}
                       </div>
-                    )}
-                    <TagFilterInput
-                      value={filters.tagFilters ?? []}
-                      onChange={(v: TagFilter[]) => onChange({ ...filters, tagFilters: v })}
-                      compact
-                    />
-                    <GearFilterInput
-                      value={filters.gearFilters ?? []}
-                      onChange={(v: GearFilter[]) => onChange({ ...filters, gearFilters: v })}
-                      compact
-                    />
-                  </div>
-
-                  {/* Opacity slider */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                        {t('map.layers.opacity')}
-                      </span>
-                      <span className="text-xs text-neutral-400 tabular-nums">{filters.opacity}%</span>
+                      <div className="space-y-2">
+                        <input
+                          type="date"
+                          value={filters.dateFrom}
+                          onChange={e => onChange({ ...filters, dateFrom: e.target.value })}
+                          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+                        />
+                        <input
+                          type="date"
+                          value={filters.dateTo}
+                          onChange={e => onChange({ ...filters, dateTo: e.target.value })}
+                          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+                        />
+                      </div>
+                      <button
+                        onClick={() => setDatePickerOpen(!datePickerOpen)}
+                        className={`mt-2 w-full flex items-center justify-between px-2.5 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                          datePickerOpen
+                            ? 'border-accent-DEFAULT bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
+                            : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+                        }`}
+                      >
+                        <span>{t('map.filters.chooseDateRange')}</span>
+                        {(filters.dateFrom || filters.dateTo) && (
+                          <span
+                            onClick={e => {
+                              e.stopPropagation()
+                              onChange({ ...filters, dateFrom: '', dateTo: '' })
+                              setDatePickerOpen(false)
+                            }}
+                            className="text-neutral-400 hover:text-red-500 cursor-pointer ml-1"
+                          >
+                            &#x2715;
+                          </span>
+                        )}
+                      </button>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={filters.opacity}
-                      onChange={e => onChange({ ...filters, opacity: Number(e.target.value) })}
-                      className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
-                    />
-                  </div>
-
+                  </ActivityFilters>
                   {/* Track colors / Heatmap color */}
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -741,33 +565,18 @@ function MapFilters({
             {(!allSelected ||
               filters.dateFrom ||
               filters.dateTo ||
-              filters.opacity !== 70 ||
-              filters.colorConfig.mode !== 'uniform' ||
-              filters.colorConfig.uniformColor !== '#F97316' ||
-              !filters.showLocationTags ||
-              filters.heatmapColor !== '#F97316' ||
+              filters.opacity !== defaultMapFilters.opacity ||
+              filters.colorConfig.mode !== defaultMapFilters.colorConfig.mode ||
+              filters.colorConfig.uniformColor !== defaultMapFilters.colorConfig.uniformColor ||
+              filters.showLocationTags !== defaultMapFilters.showLocationTags ||
+              filters.heatmapColor !== defaultMapFilters.heatmapColor ||
               (filters.tagFilters?.length ?? 0) > 0 ||
               (filters.gearFilters?.length ?? 0) > 0 ||
               filters.countryCodes.length > 0 ||
-              filters.isElectric !== null ||
-              filters.isCommute !== null) && (
+              filters.isElectric !== defaultMapFilters.isElectric ||
+              filters.isCommute !== defaultMapFilters.isCommute) && (
               <button
-                onClick={() =>
-                  onChange({
-                    sportTypes: null,
-                    dateFrom: '',
-                    dateTo: '',
-                    opacity: 70,
-                    colorConfig: { mode: 'uniform', uniformColor: '#F97316' },
-                    showLocationTags: true,
-                    heatmapColor: '#F97316',
-                    tagFilters: [],
-                    gearFilters: [],
-                    countryCodes: [],
-                    isElectric: null,
-                    isCommute: null,
-                  })
-                }
+                onClick={() => onChange(defaultMapFilters)}
                 className="w-full text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 cursor-pointer"
               >
                 {t('map.filters.resetFilters')}
@@ -781,4 +590,3 @@ function MapFilters({
 }
 
 export default memo(MapFilters)
-const MAP_MODIFIER_KEYS = [...HeatmapApplicableModifierKeys]
