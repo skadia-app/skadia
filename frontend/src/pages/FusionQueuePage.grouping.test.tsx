@@ -796,6 +796,34 @@ describe('the exact pairs of a decision', () => {
     expect(screen.getByText(/10:30/)).toBeInTheDocument()
     expect(screen.queryByRole('img')).toBeNull()
   })
+  it.each([
+    [1, /Eine Strecke liegt auf der anderen und deckt 1 % davon ab/],
+    [0, /deckt unter 1 % davon ab/],
+    [0.2, /deckt unter 1 % davon ab/],
+    [49.4, /deckt 49 % davon ab/],
+    [49.5, /50 % Überlappung/],
+  ] as const)('explains a single comparison with %s percent coverage', async (value, expected) => {
+    const item = decision(side(null, recording('a')), side(null, recording('b')))
+    item.pairs[0].overlap_percent = value
+    cases.mockResolvedValue(queueOf(item))
+    show()
+    await screen.findByText(expected)
+  })
+  it.each([
+    [2.8, 3.2, /deckt 3 % davon ab/],
+    [0, 0, /deckt unter 1 % davon ab/],
+    [0, 20, /deckt unter 1 % bis 20 % davon ab/],
+    [0.2, 20, /deckt unter 1 % bis 20 % davon ab/],
+    [3, 49, /deckt 3–49 % davon ab/],
+    [3, 50, /3–50 % Überlappung/],
+  ] as const)('keeps the pair count for group coverage from %s to %s', async (min_percent, max_percent, expected) => {
+    cases.mockResolvedValue(queueOf())
+    const g = group('g', recording('a'), recording('b'), recording('c'))
+    g.overlap = { min_percent, max_percent, compared_pairs: 2, possible_pairs: 3 }
+    overview.mockResolvedValue({ total: 1, groups: [g] })
+    show()
+    expect(await screen.findByText(expected)).toHaveTextContent('Wert für 2 von 3 Paaren')
+  })
   it('shows partial group coverage, fused results and missing values independently of tracks', async () => {
     cases.mockResolvedValue(queueOf())
     const g = group(

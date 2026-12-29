@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { memo, useId, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -44,23 +45,30 @@ export function hasBothPrimaries(value: RecordingCase) {
   return value.kind === 'merge' && value.sides.every(side => side.group_id && side.recordings.some(r => r.is_primary))
 }
 
+function overlapText({ min_percent, max_percent }: RecordingOverlap, t: TFunction) {
+  if (min_percent == null || max_percent == null) return t('recordingCards.unknown')
+  const min = Math.round(min_percent)
+  const max = Math.round(max_percent)
+  let percent = min === max ? fmtNumber(min) : `${fmtNumber(min)}–${fmtNumber(max)}`
+  // A stored pair always matches, even if sampling missed the short track.
+  if (min === 0) {
+    percent = max === 0 ? t('recordingCards.underOne') : t('recordingCards.fromUnderOne', { max: fmtNumber(max) })
+  }
+  return t(max < 50 ? 'recordingCards.partialOverlap' : 'recordingCards.overlap', { percent })
+}
+
 function Summary({ value, count }: { value: Comparison; count: number }) {
   const { t } = useTranslation()
-  const { min_percent, max_percent, compared_pairs, possible_pairs } = overlapOf(value)
-  const min = min_percent == null ? null : Math.round(min_percent)
-  const max = max_percent == null ? null : Math.round(max_percent)
-  const overlap =
-    min == null || max == null
-      ? t('recordingCards.unknown')
-      : t('recordingCards.overlap', { percent: min === max ? fmtNumber(min) : `${fmtNumber(min)}–${fmtNumber(max)}` })
+  const overlap = overlapOf(value)
+  const { compared_pairs, possible_pairs } = overlap
   const ms = timeDifference(value)
   const difference = ms == null ? '—' : ms < 60000 ? t('recordingCards.underMinute') : fmtDuration(ms / 1000, 'compact')
   return (
     <div className="text-sm text-neutral-600 dark:text-neutral-300">
       <p className="flex flex-wrap gap-x-2 gap-y-0.5">
         <span>{t('workshopOperations.duplicateReview.recordingCount', { count })}</span>
-        <span>
-          · {overlap}{' '}
+        <span className="text-balance">
+          · {overlapText(overlap, t)}{' '}
           {compared_pairs > 0 &&
             compared_pairs < possible_pairs &&
             t('recordingCards.coverage', { count: compared_pairs, total: possible_pairs })}
