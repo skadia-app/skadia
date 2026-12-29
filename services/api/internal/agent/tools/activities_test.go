@@ -57,6 +57,23 @@ func TestActivityToolsMetadata(t *testing.T) {
 	}
 }
 
+func buildQueryActivitiesSQL(userID string, args queryActivitiesArgs, now time.Time) (string, []any, map[string]any, error) {
+	return fixtureRecordings(userID, args.criteria(false), defaultActivitySelectionDays, now, args.query)
+}
+
+func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (string, []any, map[string]any, error) {
+	return fixtureRecordings(userID, args.criteria(args.AllHistory), defaultActivityTrendDays, now, args.query)
+}
+
+func fixtureRecordings(userID string, c activitySelectionCriteria, days int, now time.Time, query recordingQuery) (string, []any, map[string]any, error) {
+	w, err := prepareWindow(c, days, func() (time.Time, error) { return database.CalendarDay(now), nil })
+	if err != nil {
+		return "", nil, nil, err
+	}
+	sql, params := query(userID, w, database.OutingCalendar{})
+	return sql, params, w.criteria, nil
+}
+
 func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	gearID := uuid.New().String()
 	var input queryActivitiesArgs
@@ -75,14 +92,15 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		activityNetJoin + " WHERE a.user_id = $1",
-		"a.started_at >= $2",
-		"a.sport_type = $3",
-		"a.is_virtual = $4",
-		"a.is_commute = $5",
-		"a.distance_m >= $6",
-		"a.title ILIKE $7",
-		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $8",
+		" WHERE a.user_id = $1",
+		"local_day >= $2::date",
+		"local_day <= $3::date",
+		"a.sport_type = $4",
+		"a.is_virtual = $5",
+		"a.is_commute = $6",
+		"a.distance_m >= $7",
+		"a.title ILIKE $8",
+		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $9",
 		"ORDER BY a.distance_m DESC NULLS LAST LIMIT 50",
 	} {
 		if !strings.Contains(sql, want) {
@@ -92,12 +110,12 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 	if strings.Contains(sql, "gear_id = '"+gearID+"'") {
 		t.Fatalf("gear_id must be parameterized, got SQL:\n%s", sql)
 	}
-	wantParams := []any{"user-1", time.Date(2026, 4, 28, 0, 0, 0, 0, time.UTC), "running", false, true, 5500.0, "%trail%"}
-	if !reflect.DeepEqual(params[:7], wantParams) {
-		t.Fatalf("params prefix mismatch:\nwant %#v\ngot  %#v", wantParams, params[:7])
+	wantParams := []any{"user-1", "2026-04-29", "2026-05-12", "running", false, true, 5500.0, "%trail%"}
+	if !reflect.DeepEqual(params[:8], wantParams) {
+		t.Fatalf("params prefix mismatch:\nwant %#v\ngot  %#v", wantParams, params[:8])
 	}
-	if _, ok := params[7].(uuid.UUID); !ok {
-		t.Fatalf("gear_id param must be parsed uuid.UUID, got %T", params[7])
+	if _, ok := params[8].(uuid.UUID); !ok {
+		t.Fatalf("gear_id param must be parsed uuid.UUID, got %T", params[8])
 	}
 }
 
@@ -108,11 +126,11 @@ func TestBuildQueryActivitiesSQLFiltersByVisitedCountryCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sql, "a.visited_country_codes && $3::text[]") {
+	if !strings.Contains(sql, "a.visited_country_codes && $4::text[]") {
 		t.Fatalf("query SQL missing visited-country filter:\n%s", sql)
 	}
-	if !reflect.DeepEqual(params[2], []string{"CH", "IT"}) {
-		t.Fatalf("country params = %#v, want CH/IT", params[2])
+	if !reflect.DeepEqual(params[3], []string{"CH", "IT"}) {
+		t.Fatalf("country params = %#v, want CH/IT", params[3])
 	}
 }
 
@@ -128,9 +146,9 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		activityNetJoin + " WHERE a.user_id = $1",
-		"a.started_at >= $2",
-		"a.started_at < $3",
+		" WHERE a.user_id = $1",
+		"local_day >= $2::date",
+		"local_day <= $3::date",
 		"a.distance_m <= $4",
 		"t.user_id = $1 AND lower(t.name) = lower($5)",
 	} {
@@ -140,8 +158,8 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 	}
 	wantParams := []any{
 		"user-1",
-		dateOnly(2026, 1, 1),
-		dateOnly(2026, 2, 1),
+		"2026-01-01",
+		"2026-01-31",
 		12500.0,
 		"Intervalle",
 	}
@@ -405,7 +423,8 @@ func TestQueryActivitiesExecutesWithOwnershipIsolation(t *testing.T) {
 	ownActivity := insertActivityToolActivity(t, pool, userA, "Eigene Runde")
 	insertActivityToolActivity(t, pool, userB, "Fremde Runde")
 
-	result, err := executeQueryActivities(context.Background(), &Deps{Readonly: pool}, userA, json.RawMessage(`{"days":30,"limit":10}`))
+	deps := &Deps{DB: &database.DB{Pool: pool}, Readonly: testdb.OpenReadonly(t)}
+	result, err := executeQueryActivities(t.Context(), deps, userA, json.RawMessage(`{"days":30,"limit":10}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +881,7 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 		}
 	}
 	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
-	_, where, _ := strings.Cut(sql, activityNetJoin+" WHERE a.user_id = $1")
+	_, where, _ := strings.Cut(sql, " WHERE a.user_id = $1 AND local_day")
 	check("search", where, err)
 	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownRecording)
 	if err != nil {
@@ -1229,6 +1248,51 @@ func TestRecordingTags(t *testing.T) {
 	for offset, count := range map[int]int{10: 1, 2147483647: 0} {
 		if got := read("merged", offset); got["total"] != int64(11) || got["count"] != count || got["next_offset"] != nil {
 			t.Error(got)
+		}
+	}
+}
+
+func TestRecordingCalendar(t *testing.T) {
+	f := newActivityFixture(t)
+	seed := testdb.SeedOutings(t, f.pool)
+	f.userID = seed.UserID
+	id := seed.Activities
+	f.exec(t, `UPDATE activities SET timezone=CASE WHEN id=$2 THEN 'Europe/Berlin' ELSE 'broken' END,
+	started_at=CASE WHEN id=$3 THEN '2026-03-29 22:01Z' ELSE '2026-03-29 21:59Z' END::timestamptz,
+	exclude_from_stats=id=$2 WHERE id=$1 OR parent_id=$1`, id["triathlon"], id["triathlon swim"], id["triathlon run"])
+	f.exec(t, `UPDATE activities SET timezone=NULL WHERE id=$1`, id["triathlon run"])
+	for _, zone := range []string{"-03:00", "+14:00"} {
+		f.exec(t, `UPDATE users SET timezone=$1 WHERE id=$2`, zone, f.userID)
+		detail := f.read(t, "get_activity_detail", fmt.Sprintf(`{"activity_id":%q}`, id["triathlon run"]))["activity"].(map[string]any)
+		if detail["local_date"] != "2026-03-30" || detail["parent_id"] != id["triathlon"] {
+			t.Fatal(detail)
+		}
+		list := f.read(t, "query_activities", `{"date_from":"2026-03-30","date_to":"2026-03-30","sport_type":"running"}`)["activities"].([]map[string]any)
+		records := f.read(t, "query_records", `{"date_from":"2026-03-29","date_to":"2026-03-29","sport_type":"running","tag_name":"race"}`)
+		ranked := records["records"].([]map[string]any)
+		if len(list) != 1 || len(ranked) != 1 || ranked[0]["outing_day"] != "2026-03-29" || records["tag_filter_scope"] != "outing" {
+			t.Fatalf("list %v records %v", list, records)
+		}
+		for _, row := range []map[string]any{list[0], ranked[0]} {
+			if row["local_date"] != detail["local_date"] || row["date"] != "30.03.2026" || row["id"] != detail["id"] {
+				t.Error(row)
+			}
+		}
+	}
+	f.exec(t, `UPDATE activities SET timezone='-03:00' WHERE id=$1`, id["triathlon"])
+	if row := f.read(t, "get_activity_detail", fmt.Sprintf(`{"activity_id":%q}`, id["triathlon run"]))["activity"].(map[string]any); row["local_date"] != "2026-03-29" {
+		t.Error(row)
+	}
+	for _, name := range []string{"query_activities", "query_records"} {
+		got := f.read(t, name, `{"days":1,"date_to":"0001-01-01"}`)
+		if r, ok := got["effective_range"]; !ok || r != nil {
+			t.Error(got)
+		}
+		tool, _ := f.reg.Get(name)
+		for _, args := range []string{`{"days":2147483647}`, `{"date_from":"0000-01-01"}`, `{"date_to":"2026-02-29"}`} {
+			if _, err := tool.ExecuteRead(t.Context(), f.deps, f.userID, json.RawMessage(args)); err == nil {
+				t.Error(name, args)
+			}
 		}
 	}
 }

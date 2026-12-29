@@ -257,6 +257,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- When you search by date in chat, each recording now appears on its local start day. Records use the start day of the whole outing and also show the leg’s own date if it started after midnight.
+
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.
 
 - Rule previews stop loading when you change the selection or close the dialog. Applying rules or enabling delivery requires a fresh preview for the current selection.

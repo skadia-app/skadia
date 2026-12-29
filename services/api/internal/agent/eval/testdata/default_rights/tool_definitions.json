@@ -2282,7 +2282,7 @@
   },
   "query_activities": {
     "name": "query_activities",
-    "description": "List recordings (default 30 days). Includes legs/excluded. Totals via aggregate_stats. Search both titles across legs/recordings. Minutes with pauses, longest first. Distance/ascent exclude lifts, filters/sort include them.",
+    "description": "List by local recording day (default 30 days). Includes legs/excluded. Totals via aggregate_stats. Search both titles across legs/recordings. Minutes with pauses, longest first. Distance/ascent exclude lifts, filters/sort include them.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2690,7 +2690,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Rank activities (default 365 days, or all_history). Skip excluded, rank legs separately. Search both titles across legs/recordings. Time with pauses. count: visible. Distance/ascent exclude lifts, limits/rank/record_value include them.",
+    "description": "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing local_date. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent, limits/rank/record_value include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {

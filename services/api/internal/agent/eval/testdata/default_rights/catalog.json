@@ -277,7 +277,7 @@
     },
     "query_activities": {
       "area": "activities",
-      "summary": "List recordings (default 30 days)."
+      "summary": "List by local recording day (default 30 days)."
     },
     "query_activity_geo_context": {
       "area": "geo",
@@ -301,7 +301,7 @@
     },
     "query_records": {
       "area": "activities",
-      "summary": "Rank activities (default 365 days, or all_history)."
+      "summary": "Rank activities and legs by metric."
     },
     "query_segments": {
       "area": "segments",

@@ -39,8 +39,8 @@ func TestActivityReplyBudgets(t *testing.T) {
 		name, key, extra string
 		sizes            map[int]int
 	}{
-		{"query_records", "records", `,"limit":20`, map[int]int{1000: 3, 500: 1, 400: 0, 200: 0}},
-		{"query_activities", "activities", `,"limit":20`, map[int]int{1000: 4, 500: 1, 400: 1, 200: 0}},
+		{"query_records", "records", `,"limit":20`, map[int]int{1000: 2, 500: 0, 400: 0, 200: 0}},
+		{"query_activities", "activities", `,"limit":20`, map[int]int{1000: 4, 500: 1, 400: 0, 200: 0}},
 		{"aggregate_stats", "data", `,"group_by":"month"`, map[int]int{1000: 13, 500: 4, 400: 2, 200: 0}},
 		{"aggregate_time_series", "data", `,"bucket":"month"`, map[int]int{1000: 13, 500: 4, 400: 2, 200: 0}},
 	} {

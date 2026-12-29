@@ -398,6 +398,12 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		conditions = append(conditions, fmt.Sprintf("a.started_at %s $%d", bound.operator, len(params)))
 	}
 
+	plan := recordingFilters(normalized, scope, conditions, params)
+	plan.CriteriaForResponse = activitySelectionCriteriaResponse(normalized, defaultDaysApplied)
+	return plan
+}
+
+func recordingFilters(normalized activitySelectionCriteria, scope recordingScope, conditions []string, params []any) *activitySelectionPlan {
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
 		TableAlias:        "a",
 		SportType:         normalized.SportType,
@@ -442,11 +448,10 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 		conditions = append(conditions, tagged)
 	}
 	return &activitySelectionPlan{
-		CriteriaForResponse: activitySelectionCriteriaResponse(normalized, defaultDaysApplied),
-		Conditions:          visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
-		Params:              params,
-		OwnTag:              ownTag,
-		TitlePattern:        titlePattern,
+		Conditions:   visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0),
+		Params:       params,
+		OwnTag:       ownTag,
+		TitlePattern: titlePattern,
 	}
 }
 
