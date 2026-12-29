@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -71,7 +72,7 @@ func (g *AdoptionGate) Enabled() (bool, string) {
 		// Another caller reads it right now.
 		return false, "existing geodata not adopted yet"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), adoptionReadTimeout)
+	ctx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Settings), adoptionReadTimeout)
 	defer cancel()
 	_, ok, err := ReadAdopted(ctx, g.q)
 	if err != nil {
@@ -83,6 +84,13 @@ func (g *AdoptionGate) Enabled() (bool, string) {
 		return true, ""
 	}
 	return false, "existing geodata not adopted yet"
+}
+
+func areaVolumeLookup(ctx context.Context, tx pgx.Tx, db Querier) ([]string, error) {
+	if tx != nil {
+		db = tx
+	}
+	return AreaVolumes(ctx, db)
 }
 
 // ReconcileDefinition returns the catalogue entry of geodata.reconcile: it
@@ -99,8 +107,8 @@ func ReconcileDefinition(r *Reconciler, gate *AdoptionGate) tasks.Definition {
 		Scope:    tasks.ScopeSystem,
 		Locality: tasks.Cluster,
 		Resource: tasks.ResourceGeodata,
-		VolumesFn: func(ctx context.Context) ([]string, error) {
-			return AreaVolumes(ctx, db)
+		VolumesFn: func(ctx context.Context, tx pgx.Tx) ([]string, error) {
+			return areaVolumeLookup(ctx, tx, db)
 		},
 		MaxRuntime:       reconcileMaxRuntime,
 		RetryInterrupted: false,
@@ -109,7 +117,7 @@ func ReconcileDefinition(r *Reconciler, gate *AdoptionGate) tasks.Definition {
 		DisabledCode:     DisabledNotAdopted,
 		Requests:         []string{ReconcileKey},
 		RunNow: func(ctx context.Context) error {
-			n, err := MarkPendingManual(ctx, db)
+			n, err := MarkPendingManual(dbaccount.System(ctx, dbaccount.Maps), db)
 			if err == nil && n > 0 {
 				slog.Info("geodata: run now marks waiting areas", "areas", n)
 			}

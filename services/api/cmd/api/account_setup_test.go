@@ -287,7 +287,6 @@ func backgroundCaller(caller string) bool {
 	allowed := false
 	switch caller {
 	case "internal/agent.(*ConfirmationManager).listenLoop",
-		"internal/auth.cleanupOwnedTransferFiles",
 		"internal/database.(*DB).ClaimAbandonedSegmentRecalculation",
 		"internal/database.(*DB).ClaimEmptySegmentRecalculation",
 		"internal/database.(*DB).EnsureCountingRefreshJobs",
@@ -297,9 +296,7 @@ func backgroundCaller(caller string) bool {
 		// Worker loops begin independently of synchronous registration.
 		"internal/geodata.Adopt",
 		"internal/geodata.RecordSegmentBuild",
-		"internal/tasks.(*Engine).claimOne",
-		"internal/database.(*DB).EnsureWorkshopTakeoverJobs",
-		"internal/tasks.(*Engine).nextLeaseEnd":
+		"internal/database.(*DB).EnsureWorkshopTakeoverJobs":
 		allowed = true
 	case "internal/dbutil.trySessionLock":
 	// Only the asynchronous field reimport may use this shared helper here.

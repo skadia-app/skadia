@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
@@ -122,12 +123,12 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 //     library directory is configured, also next to an object store (files
 //     written before a switch of the storage backend). Without one every
 //     original lives in the object store, which every worker reaches.
-func (h *Handler) recomputeVolumes(ctx context.Context) ([]string, error) {
+func (h *Handler) recomputeVolumes(ctx context.Context, tx pgx.Tx) ([]string, error) {
 	var vols []string
 	if h.GraphManager != nil && h.GraphManager.Reader() != nil {
 		vols = append(vols, tasks.VolumeRouting)
 	} else {
-		installed, err := h.routingTilesInstalled(ctx)
+		installed, err := h.routingTilesInstalled(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
@@ -144,12 +145,16 @@ func (h *Handler) recomputeVolumes(ctx context.Context) ([]string, error) {
 // routingTilesInstalled reports whether the installation records a routing
 // tile as present (geo_artifacts, shared by every process). Without a
 // database it reports none.
-func (h *Handler) routingTilesInstalled(ctx context.Context) (bool, error) {
-	if h.DB == nil || h.DB.Pool == nil {
-		return false, nil
+func (h *Handler) routingTilesInstalled(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var q database.Querier = tx
+	if tx == nil {
+		if h.DB == nil || h.DB.Pool == nil {
+			return false, nil
+		}
+		q = h.DB.Pool
 	}
 	var installed bool
-	err := h.DB.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM geo_artifacts WHERE kind = $1 AND state = 'present')`,
 		string(geodata.KindRoutingTile)).Scan(&installed)
 	if err != nil {

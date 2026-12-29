@@ -481,7 +481,7 @@ func TestRecomputeTaskDB_VolumesFollowInstalledTiles(t *testing.T) {
 	if others {
 		t.Skip("the test database records routing tiles of its own")
 	}
-	if vols, err := def.VolumesFn(ctx); err != nil || len(vols) != 0 {
+	if vols, err := def.VolumesFn(ctx, nil); err != nil || len(vols) != 0 {
 		t.Fatalf("without installed tiles = %v %v", vols, err)
 	}
 
@@ -492,12 +492,12 @@ func TestRecomputeTaskDB_VolumesFollowInstalledTiles(t *testing.T) {
 		INSERT INTO geo_artifacts (kind, cell, state, origin) VALUES ('routing_tile', '-89_-179', 'present', 'build')`); err != nil {
 		t.Fatal(err)
 	}
-	vols, err := def.VolumesFn(ctx)
+	vols, err := def.VolumesFn(ctx, nil)
 	if !errors.Is(err, tasks.ErrNotThisWorker) || vols != nil {
 		t.Fatalf("installed tiles, none read here = %v %v, want ErrNotThisWorker", vols, err)
 	}
 	h.GraphManager = activeGraph(t)
-	if vols, err := def.VolumesFn(ctx); err != nil || !slices.Equal(vols, []string{tasks.VolumeRouting}) {
+	if vols, err := def.VolumesFn(ctx, nil); err != nil || !slices.Equal(vols, []string{tasks.VolumeRouting}) {
 		t.Fatalf("installed tiles read here = %v %v", vols, err)
 	}
 	// A failed tile entry is no installed tile.
@@ -505,7 +505,7 @@ func TestRecomputeTaskDB_VolumesFollowInstalledTiles(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE geo_artifacts SET state = 'failed' WHERE kind = 'routing_tile' AND cell = '-89_-179'`); err != nil {
 		t.Fatal(err)
 	}
-	if vols, err := def.VolumesFn(ctx); err != nil || len(vols) != 0 {
+	if vols, err := def.VolumesFn(ctx, nil); err != nil || len(vols) != 0 {
 		t.Fatalf("failed tile entry = %v %v", vols, err)
 	}
 }

@@ -17,7 +17,8 @@ type claimedRun struct {
 	def            *Definition
 	scheduleID     string
 	userID         string
-	accountOwned   bool // established owner from the claimed user schedule
+	scope          string
+	accounts       *dbaccount.Switch
 	triggeredBy    string
 	params         json.RawMessage
 	event          json.RawMessage
@@ -36,7 +37,7 @@ func (e *Engine) startRun(cr claimedRun) {
 		rep := &runReporter{e: e, mapProgress: cr.def.MapProgress, jobID: cr.jobID, job: j}
 		var peak int64
 		guardDone := make(chan struct{})
-		guardCtx, guardCancel := context.WithCancel(ctx)
+		guardCtx, guardCancel := context.WithCancel(dbaccount.System(ctx, dbaccount.Jobs))
 		if cr.def.DiskGuard {
 			go func() {
 				defer close(guardDone)
@@ -83,8 +84,12 @@ func (cr claimedRun) outcome(ctx context.Context, runErr error, panicked bool) o
 
 // run passes the claimed run's metadata and established owner to its callback.
 func (cr claimedRun) run(ctx context.Context, reporter Reporter) (error, bool) {
-	if cr.accountOwned {
-		ctx = dbaccount.As(ctx, cr.userID)
+	if cr.scope != cr.def.Scope && cr.accounts.Enabled() {
+		return cr.accounts.WorkConflict(), false
+	}
+	ctx, err := cr.def.Origin().Bind(ctx, cr.accounts, cr.userID)
+	if err != nil {
+		return err, false
 	}
 	return safeRun(ctx, cr.def, RunContext{
 		JobID:          cr.jobID,
@@ -116,7 +121,7 @@ func safeRun(ctx context.Context, def *Definition, rc RunContext) (err error, pa
 func (e *Engine) diskGuard(ctx context.Context, def *Definition, j *localJob) int64 {
 	vols := def.NeedsVolumes
 	if def.VolumesFn != nil {
-		if v, err := def.VolumesFn(ctx); err == nil {
+		if v, err := def.VolumesFn(dbaccount.System(ctx, dbaccount.Settings), nil); err == nil {
 			vols = v
 		}
 	}

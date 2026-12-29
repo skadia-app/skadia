@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // resourceLockKey is the advisory-lock key of a resource class, shared with
@@ -63,7 +64,8 @@ func (e *Engine) claimPass(ctx context.Context) {
 	if e.closing.Load() || e.claimPaused() {
 		return
 	}
-	keys := e.cat.clusterKeys()
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
+	keys := e.cat.clusterKeys(e.cfg.Accounts.Enabled())
 	if len(keys) == 0 {
 		return
 	}
@@ -127,14 +129,14 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	}
 
 	// 1. Preconditions that leave the schedule due.
-	if def.Enabled != nil {
+	if def.Enabled != nil && !e.cfg.Accounts.Enabled() {
 		if ok, _ := def.Enabled(); !ok {
 			return claimSkipped, s.ID, nil
 		}
 	}
 	vols := def.NeedsVolumes
 	if def.VolumesFn != nil {
-		v, verr := def.VolumesFn(ctx)
+		v, verr := e.claimVolumes(ctx, tx, def)
 		if verr != nil {
 			if errors.Is(verr, ErrNotThisWorker) {
 				slog.Debug("tasks: task cannot run on this worker, leaving schedule due", "task", def.Key, "reason", verr)
@@ -165,7 +167,6 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		return claimSkipped, s.ID, nil
 	}
 	userID := SystemUserID
-	accountOwned := false
 	if s.Scope == ScopeUser && s.UserID != nil {
 		userID = *s.UserID
 		permitted, perr := e.ownerPermitted(ctx, tx, userID, def)
@@ -181,7 +182,6 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 			}
 			return claimDeferred, s.ID, tx.Commit(ctx)
 		}
-		accountOwned = def.Scope == ScopeUser
 	}
 
 	// 2. Maintenance window for geodata and offline map runs no admin
@@ -250,7 +250,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	if event != nil {
 		meta["event"] = rawJSON(event)
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('skadia.worker_id', $1, true)`, e.cfg.WorkerID); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "skadia.worker_id", e.cfg.WorkerID); err != nil {
 		return claimNone, "", err
 	}
 	var jobID string
@@ -299,7 +299,8 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		def:            def,
 		scheduleID:     s.ID,
 		userID:         userID,
-		accountOwned:   accountOwned,
+		scope:          s.Scope,
+		accounts:       e.cfg.Accounts,
 		triggeredBy:    triggeredBy,
 		params:         params,
 		event:          event,
@@ -307,6 +308,20 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		continuesSince: continuesSince,
 	})
 	return claimStarted, s.ID, nil
+}
+
+// Reuse the locked transaction for volume discovery. A claim must not
+// wait for the map pool while it holds a connection from the main pool.
+func (e *Engine) claimVolumes(ctx context.Context, tx pgx.Tx, d *Definition) (vols []string, err error) {
+	if !e.cfg.Accounts.Enabled() {
+		return d.VolumesFn(ctx, nil)
+	}
+	err = e.cfg.Accounts.InSystem(ctx, tx, dbaccount.Settings, func(ctx context.Context) error {
+		var lookupErr error
+		vols, lookupErr = d.VolumesFn(ctx, tx)
+		return lookupErr
+	})
+	return vols, err
 }
 
 // endUnstartedRun ends a run committed by a claim whose worker paused

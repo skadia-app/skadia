@@ -63,7 +63,7 @@ const (
 // the loop then wakes when it has settled, neither earlier nor a whole
 // interval later.
 func (e *Engine) reaperLoop() {
-	ctx := dbaccount.System(e.loopsCtx, dbaccount.Jobs)
+	ctx := e.loopsCtx
 	for {
 		e.ReapOnce(ctx)
 		wait := e.t.Reaper

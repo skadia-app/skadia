@@ -1202,7 +1202,7 @@ func TestEngine_VolumesFnNotThisWorkerLeavesScheduleDue(t *testing.T) {
 	var ran atomic.Int32
 	def := env.register("notthis", func(context.Context, RunContext) error { ran.Add(1); return nil },
 		func(d *Definition) {
-			d.VolumesFn = func(context.Context) ([]string, error) {
+			d.VolumesFn = func(context.Context, pgx.Tx) ([]string, error) {
 				if !allowed.Load() {
 					return nil, fmt.Errorf("%w: test", ErrNotThisWorker)
 				}
