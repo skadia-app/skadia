@@ -218,15 +218,17 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_file_selection.up.sql", func(before, expected, after, roles map[string]string, owner string) {
-		// Only the jobs role may check worker sessions and resolve document events.
-		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)", "skadia_document_source(uuid)"} {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_import_statistics.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+		for signature, caller := range map[string]string{
+			"skadia_writer_gone(text,inet)": "jobs", "skadia_reap_worker_sessions(double precision)": "jobs",
+			"skadia_document_source(uuid)": "jobs", "skadia_analyze_imports()": "upkeep",
+		} {
 			expected["owner function "+signature] = owner
-			expected["routine public."+signature] = "{jobs}"
-			expected["function "+signature+" "+roles["jobs"]+" EXECUTE"] = owner + " f"
+			expected["routine public."+signature] = "{" + caller + "}"
+			expected["function "+signature+" "+roles[caller]+" EXECUTE"] = owner + " f"
 			for id, role := range roles {
 				var got bool
-				if err := pool.QueryRow(t.Context(), "SELECT has_function_privilege($1,$2,'EXECUTE')", role, signature).Scan(&got); err != nil || got != (id == "jobs") {
+				if err := pool.QueryRow(t.Context(), "SELECT has_function_privilege($1,$2,'EXECUTE')", role, signature).Scan(&got); err != nil || got != (id == caller) {
 					t.Errorf("%s %s: %t %v", id, signature, got, err)
 				}
 			}
