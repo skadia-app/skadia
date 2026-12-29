@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
 import type { EnrichmentSettings } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
 import OcrPromptsSection from './OcrPromptsSection'
 
 vi.mock('@/api/enrichment', () => ({
@@ -18,10 +19,6 @@ function renderSection() {
       <OcrPromptsSection />
     </QueryClientProvider>,
   )
-}
-
-function field(name: string) {
-  return screen.getByRole('heading', { name }).parentElement!
 }
 
 describe('OcrPromptsSection', () => {
@@ -45,9 +42,9 @@ describe('OcrPromptsSection', () => {
     const user = userEvent.setup()
     renderSection()
     await screen.findByRole('heading', { name: 'OCR-Prompts' })
-    const invoice = within(field('Rechnungen')).getByRole('textbox')
+    const invoice = screen.getByRole('textbox', { name: 'Rechnungen' })
     expect(invoice).toHaveValue('Invoice instruction')
-    expect(within(field('Gear-Dokumente')).getByRole('textbox')).toHaveValue('Gear instruction')
+    expect(screen.getByRole('textbox', { name: 'Gear-Dokumente' })).toHaveValue('Gear instruction')
     await user.clear(invoice)
     await user.type(invoice, 'New instruction')
     expect(updateEnrichmentSettings).not.toHaveBeenCalled()
@@ -56,25 +53,44 @@ describe('OcrPromptsSection', () => {
       expect(updateEnrichmentSettings).toHaveBeenCalledExactlyOnceWith({ ocr_invoice_prompt: 'New instruction' }),
     )
     expect(invoice).toHaveValue('New instruction')
-    expect(within(field('Gear-Dokumente')).getByRole('textbox')).toHaveValue('Gear instruction')
+    expect(screen.getByRole('textbox', { name: 'Gear-Dokumente' })).toHaveValue('Gear instruction')
   })
 
   it('restores the default prompt and removes its reset button', async () => {
     const user = userEvent.setup()
     renderSection()
     await screen.findByRole('heading', { name: 'OCR-Prompts' })
-    await user.click(within(field('Gear-Dokumente')).getByRole('button'))
-    await waitFor(() => expect(within(field('Gear-Dokumente')).getByRole('textbox')).toHaveValue(''))
+    await user.click(
+      within(screen.getByRole('group', { name: 'Gear-Dokumente' })).getByRole('button', {
+        name: 'Auf Standard zurücksetzen',
+      }),
+    )
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Gear-Dokumente' })).toHaveValue(''))
     expect(updateEnrichmentSettings).toHaveBeenCalledExactlyOnceWith({ ocr_gear_prompt: null })
-    expect(within(field('Gear-Dokumente')).queryByRole('button')).not.toBeInTheDocument()
-    expect(within(field('Rechnungen')).getByRole('textbox')).toHaveValue('Invoice instruction')
+    expect(
+      within(screen.getByRole('group', { name: 'Gear-Dokumente' })).queryByRole('button', {
+        name: 'Auf Standard zurücksetzen',
+      }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Rechnungen' })).toHaveValue('Invoice instruction')
+  })
+
+  it.each(['de', 'en', 'fr', 'it', 'es'])('names each prompt by its visible heading in %s', async language => {
+    await i18n.changeLanguage(language)
+    renderSection()
+    const invoice = await screen.findByRole('textbox', { name: i18n.t('llmSettings.ocr.invoice') })
+    const gear = screen.getByRole('textbox', { name: i18n.t('llmSettings.ocr.gearDocuments') })
+    expect(invoice).toHaveValue('Invoice instruction')
+    expect(gear).toHaveValue('Gear instruction')
+    expect(invoice).toHaveAttribute('placeholder', i18n.t('llmSettings.ocr.placeholder'))
+    expect(gear).toHaveAttribute('placeholder', i18n.t('llmSettings.ocr.placeholder'))
   })
 
   it('leaves an unchanged prompt alone when focus moves away', async () => {
     const user = userEvent.setup()
     renderSection()
     await screen.findByRole('heading', { name: 'OCR-Prompts' })
-    await user.click(within(field('Rechnungen')).getByRole('textbox'))
+    await user.click(screen.getByRole('textbox', { name: 'Rechnungen' }))
     await user.tab()
     expect(updateEnrichmentSettings).not.toHaveBeenCalled()
   })

@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { LLMModelInfo, ReasoningEffort } from '@/api/llmSettings'
 
@@ -40,11 +41,15 @@ export default function LLMModelFields({
   modelLoadError,
 }: LLMModelFieldsProps) {
   const { t } = useTranslation()
+  const modelInputID = useId()
   return (
     <>
       <div>
         <div className="flex items-center justify-between">
-          <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+          <label
+            htmlFor={modelInputID}
+            className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide"
+          >
             {t('llmSettings.fields.model')}
           </label>
           {discoveredModels.length > 0 && (
@@ -60,6 +65,7 @@ export default function LLMModelFields({
         <div className="flex flex-wrap gap-2 mt-1">
           {useModelDropdown && discoveredModels.length > 0 ? (
             <select
+              id={modelInputID}
               value={modelName}
               aria-label={t('llmSettings.fields.model')}
               onChange={e => onChange({ modelName: e.target.value })}
@@ -77,6 +83,7 @@ export default function LLMModelFields({
             </select>
           ) : (
             <input
+              id={modelInputID}
               type="text"
               value={modelName}
               aria-label={t('llmSettings.fields.model')}

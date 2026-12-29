@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
@@ -8,6 +8,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 export default function OcrPromptsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const id = useId()
   const [localPrompts, setLocalPrompts] = useState<Record<string, string>>({})
 
   const { data: settings } = useQuery({
@@ -30,9 +31,12 @@ export default function OcrPromptsSection() {
   return (
     <SettingsSection title={t('llmSettings.ocr.title')} description={t('llmSettings.ocr.description')}>
       {fields.map(({ key, label }) => (
-        <div key={key} className="space-y-2">
-          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</h3>
+        <div key={key} className="space-y-2" role="group" aria-labelledby={`${id}-${key}`}>
+          <h3 id={`${id}-${key}`} className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {label}
+          </h3>
           <textarea
+            aria-labelledby={`${id}-${key}`}
             value={localPrompts[key] ?? settings[key] ?? ''}
             placeholder={t('llmSettings.ocr.placeholder')}
             onChange={e => setLocalPrompts(prev => ({ ...prev, [key]: e.target.value }))}

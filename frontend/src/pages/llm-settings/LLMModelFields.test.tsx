@@ -66,6 +66,21 @@ describe('LLMModelFields', () => {
     expect(within(screen.getByRole('combobox', { name: 'Modell' })).getAllByRole('option')).toHaveLength(3)
   })
 
+  it('focuses the active model control when its visible label is clicked', async () => {
+    const user = userEvent.setup()
+    render(<ModelFieldsExample />)
+
+    const label = screen.getByText('Modell', { selector: 'label' })
+    const manual = screen.getByRole('textbox', { name: 'Modell' })
+    await user.click(label)
+    expect(manual).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Modelle laden' }))
+    const dropdown = screen.getByRole('combobox', { name: 'Modell' })
+    await user.click(label)
+    expect(dropdown).toHaveFocus()
+  })
+
   it('edits the context window and reasoning effort without changing the model', async () => {
     const user = userEvent.setup()
     render(<ModelFieldsExample />)
