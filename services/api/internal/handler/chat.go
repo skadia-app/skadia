@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -205,7 +206,7 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 
 	sessionID := chi.URLParam(r, "id")
 
-	if err := h.DB.DeleteSession(r.Context(), sessionID, userID); err != nil {
+	if err := h.Confirm.DeleteSession(userID, sessionID, func() error { return h.DB.DeleteSession(r.Context(), sessionID, userID) }); err != nil {
 		slog.Error("delete chat session failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete session", r.URL.Path)
 		return
@@ -347,7 +348,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	streamErr := h.Agent.Stream(r.Context(), agent.ChatRequest{
+	streamCtx, joinWrites := agent.TrackConfirmationWrites(r.Context())
+	streamErr := h.Agent.Stream(streamCtx, agent.ChatRequest{
 		UserID:    userID,
 		SessionID: sessionID,
 		MessageID: req.MessageID,
@@ -363,6 +365,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
 	// persistence so no goroutine can write to ResponseWriter or chatPersistSink.
 	stopHeartbeat()
+	joinWrites()
 
 	if streamErr != nil {
 		if r.Context().Err() != nil {
@@ -415,16 +418,17 @@ type persistedLoadedTools struct {
 }
 
 type persistedConfirmation struct {
-	CallIndex  int    `json:"call_index,omitempty"`
-	ToolCallID string `json:"tool_call_id"`
-	Tool       string `json:"tool"`
-	Summary    string `json:"summary"`
+	confirmationID string
+	CallIndex      int    `json:"call_index,omitempty"`
+	ToolCallID     string `json:"tool_call_id"`
+	Tool           string `json:"tool"`
+	Summary        string `json:"summary"`
 	// SummaryParams are the parameters of the translated summary; Summary is
 	// the English fallback for confirmations stored without them.
 	SummaryParams map[string]any `json:"summary_params,omitempty"`
 	Preview       any            `json:"preview,omitempty"`
 	ExpiresAtISO  string         `json:"expires_at_iso,omitempty"`
-	Status        string         `json:"status"` // confirmed, declined, expired
+	Status        string         `json:"status"` // confirmed, declined, expired, unknown
 	Reason        string         `json:"reason,omitempty"`
 	// Source is set for writes confirmed without a click (auto_single,
 	// auto_all, auto_session); user confirmations leave it empty.
@@ -533,10 +537,7 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	confirmations := make([]persistedConfirmation, len(s.confirmations))
 	for i, c := range s.confirmations {
 		if c.Status == "pending" || c.Status == "" {
-			c.Status = "declined"
-			if c.Reason == "" {
-				c.Reason = "cancelled"
-			}
+			c.Status = "unknown"
 		}
 		confirmations[i] = c
 	}
@@ -578,14 +579,17 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	}
 }
 
-// upsertConfirmation replaces the confirmation with the same call index or
-// appends entry. Callers hold s.mu.
+// Keep the first presentation and any proven decision, even on replay.
 func (s *chatPersistSink) upsertConfirmation(entry persistedConfirmation) {
 	for i := range s.confirmations {
-		if entry.CallIndex > 0 && s.confirmations[i].CallIndex == entry.CallIndex {
-			s.confirmations[i] = entry
-			return
+		c := &s.confirmations[i]
+		if c.CallIndex != entry.CallIndex || c.ToolCallID != entry.ToolCallID || c.confirmationID != entry.confirmationID || c.Tool != entry.Tool {
+			continue
 		}
+		if c.Status == "pending" && entry.Status != "pending" {
+			c.Status, c.Reason, c.Source = entry.Status, entry.Reason, entry.Source
+		}
+		return
 	}
 	s.confirmations = append(s.confirmations, entry)
 }
@@ -621,73 +625,21 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		}
 	case agent.EventToolCall, agent.EventToolResult:
 		s.toolCalls = agent.StoreToolEvent(s.toolCalls, event)
-	case agent.EventToolConfirmRequest:
-		expiresISO := ""
-		if event.ExpiresAt != nil && !event.ExpiresAt.IsZero() {
-			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
+	case agent.EventToolConfirmRequest, agent.EventToolAutoConfirmed, agent.EventToolConfirmed, agent.EventToolDeclined:
+		entry := persistedConfirmation{confirmationID: event.ConfirmationID, CallIndex: event.CallIndex, ToolCallID: event.ToolCallID, Tool: event.Tool, Summary: event.Summary, SummaryParams: event.SummaryParams, Preview: event.Preview, Status: "confirmed", Source: event.ConfirmationSource}
+		if event.ExpiresAt != nil {
+			entry.ExpiresAtISO = event.ExpiresAt.UTC().Format(time.RFC3339Nano)
 		}
-		s.upsertConfirmation(persistedConfirmation{
-			CallIndex:     event.CallIndex,
-			ToolCallID:    event.ToolCallID,
-			Tool:          event.Tool,
-			Summary:       event.Summary,
-			SummaryParams: event.SummaryParams,
-			Preview:       event.Preview,
-			ExpiresAtISO:  expiresISO,
-			Status:        "pending",
-		})
-	case agent.EventToolAutoConfirmed:
-		s.upsertConfirmation(persistedConfirmation{
-			CallIndex:     event.CallIndex,
-			ToolCallID:    event.ToolCallID,
-			Tool:          event.Tool,
-			Summary:       event.Summary,
-			SummaryParams: event.SummaryParams,
-			Preview:       event.Preview,
-			Status:        "confirmed",
-			Source:        event.ConfirmationSource,
-		})
-	case agent.EventToolConfirmed:
-		updated := false
-		for i := len(s.confirmations) - 1; i >= 0; i-- {
-			if s.confirmations[i].Status == "pending" && s.confirmations[i].CallIndex == event.CallIndex && s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
-				s.confirmations[i].Status = "confirmed"
-				s.confirmations[i].Reason = ""
-				updated = true
-				break
+		switch event.Type {
+		case agent.EventToolConfirmRequest:
+			entry.Status = "pending"
+		case agent.EventToolDeclined:
+			entry.Status, entry.Reason = "declined", event.Reason
+			if event.Reason == "timeout" {
+				entry.Status = "expired"
 			}
 		}
-		if !updated && (event.ToolCallID != "" || event.Tool != "") {
-			s.confirmations = append(s.confirmations, persistedConfirmation{
-				CallIndex:  event.CallIndex,
-				ToolCallID: event.ToolCallID,
-				Tool:       event.Tool,
-				Status:     "confirmed",
-			})
-		}
-	case agent.EventToolDeclined:
-		status := "declined"
-		if event.Reason == "timeout" {
-			status = "expired"
-		}
-		updated := false
-		for i := len(s.confirmations) - 1; i >= 0; i-- {
-			if s.confirmations[i].Status == "pending" && s.confirmations[i].CallIndex == event.CallIndex && s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
-				s.confirmations[i].Status = status
-				s.confirmations[i].Reason = event.Reason
-				updated = true
-				break
-			}
-		}
-		if !updated && (event.ToolCallID != "" || event.Tool != "") {
-			s.confirmations = append(s.confirmations, persistedConfirmation{
-				CallIndex:  event.CallIndex,
-				ToolCallID: event.ToolCallID,
-				Tool:       event.Tool,
-				Status:     status,
-				Reason:     event.Reason,
-			})
-		}
+		s.upsertConfirmation(entry)
 	case agent.EventUserQuestion:
 		q := strings.TrimSpace(event.Question)
 		if q != "" {
@@ -873,10 +825,44 @@ func clientToolCalls(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-type confirmChatToolCallRequest struct {
-	ToolCallID    string          `json:"tool_call_id"`
-	Confirmed     bool            `json:"confirmed"`
-	ArgsOverrides json.RawMessage `json:"args_overrides,omitempty"`
+// Token decoding rejects duplicate keys, case aliases and null booleans.
+func decodeChatAnswer(body io.Reader) (agent.ChatAnswer, bool) {
+	d := json.NewDecoder(body)
+	var a agent.ChatAnswer
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return a, false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || seen[name] {
+			return a, false
+		}
+		seen[name] = true
+		value, err := d.Token()
+		if err != nil {
+			return a, false
+		}
+		switch name {
+		case "tool_call_id":
+			a.ToolCallID, ok = value.(string)
+		case "confirmation_id":
+			a.ConfirmationID, ok = value.(string)
+		case "confirmed":
+			a.Confirmed, ok = value.(bool)
+		default:
+			return a, false
+		}
+		if !ok {
+			return a, false
+		}
+	}
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
+		return a, false
+	}
+	_, err := d.Token()
+	return a, err == io.EOF && len(seen) == 3 && strings.TrimSpace(a.ToolCallID) != "" && strings.TrimSpace(a.ConfirmationID) != ""
 }
 
 func (h *Handler) ConfirmChatToolCall(w http.ResponseWriter, r *http.Request) {
@@ -892,28 +878,12 @@ func (h *Handler) ConfirmChatToolCall(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "session not available", r.URL.Path)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	var req confirmChatToolCallRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+	answer, valid := decodeChatAnswer(http.MaxBytesReader(w, r.Body, agent.ConfirmBodyLimit))
+	if !valid {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid confirmation", r.URL.Path)
 		return
 	}
-	if strings.TrimSpace(req.ToolCallID) == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "tool_call_id is required", r.URL.Path)
-		return
-	}
-	if h.Confirm == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "confirmation not found", r.URL.Path)
-		return
-	}
-	if len(req.ArgsOverrides) > 0 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "args_overrides is not supported", r.URL.Path)
-		return
-	}
-	if !h.Confirm.ResolveForUser(r.Context(), userID, sessionID, req.ToolCallID, agent.ConfirmResponse{
-		Confirmed: req.Confirmed,
-		Source:    "user",
-	}) {
+	if !h.Confirm.ResolveChat(r.Context(), userID, sessionID, answer) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "confirmation not found", r.URL.Path)
 		return
 	}

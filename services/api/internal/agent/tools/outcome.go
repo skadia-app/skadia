@@ -206,8 +206,11 @@ func priorActionResult(status ActionStatus, detail json.RawMessage, completed *t
 }
 
 func (r *AgentToolRuntime) executeWrite(ctx context.Context, id, user string) (agent.ToolRuntimeResult, error) {
+	return r.executeOwnedWrite(ctx, id, user, nil)
+}
+func (r *AgentToolRuntime) executeOwnedWrite(ctx context.Context, id, user string, owner *agent.ChatRegistration) (agent.ToolRuntimeResult, error) {
 	var prior *database.AgentAuditRow
-	result, err := r.executeAction(ctx, id, user, func(row *database.AgentAuditRow) (any, error) {
+	result, err := r.executeAction(ctx, id, user, owner, func(row *database.AgentAuditRow) (any, error) {
 		prior = row
 		return nil, nil
 	})

@@ -238,7 +238,7 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for confirmation request")
 	}
-	if !confirm.Resolve("00000000-0000-0000-0000-000000000111", "call-confirm-sse", agent.ConfirmResponse{Confirmed: false, Source: "user"}) {
+	if !confirm.ResolveChat(t.Context(), userID, "00000000-0000-0000-0000-000000000111", agent.ChatAnswer{ToolCallID: evt.ToolCallID, ConfirmationID: evt.ConfirmationID}) {
 		t.Fatal("Resolve returned false")
 	}
 	if err := <-done; err != nil {

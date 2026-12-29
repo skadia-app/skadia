@@ -11080,6 +11080,7 @@
           }
         }
       },
+      "unknown": "Decisión desconocida",
       "confirmedDone": "Confirmado",
       "tools": {
         "update_activity_metadata": {
@@ -11275,6 +11276,7 @@
         "declined": "Rechazado",
         "not_executed": "No ejecutado",
         "unknown": "Resultado desconocido",
+        "in_progress": "En curso",
         "waiting": "En espera de confirmación",
         "running": "En curso"
       },

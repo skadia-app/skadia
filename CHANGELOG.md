@@ -265,6 +265,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Startup explains when a symbolic link or missing permissions prevent access to a transfer directory or the watched import folder.
 
+- Chat confirmations apply only to the displayed request. If the conversation ends before a decision is known, the card shows that the decision is unknown.
+  - Pause chat confirmations at the shared entry point, finish or stop pending requests and update every server before resuming. Refresh older clients. On rollback, keep confirmations paused until late replies from newer clients are blocked before reaching older servers.
+
 - Account cleanup retries directory synchronization even when the previous run already removed the folder. The task reports when the filesystem does not support this operation.
 - The search in the photo gallery now finds photos by their content. Before, every search ended with an error while the ML service was running, and a search without any match could make the page fail.
 - If the ML service takes too long to answer, the photo gallery search shows matches by activity title after at most 30 seconds. Before, it could wait without a limit.

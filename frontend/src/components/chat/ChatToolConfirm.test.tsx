@@ -20,6 +20,7 @@ const HASH = 'c'.repeat(64)
 function request(overrides: Partial<ToolConfirmRequest> = {}): ToolConfirmRequest {
   return {
     toolCallID: 'call-1',
+    confirmationID: '11111111-2222-4333-8444-555555555555',
     tool: 'create_gear',
     summary: 'Neues Gear anlegen',
     expiresAtISO: new Date(Date.now() + 60_000).toISOString(),
@@ -43,6 +44,7 @@ describe('ChatToolConfirm', () => {
     await waitFor(() => {
       expect(confirmChatToolCall).toHaveBeenCalledWith('session-1', {
         tool_call_id: 'call-1',
+        confirmation_id: '11111111-2222-4333-8444-555555555555',
         confirmed: true,
       })
       expect(onConfirmed).toHaveBeenCalled()
@@ -194,16 +196,16 @@ describe('ChatToolConfirm', () => {
     expect(screen.getByRole('button', { name: /bestätigen/i })).not.toHaveFocus()
   })
 
-  it('shows an inline error and keeps the request actionable when confirmation fails', async () => {
+  it('shows an inline error and prevents another answer when confirmation fails', async () => {
     vi.mocked(confirmChatToolCall).mockRejectedValueOnce(new Error('Backend nicht erreichbar'))
     const onConfirmed = vi.fn()
     render(<ChatToolConfirm request={request()} onConfirmed={onConfirmed} onDeclined={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: /bestätigen/i }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Backend nicht erreichbar')
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('chatPage.confirm.sendFailed'))
     expect(screen.queryByText(/Bestätigt/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /bestätigen/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /bestätigen/i })).toBeDisabled()
     expect(onConfirmed).not.toHaveBeenCalled()
   })
 

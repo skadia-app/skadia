@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -138,6 +139,9 @@ func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req 
 }
 
 func unansweredExternalRead(ctx context.Context, err error) (agent.ToolRuntimeResult, error) {
+	if errors.Is(err, errDecisionUnknown) {
+		return unknownDecision(), nil
+	}
 	if status := contextBlockStatus(ctx, err); status != "" {
 		return interruptedRead(status), nil
 	}
@@ -153,84 +157,30 @@ func (r *AgentToolRuntime) confirmExternalRead(
 	preview map[string]any,
 	sink agent.SSESink,
 ) (reason string, confirmed bool, err error) {
-	expiresAt := time.Now().Add(5 * time.Minute)
-	// For external_read confirmations, the waiting goroutine retains cleanArgs
-	// in memory; persist empty args '{}' and a neutral summary so location
-	// coordinates or search queries are never stored in agent_confirmations.
-	respCh, regErr := r.Deps.Confirm.Register(ctx, &agent.PendingConfirm{
-		UserID:     req.UserID,
-		SessionID:  req.SessionID,
-		ToolCallID: req.ToolCallID,
-		Kind:       agent.ConfirmKindExternalRead,
-		Tool:       req.ToolName,
-		Args:       json.RawMessage(`{}`),
-		Summary:    purpose,
-		ExpiresAt:  expiresAt,
+	owner, err := r.Deps.Confirm.RegisterChat(ctx, agent.PendingConfirm{
+		UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, Kind: agent.ConfirmKindExternalRead, Tool: req.ToolName, Summary: purpose,
 	})
-	if regErr != nil {
-		return "", false, regErr
+	if err != nil {
+		return "", false, err
 	}
-
-	cancelPending := func() {
-		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		r.Deps.Confirm.Cancel(detachCtx, req.SessionID, req.ToolCallID)
-	}
-
-	if sendErr := sink.Send(agent.SSEEvent{
-		Type:       agent.EventToolConfirmRequest,
-		ID:         req.MessageID,
-		ToolCallID: req.ToolCallID,
-		Tool:       req.ToolName,
-		Summary:    summary,
-		Preview:    preview,
-		ExpiresAt:  &expiresAt,
-	}); sendErr != nil {
-		cancelPending()
-		return "", false, sendErr
-	}
-
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			cancelPending()
-			return "", false, ctx.Err()
-		case <-ticker.C:
-			_ = sink.WriteRaw(": waiting_for_confirmation\n\n")
-		case resp := <-respCh:
-			if resp.Confirmed {
-				if sendErr := sink.Send(agent.SSEEvent{
-					Type:       agent.EventToolConfirmed,
-					ID:         req.MessageID,
-					ToolCallID: req.ToolCallID,
-					Tool:       req.ToolName,
-				}); sendErr != nil {
-					cancelPending()
-					return "", false, sendErr
-				}
-				detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				r.Deps.Confirm.MarkConsumed(detachCtx, req.SessionID, req.ToolCallID)
-				cancel()
-				return "", true, nil
-			}
-			reason := resp.Source
-			if reason == "" {
-				reason = "declined"
-			}
-			if sendErr := sink.Send(agent.SSEEvent{
-				Type:       agent.EventToolDeclined,
-				ID:         req.MessageID,
-				ToolCallID: req.ToolCallID,
-				Tool:       req.ToolName,
-				Reason:     reason,
-			}); sendErr != nil {
-				return "", false, sendErr
-			}
-			return reason, false, nil
+	defer owner.Detach()
+	resp, err := askForConfirmation(ctx, sink, owner, agent.SSEEvent{
+		ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Summary: summary, Preview: preview,
+	})
+	if err == nil && resp.Confirmed {
+		if _, _, ok := owner.Consume(ctx); !ok {
+			cancelConfirmation(ctx, owner)
+			err = errDecisionUnknown
 		}
 	}
+	if err != nil {
+		if errors.Is(err, errDecisionUnknown) {
+			return "", false, err
+		}
+		cancelConfirmation(ctx, owner)
+		return "", false, err
+	}
+	return resp.Source, resp.Confirmed, nil
 }
 
 func (r *AgentToolRuntime) requireExternalReadConsent(ctx context.Context, req agent.ToolRuntimeRequest, tool *Tool, cleanArgs, originalArgs json.RawMessage) (any, bool, error) {
@@ -285,14 +235,14 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 }
 
 func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
-	prepared, err := r.PrepareAction(ctx, ConfirmableActionRequest{
+	prepared, err := r.prepareAction(ctx, ConfirmableActionRequest{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
 		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
-	})
+	}, true)
 	if err != nil {
 		if strings.Contains(err.Error(), "TAG_NOT_FOUND") {
 			question, params := tagNotFoundQuestion(req.Args)
@@ -316,109 +266,94 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		return priorActionResult(status.Status, status.Detail, status.CompletedAt), nil
 	}
 
-	decision := DecideWriteTrust(ctx, req, prepared.Impact)
-	if decision.Auto {
-		if result, handled, err := r.autoConfirmWrite(ctx, req, sink, prepared, decision.Source); handled {
-			return result, err
-		}
-		decision = agent.AutoConfirmDecision{Reason: agent.AutoConfirmUnavailable}
+	owner := prepared.registration
+	if owner == nil {
+		return runtimeResult(map[string]string{"status": "pending"}, agent.OutcomeUnknown, "in_progress"), nil
 	}
-
-	expiresAt := prepared.ExpiresAt
-	if err := sink.Send(agent.SSEEvent{
-		Type:                    agent.EventToolConfirmRequest,
-		ID:                      req.MessageID,
-		ToolCallID:              req.ToolCallID,
-		Tool:                    req.ToolName,
-		Summary:                 prepared.Summary,
-		SummaryParams:           prepared.SummaryParams,
-		Preview:                 prepared.Preview,
-		ExpiresAt:               &expiresAt,
-		AutoConfirmReason:       decision.Reason,
-		SessionAutoConfirmOffer: decision.SessionGrantOffer,
-		ModelIdentityHash:       decision.ModelIdentityHash,
-	}); err != nil {
-		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
+	defer owner.Detach()
+	wait, stop := context.WithDeadline(ctx, owner.WaitUntil())
+	defer stop()
+	decision := DecideWriteTrust(wait, req, prepared.Impact)
+	event := agent.SSEEvent{ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, Preview: prepared.Preview, ConfirmationID: owner.ID()}
+	resp, err := requestWriteDecision(ctx, wait, sink, owner, event, decision)
+	if errors.Is(err, errDecisionUnknown) {
+		return unknownDecision(), nil
+	}
+	if err == nil && resp.Confirmed {
+		return r.executeApprovedChatWrite(ctx, prepared, req.UserID)
+	}
+	cleanup, cancel := confirmationCleanup(ctx, owner)
+	defer cancel()
+	if err != nil && (resp.Confirmed || resp.Source == "") {
+		if finishErr := r.cancelChatWrite(cleanup, prepared, req.UserID); finishErr != nil {
+			err = errors.Join(err, finishErr)
+		}
 		return agent.ToolRuntimeResult{}, err
 	}
-
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_ = r.RecordDeclined(detachCtx, toExecutionRequest(req, AuditWrite), "cancelled")
-			return agent.ToolRuntimeResult{}, ctx.Err()
-		case <-ticker.C:
-			_ = sink.WriteRaw(": waiting_for_confirmation\n\n")
-		case resp := <-prepared.Response:
-			if resp.Confirmed {
-				if err := sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmed, ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName}); err != nil {
-					detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-					defer cancel()
-					if r.Deps != nil && r.Deps.Confirm != nil {
-						r.Deps.Confirm.CancelAction(prepared.ActionID)
-					}
-					_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
-					return agent.ToolRuntimeResult{}, err
-				}
-				return r.executeWrite(ctx, prepared.ActionID, req.UserID)
-			}
-			reason := resp.Source
-			if reason == "" {
-				reason = "declined"
-			}
-			if err := r.RecordDeclinedAction(ctx, prepared.ActionID, req.UserID, reason); err != nil {
-				return agent.ToolRuntimeResult{}, err
-			}
-			if err := sink.Send(agent.SSEEvent{Type: agent.EventToolDeclined, ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Reason: reason}); err != nil {
-				return agent.ToolRuntimeResult{}, err
-			}
-			return declinedWrite(reason), nil
-		}
+	if finishErr := r.finishDeclinedChatWrite(cleanup, prepared, req.UserID, resp.Source); finishErr != nil {
+		return agent.ToolRuntimeResult{}, errors.Join(err, finishErr)
 	}
+	return declinedWrite(resp.Source), err
 }
 
-// autoConfirmWrite resolves the pending confirmation of a prepared write
-// server-side with an automatic source, reports it with
-// chat.tool_auto_confirmed and runs the write through the same confirmed
-// path as a click. handled is false when the confirmation could not be
-// resolved; the caller then asks the user.
-func (r *AgentToolRuntime) autoConfirmWrite(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink, prepared *PreparedAction, source string) (agent.ToolRuntimeResult, bool, error) {
-	if r.Deps == nil || r.Deps.Confirm == nil || !agent.IsAutoConfirmSource(source) {
-		return agent.ToolRuntimeResult{}, false, nil
+func (r *AgentToolRuntime) executeApprovedChatWrite(ctx context.Context, prepared *PreparedAction, user string) (agent.ToolRuntimeResult, error) {
+	result, err := r.executeOwnedWrite(ctx, prepared.ActionID, user, prepared.registration)
+	if err == nil {
+		return result, nil
 	}
-	if !r.Deps.Confirm.ResolveForUser(ctx, req.UserID, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: source}) {
-		return agent.ToolRuntimeResult{}, false, nil
+	// Cancellation and its audit completion share one cleanup budget,
+	// even if the decision deadline passed while acquiring the slot.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if finishErr := r.cancelChatWrite(cleanup, prepared, user); finishErr != nil {
+		return result, errors.Join(err, finishErr)
 	}
-	// The resolution is also delivered to the waiting channel; nobody waits
-	// on it here.
-	select {
-	case <-prepared.Response:
-	default:
+	if errors.Is(err, errDecisionUnknown) {
+		return unknownDecision(), nil
 	}
-	if err := sink.Send(agent.SSEEvent{
-		Type:               agent.EventToolAutoConfirmed,
-		ID:                 req.MessageID,
-		ToolCallID:         req.ToolCallID,
-		Tool:               req.ToolName,
-		Summary:            prepared.Summary,
-		SummaryParams:      prepared.SummaryParams,
-		Preview:            prepared.Preview,
-		ConfirmationSource: source,
-	}); err != nil {
-		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		r.Deps.Confirm.CancelAction(prepared.ActionID)
-		_ = r.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
-		return agent.ToolRuntimeResult{}, true, err
+	return result, err
+}
+
+func (r *AgentToolRuntime) cancelChatWrite(ctx context.Context, prepared *PreparedAction, user string) error {
+	before, cancelled := prepared.registration.Cancel(ctx)
+	if !cancelled {
+		if before.Source != "" {
+			return r.finishDeclinedChatWrite(ctx, prepared, user, before.Source)
+		}
+		// Consumption may have won. Only the winner can complete the audit.
+		return nil
 	}
-	result, err := r.executeWrite(ctx, prepared.ActionID, req.UserID)
-	return result, true, err
+	if before.Confirmed {
+		return r.finishChatAction(ctx, prepared, user, ActionStatusError, before.Source, "cancelled")
+	}
+	return r.finishDeclinedChatWrite(ctx, prepared, user, agent.ConfirmSourceCancelled)
+}
+
+func (r *AgentToolRuntime) finishDeclinedChatWrite(ctx context.Context, prepared *PreparedAction, user, reason string) error {
+	status := ActionStatusDeclined
+	if reason == agent.ConfirmSourceTimeout {
+		status = ActionStatusTimeout
+	}
+	return r.finishChatAction(ctx, prepared, user, status, declinedAuditSource(reason), reason)
+}
+
+func (r *AgentToolRuntime) finishChatAction(ctx context.Context, p *PreparedAction, user string, status ActionStatus, source, reason string) error {
+	id, err := parseActionID(p.ActionID)
+	if err != nil {
+		return err
+	}
+	// Only the pending-row update is retried, within the same cleanup budget.
+	detail := actionDetailJSON(p.Caller, reason, "", nil)
+	for range actionCompletionAttempts {
+		err = r.audit().CompletePendingWithSource(ctx, user, id, string(status), source, detail)
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("complete chat action audit: %w", err)
+	}
+	return nil
 }
 
 func toExecutionRequest(req agent.ToolRuntimeRequest, mode AuditMode) ToolExecutionRequest {

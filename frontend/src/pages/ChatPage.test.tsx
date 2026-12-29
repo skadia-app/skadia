@@ -289,7 +289,12 @@ describe('ChatPage', () => {
       'fetch',
       vi.fn(async () => stream.response),
     )
-    const first = { tool: 'rename_activity', tool_call_id: 'same', call_index: 1 }
+    const first = {
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      tool: 'rename_activity',
+      tool_call_id: 'same',
+      call_index: 1,
+    }
     const second = { ...first, call_index: 2 }
     const third = { ...first, call_index: 3 }
     const manual = { ...first, summary: 'First request' }
@@ -456,6 +461,120 @@ describe('ChatPage', () => {
     expect(screen.getByRole('button', { name: /find_gear.*Ausgeführt/ })).toBeInTheDocument()
   })
 
+  it.each([
+    [204, true, 'Bestätigt'],
+    [204, false, 'Abgelehnt'],
+    [202, true, 'Entscheidung unbekannt'],
+  ] as const)('uses only HTTP 204 as evidence after stream closure (%s, %s)', async (status, confirmed, expected) => {
+    const stream = createDeferredSSE()
+    const reply = deferred<Response>()
+    const send = vi.fn().mockResolvedValueOnce(stream.response).mockReturnValueOnce(reply.promise)
+    vi.stubGlobal('fetch', send)
+    renderPage()
+    await sendMessage()
+    const card = {
+      type: 'chat.tool_confirm_request',
+      tool: 'rename_activity',
+      call_index: 1,
+      tool_call_id: 'same',
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+      summary: 'Rename?',
+    }
+    stream.emit(card)
+    const dialog = await screen.findByRole('alertdialog')
+    if (confirmed) fireEvent.click(within(dialog).getByRole('button', { name: 'Bestätigen' }))
+    else fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({
+      tool_call_id: 'same',
+      confirmation_id: card.confirmation_id,
+      confirmed,
+    })
+    stream.close()
+    expect(await screen.findByText('Entscheidung unbekannt')).toBeInTheDocument()
+    await act(async () => reply.resolve(new Response(null, { status })))
+    expect(await screen.findByText(expected)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([204, 500])('keeps the streamed decision when HTTP %s arrives later', async status => {
+    const stream = createDeferredSSE()
+    const reply = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(stream.response).mockReturnValueOnce(reply.promise))
+    renderPage()
+    await sendMessage()
+    const card = {
+      tool: 'rename_activity',
+      call_index: 1,
+      tool_call_id: 'same',
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+    }
+    stream.emit({ ...card, type: 'chat.tool_confirm_request' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen' }))
+    stream.emit({ ...card, type: 'chat.tool_confirmed' })
+    expect(await screen.findByText('Bestätigt')).toBeInTheDocument()
+    await act(async () => reply.resolve(new Response(null, { status })))
+    expect(screen.getAllByText('Bestätigt')).toHaveLength(1)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    stream.close()
+  })
+
+  it('closes the matching card on a final tool result and accepts late evidence', async () => {
+    const stream = createDeferredSSE()
+    const reply = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(stream.response).mockReturnValueOnce(reply.promise))
+    renderPage()
+    await sendMessage()
+    const call = { tool: 'rename_activity', call_index: 1, tool_call_id: 'same' }
+    stream.emit({ ...call, type: 'chat.tool_call' })
+    stream.emit({
+      ...call,
+      type: 'chat.tool_confirm_request',
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+    })
+    stream.emit({ ...call, type: 'chat.tool_result', call_index: 2, outcome: 'unknown', reason_code: 'in_progress' })
+    expect(await screen.findByRole('button', { name: /In Bearbeitung/ })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen' }))
+    stream.emit({ ...call, type: 'chat.tool_result', outcome: 'unknown' })
+    expect(await screen.findByText('Entscheidung unbekannt')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await act(async () => reply.resolve(new Response(null, { status: 204 })))
+    expect(await screen.findByText('Bestätigt')).toBeInTheDocument()
+    stream.close()
+  })
+
+  it('keeps a late HTTP decision on the old card while another waits', async () => {
+    const stream = createDeferredSSE()
+    const reply = deferred<Response>()
+    const send = vi.fn().mockResolvedValueOnce(stream.response).mockReturnValueOnce(reply.promise)
+    vi.stubGlobal('fetch', send)
+    renderPage()
+    await sendMessage()
+    const card = {
+      type: 'chat.tool_confirm_request',
+      tool: 'rename_activity',
+      tool_call_id: 'same',
+      call_index: 1,
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+      summary: 'First',
+    }
+    stream.emit(card)
+    fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen' }))
+    stream.emit({ ...card, call_index: 2, confirmation_id: '11111111-2222-4333-8444-666666666666', summary: 'Second' })
+    const next = await screen.findByRole('alertdialog', { name: 'Second' })
+    await act(async () => reply.resolve(new Response(null, { status: 204 })))
+    stream.emit({ ...card, type: 'chat.tool_confirmed' })
+    expect(await screen.findByText('Bestätigt')).toBeInTheDocument()
+    expect(within(next).getByRole('button', { name: 'Bestätigen' })).toBeEnabled()
+    stream.close()
+    expect(await screen.findByText('Entscheidung unbekannt')).toBeInTheDocument()
+    expect(screen.getAllByText('Bestätigt')).toHaveLength(1)
+  })
+
   it('closes a pending approval when the stream ends without an outcome', async () => {
     const call = { call_index: 1, tool_call_id: 'pending', tool: 'rename_activity' }
     vi.stubGlobal(
@@ -474,7 +593,7 @@ describe('ChatPage', () => {
     )
     renderPage()
     await sendMessage()
-    expect(await screen.findByText('Der Vorgang wurde abgebrochen.')).toBeInTheDocument()
+    expect(await screen.findByText('Entscheidung unbekannt')).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /rename_activity.*Ausgang unbekannt/ })).toBeInTheDocument()
   })
@@ -1297,26 +1416,24 @@ describe('ChatPage', () => {
   })
 
   it('offers the session checkbox and explanation from the confirm request', async () => {
+    const stream = createDeferredSSE()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        sseResponse([
-          {
-            type: 'chat.tool_confirm_request',
-            tool_call_id: 'call-1',
-            tool: 'rename_activity',
-            summary: "Rename activity 'Old' to 'New'",
-            summary_params: { activity: 'Old', title: 'New' },
-            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
-            auto_confirm_reason: 'foreign_content',
-            session_auto_confirm_offer: true,
-            model_identity_hash: 'a'.repeat(64),
-          },
-          { type: 'chat.done' },
-        ]),
-      ),
+      vi.fn(async () => stream.response),
     )
-
+    stream.emit({
+      type: 'chat.tool_confirm_request',
+      call_index: 1,
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      tool_call_id: 'call-1',
+      tool: 'rename_activity',
+      summary: "Rename activity 'Old' to 'New'",
+      summary_params: { activity: 'Old', title: 'New' },
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+      auto_confirm_reason: 'foreign_content',
+      session_auto_confirm_offer: true,
+      model_identity_hash: 'a'.repeat(64),
+    })
     renderPage()
     await sendMessage()
 
@@ -1370,26 +1487,24 @@ describe('ChatPage', () => {
     })
     vi.mocked(getChatWriteTrust).mockReset().mockResolvedValue(trust(false))
     vi.mocked(setSessionWriteTrust).mockResolvedValue(trust(true))
+    const stream = createDeferredSSE()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        sseResponse([
-          {
-            type: 'chat.tool_confirm_request',
-            tool_call_id: 'call-1',
-            tool: 'rename_activity',
-            summary: "Rename activity 'Old' to 'New'",
-            summary_params: { activity: 'Old', title: 'New' },
-            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
-            session_auto_confirm_offer: true,
-            // The model that asked differs from the one the page last read.
-            model_identity_hash: 'c'.repeat(64),
-          },
-          { type: 'chat.done' },
-        ]),
-      ),
+      vi.fn(async () => stream.response),
     )
-
+    stream.emit({
+      type: 'chat.tool_confirm_request',
+      call_index: 1,
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      tool_call_id: 'call-1',
+      tool: 'rename_activity',
+      summary: "Rename activity 'Old' to 'New'",
+      summary_params: { activity: 'Old', title: 'New' },
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+      session_auto_confirm_offer: true,
+      // The model that asked differs from the one the page last read.
+      model_identity_hash: 'c'.repeat(64),
+    })
     renderPage()
     await sendMessage()
     const checkbox = await screen.findByRole('checkbox', {
@@ -1404,24 +1519,22 @@ describe('ChatPage', () => {
   })
 
   it('offers no session checkbox when the confirm request names no model', async () => {
+    const stream = createDeferredSSE()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        sseResponse([
-          {
-            type: 'chat.tool_confirm_request',
-            tool_call_id: 'call-1',
-            tool: 'rename_activity',
-            summary: "Rename activity 'Old' to 'New'",
-            summary_params: { activity: 'Old', title: 'New' },
-            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
-            session_auto_confirm_offer: true,
-          },
-          { type: 'chat.done' },
-        ]),
-      ),
+      vi.fn(async () => stream.response),
     )
-
+    stream.emit({
+      type: 'chat.tool_confirm_request',
+      call_index: 1,
+      confirmation_id: '11111111-2222-4333-8444-555555555555',
+      tool_call_id: 'call-1',
+      tool: 'rename_activity',
+      summary: "Rename activity 'Old' to 'New'",
+      summary_params: { activity: 'Old', title: 'New' },
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+      session_auto_confirm_offer: true,
+    })
     renderPage()
     await sendMessage()
 

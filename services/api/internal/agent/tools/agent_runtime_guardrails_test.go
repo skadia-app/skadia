@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -336,7 +337,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	sink := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
-				go confirm.ResolveForUser(context.Background(), "user-weather-ok", "sess-w1", ev.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"})
+				go confirm.ResolveChat(context.Background(), "user-weather-ok", "sess-w1", agent.ChatAnswer{ToolCallID: ev.ToolCallID, ConfirmationID: ev.ConfirmationID, Confirmed: true})
 			}
 		},
 	}
@@ -370,7 +371,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	sinkDecline := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
-				go confirm.ResolveForUser(context.Background(), "user-weather-no", "sess-w2", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "user"})
+				go confirm.ResolveChat(context.Background(), "user-weather-no", "sess-w2", agent.ChatAnswer{ToolCallID: ev.ToolCallID, ConfirmationID: ev.ConfirmationID, Confirmed: false})
 			}
 		},
 	}
@@ -392,6 +393,22 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	if decMap["status"] != "declined" || decMap["detail_status"] != "user_declined_external_read" || fetchCalls != 1 {
 		t.Fatalf("declined result = %#v, fetchCalls=%d", decMap, fetchCalls)
 	}
+	// Session deletion after the decision wins over the second pass.
+	lost := &guardrailCaptureSink{onSend: func(e agent.SSEEvent) {
+		switch e.Type {
+		case agent.EventToolConfirmRequest:
+			confirm.ResolveChat(t.Context(), "user", "deleted", agent.ChatAnswer{ToolCallID: e.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: true})
+		case agent.EventToolConfirmed:
+			_ = confirm.DeleteSession("user", "deleted", func() error { return nil })
+		}
+	}}
+	failed, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{
+		UserID: "user", SessionID: "deleted", ToolCallID: "call", ToolName: "query_weather_at_point_time", Args: json.RawMessage(`{"mode":"fetch_only","lat":12.3,"lng":15.6,"time":"2026-05-12T08:30:00Z"}`),
+	}, lost)
+	if err != nil || failed.Outcome != agent.OutcomeUnknown || fetchCalls != 1 {
+		t.Fatalf("second pass after lost approval: %+v %v calls=%d", failed, err, fetchCalls)
+	}
+
 }
 
 func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T) {
@@ -420,7 +437,7 @@ func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T)
 	sinkOK := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
-				go confirm.ResolveForUser(context.Background(), "user-geo-ok", "sess-g1", ev.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"})
+				go confirm.ResolveChat(context.Background(), "user-geo-ok", "sess-g1", agent.ChatAnswer{ToolCallID: ev.ToolCallID, ConfirmationID: ev.ConfirmationID, Confirmed: true})
 			}
 		},
 	}
@@ -444,7 +461,7 @@ func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T)
 	sinkNo := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
-				go confirm.ResolveForUser(context.Background(), "user-geo-no", "sess-g2", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "user"})
+				go confirm.ResolveChat(context.Background(), "user-geo-no", "sess-g2", agent.ChatAnswer{ToolCallID: ev.ToolCallID, ConfirmationID: ev.ConfirmationID, Confirmed: false})
 			}
 		},
 	}
@@ -580,16 +597,10 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	reg.Register(QueryWeatherAtPointTimeTool())
 
 	// 1. Timeout response produces declined/timeout without calling provider.
-	confirm := agent.NewConfirmationManager(time.Minute)
+	confirm := agent.NewConfirmationManager(100 * time.Millisecond)
 	defer confirm.Close()
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Confirm: confirm, Access: grantedAccess()}))
-	timeoutSink := &guardrailCaptureSink{
-		onSend: func(ev agent.SSEEvent) {
-			if ev.Type == agent.EventToolConfirmRequest {
-				go confirm.ResolveForUser(context.Background(), "u-to", "sess-to", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "timeout"})
-			}
-		},
-	}
+	timeoutSink := &guardrailCaptureSink{}
 	resTO, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
 		UserID:     "u-to",
 		SessionID:  "sess-to",
@@ -608,9 +619,11 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 
 	// 2. Context cancellation cancels the pending confirmation cleanly.
 	cancelCtx, cancel := context.WithCancel(context.Background())
+	var cancelledID, failedID string
 	cancelSink := &guardrailCaptureSink{
 		onSend: func(ev agent.SSEEvent) {
 			if ev.Type == agent.EventToolConfirmRequest {
+				cancelledID = ev.ConfirmationID
 				cancel()
 			}
 		},
@@ -630,12 +643,12 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	if cancelMap["status"] != "cancelled" || fetchCalls != 0 {
 		t.Fatalf("cancel result = %#v, fetchCalls=%d", cancelMap, fetchCalls)
 	}
-	if confirm.Resolve("sess-cancel", "call-cancel", agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if cancelledID == "" || confirm.ResolveChat(t.Context(), "u-cancel", "sess-cancel", agent.ChatAnswer{ToolCallID: "call-cancel", ConfirmationID: cancelledID, Confirmed: true}) {
 		t.Fatal("pending confirmation remained active after ctx.Done() cancellation")
 	}
 
 	// 3. Failing sink.Send on EventToolConfirmRequest cleans up pending confirmation via Cancel.
-	failSink := &failingGuardrailSink{failOnType: agent.EventToolConfirmRequest}
+	failSink := &failingGuardrailSink{failOnType: agent.EventToolConfirmRequest, onSend: func(ev agent.SSEEvent) { failedID = ev.ConfirmationID }}
 	if _, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
 		UserID:     "u-fail",
 		SessionID:  "sess-fail",
@@ -646,7 +659,60 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	}, failSink); err == nil {
 		t.Fatal("expected error when sink.Send fails")
 	}
-	if confirm.Resolve("sess-fail", "call-fail", agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if failedID == "" || confirm.ResolveChat(t.Context(), "u-fail", "sess-fail", agent.ChatAnswer{ToolCallID: "call-fail", ConfirmationID: failedID, Confirmed: true}) {
 		t.Fatal("pending confirmation leaked after sink.Send failure")
+	}
+}
+
+type stalledConfirmationSink struct {
+	heartbeat bool
+	release   chan struct{}
+	started   chan struct{}
+}
+
+func (s *stalledConfirmationSink) Send(agent.SSEEvent) error {
+	if !s.heartbeat {
+		close(s.started)
+		<-s.release
+	}
+	return nil
+}
+func (s *stalledConfirmationSink) WriteRaw(string) error {
+	close(s.started)
+	<-s.release
+	return nil
+}
+func (s *stalledConfirmationSink) OnChunk(func(string)) {}
+
+func TestChatConfirmationBlockedOutput(t *testing.T) {
+	for _, kind := range []agent.ConfirmKind{agent.ConfirmKindWriteTool, agent.ConfirmKindExternalRead} {
+		for _, heartbeat := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				m := agent.NewConfirmationManager(5 * time.Minute)
+				defer m.Close()
+				sink := &stalledConfirmationSink{heartbeat, make(chan struct{}), make(chan struct{})}
+				ctx, join := agent.TrackConfirmationWrites(t.Context())
+				start := time.Now()
+				owner, err := m.RegisterChat(ctx, agent.PendingConfirm{UserID: "user", SessionID: "session", ToolCallID: "call", Tool: "example", Kind: kind, ActionID: "action"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer owner.Detach()
+				_, err = askForConfirmation(ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "example"})
+				close(sink.release)
+				join()
+				select {
+				case <-sink.started:
+				default:
+					t.Fatal("write did not block")
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Minute+5*time.Second {
+					t.Fatalf("blocked %s, heartbeat %t: %v after %v", kind, heartbeat, err, time.Since(start))
+				}
+				if _, _, ok := owner.Consume(ctx); ok {
+					t.Fatal("consumed after blocked write")
+				}
+			})
+		}
 	}
 }

@@ -197,7 +197,9 @@ func TestConfirmationManagerRunGCAndRegisterNoDeadlock(t *testing.T) {
 
 func confirmTestPGPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
-	pool := testdb.OpenOwn(t)
+	// Reserve room for two listeners, their polling queries, the row lock,
+	// two competing transactions and the lock observer even on small runners.
+	pool := testdb.SmallPool(t, 8, "")
 	ctx := context.Background()
 
 	userID := uuid.NewString()

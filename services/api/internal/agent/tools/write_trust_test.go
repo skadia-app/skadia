@@ -3,11 +3,14 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -156,7 +159,11 @@ func newWriteTrustRuntimeEnv(t *testing.T, confirm *agent.ConfirmationManager) w
 	tool.Impact = Impact{Objects: ObjectsOne}
 	reg := NewRegistry()
 	reg.Register(tool)
-	sessionID := uuid.NewString()
+	session, err := db.CreateSession(t.Context(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := session.ID
 	store := agent.NewMemoryTrustStore()
 	store.AddSession(userID, sessionID)
 	return writeTrustRuntimeEnv{
@@ -301,7 +308,7 @@ func runAskingWrite(t *testing.T, env writeTrustRuntimeEnv, req agent.ToolRuntim
 	}
 	if resp == nil {
 		cancel()
-	} else if !env.runtime.Deps.Confirm.Resolve(req.SessionID, req.ToolCallID, *resp) {
+	} else if resp.Source != agent.ConfirmSourceTimeout && !env.runtime.Deps.Confirm.ResolveChat(ctx, req.UserID, req.SessionID, agent.ChatAnswer{ConfirmationID: evt.ConfirmationID, ToolCallID: req.ToolCallID, Confirmed: resp.Confirmed}) {
 		t.Fatal("Resolve returned false")
 	}
 	select {
@@ -332,7 +339,12 @@ func TestAgentRuntimeAskPathsAuditTheirSource(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := newWriteTrustRuntimeEnv(t, nil)
+			var manager *agent.ConfirmationManager
+			if tc.wantSource == agent.ConfirmSourceTimeout {
+				manager = agent.NewConfirmationManager(150 * time.Millisecond)
+				defer manager.Close()
+			}
+			env := newWriteTrustRuntimeEnv(t, manager)
 			env.setLevel(t, tc.level)
 			callID := "call-" + uuid.NewString()[:8]
 			evt := runAskingWrite(t, env, env.request(callID, tc.choiceStep), tc.resp)
@@ -511,5 +523,307 @@ func TestPreparedRuleWriteTrust(t *testing.T) {
 				t.Fatalf("retroactive preview = %+v", p)
 			}
 		})
+	}
+}
+
+func TestChatConfirmationSoleOwner(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		env := newWriteTrustRuntimeEnv(t, nil)
+		other := env.runtime
+		if shared {
+			a := agent.NewConfirmationManagerWithPool(env.db.Pool, time.Minute)
+			b := agent.NewConfirmationManagerWithPool(env.db.Pool, time.Minute)
+			t.Cleanup(a.Close)
+			t.Cleanup(b.Close)
+			env.runtime.Deps.Confirm = a
+			other = NewAgentToolRuntime(NewGateway(env.runtime.Registry, actionDepsWithConfirm(env.db, env.userID, b)))
+		}
+		ctx := t.Context()
+		req := env.request("reuse", false)
+		sink := &toolsCaptureSink{eventsCh: make(chan agent.SSEEvent, 4)}
+		done := make(chan error, 1)
+		go func() { _, err := env.runtime.Execute(ctx, req, sink); done <- err }()
+		var event agent.SSEEvent
+		select {
+		case event = <-sink.eventsCh:
+		case err := <-done:
+			t.Fatalf("returned without confirmation: %v", err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("no question")
+		}
+		if event.ConfirmationID == "" {
+			t.Fatal("missing card ID")
+		}
+		second := &toolsCaptureSink{}
+		retry, cancel := context.WithTimeout(ctx, time.Second)
+		result, err := other.Execute(retry, req, second)
+		cancel()
+		if err != nil || len(second.events) > 0 || result.Outcome != agent.OutcomeUnknown || result.ReasonCode != "in_progress" || !strings.Contains(result.Summary, "pending") {
+			t.Fatalf("retry: %+v %v", result, err)
+		}
+		if err := other.RecordDeclined(ctx, toExecutionRequest(req, AuditWrite), "cancelled"); err == nil {
+			t.Fatal("another caller cancelled the chat")
+		}
+		if !other.Deps.Confirm.ResolveChat(ctx, env.userID, env.sessionID, agent.ChatAnswer{ToolCallID: req.ToolCallID, ConfirmationID: event.ConfirmationID, Confirmed: true}) {
+			t.Fatal("resolution failed")
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("owner missed answer")
+		}
+		if *env.writes != 1 || len(sink.events) != 2 || sink.events[1].ConfirmationID != event.ConfirmationID {
+			t.Fatal("wrong execution or delivery")
+		}
+	}
+}
+
+func TestChatConfirmationLostOwnerDoesNotExpireFromAuditTime(t *testing.T) {
+	env := newWriteTrustRuntimeEnv(t, nil)
+	ctx := t.Context()
+	req := env.request("orphan", false)
+	p, err := env.runtime.prepareAction(ctx, ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args, Caller: CallerContext{Transport: "internal_chat"}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.registration.Detach()
+	id, err := parseActionID(p.ActionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.Pool.Exec(ctx, `UPDATE agent_audit_log SET requested_at=now()-interval '1 hour',result_detail=NULL WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	env.runtime.Deps.Confirm = agent.NewConfirmationManager(time.Minute)
+	defer env.runtime.Deps.Confirm.Close()
+	status, err := env.runtime.GetActionStatus(ctx, p.ActionID, env.userID)
+	if err != nil || status.Status != ActionStatusPending || !status.ExpiresAt.IsZero() {
+		t.Fatalf("guessed expiry: %+v %v", status, err)
+	}
+	if _, err := env.runtime.ExecuteConfirmedAction(ctx, p.ActionID, env.userID); err == nil {
+		t.Fatal("replayed orphan")
+	}
+}
+
+func TestChatConfirmationSendFailure(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		env := newWriteTrustRuntimeEnv(t, nil)
+		failOn, source := agent.EventToolConfirmed, agent.ConfirmSourceUser
+		if automatic {
+			env.setLevel(t, agent.TrustAutoSingle)
+			failOn, source = agent.EventToolAutoConfirmed, agent.ConfirmSourceAutoSingle
+		}
+		ctx := t.Context()
+		req := env.request("broken", false)
+		sink := &failingGuardrailSink{failOnType: failOn, onSend: func(e agent.SSEEvent) {
+			if e.Type == agent.EventToolConfirmRequest {
+				env.runtime.Deps.Confirm.ResolveChat(ctx, env.userID, env.sessionID, agent.ChatAnswer{ConfirmationID: e.ConfirmationID, ToolCallID: e.ToolCallID, Confirmed: true})
+			}
+		}}
+		if _, err := env.runtime.Execute(ctx, req, sink); err == nil || *env.writes != 0 {
+			t.Fatal("executed after output failure")
+		}
+		status, src := auditRowSource(t, env.db, env.userID, env.sessionID, req.ToolCallID)
+		if status != "error" || src == nil || *src != source {
+			t.Fatalf("lost confirmed decision: %s %v", status, src)
+		}
+	}
+}
+
+func TestChatConfirmationDeclineBeforeSendFailure(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		env := newWriteTrustRuntimeEnv(t, nil)
+		ctx := t.Context()
+		resolver := env.runtime.Deps.Confirm
+		if shared {
+			// Suppress notification and polling reads. The cancellation
+			// must retain the decision it sees under the row lock.
+			pool := testdb.OpenFailing(t, "FROM unnest($1::uuid[],$2::text[])")
+			env.runtime.Deps.Confirm = agent.NewConfirmationManagerWithPool(pool, time.Minute)
+			resolver = agent.NewConfirmationManagerWithPool(env.db.Pool, time.Minute)
+			t.Cleanup(resolver.Close)
+		}
+		t.Cleanup(env.runtime.Deps.Confirm.Close)
+		req := env.request("decline-on-send", false)
+		sink := &failingGuardrailSink{failOnType: agent.EventToolConfirmRequest, onSend: func(e agent.SSEEvent) {
+			answer := agent.ChatAnswer{ToolCallID: e.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: false}
+			if !resolver.ResolveChat(ctx, req.UserID, req.SessionID, answer) {
+				t.Error("decline failed")
+			}
+		}}
+		_, err := env.runtime.Execute(ctx, req, sink)
+		status, source := auditRowSource(t, env.db, req.UserID, req.SessionID, req.ToolCallID)
+		if err == nil || *env.writes != 0 || status != "declined" || source == nil || *source != agent.ConfirmSourceDeclined {
+			t.Errorf("shared=%t: err=%v writes=%d audit=%s/%v", shared, err, *env.writes, status, source)
+		}
+	}
+}
+
+func TestChatConfirmationCancellationAuditFailure(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		env := newWriteTrustRuntimeEnv(t, nil)
+		ctx := t.Context()
+		env.setLevel(t, agent.TrustAutoSingle)
+		manager := agent.NewConfirmationManagerWithPool(env.db.Pool, time.Minute)
+		t.Cleanup(manager.Close)
+		env.runtime.Deps.Confirm = manager
+		const update = "UPDATE agent_audit_log"
+		once := &testdb.FailStatement{Match: func(sql string, _ []any) bool { return strings.Contains(sql, update) }}
+		cfg := env.db.Pool.Config()
+		cfg.ConnConfig.Tracer = once
+		if persistent {
+			cfg.ConnConfig.Tracer = testdb.FailQueries(update)
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		env.runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+		req := env.request("cancel-audit", false)
+		sink := &failingGuardrailSink{failOnType: agent.EventToolAutoConfirmed}
+		_, err = env.runtime.Execute(ctx, req, sink)
+		if err == nil || !strings.Contains(err.Error(), "sse broken pipe") || *env.writes != 0 {
+			t.Fatalf("send failure: %v, writes=%d", err, *env.writes)
+		}
+		status, source := auditRowSource(t, env.db, req.UserID, req.SessionID, req.ToolCallID)
+		if persistent {
+			if !errors.Is(err, context.Canceled) || status != "pending" || source != nil {
+				t.Fatalf("lost audit failure: %v, status=%s source=%v", err, status, source)
+			}
+		} else {
+			once.Require(t)
+			if status != "error" || source == nil || *source != agent.ConfirmSourceAutoSingle {
+				t.Fatalf("audit retry: status=%s source=%v", status, source)
+			}
+		}
+		var revoked bool
+		err = env.db.Pool.QueryRow(ctx, `
+			SELECT status='cancelled' AND source=$4 AND metadata->>'confirmed'='true'
+				AND args='{}'::jsonb AND consumed_at IS NULL
+			FROM agent_confirmations WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3`,
+			req.UserID, req.SessionID, req.ToolCallID, agent.ConfirmSourceAutoSingle).Scan(&revoked)
+		if err != nil || !revoked {
+			t.Fatalf("lost decision or retained approval: %v", err)
+		}
+	}
+}
+
+func TestChatConfirmationExactArguments(t *testing.T) {
+	a := json.RawMessage(`{"items":[1.0,12e-1,9007199254740993]}`)
+	if !jsonEqualRaw(auditArgsJSON(a), json.RawMessage(`{"items":[1,1.20,9007199254740993]}`)) || jsonEqualRaw(auditArgsJSON(a), json.RawMessage(`{"items":[1,1.2,9007199254740992]}`)) {
+		t.Fatal("audit changed numeric identity")
+	}
+}
+
+func TestChatConfirmationAutoFallback(t *testing.T) {
+	ctx := t.Context()
+	manager := agent.NewConfirmationManager(time.Minute)
+	defer manager.Close()
+	owner, err := manager.RegisterChat(ctx, agent.PendingConfirm{UserID: "user", SessionID: "session", ToolCallID: "call", ActionID: "action", Tool: "tool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Detach()
+	sink := &guardrailCaptureSink{onSend: func(e agent.SSEEvent) {
+		if e.Type == agent.EventToolConfirmRequest {
+			if e.ConfirmationID != owner.ID() || e.AutoConfirmReason != agent.AutoConfirmUnavailable || !e.ExpiresAt.Equal(owner.ExpiresAt()) {
+				t.Error("fallback replaced registration")
+			}
+			manager.ResolveChat(ctx, "user", "session", agent.ChatAnswer{ToolCallID: "call", ConfirmationID: e.ConfirmationID, Confirmed: true})
+		}
+	}}
+	decision := agent.AutoConfirmDecision{Auto: true, Source: "invalid"}
+	resp, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "tool"}, decision)
+	if err != nil || !resp.Confirmed || resp.Source != agent.ConfirmSourceUser {
+		t.Fatalf("manual fallback: %+v %v", resp, err)
+	}
+	if _, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{}, decision); err != errDecisionUnknown {
+		t.Fatal("asked again after resolution")
+	}
+}
+
+func TestChatConfirmationCancelBeforeExecution(t *testing.T) {
+	for _, mode := range []string{"disconnect", "deadline-local", "deadline-shared"} {
+		t.Run(mode, func(t *testing.T) { checkBlockedExecution(t, mode) })
+	}
+}
+
+func checkBlockedExecution(t *testing.T, mode string) {
+	env := newWriteTrustRuntimeEnv(t, nil)
+	if mode != "disconnect" {
+		const ttl = 700 * time.Millisecond
+		if mode == "deadline-local" {
+			env.runtime.Deps.Confirm = agent.NewConfirmationManager(ttl)
+		} else {
+			env.runtime.Deps.Confirm = agent.NewConfirmationManagerWithPool(env.db.Pool, ttl)
+		}
+	}
+	defer env.runtime.Deps.Confirm.Close()
+	req := env.request("waiting", false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for range cap(actionSlots) {
+		actionSlots <- struct{}{}
+	}
+	defer func() {
+		for range cap(actionSlots) {
+			<-actionSlots
+		}
+	}()
+	sink := &toolsCaptureSink{eventsCh: make(chan agent.SSEEvent, 2)}
+	done := make(chan error, 1)
+	go func() { _, err := env.runtime.Execute(ctx, req, sink); done <- err }()
+	select {
+	case event := <-sink.eventsCh:
+		if !env.runtime.Deps.Confirm.ResolveChat(ctx, req.UserID, req.SessionID, agent.ChatAnswer{ToolCallID: req.ToolCallID, ConfirmationID: event.ConfirmationID, Confirmed: true}) {
+			t.Fatal("missing registration")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no question")
+	}
+	select {
+	case <-sink.eventsCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no decision")
+	}
+	if mode == "disconnect" {
+		cancel()
+	}
+	select {
+	case err := <-done:
+		if err == nil || *env.writes != 0 {
+			t.Fatal("executed after cancellation")
+		}
+	case <-time.After(3 * time.Second):
+		cancel()
+		select {
+		case err := <-done:
+			t.Fatalf("slot wait exceeded the registration deadline: %v", err)
+		case <-time.After(6 * time.Second):
+			t.Fatal("slot wait outlived cancellation and cleanup")
+		}
+	}
+	status, source := auditRowSource(t, env.db, req.UserID, req.SessionID, req.ToolCallID)
+	if status != "error" || source == nil || *source != agent.ConfirmSourceUser {
+		t.Fatalf("missing audit completion: %s %v", status, source)
+	}
+}
+
+func TestChatConfirmationRetryBeforeRegistration(t *testing.T) {
+	env := newWriteTrustRuntimeEnv(t, nil)
+	ctx := t.Context()
+	req := env.request("reserved", false)
+	row := auditRowFromAction(ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, Args: req.Args}, req.ToolName)
+	row.ResultDetail = json.RawMessage(`{"interactive":true,"caller":{"transport":"internal_chat"}}`)
+	if claimed, _, err := env.runtime.audit().ClaimPendingChecked(ctx, row, nil); err != nil || !claimed {
+		t.Fatalf("claim: %v", err)
+	}
+	sink := &toolsCaptureSink{}
+	if _, err := env.runtime.Execute(ctx, req, sink); !errors.Is(err, agent.ErrConfirmationConflict) || len(sink.events) > 0 || *env.writes != 0 {
+		t.Fatalf("retry without registration: %v", err)
 	}
 }

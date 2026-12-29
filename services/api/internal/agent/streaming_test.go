@@ -1,10 +1,48 @@
 package agent
 
 import (
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	setErr, clearErr, flushErr error
+	deadlines                  []time.Time
+}
+
+func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	if deadline.IsZero() {
+		return r.clearErr
+	}
+	return r.setErr
+}
+
+func (r *deadlineRecorder) FlushError() error { return r.flushErr }
+
+func TestHTTPSSESinkDeadlineFailures(t *testing.T) {
+	setErr := errors.New("set failed")
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder(), setErr: setErr}
+	if err := NewHTTPSSESink(rec, nil).WriteRaw("heartbeat"); !errors.Is(err, setErr) || rec.Body.Len() != 0 || len(rec.deadlines) != 1 {
+		t.Fatalf("write without deadline: err=%v body=%q deadlines=%v", err, rec.Body, rec.deadlines)
+	}
+
+	for _, flushErr := range []error{nil, errors.New("flush failed")} {
+		clearErr := errors.New("clear failed")
+		rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder(), clearErr: clearErr, flushErr: flushErr}
+		err := NewHTTPSSESink(rec, nil).Send(SSEEvent{Type: EventToolConfirmRequest})
+		if !errors.Is(err, clearErr) || (flushErr != nil && !errors.Is(err, flushErr)) {
+			t.Fatalf("lost stream error: %v", err)
+		}
+		if len(rec.deadlines) != 2 || rec.deadlines[0].IsZero() || !rec.deadlines[1].IsZero() {
+			t.Fatalf("deadlines: %v", rec.deadlines)
+		}
+	}
+}
 
 func TestHTTPSSESinkSendFormatsSSEFrame(t *testing.T) {
 	rec := httptest.NewRecorder()

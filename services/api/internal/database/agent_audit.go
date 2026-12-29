@@ -34,12 +34,12 @@ func (db *DB) ClaimAuditSlot(ctx context.Context, tx pgx.Tx, row AgentAuditRow) 
 	}
 
 	inserted, err := scanAgentAuditRow(tx.QueryRow(ctx, `
-		INSERT INTO agent_audit_log (user_id, session_id, tool_call_id, tool_name, args, result_status)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+		INSERT INTO agent_audit_log (user_id, session_id, tool_call_id, tool_name, args, result_status, result_detail)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb)
 		ON CONFLICT (user_id, session_id, tool_call_id) DO NOTHING
 		RETURNING id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
 		          result_detail, requested_at, completed_at
-	`, row.UserID, row.SessionID, row.ToolCallID, row.ToolName, row.Args, row.ResultStatus))
+	`, row.UserID, row.SessionID, row.ToolCallID, row.ToolName, row.Args, row.ResultStatus, nullableJSONB(row.ResultDetail)))
 	if err == nil {
 		return true, inserted, nil
 	}

@@ -69,12 +69,13 @@ export function messageText(
 
 interface ChatMessageListProps {
   messages: StreamMessage[]
+  onDecision?: (messageID: string, request: ToolConfirmRequest, confirmed: boolean) => void
   thinking?: string | null
   // Grants or revokes the session grant for the confirmations that offer it.
   onSetSessionGrant?: (change: SessionGrantChange) => Promise<void>
 }
 
-export default function ChatMessageList({ messages, thinking, onSetSessionGrant }: ChatMessageListProps) {
+export default function ChatMessageList({ messages, thinking, onSetSessionGrant, onDecision }: ChatMessageListProps) {
   const { t, i18n } = useTranslation()
   const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -88,15 +89,15 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
 
   const textOf = (msg: StreamMessage) => messageText(msg, t, i18n)
 
-  const renderConfirmation = (request: ToolConfirmRequest, key: string | number) =>
+  const renderConfirmation = (messageID: string, request: ToolConfirmRequest, key: string | number) =>
     request.source ? (
-      <ChatToolAutoConfirmed key={key} request={request} />
+      <ChatToolAutoConfirmed key={request.confirmationID ?? key} request={request} />
     ) : (
       <ChatToolConfirm
-        key={key}
+        key={request.confirmationID ?? key}
         request={request}
-        onConfirmed={() => undefined}
-        onDeclined={() => undefined}
+        onConfirmed={() => onDecision?.(messageID, request, true)}
+        onDeclined={() => onDecision?.(messageID, request, false)}
         onSetSessionGrant={onSetSessionGrant}
       />
     )
@@ -119,14 +120,16 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
           aria-label={paired ? call.tool : undefined}
         >
           <ToolCallCard call={call} active={Boolean(msg.isStreaming)} waiting={paired?.status === 'pending'} />
-          {paired && renderConfirmation(paired, 'approval')}
+          {paired && renderConfirmation(msg.id, paired, 'approval')}
         </div>
       )
     })
     return (
       <>
         {calls}
-        {Array.from(remaining, (request, index) => renderConfirmation(request, request.callIndex ?? `legacy-${index}`))}
+        {Array.from(remaining, (request, index) =>
+          renderConfirmation(msg.id, request, request.callIndex ?? `legacy-${index}`),
+        )}
       </>
     )
   }

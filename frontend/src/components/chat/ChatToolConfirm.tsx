@@ -1,6 +1,5 @@
-import { type KeyboardEvent, useEffect, useId, useMemo, useState } from 'react'
+import { type KeyboardEvent, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import { Check, X } from 'lucide-react'
 import {
   confirmChatToolCall,
@@ -17,6 +16,7 @@ import type { WriteSummaryParams } from './writeSummary'
 
 export interface ToolConfirmRequest {
   callIndex?: number
+  confirmationID?: string
   toolCallID: string
   tool: string
   args?: unknown
@@ -25,7 +25,7 @@ export interface ToolConfirmRequest {
   summaryParams?: WriteSummaryParams
   expiresAtISO: string
   sessionID: string
-  status?: 'pending' | 'confirmed' | 'declined' | 'expired'
+  status?: 'pending' | 'confirmed' | 'declined' | 'expired' | 'unknown'
   reason?: string
   readOnly?: boolean
   // Set for a write that ran without a click; the card then reports it.
@@ -73,7 +73,14 @@ function isAutoReason(value: string | undefined): value is AutoReason {
   return AUTO_REASONS.some(reason => reason === value)
 }
 
-export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSetSessionGrant }: ChatToolConfirmProps) {
+export default function ChatToolConfirm(props: ChatToolConfirmProps) {
+  const r = props.request
+  return (
+    <ConfirmationCard key={JSON.stringify([r.sessionID, r.callIndex, r.toolCallID, r.confirmationID])} {...props} />
+  )
+}
+
+function ConfirmationCard({ request, onConfirmed, onDeclined, onSetSessionGrant }: ChatToolConfirmProps) {
   const { t } = useTranslation()
   const labelId = useId()
   const [now, setNow] = useState(() => Date.now())
@@ -83,26 +90,15 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
   const [localStatus, setLocalStatus] = useState<ToolConfirmRequest['status']>()
   const [sessionGrant, setSessionGrant] = useState(false)
   const [sessionGrantBusy, setSessionGrantBusy] = useState(false)
-  const isReadOnly = Boolean(request.readOnly)
-  const expiresAt = useMemo(
-    () => (request.expiresAtISO ? new Date(request.expiresAtISO).getTime() : Number.NaN),
-    [request.expiresAtISO],
+  const { cardID, expiresAt, isReadOnly, effectiveStatus, remainingSeconds, expired } = cardState(
+    request,
+    now,
+    localStatus,
   )
-  const effectiveStatus =
-    request.status && request.status !== 'pending' ? request.status : (localStatus ?? request.status)
-  const remainingMs = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - now) : 0
-  const remainingSeconds = Math.ceil(remainingMs / 1000)
-  const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
-  const disabled = isReadOnly || busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
+  const disabled = isReadOnly || busy || expired || effectiveStatus !== 'pending'
   const { summary: displaySummary, previewText, rulePreview } = useConfirmText(request)
   // A grant is only offered for the model that asked.
   const sessionGrantHash = request.modelIdentityHash
-
-  useEffect(() => {
-    setLocalStatus(undefined)
-    setError('')
-    setSessionGrant(false)
-  }, [request.callIndex, request.toolCallID])
 
   useEffect(() => {
     if (isReadOnly || effectiveStatus !== 'pending' || expired) return
@@ -139,12 +135,13 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
   }
 
   async function submit(confirmed: boolean) {
-    if (disabled) return
+    if (disabled || !cardID || Date.now() >= expiresAt) return
     setBusy(true)
     setError('')
     try {
       await confirmChatToolCall(request.sessionID, {
         tool_call_id: request.toolCallID,
+        confirmation_id: cardID,
         confirmed,
       })
       if (confirmed) {
@@ -154,8 +151,9 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
         setLocalStatus('declined')
         onDeclined('user')
       }
-    } catch (err) {
-      setError(errorMessage(err, t))
+    } catch {
+      setLocalStatus('unknown')
+      setError(t('chatPage.confirm.sendFailed'))
     } finally {
       setBusy(false)
     }
@@ -195,25 +193,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
           {t(`chatPage.confirm.autoReasons.${request.autoConfirmReason}`)}
         </div>
       )}
-      {error && (
-        <div
-          role="alert"
-          className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200"
-        >
-          {error}
-        </div>
-      )}
-      {effectiveStatus === 'confirmed' && (
-        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{t('chatPage.confirm.confirmedDone')}</div>
-      )}
-      {effectiveStatus === 'declined' && (
-        <div className="mt-2 text-xs text-neutral-500">
-          {request.reason === 'cancelled' ? t('chatPage.toolCard.reason.cancelled') : t('chatPage.confirm.declined')}
-        </div>
-      )}
-      {isReadOnly && effectiveStatus === 'expired' && (
-        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
-      )}
+      <DecisionStatus request={request} error={error} effectiveStatus={effectiveStatus} isReadOnly={isReadOnly} />
       {!isReadOnly &&
         request.autoConfirmReason !== 'sensitive_action' &&
         request.sessionAutoConfirmOffer &&
@@ -255,10 +235,10 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
               <X className="h-3.5 w-3.5" />
               {t('chatPage.confirm.cancel')}
             </button>
-            {effectiveStatus !== 'confirmed' && effectiveStatus !== 'declined' && (
+            {effectiveStatus === 'pending' && (
               <span className="ml-auto text-xs text-neutral-500">
                 {expired
-                  ? t('chatPage.confirm.expired')
+                  ? t('chatPage.confirm.unknown')
                   : t('chatPage.confirm.remainingShort', { count: remainingSeconds })}
               </span>
             )}
@@ -272,27 +252,57 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
   )
 }
 
-function errorMessage(err: unknown, t: TFunction): string {
-  if (typeof err === 'string' && err.trim()) return err
-  const maybeStructured = err as { json?: Record<string, unknown>; body?: string } | null
-  const jsonMessage = maybeStructured?.json?.message
-  if (typeof jsonMessage === 'string' && jsonMessage.trim()) return jsonMessage
-  const jsonError = maybeStructured?.json?.error
-  if (typeof jsonError === 'string' && jsonError.trim()) return jsonError
+function cardState(request: ToolConfirmRequest, now: number, localStatus: ToolConfirmRequest['status']) {
+  const cardID = request.confirmationID
+  const validID = cardID && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(cardID)
+  const expiresAt = Date.parse(request.expiresAtISO)
+  const isReadOnly = Boolean(request.readOnly || !validID || !request.toolCallID || !Number.isFinite(expiresAt))
+  const effectiveStatus =
+    request.status && request.status !== 'pending'
+      ? request.status
+      : (localStatus ?? (isReadOnly ? 'unknown' : request.status))
+  const remainingMs = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - now) : 0
+  const remainingSeconds = Math.ceil(remainingMs / 1000)
+  const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
+  return { cardID, expiresAt, isReadOnly, effectiveStatus, remainingSeconds, expired }
+}
 
-  if (typeof maybeStructured?.body === 'string' && maybeStructured.body.trim()) {
-    try {
-      const parsed = JSON.parse(maybeStructured.body) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const message = (parsed as Record<string, unknown>).message
-        if (typeof message === 'string' && message.trim()) return message
-      }
-    } catch {
-      return maybeStructured.body
-    }
-    return maybeStructured.body
-  }
-
-  if (err instanceof Error && err.message.trim()) return err.message
-  return t('chatPage.confirm.sendFailed')
+function DecisionStatus({
+  request,
+  error,
+  effectiveStatus,
+  isReadOnly,
+}: {
+  request: ToolConfirmRequest
+  error: string
+  effectiveStatus: ToolConfirmRequest['status']
+  isReadOnly: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {error && (effectiveStatus === 'pending' || effectiveStatus === 'unknown') && (
+        <div
+          role="alert"
+          className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200"
+        >
+          {error}
+        </div>
+      )}
+      {effectiveStatus === 'unknown' && (
+        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.unknown')}</div>
+      )}
+      {effectiveStatus === 'confirmed' && (
+        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{t('chatPage.confirm.confirmedDone')}</div>
+      )}
+      {effectiveStatus === 'declined' && (
+        <div className="mt-2 text-xs text-neutral-500">
+          {request.reason === 'cancelled' ? t('chatPage.toolCard.reason.cancelled') : t('chatPage.confirm.declined')}
+        </div>
+      )}
+      {isReadOnly && effectiveStatus === 'expired' && (
+        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
+      )}
+    </>
+  )
 }

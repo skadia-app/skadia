@@ -5,15 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 const (
@@ -30,19 +32,19 @@ const (
 )
 
 type PendingConfirm struct {
-	UserID     string
-	ActionID   string
-	SessionID  string
-	ToolCallID string
-	Kind       ConfirmKind
-	Tool       string
-	Args       json.RawMessage
-	Summary    string
-	ExpiresAt  time.Time
-	Metadata   json.RawMessage
-	respCh     chan ConfirmResponse
-	resolved   atomic.Bool
-	persisted  atomic.Bool
+	UserID         string
+	ActionID       string
+	SessionID      string
+	ToolCallID     string
+	Kind           ConfirmKind
+	Tool           string
+	Args           json.RawMessage
+	Summary        string
+	ExpiresAt      time.Time
+	Metadata       json.RawMessage
+	respCh         chan ConfirmResponse
+	ConfirmationID string
+	interactive    bool
 }
 
 type ConfirmResponse struct {
@@ -56,8 +58,8 @@ type ConfirmationManager struct {
 	pool         *pgxpool.Pool
 	mu           sync.Mutex
 	pending      map[string]*PendingConfirm
-	actions      map[string]*PendingConfirm
-	resolved     map[string]resolvedConfirm
+	local        map[string]*confirmationRow
+	ended        map[[2]string]bool
 	ttl          time.Duration
 	gcInterval   time.Duration
 	pollInterval time.Duration
@@ -67,12 +69,6 @@ type ConfirmationManager struct {
 	wg           sync.WaitGroup
 	stopCh       chan struct{}
 	closeOnce    sync.Once
-}
-
-type resolvedConfirm struct {
-	resp      ConfirmResponse
-	args      json.RawMessage
-	expiresAt time.Time
 }
 
 func NewConfirmationManager(ttl time.Duration) *ConfirmationManager {
@@ -100,8 +96,8 @@ func NewConfirmationManagerWithPool(pool *pgxpool.Pool, ttl time.Duration) *Conf
 	return &ConfirmationManager{
 		pool:         pool,
 		pending:      make(map[string]*PendingConfirm),
-		actions:      make(map[string]*PendingConfirm),
-		resolved:     make(map[string]resolvedConfirm),
+		local:        make(map[string]*confirmationRow),
+		ended:        make(map[[2]string]bool),
 		ttl:          ttl,
 		gcInterval:   gcInterval,
 		pollInterval: pollInterval,
@@ -190,711 +186,607 @@ func (m *ConfirmationManager) startLoops(parent context.Context) bool {
 	return true
 }
 
+var ErrConfirmationConflict = errors.New("confirmation already pending")
+
+const ConfirmBodyLimit = 8192
+
+type ChatAnswer struct {
+	ToolCallID     string `json:"tool_call_id"`
+	ConfirmationID string `json:"confirmation_id"`
+	Confirmed      bool   `json:"confirmed"`
+}
+
+// ChatRegistration belongs exclusively to the registering runtime. An ID from
+// the wire can answer a card but cannot recreate its execution handle.
+type ChatRegistration struct {
+	manager   *ConfirmationManager
+	p         *PendingConfirm
+	waitUntil time.Time
+}
+
+func (r *ChatRegistration) ID() string { return r.p.ConfirmationID }
+
+func (r *ChatRegistration) ExpiresAt() time.Time { return r.p.ExpiresAt }
+
+func (r *ChatRegistration) WaitUntil() time.Time { return r.waitUntil }
+
+func (r *ChatRegistration) Response() <-chan ConfirmResponse { return r.p.respCh }
+
+func CanonicalConfirmationID(id string) string {
+	if v, err := uuid.Parse(id); err == nil {
+		return v.String()
+	}
+	return id
+}
+
+func (m *ConfirmationManager) RegisterChat(ctx context.Context, p PendingConfirm) (*ChatRegistration, error) {
+	start := time.Now()
+	p.interactive = true
+	if p.UserID == "" || p.Tool == "" {
+		return nil, errors.New("missing confirmation owner or tool")
+	}
+	if p.Kind == ConfirmKindExternalRead {
+		p.Args = json.RawMessage("{}")
+		p.ActionID = ""
+	}
+	if _, err := m.Register(ctx, &p); err != nil {
+		return nil, err
+	}
+	return &ChatRegistration{m, &p, start.Add(min(m.ttl, 5*time.Minute))}, nil
+}
+
 func (m *ConfirmationManager) Register(ctx context.Context, p *PendingConfirm) (<-chan ConfirmResponse, error) {
-	if p == nil {
-		return nil, fmt.Errorf("pending confirmation is nil")
+	if p == nil || p.respCh != nil || p.SessionID == "" || strings.TrimSpace(p.ToolCallID) == "" || !utf8.ValidString(p.ToolCallID) || strings.ContainsRune(p.ToolCallID, 0) {
+		return nil, errors.New("invalid confirmation")
 	}
-	if p.SessionID == "" || p.ToolCallID == "" {
-		return nil, fmt.Errorf("pending confirmation requires session_id and tool_call_id")
-	}
+	p.UserID = CanonicalConfirmationID(p.UserID)
+	p.SessionID = CanonicalConfirmationID(p.SessionID)
 	if p.Kind == "" {
 		p.Kind = ConfirmKindWriteTool
 	}
-	key := confirmKey(p.SessionID, p.ToolCallID)
-	if p.ExpiresAt.IsZero() {
-		p.ExpiresAt = time.Now().Add(m.ttl)
+	p.ConfirmationID = uuid.NewString()
+	if p.interactive {
+		// Use the longer answer and the browser's JSON escaping rules.
+		var body bytes.Buffer
+		enc := json.NewEncoder(&body)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(ChatAnswer{p.ToolCallID, p.ConfirmationID, false}); err != nil || body.Len()-1 > ConfirmBodyLimit {
+			return nil, errors.New("confirmation request too large")
+		}
 	}
-	if p.respCh == nil {
-		p.respCh = make(chan ConfirmResponse, 1)
+	meta := map[string]json.RawMessage{}
+	if len(p.Metadata) > 0 && (json.Unmarshal(p.Metadata, &meta) != nil || meta == nil) {
+		return nil, errors.New("invalid confirmation metadata")
 	}
-
-	// Register locally BEFORE inserting into Postgres so an immediate
-	// cross-replica NOTIFY cannot race ahead of local waiter registration.
-	m.mu.Lock()
-	if _, exists := m.pending[key]; exists {
-		m.mu.Unlock()
-		return nil, fmt.Errorf("confirmation already pending")
+	meta["confirmation_id"], _ = json.Marshal(p.ConfirmationID)
+	meta["interactive"], _ = json.Marshal(p.interactive)
+	p.Metadata, _ = json.Marshal(meta)
+	p.respCh = make(chan ConfirmResponse, 1)
+	p.Args = bytes.Clone(normalizeConfirmArgsJSON(p.Args))
+	ttl := m.ttl
+	if p.interactive {
+		ttl = min(ttl, 5*time.Minute)
 	}
-	m.pending[key] = p
-	if p.ActionID != "" {
-		m.actions[p.ActionID] = p
-	}
-	m.mu.Unlock()
-
 	if m.pool != nil {
-		dbCtx, cancel := confirmDBContext(ctx)
-		defer cancel()
-		var actionIDArg any
-		if p.ActionID != "" {
-			actionIDArg = p.ActionID
+		if err := m.insert(ctx, p, ttl); err != nil {
+			return nil, err
 		}
-		var metaArg any
-		if trimmed := bytes.TrimSpace(p.Metadata); len(trimmed) > 0 {
-			metaArg = trimmed
-		}
-		argsJSON := normalizeConfirmArgsJSON(p.Args)
-		tag, err := m.pool.Exec(dbCtx, `
-			INSERT INTO agent_confirmations
-				(session_id, tool_call_id, user_id, action_id, kind, tool_name, args, summary, metadata, status, expires_at)
-			VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7::jsonb, $8, $9::jsonb, 'pending', $10)
-			ON CONFLICT (session_id, tool_call_id) DO UPDATE
-			SET user_id     = EXCLUDED.user_id,
-			    action_id   = EXCLUDED.action_id,
-			    kind        = EXCLUDED.kind,
-			    tool_name   = EXCLUDED.tool_name,
-			    args        = EXCLUDED.args,
-			    summary     = EXCLUDED.summary,
-			    metadata    = EXCLUDED.metadata,
-			    status      = 'pending',
-			    source      = NULL,
-			    created_at  = now(),
-			    resolved_at = NULL,
-			    consumed_at = NULL,
-			    expires_at  = EXCLUDED.expires_at
-			WHERE (agent_confirmations.status <> 'pending'
-			       AND (agent_confirmations.status <> 'confirmed' OR agent_confirmations.consumed_at IS NOT NULL))
-			   OR agent_confirmations.expires_at <= now()
-		`, p.SessionID, p.ToolCallID, p.UserID, actionIDArg, string(p.Kind), p.Tool, argsJSON, p.Summary, metaArg, p.ExpiresAt.UTC())
-		if err != nil || tag.RowsAffected() == 0 {
-			m.mu.Lock()
-			if m.pending[key] == p {
-				delete(m.pending, key)
-			}
-			if p.ActionID != "" && m.actions[p.ActionID] == p {
-				delete(m.actions, p.ActionID)
-			}
-			m.mu.Unlock()
-			if err != nil {
-				return nil, fmt.Errorf("register confirmation: %w", err)
-			}
-			return nil, fmt.Errorf("confirmation already pending")
-		}
-		p.persisted.Store(true)
-		// Re-check once after INSERT commits in case a fast cross-replica
-		// resolve arrived before persisted was marked true.
-		m.syncOneFromDB(ctx, p.SessionID, p.ToolCallID)
+		// A notification before commit or attachment is harmless. Only committed
+		// registrations participate in reconciliation. Re-read after attaching.
+		m.mu.Lock()
+		m.pending[p.ConfirmationID] = p
+		m.mu.Unlock()
+		m.syncBatchFromDB(ctx, []*PendingConfirm{p})
 	} else {
-		p.persisted.Store(true)
+		if err := m.insertLocal(ctx, p, ttl); err != nil {
+			return nil, err
+		}
 	}
-
-	// Never bind singleton background loops to a per-request ctx: if RunGC has
-	// not been started by application lifecycle, fall back to manager-scoped
-	// loops stoppable via Close().
 	m.startLoops(context.Background())
 	return p.respCh, nil
 }
 
-// Resolve resolves a pending confirmation without a user_id filter.
-// Prefer ResolveForUser in user-facing HTTP handlers.
-func (m *ConfirmationManager) Resolve(sessionID, toolCallID string, resp ConfirmResponse) bool {
-	return m.ResolveForUser(context.Background(), "", sessionID, toolCallID, resp)
+func (m *ConfirmationManager) insertLocal(ctx context.Context, p *PendingConfirm, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := time.Now()
+	key := confirmKey(p.SessionID, p.ToolCallID)
+	if _, ended := m.ended[[2]string{p.UserID, p.SessionID}]; ended && p.interactive {
+		return errors.New("session ended")
+	}
+	if prev := m.local[key]; prev != nil {
+		if prev.UserID != p.UserID || (prev.status == "pending" || prev.status == "confirmed" && !prev.consumed) && prev.ExpiresAt.After(now) {
+			return ErrConfirmationConflict
+		}
+		m.deliverLocked(prev.ConfirmationID, ConfirmResponse{Source: "unknown"})
+	}
+	if p.ExpiresAt.IsZero() || p.ExpiresAt.After(now.Add(ttl)) {
+		p.ExpiresAt = now.Add(ttl)
+	}
+	if !p.ExpiresAt.After(now) {
+		return errors.New("confirmation expired")
+	}
+	m.local[key] = &confirmationRow{PendingConfirm: *p, status: "pending"}
+	m.pending[p.ConfirmationID] = p
+	return nil
 }
 
-// ResolveForUser resolves a pending confirmation belonging to userID (when
-// userID is non-empty), transitions its state atomically in PostgreSQL when
-// pool-backed, scrubs args on non-confirmed terminal states, and notifies
-// waiting replicas via pg_notify.
-func (m *ConfirmationManager) ResolveForUser(ctx context.Context, userID, sessionID, toolCallID string, resp ConfirmResponse) bool {
-	if m == nil || sessionID == "" || toolCallID == "" {
-		return false
-	}
-	if m.pool == nil {
-		return m.resolveInMemory(userID, sessionID, toolCallID, resp)
-	}
-
-	status := "declined"
-	if resp.Confirmed {
-		status = "confirmed"
-	}
-	source := resp.Source
-	if source == "" {
-		if resp.Confirmed {
-			source = "user"
-		} else {
-			source = "declined"
-		}
-	}
-	resp.Source = source
-	payload := sessionID + "|" + toolCallID
-
-	dbCtx, cancel := confirmDBContext(ctx)
+func (m *ConfirmationManager) insert(ctx context.Context, p *PendingConfirm, ttl time.Duration) error {
+	ctx, cancel := confirmDBContext(ctx)
 	defer cancel()
-
-	var (
-		actionID  string
-		dbArgs    []byte
-		dbMeta    []byte
-		expiresAt time.Time
-		notifyRes any
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		WITH updated AS (
-			UPDATE agent_confirmations
-			SET status = $3,
-				source = $4,
-				resolved_at = now(),
-				args = CASE WHEN $3 = 'confirmed' THEN args ELSE '{}'::jsonb END
-			WHERE session_id = $1::uuid
-			  AND tool_call_id = $2
-			  AND status = 'pending'
-			  AND expires_at > now()
-			  AND ($5 = '' OR user_id = $5::uuid)
-			RETURNING COALESCE(action_id, '') AS action_id, args, metadata, expires_at
-		)
-		SELECT action_id, args, metadata, expires_at,
-			   CASE WHEN octet_length($6) <= 7000
-					THEN pg_notify('skadia_agent_confirm', $6) END
-		FROM updated
-	`, sessionID, toolCallID, status, source, userID, payload).Scan(&actionID, &dbArgs, &dbMeta, &expiresAt, &notifyRes)
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("agent confirmation resolve query failed", "session_id", sessionID, "tool_call_id", toolCallID, "error", err)
-		}
-		return false
-	}
-	if len(resp.Metadata) == 0 && len(dbMeta) > 0 {
-		resp.Metadata = append(json.RawMessage(nil), dbMeta...)
-	}
-	m.deliverLocal(sessionID, toolCallID, actionID, resp)
-	return true
-}
-
-func (m *ConfirmationManager) resolveInMemory(userID, sessionID, toolCallID string, resp ConfirmResponse) bool {
-	key := confirmKey(sessionID, toolCallID)
-	m.mu.Lock()
-	p, ok := m.pending[key]
-	m.mu.Unlock()
-	if !ok {
-		return false
-	}
-	if userID != "" && p.UserID != userID {
-		return false
-	}
-	if !p.resolved.CompareAndSwap(false, true) {
-		return false
-	}
-	if len(resp.Metadata) == 0 {
-		resp.Metadata = p.Metadata
-	}
-	m.mu.Lock()
-	delete(m.pending, key)
-	if p.ActionID != "" {
-		delete(m.actions, p.ActionID)
-		expiresAt := p.ExpiresAt
-		if expiresAt.IsZero() {
-			expiresAt = time.Now().Add(m.ttl)
-		}
-		var savedArgs json.RawMessage
-		if resp.Confirmed {
-			savedArgs = append(json.RawMessage(nil), p.Args...)
-		}
-		m.resolved[p.ActionID] = resolvedConfirm{
-			resp:      resp,
-			args:      savedArgs,
-			expiresAt: expiresAt,
-		}
-	}
-	m.mu.Unlock()
-	select {
-	case p.respCh <- resp:
-	default:
-	}
-	return true
-}
-
-// Cancel cancels a pending or confirmed confirmation by (sessionID, toolCallID),
-// scrubbing args and waking any local or remote waiter.
-func (m *ConfirmationManager) Cancel(ctx context.Context, sessionID, toolCallID string) bool {
-	if m == nil || sessionID == "" || toolCallID == "" {
-		return false
-	}
-	if m.pool == nil {
-		key := confirmKey(sessionID, toolCallID)
-		m.mu.Lock()
-		p, ok := m.pending[key]
-		if ok {
-			delete(m.pending, key)
-			if p.ActionID != "" {
-				delete(m.actions, p.ActionID)
-				delete(m.resolved, p.ActionID)
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if p.interactive {
+			if err := database.LockChatSession(ctx, tx, p.SessionID, p.UserID); err != nil {
+				return err
 			}
 		}
-		m.mu.Unlock()
-		if ok && p.resolved.CompareAndSwap(false, true) {
-			select {
-			case p.respCh <- ConfirmResponse{Confirmed: false, Source: "cancelled", Metadata: p.Metadata}:
-			default:
-			}
+		var limit any
+		if !p.ExpiresAt.IsZero() {
+			limit = p.ExpiresAt
 		}
-		return ok
-	}
-
-	dbCtx, cancel := confirmDBContext(ctx)
-	defer cancel()
-	payload := sessionID + "|" + toolCallID
-	var (
-		actionID  string
-		notifyRes any
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		WITH updated AS (
-			UPDATE agent_confirmations
-			SET status = 'cancelled',
-				source = 'cancelled',
-				resolved_at = now(),
-				args = '{}'::jsonb
-			WHERE session_id = $1::uuid
-			  AND tool_call_id = $2
-			  AND status IN ('pending', 'confirmed')
-			  AND consumed_at IS NULL
-			RETURNING COALESCE(action_id, '') AS action_id
-		)
-		SELECT action_id,
-			   CASE WHEN octet_length($3) <= 7000
-					THEN pg_notify('skadia_agent_confirm', $3) END
-		FROM updated
-	`, sessionID, toolCallID, payload).Scan(&actionID, &notifyRes)
-	if err == nil || errors.Is(err, pgx.ErrNoRows) {
-		m.deliverLocal(sessionID, toolCallID, actionID, ConfirmResponse{Confirmed: false, Source: "cancelled"})
-	}
-	return err == nil
+		err := tx.QueryRow(ctx, `
+ INSERT INTO agent_confirmations AS c
+ (session_id,tool_call_id,user_id,action_id,kind,tool_name,args,summary,metadata,status,expires_at)
+ VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,'pending',
+ least(clock_timestamp()+$10::bigint*interval '1 microsecond',$11::timestamptz))
+ ON CONFLICT(session_id,tool_call_id) DO UPDATE SET
+ action_id=excluded.action_id,kind=excluded.kind,tool_name=excluded.tool_name,args=excluded.args,
+ summary=excluded.summary,metadata=excluded.metadata,status='pending',source=NULL,
+ created_at=clock_timestamp(),resolved_at=NULL,consumed_at=NULL,
+ expires_at=least(clock_timestamp()+$10::bigint*interval '1 microsecond',$11::timestamptz)
+ WHERE c.user_id=excluded.user_id AND
+ ((c.status<>'pending' AND (c.status<>'confirmed' OR c.consumed_at IS NOT NULL)) OR c.expires_at<=clock_timestamp())
+ RETURNING expires_at`, p.SessionID, p.ToolCallID, p.UserID, p.ActionID, string(p.Kind), p.Tool, p.Args, p.Summary, p.Metadata, ttl.Microseconds(), limit).Scan(&p.ExpiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrConfirmationConflict
+		}
+		return err
+	})
 }
 
-// MarkConsumed marks a confirmed confirmation row (e.g. external_read) as
-// consumed and scrubs its args JSON without altering its 'confirmed' status.
-func (m *ConfirmationManager) MarkConsumed(ctx context.Context, sessionID, toolCallID string) bool {
-	if m == nil || sessionID == "" || toolCallID == "" {
+type confirmationRow struct {
+	PendingConfirm
+	status, source string
+	consumed       bool
+	resolvedAt     *time.Time
+	expired        bool
+}
+
+func (c *confirmationRow) matches(p *PendingConfirm) bool {
+	return c != nil && c.ConfirmationID != "" && c.ConfirmationID == p.ConfirmationID &&
+		c.UserID == p.UserID && c.SessionID == p.SessionID && c.ToolCallID == p.ToolCallID && c.interactive == p.interactive &&
+		c.Kind == p.Kind && c.Tool == p.Tool && c.ActionID == p.ActionID && c.ExpiresAt.Equal(p.ExpiresAt) &&
+		(c.Kind != ConfirmKindExternalRead || c.Summary == p.Summary)
+}
+
+func (c *confirmationRow) response() ConfirmResponse {
+	return ConfirmResponse{Confirmed: c.status == "confirmed", Source: c.source, Metadata: bytes.Clone(c.Metadata)}
+}
+
+const confirmationColumns = `user_id::text,session_id::text,tool_call_id,coalesce(action_id,''),kind,tool_name,
+ args,summary,metadata,expires_at,status,coalesce(source,''),consumed_at IS NOT NULL,resolved_at,
+ coalesce(metadata->>'confirmation_id',''),coalesce(metadata->>'interactive','')='true',expires_at<=clock_timestamp()`
+
+func scanConfirmation(row pgx.Row) (*confirmationRow, error) {
+	var c confirmationRow
+	err := row.Scan(&c.UserID, &c.SessionID, &c.ToolCallID, &c.ActionID, &c.Kind, &c.Tool, &c.Args, &c.Summary, &c.Metadata, &c.ExpiresAt, &c.status, &c.source, &c.consumed, &c.resolvedAt, &c.ConfirmationID, &c.interactive, &c.expired)
+	return &c, err
+}
+
+type transition string
+
+const (
+	decide             transition = "decide"
+	consume            transition = "consume"
+	cancelRegistration transition = "cancel"
+	checkPending       transition = "pending"
+	expireRegistration transition = "expire"
+)
+
+// apply runs under the row lock or the local manager mutex. now is sampled
+// after lock acquisition, including after any wait for a session deletion.
+func (c *confirmationRow) apply(op transition, resp ConfirmResponse, now time.Time) bool {
+	if c.consumed {
 		return false
 	}
-	if m.pool == nil {
-		return true
-	}
-	dbCtx, cancel := confirmDBContext(ctx)
-	defer cancel()
-	tag, err := m.pool.Exec(dbCtx, `
-		UPDATE agent_confirmations
-		SET consumed_at = now(),
-			args = '{}'::jsonb,
-			summary = ''
-		WHERE session_id = $1::uuid
-		  AND tool_call_id = $2
-		  AND status = 'confirmed'
-		  AND consumed_at IS NULL
-	`, sessionID, toolCallID)
-	return err == nil && tag.RowsAffected() > 0
-}
-
-func (m *ConfirmationManager) deliverLocal(sessionID, toolCallID, actionID string, resp ConfirmResponse) {
-	key := confirmKey(sessionID, toolCallID)
-	m.mu.Lock()
-	p, ok := m.pending[key]
-	if ok {
-		delete(m.pending, key)
-		if p.ActionID != "" {
-			delete(m.actions, p.ActionID)
-		}
-	}
-	if actionID != "" {
-		delete(m.actions, actionID)
-	}
-	m.mu.Unlock()
-	if !ok || p == nil {
-		return
-	}
-	if !p.resolved.CompareAndSwap(false, true) {
-		return
-	}
-	if len(resp.Metadata) == 0 && len(p.Metadata) > 0 {
-		resp.Metadata = p.Metadata
-	}
-	select {
-	case p.respCh <- resp:
-	default:
-	}
-}
-
-func (m *ConfirmationManager) PendingAction(actionID string) (*PendingConfirm, bool) {
-	if m == nil || actionID == "" {
-		return nil, false
-	}
-	if m.pool == nil {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		p, ok := m.actions[actionID]
-		return p, ok
-	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	p, ok := m.loadPendingActionFromDB(dbCtx, actionID)
-	return p, ok
-}
-
-func (m *ConfirmationManager) loadPendingActionFromDB(ctx context.Context, actionID string) (*PendingConfirm, bool) {
-	var (
-		p       PendingConfirm
-		kindStr string
-		args    []byte
-		meta    []byte
-	)
-	err := m.pool.QueryRow(ctx, `
-		SELECT user_id::text, COALESCE(action_id, ''), session_id::text, tool_call_id,
-		       kind, tool_name, args, summary, expires_at, metadata
-		FROM agent_confirmations
-		WHERE action_id = $1 AND status = 'pending' AND expires_at > now()
-	`, actionID).Scan(
-		&p.UserID, &p.ActionID, &p.SessionID, &p.ToolCallID,
-		&kindStr, &p.Tool, &args, &p.Summary, &p.ExpiresAt, &meta,
-	)
-	if err != nil {
-		return nil, false
-	}
-	p.Kind = ConfirmKind(kindStr)
-	if len(args) > 0 {
-		p.Args = append(json.RawMessage(nil), args...)
-	}
-	if len(meta) > 0 {
-		p.Metadata = append(json.RawMessage(nil), meta...)
-	}
-	return &p, true
-}
-
-func (m *ConfirmationManager) CancelAction(actionID string) bool {
-	if m == nil || actionID == "" {
-		return false
-	}
-	if m.pool == nil {
-		m.mu.Lock()
-		p, ok := m.actions[actionID]
-		if !ok {
-			delete(m.resolved, actionID)
-			m.mu.Unlock()
+	switch op {
+	case checkPending:
+		return c.status == "pending" && c.ExpiresAt.After(now)
+	case decide:
+		if c.status != "pending" || !c.ExpiresAt.After(now) {
 			return false
 		}
-		delete(m.actions, actionID)
-		delete(m.pending, confirmKey(p.SessionID, p.ToolCallID))
-		delete(m.resolved, actionID)
-		m.mu.Unlock()
-		if p.resolved.CompareAndSwap(false, true) {
-			select {
-			case p.respCh <- ConfirmResponse{Confirmed: false, Source: "cancelled", Metadata: p.Metadata}:
-			default:
-			}
+		c.status = "declined"
+		if resp.Confirmed {
+			c.status = "confirmed"
 		}
-		return true
-	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		sessionID  string
-		toolCallID string
-		notifyRes  any
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		WITH updated AS (
-			UPDATE agent_confirmations
-			SET status = 'cancelled',
-				source = 'cancelled',
-				resolved_at = now(),
-				args = '{}'::jsonb
-			WHERE action_id = $1
-			  AND status IN ('pending', 'confirmed')
-			  AND consumed_at IS NULL
-			RETURNING session_id::text, tool_call_id
-		)
-		SELECT session_id, tool_call_id,
-			   CASE WHEN octet_length(session_id || '|' || tool_call_id) <= 7000
-					THEN pg_notify('skadia_agent_confirm', session_id || '|' || tool_call_id) END
-		FROM updated
-	`, actionID).Scan(&sessionID, &toolCallID, &notifyRes)
-	if err != nil {
+		c.source = resp.Source
+		if c.source == "" {
+			c.source = ConfirmSourceUser
+		}
+		c.resolvedAt = &now
+	case consume:
+		if c.status != "confirmed" || !c.ExpiresAt.After(now) {
+			return false
+		}
+		c.consumed = true
+	case cancelRegistration:
+		if !c.cancel(now) {
+			return false
+		}
+	case expireRegistration:
+		if c.status != "pending" || c.ExpiresAt.After(now) {
+			return false
+		}
+		c.status, c.source, c.resolvedAt = "timeout", ConfirmSourceTimeout, &now
+	default:
 		return false
 	}
-	m.deliverLocal(sessionID, toolCallID, actionID, ConfirmResponse{Confirmed: false, Source: "cancelled"})
+	if c.status != "confirmed" || c.consumed {
+		c.Args = json.RawMessage("{}")
+	}
 	return true
 }
 
-func (m *ConfirmationManager) ConfirmedAction(actionID string) (ConfirmResponse, bool) {
-	if m == nil || actionID == "" {
-		return ConfirmResponse{}, false
+func (c *confirmationRow) cancel(now time.Time) bool {
+	switch c.status {
+	case "confirmed":
+		var meta map[string]json.RawMessage
+		if json.Unmarshal(c.Metadata, &meta) != nil || meta == nil {
+			return false
+		}
+		meta["confirmed"] = json.RawMessage("true")
+		c.Metadata, _ = json.Marshal(meta)
+	case "pending":
+		c.source = ConfirmSourceCancelled
+		c.resolvedAt = &now
+	default:
+		return false
+	}
+	c.status = "cancelled"
+	return true
+}
+
+type target struct {
+	user, session, call, id string
+	interactive             bool
+	owner                   *PendingConfirm
+}
+
+func targetFor(p *PendingConfirm) target {
+	return target{p.UserID, p.SessionID, p.ToolCallID, p.ConfirmationID, p.interactive, p}
+}
+
+func (t target) matches(c *confirmationRow) bool {
+	return c != nil && c.interactive == t.interactive && c.ConfirmationID != "" &&
+		(t.id == c.ConfirmationID || !t.interactive && t.id == "") &&
+		(t.user == c.UserID || !t.interactive && t.user == "") && (t.owner == nil || c.matches(t.owner))
+}
+
+func (m *ConfirmationManager) change(ctx context.Context, t target, op transition, resp ConfirmResponse) (*confirmationRow, bool) {
+	if m == nil || ctx.Err() != nil {
+		return nil, false
+	}
+	t.user = CanonicalConfirmationID(t.user)
+	t.session = CanonicalConfirmationID(t.session)
+	// Keep the matched state even if the transition loses. A terminal
+	// decision may be replaced as soon as the lock is released.
+	var before *confirmationRow
+	apply := func(c *confirmationRow, now time.Time) bool {
+		if !t.matches(c) || ctx.Err() != nil {
+			return false
+		}
+		snapshot := *c
+		before = &snapshot
+		return c.apply(op, resp, now)
 	}
 	if m.pool == nil {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		resolved, ok := m.resolved[actionID]
-		if !ok || resolvedExpired(resolved, time.Now()) {
-			if ok {
-				delete(m.resolved, actionID)
-			}
-			return ConfirmResponse{}, false
+		// The owner can still revoke its own registration while deletion
+		// is in flight. If deletion rolls back, the revocation must survive.
+		if _, ended := m.ended[[2]string{t.user, t.session}]; ended && t.interactive && op != cancelRegistration {
+			return nil, false
 		}
-		return resolved.resp, resolved.resp.Confirmed
+		c := m.local[confirmKey(t.session, t.call)]
+		if !apply(c, time.Now()) {
+			return before, false
+		}
+		if op != consume && op != checkPending {
+			m.deliverLocked(c.ConfirmationID, c.response())
+		}
+		return before, true
 	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		source string
-		meta   []byte
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		SELECT COALESCE(source, ''), metadata
-		FROM agent_confirmations
-		WHERE action_id = $1 AND status = 'confirmed' AND consumed_at IS NULL AND expires_at > now()
-	`, actionID).Scan(&source, &meta)
-	if err != nil {
-		return ConfirmResponse{}, false
-	}
-	return ConfirmResponse{
-		Confirmed: true,
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	}, true
+	changed := m.changeDB(ctx, t, op, apply)
+	return before, changed
 }
 
-func (m *ConfirmationManager) ResolvedAction(actionID string) (ConfirmResponse, bool) {
-	if m == nil || actionID == "" {
-		return ConfirmResponse{}, false
+func (m *ConfirmationManager) changeDB(ctx context.Context, t target, op transition, apply func(*confirmationRow, time.Time) bool) bool {
+	ctx, stop := confirmDBContext(ctx)
+	defer stop()
+	var current *confirmationRow
+	var expectedArgs json.RawMessage
+	if op == consume && t.owner != nil {
+		expectedArgs = t.owner.Args
 	}
-	if m.pool == nil {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		resolved, ok := m.resolved[actionID]
-		if !ok || resolvedExpired(resolved, time.Now()) {
-			if ok {
-				delete(m.resolved, actionID)
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if t.interactive {
+			if err := database.LockChatSession(ctx, tx, t.session, t.user); err != nil {
+				return err
 			}
-			return ConfirmResponse{}, false
 		}
-		return resolved.resp, true
-	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		status string
-		source string
-		meta   []byte
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		SELECT status, COALESCE(source, ''), metadata
-		FROM agent_confirmations
-		WHERE action_id = $1
-		  AND status IN ('confirmed', 'declined', 'timeout', 'cancelled')
-		  AND consumed_at IS NULL
-		  AND expires_at > now()
-	`, actionID).Scan(&status, &source, &meta)
+		c, err := scanConfirmation(tx.QueryRow(ctx, "SELECT "+confirmationColumns+`
+            FROM agent_confirmations
+            WHERE session_id = $1 AND tool_call_id = $2 AND ($3::jsonb IS NULL OR args = $3)
+            FOR UPDATE`, t.session, t.call, expectedArgs))
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			return err
+		}
+		if !apply(c, now) {
+			return pgx.ErrNoRows
+		}
+		if op == checkPending {
+			return nil
+		}
+		current = c
+		return t.save(ctx, tx, c, op, now)
+	})
 	if err != nil {
-		return ConfirmResponse{}, false
+		return false
 	}
-	return ConfirmResponse{
-		Confirmed: status == "confirmed",
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	}, true
+	if op != consume && op != checkPending {
+		m.deliver(current)
+	}
+	return true
 }
 
-func (m *ConfirmationManager) PendingActionResponse(actionID string) (<-chan ConfirmResponse, bool) {
-	if m == nil || actionID == "" {
+func (t target) save(ctx context.Context, tx pgx.Tx, c *confirmationRow, op transition, now time.Time) error {
+	tag, err := tx.Exec(ctx, `
+        UPDATE agent_confirmations
+        SET status = $3, source = $4, resolved_at = $5, args = $6, metadata = $7,
+            consumed_at = CASE WHEN $8 THEN $9::timestamptz END
+        WHERE session_id = $1 AND tool_call_id = $2 AND user_id = $10
+          AND metadata->>'confirmation_id' = $11
+          AND ($12 OR expires_at > clock_timestamp())`, t.session, t.call, c.status, c.source, c.resolvedAt, c.Args, c.Metadata, c.consumed, now, c.UserID, c.ConfirmationID, op == cancelRegistration || op == expireRegistration)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	if payload := t.session + "|" + t.call; op != consume && len(payload) <= 7000 {
+		_, err = tx.Exec(ctx, "SELECT pg_notify('skadia_agent_confirm',$1)", payload)
+	}
+	return err
+}
+
+func (m *ConfirmationManager) ResolveChat(ctx context.Context, user, session string, a ChatAnswer) bool {
+	_, ok := m.change(ctx, target{user, session, a.ToolCallID, a.ConfirmationID, true, nil}, decide, ConfirmResponse{Confirmed: a.Confirmed, Source: ConfirmSourceUser})
+	return ok
+}
+
+func (r *ChatRegistration) AutoConfirm(ctx context.Context, source string) bool {
+	if r.p.Kind != ConfirmKindWriteTool || !IsAutoConfirmSource(source) {
+		return false
+	}
+	_, ok := r.manager.change(ctx, targetFor(r.p), decide, ConfirmResponse{Confirmed: true, Source: source})
+	return ok
+}
+
+func (r *ChatRegistration) Pending(ctx context.Context) bool {
+	_, ok := r.manager.change(ctx, targetFor(r.p), checkPending, ConfirmResponse{})
+	return ok
+}
+
+// Cancel reports the decision before revocation. If revocation lost, only a
+// proven decline or timeout can still be used to finish the write audit.
+func (r *ChatRegistration) Cancel(ctx context.Context) (ConfirmResponse, bool) {
+	defer r.Detach()
+	c, ok := r.manager.change(ctx, targetFor(r.p), cancelRegistration, ConfirmResponse{})
+	if ok {
+		return c.response(), true
+	}
+	if r.p.Kind == ConfirmKindWriteTool {
+		if c != nil && !c.consumed && (c.status == "declined" || c.status == "timeout") {
+			return c.response(), false
+		}
+		// The waiter may already hold proof, for example after local expiry.
+		answer := r.receivedResponse()
+		if !answer.Confirmed && (answer.Source == ConfirmSourceUser || answer.Source == ConfirmSourceTimeout) {
+			return answer, false
+		}
+	}
+	return ConfirmResponse{}, false
+}
+
+func (r *ChatRegistration) Detach() {
+	m := r.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pending, r.ID())
+}
+
+func (r *ChatRegistration) Consume(ctx context.Context) (ConfirmResponse, json.RawMessage, bool) {
+	c, ok := r.manager.change(ctx, targetFor(r.p), consume, ConfirmResponse{})
+	if !ok {
+		return ConfirmResponse{}, nil, false
+	}
+	return c.response(), bytes.Clone(c.Args), true
+}
+
+func (m *ConfirmationManager) deliverLocked(id string, resp ConfirmResponse) {
+	if p := m.pending[id]; p != nil {
+		delete(m.pending, id)
+		p.respCh <- resp
+	}
+}
+
+func (m *ConfirmationManager) deliver(c *confirmationRow) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p := m.pending[c.ConfirmationID]; p != nil && c.matches(p) {
+		m.deliverLocked(p.ConfirmationID, c.response())
+	}
+}
+
+// DeleteSession serializes local transitions with the session's deletion.
+func (m *ConfirmationManager) DeleteSession(user, session string, remove func() error) error {
+	if m == nil || m.pool != nil {
+		return remove()
+	}
+	user, session = CanonicalConfirmationID(user), CanonicalConfirmationID(session)
+	key := [2]string{user, session}
+	// With no session table, the manager must remember deleted IDs for its
+	// lifetime. Reserve only this session while the deletion is in flight.
+	m.mu.Lock()
+	if done, exists := m.ended[key]; exists {
+		m.mu.Unlock()
+		if done {
+			return nil
+		}
+		return errors.New("session deletion in progress")
+	}
+	m.ended[key] = false
+	m.mu.Unlock()
+	err := remove()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		delete(m.ended, key)
+		return err
+	}
+	m.ended[key] = true
+	for key, c := range m.local {
+		if c.UserID == user && c.SessionID == session {
+			m.deliverLocked(c.ConfirmationID, ConfirmResponse{Source: "unknown"})
+			delete(m.local, key)
+		}
+	}
+	return nil
+}
+
+// These entry points serve preparations without a chat card. They cannot
+// attach to, answer, cancel or consume an interactive registration.
+func (m *ConfirmationManager) Resolve(session, call string, resp ConfirmResponse) bool {
+	return m.ResolveForUser(context.Background(), "", session, call, resp)
+}
+
+func (m *ConfirmationManager) ResolveForUser(ctx context.Context, user, session, call string, resp ConfirmResponse) bool {
+	_, ok := m.change(ctx, target{user: user, session: session, call: call}, decide, resp)
+	return ok
+}
+
+func (m *ConfirmationManager) MarkConsumed(ctx context.Context, session, call string) bool {
+	_, ok := m.change(ctx, target{session: session, call: call}, consume, ConfirmResponse{})
+	return ok
+}
+
+func (m *ConfirmationManager) action(id string) *confirmationRow {
+	if m == nil || id == "" {
+		return nil
+	}
+	if m.pool != nil {
+		ctx, cancel := confirmDBContext(context.Background())
+		defer cancel()
+		c, err := scanConfirmation(m.pool.QueryRow(ctx, "SELECT "+confirmationColumns+" FROM agent_confirmations WHERE action_id=$1", id))
+		if err != nil || c.ConfirmationID == "" || c.consumed || c.expired {
+			return nil
+		}
+		return c
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.local {
+		if c.ActionID == id && !c.consumed && c.ExpiresAt.After(time.Now()) {
+			v := *c
+			return &v
+		}
+	}
+	return nil
+}
+
+func (m *ConfirmationManager) PendingAction(id string) (*PendingConfirm, bool) {
+	c := m.action(id)
+	if c == nil || c.status != "pending" {
+		return nil, false
+	}
+	c.respCh = nil
+	c.Args = bytes.Clone(c.Args)
+	c.Metadata = bytes.Clone(c.Metadata)
+	return &c.PendingConfirm, true
+}
+
+func (p *PendingConfirm) Interactive() bool { return p.interactive }
+
+func (m *ConfirmationManager) PendingActionResponse(id string) (<-chan ConfirmResponse, bool) {
+	p, ok := m.PendingAction(id)
+	if !ok || p.interactive {
 		return nil, false
 	}
 	m.mu.Lock()
-	if p, ok := m.actions[actionID]; ok && p.respCh != nil {
-		ch := p.respCh
+	if existing := m.pending[p.ConfirmationID]; existing != nil {
 		m.mu.Unlock()
-		return ch, true
+		return existing.respCh, true
 	}
-	m.mu.Unlock()
 	if m.pool == nil {
-		return nil, false
-	}
-
-	// Cross-replica idempotent PrepareAction retry on Pod B: load the pending
-	// row from Postgres and attach a local waiter channel driven by LISTEN/poll.
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	p, ok := m.loadPendingActionFromDB(dbCtx, actionID)
-	if !ok {
+		m.mu.Unlock()
 		return nil, false
 	}
 	p.respCh = make(chan ConfirmResponse, 1)
-	p.persisted.Store(true)
-	key := confirmKey(p.SessionID, p.ToolCallID)
-
-	m.mu.Lock()
-	if existing, exists := m.pending[key]; exists && existing.respCh != nil {
-		ch := existing.respCh
-		m.mu.Unlock()
-		return ch, true
-	}
-	m.pending[key] = p
-	m.actions[actionID] = p
+	m.pending[p.ConfirmationID] = p
 	m.mu.Unlock()
-
 	m.startLoops(context.Background())
-	// Re-check immediately in case the row resolved between load and local attach.
-	m.syncOneFromDB(dbCtx, p.SessionID, p.ToolCallID)
+	m.syncBatchFromDB(context.Background(), []*PendingConfirm{p})
 	return p.respCh, true
 }
 
-func (m *ConfirmationManager) ConsumeConfirmedAction(actionID string) (ConfirmResponse, json.RawMessage, bool) {
-	if m == nil || actionID == "" {
-		return ConfirmResponse{}, nil, false
+func (m *ConfirmationManager) CancelAction(id string) bool {
+	c := m.action(id)
+	if c == nil || c.interactive {
+		return false
 	}
-	if m.pool == nil {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		resolved, ok := m.resolved[actionID]
-		if !ok || resolvedExpired(resolved, time.Now()) {
-			if ok {
-				delete(m.resolved, actionID)
-			}
-			return ConfirmResponse{}, nil, false
-		}
-		if !resolved.resp.Confirmed {
-			return ConfirmResponse{}, nil, false
-		}
-		delete(m.resolved, actionID)
-		return resolved.resp, append(json.RawMessage(nil), resolved.args...), true
-	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		source string
-		args   []byte
-		meta   []byte
-	)
-	// Atomic single-statement consume: prev locks and reads original args before
-	// upd sets consumed_at=now() and scrubs args='{}'::jsonb while preserving
-	// status='confirmed' so waiters on other replicas never misread it as declined.
-	err := m.pool.QueryRow(dbCtx, `
-		WITH prev AS (
-			SELECT session_id, tool_call_id, COALESCE(source, '') AS source, args, metadata
-			FROM agent_confirmations
-			WHERE action_id = $1 AND status = 'confirmed' AND consumed_at IS NULL AND expires_at > now()
-			FOR UPDATE
-		), upd AS (
-			UPDATE agent_confirmations c
-			SET consumed_at = now(),
-				args = '{}'::jsonb
-			FROM prev
-			WHERE c.session_id = prev.session_id
-			  AND c.tool_call_id = prev.tool_call_id
-			RETURNING 1
-		)
-		SELECT prev.source, prev.args, prev.metadata
-		FROM prev
-		JOIN upd ON true
-	`, actionID).Scan(&source, &args, &meta)
-	if err != nil {
-		return ConfirmResponse{}, nil, false
-	}
-	return ConfirmResponse{
-		Confirmed: true,
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	}, append(json.RawMessage(nil), args...), true
+	_, ok := m.change(context.Background(), targetFor(&c.PendingConfirm), cancelRegistration, ConfirmResponse{})
+	return ok
 }
 
-func (m *ConfirmationManager) PeekConfirmedAction(actionID string) (ConfirmResponse, json.RawMessage, bool) {
-	if m == nil || actionID == "" {
-		return ConfirmResponse{}, nil, false
+func (m *ConfirmationManager) ResolvedAction(id string) (ConfirmResponse, bool) {
+	c := m.action(id)
+	if c == nil || c.status == "pending" {
+		return ConfirmResponse{}, false
 	}
-	if m.pool == nil {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		resolved, ok := m.resolved[actionID]
-		if !ok || resolvedExpired(resolved, time.Now()) {
-			if ok {
-				delete(m.resolved, actionID)
-			}
-			return ConfirmResponse{}, nil, false
-		}
-		if !resolved.resp.Confirmed {
-			return ConfirmResponse{}, nil, false
-		}
-		return resolved.resp, append(json.RawMessage(nil), resolved.args...), true
-	}
-
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		source string
-		args   []byte
-		meta   []byte
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		SELECT COALESCE(source, ''), args, metadata
-		FROM agent_confirmations
-		WHERE action_id = $1 AND status = 'confirmed' AND consumed_at IS NULL AND expires_at > now()
-	`, actionID).Scan(&source, &args, &meta)
-	if err != nil {
-		return ConfirmResponse{}, nil, false
-	}
-	return ConfirmResponse{
-		Confirmed: true,
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	}, append(json.RawMessage(nil), args...), true
+	return c.response(), true
 }
 
-func (m *ConfirmationManager) ConsumeResolvedAction(actionID string) (ConfirmResponse, bool) {
-	if m == nil || actionID == "" {
-		return ConfirmResponse{}, false
-	}
-	if m.pool == nil {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		resolved, ok := m.resolved[actionID]
-		if !ok || resolvedExpired(resolved, time.Now()) {
-			if ok {
-				delete(m.resolved, actionID)
-			}
-			return ConfirmResponse{}, false
-		}
-		delete(m.resolved, actionID)
-		return resolved.resp, true
-	}
+func (m *ConfirmationManager) ConfirmedAction(id string) (ConfirmResponse, bool) {
+	resp, _, ok := m.PeekConfirmedAction(id)
+	return resp, ok
+}
 
-	dbCtx, cancel := confirmDBContext(context.Background())
-	defer cancel()
-	var (
-		status string
-		source string
-		meta   []byte
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		WITH prev AS (
-			SELECT session_id, tool_call_id, status, COALESCE(source, '') AS source, metadata
-			FROM agent_confirmations
-			WHERE action_id = $1
-			  AND status IN ('confirmed', 'declined', 'timeout', 'cancelled')
-			  AND consumed_at IS NULL
-			  AND expires_at > now()
-			FOR UPDATE
-		), upd AS (
-			UPDATE agent_confirmations c
-			SET consumed_at = now(),
-				args = '{}'::jsonb
-			FROM prev
-			WHERE c.session_id = prev.session_id
-			  AND c.tool_call_id = prev.tool_call_id
-			RETURNING 1
-		)
-		SELECT prev.status, prev.source, prev.metadata
-		FROM prev
-		JOIN upd ON true
-	`, actionID).Scan(&status, &source, &meta)
-	if err != nil {
-		return ConfirmResponse{}, false
+func (m *ConfirmationManager) PeekConfirmedAction(id string) (ConfirmResponse, json.RawMessage, bool) {
+	c := m.action(id)
+	if c == nil || c.interactive || c.status != "confirmed" {
+		return ConfirmResponse{}, nil, false
 	}
-	return ConfirmResponse{
-		Confirmed: status == "confirmed",
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	}, true
+	return c.response(), bytes.Clone(c.Args), true
+}
+
+func (m *ConfirmationManager) ConsumeConfirmedAction(id string) (ConfirmResponse, json.RawMessage, bool) {
+	c := m.action(id)
+	if c == nil || c.interactive {
+		return ConfirmResponse{}, nil, false
+	}
+	prev, ok := m.change(context.Background(), targetFor(&c.PendingConfirm), consume, ConfirmResponse{})
+	if !ok {
+		return ConfirmResponse{}, nil, false
+	}
+	return prev.response(), bytes.Clone(prev.Args), true
 }
 
 func (m *ConfirmationManager) gcLoop(ctx context.Context) {
@@ -1005,174 +897,116 @@ func (m *ConfirmationManager) hasPendingLocal() bool {
 func (m *ConfirmationManager) hasLocalWaiter(sessionID, toolCallID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.pending[confirmKey(sessionID, toolCallID)]
-	return ok
-}
-
-type pendingPair struct {
-	sessionID  string
-	toolCallID string
+	for _, p := range m.pending {
+		if p.SessionID == sessionID && p.ToolCallID == toolCallID {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *ConfirmationManager) syncPendingFromDB(ctx context.Context) {
-	if m.pool == nil {
-		return
-	}
-	m.mu.Lock()
-	pairs := make([]pendingPair, 0, len(m.pending))
-	for _, p := range m.pending {
-		if p.persisted.Load() {
-			pairs = append(pairs, pendingPair{sessionID: p.SessionID, toolCallID: p.ToolCallID})
-		}
-	}
-	m.mu.Unlock()
-	m.syncBatchFromDB(ctx, pairs)
+	m.syncBatchFromDB(ctx, m.waiters("", ""))
 }
 
-func (m *ConfirmationManager) syncBatchFromDB(ctx context.Context, pairs []pendingPair) {
-	if m.pool == nil || len(pairs) == 0 {
+func (m *ConfirmationManager) waiters(session, call string) []*PendingConfirm {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ps []*PendingConfirm
+	for _, p := range m.pending {
+		if session == "" || p.SessionID == session && p.ToolCallID == call {
+			ps = append(ps, p)
+		}
+	}
+	return ps
+}
+
+func (m *ConfirmationManager) syncOneFromDB(ctx context.Context, session, call string) {
+	m.syncBatchFromDB(ctx, m.waiters(session, call))
+}
+
+// Reconcile exactly the registrations captured before the query. A stale
+// snapshot cannot remove a new waiter, even if the slot is reused twice.
+func (m *ConfirmationManager) syncBatchFromDB(ctx context.Context, ps []*PendingConfirm) {
+	if m.pool == nil || len(ps) == 0 {
 		return
 	}
-	dbCtx, cancel := confirmDBContext(ctx)
+	ctx, cancel := confirmDBContext(ctx)
 	defer cancel()
-
-	sessionIDs := make([]string, len(pairs))
-	toolCallIDs := make([]string, len(pairs))
-	for i, pair := range pairs {
-		sessionIDs[i] = pair.sessionID
-		toolCallIDs[i] = pair.toolCallID
+	sessions, calls := make([]string, len(ps)), make([]string, len(ps))
+	for i, p := range ps {
+		sessions[i], calls[i] = p.SessionID, p.ToolCallID
 	}
-
-	rows, err := m.pool.Query(dbCtx, `
-		SELECT req.session_id,
-		       req.tool_call_id,
-		       (c.session_id IS NOT NULL) AS found,
-		       COALESCE(c.action_id, ''),
-		       COALESCE(c.status, ''),
-		       COALESCE(c.source, ''),
-		       c.metadata
-		FROM unnest($1::uuid[], $2::text[]) AS req(session_id, tool_call_id)
-		LEFT JOIN agent_confirmations c
-		  ON c.session_id = req.session_id
-		 AND c.tool_call_id = req.tool_call_id
-	`, sessionIDs, toolCallIDs)
+	rows, err := m.pool.Query(ctx, `
+ SELECT req.n,coalesce(c.user_id::text,''),coalesce(c.action_id,''),coalesce(c.kind,''),coalesce(c.tool_name,''),
+ coalesce(c.metadata->>'confirmation_id',''),coalesce(c.metadata->>'interactive','')='true',
+ coalesce(c.summary,''),coalesce(c.expires_at,'epoch'),coalesce(c.status,''),coalesce(c.source,''),c.metadata
+ FROM unnest($1::uuid[],$2::text[]) WITH ORDINALITY AS req(sid,call_id,n)
+ LEFT JOIN agent_confirmations c ON c.session_id=req.sid AND c.tool_call_id=req.call_id`, sessions, calls)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
-
-	type rowResult struct {
-		sessionID  string
-		toolCallID string
-		found      bool
-		actionID   string
-		status     string
-		source     string
-		meta       []byte
-	}
-	results := make([]rowResult, 0, len(pairs))
 	for rows.Next() {
-		var r rowResult
-		if scanErr := rows.Scan(&r.sessionID, &r.toolCallID, &r.found, &r.actionID, &r.status, &r.source, &r.meta); scanErr != nil {
+		var i int
+		var c confirmationRow
+		if err := rows.Scan(&i, &c.UserID, &c.ActionID, &c.Kind, &c.Tool, &c.ConfirmationID, &c.interactive, &c.Summary, &c.ExpiresAt, &c.status, &c.source, &c.Metadata); err != nil {
+			return
+		}
+		p := ps[i-1]
+		c.SessionID, c.ToolCallID = p.SessionID, p.ToolCallID
+		resp := c.response()
+		switch {
+		case !c.matches(p):
+			resp = ConfirmResponse{Source: "unknown"}
+		case c.status == "pending":
 			continue
+		case c.status == "cancelled":
+			resp.Source = ConfirmSourceCancelled
 		}
-		results = append(results, r)
-	}
-	if rows.Err() != nil {
-		return
-	}
-	for _, r := range results {
-		if !r.found {
-			if m.isLocalPersisted(r.sessionID, r.toolCallID) {
-				m.deliverLocal(r.sessionID, r.toolCallID, "", ConfirmResponse{Confirmed: false, Source: "timeout"})
-			}
-			continue
-		}
-		if r.status == "pending" {
-			continue
-		}
-		source := r.source
-		if source == "" {
-			source = r.status
-		}
-		m.deliverLocal(r.sessionID, r.toolCallID, r.actionID, ConfirmResponse{
-			Confirmed: r.status == "confirmed",
-			Source:    source,
-			Metadata:  append(json.RawMessage(nil), r.meta...),
-		})
+		m.mu.Lock()
+		m.deliverLocked(p.ConfirmationID, resp)
+		m.mu.Unlock()
 	}
 }
 
-func (m *ConfirmationManager) isLocalPersisted(sessionID, toolCallID string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, ok := m.pending[confirmKey(sessionID, toolCallID)]
-	return ok && p != nil && p.persisted.Load()
+func (r *ChatRegistration) FinalCheck(ctx context.Context) ConfirmResponse {
+	defer r.Detach()
+	if _, expired := r.manager.change(ctx, targetFor(r.p), expireRegistration, ConfirmResponse{}); !expired {
+		r.manager.syncBatchFromDB(ctx, []*PendingConfirm{r.p})
+	}
+	return r.receivedResponse()
 }
 
-func (m *ConfirmationManager) syncOneFromDB(ctx context.Context, sessionID, toolCallID string) {
-	if m.pool == nil {
-		return
+func (r *ChatRegistration) receivedResponse() ConfirmResponse {
+	select {
+	case answer := <-r.Response():
+		return answer
+	default:
+		return ConfirmResponse{Source: "unknown"}
 	}
-	dbCtx, cancel := confirmDBContext(ctx)
-	defer cancel()
-
-	var (
-		actionID string
-		status   string
-		source   string
-		meta     []byte
-	)
-	err := m.pool.QueryRow(dbCtx, `
-		SELECT COALESCE(action_id, ''), status, COALESCE(source, ''), metadata
-		FROM agent_confirmations
-		WHERE session_id = $1::uuid AND tool_call_id = $2
-	`, sessionID, toolCallID).Scan(&actionID, &status, &source, &meta)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) && m.isLocalPersisted(sessionID, toolCallID) {
-			// Row was pruned or deleted after INSERT committed: unblock waiter as timeout.
-			m.deliverLocal(sessionID, toolCallID, "", ConfirmResponse{Confirmed: false, Source: "timeout"})
-		}
-		return
-	}
-	if status == "pending" {
-		return
-	}
-	if source == "" {
-		source = status
-	}
-	m.deliverLocal(sessionID, toolCallID, actionID, ConfirmResponse{
-		Confirmed: status == "confirmed",
-		Source:    source,
-		Metadata:  append(json.RawMessage(nil), meta...),
-	})
 }
 
 func (m *ConfirmationManager) resolveExpired(ctx context.Context, now time.Time) {
 	if m.pool == nil {
 		m.mu.Lock()
-		expired := make([]*PendingConfirm, 0)
-		for _, p := range m.pending {
-			if !p.ExpiresAt.After(now) {
-				expired = append(expired, p)
+		defer m.mu.Unlock()
+		for key, c := range m.local {
+			if !c.ExpiresAt.After(now) {
+				// Keep only the proof of an unconsumed yes long enough for a
+				// concurrent admission timeout to cancel it and finish the audit.
+				if c.interactive && c.status == "confirmed" && !c.consumed && now.Before(c.ExpiresAt.Add(confirmDBTimeout)) {
+					c.Args = json.RawMessage("{}")
+					continue
+				}
+				if c.status == "pending" {
+					m.deliverLocked(c.ConfirmationID, ConfirmResponse{Source: ConfirmSourceTimeout, Metadata: c.Metadata})
+				}
+				delete(m.local, key)
 			}
-		}
-		for actionID, resolved := range m.resolved {
-			if resolvedExpired(resolved, now) {
-				delete(m.resolved, actionID)
-			}
-		}
-		m.mu.Unlock()
-
-		for _, p := range expired {
-			m.Resolve(p.SessionID, p.ToolCallID, ConfirmResponse{
-				Confirmed: false,
-				Source:    "timeout",
-			})
 		}
 		return
 	}
-
 	// Step 1: Dedicated expiry transition (never routed through Resolve, which
 	// requires expires_at > now()). Notifies all replicas and scrubs args.
 	expCtx, expCancel := confirmDBContext(ctx)
@@ -1205,18 +1039,7 @@ func (m *ConfirmationManager) resolveExpired(ctx context.Context, now time.Time)
 	}
 	expCancel()
 
-	// Step 2: Batched authoritative DB read for any locally pending waiter whose
-	// expiry has passed (avoids split-brain if another replica confirmed 1ms earlier).
-	m.mu.Lock()
-	checkPairs := make([]pendingPair, 0)
-	for _, p := range m.pending {
-		if p.persisted.Load() && !p.ExpiresAt.After(now) {
-			checkPairs = append(checkPairs, pendingPair{sessionID: p.SessionID, toolCallID: p.ToolCallID})
-		}
-	}
-	m.mu.Unlock()
-	m.syncBatchFromDB(ctx, checkPairs)
-
+	m.syncPendingFromDB(ctx)
 	// Step 3: Prune terminal/stale rows older than 1 hour with its own timeout.
 	pruneCtx, pruneCancel := confirmDBContext(ctx)
 	_, _ = m.pool.Exec(pruneCtx, `DELETE FROM agent_confirmations WHERE expires_at < now() - interval '1 hour'`)
@@ -1226,9 +1049,6 @@ func (m *ConfirmationManager) resolveExpired(ctx context.Context, now time.Time)
 func confirmDBContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	if ctx == nil {
 		ctx = context.Background()
-	}
-	if _, hasDeadline := ctx.Deadline(); hasDeadline {
-		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, confirmDBTimeout)
 }
@@ -1256,6 +1076,16 @@ func confirmKey(sessionID, toolCallID string) string {
 	return sessionID + ":" + toolCallID
 }
 
-func resolvedExpired(resolved resolvedConfirm, now time.Time) bool {
-	return !resolved.expiresAt.IsZero() && !resolved.expiresAt.After(now)
+// PreparedWrite returns the exact arguments the owner checked before asking.
+// The locked consume still has to succeed before the write may start.
+func (r *ChatRegistration) PreparedWrite(user, session, call, tool, action string) (ConfirmResponse, json.RawMessage, bool) {
+	p := r.p
+	if p.Kind != ConfirmKindWriteTool || p.UserID != user || p.SessionID != session || p.ToolCallID != call || p.Tool != tool || p.ActionID != action {
+		return ConfirmResponse{}, nil, false
+	}
+	c := r.manager.action(action)
+	if !c.matches(p) || c.status != "confirmed" {
+		return ConfirmResponse{}, nil, false
+	}
+	return c.response(), bytes.Clone(p.Args), true
 }
