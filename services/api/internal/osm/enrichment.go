@@ -13,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
@@ -201,7 +204,7 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 	}
 
 	// === Final ANALYZE ===
-	if _, err := pool.Exec(ctx, "ANALYZE osm_ways"); err != nil {
+	if _, err := pool.Exec(dbaccount.MapStructure(ctx), "ANALYZE osm_ways"); err != nil {
 		slog.Warn("enrichment: final ANALYZE failed", "error", err)
 	}
 	if progressFn != nil {
@@ -217,7 +220,7 @@ func routeWorkMem(sharedBytes int64) string {
 		return ""
 	}
 	mb := min(128, max(32, sharedBytes/32/mib))
-	return fmt.Sprintf("SET LOCAL work_mem = '%dMB';", mb)
+	return fmt.Sprintf("%dMB", mb)
 }
 
 // EnrichRouteMembership sets is_cycleroute/is_hikeroute flags with network level
@@ -229,16 +232,16 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 	// A timed-out settings query can close its connection. Let the pool
 	// replace it before acquiring the session for the actual updates.
 	tuning := routeWorkMem(readPGSettings(ctx, pool).PGSharedBuffersBytes)
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("enrichment route_membership: acquire conn: %w", err)
-	}
-	defer conn.Release()
-
-	// Each argument-free Exec sends one simple query. SET LOCAL lasts only
-	// for that query's implicit transaction, including on error or cancel.
 	previous := "UNION ALL SELECT w.osm_id, '', NULL FROM osm_ways w WHERE " + hasRouteFlags + bboxClause
-	_, err = conn.Exec(ctx, tuning+updateRouteFlags(routeFlags("", previous), bboxClause))
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if tuning != "" {
+			if err := dbaccount.SetLocal(ctx, tx, "work_mem", tuning); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, updateRouteFlags(routeFlags("", previous), bboxClause))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("enrichment route_membership: update: %w", err)
 	}
@@ -262,7 +265,7 @@ func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 	// Step 1: REINDEX — most XX001 errors are corrupted indexes, not table data.
 	for _, table := range tables {
 		slog.Info("enrichment: reindexing table", "table", table)
-		if _, err := pool.Exec(ctx, "REINDEX TABLE "+table); err != nil {
+		if _, err := pool.Exec(dbaccount.MapStructure(ctx), "REINDEX TABLE "+table); err != nil {
 			slog.Warn("enrichment: reindex failed (non-fatal)", "table", table, "error", err)
 		}
 	}

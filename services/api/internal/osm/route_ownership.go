@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
@@ -23,8 +24,10 @@ func replaceRegion(ctx context.Context, tx pgx.Tx, region, staging string) error
 	if err := tx.QueryRow(ctx, "SELECT pg_size_bytes(current_setting('shared_buffers'))").Scan(&shared); err != nil {
 		return fmt.Errorf("read route memory budget: %w", err)
 	}
-	if _, err := tx.Exec(ctx, routeWorkMem(shared)); err != nil {
-		return fmt.Errorf("set route memory budget: %w", err)
+	if tuning := routeWorkMem(shared); tuning != "" {
+		if err := dbaccount.SetLocal(ctx, tx, "work_mem", tuning); err != nil {
+			return fmt.Errorf("set route memory budget: %w", err)
+		}
 	}
 	routes := "SELECT osm_id FROM osm_route_regions WHERE region_id = $1"
 	if staging != "" {

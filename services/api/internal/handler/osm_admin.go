@@ -28,7 +28,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 var geoSearchCache = geosearch.NewCache(10 * time.Minute)
@@ -525,7 +524,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
+	if !ok || !h.requireAdminWork(w, r) {
 		return
 	}
 
@@ -538,7 +537,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Concurrent-Guard: nur ein Enrichment gleichzeitig
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "osm_enrichment"); running {
+	if running, _ := h.DB.HasRunningJobGlobal(dbaccount.System(r.Context(), dbaccount.Jobs), "osm_enrichment"); running {
 		httputil.WriteJSON(w, http.StatusOK, adminJobAcceptedResponse("", map[string]any{"status": "already_running"}, adminJobI18n{
 			MessageCode: "admin.osm.enrichment.already_running",
 			StatusCode:  "already_running",
@@ -551,7 +550,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	// Ways-Vorprüfung wenn Regionen angegeben
 	if len(req.Regions) > 0 {
 		var wayCount int
-		if err := h.DB.Pool.QueryRow(r.Context(),
+		if err := h.DB.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.Maps),
 			`SELECT count(*) FROM osm_way_regions WHERE region_id = ANY($1)`, req.Regions).Scan(&wayCount); err != nil {
 			slog.Error("osm enrichment: way pre-check failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "way pre-check failed", r.URL.Path)
@@ -588,16 +587,20 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
 	regionFilter := strings.Join(req.Regions, ",")
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		defer capabilities.InvalidateCache()
-		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
-		pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
-		pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
-		h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
-		failStoppedJob(ctx, reporter)
+	h.goLegacyJob(context.Background(), jobID, "osm_enrichment", "", func(ctx context.Context) {
+		h.runOSMEnrichment(ctx, jobID, regionFilter)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
+}
+
+func (h *Handler) runOSMEnrichment(ctx context.Context, jobID, regionFilter string) {
+	defer capabilities.InvalidateCache()
+	reporter := h.mapJobReporter(ctx, jobID)
+	pipeline := &osmregions.Pipeline{Pool: reporter.db.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
+	pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
+	h.recordGeodataChange(reporter.db.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
+	failStoppedJob(ctx, reporter)
 }
 
 // RetryOSMTopology was removed: BadRouter's CSR graph builder computes topology

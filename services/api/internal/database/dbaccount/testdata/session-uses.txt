@@ -29,8 +29,12 @@ internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
+internal/handler/dem_import.go *Handler.runDEMImportJob:dbaccount.MapStructure
+internal/handler/job_reporter.go *Handler.mapJobReporter:MapPool
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_edges_copy
+internal/osm/enrichment.go RunSpatialEnrichmentOpts:dbaccount.MapStructure
+internal/osm/enrichment.go repairEnrichmentTables:dbaccount.MapStructure
 internal/osm/pipeline.go *Pipeline.RunPerRegion:dbaccount.MapStructure
 internal/osm/pipeline.go *Pipeline.prepareStaging:dbaccount.MapStructure
 internal/osm/pipeline_finalize.go *Pipeline.finalizeRegionImport:dbaccount.MapStructure

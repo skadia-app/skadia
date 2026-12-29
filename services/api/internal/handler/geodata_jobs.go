@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
@@ -39,15 +40,16 @@ type geodataChange struct {
 // that every other instance reloads its readers and clients stop using
 // cached tiles. Failures are logged: the job's own outcome stands.
 func (h *Handler) recordGeodataChange(q geodata.Querier, c geodataChange) {
+	maps := dbaccount.System(context.Background(), dbaccount.Maps)
 	for _, k := range c.kinds {
 		if h.GeodataReloader == nil {
 			break
 		}
-		if err := h.GeodataReloader.Reload(context.Background(), k); err != nil {
+		if err := h.GeodataReloader.Reload(maps, k); err != nil {
 			slog.Warn("geodata: reloading after an expert job failed", "kind", k, "error", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), geodataBumpTimeout)
+	ctx, cancel := context.WithTimeout(maps, geodataBumpTimeout)
 	defer cancel()
 	if c.segments && h.Config != nil && h.Config.BRouterSegmentsDir != "" {
 		inv, err := geodata.ScanInventory(geodata.Dirs{BRouter: h.Config.BRouterSegmentsDir},
@@ -75,7 +77,7 @@ func (h *Handler) recordGeodataChange(q geodata.Querier, c geodataChange) {
 // busy reports that another geodata job holds the slot; no row is inserted
 // then. The claim does not end with ctx, see jobInsertContext.
 func (h *Handler) insertGeodataJob(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (jobID string, busy bool, err error) {
-	insertCtx, cancel := jobInsertContext(ctx)
+	insertCtx, cancel := jobInsertContext(dbaccount.System(ctx, dbaccount.Jobs))
 	defer cancel()
 	busy, err = h.DB.BeginGeodataJob(insertCtx, func(tx pgx.Tx) error {
 		var insErr error
