@@ -18,6 +18,8 @@ export interface PointDragOptions<Id> {
   /** The point at a position of the map in pixels, and where that point is. */
   pointAt: (at: maplibregl.Point, touch: boolean) => { id: Id; lngLat: maplibregl.LngLatLike } | null
   canStartMouseDrag?: (event: maplibregl.MapMouseEvent) => boolean
+  /** Includes the time before the pointer has moved far enough for a drag. */
+  onPressChange?: (pressed: boolean) => void
   onDragStart: (id: Id) => void
   onDrag: (id: Id, lngLat: maplibregl.LngLat) => void
   onDragEnd: (id: Id) => void
@@ -67,6 +69,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
 
   const release = () => {
     press = null
+    options.onPressChange?.(false)
     window.removeEventListener('mousemove', onMouseMove)
     window.removeEventListener('mouseup', onMouseUp)
     window.removeEventListener('blur', cancel)
@@ -76,6 +79,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     const hit = options.pointAt(at, touch !== null)
     if (!hit) return false
     press = { id: hit.id, touch, start: at, time, offset: map.project(hit.lngLat).sub(at), dragging: false }
+    options.onPressChange?.(true)
     window.addEventListener('blur', cancel)
     return true
   }

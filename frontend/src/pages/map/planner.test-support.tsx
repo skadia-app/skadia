@@ -171,13 +171,15 @@ type MapPlanner = ReturnType<typeof useMapPlanner>
 
 function Page({
   mapReady,
+  paused,
   onRender,
 }: {
   mapReady: boolean
+  paused: boolean
   onRender: (page: MapPlanner, showMap: () => void) => void
 }) {
   const [mapVersion, showMap] = useReducer((version: number) => version + 1, mapReady ? 1 : 0)
-  const page = useMapPlanner(useRef(null), mapVersion, {} as UseBaseMapStyleResult)
+  const page = useMapPlanner(useRef(null), mapVersion, {} as UseBaseMapStyleResult, paused)
   page.routePlannerMapRef.current =
     mapVersion > 0 ? { setHoverPoint: vi.fn(), fitBoundsToBBox: vi.fn(), fitBoundsToFullRoute: fitRoute } : null
   onRender(page, showMap)
@@ -215,7 +217,7 @@ export async function renderPlanner({ draft, saved, slow, mapReady = true }: Set
 
   const state = saved ? { editRouteId: saved[0].id } : { plannerRouteDraft: draft }
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const tree = (onMap: boolean) => (
+  const tree = (onMap: boolean, paused = false) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <UserProvider>
@@ -224,6 +226,7 @@ export async function renderPlanner({ draft, saved, slow, mapReady = true }: Set
               {onMap && (
                 <Page
                   mapReady={mapReady}
+                  paused={paused}
                   onRender={(page, show) => {
                     current = page
                     showMap = show
@@ -244,6 +247,7 @@ export async function renderPlanner({ draft, saved, slow, mapReady = true }: Set
     server,
     arrive,
     showMap: () => act(async () => showMap()),
+    pause: (paused: boolean) => act(async () => view.rerender(tree(true, paused))),
     planner: () => current!.sidebar.planner,
     page: () => current!,
     /** Shows another page of the app. */

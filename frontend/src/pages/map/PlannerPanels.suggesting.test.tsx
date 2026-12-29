@@ -55,11 +55,12 @@ it.each([
   await click(button('Route vorschlagen'))
   await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Route vorschlagen' }))
   await screen.findByText('Routenvorschlag (1 Variante)')
-  expect(page()).toMatchObject({ plannerActive: true, plannerPanelOpen: panelOpen })
+  expect(page()).toMatchObject({ plannerActive: true, plannerPanelOpen: panelOpen, canPause: false })
   // The next visit starts with the panel as the user left it.
   expect(localStorage.getItem('skadia-planner-panel-visible')).toBe('true')
 
   await click(button('Übernehmen'))
   expect(page().sidebar.planner.waypoints).toHaveLength(2)
   expect(page().plannerPanelOpen).toBe(panelOpen)
+  expect(page().canPause).toBe(true)
 })

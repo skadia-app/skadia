@@ -338,68 +338,74 @@ export const FIELD_METADATA: FieldMeta[] = [
 
 // ─── Profile Defaults ─────────────────────────────────────────────────────
 
+const numericKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
+  'uphill_cost',
+  'downhill_cost',
+  'uphill_cutoff_pct',
+  'downhill_cutoff_pct',
+  'elev_penalty_buffer_m',
+  'elev_max_buffer_m',
+  'elev_buffer_reduce',
+  'max_sac_scale',
+  'sac_preferred',
+  'max_mtb_scale',
+  'max_via_ferrata',
+  'max_trail_visibility',
+  'trail_visibility_penalty',
+  'forest_bonus',
+  'noise_penalty',
+  'traffic_penalty',
+  'protected_bonus',
+  'cycleroute_boost',
+  'hikeroute_boost',
+  'path_preference',
+  'turn_cost',
+  'initial_cost_road',
+  'pass0_coefficient',
+  'snap_threshold_m',
+  'path_cost',
+  'track_cost',
+  'track_grade1_cost',
+  'track_grade2_cost',
+  'track_grade3_cost',
+  'track_grade4_cost',
+  'track_grade5_cost',
+  'footway_cost',
+  'cycleway_cost',
+  'bridleway_cost',
+  'pedestrian_cost',
+  'residential_cost',
+  'service_cost',
+  'unclassified_cost',
+  'tertiary_cost',
+  'secondary_cost',
+  'primary_cost',
+]
+const boolKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
+  'allow_steps',
+  'allow_ferries',
+  'wet_weather',
+  'allow_unscaled_via_ferrata',
+]
+
+const scalarKeys = [...numericKeys, ...boolKeys]
+
+/** Validate the type of a stored override, including options without editor sliders. */
+export function validProfileScalar(key: string, value: unknown) {
+  if (boolKeys.some(k => k === key)) return typeof value === 'boolean'
+  if (!numericKeys.some(k => k === key)) return false
+  // Manual profile edits can exceed slider maxima. Preserve the actual request.
+  return FIELD_METADATA.find(field => field.key === key)?.type === 'int'
+    ? Number.isInteger(value)
+    : Number.isFinite(value)
+}
+
 /** Convert a server ProfileDefaultsResponse into a ProfileConfig. */
 function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileConfig {
   const cfg: ProfileConfig = { profile: resp.profile }
 
   // null means a blocked way type or a field the profile does not set.
-  const numericKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
-    'uphill_cost',
-    'downhill_cost',
-    'uphill_cutoff_pct',
-    'downhill_cutoff_pct',
-    'elev_penalty_buffer_m',
-    'elev_max_buffer_m',
-    'elev_buffer_reduce',
-    'max_sac_scale',
-    'sac_preferred',
-    'max_mtb_scale',
-    'max_via_ferrata',
-    'max_trail_visibility',
-    'trail_visibility_penalty',
-    'forest_bonus',
-    'noise_penalty',
-    'traffic_penalty',
-    'protected_bonus',
-    'cycleroute_boost',
-    'hikeroute_boost',
-    'path_preference',
-    'turn_cost',
-    'initial_cost_road',
-    'pass0_coefficient',
-    'snap_threshold_m',
-    'path_cost',
-    'track_cost',
-    'track_grade1_cost',
-    'track_grade2_cost',
-    'track_grade3_cost',
-    'track_grade4_cost',
-    'track_grade5_cost',
-    'footway_cost',
-    'cycleway_cost',
-    'bridleway_cost',
-    'pedestrian_cost',
-    'residential_cost',
-    'service_cost',
-    'unclassified_cost',
-    'tertiary_cost',
-    'secondary_cost',
-    'primary_cost',
-  ]
-  for (const k of numericKeys) {
-    const val = resp[k]
-    if (val !== null && val !== undefined) {
-      ;(cfg as unknown as Record<string, unknown>)[k] = val
-    }
-  }
-
-  const boolKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
-    'allow_steps',
-    'allow_ferries',
-    'wet_weather',
-    'allow_unscaled_via_ferrata',
-  ]
-  for (const k of boolKeys) {
+  for (const k of scalarKeys) {
     const val = resp[k]
     if (val !== null && val !== undefined) {
       ;(cfg as unknown as Record<string, unknown>)[k] = val

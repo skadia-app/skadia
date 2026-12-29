@@ -25,6 +25,7 @@ export function PlannerSidebar({
   routeSuggestionAvailable,
   setShowSuggestionDialog,
   setShowSaveDialog,
+  setProfileDialogOpen,
   handlePlannerClose,
   viewMode,
   setViewMode,
@@ -76,6 +77,7 @@ export function PlannerSidebar({
             totalElevationGain={planner.totals.elevation_gain}
             totalElevationLoss={planner.totals.elevation_loss}
             estimatedTimeMin={undefined}
+            onProfileDialogChange={setProfileDialogOpen}
             onProfileChange={cfg => void planner.profile.setAndRecalculate(cfg)}
             onRemoveWaypoint={planner.removeWaypoint}
             onReorderWaypoints={planner.reorderWaypoints}

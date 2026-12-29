@@ -4,6 +4,7 @@
 // without persisting it to storage.
 
 import { isPublicPath } from './publicPaths'
+import { initMeasurementSync, updateMeasurementAccount } from './measurementSession'
 import { withRefreshLock } from './refreshLock'
 import { authSession, resetAuthSession } from './authSession'
 
@@ -53,7 +54,11 @@ function acceptToken(token: string, sharedDeadline?: number | null, source?: Abo
   unavailable = false
   retryNotBefore = 0
   accessToken = token
-  if (previous !== token && (!previous || !subject || parseJwtPayload(previous)?.sub !== subject)) {
+  const changed = previous !== token && (!previous || !subject || parseJwtPayload(previous)?.sub !== subject)
+  // An interactive login can replace another account even in a fresh tab.
+  // Restoring via cookie or another tab must retain the current generation.
+  updateMeasurementAccount(subject ?? null, changed && !suppressBroadcast && (!source || previous !== null))
+  if (changed) {
     resetAuthSession()
   }
   scheduleRefresh(token, sharedDeadline)
@@ -72,6 +77,7 @@ export function clearToken(): void {
     clearTimeout(refreshTimer)
     refreshTimer = null
   }
+  updateMeasurementAccount(null, !suppressBroadcast)
   resetAuthSession()
   if (!suppressBroadcast) {
     authChannel?.postMessage({ type: 'logout' })
@@ -329,6 +335,8 @@ export function initVisibilityRefresh(): void {
  * Call once at app startup (main.tsx), before tryRestoreSession().
  */
 export function initAuthSync(): void {
+  initMeasurementSync()
+  if (DEV_AUTH) updateMeasurementAccount(parseJwtPayload(DEV_TOKEN)?.sub ?? null, false)
   if (DEV_AUTH || typeof BroadcastChannel === 'undefined') return
 
   authChannel = new BroadcastChannel('skadia-auth')

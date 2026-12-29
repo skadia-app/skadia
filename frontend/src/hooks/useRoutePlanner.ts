@@ -112,6 +112,7 @@ export function useRoutePlanner() {
     redoStep: planner.redoLabel,
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
+    capabilitiesPending: capabilities.isPending,
     elevationProfile,
     profile: {
       config: state.profileConfig,

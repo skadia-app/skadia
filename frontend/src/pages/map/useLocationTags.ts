@@ -50,6 +50,7 @@ function readActivityIds(e: DragEvent): string[] | null {
 }
 
 export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocationTags: boolean) {
+  const [dragging, setDragging] = useState(false)
   const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
   const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
   const snapClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -207,7 +208,9 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       // By dragstart the marker already reports the first moved position.
       const originalLngLat = { lng: tag.lng, lat: tag.lat }
 
+      marker.on('dragstart', () => setDragging(true))
       marker.on('dragend', () => {
+        setDragging(false)
         const { lat, lng } = marker.getLngLat()
 
         const nearby = findNearbyLocationTags(lat, lng, locationTagsRef.current, tag.id)[0]?.tag
@@ -263,6 +266,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     })
 
     return () => {
+      setDragging(false)
       clearSnapNow()
       locationTagMarkersRef.current.forEach(m => m.remove())
       locationTagMarkersRef.current = []
@@ -410,6 +414,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
   return {
     showIndoorAssign,
     setShowIndoorAssign,
+    dragging,
     picking: Boolean(newLocationPick),
     openNewTag,
     dialogOpen: Boolean(newTagPoint || newLocationPick?.dropLngLat || tagMergeDialog || selectedLocationTag),

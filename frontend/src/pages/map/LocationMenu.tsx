@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { Copy, ExternalLink, MapPinPlus, Pencil, Monitor } from 'lucide-react'
+import { Copy, ExternalLink, MapPinPlus, Pencil, Monitor, Ruler } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { computeInitialPopoverPosition } from '@/components/map/trackInspectorGeometry'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
@@ -60,9 +60,10 @@ interface Props {
   menu: RefObject<HTMLDivElement | null>
   close: () => void
   openNewTag: (point: MapCoordinates) => void
+  ruler?: { hasPoints: boolean; closed: boolean; measure: (point: MapCoordinates, replace: boolean) => void }
 }
 
-export function LocationMenu({ selection, menu, close, openNewTag }: Props) {
+export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Props) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const { panelRef, handleFocus, handleKeyDown } = useDialogFocus(close)
@@ -155,6 +156,30 @@ export function LocationMenu({ selection, menu, close, openNewTag }: Props) {
             </button>
           )}
           <div className="py-1">
+            {ruler &&
+              (ruler.hasPoints ? [false, true] : [true]).map(replace => (
+                <button
+                  type="button"
+                  key={String(replace)}
+                  className={action}
+                  onClick={() => {
+                    close()
+                    ruler.measure(point, replace)
+                  }}
+                >
+                  <Ruler aria-hidden="true" className="size-4 shrink-0" />
+                  {t(
+                    !ruler.hasPoints
+                      ? 'map.ruler.start'
+                      : replace
+                        ? 'map.ruler.replace'
+                        : ruler.closed
+                          ? 'map.ruler.openExtend'
+                          : 'map.ruler.extend',
+                  )}
+                </button>
+              ))}
+
             <button
               type="button"
               className={action}

@@ -11,7 +11,7 @@
  *  - Hover interactions on route line and markers
  */
 
-import { useEffect, useRef, useCallback, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useCallback, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment } from '@/api/routes'
@@ -83,6 +83,8 @@ export interface WaypointContextMenuEvent {
 }
 
 export interface UseRouteEditorOptions {
+  /** Keep drawing the route while another tool owns the map. */
+  paused?: boolean
   /** Called when the user right-clicks a waypoint marker. */
   onContextMenu?: (evt: WaypointContextMenuEvent) => void
 }
@@ -400,6 +402,7 @@ export function useRouteEditor(
   optionsRef.current = options
 
   const dragRef = useRef<PointDrag | null>(null)
+  const [isPressed, setPressed] = useState(false)
   // What is dragged and where it is. The planner only learns of it when it is dropped.
   const draggedRef = useRef<Dragged | null>(null)
   // Drives the animation loop without a render for each movement.
@@ -831,16 +834,10 @@ export function useRouteEditor(
   /** Puts a pressed point back to its place. Tells whether there was one; releasing it then does nothing. */
   const cancelDrag = useCallback(() => dragRef.current?.cancel() ?? false, [])
 
-  // ── Map interactions (click, drag, context menu) ──────────────────────────
+  // The layers belong to the draft, even while another tool handles gestures.
   useEffect(() => {
     const map = mapRef.current
-    if (!map) return
-
-    if (!active) {
-      removeLayers(map)
-      map.getCanvas().style.cursor = ''
-      return
-    }
+    if (!map || !active) return
 
     // Add layers — wait until map style is loaded
     const setupLayers = () => addLayers(map)
@@ -849,6 +846,33 @@ export function useRouteEditor(
     } else {
       map.once('style.load', setupLayers)
     }
+    return () => {
+      map.off('style.load', setupLayers)
+      removeLayers(map)
+    }
+  }, [active, mapRef, addLayers, removeLayers])
+
+  // ── Map interactions (click, drag, context menu) ──────────────────────────
+  const interactive = active && !options.paused
+  // The other tool may close while a button or finger is still down. The map
+  // can then send the click or context menu to the newly attached editor.
+  const awaitingPress = useRef(false)
+  useLayoutEffect(() => {
+    if (options.paused) awaitingPress.current = true
+  }, [options.paused])
+
+  // Release the cursor before the next tool sets its own in a layout effect.
+  useLayoutEffect(() => {
+    if (!interactive) return
+    return () => {
+      dragRef.current?.cancel()
+      if (mapRef.current) mapRef.current.getCanvas().style.cursor = ''
+    }
+  }, [interactive, mapRef])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !interactive) return
 
     // Set default cursor to crosshair when planner is active
     map.getCanvas().style.cursor = 'crosshair'
@@ -888,7 +912,18 @@ export function useRouteEditor(
       map.getCanvas().style.cursor = 'crosshair'
       return dragged
     }
+    const onMouseDown = (e: maplibregl.MapMouseEvent) => {
+      // A touch that ended after resuming can generate a whole mouse sequence.
+      if (!drag.isFromTouch(e)) awaitingPress.current = false
+    }
+    const onTouchStart = (e: maplibregl.MapTouchEvent) => {
+      if (e.originalEvent.targetTouches.length === 1) awaitingPress.current = false
+    }
+    map.on('mousedown', onMouseDown)
+    map.on('touchstart', onTouchStart)
     const drag = attachPointDrag<Handle>(map, {
+      canStartMouseDrag: () => !awaitingPress.current,
+      onPressChange: setPressed,
       pointAt: (at, touch) => {
         const point = pointHandleAt(map, plannerRef.current, at, touch)
         if (point) return { id: point.handle, lngLat: point.lngLat }
@@ -923,6 +958,7 @@ export function useRouteEditor(
         pushPlannerData(map, plannerRef.current)
       },
       onClick: (e, handle) => {
+        if (awaitingPress.current) return
         // A click on or close to a point adds no other one.
         const isAtPoint = handle && handle.kind !== 'newWaypoint'
         if (isPrimaryButton(e) && !isAtPoint) addPointAt(map, plannerRef.current, e)
@@ -933,12 +969,13 @@ export function useRouteEditor(
       },
     })
     dragRef.current = drag
+    const opensMenu = (e: maplibregl.MapMouseEvent) => !awaitingPress.current && drag.opensMenu(e)
 
     // ── Right-click on control point → delete ─────────────────────────────
     const onCpContextMenu = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
       e.preventDefault()
       // A waypoint takes precedence over a control point below it, as in a drag. One close by does not.
-      if (!drag.opensMenu(e) || map.queryRenderedFeatures(e.point, { layers: [LAYER_WP_CIRCLE] }).length > 0) return
+      if (!opensMenu(e) || map.queryRenderedFeatures(e.point, { layers: [LAYER_WP_CIRCLE] }).length > 0) return
       const features = e.features ?? map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
       if (features.length === 0) return
       const props = features[0].properties
@@ -954,7 +991,7 @@ export function useRouteEditor(
 
     // ── Right-click on route line → segment context menu (toggle offroad) ─
     const onSegmentContextMenu = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      if (!drag.opensMenu(e) || isOnPoint(e)) return
+      if (!opensMenu(e) || isOnPoint(e)) return
 
       const features = e.features ?? []
       if (features.length === 0) return
@@ -979,6 +1016,7 @@ export function useRouteEditor(
       btn.className =
         'text-sm px-3 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-left whitespace-nowrap cursor-pointer'
       btn.addEventListener('click', () => {
+        if (dragRef.current !== drag) return
         const key = { from: segFrom, to: segTo }
         // The segment may have changed while the menu was open.
         if (mode === 'routed') plannerRef.current.makeSegmentOffroad?.(key)
@@ -1001,7 +1039,7 @@ export function useRouteEditor(
     const onContextMenu = (e: maplibregl.MapMouseEvent) => {
       const { waypoints: wps } = plannerRef.current
       const nearestWp = nearestWaypoint(map, e.point, wps)
-      if (!nearestWp || !drag.opensMenu(e)) return
+      if (!nearestWp || !opensMenu(e)) return
 
       e.preventDefault()
       optionsRef.current.onContextMenu?.({
@@ -1013,6 +1051,8 @@ export function useRouteEditor(
     map.on('contextmenu', onContextMenu)
 
     return () => {
+      map.off('mousedown', onMouseDown)
+      map.off('touchstart', onTouchStart)
       drag.detach()
       dragRef.current = null
       for (const layer of hoverLayers) {
@@ -1025,10 +1065,8 @@ export function useRouteEditor(
       map.off('contextmenu', onContextMenu)
       segmentPopupRef.current?.remove()
       segmentPopupRef.current = null
-      removeLayers(map)
-      map.getCanvas().style.cursor = ''
     }
-  }, [active, mapRef, addLayers, removeLayers, t])
+  }, [interactive, mapRef, t])
 
-  return { isDragging: dragging !== null, cancelDrag }
+  return { isPressed, isDragging: dragging !== null, cancelDrag }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { refusalDetail, storeETagForPath } from '@/api/client'
@@ -178,7 +178,7 @@ export function useRouteSaving(
     [getState, getRevision, mutateAsync],
   )
 
-  const forceMigrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
+  const migrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
     const start = getState()
     const { editSession, loadedRoute, waypoints, segments } = start
     if (!loadedRoute) return null
@@ -221,5 +221,12 @@ export function useRouteSaving(
     return saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
   }, [getState, patch, saveRouteAsync, reportError, clearGroup, t])
 
-  return { saveRoute, saveRouteAsync, isSaving: isPending, forceMigrateAndSave }
+  // The explicit save starts before the mutation, while elevations and open legs are still pending.
+  const [migrations, setMigrations] = useState(0)
+  const forceMigrateAndSave = useCallback(() => {
+    setMigrations(count => count + 1)
+    return migrateAndSave().finally(() => setMigrations(count => count - 1))
+  }, [migrateAndSave])
+
+  return { saveRoute, saveRouteAsync, isSaving: isPending || migrations > 0, forceMigrateAndSave }
 }

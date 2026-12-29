@@ -50,3 +50,4 @@
 - Analyses — totals = Totaux et graphiques, load = Charge d’entraînement, records = Records personnels et fréquence cardiaque maximale, segments = Classements des segments, places = Sommets et lieux, heatmap = Heatmap, gear = Distance de l’équipement.
 - Origine des mesures — open recording = Enregistrement ouvert, combined = Combiné, selected at merge = Sélection lors de la fusion, saved GPS source = Source GPS enregistrée.
 - Menu du lieu — location tag = tag de lieu, pointer coordinates = Coordonnées du pointeur, map scale = Échelle de la carte.
+- Règle (carte) — ruler = règle, measurement = mesure, measurement point = point de mesure, leg = tronçon, straight line = à vol d’oiseau, along paths = par les chemins, bearing = direction, perimeter = périmètre, area (délimitée) = surface, elevation profile = profil d’altitude.
