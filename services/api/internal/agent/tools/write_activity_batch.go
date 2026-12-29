@@ -241,7 +241,7 @@ func afterTagAssignment(deps *WriteExecutionDeps, userID, tagID, mode string, ch
 		return nil
 	}
 	if mode == "add" && sync.BackfillAssignedTag != nil {
-		if err := appendAfterCommit(deps, func(context.Context) { sync.BackfillAssignedTag(userID, tagID, changed) }); err != nil {
+		if err := appendAfterCommit(deps, func(work context.Context) { sync.BackfillAssignedTag(work, userID, tagID, changed) }); err != nil {
 			return err
 		}
 	}

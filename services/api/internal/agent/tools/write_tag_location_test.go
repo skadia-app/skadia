@@ -316,7 +316,7 @@ func TestUpdateTagLocationHooks(t *testing.T) {
 			}
 			req := locationRequest(t, user, tag, tc.fields)
 			started := make(chan bool, 1)
-			env.Deps.StartTagLocationBackfill = func(u, id string) {
+			env.Deps.StartTagLocationBackfill = func(_ context.Context, u, id string) {
 				row, err := env.Deps.DB.GetTagByID(ctx, id, u)
 				started <- err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
 			}

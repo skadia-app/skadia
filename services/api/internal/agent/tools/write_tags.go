@@ -237,7 +237,8 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		if start == nil {
 			return nil, errors.New("tag location refresh is not configured")
 		}
-		if err := appendAfterCommit(deps, func(context.Context) { start(userID, in.TagID) }); err != nil {
+		tagID := tag.ID
+		if err := appendAfterCommit(deps, func(work context.Context) { start(work, userID, tagID) }); err != nil {
 			return nil, err
 		}
 	}

@@ -404,7 +404,7 @@ func TestAssignmentPostCommit(t *testing.T) {
 					}
 					return nil
 				},
-				BackfillAssignedTag: func(user, tag string, ids []string) {
+				BackfillAssignedTag: func(_ context.Context, user, tag string, ids []string) {
 					if user == f.user && tag == f.tag {
 						locations = ids
 					}

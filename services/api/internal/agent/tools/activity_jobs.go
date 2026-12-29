@@ -55,7 +55,7 @@ func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID s
 				sync = &activitysync.Reconciler{DB: db}
 			}
 			job := automation.RuleApplication{JobID: jobID, UserID: userID, IDs: work.ids, Rules: []model.AutomationRule{*work.rule}, Reconciler: sync}
-			job.Start()
+			job.Start(jobCtx)
 			return
 		}
 		work.refreshDerivedActivities(jobCtx, db, jobID, userID)

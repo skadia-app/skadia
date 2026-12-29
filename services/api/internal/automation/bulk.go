@@ -28,8 +28,8 @@ type RuleApplication struct {
 	Reconciler    *activitysync.Reconciler
 }
 
-func (job RuleApplication) Start() {
-	tasks.GoJob(job.JobID, func(ctx context.Context) {
+func (job RuleApplication) Start(parent context.Context) {
+	tasks.GoJobContext(parent, job.JobID, func(ctx context.Context) {
 		job.finish(ctx, ctx, job.run(ctx))
 	})
 }

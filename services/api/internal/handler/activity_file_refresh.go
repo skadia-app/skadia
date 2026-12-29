@@ -22,8 +22,8 @@ func (h *Handler) activitySync() *activitysync.Reconciler {
 // NewActivityReconciler shares the handler dependencies with other activity writers.
 func (h *Handler) NewActivityReconciler() *activitysync.Reconciler {
 	return &activitysync.Reconciler{
-		BackfillAssignedTag: func(userID, tagID string, ids []string) {
-			h.startLocationBackfill(userID, tagID, ids, false, nil)
+		BackfillAssignedTag: func(ctx context.Context, userID, tagID string, ids []string) {
+			h.backfillTagForAccount(ctx, userID, tagID, ids, false, nil)
 		},
 		DB:          h.DB,
 		ShadowFS:    h.ShadowFS,

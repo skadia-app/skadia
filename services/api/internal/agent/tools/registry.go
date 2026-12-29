@@ -171,7 +171,7 @@ type PreviewExecutionDeps struct {
 }
 
 type Deps struct {
-	StartTagLocationBackfill func(userID, tagID string)
+	StartTagLocationBackfill func(ctx context.Context, userID, tagID string)
 
 	DB                 *database.DB
 	Readonly           *pgxpool.Pool
