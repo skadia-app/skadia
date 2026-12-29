@@ -44,8 +44,8 @@ database_split='^Test[A-K]'
 # longest first. A package without an entry counts as one second. Update the
 # numbers when the run times of the three parts drift apart.
 rest_seconds='
-internal/osm 332
 internal/migrate 163
+internal/osm 160
 internal/importer 120
 cmd/api 54
 internal/strava 50
