@@ -15,7 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ignoreTTL is the fixed duration a self-written path stays in the ignore list.
@@ -59,7 +60,7 @@ var skipDirs = map[string]bool{
 // LibraryWatcher polls the local library directory for externally-added,
 // deleted, or moved files and reconciles them with the user_files registry.
 type LibraryWatcher struct {
-	pool        *pgxpool.Pool
+	db          *database.DB
 	basePath    string
 	interval    time.Duration
 	stateFile   string
@@ -81,10 +82,10 @@ type LibraryWatcher struct {
 }
 
 // NewLibraryWatcher creates a watcher for the local library directory.
-func NewLibraryWatcher(pool *pgxpool.Pool, basePath string, autoImport bool) *LibraryWatcher {
+func NewLibraryWatcher(db *database.DB, basePath string, autoImport bool) *LibraryWatcher {
 	cacheDir := filepath.Join(basePath, "_cache")
 	return &LibraryWatcher{
-		pool:         pool,
+		db:           db,
 		basePath:     basePath,
 		interval:     defaultInterval,
 		stateFile:    filepath.Join(cacheDir, "watcher_state.json"),
@@ -186,7 +187,7 @@ func (w *LibraryWatcher) poll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		w.scanUserDir(ctx, dirName, userID)
+		w.scanUserDir(dbaccount.As(ctx, userID), dirName, userID)
 	}
 
 	// Check pending sizes (files from previous cycles that need stability check).
@@ -392,7 +393,7 @@ func (w *LibraryWatcher) handleDeletedFile(_ context.Context, relPath string, re
 // from disk (same user, same hash). If so, updates the storage_path.
 // Scans ALL candidates and only selects the one whose old path is actually missing on disk.
 func (w *LibraryWatcher) detectMove(ctx context.Context, userID, newRelPath, hash string, size int64) (bool, error) {
-	rows, err := w.pool.Query(ctx,
+	rows, err := w.db.Pool.Query(ctx,
 		`SELECT id, storage_path FROM user_files
 		 WHERE user_id = $1 AND file_hash = $2 AND size_bytes = $3
 		   AND storage_backend = 'local' AND status = 'active'
@@ -426,7 +427,7 @@ func (w *LibraryWatcher) detectMove(ctx context.Context, userID, newRelPath, has
 			continue // Old file still exists — this is a copy, not a move.
 		}
 		// This candidate's old file is missing — this is the moved file.
-		_, err = w.pool.Exec(ctx,
+		_, err = w.db.Pool.Exec(ctx,
 			`UPDATE user_files SET storage_path = $1, updated_at = NOW()
 			 WHERE id = $2 AND user_id = $3`,
 			newRelPath, c.id, userID,
@@ -479,7 +480,7 @@ func (w *LibraryWatcher) registerExternalFile(ctx context.Context, relPath, user
 	contentType := DetectContentType(fileName, "", first512)
 	fileType := w.inferFileType(relPath)
 
-	_, err := w.pool.Exec(ctx,
+	_, err := w.db.Pool.Exec(ctx,
 		`INSERT INTO user_files (user_id, file_type, storage_backend, storage_path,
 			content_type, file_name, size_bytes, file_hash, status)
 		 VALUES ($1, $2, 'local', $3, $4, $5, $6, $7, 'active')
@@ -518,7 +519,7 @@ type registeredFile struct {
 
 // registeredFiles returns all active local files for a user, keyed by storage_path.
 func (w *LibraryWatcher) registeredFiles(ctx context.Context, userID string) (map[string]registeredFile, error) {
-	rows, err := w.pool.Query(ctx,
+	rows, err := w.db.Pool.Query(ctx,
 		`SELECT id, storage_path, size_bytes, file_hash
 		 FROM user_files
 		 WHERE user_id = $1 AND storage_backend = 'local' AND status = 'active'`,
@@ -543,22 +544,15 @@ func (w *LibraryWatcher) registeredFiles(ctx context.Context, userID string) (ma
 
 // listUserDirs returns a map of directory name -> user ID for all active users.
 func (w *LibraryWatcher) listUserDirs(ctx context.Context) (map[string]string, error) {
-	rows, err := w.pool.Query(ctx,
-		`SELECT id, COALESCE(library_dir_name, id::text) AS effective_dir FROM users WHERE is_active = true AND deleted_at IS NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	dirs := make(map[string]string)
-	for rows.Next() {
-		var id, effective string
-		if err := rows.Scan(&id, &effective); err != nil {
-			return nil, err
+	err := w.db.ForEachActiveUser(ctx, func(account context.Context, id string) error {
+		dir, err := ResolveLibraryDirName(account, w.db.Pool, id)
+		if err == nil {
+			dirs[dir] = id
 		}
-		dirs[effective] = id
-	}
-	return dirs, rows.Err()
+		return err
+	})
+	return dirs, err
 }
 
 // isIgnored checks if a path is in the self-write ignore list and not expired.
@@ -621,7 +615,7 @@ func (w *LibraryWatcher) checkPendingSizes(ctx context.Context, userDirs map[str
 			continue
 		}
 
-		w.handleNewFile(ctx, absPath, relPath, userID, info)
+		w.handleNewFile(dbaccount.As(ctx, userID), absPath, relPath, userID, info)
 	}
 }
 

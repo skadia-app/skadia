@@ -76,6 +76,11 @@ func (db *DB) ForEachUser(ctx context.Context, fn func(context.Context, string) 
 	return db.forSelectedUsers(ctx, dbaccount.Upkeep, "SELECT id FROM users WHERE deleted_at IS NULL", fn)
 }
 
+// ForEachActiveUser visits accounts eligible for a local library scan.
+func (db *DB) ForEachActiveUser(ctx context.Context, fn func(context.Context, string) error) error {
+	return db.forSelectedUsers(ctx, dbaccount.Upkeep, "SELECT id FROM users WHERE is_active AND deleted_at IS NULL", fn)
+}
+
 func (db *DB) forSelectedUsers(ctx context.Context, purpose dbaccount.Purpose, selection string, fn func(context.Context, string) error, args ...any) error {
 	return db.userPages(ctx, purpose, selection, func(users []string) error {
 		_, err := db.RunUserWork(ctx, users, func(account context.Context, id string) (bool, error) { return true, fn(account, id) })

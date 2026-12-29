@@ -57,7 +57,7 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 
 	// Library watcher (polling, local backend only)
 	if cfg.StorageBackend == "local" && cfg.LibrarySyncEnabled {
-		watcher := shadowfs.NewLibraryWatcher(db.Pool, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
+		watcher := shadowfs.NewLibraryWatcher(db, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
 		shutdown.Go("library-watcher", watcher.Run)
 	}
 }
