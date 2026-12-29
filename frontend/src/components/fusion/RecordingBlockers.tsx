@@ -3,53 +3,45 @@ import { Link } from 'react-router-dom'
 import type { RecordingCase } from '@/api/importWizard'
 import type { RecordingPreview } from '@/api/recordingGroups'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { deviceLabel } from '@/lib/deviceUtils'
-import { fmtTime } from '@/lib/format'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 const messageKey = {
   multisport_leg: ['recordingCards.blockedLeg', 'recordingCards.blockedLegUnknown'],
   fusion_source: ['recordingCards.blockedSource', 'recordingCards.blockedSourceUnknown'],
 } as const
 
-export function RecordingBlockers({ item }: { item: RecordingCase }) {
+export function groupBlockersByRecording(
+  recordings: RecordingPreview[],
+  blockers: RecordingCase['blockers'] | null | undefined,
+) {
+  const ids = new Set(recordings.map(recording => recording.id))
+  const grouped = new Map<string, RecordingCase['blockers']>()
+  for (const blocker of blockers ?? []) {
+    if (!ids.has(blocker.recording_id) || !messageKey[blocker.reason]) continue
+    const group = grouped.get(blocker.recording_id)
+    if (group) group.push(blocker)
+    else grouped.set(blocker.recording_id, [blocker])
+  }
+  return grouped
+}
+
+export function RecordingBlockers({
+  recording,
+  blockers,
+}: {
+  recording: RecordingPreview
+  blockers: RecordingCase['blockers']
+}) {
   const { t } = useTranslation()
-  const { formatDistanceCompact, formatElevation } = useUnitFormatters()
-  const recordings = item.sides.flatMap(side => side.recordings)
   const title = (activity: Parameters<typeof displayActivityTitle>[0]) =>
     displayActivityTitle(activity, t('common.untitled'))
-
-  const tileDetails = (r: RecordingPreview) => [
-    deviceLabel(r.recording_device_name ?? r.source_device, r.source, r.original_file_format),
-    Number.isFinite(Date.parse(r.started_at)) && fmtTime(r.started_at, r.timezone),
-    formatDistanceCompact(r.distance_m, 2),
-    formatElevation(r.elevation_gain_m),
-  ]
-  const labelWith = (r: RecordingPreview, count: number) => {
-    const details = tileDetails(r).slice(0, count).filter(Boolean)
-    return details.length ? `${title(r)} (${details.join(', ')})` : title(r)
-  }
-
-  // Several recordings often share a title. Add what their tiles show, at
-  // first device and start time, until only one tile fits.
-  function name(r: RecordingPreview) {
-    const unique = [0, 2, 3].find(count => {
-      const own = labelWith(r, count)
-      return recordings.every(other => other === r || labelWith(other, count) !== own)
-    })
-    return labelWith(r, unique ?? 4)
-  }
-
-  const messages = (item.blockers ?? []).flatMap(({ recording_id, reason, activity }) => {
-    const recording = recordings.find(r => r.id === recording_id)
+  const messages = blockers.map(({ reason, activity }) => {
     const keys = messageKey[reason]
-    if (!recording || !keys) return []
     return (
-      <p key={recording_id + ':' + activity?.id}>
+      <p key={reason + ':' + activity?.id}>
         <Trans
           i18nKey={keys[activity ? 0 : 1]}
           components={{
-            recording: <strong>{name(recording)}</strong>,
+            recording: <strong>{title(recording)}</strong>,
             target: activity ? (
               <Link
                 to={`/activities/${activity.id}`}
@@ -66,9 +58,6 @@ export function RecordingBlockers({ item }: { item: RecordingCase }) {
     )
   })
   return (
-    <div className="mb-2 space-y-1 text-sm">
-      {/* An older response names no recordings. */}
-      {messages.length ? messages : <p>{t('recordingCards.blocked')}</p>}
-    </div>
+    <div className="mt-2 space-y-1 border-t border-neutral-200 pt-2 text-sm dark:border-neutral-700">{messages}</div>
   )
 }

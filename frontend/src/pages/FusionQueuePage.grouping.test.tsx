@@ -619,7 +619,12 @@ describe('recording decisions', () => {
       }),
     )
     show()
-    expect(await screen.findByText(/^Ride \(Bike computer, \d/)).toBeInTheDocument()
+    const message = await screen.findByText(/gehört zu einer Multisport-Aktivität/)
+    const [first, second] = screen.getAllByRole('listitem')
+    expect(first).toHaveTextContent('Watch')
+    expect(first).not.toContainElement(message)
+    expect(second).toHaveTextContent('Bike computer')
+    expect(second).toContainElement(message)
   })
   it.each([
     ['distance', { distance_m: 31000 }, { distance_m: 42000 }, '42.00 km'],
@@ -635,11 +640,48 @@ describe('recording decisions', () => {
       }),
     )
     show()
-    const named = await screen.findByText(/^Ride \(Watch, \d/)
-    expect(named).toHaveTextContent(detail)
-    const tiles = screen.getAllByRole('listitem').filter(tile => tile.textContent?.includes(detail))
-    expect(tiles).toHaveLength(1)
+    const message = await screen.findByText(/gehört zu einer Multisport-Aktivität/)
+    const [firstTile, secondTile] = screen.getAllByRole('listitem')
+    expect(firstTile).not.toHaveTextContent(detail)
+    expect(firstTile).not.toContainElement(message)
+    expect(secondTile).toHaveTextContent(detail)
+    expect(secondTile).toContainElement(message)
   })
+  it('places the explanation inside the exact blocked tile even when both previews look identical', async () => {
+    const twin = (id: string) => recording(id, { title: 'Ride', recording_device_name: 'Watch', elevation_gain_m: 100 })
+    cases.mockResolvedValue(
+      queueOf({
+        ...decision(side(null, twin('a')), side(null, twin('b'))),
+        blocked: true,
+        blockers: [{ recording_id: 'b', reason: 'multisport_leg', activity: null }],
+      }),
+    )
+    show()
+    const reason = /gehört zu einer Multisport-Aktivität/
+    await screen.findByText(reason)
+    const tiles = screen.getAllByRole('listitem')
+    expect(tiles).toHaveLength(2)
+    const [first, second] = tiles
+    expect(within(first).queryByText(reason)).not.toBeInTheDocument()
+    expect(within(second).getByText(reason)).toBeInTheDocument()
+  })
+
+  it('associates the explanation with the right tile across two sides of a comparison', async () => {
+    cases.mockResolvedValue(
+      queueOf({
+        ...merge,
+        blocked: true,
+        blockers: [{ recording_id: 'd', reason: 'fusion_source', activity: null }],
+      }),
+    )
+    show()
+    const message = await screen.findByText(/wurde bereits mit anderen Aufnahmen zusammengeführt/)
+    const tiles = screen.getAllByRole('listitem')
+    expect(tiles).toHaveLength(4)
+    expect(tiles.filter(tile => tile.contains(message))).toEqual([tiles[3]])
+    expect(tiles[3]).toHaveTextContent('Recording d')
+  })
+
   it('names the recording and the reason without a link for an unavailable activity', async () => {
     cases.mockResolvedValue(
       queueOf({

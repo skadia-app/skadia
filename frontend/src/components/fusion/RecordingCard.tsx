@@ -12,6 +12,7 @@ import { fmtActivityDateShort, fmtDuration, fmtNumber, fmtTime, formatList } fro
 import { activitySportTuple, sportConflictTupleLabel } from '@/lib/sportConflict'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import QueueMiniMap from './QueueMiniMap'
+import { groupBlockersByRecording, RecordingBlockers } from './RecordingBlockers'
 
 type Comparison = RecordingCase | GroupOverview
 
@@ -80,7 +81,15 @@ function Summary({ value, count }: { value: Comparison; count: number }) {
   )
 }
 
-function Tile({ recording: r, index }: { recording: RecordingPreview; index: number }) {
+function Tile({
+  recording: r,
+  index,
+  blockers,
+}: {
+  recording: RecordingPreview
+  index: number
+  blockers?: RecordingCase['blockers']
+}) {
   const { t, i18n } = useTranslation()
   const lang = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
@@ -126,15 +135,24 @@ function Tile({ recording: r, index }: { recording: RecordingPreview; index: num
         )}
         {deviceLabel(r.recording_device_name ?? r.source_device, r.source, r.original_file_format) ?? '—'}
       </div>
+      {blockers && <RecordingBlockers recording={r} blockers={blockers} />}
     </li>
   )
 }
 
-function Tiles({ recordings, offset = 0 }: { recordings: RecordingPreview[]; offset?: number }) {
+function Tiles({
+  recordings,
+  offset = 0,
+  blockersByRecording,
+}: {
+  recordings: RecordingPreview[]
+  offset?: number
+  blockersByRecording?: ReturnType<typeof groupBlockersByRecording>
+}) {
   return (
     <ul className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
       {recordings.map((r, i) => (
-        <Tile key={r.id} recording={r} index={offset + i} />
+        <Tile key={r.id} recording={r} index={offset + i} blockers={blockersByRecording?.get(r.id)} />
       ))}
     </ul>
   )
@@ -147,6 +165,8 @@ export const RecordingComparison = memo(function RecordingComparison({ value }: 
     () => ('recordings' in value ? value.recordings : value.sides.flatMap(side => side.recordings)),
     [value],
   )
+  const blockersByRecording =
+    'blocked' in value && value.blocked ? groupBlockersByRecording(recordings, value.blockers) : undefined
   return (
     <div className="space-y-3">
       <Summary value={value} count={recordings.length} />
@@ -163,13 +183,19 @@ export const RecordingComparison = memo(function RecordingComparison({ value }: 
                   : t('workshopOperations.fusionQueue.groupBadge')}
               </Link>
             )}
-            <Tiles recordings={side.recordings} offset={i ? value.sides[0].recordings.length : 0} />
+            <Tiles
+              recordings={side.recordings}
+              offset={i ? value.sides[0].recordings.length : 0}
+              blockersByRecording={blockersByRecording}
+            />
           </div>
         ))
       ) : (
-        <Tiles recordings={recordings} />
+        <Tiles recordings={recordings} blockersByRecording={blockersByRecording} />
       )}
       <QueueMiniMap recordings={recordings} />
+      {/* An older response names no recordings. */}
+      {blockersByRecording?.size === 0 && <p className="text-sm">{t('recordingCards.blocked')}</p>}
     </div>
   )
 })
