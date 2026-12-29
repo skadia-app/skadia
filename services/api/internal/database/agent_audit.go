@@ -22,6 +22,23 @@ type AgentAuditRow struct {
 	CompletedAt  *time.Time
 }
 
+// BeginAuditSlot opens an account transaction. Callers that arbitrate a
+// claim or a pending decision keep the slot locked until the transaction ends.
+func (db *DB) BeginAuditSlot(ctx context.Context, userID, sessionID, toolCallID string, lock bool) (pgx.Tx, error) {
+	tx, err := beginUserTx(ctx, db.Pool, userID, pgx.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if lock {
+		key := userID + ":" + sessionID + ":" + toolCallID
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+			return nil, fmt.Errorf("lock audit slot: %w", err)
+		}
+	}
+	return tx, nil
+}
+
 func (db *DB) ClaimAuditSlot(ctx context.Context, tx pgx.Tx, row AgentAuditRow) (bool, *AgentAuditRow, error) {
 	if tx == nil {
 		return false, nil, fmt.Errorf("ClaimAuditSlot requires tx")

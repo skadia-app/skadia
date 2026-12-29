@@ -208,16 +208,8 @@ func (e *ExecutionEnvelope) beginPendingAuditTx(ctx context.Context, req ToolExe
 	if e == nil || e.Deps == nil || e.Deps.DB == nil || e.Deps.DB.Pool == nil {
 		return nil, nil, fmt.Errorf("database is not configured")
 	}
-	tx, err := e.Deps.DB.Pool.Begin(ctx)
+	tx, err := e.Deps.DB.BeginAuditSlot(ctx, req.UserID, req.SessionID, req.ToolCallID, true)
 	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", req.UserID); err != nil {
-		_ = tx.Rollback(ctx)
-		return nil, nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", req.UserID+":"+req.SessionID+":"+req.ToolCallID); err != nil {
-		_ = tx.Rollback(ctx)
 		return nil, nil, err
 	}
 	row, err := loadAuditSlot(ctx, tx, req.UserID, req.SessionID, req.ToolCallID)
