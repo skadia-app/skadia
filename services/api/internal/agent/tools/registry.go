@@ -160,6 +160,7 @@ type WriteExecutionDeps struct {
 	// AfterCommit work runs on its own once the action is recorded as executed.
 	// Its failures cannot change the outcome of the saved write.
 	AfterCommit *[]func(context.Context)
+	ruleJob     *ruleReservation
 }
 
 type PreviewExecutionDeps struct {

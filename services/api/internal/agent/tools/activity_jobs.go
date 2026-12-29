@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -22,31 +23,25 @@ const derivedRefreshJobType = "activity_derived_refresh"
 // A locked rule selects rule application. Otherwise only the requested
 // derived values are refreshed for the verified activities.
 type activityJob struct {
-	ids   []string
-	rule  *model.AutomationRule
-	scope map[string]bool
+	ids     []string
+	rule    *model.AutomationRule
+	ruleRef string // Preserve the spelling from the confirmed argument.
+	scope   map[string]bool
 }
 
 func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID string, work activityJob) (any, error) {
-	var jobID string
+	jobID := uuid.NewString()
 	if rule := work.rule; rule != nil {
-		name := fmt.Sprintf("Apply rule '%s'", rule.Name)
-		id, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, database.JobTypeApplyRule, &rule.ID, &name, int64(len(work.ids)))
-		if err != nil {
-			return nil, err
+		if deps.ruleJob != nil {
+			return nil, errors.New("rule application already scheduled")
 		}
-		if !created {
-			return nil, fmt.Errorf("rule apply already running: %s", id)
-		}
-		jobID = id
+		deps.ruleJob = &ruleReservation{id: jobID, ruleID: work.ruleRef, name: fmt.Sprintf("Apply rule '%s'", rule.Name), total: int64(len(work.ids))}
 	} else {
 		if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
 			return nil, err
 		} else if running {
 			return nil, errors.New("an activity refresh is already running; try again after it has finished")
 		}
-
-		jobID = uuid.NewString()
 	}
 	db, sync := deps.DB, deps.ActivitySync
 	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
@@ -105,5 +100,28 @@ func (work activityJob) refreshDerivedActivities(jobCtx context.Context, db *dat
 	if hasJobRow {
 		_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
 	}
+}
 
+// One reservation belongs to one attempt. The caller supplies the account
+// and transaction after the write has returned to account rights.
+type ruleReservation struct {
+	id, ruleID, name string
+	total            int64
+}
+
+func (r *ruleReservation) reserve(ctx context.Context, db *database.DB, tx pgx.Tx, owner string) error {
+	if r == nil {
+		return nil
+	}
+	id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, r.id, owner, database.JobTypeApplyRule, &r.ruleID, &r.name, r.total)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return fmt.Errorf("rule apply already running: %s", id)
+	}
+	if id != r.id {
+		return errors.New("unexpected rule application identifier")
+	}
+	return nil
 }

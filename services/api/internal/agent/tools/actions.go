@@ -559,17 +559,17 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	actionCtx := database.WithWorkshopActionState(ctx)
 	complete := func(tx pgx.Tx) (result any, pending savedActions, execErr, err error) {
 		defer tx.Rollback(context.WithoutCancel(ctx))
+		deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &pending.hooks}
 		execErr = e.Deps.DB.Accounts.InAgent(actionCtx, tx, func(call context.Context) error {
 			pending.call = call
 			var runErr error
-			result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
-				Deps:        e.Deps,
-				Tx:          tx,
-				AfterCommit: &pending.hooks,
-			}, row.UserID, req.Args)
+			result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, req.Args)
 			return runErr
 		})
 		if execErr != nil {
+			return nil, pending, execErr, nil
+		}
+		if execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID); execErr != nil {
 			return nil, pending, execErr, nil
 		}
 		// The write is done; a caller that left must not undo its record.

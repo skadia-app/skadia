@@ -319,7 +319,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule})
+	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule, ruleRef: args.RuleID})
 }
 
 func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
@@ -374,15 +374,25 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	if len(args.ActivityIDs) == 0 || len(args.ActivityIDs) > 5000 {
+	ids, err := checkedRefreshIDs(ctx, deps, userID, args.ActivityIDs)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: ids, scope: recomputeScopeSet(args.Scope)})
+}
+
+func checkedRefreshIDs(ctx context.Context, deps *WriteExecutionDeps, userID string, selection []string) ([]string, error) {
+	if len(selection) == 0 || len(selection) > 5000 {
 		return nil, fmt.Errorf("invalid activity selection")
 	}
-	for _, id := range args.ActivityIDs {
+	ids := make([]string, 0, len(selection))
+	for _, id := range selection {
 		if err := requireOwnedActivity(ctx, deps, id, userID); err != nil {
 			return nil, err
 		}
+		ids = append(ids, id)
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: args.ActivityIDs, scope: recomputeScopeSet(args.Scope)})
+	return ids, nil
 }
 
 func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
