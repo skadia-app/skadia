@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -319,9 +320,10 @@ func TestUpdateTagLocationHooks(t *testing.T) {
 			}
 			req := locationRequest(t, user, tag, tc.fields)
 			started := make(chan bool, 1)
-			env.Deps.StartTagLocationBackfill = func(_ context.Context, u, id string) {
-				row, err := env.Deps.DB.GetTagByID(ctx, id, u)
-				started <- err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
+			env.Deps.StartTagLocationBackfill = func(work context.Context, u, id string) {
+				owner, ok := dbaccount.Viewer(work)
+				row, err := env.Deps.DB.GetTagByID(work, id, u)
+				started <- ok && owner == u && err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
 			}
 			hooks := 0
 			tool, _ := env.Registry.Get("update_tag")

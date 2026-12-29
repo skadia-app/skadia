@@ -557,19 +557,20 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	// repeated: a write in tx was rolled back, and a workshop result from an
 	// earlier attempt of this call (including an unchanged no-op) is preserved.
 	actionCtx := database.WithWorkshopActionState(ctx)
-	complete := func(tx pgx.Tx) (result any, hooks []func(context.Context), execErr, err error) {
+	complete := func(tx pgx.Tx) (result any, pending savedActions, execErr, err error) {
 		defer tx.Rollback(context.WithoutCancel(ctx))
 		execErr = e.Deps.DB.Accounts.InAgent(actionCtx, tx, func(call context.Context) error {
+			pending.call = call
 			var runErr error
 			result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
 				Deps:        e.Deps,
 				Tx:          tx,
-				AfterCommit: &hooks,
+				AfterCommit: &pending.hooks,
 			}, row.UserID, req.Args)
 			return runErr
 		})
 		if execErr != nil {
-			return nil, hooks, execErr, nil
+			return nil, pending, execErr, nil
 		}
 		// The write is done; a caller that left must not undo its record.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
@@ -577,9 +578,9 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		if err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err == nil {
 			err = tx.Commit(ctx)
 		}
-		return result, hooks, nil, err
+		return result, pending, nil, err
 	}
-	result, hooks, execErr, err := complete(tx)
+	result, pending, execErr, err := complete(tx)
 	for attempt := 1; err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
 		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
 			continue
@@ -587,7 +588,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		if tx == nil {
 			return existing(auditRow)
 		}
-		result, hooks, execErr, err = complete(tx)
+		result, pending, execErr, err = complete(tx)
 	}
 	if execErr != nil {
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
@@ -596,12 +597,31 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if err != nil {
 		return nil, err
 	}
-	for _, hook := range hooks {
+	return result, pending.start(e.Deps.DB.Accounts, e.launchSaved)
+}
+
+type savedActions struct {
+	call  context.Context
+	hooks []func(context.Context)
+}
+
+func (a savedActions) start(accounts *dbaccount.Switch, launch func(func())) error {
+	if len(a.hooks) == 0 {
+		return nil
+	}
+	work, err := accounts.SavedWork(a.call)
+	if err != nil {
+		return err
+	}
+	if launch == nil {
+		launch = func(callback func()) { go callback() }
+	}
+	for _, hook := range a.hooks {
 		if hook != nil {
-			go hook(context.Background())
+			launch(func() { hook(work) })
 		}
 	}
-	return result, nil
+	return nil
 }
 
 func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row *database.AgentAuditRow, actionID string, caller CallerContext, source string, err error) error {

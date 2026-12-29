@@ -45,3 +45,16 @@ func (s *Switch) InAgent(ctx context.Context, tx pgx.Tx, fn func(context.Context
 	}
 	return state.runPart(ctx, tx, AsAgent(ctx), fn)
 }
+
+// SavedWork starts independent account work after a confirmed write commits.
+// Only the account travels across the boundary, never the request's values,
+// cancellation, link or administrator rights.
+func (s *Switch) SavedWork(call context.Context) (context.Context, error) {
+	i := wanted(call)
+	if s.Enabled() && (i.base != roleAgent || !i.agent || i.readOnly || i.system() || i.admin ||
+		i.err != nil || i.account == "" || i.account != i.origin) {
+		s.report("invalid work origin")
+		return nil, ErrInvalid
+	}
+	return As(context.Background(), i.account), nil
+}

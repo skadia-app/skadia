@@ -14,6 +14,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -27,6 +31,40 @@ func (calls locationWeatherCalls) FetchReadings(_ context.Context, reqs []enrich
 		return nil, errors.New("weather unavailable")
 	}
 	return []model.WeatherReading{{ReadingType: "single", RecordedAt: r.At, TempC: new(12.0)}}, nil
+}
+
+type accountWeatherCalls struct {
+	calls     locationWeatherCalls
+	db        *database.DB
+	owner     string
+	cancelled <-chan struct{}
+}
+
+func (w accountWeatherCalls) FetchReadings(ctx context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	select {
+	case <-w.cancelled:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	var role, db, owner string
+	if err := w.db.Pool.QueryRow(ctx, `SELECT current_user,current_database(),current_setting('app.current_user_id')`).Scan(&role, &db, &owner); err != nil {
+		return nil, err
+	}
+	if owner != w.owner || role != dbrole.ForDatabase("skadia_account", db) {
+		return nil, errors.New("unexpected backfill account")
+	}
+	return w.calls.FetchReadings(ctx, reqs)
+}
+
+func strictLocationHandler(t *testing.T, user string, calls locationWeatherCalls, request context.Context) *Handler {
+	t.Helper()
+	pool, sw := strict.Open(t)
+	db := &database.DB{Pool: pool, Accounts: sw}
+	if err := db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.ReadonlyPool.Close)
+	return &Handler{DB: db, Stage1Deps: &enrichment.Stage1Deps{Weather: accountWeatherCalls{calls, db, user, request.Done()}}}
 }
 
 func TestTagLocationRefreshFromAppAndChat(t *testing.T) {
@@ -59,7 +97,7 @@ func TestTagLocationRefreshFromAppAndChat(t *testing.T) {
 			} else {
 				chatCtx, cancel := context.WithCancel(ctx)
 				defer cancel()
-				result := changeLocationInChat(t, chatCtx, h, user, tag)
+				result := changeLocationInChat(t, chatCtx, strictLocationHandler(t, user, calls, chatCtx), user, tag)
 				cancel()
 				if result["status"] != "ok" || len(result) != 3 {
 					t.Fatalf("unexpected result: %v", result)
@@ -104,8 +142,9 @@ func changeLocationInChat(t *testing.T, ctx context.Context, h *Handler, user, t
 	settings.WriteEnabled = true
 	settings.AllowedWriteTools = []string{"update_tag"}
 	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
 	gateway := tools.NewGateway(reg, &tools.Deps{
-		DB: h.DB, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), StartTagLocationBackfill: h.StartTagLocationBackfill,
+		DB: h.DB, Readonly: h.DB.ReadonlyPool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), StartTagLocationBackfill: h.StartTagLocationBackfill,
 		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
 	})
 	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "location", ToolName: "update_tag", Args: json.RawMessage(`{"tag_id":"` + tag + `","fields":{"lat":20,"lng":10}}`)}
@@ -205,12 +244,17 @@ func TestAssignmentLocationAfterPreview(t *testing.T) {
 	}
 	reg := tools.NewRegistry()
 	reg.Register(tools.BulkTagActivitiesTool())
+	ctx = dbaccount.As(ctx, user)
+	chat, cancel := context.WithCancel(ctx)
+	defer cancel()
+	h = strictLocationHandler(t, user, calls, chat)
 	settings := agent.DefaultAccessSettings()
 	settings.WriteEnabled = true
 	settings.AllowedWriteTools = []string{"bulk_tag_activities"}
 	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
 	gateway := tools.NewGateway(reg, &tools.Deps{
-		DB: h.DB, Readonly: pool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), ActivitySync: h.NewActivityReconciler(),
+		DB: h.DB, Readonly: h.DB.ReadonlyPool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), ActivitySync: h.NewActivityReconciler(),
 		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
 	})
 	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities",
@@ -228,7 +272,6 @@ func TestAssignmentLocationAfterPreview(t *testing.T) {
 	if !confirm.ResolveForUser(ctx, user, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true}) {
 		t.Fatal("missing confirmation")
 	}
-	chat, cancel := context.WithCancel(ctx)
 	_, err = gateway.ExecuteConfirmedAction(chat, p.ActionID, user)
 	cancel()
 	if err != nil {

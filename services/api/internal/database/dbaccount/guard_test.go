@@ -71,7 +71,7 @@ func sourceUses(path string, src []byte) (string, error) {
 			switch e := n.(type) {
 			case *ast.SelectorExpr:
 				switch e.Sel.Name {
-				case "InAgent", "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
+				case "InAgent", "SavedWork", "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
 					add(e.Sel.Name)
 				}
 				if x, ok := e.X.(*ast.Ident); ok {

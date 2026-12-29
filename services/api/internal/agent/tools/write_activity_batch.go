@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -230,26 +231,25 @@ func executeAssignment(ctx context.Context, deps *WriteExecutionDeps, userID, ta
 }
 
 func afterTagAssignment(deps *WriteExecutionDeps, userID, tagID, mode string, changed, users []string) error {
-	if len(users) > 0 {
-		db := deps.DB
-		if err := appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, users...) }); err != nil {
-			return err
-		}
+	if err := startTagRechecksAfterCommit(deps, users); err != nil {
+		return err
 	}
 	sync := deps.ActivitySync
 	if sync == nil {
 		return nil
 	}
 	if mode == "add" && sync.BackfillAssignedTag != nil {
-		if err := appendAfterCommit(deps, func(work context.Context) { sync.BackfillAssignedTag(work, userID, tagID, changed) }); err != nil {
+		assigned := slices.Clone(changed)
+		if err := appendAfterCommit(deps, func(work context.Context) { sync.BackfillAssignedTag(work, userID, tagID, assigned) }); err != nil {
 			return err
 		}
 	}
 	if sync.RefreshFilePath == nil {
 		return nil
 	}
+	paths := slices.Clone(changed)
 	return appendAfterCommit(deps, func(ctx context.Context) {
-		for _, id := range changed {
+		for _, id := range paths {
 			if err := sync.RefreshFilePath(ctx, userID, id); err != nil {
 				slog.Warn("tag assignment: refresh file path failed", "activity_id", id, "reason", importdiag.LogReason(err))
 			}

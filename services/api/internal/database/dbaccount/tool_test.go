@@ -3,6 +3,7 @@ package dbaccount
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -204,6 +205,30 @@ func TestToolAccount(t *testing.T) {
 			_, err := s.ToolAccount(parent, id)
 			if (err != nil) != s.Enabled() {
 				t.Fatalf("mode %v, caller %+v: %v", mode, wanted(parent), err)
+			}
+		}
+		if s.off() && s.Reports() != 0 {
+			t.Fatal("diagnostics while disabled")
+		}
+	}
+}
+
+func TestSavedWork(t *testing.T) {
+	id := uuid.NewString()
+	type key struct{}
+	request, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, true))
+	own := WithLink(Authenticated(request, id, true, true), "sha256:"+strings.Repeat("a", 64))
+	call := AsAgent(own)
+	cancel()
+	for _, mode := range []Mode{Off, Report, Strict} {
+		s := NewSwitch(mode)
+		work, err := s.SavedWork(call)
+		if err != nil || work.Err() != nil || work.Value(key{}) != nil || wanted(work) != wanted(As(t.Context(), id)) {
+			t.Fatalf("mode %v did not produce fresh account work: %v", mode, err)
+		}
+		for _, bad := range []context.Context{own, AsGuest(call), AsReadOnly(call), System(call, Common), Setup(t.Context()), As(call, uuid.NewString()), t.Context()} {
+			if _, err := s.SavedWork(bad); (err != nil) != s.Enabled() {
+				t.Errorf("mode %v caller %+v: %v", mode, wanted(bad), err)
 			}
 		}
 		if s.off() && s.Reports() != 0 {

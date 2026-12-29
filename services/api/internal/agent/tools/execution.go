@@ -41,8 +41,9 @@ type PreparedConfirmation struct {
 }
 
 type ExecutionEnvelope struct {
-	Registry *Registry
-	Deps     *Deps
+	launchSaved func(func()) // nil starts a goroutine per callback.
+	Registry    *Registry
+	Deps        *Deps
 }
 
 func NewExecutionEnvelope(reg *Registry, deps *Deps) *ExecutionEnvelope {

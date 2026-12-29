@@ -238,3 +238,39 @@ func TestReaderRejectsWritesOnBothPools(t *testing.T) {
 		t.Fatal("missing local fallback")
 	}
 }
+
+func TestWorkAfterCommitOutlivesRequest(t *testing.T) {
+	db, owner := strictEnvelopeDB(t)
+	reg := NewRegistry()
+	done := make(chan error, 1)
+	start := make(chan struct{})
+	ctx, cancel := context.WithCancel(dbaccount.Authenticated(t.Context(), owner, true, true))
+	defer cancel()
+	reg.Register(testWriteTool("update_activity_title", func(_ context.Context, d *WriteExecutionDeps, user string, _ json.RawMessage) (any, error) {
+		return map[string]bool{"ok": true}, appendAfterCommit(d, func(work context.Context) {
+			<-start
+			done <- checkToolRole(work, d.DB.Pool, user, "skadia_account", false)
+		})
+	}))
+	g := NewGateway(reg, actionDeps(t, db, owner))
+	req := ToolExecutionRequest{UserID: owner, ToolName: "update_activity_title", ToolCallID: "once", SessionID: uuid.NewString(), Args: json.RawMessage(`{"id":"a"}`)}
+	if _, err := g.PrepareConfirmation(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, g.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+	_, err := g.ExecuteConfirmed(ctx, req)
+	cancel()
+	g.Deps.Access = grantedAccess()
+	close(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing work")
+	}
+}

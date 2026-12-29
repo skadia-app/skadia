@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -404,8 +405,8 @@ func TestAssignmentPostCommit(t *testing.T) {
 					}
 					return nil
 				},
-				BackfillAssignedTag: func(_ context.Context, user, tag string, ids []string) {
-					if user == f.user && tag == f.tag {
+				BackfillAssignedTag: func(work context.Context, user, tag string, ids []string) {
+					if owner, ok := dbaccount.Viewer(work); ok && owner == user && user == f.user && tag == f.tag {
 						locations = ids
 					}
 				},
@@ -416,6 +417,10 @@ func TestAssignmentPostCommit(t *testing.T) {
 			hooks := 0
 			tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, user string, args json.RawMessage) (any, error) {
 				got, err := write(ctx, d, user, args)
+				// Mutating the returned list must not redirect either saved callback.
+				if err == nil {
+					got.(map[string]any)["affected_ids"].([]string)[0] = f.a
+				}
 				hooks = len(*d.AfterCommit)
 				for i, hook := range *d.AfterCommit {
 					(*d.AfterCommit)[i] = func(post context.Context) { hook(post); done <- struct{}{} }

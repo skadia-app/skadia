@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -287,7 +288,8 @@ func startTagRechecksAfterCommit(deps *WriteExecutionDeps, users []string) error
 		return nil
 	}
 	db := deps.DB
-	return appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, users...) })
+	targets := slices.Clone(users)
+	return appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, targets...) })
 }
 
 func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {

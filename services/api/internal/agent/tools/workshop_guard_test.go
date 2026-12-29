@@ -170,8 +170,28 @@ func TestWorkshopAssistantCompletesActionOnce(t *testing.T) {
 	}()
 	for _, call := range []string{"first", "second"} {
 		envelope, req := confirmedGearWrite(t, fx, "add_gear_component", call, `{"gear_id":"`+fx.gearID+`","name":"`+call+`","type":"chain"}`)
+		tool, _ := envelope.Registry.Get(req.ToolName)
+		write := tool.ExecuteWrite
+		attempts := 0
+		finished := make(chan int, 3)
+		tool.ExecuteWrite = func(c context.Context, d *WriteExecutionDeps, id string, args json.RawMessage) (any, error) {
+			attempts++
+			n := attempts
+			if err := appendAfterCommit(d, func(context.Context) { finished <- n }); err != nil {
+				return nil, err
+			}
+			return write(c, d, id, args)
+		}
 		if _, err := envelope.ExecuteConfirmed(ctx, req); err != nil {
 			t.Fatalf("%s action: %v", call, err)
+		}
+		select {
+		case n := <-finished:
+			if n != attempts {
+				t.Fatalf("started callbacks of rolled back attempt %d", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing callback")
 		}
 	}
 	var attempts int
