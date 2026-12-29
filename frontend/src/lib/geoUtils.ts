@@ -1,3 +1,4 @@
+import type { MapArea } from '@/lib/mapLayerArea'
 import type { Tag } from '@/api/tags'
 
 export const EARTH_RADIUS_M = 6_371_000
@@ -99,6 +100,21 @@ export function pointInPolygon(pt: [number, number], ring: [number, number][]): 
     if (intersect) inside = !inside
   }
   return inside
+}
+
+export function drawingBounds(points: GeoJSON.Position[]): MapArea | null {
+  if (!points.length) return null
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity
+  for (const [lng, lat] of points) {
+    west = Math.min(west, lng)
+    east = Math.max(east, lng)
+    south = Math.min(south, lat)
+    north = Math.max(north, lat)
+  }
+  return [west, south, east, north]
 }
 
 /**

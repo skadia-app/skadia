@@ -1,5 +1,5 @@
 import type { RouteElevationPoint, RouteSegment, RouteWaypoint } from '@/api/routes'
-import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { cumulativeDistancesM, drawingBounds } from '@/lib/geoUtils'
 import { segmentsInWaypointOrder } from './geometry'
 import { locateDistance, placeSegments, segmentCoordinates, vertexDistancesM, type PlacedSegment } from './routeAxis'
 
@@ -81,13 +81,7 @@ export function boundsOfRange(
     ...line.coords.filter((_, i) => line.distancesM[i] > fromM && line.distancesM[i] < toM),
     positionAtDistance(line, toM),
   ]
-  const bounds: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity]
-  for (const [lng, lat] of positions) {
-    bounds[0] = Math.min(bounds[0], lng)
-    bounds[1] = Math.min(bounds[1], lat)
-    bounds[2] = Math.max(bounds[2], lng)
-    bounds[3] = Math.max(bounds[3], lat)
-  }
+  const bounds = drawingBounds(positions)!
   // The map would zoom in as far as it can on a single point.
   return bounds[0] === bounds[2] && bounds[1] === bounds[3] ? null : bounds
 }

@@ -1,3 +1,4 @@
+import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -124,7 +125,7 @@ function SportIcon({
 // ── Mini route preview (simplified SVG polyline) ──────────────────────────────
 
 function RouteMiniMap({ geojson, className }: { geojson?: string; className?: string }) {
-  const points = useMemo(() => {
+  const sketch = useMemo(() => {
     if (!geojson) return null
     try {
       const parsed = JSON.parse(geojson) as {
@@ -139,35 +140,28 @@ function RouteMiniMap({ geojson, className }: { geojson?: string; className?: st
         const ls = parsed.geometries.find(g => g.type === 'LineString')
         coords = ls?.coordinates ?? null
       }
-      if (!coords || coords.length < 2) return null
-
-      // Normalize to SVG viewBox [0,100]x[0,100]
-      const lons = coords.map(c => c[0])
-      const lats = coords.map(c => c[1])
-      const minLon = Math.min(...lons)
-      const maxLon = Math.max(...lons)
-      const minLat = Math.min(...lats)
-      const maxLat = Math.max(...lats)
-      const rangeX = maxLon - minLon || 1
-      const rangeY = maxLat - minLat || 1
-
-      // Uniformly subsample for performance (max 150 points)
-      const step = Math.max(1, Math.floor(coords.length / 150))
-      const sampled = coords.filter((_, i) => i % step === 0 || i === coords!.length - 1)
-
-      return sampled
-        .map(c => {
-          const x = ((c[0] - minLon) / rangeX) * 90 + 5
-          const y = 95 - ((c[1] - minLat) / rangeY) * 90
-          return `${x.toFixed(1)},${y.toFixed(1)}`
-        })
-        .join(' ')
+      if (
+        !Array.isArray(coords) ||
+        coords.length < 2 ||
+        !coords.every(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+      )
+        return null
+      return (
+        <RouteSketch
+          lines={[{ coordinates: coords, color: 'currentColor' }]}
+          width={100}
+          height={100}
+          padding={5}
+          strokeWidth={2.5}
+          sampleSize={150}
+        />
+      )
     } catch {
       return null
     }
   }, [geojson])
 
-  if (!points) {
+  if (!sketch) {
     return (
       <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 rounded ${className ?? ''}`}>
         <svg
@@ -188,18 +182,10 @@ function RouteMiniMap({ geojson, className }: { geojson?: string; className?: st
   }
 
   return (
-    <div className={`bg-neutral-100 dark:bg-neutral-800 rounded overflow-hidden ${className ?? ''}`}>
-      <svg viewBox="0 0 100 100" className="w-full h-full" preserveAspectRatio="xMidYMid meet">
-        <polyline
-          points={points}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="text-accent-DEFAULT"
-        />
-      </svg>
+    <div
+      className={`bg-neutral-100 dark:bg-neutral-800 rounded overflow-hidden text-accent-DEFAULT ${className ?? ''}`}
+    >
+      {sketch}
     </div>
   )
 }
