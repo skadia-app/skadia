@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
@@ -66,6 +67,7 @@ func (s *Service) Run(ctx context.Context) {
 // What cannot be read stays as it is. It returns how many values
 // could not be updated, which is no reason to run again and again.
 func (s *Service) runOnce(ctx context.Context) (int, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Rekey)
 	lock, err := dbutil.WaitSessionLock(ctx, s.pool, LockKey, "reencrypt credentials", s.wait)
 	if err != nil {
 		return 0, err
