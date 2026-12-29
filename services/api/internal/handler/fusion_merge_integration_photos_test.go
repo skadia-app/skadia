@@ -269,6 +269,12 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 // assertion at "P_A.source_activity_id = A after M2 merge" would fail — which
 // is the regression the test is guarding against.
 func TestTransitiveFusionPhotoRestore(t *testing.T) {
+	forBothFusionKinds(t, testTransitiveFusionPhotoRestore)
+}
+
+// Within a group the sources are not hidden: they stay members of it, so only
+// their memberships say that they are part of a result.
+func testTransitiveFusionPhotoRestore(t *testing.T, grouped bool) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -347,39 +353,33 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	// ── Step 1: Fuse A + B → M1 ───────────────────────────────────────────────
 
 	h := &Handler{DB: db}
+	var group string
+	if grouped {
+		group = mergeTestGroup(t, db, userID, []string{actA, actB, actC})
+	}
 
-	fuse := func(t *testing.T, sources []string, fieldMap string) string {
+	fuse := func(first, second string) string {
 		t.Helper()
-		srcJSON := "["
-		for i, s := range sources {
-			if i > 0 {
-				srcJSON += ","
-			}
-			srcJSON += fmt.Sprintf("%q", s)
+		if grouped {
+			return mergeWithinGroup(t, h, userID, group, first, second)
 		}
-		srcJSON += "]"
-		reqBody := fmt.Sprintf(`{"sources":%s,"field_map":%s,"tags_merge":false}`, srcJSON, fieldMap)
-		httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-			strings.NewReader(reqBody))
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq = httpReq.WithContext(
-			context.WithValue(httpReq.Context(), middleware.UserIDKey, userID),
-		)
-		rr := httptest.NewRecorder()
-		h.FusionMerge(rr, httpReq)
-		if rr.Code != http.StatusCreated {
-			t.Fatalf("FusionMerge: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
+		id := insertMinimalActivity(t, db, userID)
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var resp struct {
-			ID string `json:"id"`
+		defer tx.Rollback(ctx) //nolint:errcheck
+		sources := []string{first, second}
+		if err := copyRelatedTablesUnion(ctx, tx, id, sources, first, userID); err != nil {
+			t.Fatal(err)
 		}
-		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-			t.Fatalf("decode response: %v", err)
+		if err := legacyFusionLinks(t, tx, userID, id, hrAndPowerFields(sources), sources); err != nil {
+			t.Fatal(err)
 		}
-		if resp.ID == "" {
-			t.Fatal("response missing id")
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
 		}
-		return resp.ID
+		return id
 	}
 
 	revertActivity := func(t *testing.T, mergedID string) {
@@ -402,8 +402,7 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	}
 
 	// Fuse A + B using hr from A and power from B.
-	m1ID := fuse(t, []string{actA, actB},
-		fmt.Sprintf(`{"hr":%q,"power":%q}`, actA, actB))
+	m1ID := fuse(actA, actB)
 	t.Logf("A+B → M1=%s", m1ID)
 
 	// Assertions after M1 creation:
@@ -448,8 +447,7 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 
 	// ── Step 2: Fuse M1 + C → M2 ──────────────────────────────────────────────
 
-	m2ID := fuse(t, []string{m1ID, actC},
-		fmt.Sprintf(`{"hr":%q,"power":%q}`, m1ID, actC))
+	m2ID := fuse(m1ID, actC)
 	t.Logf("M1+C → M2=%s", m2ID)
 
 	// Assertions after M2 creation:
@@ -579,12 +577,14 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	).Scan(&aParentID); err != nil {
 		t.Fatalf("check A parent_id after revert(M2): %v", err)
 	}
-	if aParentID == nil || *aParentID != m1ID {
-		t.Logf("FINDING #8 NOTE: expected A.parent_id = M1 after revert(M2) (A is hidden under M1), "+
-			"but got parent_id = %v — state may differ from expected inconsistency", aParentID)
-	} else {
-		t.Logf("FINDING #8 DOCUMENTED: A.parent_id = M1 after revert(M2); " +
-			"P_A is restored to A but A remains hidden — inconsistency documented, not a crash")
+	if !grouped && (aParentID == nil || *aParentID != m1ID) {
+		t.Fatalf("after revert(M2): A should still be hidden under M1, got %v", aParentID)
+	}
+	var aStillSource bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE merged_id = $1 AND source_id = $2)`, m1ID, actA,
+	).Scan(&aStillSource); err != nil || !aStillSource || grouped && aParentID != nil {
+		t.Fatalf("after revert(M2): A source of M1 = %v, parent %v, %v", aStillSource, aParentID, err)
 	}
 
 	// ── Step 4: Revert M1 ─────────────────────────────────────────────────────
@@ -629,6 +629,10 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	}
 	if m1Exists {
 		t.Errorf("after revert(M1): M1 still exists — should have been deleted")
+	}
+
+	if grouped {
+		expectPlainGroup(t, pool, group, actA, actB, actC)
 	}
 
 	t.Logf("Transitive fusion photo restore: A=%d photos, B=%d photos, C=%d photos — OK",

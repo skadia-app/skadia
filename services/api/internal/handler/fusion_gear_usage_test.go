@@ -200,9 +200,49 @@ func TestFusionMergeKeepsSecondaryGear(t *testing.T) {
 	}
 }
 
-// Ad-hoc fusion retains source assignments for undo, but hidden sources must
-// stop contributing to every gear they used, including non-primary gear.
-func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
+// Keep the original gear assignments on legacy sources and inherit them
+// on the result, so deletion and undo exercise both sets of assignments.
+func seedLegacyGearFusion(t *testing.T, db *database.DB, owner string, sources []string, gearSource *string) string {
+	t.Helper()
+	ctx := t.Context()
+	acts := map[string]*model.Activity{}
+	for _, id := range sources {
+		a, err := db.GetActivity(ctx, id)
+		if err != nil || a == nil {
+			t.Fatalf("load source %s: %v", id, err)
+		}
+		acts[id] = a
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	merged, err := createMergedActivity(ctx, tx, acts[sources[0]])
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := applyFusionGear(ctx, tx, fusionFinalizeParams{userID: owner, merged: merged, metadataSourceID: sources[0], allSourceIDs: sources, activities: acts, gearSource: gearSource})
+	if err != nil || len(warnings) > 0 {
+		t.Fatalf("seed gear: %v %v", warnings, err)
+	}
+	if err := legacyFusionLinks(t, tx, owner, merged.ID, hrAndPowerFields(sources), sources); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RefreshGearUsageForActivityVisibilityChange(ctx, append([]string{merged.ID}, sources...), owner); err != nil {
+		t.Fatal(err)
+	}
+	db.StartCountingRefresh(ctx, owner)
+	return merged.ID
+}
+
+// A fusion retains source assignments for undo, but its sources must stop
+// contributing to every gear they used, including non-primary gear. Older
+// fusions hide their sources under the result.
+func TestFusionGearUsageAndRevert(t *testing.T) {
 	pool := fusionGearUsageTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}
 	for _, choice := range []string{"omitted", "metadata", "other", "reassigned_result", "delete_keep_sources", "delete_keep_sources_failure", "revert_delete_failure", "canceled_after_commit", "multisport_revert", "multisport_delete_keep_sources"} {
@@ -290,15 +330,14 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 				gearSource = &other
 				selected, unselected = gearB, gearA
 			}
-			body := fusionGearUsageJSON(t, FusionMergeRequest{
-				Sources: sources, FieldMap: map[string]string{"hr": meta}, GearSource: gearSource,
-			})
-			mergeHandler, mergeCtx := h, ctx
+			var response fusionMergeResponse
+			rr := httptest.NewRecorder()
 			if choice == "canceled_after_commit" {
-				var cancel context.CancelFunc
-				mergeCtx, cancel = context.WithCancel(ctx)
+				group := mergeTestGroup(t, h.DB, user, sources)
+				body := fusionGearUsageJSON(t, FusionMergeRequest{GroupID: &group, Sources: sources, FieldMap: map[string]string{"hr": meta}})
+				mergeCtx, cancel := context.WithCancel(ctx)
 				defer cancel()
-				mergeHandler = &Handler{DB: &database.DB{Pool: pool}}
+				mergeHandler := &Handler{DB: h.DB}
 				mergeHandler.TxFactory = func(txCtx context.Context) (pgx.Tx, error) {
 					tx, err := pool.Begin(txCtx)
 					if err != nil {
@@ -306,22 +345,12 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 					}
 					return cancelOnFusionCommitTx{Tx: tx, cancel: cancel}, nil
 				}
-			}
-			rr := httptest.NewRecorder()
-			mergeHandler.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(mergeCtx, user, false),
-				http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body)))
-			if choice == "canceled_after_commit" && !errors.Is(mergeCtx.Err(), context.Canceled) {
-				t.Fatal("real merge commit did not cancel its request")
-			}
-			if rr.Code != http.StatusCreated {
-				t.Fatalf("merge: %d %s", rr.Code, rr.Body.String())
-			}
-			var response fusionMergeResponse
-			if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
-				t.Fatal(err)
-			}
-			if len(response.Warnings) != 0 {
-				t.Fatalf("merge warnings: %v", response.Warnings)
+				mergeHandler.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(mergeCtx, user, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body)))
+				if !errors.Is(mergeCtx.Err(), context.Canceled) || rr.Code != http.StatusCreated || json.Unmarshal(rr.Body.Bytes(), &response) != nil || len(response.Warnings) != 0 {
+					t.Fatalf("merge with cancellation on commit: %d %s, %v", rr.Code, rr.Body, mergeCtx.Err())
+				}
+			} else {
+				response.ID = seedLegacyGearFusion(t, h.DB, user, sources, gearSource)
 			}
 			var assignedPrimary string
 			if err := pool.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
@@ -457,6 +486,27 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 				WHERE user_id = $1 AND activity_id = $2`, user, response.ID).Scan(&remainingResultAssignments); err != nil || remainingResultAssignments != 0 {
 				t.Fatalf("deleted result assignments = %d, err = %v; want 0", remainingResultAssignments, err)
 			}
+			if choice == "canceled_after_commit" {
+				// The sources are still grouped after the undo, so only the
+				// primary counts until the group is dissolved.
+				group, err := h.DB.GetRecordingGroupForActivity(ctx, meta)
+				if err != nil || group == nil || group.PrimaryActivityID == nil {
+					t.Fatalf("group of the sources after the undo: %+v, %v", group, err)
+				}
+				if *group.PrimaryActivityID == meta {
+					assertUsage(gearA, 1, 25000)
+					assertUsage(gearB, 0, 0)
+					assertUsage(accessory, 1, 12000)
+				} else {
+					assertUsage(gearA, 0, 0)
+					assertUsage(gearB, 1, 18000)
+					assertUsage(accessory, 0, 0)
+				}
+				if err := h.DB.DissolveRecordingGroup(ctx, user, group.ID); err != nil {
+					t.Fatal(err)
+				}
+				drainCountingRefresh(t, h, user)
+			}
 			assertUsage(gearA, 1, 25000)
 			assertUsage(gearB, 1, 18000)
 			assertUsage(accessory, 1, 12000)
@@ -473,7 +523,7 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 	}
 }
 
-func TestDeleteAdHocFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
+func TestDeleteLegacyFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
 	pool := fusionGearUsageTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}
 	userID := insertFusionGearUsageUser(t, pool)
@@ -502,13 +552,12 @@ func TestDeleteAdHocFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
 			t.Fatalf("read leg gear totals: %v", err)
 		}
 		if count != wantCount || distance != wantDistance {
-			t.Fatalf("ad-hoc source leg gear usage = (%d, %.0f), want (%d, %.0f)", count, distance, wantCount, wantDistance)
+			t.Fatalf("hidden source leg gear usage = (%d, %.0f), want (%d, %.0f)", count, distance, wantCount, wantDistance)
 		}
 	}
 
 	router := chi.NewRouter()
 	router.Post("/api/v1/activities/group", h.GroupActivities)
-	router.Post("/api/v1/fusion-merge", h.FusionMerge)
 	router.Delete("/api/v1/activities/{id}", h.DeleteActivity)
 	ownerCtx := fusionGearUsageContext(ctx, userID, false)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
@@ -531,23 +580,18 @@ func TestDeleteAdHocFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
 	}
 	assertUsage(1, 25000)
 
-	merge := request(http.MethodPost, "/api/v1/fusion-merge", fusionGearUsageJSON(t, FusionMergeRequest{
-		Sources: []string{otherSource, parent.ID}, FieldMap: map[string]string{"hr": otherSource},
-	}))
-	if merge.Code != http.StatusCreated {
-		t.Fatalf("fuse whole multisport recording: status = %d, body = %s", merge.Code, merge.Body.String())
-	}
-	var result fusionMergeResponse
-	if err := json.Unmarshal(merge.Body.Bytes(), &result); err != nil || result.ID == "" || len(result.Warnings) != 0 {
-		t.Fatalf("invalid fusion response: %+v, err = %v", result, err)
+	resultID := insertFusionGearUsageActivity(t, h.DB, userID)
+	seedLegacyFusion(t, h.DB, userID, resultID, otherSource, parent.ID)
+	if _, err := h.DB.RefreshGearUsageForActivityVisibilityChange(ctx, []string{resultID, otherSource, parent.ID}, userID); err != nil {
+		t.Fatal(err)
 	}
 	var hiddenNonSecondarySource bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM activities a JOIN activity_fusion_memberships fm
 		ON fm.source_id = a.id AND fm.user_id = a.user_id
 		WHERE a.id = $1 AND a.user_id = $2 AND a.parent_id = $3 AND fm.merged_id = $3 AND NOT a.is_group_secondary)`,
-		parent.ID, userID, result.ID).Scan(&hiddenNonSecondarySource); err != nil || !hiddenNonSecondarySource {
-		t.Fatalf("parent is hidden ad-hoc source rather than group secondary = %t, err = %v", hiddenNonSecondarySource, err)
+		parent.ID, userID, resultID).Scan(&hiddenNonSecondarySource); err != nil || !hiddenNonSecondarySource {
+		t.Fatalf("parent is hidden fusion source rather than group secondary = %t, err = %v", hiddenNonSecondarySource, err)
 	}
 	assertUsage(0, 0)
 
@@ -560,7 +604,7 @@ func TestDeleteAdHocFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2),
 		EXISTS (SELECT 1 FROM activities WHERE id = $3 AND user_id = $2),
 		(SELECT count(*) FROM activities WHERE user_id = $2 AND id = ANY($4::uuid[]) AND parent_id IS NULL AND NOT is_group_secondary)`,
-		parent.ID, userID, result.ID, legs).Scan(&parentExists, &resultExists, &retained); err != nil || parentExists || !resultExists || retained != len(legs) {
+		parent.ID, userID, resultID, legs).Scan(&parentExists, &resultExists, &retained); err != nil || parentExists || !resultExists || retained != len(legs) {
 		t.Fatalf("after parent-only delete: parent exists = %t, result exists = %t, visible detached legs = %d, err = %v", parentExists, resultExists, retained, err)
 	}
 	var assignments int

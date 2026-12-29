@@ -159,6 +159,12 @@ func TestFusionMerge_WithoutDecisionsChecksMergedStream(t *testing.T) {
 		t.Fatalf("merged distance not checked: algorithm %v verdict %v", algo, verdict)
 	}
 
+}
+
+func TestLegacyFusionSourcesDoNotChangeMergedTotals(t *testing.T) {
+	e := newWTEnv(t)
+	gpsSrc, hrSrc, merged := e.activity(), e.fvHRSource(), e.activity()
+	seedLegacyFusion(t, e.db, e.user, merged, gpsSrc, hrSrc)
 	// The sources hidden under the merged activity (legacy fusion, parent_id)
 	// are not multisport children: the merged activity stays governed by the
 	// write path and is not re-aggregated from its sources.
@@ -272,50 +278,48 @@ func TestFusionMerge_GroupModeRechecksOtherMembers(t *testing.T) {
 	e.fvWaitSourceUnavailable(other)
 }
 
-// An ad-hoc fusion takes its sources out of their recording group: the
-// members that stay are re-checked, and one whose group source was a
-// fusion source falls back to its file value.
-func TestFusionMerge_AdHocModeRechecksRemainingMembers(t *testing.T) {
+// Members that stay when recordings leave their group are checked again: a peer
+// that loses its chosen source falls back to its own file. Legs of a multisport
+// activity that older data kept in a group leave it this way.
+func TestGroupPeersRecheckWhenSourcesLeave(t *testing.T) {
 	e := newWTEnv(t)
-	gpsSrc := e.activity()
-	hrSrc := e.fvHRSource()
-	other := e.activity()
-	keep := e.activity()
+	gpsSrc, hrSrc, other, keep := e.activity(), e.fvHRSource(), e.activity(), e.activity()
 	e.fvGroup(gpsSrc, hrSrc, other, keep)
 	e.fvGroupDistanceDecision(other, gpsSrc)
-
-	body := mustJSON(FusionMergeRequest{
-		Sources:  []string{gpsSrc, hrSrc},
-		FieldMap: map[string]string{"gps": gpsSrc, "hr": hrSrc},
-	})
-	req := httptest.NewRequest(http.MethodPost, "/fusion-merge", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.user))
-	rr := httptest.NewRecorder()
-	e.h.FusionMerge(rr, req)
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge = %d: %s", rr.Code, rr.Body.String())
+	parent := e.activity()
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(e.ctx) //nolint:errcheck
+	legs := []string{gpsSrc, hrSrc}
+	// The guard against legs in a group checks at commit, after the release.
+	if _, err := tx.Exec(e.ctx, `UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`, parent, legs); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := database.ReleaseMultisportLegsFromGroupsTx(e.ctx, tx, legs); err != nil || released != 2 {
+		t.Fatalf("released %d legs, %v", released, err)
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
 	}
 	var queued bool
 	if err := e.pool.QueryRow(e.ctx, `
 		SELECT recheck_totals FROM activity_derived_recompute_queue WHERE activity_id = $1`, other).Scan(&queued); err != nil || !queued {
 		t.Fatalf("remaining member not queued for a re-check: %v, %v", queued, err)
 	}
-	drainQueuedRecompute(e.t, e.ctx, e.h, e.user)
-	var reason *string
-	if err := e.pool.QueryRow(e.ctx, `
-		SELECT reason_code FROM activity_value_decisions
-		WHERE activity_id = $1 AND metric = 'distance'`, other).Scan(&reason); err != nil {
-		t.Fatalf("read decision: %v", err)
-	}
-	if reason == nil || *reason != "source_unavailable" {
-		t.Fatalf("remaining member not re-checked: reason %v", reason)
+	drainQueuedRecompute(t, e.ctx, e.h, e.user)
+	// The recording still exists, so the unavailable choice keeps its ID.
+	var reason, source *string
+	if err := e.pool.QueryRow(e.ctx, `SELECT reason_code, source_activity_id::text FROM activity_value_decisions WHERE activity_id=$1 AND metric='distance'`, other).Scan(&reason, &source); err != nil || reason == nil || *reason != "source_unavailable" || source == nil || *source != gpsSrc {
+		t.Fatalf("unavailable source: reason %v, source %v, err %v", reason, source, err)
 	}
 }
 
 func TestRevertFusion_RechecksDependentsOfFusionResult(t *testing.T) {
 	e := newWTEnv(t)
-	merged := e.fuse(e.activity(), e.fvHRSource())
+	merged := e.activity()
+	seedLegacyFusion(t, e.db, e.user, merged, e.activity(), e.fvHRSource())
 	other := e.activity()
 	keep := e.activity()
 	e.fvGroup(other, merged, keep)

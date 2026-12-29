@@ -427,23 +427,8 @@ func TestAddGroupMember_RejectsFusionSource(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userID)
 	actB := insertMinimalActivity(t, db, userID)
 
-	// Fuse A + B → C (ad-hoc mode, no group_id).
-	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`,
-		actA, actB, actA,
-	)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBody))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(
-		context.WithValue(httpReq.Context(), middleware.UserIDKey, userID),
-	)
-	rrFuse := httptest.NewRecorder()
+	seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), actA, actB)
 	h := &Handler{DB: db}
-	h.FusionMerge(rrFuse, httpReq)
-	if rrFuse.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge setup: expected 201, got %d — body: %s", rrFuse.Code, rrFuse.Body.String())
-	}
 
 	// Create a fresh group with two unrelated activities to hold the group.
 	actX := insertMinimalActivity(t, db, userID)
@@ -584,15 +569,15 @@ func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 	t.Logf("R4-6: 3-member group %s preserved, primary=%s, members=%d — OK", groupID, mergedID, len(members))
 }
 
-// TestFusionMerge_AdHocMode_RemovesSourcesFromGroup verifies that ad-hoc fusion
-// (no group_id) removes merged sources from their recording group via trigger
+// TestLegacyFusion_RemovesSourcesFromGroup verifies that a fusion stored without
+// a group removes its sources from their recording group via trigger
 // 000313, and that a group dissolves when too few members remain.
 //
 //   - Group G = {A (primary), B, C}
-//   - FusionMerge sources=[A, B], NO group_id → creates D (ad-hoc)
+//   - Legacy result D has sources A and B
 //   - Trigger 000313 removes A and B from recording_group_members
 //   - Only C remains → group dissolves (trg_group_members_sync, <2 members)
-func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
+func TestLegacyFusion_RemovesSourcesFromGroup(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -608,33 +593,16 @@ func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
 	}
 	groupID := group.ID
 
-	// Fuse {A, B} ad-hoc (no group_id).
-	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`,
-		actA, actB, actA,
-	)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBody))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(
-		context.WithValue(httpReq.Context(), middleware.UserIDKey, userID),
-	)
-	rr := httptest.NewRecorder()
-	h := &Handler{DB: db}
-	h.FusionMerge(rr, httpReq)
-
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge ad-hoc: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
-	}
+	seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), actA, actB)
 
 	// Group must be dissolved: trigger 000313 removes A+B (2 sources),
 	// leaving only C (1 member) → trg_group_members_sync dissolves the group.
 	dissolvedGroup, err := db.GetRecordingGroup(ctx, groupID)
 	if err != nil {
-		t.Fatalf("GetRecordingGroup after ad-hoc fusion: %v", err)
+		t.Fatalf("GetRecordingGroup after legacy fusion: %v", err)
 	}
 	if dissolvedGroup != nil {
-		t.Errorf("R4-6: ad-hoc merge of {A,B} from 3-member group should dissolve the group (only C remains), but it still exists")
+		t.Errorf("R4-6: legacy fusion of {A,B} from 3-member group should dissolve the group (only C remains), but it still exists")
 	}
 
 	// A and B must no longer be in recording_group_members (trigger removed them).
@@ -650,7 +618,7 @@ func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
 		}
 	}
 
-	t.Logf("R4-6: ad-hoc fusion of {A,B} correctly dissolved 3-member group G after sources removed — OK")
+	t.Logf("R4-6: legacy fusion of {A,B} correctly dissolved 3-member group G after sources removed — OK")
 }
 
 // ─── 409 Conflict: activity already in a different group ─────────────────────

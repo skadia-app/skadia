@@ -224,11 +224,11 @@ func TestFusionMerge_GroupMode_PrimaryIsUserChoice(t *testing.T) {
 	assertPrimaryChoiceFlags(t, pool, mergedID, actA, actB, mergedID)
 }
 
-// An ad-hoc fusion (no group) takes its sources out of their recording
+// A fusion stored without a group takes its sources out of their recording
 // groups (fn_fusion_source_removes_group_member). When a source is the
 // group's user or legacy primary, the rule chooses among the remaining
 // members and the origin becomes automatic.
-func TestFusionMerge_AdHoc_PrimaryLeavesGroupRechoosesAsAuto(t *testing.T) {
+func TestLegacyFusion_PrimaryLeavesGroupRechoosesAsAuto(t *testing.T) {
 	for _, choice := range []string{database.PrimaryChoiceUser, database.PrimaryChoiceLegacy} {
 		t.Run(choice, func(t *testing.T) {
 			pool := fusionTestPool(t)
@@ -255,18 +255,7 @@ func TestFusionMerge_AdHoc_PrimaryLeavesGroupRechoosesAsAuto(t *testing.T) {
 				t.Fatalf("seeded primary = %s (%s), want %s (%s)", got, gotChoice, primary, choice)
 			}
 
-			reqBody := fmt.Sprintf(
-				`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`,
-				primary, outside, primary,
-			)
-			httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(reqBody))
-			httpReq.Header.Set("Content-Type", "application/json")
-			httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userID))
-			rr := httptest.NewRecorder()
-			(&Handler{DB: db}).FusionMerge(rr, httpReq)
-			if rr.Code != http.StatusCreated {
-				t.Fatalf("FusionMerge: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
-			}
+			seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), primary, outside)
 
 			if pg, err := db.GetRecordingGroupForActivity(ctx, primary); err != nil || pg != nil {
 				t.Fatalf("fused primary still in a group: %v / %v", pg, err)

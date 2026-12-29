@@ -326,7 +326,7 @@ func TestDissolveRecordingGroup_NotRecreatedByCliqueIntegration(t *testing.T) {
 	}
 }
 
-func TestFusionMerge_AdHocMode_RestoresRemainingGroupMember(t *testing.T) {
+func TestLegacyFusion_RestoresRemainingGroupMember(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -349,18 +349,10 @@ func TestFusionMerge_AdHocMode_RestoresRemainingGroupMember(t *testing.T) {
 		t.Fatalf("setup: B should be a secondary excluded from its gear")
 	}
 
-	// Ad-hoc merge of A with an outside activity: trigger 000313 removes A from
+	// Legacy fusion of A with an outside activity: trigger 000313 removes A from
 	// the group, the deferred trigger dissolves it and B is no longer secondary.
-	reqBody := fmt.Sprintf(`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`, actA, actC, actA)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(reqBody))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userID))
-	rr := httptest.NewRecorder()
+	seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), actA, actC)
 	h := &Handler{DB: db}
-	h.FusionMerge(rr, httpReq)
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
-	}
 
 	if groupRefreshSecondary(t, pool, actB) {
 		t.Fatalf("remaining member still secondary after the group dissolved")
