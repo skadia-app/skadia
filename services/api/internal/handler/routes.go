@@ -281,7 +281,7 @@ func (h *Handler) CreateRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	route.UserID = userID
-	if err := normalizeRouteSportForRequest(&route); err != nil {
+	if err := database.NormalizeNewRouteSport(&route); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
@@ -469,7 +469,7 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 	// An imported route whose sport is still open stays editable. A known sport
 	// cannot be opened again.
 	if !sportWasOpen || sport.CanonicalSportTypeID(existing.SportType) != sport.UnknownSportType {
-		if err := normalizeRouteSportForRequest(existing); err != nil {
+		if err := database.NormalizeNewRouteSport(existing); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}
@@ -517,30 +517,6 @@ func (h *Handler) UpdateRoute(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("ETag", routeETag(existing.Version))
 	httputil.WriteJSON(w, http.StatusOK, existing)
-}
-
-func normalizeRouteSportForRequest(route *model.PlannedRoute) error {
-	rawSubType := ""
-	if route.SubType != nil {
-		rawSubType = *route.SubType
-	}
-	tuple, patch, err := sport.NormalizeSelectableSportTuple(route.SportType, rawSubType)
-	if err != nil {
-		return err
-	}
-	route.SportType = tuple.SportType
-	if tuple.SubType == "" {
-		route.SubType = nil
-	} else {
-		route.SubType = &tuple.SubType
-	}
-	if patch.IsElectric != nil && *patch.IsElectric {
-		route.IsElectric = true
-	}
-	if patch.IsIndoor != nil && *patch.IsIndoor {
-		route.IsIndoor = true
-	}
-	return nil
 }
 
 func parseRouteModifierFilters(r *http.Request) sport.ModifierFilters {

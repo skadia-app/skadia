@@ -172,14 +172,9 @@ func (db *DB) copyRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRo
 type routeSportNormalizer func(sportType string, subType *string) (string, *string, sport.ModifierPatch, error)
 
 func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.PlannedRoute, normalizeSport routeSportNormalizer) (string, error) {
-	sportType, subType, patch, err := normalizeSport(route.SportType, route.SubType)
-	if err != nil {
-		return "", fmt.Errorf("normalize route sport tuple: %w", err)
+	if err := normalizeRouteSport(route, normalizeSport); err != nil {
+		return "", err
 	}
-	route.SportType = sportType
-	route.SubType = subType
-	applyPlannedRouteModifierPatch(route, patch)
-
 	waypointsJSON, err := json.Marshal(route.Waypoints)
 	if err != nil {
 		return "", fmt.Errorf("marshal waypoints: %w", err)
@@ -189,10 +184,42 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 		return "", fmt.Errorf("marshal segments: %w", err)
 	}
 
+	return insertPlannedRoute(ctx, q, route, waypointsJSON, segmentsJSON, routeSource{})
+}
+
+// NormalizeNewRouteSport applies the selectable sport and modifier rules before
+// request validation and before persistence.
+func NormalizeNewRouteSport(route *model.PlannedRoute) error {
+	return normalizeRouteSport(route, normalizePlannedRouteSportTuple)
+}
+
+func normalizeRouteSport(route *model.PlannedRoute, normalize routeSportNormalizer) error {
+	sportType, subType, patch, err := normalize(route.SportType, route.SubType)
+	if err != nil {
+		return fmt.Errorf("normalize route sport tuple: %w", err)
+	}
+	route.SportType, route.SubType = sportType, subType
+	applyPlannedRouteModifierPatch(route, patch)
+	return nil
+}
+
+// Source identity is supplied separately so ordinary writes and copies never
+// inherit an import key from a route payload.
+type routeSource struct {
+	platform, id, url      *string
+	imported, skipConflict bool
+}
+
+func insertPlannedRoute(ctx context.Context, q Querier, route *model.PlannedRoute, waypointsJSON, segmentsJSON []byte, source routeSource) (string, error) {
 	schemaVersion := t0SchemaVersion(route.Segments, route.ElevationProfile)
 
+	conflict := ""
+	if source.skipConflict {
+		conflict = ` ON CONFLICT (user_id, source_platform, source_id)
+			WHERE source_platform IS NOT NULL AND source_id IS NOT NULL DO NOTHING`
+	}
 	var id string
-	err = q.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		INSERT INTO planned_routes (
 			user_id, name, description, sport_type, sub_type,
 			is_electric, is_indoor, is_virtual, is_commute,
@@ -201,7 +228,7 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 			total_distance_m, total_elevation_gain, total_elevation_loss,
 			estimated_time_min, time_override, auto_tag,
 			elevation_profile, enrichment, routing_engine,
-			route_schema_version
+			route_schema_version, source_platform, source_id, source_url, geometry_hash
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
@@ -210,9 +237,8 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 			$15, $16, $17,
 			$18, $19, $20,
 			$21, $22, $23,
-			$24
-		)
-		RETURNING id, version
+			$24, $25, $26, $27, CASE WHEN $28 THEN `+routeGeometryHash("$12")+` END
+		)`+conflict+` RETURNING id, version
 	`,
 		route.UserID, route.Name, route.Description, route.SportType, route.SubType,
 		route.IsElectric, route.IsIndoor, route.IsVirtual, route.IsCommute,
@@ -221,7 +247,7 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 		route.TotalDistanceM, route.TotalElevationGain, route.TotalElevationLoss,
 		route.EstimatedTimeMin, route.TimeOverride, route.AutoTag,
 		route.ElevationProfile, route.Enrichment, route.RoutingEngine,
-		schemaVersion,
+		schemaVersion, source.platform, source.id, source.url, source.imported,
 	).Scan(&id, &route.Version)
 	if err != nil {
 		return "", fmt.Errorf("create route: %w", err)
@@ -412,14 +438,9 @@ func listRoutes(ctx context.Context, q Querier, userID string, limit, offset int
 //
 // On success, route.Version is updated to the new (incremented) value.
 func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expectedVersion int64) error {
-	sportType, subType, patch, err := normalizeStoredRouteSportTuple(route.SportType, route.SubType)
-	if err != nil {
-		return fmt.Errorf("normalize route sport tuple: %w", err)
+	if err := normalizeRouteSport(route, normalizeStoredRouteSportTuple); err != nil {
+		return err
 	}
-	route.SportType = sportType
-	route.SubType = subType
-	applyPlannedRouteModifierPatch(route, patch)
-
 	waypointsJSON, err := json.Marshal(route.Waypoints)
 	if err != nil {
 		return fmt.Errorf("marshal waypoints: %w", err)
@@ -625,18 +646,25 @@ func (db *DB) SetRouteTags(ctx context.Context, routeID, userID string, tagIDs [
 		return fmt.Errorf("set route tags delete: %w", err)
 	}
 
-	// Insert the new set — only tags belonging to the user are accepted.
-	for _, tagID := range tagIDs {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO route_tags (route_id, tag_id)
-			SELECT $1, id FROM tags WHERE id = $2 AND user_id = $3
-			ON CONFLICT DO NOTHING
-		`, routeID, tagID, userID); err != nil {
-			return fmt.Errorf("set route tags insert %s: %w", tagID, err)
-		}
+	if _, err := insertRouteTagsTx(ctx, tx, routeID, userID, tagIDs); err != nil {
+		return err
 	}
-
 	return tx.Commit(ctx)
+}
+
+func insertRouteTagsTx(ctx context.Context, tx pgx.Tx, routeID, userID string, tagIDs []string) (int64, error) {
+	if len(tagIDs) == 0 {
+		return 0, nil
+	}
+	result, err := tx.Exec(ctx, `
+		INSERT INTO route_tags (route_id, tag_id)
+		SELECT $1, id FROM tags WHERE id = ANY($2::uuid[]) AND user_id = $3
+		ORDER BY id ON CONFLICT DO NOTHING
+	`, routeID, tagIDs, userID)
+	if err != nil {
+		return 0, fmt.Errorf("insert route tags: %w", err)
+	}
+	return result.RowsAffected(), nil
 }
 
 // AssignRouteTag adds a single tag to a route.
@@ -815,46 +843,16 @@ func (db *DB) createRouteFromImport(ctx context.Context, userID string, r *model
 	if r.SegmentsJSON != "" && r.SegmentsJSON != "[]" {
 		_ = json.Unmarshal([]byte(r.SegmentsJSON), &segs) // best-effort; invalid JSON → empty slice → v=0
 	}
-	schemaVersion := t0SchemaVersion(segs, r.ElevationProfile)
-	conflict := ""
-	if skipSourceConflict {
-		conflict = ` ON CONFLICT (user_id, source_platform, source_id)
-			WHERE source_platform IS NOT NULL AND source_id IS NOT NULL DO NOTHING`
+	route := &model.PlannedRoute{
+		UserID: userID, Name: r.Name, Description: r.Description, SportType: r.SportType, SubType: r.SubType,
+		IsElectric: r.IsElectric, IsIndoor: r.IsIndoor, IsVirtual: r.IsVirtual, IsCommute: r.IsCommute,
+		Profile: r.Profile, GeometryGeoJSON: r.GeometryGeoJSON, Segments: segs,
+		TotalDistanceM: r.TotalDistanceM, TotalElevationGain: r.TotalElevationGain, TotalElevationLoss: r.TotalElevationLoss,
+		ElevationProfile: r.ElevationProfile,
 	}
-
-	var id string
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO planned_routes (
-			user_id, name, description, sport_type, sub_type,
-			is_electric, is_indoor, is_virtual, is_commute,
-			profile,
-			geometry, waypoints, segments,
-			total_distance_m, total_elevation_gain, total_elevation_loss,
-			source_platform, source_id, source_url,
-			geometry_hash,
-			route_schema_version
-		) VALUES (
-			$1, $2, $3, $4, $5,
-			$6, $7, $8, $9,
-			$10,
-			ST_Force2D(ST_GeomFromGeoJSON($11)), $12, $13,
-			$14, $15, $16,
-			$17, $18, $19,
-			`+routeGeometryHash("$11")+`,
-			$20
-		)`+conflict+` RETURNING id`,
-		userID, r.Name, r.Description, r.SportType, r.SubType,
-		r.IsElectric, r.IsIndoor, r.IsVirtual, r.IsCommute,
-		r.Profile,
-		r.GeometryGeoJSON, r.WaypointsJSON, r.SegmentsJSON,
-		r.TotalDistanceM, r.TotalElevationGain, r.TotalElevationLoss,
-		r.SourcePlatform, r.SourceID, r.SourceURL,
-		schemaVersion,
-	).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("create route from import: %w", err)
-	}
-	return id, nil
+	return insertPlannedRoute(ctx, db.Pool, route, []byte(r.WaypointsJSON), []byte(r.SegmentsJSON), routeSource{
+		platform: r.SourcePlatform, id: r.SourceID, url: r.SourceURL, imported: true, skipConflict: skipSourceConflict,
+	})
 }
 
 // GetKnownKomootRouteIDs returns the set of Komoot tour IDs already imported as

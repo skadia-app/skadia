@@ -173,3 +173,23 @@ func TestImportedCourseSourceConflictKeepsStoredRecord(t *testing.T) {
 		t.Fatalf("conflict changed metadata: %q %q", name, markers)
 	}
 }
+
+func TestImportedCourseRetainsProfileThatDeterminesSchema(t *testing.T) {
+	db, user := routeGeomHashTestDB(t)
+	id, err := db.CreateRouteFromImport(t.Context(), user, &model.RouteImportData{
+		Name: "Profile", SportType: "cycling", Profile: "outdoor",
+		GeometryGeoJSON: `{"type":"LineString","coordinates":[[1,2],[1,3]]}`,
+		WaypointsJSON:   "[]", SegmentsJSON: `[{"mode":"routed"}]`,
+		ElevationProfile: []byte(`[{"dist_m":0,"ele_m":null},{"dist_m":100,"ele_m":0}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetRoute(t.Context(), id, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RouteSchemaVersion != 1 || t0SchemaVersion(got.Segments, got.ElevationProfile) != 1 {
+		t.Fatal("import lost the profile used for its schema version")
+	}
+}
