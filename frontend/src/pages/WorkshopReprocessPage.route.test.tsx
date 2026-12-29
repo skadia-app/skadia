@@ -11,7 +11,10 @@ vi.mock('@/lib/accentColor', () => ({ AccentColorProvider: ({ children }: { chil
 vi.mock('@/lib/globalSportSettings', () => ({
   GlobalSportSettingsProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
-vi.mock('@/lib/toast', () => ({ ToastProvider: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock('@/lib/toast', () => ({
+  ToastProvider: ({ children }: { children: React.ReactNode }) => children,
+  useToast: () => ({ addToast: vi.fn() }),
+}))
 vi.mock('@/lib/modal', () => ({ ModalProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/components/Toast', () => ({ ToastContainer: () => null }))
 vi.mock('@/components/Modal', () => ({ ModalContainer: () => null }))

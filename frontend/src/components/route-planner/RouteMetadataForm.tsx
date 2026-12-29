@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useId, useState, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchTags } from '@/api/tags'
@@ -8,11 +8,14 @@ import type { Tag } from '@/api/tags'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export interface RouteMetadataValues {
-  name: string
-  description: string
+export interface RouteSportValue {
   sport_type: string
   sub_type: string
+}
+
+export interface RouteMetadataValues extends RouteSportValue {
+  name: string
+  description: string
   is_electric: boolean
   difficulty: string
   tag_ids: string[]
@@ -31,7 +34,7 @@ function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: 
   const [open, setOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { data: allTags = [] } = useQuery<Tag[]>({
+  const { data: allTags = [], isPending } = useQuery<Tag[]>({
     queryKey: ['tags'],
     queryFn: fetchTags,
   })
@@ -47,18 +50,27 @@ function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: 
     }
   }
 
-  const selectedTags = allTags.filter(t => selectedSet.has(t.id))
+  // Keep the submitted selection intact when a tag disappears in another tab.
+  const byId = new Map(allTags.map(tag => [tag.id, tag]))
+  const selectedTags = Array.from(selectedSet, id => {
+    const tag = byId.get(id)
+    return { id, name: tag?.name ?? t('activityOperations.filters.unknownTag'), color: tag?.color }
+  })
 
   return (
     <div>
       {/* Selected chips */}
-      {selectedTags.length > 0 && (
+      {!isPending && selectedTags.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mb-2">
           {selectedTags.map(tag => (
             <span
               key={tag.id}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium"
-              style={{ backgroundColor: tag.color + '22', color: tag.color, border: `1px solid ${tag.color}55` }}
+              style={
+                tag.color
+                  ? { backgroundColor: tag.color + '22', color: tag.color, border: `1px solid ${tag.color}55` }
+                  : undefined
+              }
             >
               {tag.name}
               <button
@@ -136,39 +148,119 @@ function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: 
   )
 }
 
-// ─── RouteMetadataForm ────────────────────────────────────────────────────────
+const inputClass =
+  'w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent'
 
-export default function RouteMetadataForm({ values, onChange }: Props) {
+const labelClass = 'block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1'
+
+interface FieldProps<T> {
+  value: T
+  onChange: (value: T) => void
+  label?: string
+  disabled?: boolean
+}
+
+export function RouteNameField({
+  value,
+  onChange,
+  label,
+  disabled,
+  autoFocus = false,
+}: FieldProps<string> & { autoFocus?: boolean }) {
+  const { t } = useTranslation()
+  const id = useId()
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>
+        {label ?? t('routePlanner.metadata.name')} <span className="text-red-500">*</span>
+      </label>
+      <input
+        id={id}
+        type="text"
+        disabled={disabled}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        required
+        autoFocus={autoFocus}
+        placeholder={t('routePlanner.metadata.namePlaceholder')}
+        className={inputClass}
+      />
+    </div>
+  )
+}
+
+export function RouteSportField({ value: values, onChange, label, disabled }: FieldProps<RouteSportValue>) {
+  const id = useId()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sportOptions = routeSportOptions(language)
   const isOffered = sportOptions.some(
     option => option.sportType === values.sport_type && (option.subType ?? '') === values.sub_type,
   )
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>
+        {label ?? t('routePlanner.metadata.sport')}
+      </label>
+      <select
+        id={id}
+        disabled={disabled}
+        value={`${values.sport_type}:${values.sub_type}`}
+        onChange={e => {
+          const [sport_type, sub_type = ''] = e.target.value.split(':')
+          onChange({ sport_type, sub_type })
+        }}
+        className={inputClass}
+      >
+        {!isOffered && (
+          <option value={`${values.sport_type}:${values.sub_type}`}>
+            {isSelectableSportTuple(values.sport_type, values.sub_type)
+              ? sportLabel(values.sport_type, values.sub_type, { language })
+              : t('routesPage.openSport.choose')}
+          </option>
+        )}
+        {sportOptions.map(({ sportType, subType, label }) => (
+          <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+export function RouteElectricField({ value, onChange, label, disabled }: FieldProps<boolean>) {
+  const { t } = useTranslation()
+  return (
+    <label className="flex items-center justify-between gap-3 cursor-pointer select-none rounded-md border border-neutral-200 dark:border-neutral-800 px-3 py-2">
+      <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+        {label ?? t('routePlanner.metadata.eDrive')}
+      </span>
+      <div className="relative flex-shrink-0">
+        <input
+          type="checkbox"
+          checked={value}
+          disabled={disabled}
+          onChange={e => onChange(e.target.checked)}
+          className="sr-only peer"
+        />
+        <div className="w-9 h-5 rounded-full bg-neutral-300 dark:bg-neutral-700 peer-checked:bg-accent-DEFAULT transition-colors" />
+        <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+      </div>
+    </label>
+  )
+}
+
+// ─── RouteMetadataForm ────────────────────────────────────────────────────────
+
+export default function RouteMetadataForm({ values, onChange }: Props) {
+  const { t } = useTranslation()
   const update = (patch: Partial<RouteMetadataValues>) => onChange({ ...values, ...patch })
-
-  const inputClass =
-    'w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent'
-
-  const labelClass = 'block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1'
 
   return (
     <div className="space-y-4">
       {/* Name (required) */}
-      <div>
-        <label className={labelClass}>
-          {t('routePlanner.metadata.name')} <span className="text-red-500">*</span>
-        </label>
-        <input
-          type="text"
-          value={values.name}
-          onChange={e => update({ name: e.target.value })}
-          required
-          autoFocus
-          placeholder={t('routePlanner.metadata.namePlaceholder')}
-          className={inputClass}
-        />
-      </div>
+      <RouteNameField value={values.name} onChange={name => update({ name })} autoFocus />
 
       {/* Description */}
       <div>
@@ -184,30 +276,7 @@ export default function RouteMetadataForm({ values, onChange }: Props) {
 
       {/* Sport type + Difficulty side by side */}
       <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label className={labelClass}>{t('routePlanner.metadata.sport')}</label>
-          <select
-            value={`${values.sport_type}:${values.sub_type}`}
-            onChange={e => {
-              const [sport_type, sub_type = ''] = e.target.value.split(':')
-              update({ sport_type, sub_type })
-            }}
-            className={inputClass}
-          >
-            {!isOffered && (
-              <option value={`${values.sport_type}:${values.sub_type}`}>
-                {isSelectableSportTuple(values.sport_type, values.sub_type)
-                  ? sportLabel(values.sport_type, values.sub_type, { language })
-                  : t('routesPage.openSport.choose')}
-              </option>
-            )}
-            {sportOptions.map(({ sportType, subType, label }) => (
-              <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <RouteSportField value={values} onChange={update} />
 
         <div>
           <label className={labelClass}>{t('routePlanner.metadata.difficulty')}</label>
@@ -221,21 +290,7 @@ export default function RouteMetadataForm({ values, onChange }: Props) {
         </div>
       </div>
 
-      <label className="flex items-center justify-between gap-3 cursor-pointer select-none rounded-md border border-neutral-200 dark:border-neutral-800 px-3 py-2">
-        <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-          {t('routePlanner.metadata.eDrive')}
-        </span>
-        <div className="relative flex-shrink-0">
-          <input
-            type="checkbox"
-            checked={values.is_electric}
-            onChange={e => update({ is_electric: e.target.checked })}
-            className="sr-only peer"
-          />
-          <div className="w-9 h-5 rounded-full bg-neutral-300 dark:bg-neutral-700 peer-checked:bg-accent-DEFAULT transition-colors" />
-          <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
-        </div>
-      </label>
+      <RouteElectricField value={values.is_electric} onChange={is_electric => update({ is_electric })} />
 
       {/* Tags multi-select */}
       <div>

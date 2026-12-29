@@ -8,10 +8,16 @@ const GAP_PX = 8
 // Below all rows of the buttons.
 const belowButtons = (map: DOMRect, buttons: DOMRect) => buttons.bottom - map.top + 6
 
-// The search is beside the buttons, or below them when it would cover them.
-function searchTop(map?: DOMRect, buttons?: DOMRect, search?: DOMRect): number | null {
-  if (!map || !buttons?.width || !search?.width) return null
-  return search.right + GAP_PX > buttons.left ? belowButtons(map, buttons) : SEARCH_TOP_PX
+// Keep search centred when there is room. Move it only as far as the
+// visible tools require. On a very narrow map it goes below the trigger.
+function searchPlacement(map?: DOMRect, buttons?: DOMRect, area?: DOMRect, search?: DOMRect) {
+  if (!map || !buttons?.width || !area || !search?.width) return null
+  const centre = area.left + area.width / 2
+  const rightEdge = buttons.left - GAP_PX
+  if (area.left + search.width > rightEdge) {
+    return { top: belowButtons(map, buttons), shift: 0 }
+  }
+  return { top: SEARCH_TOP_PX, shift: Math.max(0, centre + search.width / 2 - rightEdge) }
 }
 
 interface BottomLayout {
@@ -112,6 +118,7 @@ const boundsOf = (ref: React.RefObject<HTMLElement | null>) => ref.current?.getB
 
 export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLegend = false } = {}) {
   const mapRelativeRef = useRef<HTMLDivElement>(null)
+  const toolRowRef = useRef<HTMLDivElement>(null)
   const topButtonsRef = useRef<HTMLDivElement>(null)
   const baseStylesFullRowRef = useRef<HTMLDivElement>(null)
   const collapsedRowRef = useRef<HTMLDivElement>(null)
@@ -123,16 +130,25 @@ export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLeg
   const difficultyLegendRef = useRef<HTMLDivElement>(null)
   const [bottom, setBottom] = useState(EMPTY_BOTTOM_LAYOUT)
   const [searchTopPx, setSearchTopPx] = useState(SEARCH_TOP_PX)
+  const [searchShiftPx, setSearchShiftPx] = useState(0)
   const [panelsTopPx, setPanelsTopPx] = useState(48)
   const [searchFits, setSearchFits] = useState(true)
+  const [toolsCollapsed, setToolsCollapsed] = useState(false)
   const [topButtonsFit, setTopButtonsFit] = useState(true)
   const [baseStylesCollapsed, setBaseStylesCollapsedState] = useState(false)
   const [viewModesRaised, setViewModesRaised] = useState(false)
   function measureToolbar(map?: DOMRect, buttons?: DOMRect) {
-    const searchTopNow = searchTop(map, buttons, boundsOf(searchRef))
-    if (searchTopNow !== null) setSearchTopPx(searchTopNow)
+    const search = boundsOf(searchRef)
+    const placement = searchPlacement(map, buttons, boundsOf(topAreaRef), search)
+    if (placement) {
+      setSearchTopPx(placement.top)
+      setSearchShiftPx(placement.shift)
+    }
     if (map && buttons?.width) setPanelsTopPx(belowButtons(map, buttons))
     const roomPx = topAreaRef.current?.clientWidth ?? 0
+    const toolsWidth = boundsOf(toolRowRef)?.width ?? 0
+    const searchWidth = search?.width ?? 0
+    if (toolsWidth) setToolsCollapsed(toolsWidth + GAP_PX + searchWidth > roomPx)
     setSearchFits(roomPx >= SEARCH_MIN_WIDTH_PX)
     setTopButtonsFit(roomPx >= BUTTONS_MIN_WIDTH_PX)
   }
@@ -181,6 +197,8 @@ export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLeg
       mapRelativeRef,
       topAreaRef,
       topButtonsRef,
+      toolRowRef,
+      searchRef,
       baseStylesFullRowRef,
       collapsedRowRef,
       viewModeGroupRef,
@@ -204,12 +222,15 @@ export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLeg
   return {
     mapRelativeRef,
     topButtonsRef,
+    toolRowRef,
+    toolsCollapsed,
     baseStylesFullRowRef,
     collapsedRowRef,
     viewModeGroupRef,
     topAreaRef,
     searchRef,
     searchTopPx,
+    searchShiftPx,
     panelsTopPx,
     searchFits,
     topButtonsFit,

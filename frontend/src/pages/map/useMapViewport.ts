@@ -147,5 +147,6 @@ export function useMapStyle(
       }
     })
   }, [resolvedBaseStyle, resolvedStyleKey])
-  return { initialMapStyle, handleMapStyleLoad }
+  // During a switch the next style load still restores the old camera.
+  return { initialMapStyle, handleMapStyleLoad, awaitingCamera: () => pendingCameraRestoreRef.current !== null }
 }

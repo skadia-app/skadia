@@ -5,6 +5,8 @@ import { type Catalog, creditedText, type Entry, type Text, read, requireEvidenc
 import { Embedded } from './embedded.ts'
 
 interface Supplement {
+  version?: string
+  supplied?: { label: string; file: string; hash: string }
   files: Record<string, string>
   entry: string
   hash: string
@@ -65,7 +67,7 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
   const legal = path.join(root, 'legal')
   const lock = JSON.parse(read(root, 'package-lock.json')).packages
   const supplements: Record<string, Supplement> = JSON.parse(
-    read(legal, 'supplements.json', 'd89786a5290183705724e5cd1143157b6f8c8ee5ad760bfc370d601b70aa5c90'),
+    read(legal, 'supplements.json', '4e7ebd3a4a3be5cfcb7dc9b52c3bcd5f1fddb8f679c25054763e1b70d168db84'),
   )
   const embedded = new Embedded(legal)
   const roots = new Map<string, Set<string>>()
@@ -100,14 +102,13 @@ export function addPackages(catalog: Catalog, root: string, inputs: Set<string>,
     if (rule) {
       requireEvidence(roots.get(key)?.has(rule.entry), name + ' entry changed')
       checkReviewed(name, rule, { license, files, entry: read(pkg, rule.entry) })
+      if (rule.version) requireEvidence(pkgVersion === rule.version, name)
+      if (rule.supplied) {
+        const { label, file, hash } = rule.supplied
+        requireEvidence(!files.length, name)
+        files.push({ label, value: read(legal, file, hash) })
+      }
       applied.add(name)
-    }
-    if (name === '@protomaps/basemaps') {
-      requireEvidence(rule && !files.length, name)
-      files.push({
-        label: 'LICENSE.md',
-        value: read(legal, 'basemaps.txt', '74f975cfedd168098c43b5cfd6e587e40604684c4ffcec3e90d24b3b09c061b0'),
-      })
     }
     const id = catalog.add({ name, version: pkgVersion, license, kind: 'package' }, pin.integrity, files)
     for (const part of rule?.parts ?? []) {

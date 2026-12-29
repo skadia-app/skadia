@@ -1,4 +1,10 @@
+import { RoutesGpxPreview } from '@/components/GpxPreview'
+import { useGpxPreview } from '@/hooks/useGpxPreview'
+import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
+import { consumeGpxReturnSelection, stageGpxPlannerHandoff } from '@/lib/gpx/handoff'
+import type { GpxSelection } from '@/lib/gpx/selection'
+import { ANONYMOUS_USER_ID, useCurrentUserId } from '@/providers/UserProvider'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -124,7 +130,7 @@ function SportIcon({
 // ── Mini route preview (simplified SVG polyline) ──────────────────────────────
 
 function RouteMiniMap({ geojson, className }: { geojson?: string; className?: string }) {
-  const points = useMemo(() => {
+  const sketch = useMemo(() => {
     if (!geojson) return null
     try {
       const parsed = JSON.parse(geojson) as {
@@ -139,35 +145,28 @@ function RouteMiniMap({ geojson, className }: { geojson?: string; className?: st
         const ls = parsed.geometries.find(g => g.type === 'LineString')
         coords = ls?.coordinates ?? null
       }
-      if (!coords || coords.length < 2) return null
-
-      // Normalize to SVG viewBox [0,100]x[0,100]
-      const lons = coords.map(c => c[0])
-      const lats = coords.map(c => c[1])
-      const minLon = Math.min(...lons)
-      const maxLon = Math.max(...lons)
-      const minLat = Math.min(...lats)
-      const maxLat = Math.max(...lats)
-      const rangeX = maxLon - minLon || 1
-      const rangeY = maxLat - minLat || 1
-
-      // Uniformly subsample for performance (max 150 points)
-      const step = Math.max(1, Math.floor(coords.length / 150))
-      const sampled = coords.filter((_, i) => i % step === 0 || i === coords!.length - 1)
-
-      return sampled
-        .map(c => {
-          const x = ((c[0] - minLon) / rangeX) * 90 + 5
-          const y = 95 - ((c[1] - minLat) / rangeY) * 90
-          return `${x.toFixed(1)},${y.toFixed(1)}`
-        })
-        .join(' ')
+      if (
+        !Array.isArray(coords) ||
+        coords.length < 2 ||
+        !coords.every(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+      )
+        return null
+      return (
+        <RouteSketch
+          lines={[{ coordinates: coords, color: 'currentColor' }]}
+          width={100}
+          height={100}
+          padding={5}
+          strokeWidth={2.5}
+          sampleSize={150}
+        />
+      )
     } catch {
       return null
     }
   }, [geojson])
 
-  if (!points) {
+  if (!sketch) {
     return (
       <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 rounded ${className ?? ''}`}>
         <svg
@@ -188,18 +187,10 @@ function RouteMiniMap({ geojson, className }: { geojson?: string; className?: st
   }
 
   return (
-    <div className={`bg-neutral-100 dark:bg-neutral-800 rounded overflow-hidden ${className ?? ''}`}>
-      <svg viewBox="0 0 100 100" className="w-full h-full" preserveAspectRatio="xMidYMid meet">
-        <polyline
-          points={points}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="text-accent-DEFAULT"
-        />
-      </svg>
+    <div
+      className={`bg-neutral-100 dark:bg-neutral-800 rounded overflow-hidden text-accent-DEFAULT ${className ?? ''}`}
+    >
+      {sketch}
     </div>
   )
 }
@@ -392,8 +383,29 @@ function RouteCard({ route, onEdit, onDuplicate, onDelete, onExportGPX, isDuplic
 export default function RoutesPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { openModal } = useModal()
+  const { openModal, modals, prompts } = useModal()
+  const currentUserId = useCurrentUserId()
+  const gpx = useGpxPreview(() => !modals.length && !prompts.length)
   const { addToast } = useToast()
+
+  useEffect(() => {
+    if (!currentUserId || currentUserId === ANONYMOUS_USER_ID) return
+    const returned = consumeGpxReturnSelection(currentUserId)
+    if (!returned) return
+    const error =
+      returned.reason === 'unavailable' ? 'plannerUnavailable' : returned.reason === 'busy' ? 'busy' : 'handoffFailed'
+    gpx.restore(returned.selection, { error })
+  }, [currentUserId, gpx.restore])
+
+  const handleEditInPlanner = useCallback(
+    (draft: PlannedRoute, selection: GpxSelection) => {
+      if (!currentUserId || currentUserId === ANONYMOUS_USER_ID) return
+      const staged = stageGpxPlannerHandoff({ userId: currentUserId, draft, selection })
+      if (!staged) return
+      navigate('/map')
+    },
+    [currentUserId, navigate],
+  )
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sportOptions = useMemo(() => routeSportOptions(language), [language])
@@ -553,49 +565,55 @@ export default function RoutesPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  if (isLoading) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('routesPage.loading')}</div>
-  }
-
-  if (isError) {
-    return (
-      <div className="flex flex-col items-center justify-center h-64 gap-3 text-neutral-400">
-        <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126z"
-          />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 15.75h.007v.008H12v-.008z" />
+  const header = (
+    <div className="flex flex-wrap items-center gap-2 mb-6">
+      <h1 className="mr-auto text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('routesPage.title')}</h1>
+      <RoutesGpxPreview controls={gpx} onEditInPlanner={handleEditInPlanner} />
+      <button
+        onClick={handleNewRoute}
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg
+                     bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors"
+      >
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
         </svg>
-        <p className="text-sm">{t('routesPage.loadError')}</p>
-        <button
-          onClick={() => queryClient.invalidateQueries({ queryKey: ['routes'] })}
-          className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-        >
-          {t('common.retry')}
-        </button>
+        {t('routesPage.actions.new')}
+      </button>
+    </div>
+  )
+
+  if (isLoading || isError) {
+    return (
+      <div className="relative">
+        {header}
+        {isLoading ? (
+          <div className="flex items-center justify-center h-64 text-neutral-400">{t('routesPage.loading')}</div>
+        ) : (
+          <div className="flex flex-col items-center justify-center h-64 gap-3 text-neutral-400">
+            <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126z"
+              />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 15.75h.007v.008H12v-.008z" />
+            </svg>
+            <p className="text-sm">{t('routesPage.loadError')}</p>
+            <button
+              onClick={() => queryClient.invalidateQueries({ queryKey: ['routes'] })}
+              className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        )}
       </div>
     )
   }
 
   return (
     <div className="relative">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('routesPage.title')}</h1>
-        <button
-          onClick={handleNewRoute}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg
-                     bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          {t('routesPage.actions.new')}
-        </button>
-      </div>
-
+      {header}
       <OpenSportRoutes />
 
       {/* Filter / Sort bar */}

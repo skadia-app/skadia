@@ -21,25 +21,27 @@ export function catmullRom(points: [number, number][], samplesPerSegment = 20): 
 
   if (points.length === 2) {
     // Straight line — no curve needed
-    const result: [number, number][] = []
-    for (let t = 0; t <= 1; t += 1 / samplesPerSegment) {
-      result.push([points[0][0] + (points[1][0] - points[0][0]) * t, points[0][1] + (points[1][1] - points[0][1]) * t])
+    const [[lat, lng], [endLat, endLng]] = points
+    const delta = lngNear(endLng, lng) - lng
+    const result = [points[0]]
+    for (let s = 1; s < samplesPerSegment; s++) {
+      const t = s / samplesPerSegment
+      result.push([lat + (endLat - lat) * t, normalizeLng(lng + delta * t)])
     }
-    result.push(points[points.length - 1])
+    result.push(points[1])
     return result
   }
 
-  // Extend with phantom points (reflection of first/last segment)
-  const pts: [number, number][] = [
-    [2 * points[0][0] - points[1][0], 2 * points[0][1] - points[1][1]],
-    ...points,
-    [
-      2 * points[points.length - 1][0] - points[points.length - 2][0],
-      2 * points[points.length - 1][1] - points[points.length - 2][1],
-    ],
-  ]
+  // Reflect the ends only after putting all neighbours in the same world copy.
+  let near = points[0][1]
+  const pts = points.map(([lat, lng]): LatLng => {
+    near = lngNear(lng, near)
+    return [lat, near]
+  })
+  pts.unshift(mirrored(pts[1], pts[0]))
+  pts.push(mirrored(pts.at(-2)!, pts.at(-1)!))
 
-  const result: [number, number][] = []
+  const result = [points[0]]
   const alpha = 0.5 // tension
 
   for (let i = 1; i < pts.length - 2; i++) {
@@ -48,7 +50,7 @@ export function catmullRom(points: [number, number][], samplesPerSegment = 20): 
     const p2 = pts[i + 1]
     const p3 = pts[i + 2]
 
-    for (let s = 0; s <= samplesPerSegment; s++) {
+    for (let s = 1; s < samplesPerSegment; s++) {
       const t = s / samplesPerSegment
       const t2 = t * t
       const t3 = t2 * t
@@ -66,9 +68,10 @@ export function catmullRom(points: [number, number][], samplesPerSegment = 20): 
           (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
           (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
 
-      if (s === 0 && result.length > 0) continue // avoid duplicate join points
-      result.push([x, y])
+      result.push([x, normalizeLng(y)])
     }
+    // Preserve the exact input vertex, including its original spelling of ±180.
+    result.push(points[i])
   }
 
   return result
@@ -157,6 +160,17 @@ export function normalizeLng(lng: number): number {
 /** The same meridian as `lng`, at most half a turn of the globe away from `near`. */
 export function lngNear(lng: number, near: number): number {
   return lng + 360 * Math.round((near - lng) / 360)
+}
+
+/** Display a line in a continuous world copy without changing its stored coordinates. */
+export function drawingLine<T extends GeoJSON.Position>(points: readonly T[], near = points[0]?.[0]): T[] {
+  return points.map(point => {
+    near = lngNear(point[0], near)
+    if (near === point[0]) return point
+    const copy = [...point] as T
+    copy[0] = near
+    return copy
+  })
 }
 
 /** Drops repeated points, which have no direction, and makes the longitudes continuous. */

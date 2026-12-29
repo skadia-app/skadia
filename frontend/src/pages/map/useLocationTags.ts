@@ -49,7 +49,7 @@ function readActivityIds(e: DragEvent): string[] | null {
   }
 }
 
-export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocationTags: boolean) {
+export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocationTags: boolean, paused = false) {
   const [dragging, setDragging] = useState(false)
   const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
   const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
@@ -198,10 +198,10 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       })
       el.addEventListener('click', e => {
         e.stopPropagation()
-        setSelectedLocationTagId(tag.id)
+        if (!paused) setSelectedLocationTagId(tag.id)
       })
 
-      const marker = new maplibregl.Marker({ element: el, draggable: true, anchor: 'bottom' })
+      const marker = new maplibregl.Marker({ element: el, draggable: !paused, anchor: 'bottom' })
         .setLngLat([tag.lng, tag.lat])
         .addTo(map)
 
@@ -271,7 +271,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       locationTagMarkersRef.current.forEach(m => m.remove())
       locationTagMarkersRef.current = []
     }
-  }, [showLocationTags, locationTags, styleVersion])
+  }, [showLocationTags, locationTags, styleVersion, paused])
 
   async function saveLocation(pick: LocationPick, coordinates: MapCoordinates) {
     try {

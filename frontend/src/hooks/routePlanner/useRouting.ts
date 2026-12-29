@@ -10,6 +10,7 @@ import { withRecalculation, withRoutingEngine } from './legWork'
 import { writeStoredProfile } from './profileNames'
 import type { RoutingEngine } from './routingErrors'
 import type { Planner } from './state'
+import type { EditOriginalOptions } from './useWaypointEditing'
 
 export function useRouting({ getState, commit }: Planner, capabilities: Capabilities | undefined) {
   const { t } = useTranslation()
@@ -18,15 +19,19 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
 
   // The old line stays visible until the new one arrives.
   const setProfileAndRecalculate = useCallback(
-    (config: ProfileConfig) => {
+    (config: ProfileConfig, options?: EditOriginalOptions) => {
       const current = getState().profileConfig
       if (sameProfile(config, current, loadedProfileDefaults(queryClient, current.profile))) return
       commit('changeProfile', s =>
-        withRecalculation({
-          ...s,
-          profileConfig: config,
-          dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
-        }),
+        withRecalculation(
+          {
+            ...s,
+            profileConfig: config,
+            dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
+          },
+          false,
+          Boolean(options?.replaceOriginals),
+        ),
       )
       writeStoredProfile(config.profile)
     },
@@ -34,7 +39,7 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
   )
 
   const setRoutingEngine = useCallback(
-    (engine: RoutingEngine) => {
+    (engine: RoutingEngine, options?: EditOriginalOptions) => {
       if (engine === 'badrouter' && featureMissing(capabilities, 'badrouter')) {
         const reason = featureReason(capabilities, 'badrouter') ?? t('routePlanner.hook.notAvailable')
         addToast({
@@ -45,17 +50,19 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
         })
         return
       }
-      commit('changeEngine', s => withRoutingEngine(s, engine))
+      commit('changeEngine', s => withRoutingEngine(s, engine, Boolean(options?.replaceOriginals)))
     },
     [capabilities, addToast, t, commit],
   )
 
   const setBrouterProfile = useCallback(
-    (profile: string) => {
+    (profile: string, options?: EditOriginalOptions) => {
       commit('changeProfile', s => {
         if (s.brouterProfile === profile) return s
         const next = { ...s, brouterProfile: profile, dirtyEngines: { ...s.dirtyEngines, brouter: true } }
-        return s.routingEngine === 'brouter' && s.waypoints.length >= 2 ? withRecalculation(next, true) : next
+        return s.routingEngine === 'brouter' && s.waypoints.length >= 2
+          ? withRecalculation(next, true, Boolean(options?.replaceOriginals))
+          : next
       })
     },
     [commit],

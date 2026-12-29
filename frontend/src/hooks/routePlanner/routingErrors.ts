@@ -78,6 +78,8 @@ export type LegFailure = RoutingFailure & {
   engine: RoutingEngine
   /** The notice was closed. The leg still has no line for the current settings. */
   dismissed?: boolean
+  /** True only when the user explicitly confirmed replacing an original GPX leg. */
+  replacesOriginal?: boolean
 }
 
 /**

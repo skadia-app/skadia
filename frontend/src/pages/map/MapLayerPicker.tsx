@@ -38,6 +38,19 @@ export function MapLayerPicker({
     setLayerMenuOpen(false)
   }, [baseStylesCollapsed])
 
+  // Escape belongs to the innermost open control before the surrounding map tool.
+  useEffect(() => {
+    if (!layerMenuOpen && !layerPanelOpen) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return
+      event.preventDefault()
+      if (layerMenuOpen) setLayerMenuOpen(false)
+      else setLayerPanelOpen(false)
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [layerMenuOpen, layerPanelOpen])
+
   const panelProps = { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
 
   const choices = baseMapChoices(baseLayers, disabledLayers)

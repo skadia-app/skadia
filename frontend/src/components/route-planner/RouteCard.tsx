@@ -1,3 +1,4 @@
+import { RouteSketch } from './RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
 import { useRef, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,17 +32,10 @@ interface RoutePreviewProps {
 }
 
 function RoutePreviewSVG({ segments, color }: RoutePreviewProps) {
-  // Collect all coordinate pairs from segment geometries
-  const allCoords: [number, number][] = []
-  for (const seg of segments) {
-    if (seg.geometry?.coordinates) {
-      for (const c of seg.geometry.coordinates) {
-        allCoords.push([c[0] as number, c[1] as number])
-      }
-    }
-  }
-
-  if (allCoords.length < 2) {
+  const lines = segments.flatMap(segment =>
+    segment.geometry ? [{ coordinates: segment.geometry.coordinates, color }] : [],
+  )
+  if (lines.reduce((count, line) => count + line.coordinates.length, 0) < 2) {
     return (
       <div className="w-full h-full flex items-center justify-center">
         <Route className="w-8 h-8 text-neutral-600" />
@@ -49,56 +43,7 @@ function RoutePreviewSVG({ segments, color }: RoutePreviewProps) {
     )
   }
 
-  // Bounding box
-  const lons = allCoords.map(c => c[0])
-  const lats = allCoords.map(c => c[1])
-  const minLon = Math.min(...lons)
-  const maxLon = Math.max(...lons)
-  const minLat = Math.min(...lats)
-  const maxLat = Math.max(...lats)
-  const lonRange = maxLon - minLon || 0.001
-  const latRange = maxLat - minLat || 0.001
-
-  const W = 200
-  const H = 120
-  const PAD = 12
-
-  const toSVG = (lon: number, lat: number): [number, number] => [
-    PAD + ((lon - minLon) / lonRange) * (W - PAD * 2),
-    H - PAD - ((lat - minLat) / latRange) * (H - PAD * 2),
-  ]
-
-  // Build polyline points per segment
-  const polylines = segments
-    .filter(seg => seg.geometry?.coordinates && seg.geometry.coordinates.length >= 2)
-    .map((seg, i) => {
-      const pts = seg.geometry!.coordinates.map(c => toSVG(c[0] as number, c[1] as number).join(',')).join(' ')
-      return (
-        <polyline
-          key={i}
-          points={pts}
-          fill="none"
-          stroke={color}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )
-    })
-
-  // Start and end markers
-  const [sx, sy] = toSVG(allCoords[0][0], allCoords[0][1])
-  const [ex, ey] = toSVG(allCoords[allCoords.length - 1][0], allCoords[allCoords.length - 1][1])
-
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full">
-      {polylines}
-      {/* Start dot */}
-      <circle cx={sx} cy={sy} r={4} fill={color} opacity={0.9} />
-      {/* End dot */}
-      <circle cx={ex} cy={ey} r={4} fill="white" stroke={color} strokeWidth="1.5" opacity={0.9} />
-    </svg>
-  )
+  return <RouteSketch lines={lines} width={200} height={120} padding={12} strokeWidth={2} endpoints />
 }
 
 // ── Difficulty Badge ──────────────────────────────────────────────────────────

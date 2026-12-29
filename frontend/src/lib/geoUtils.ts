@@ -1,3 +1,4 @@
+import type { MapArea } from '@/lib/mapLayerArea'
 import type { Tag } from '@/api/tags'
 
 export const EARTH_RADIUS_M = 6_371_000
@@ -13,8 +14,8 @@ export function haversineM(lat1: number, lng1: number, lat2: number, lng2: numbe
 }
 
 /** Distance in metres from the start of a line to each of its [lng, lat] points. */
-export function cumulativeDistancesM(coords: GeoJSON.Position[]): number[] {
-  const out = new Array<number>(coords.length).fill(0)
+export function cumulativeDistancesM(coords: GeoJSON.Position[], startM = 0): number[] {
+  const out = new Array<number>(coords.length).fill(startM)
   for (let i = 1; i < coords.length; i++) {
     out[i] = out[i - 1] + haversineM(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0])
   }
@@ -99,6 +100,21 @@ export function pointInPolygon(pt: [number, number], ring: [number, number][]): 
     if (intersect) inside = !inside
   }
   return inside
+}
+
+export function drawingBounds(points: GeoJSON.Position[]): MapArea | null {
+  if (!points.length) return null
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity
+  for (const [lng, lat] of points) {
+    west = Math.min(west, lng)
+    east = Math.max(east, lng)
+    south = Math.min(south, lat)
+    north = Math.max(north, lat)
+  }
+  return [west, south, east, north]
 }
 
 /**

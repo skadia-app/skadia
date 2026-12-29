@@ -2,8 +2,9 @@ import { useCallback } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
 import { useEditHistory } from '@/hooks/useEditHistory'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
+import { brouterProfileForRoute, profileNameForRoute, DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
 import type { SavedProfile } from './legElevations'
+import { isGpxOriginal } from './routeAxis'
 import type { PendingLeg } from './legWork'
 import type { LegFailure, RouteCalculationError, RoutingEngine } from './routingErrors'
 import type { RouteStats } from './stats'
@@ -47,7 +48,16 @@ export interface RoutePlannerState {
   brouterProfile: string
   // Each load, clear or suggestion starts a new edit, even for the same object or an unsaved draft.
   editSession: symbol
+  /** One GPX creation can be retried across all undoable steps, including Clear and Apply suggestion. */
+  gpxSaveScope: symbol | null
   loadedRoute: PlannedRoute | null
+  /** Keep GPX creation semantics through edits, even after the last original leg is replaced. */
+  gpxDraft: { name: string } | null
+  /** Original file data is available only for creating a separate route from this undo step. */
+  undoCopy?: {
+    source: Pick<RoutePlannerState, 'segments' | 'waypoints'>
+    revision: number
+  }
   routeStats: RouteStats | null
   // Per-segment stats and the aggregate must change atomically with the geometry.
   statsCache: Record<string, RouteStats>
@@ -79,7 +89,9 @@ export const INITIAL_STATE: RoutePlannerState = {
   routeStats: null,
   statsCache: {},
   editSession: Symbol(),
+  gpxSaveScope: null,
   loadedRoute: null,
+  gpxDraft: null,
   savedProfile: null,
   routeSchemaVersion: null,
   pendingFill: null,
@@ -118,11 +130,15 @@ export function usePlannerState() {
     [getRevision, patch],
   )
 
-  /** Starts a new history. The new state counts as saved. */
+  /** Starts a new history. The new state counts as saved unless `saved` is false. */
   const reset = useCallback(
-    (update: (s: RoutePlannerState) => RoutePlannerState) => {
+    (update: (s: RoutePlannerState) => RoutePlannerState, options?: { saved?: boolean }) => {
       const next = update(getState())
-      startOver(revision => ({ ...next, savedRevision: revision }))
+      startOver(revision => ({
+        ...next,
+        gpxSaveScope: next.editSession,
+        savedRevision: options?.saved === false ? null : revision,
+      }))
     },
     [getState, startOver],
   )
@@ -134,6 +150,7 @@ export function usePlannerState() {
 export const emptyRoute = (s: RoutePlannerState): RoutePlannerState => ({
   ...INITIAL_STATE,
   editSession: Symbol(),
+  gpxSaveScope: s.gpxSaveScope,
   profileConfig: s.profileConfig,
   sportType: s.sportType,
   subType: s.subType,
@@ -145,11 +162,26 @@ export const emptyRoute = (s: RoutePlannerState): RoutePlannerState => ({
   brouterProfile: s.brouterProfile,
 })
 
+/** An original without a routing engine carries the profile derived from its confirmed sport. */
+export function routeProfiles(route: PlannedRoute) {
+  const profile = profileNameForRoute(route)
+  const brouterProfile =
+    !route.routing_engine && route.segments.some(isGpxOriginal)
+      ? brouterProfileForRoute({ routing_engine: 'brouter', profile })
+      : brouterProfileForRoute(route)
+  return {
+    profileConfig: { profile },
+    ...(brouterProfile && { brouterProfile }),
+  }
+}
+
 /** What the planner takes from the route it edits, after loading and after saving it. */
 export function savedRouteState(route: PlannedRoute) {
   return {
     loadedRoute: route,
+    gpxDraft: null,
     ...sportOf(route),
+    ...(!route.routing_engine && route.segments.some(isGpxOriginal) && routeProfiles(route)),
   } satisfies Partial<RoutePlannerState>
 }
 

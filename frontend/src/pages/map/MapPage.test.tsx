@@ -1,21 +1,35 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
 import { getMe } from '@/api/auth'
 import { fetchTrackPreviews, type TrackPreviewsResponse } from '@/api/heatmap'
 import { assignActivitiesToTag, syncTagLocation } from '@/api/tags'
+import { buildGpxRoute } from '@/hooks/routePlanner/gpxRoute'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { i18n } from '@/i18n/i18n'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
+import {
+  clearGpxHandoff,
+  consumeGpxReturnSelection,
+  peekGpxPlannerHandoff,
+  stageGpxPlannerHandoff,
+} from '@/lib/gpx/handoff'
+import { initialSelection } from '@/lib/gpx/selection'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
 import { updateMeasurementAccount } from '@/lib/measurementSession'
 import { resetAuthSession } from '@/lib/authSession'
-import type { StoredViewport } from '@/lib/mapViewport'
+import { localGpxReader, mixed, previewFile } from '@/test/gpxPreview'
+import { GpxFileBoundary } from '@/components/GpxFileBoundary'
+import { loadViewport, type StoredViewport } from '@/lib/mapViewport'
 import { UserProvider } from '@/providers/UserProvider'
 import MapPage from '../MapPage'
+
+// jsdom provides no chart canvas. Keep the profile calculations and labels.
+vi.mock('@/hooks/useECharts', () => ({ useECharts: () => ({ current: null }) }))
 
 vi.mock('@/api/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/auth')>()),
@@ -46,14 +60,16 @@ function makeMap() {
   const highlighted = new Set<string | number>()
   return {
     highlighted,
-    on(event: string, handler: string | ((event: unknown) => void)) {
-      if (typeof handler === 'string') return
-      if (!handlers.has(event)) handlers.set(event, new Set())
-      handlers.get(event)!.add(handler)
+    on(event: string, target: string | ((event: unknown) => void), listener?: (event: unknown) => void) {
+      const key = typeof target === 'string' ? `${event}:${target}` : event
+      if (!handlers.has(key)) handlers.set(key, new Set())
+      handlers.get(key)!.add(typeof target === 'string' ? listener! : target)
     },
-    off(event: string, handler: string | ((event: unknown) => void)) {
-      if (typeof handler !== 'string') handlers.get(event)?.delete(handler)
+    off(event: string, target: string | ((event: unknown) => void), listener?: (event: unknown) => void) {
+      const key = typeof target === 'string' ? `${event}:${target}` : event
+      handlers.get(key)?.delete(typeof target === 'string' ? listener! : target)
     },
+    getBounds: () => ({ getWest: () => 0, getSouth: () => 0, getEast: () => 4, getNorth: () => 4 }),
     emit(event: string, data = {}) {
       act(() => handlers.get(event)?.forEach(handler => handler(data)))
     },
@@ -68,6 +84,7 @@ function makeMap() {
     getZoom: vi.fn(() => 8),
     isMoving: () => false,
     jumpTo: vi.fn(),
+    fitBounds: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
     unproject: vi.fn(() => ({ lng: 3, lat: 4 })),
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
@@ -142,7 +159,7 @@ vi.mock('@/lib/maplibre', async () => ({
 
 const profile = { user_id: 'example', locale: 'de', units: 'metric' }
 const pin = { id: 'place', name: 'Place', lat: 2, lng: 1, color: '#ff0000', activity_count: 0 }
-async function renderPage({ retryProfile = false, withPin = false } = {}) {
+async function renderPage({ retryProfile = false, withPin = false, routing = true, showSegmentsOverlay = false } = {}) {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -154,11 +171,14 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
   updateMeasurementAccount(profile.user_id, false)
   mapOptions = null
   let serverViewport: StoredViewport = { center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }
-  localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true }))
+  localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true, showSegmentsOverlay }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, enabled: false } } })
   client.setQueryDefaults(['me'], { enabled: true })
   if (!retryProfile) client.setQueryData(['me'], profile)
-  client.setQueryData(['capabilities'], { routing: true })
+  client.setQueryData(['capabilities'], {
+    routing,
+    features: { routing: { configured: routing, available: routing } },
+  })
   client.setQueryData(['map-layers'], {
     layers: ['first', 'second'].map((key, i) => ({
       key,
@@ -179,6 +199,16 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
       if (options?.method === 'PUT') serverViewport = options.body as StoredViewport
       return serverViewport as T
     }
+    if (path.startsWith('/segments?')) {
+      const track_geojson = JSON.stringify({
+        type: 'LineString',
+        coordinates: [
+          [1, 2],
+          [2, 3],
+        ],
+      })
+      return { segments: [{ id: 'one', name: 'Course', track_geojson }], has_more: false } as T
+    }
     if (path === '/routing/profiles') return { profiles: [] } as T
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
@@ -195,7 +225,13 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
           <ModalProvider>
             <UserProvider>
               <GlobalSportSettingsProvider>
-                <MapPage />
+                <GpxFileBoundary onUnavailable={vi.fn()}>
+                  <Routes>
+                    <Route path="/map" element={<MapPage />} />
+                    <Route path="/segments/:id" element={<div data-testid="segment-page" />} />
+                    <Route path="/routes" element={<div data-testid="routes-return">routes</div>} />
+                  </Routes>
+                </GpxFileBoundary>
               </GlobalSportSettingsProvider>
             </UserProvider>
           </ModalProvider>
@@ -211,6 +247,7 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
 afterEach(() => {
   vi.useRealTimers()
   cleanup()
+  clearGpxHandoff()
   resetAuthSession()
   updateMeasurementAccount(null, true)
   sessionStorage.clear()
@@ -663,4 +700,325 @@ it('clears a rejected placement when the keyboard target changes', async () => {
   map.unproject.mockReturnValue({ lat: 89, lng: 3 })
   map.emit('move')
   expect(screen.getByText(i18n.t('map.ruler.problem.outside'))).toBeTruthy()
+})
+
+function dropPreview(target: Element, file = mixed) {
+  return fireEvent.drop(target, { dataTransfer: { types: ['Files'], files: [file] } })
+}
+
+const waypointsOnMap = () => map.getSource('route-planner-waypoints-source')?.setData.mock.lastCall?.[0].features
+const previewFeatures = () => map.getSource('gpx-preview')?.setData.mock.lastCall?.[0].features
+
+it('pauses track inspection and segment navigation only while choosing a GPX course', async () => {
+  await renderPage({ showSegmentsOverlay: true })
+  map.emit('style.load')
+  localGpxReader()
+  const track = { point: { x: 20, y: 25 }, originalEvent: { button: 0 } }
+  const inspect = () => {
+    map.emit('mousedown', track)
+    map.emit('click', track)
+  }
+  const openSegment = () => map.emit('click:segments-overlay-lines', { features: [{ properties: { id: 'one' } }] })
+  await waitFor(() => expect(map.getLayer('segments-overlay-lines')).toBe(true))
+  map.queryRenderedFeatures.mockImplementation((_point?: unknown, options?: { layers: string[] }) =>
+    options?.layers.includes('heatmap-lines') ? [{ properties: { activity_id: 'track' } }] : [],
+  )
+  vi.mocked(fetchTrackPreviews).mockImplementation(() => new Promise(() => {}))
+  inspect()
+  expect([...map.highlighted]).toEqual(['track'])
+  dropPreview(map.getCanvas())
+  await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+  await waitFor(() => expect([...map.highlighted]).toEqual([]))
+  expect(map.getLayer('segments-overlay-lines')).toBe(true)
+  inspect()
+  expect(fetchTrackPreviews).toHaveBeenCalledTimes(1)
+  openSegment()
+  expect(screen.queryByTestId('segment-page')).toBeNull()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(map.getLayer('gpx-lines')).toBe(true)
+  inspect()
+  expect(fetchTrackPreviews).toHaveBeenCalledTimes(2)
+  openSegment()
+  expect(screen.getByTestId('segment-page')).toBeTruthy()
+})
+
+it('pauses a draft only after a successful read and resumes with its history and passive lines', async () => {
+  await renderPage()
+  map.emit('style.load')
+  localGpxReader()
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  const click = { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } }
+  map.emit('click', click)
+  expect(waypointsOnMap()).toHaveLength(1)
+  const undo = () => fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  const canvas = map.getCanvas()
+  dropPreview(canvas, previewFile(''))
+  await screen.findByText(i18n.t('gpx.error.empty'))
+  expect(map.fitBounds).not.toHaveBeenCalled()
+  expect(waypointsOnMap()).toHaveLength(1)
+  expect(dropPreview(canvas)).toBe(false)
+  const title = await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+  expect(document.activeElement).toBe(title)
+  expect(map.getLayer('route-planner-waypoints')).toBe(true)
+  expect(map.getLayer('gpx-lines')).toBe(true)
+  expect(previewFeatures()).toHaveLength(4)
+  expect(previewFeatures()[0].geometry.coordinates).toEqual([
+    [179, 0],
+    [181, 1],
+    [182, 2],
+  ])
+  expect(previewFeatures()[3]).toMatchObject({ geometry: { coordinates: [185, 4] }, properties: { name: '<Stop>' } })
+  expect(map.fitBounds).toHaveBeenCalledWith([179, 0, 182, 2], expect.objectContaining({ animate: false }))
+  map.emit('click', { ...click, point: { x: 200, y: 200 } })
+  expect(undo()).toBe(true)
+  expect(waypointsOnMap()).toHaveLength(1)
+  const label = i18n.t('gpx.course', { number: 2 })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.fitLine', { label }) }))
+  expect(map.fitBounds).toHaveBeenLastCalledWith([179, 0, 181, 1], expect.anything())
+  expect(previewFeatures()[1].properties.focus).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.visible', { label }) }))
+  expect(previewFeatures()).toHaveLength(3)
+  const points = i18n.t('gpx.waypoints', { count: 1 })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.visible', { label: points }) }))
+  expect(previewFeatures()).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.layers.open') }))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('region', { name: i18n.t('map.layers.title') })).toBeNull()
+  expect(title.isConnected).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.collapse') }))
+  expect(screen.queryByText(i18n.t('gpx.noElevation'))).toBeNull()
+  expect(undo()).toBe(true)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('heading', { name: i18n.t('gpx.title') })).toBeNull()
+  expect(previewFeatures()).toHaveLength(2)
+  expect(undo()).toBe(false)
+  expect(waypointsOnMap()).toHaveLength(0)
+  const trigger = screen.getByRole('button', { name: i18n.t('gpx.open') })
+  expect(document.activeElement).toBe(trigger)
+  fireEvent.click(trigger)
+  expect(screen.getByRole('button', { name: i18n.t('gpx.visible', { label }) }).getAttribute('aria-pressed')).toBe(
+    'false',
+  )
+  expect(map.fitBounds).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.remove') }))
+  expect(map.getSource('gpx-preview')).toBeUndefined()
+  expect(map.getLayer('gpx-lines')).toBe(false)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true })
+  expect(waypointsOnMap()).toHaveLength(1)
+})
+
+it('leaves a measurement in control until closed and keeps it while previewing GPX', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const started = localGpxReader()
+  const canvas = map.getCanvas()
+  fireEvent.click(screen.getByTitle(i18n.t('map.ruler.title')))
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  expect(dropPreview(canvas)).toBe(false)
+  expect(started).not.toHaveBeenCalled()
+  closeRuler()
+  dropPreview(canvas)
+  await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+  expect(screen.queryByRole('button', { name: i18n.t('map.ruler.title') })).toBeNull()
+  expect(rulerPoints()).toEqual([[3, 4]])
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  fireEvent.click(screen.getByTitle(i18n.t('map.ruler.title')))
+  expect(previewFeatures()).toHaveLength(4)
+  fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true })
+  expect(rulerPoints()).toHaveLength(0)
+})
+
+it('reserves GPX drops during a marker drag and while a dialog owns the map', async () => {
+  await renderPage({ withPin: true })
+  map.emit('style.load')
+  const started = localGpxReader()
+  const pin = document.querySelector('[data-tag-id="place"]')!
+  fireEvent(pin, new Event('dragstart'))
+  expect(dropPreview(pin)).toBe(false)
+  expect(screen.getByText(i18n.t('gpx.error.busy'))).toBeTruthy()
+  expect(started).not.toHaveBeenCalled()
+  fireEvent(pin, new Event('dragend'))
+  contextMenu()
+  expect(screen.getByRole('dialog', { name: i18n.t('map.locationMenu.title') })).toBeTruthy()
+  expect(dropPreview(map.getCanvas())).toBe(false)
+  expect(started).not.toHaveBeenCalled()
+  expect(assignActivitiesToTag).not.toHaveBeenCalled()
+})
+
+it('fits standalone waypoints once and protects the saved camera through style changes, closing and removal', async () => {
+  await renderPage()
+  map.emit('style.load')
+  localGpxReader()
+  const initial = loadViewport()
+  map.fitBounds.mockImplementation(() => {
+    map.getZoom.mockReturnValue(13)
+    map.emit('moveend')
+  })
+  fireEvent.change(document.querySelector('input[type=file]')!, {
+    target: { files: [previewFile('<wpt lat="3" lon="4"><name>Point</name></wpt>')] },
+  })
+  await screen.findByText('Point')
+  expect(map.fitBounds).toHaveBeenCalledWith([4, 3, 4, 3], expect.anything())
+  expect(loadViewport()).toEqual(initial)
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
+  map.emit('style.load')
+  expect(map.getLayer('gpx-waypoints')).toBe(true)
+  expect(previewFeatures()).toHaveLength(1)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  map.emit('movestart', { originalEvent: new MouseEvent('mousedown') })
+  map.getZoom.mockReturnValue(15)
+  map.emit('moveend')
+  expect(loadViewport()).toEqual({ ...initial, baseStyle: 'second' })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.open') }))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.remove') }))
+  map.getZoom.mockReturnValue(16)
+  map.emit('moveend')
+  expect(loadViewport()).toEqual({ ...initial, baseStyle: 'second' })
+  expect(map.fitBounds).toHaveBeenCalledOnce()
+  map.emit('movestart', { originalEvent: new MouseEvent('mousedown') })
+  map.getZoom.mockReturnValue(17)
+  map.emit('moveend')
+  expect(loadViewport()?.zoom).toBe(17)
+})
+
+it('restores a focused comparison after changing styles and discards all local layers on page hide', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const started = localGpxReader()
+  const canvas = map.getCanvas()
+  dropPreview(canvas)
+  await screen.findByText(i18n.t('gpx.found', { count: 3 }))
+  fireEvent.click(screen.getByText('Return'))
+  expect(previewFeatures()[2].properties.focus).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
+  dropPreview(canvas)
+  expect(started).toHaveBeenCalledOnce()
+  map.emit('style.load')
+  expect(previewFeatures()[2].properties.focus).toBe(1)
+  expect(map.fitBounds).toHaveBeenCalledOnce()
+  act(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+  expect(map.getSource('gpx-preview')).toBeUndefined()
+  expect(screen.queryByText('Return')).toBeNull()
+  expect(JSON.stringify(vi.mocked(apiClient).mock.calls)).not.toContain('Test ridge')
+  expect(JSON.stringify(localStorage)).not.toContain('Test ridge')
+})
+
+it('switches from a partial file profile to a line without heights without fetching an elevation', async () => {
+  await renderPage()
+  map.emit('style.load')
+  localGpxReader()
+  const file = previewFile(`
+    <trk><trkseg><trkpt lat="0" lon="0"><ele>0</ele></trkpt>
+    <trkpt lat="0" lon="1"><ele>10</ele></trkpt><trkpt lat="0" lon="2"/>
+    <trkpt lat="0" lon="3"><ele>80</ele></trkpt><trkpt lat="0" lon="4"><ele>75</ele></trkpt></trkseg></trk>
+    <rte><name>Flat</name><rtept lat="1" lon="2"/><rtept lat="2" lon="3"/></rte>`)
+  vi.mocked(apiClient).mockClear()
+  dropPreview(map.getCanvas(), file)
+  await screen.findByText(i18n.t('counting.partial'))
+  expect(screen.getByText('10 m')).toBeTruthy()
+  expect(screen.getByText('5 m')).toBeTruthy()
+  fireEvent.click(screen.getByText('Flat'))
+  expect(screen.getByText(i18n.t('gpx.noElevation'))).toBeTruthy()
+  expect(screen.queryByText(i18n.t('counting.partial'))).toBeNull()
+  expect(map.fitBounds).toHaveBeenCalledOnce()
+  expect(
+    vi.mocked(apiClient).mock.calls.filter(([path]) => /elevation|routing|import|routes|activities/.test(path)),
+  ).toEqual([])
+})
+
+it('places Open GPX directly to the right of Planner and adopts a course into the planner via protected switch', async () => {
+  await renderPage()
+  map.emit('style.load')
+  localGpxReader()
+
+  // Placement check: Open GPX is immediately to the right of Planner in the same group.
+  const plannerBtn = screen.getByTitle(i18n.t('map.routePlanner'))
+  const gpxBtn = screen.getByRole('button', { name: i18n.t('gpx.open') })
+  expect(plannerBtn.nextElementSibling).toBe(gpxBtn)
+
+  // Place a single waypoint in the planner so switching is protected.
+  fireEvent.click(plannerBtn)
+  map.emit('click', { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } })
+  expect(waypointsOnMap()).toHaveLength(1)
+
+  const file = previewFile(
+    '<trk><name>Map GPX</name><type>hiking</type><trkseg><trkpt lat="47" lon="11"/><trkpt lat="47.01" lon="11.01"/></trkseg></trk>',
+  )
+  dropPreview(map.getCanvas(), file)
+  await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.edit.action') }))
+  const editDialog = within(screen.getByRole('dialog', { name: i18n.t('gpx.edit.title') }))
+  fireEvent.click(editDialog.getByRole('button', { name: i18n.t('gpx.edit.confirm') }))
+
+  // Protected 3-way switch dialog appears with Save disabled (single waypoint).
+  const switchDialog = within(screen.getByRole('dialog', { name: i18n.t('routePlanner.discard.switchTitle') }))
+  expect(
+    (switchDialog.getByRole('button', { name: i18n.t('routePlanner.save.save') }) as HTMLButtonElement).disabled,
+  ).toBe(true)
+  // Cancelling returns to the GPX preview selection unchanged.
+  fireEvent.click(switchDialog.getByRole('button', { name: i18n.t('common.cancel') }))
+  expect(screen.getByRole('heading', { name: i18n.t('gpx.title') })).toBeTruthy()
+  expect(waypointsOnMap()).toHaveLength(1)
+
+  // Confirming again and choosing Discard replaces the draft and removes the GPX preview overlay.
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('gpx.edit.action') }))
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: i18n.t('gpx.edit.title') })).getByRole('button', {
+      name: i18n.t('gpx.edit.confirm'),
+    }),
+  )
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: i18n.t('routePlanner.discard.switchTitle') })).getByRole('button', {
+      name: i18n.t('routePlanner.discard.confirm'),
+    }),
+  )
+  expect(screen.queryByRole('heading', { name: i18n.t('gpx.title') })).toBeNull()
+  expect(map.getSource('gpx-preview')).toBeUndefined()
+  expect(waypointsOnMap()).toHaveLength(2)
+})
+
+it('consumes a staged handoff from RoutesPage once, and returns with the selection when routing is unavailable', async () => {
+  const coords: [number, number][] = [
+    [11, 47],
+    [11.01, 47.01],
+  ]
+  const distances = cumulativeDistancesM(coords)
+  const line = {
+    id: 0,
+    kind: 'trk' as const,
+    source: 1,
+    part: 1,
+    parts: 1,
+    name: 'Handoff Track',
+    type: 'hiking',
+    coordinates: coords,
+    profile: distances.map(dist_m => ({ dist_m, ele_m: null })),
+    distanceM: distances.at(-1)!,
+  }
+  const built = buildGpxRoute(line, {
+    name: 'Handoff Track',
+    sport_type: 'hiking',
+    sub_type: null,
+    is_electric: false,
+  })
+  if ('error' in built) throw new Error(built.error)
+  const sel = initialSelection({ metadataName: '', lines: [line], waypoints: [], notices: [] })
+
+  // 1. Routing unavailable -> returns to /routes with selection staged for restoration.
+  stageGpxPlannerHandoff({ userId: 'example', draft: built.draft, selection: sel })
+  await renderPage({ routing: false })
+  expect(await screen.findByTestId('routes-return')).toBeTruthy()
+  expect(peekGpxPlannerHandoff('example')).toBeNull()
+  const returned = consumeGpxReturnSelection('example')
+  expect(returned).toMatchObject({ selection: sel, reason: 'unavailable' })
+
+  // 2. Routing available -> consumes once and loads the draft into the planner.
+  cleanup()
+  stageGpxPlannerHandoff({ userId: 'example', draft: built.draft, selection: sel })
+  await renderPage({ routing: true })
+  map.emit('style.load')
+  await waitFor(() => expect(waypointsOnMap()).toHaveLength(2))
+  expect(peekGpxPlannerHandoff('example')).toBeNull()
+  expect(consumeGpxReturnSelection('example')).toBeNull()
 })

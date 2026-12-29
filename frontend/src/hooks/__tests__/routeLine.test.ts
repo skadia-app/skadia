@@ -20,6 +20,22 @@ const metresAt = (route: NonNullable<ReturnType<typeof routeLineOf>>, distM: num
   positionAtDistance(route, distM)[1] * DEGREE_M
 
 describe('routeLineOf', () => {
+  it('keeps the short crossing for GPX hover and bounds without changing the saved points', () => {
+    const coords = [
+      [179, 0],
+      [-179, 0],
+    ]
+    const length = cumulativeDistancesM(coords)[1]
+    const segment = leg('a', 'b', [0, length], {
+      gpx_original: true,
+      geometry: { type: 'LineString', coordinates: coords },
+    })
+    const route = routeLineOf([segment], makeWpList('a', 'b'), flat(0, length))!
+    expect(positionAtDistance(route, length / 2)).toEqual([180, 0])
+    expect(boundsOfRange(route, 0, length)).toEqual([179, 0, 181, 0])
+    expect(coords[1][0]).toBe(-179)
+  })
+
   it('has no line without elevations or without a way', () => {
     const segments = [leg('a', 'b', [0, 1000])]
     expect(routeLineOf(segments, makeWpList('a', 'b'), null)).toBeNull()

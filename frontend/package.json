@@ -41,6 +41,7 @@
     "react-pdf": "^11.1.0",
     "react-router-dom": "^7.18.8",
     "remark-gfm": "^4.0.1",
+    "saxes": "6.0.0",
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {

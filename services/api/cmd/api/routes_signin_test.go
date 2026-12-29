@@ -211,6 +211,9 @@ func TestOwnRoutesAfterWebSignIn(t *testing.T) {
 		}
 		return key.Key
 	}
+	request(t, http.MethodPost, "/api/v1/routes/gpx", "", "", nil, http.StatusUnauthorized)
+	request(t, http.MethodPost, "/api/v1/routes/gpx", "", issue(middleware.ScopeRoutesWrite), nil, http.StatusForbidden)
+	request(t, http.MethodPost, "/api/v1/routes/gpx", tokenA, "", nil, http.StatusBadRequest)
 	routesKey, otherKey := issue(middleware.ScopeRoutesRead), issue(middleware.ScopeActivitiesRead)
 	var list listBody
 	res = request(t, http.MethodGet, "/api/v1/routes?sort=name", "", routesKey, nil, http.StatusOK)

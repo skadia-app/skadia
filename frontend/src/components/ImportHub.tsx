@@ -1,3 +1,4 @@
+import { fileAccept, useFileInput, useWindowFileImport } from '@/hooks/useFileInput'
 import {
   useRef,
   useState,
@@ -66,25 +67,9 @@ const MEDIA_REGEX = /\.(jpe?g|png|gif|webp|avif|hei[cf]|jxl|tiff?|bmp|pdf)$/i
 const DESKTOP_UPLOAD_ACCEPT_ATTR =
   '.fit,.gpx,.tcx,.fit.gz,.gpx.gz,.tcx.gz,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf'
 
-export function isIOSPlatform(
-  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined = typeof navigator !== 'undefined'
-    ? navigator
-    : undefined,
-): boolean {
-  if (!nav) return false
-  if (/iP(ad|hone|od)/i.test(nav.userAgent)) return true
-  return nav.platform === 'MacIntel' && nav.maxTouchPoints > 1
-}
-
-// On iOS/iPadOS Safari, combining unregistered extensions (.fit/.tcx/.gpx) with
-// concrete UTIs in accept= greys out activity files in the Files picker. Omit
-// accept on iOS and rely on explicit client-side + server-side validation.
-export function getImportHubAcceptAttr(
-  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined = typeof navigator !== 'undefined'
-    ? navigator
-    : undefined,
-): string | undefined {
-  return isIOSPlatform(nav) ? undefined : DESKTOP_UPLOAD_ACCEPT_ATTR
+export { isIOSPlatform } from '@/hooks/useFileInput'
+export function getImportHubAcceptAttr(nav?: Parameters<typeof fileAccept>[1]) {
+  return fileAccept(DESKTOP_UPLOAD_ACCEPT_ATTR, nav)
 }
 
 function isActivityFile(f: File) {
@@ -681,7 +666,7 @@ interface DropZoneProps {
 function DropZone({ onFiles, disabled }: DropZoneProps) {
   const { t } = useTranslation()
   const [dragging, setDragging] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const { choose, input } = useFileInput(DESKTOP_UPLOAD_ACCEPT_ATTR, true, onFiles)
 
   function handleDragOver(e: React.DragEvent) {
     e.preventDefault()
@@ -701,18 +686,10 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
     if (files.length > 0) onFiles(files)
   }
 
-  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? [])
-    if (files.length > 0) onFiles(files)
-    e.target.value = ''
-  }
-
-  const acceptAttr = getImportHubAcceptAttr()
-
   return (
     <button
       type="button"
-      onClick={() => !disabled && inputRef.current?.click()}
+      onClick={() => !disabled && choose()}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -726,7 +703,7 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
         ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
       `}
     >
-      <input ref={inputRef} type="file" accept={acceptAttr} multiple className="hidden" onChange={handleChange} />
+      <input {...input} className="hidden" disabled={disabled} />
       <UploadIcon className="w-5 h-5 mx-auto mb-1 text-neutral-400" />
       <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('importHub.dropZone.formats')}</p>
       <p className="text-[11px] text-neutral-400 mt-0.5">{t('importHub.dropZone.hint')}</p>
@@ -1140,33 +1117,8 @@ export default function ImportHub() {
 
   useEscapeKey(() => setOpen(false), open)
 
-  // Global drag & drop — opens the popover when files are dragged anywhere on the page
-  useEffect(() => {
-    const handleWindowDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) {
-        e.preventDefault()
-        e.stopPropagation()
-        setOpen(true)
-      }
-    }
-
-    const handleWindowDrop = (e: DragEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-      const files = Array.from(e.dataTransfer?.files ?? [])
-      if (files.length > 0) {
-        setOpen(true)
-        handleFiles(files)
-      }
-    }
-
-    window.addEventListener('dragover', handleWindowDragOver)
-    window.addEventListener('drop', handleWindowDrop)
-    return () => {
-      window.removeEventListener('dragover', handleWindowDragOver)
-      window.removeEventListener('drop', handleWindowDrop)
-    }
-  }, [handleFiles])
+  const openForDrop = useCallback(() => setOpen(true), [])
+  useWindowFileImport(openForDrop, handleFiles)
 
   function handleImporterLink(tab: 'garmin' | 'strava' | 'komoot') {
     setOpen(false)
@@ -1184,7 +1136,7 @@ export default function ImportHub() {
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} data-file-import="" className="relative">
       {/* Trigger button */}
       <button
         onClick={() => setOpen(v => !v)}

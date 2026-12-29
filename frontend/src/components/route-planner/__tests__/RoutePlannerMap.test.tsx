@@ -2,7 +2,8 @@ import { createRef } from 'react'
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthSession } from '@/lib/authSession'
-import { beginViewportSession } from '@/lib/mapViewport'
+import { holdCamera } from '@/lib/mapCamera'
+import { beginViewportSession, loadViewport } from '@/lib/mapViewport'
 import type { RoutePlannerMapHandle } from '../RoutePlannerMap'
 
 const api = vi.hoisted(() => vi.fn())
@@ -166,6 +167,31 @@ describe('RoutePlannerMapHandle', () => {
       }
     },
   )
+
+  it('keeps temporary fits, pans and delayed style restores out of the account camera until a fresh gesture', async () => {
+    const initial = { center: [11, 47], zoom: 9, viewMode: 'tracks', baseStyle: 'osm' }
+    api.mockResolvedValueOnce(initial)
+    await beginViewportSession('account').ready
+    const { map } = renderRoutePlannerMap()
+    const emit = (event: string, originalEvent?: Event) => {
+      for (const [name, listener] of map.on.mock.calls) if (name === event) listener({ originalEvent })
+    }
+    function move(lng: number, gesture = false) {
+      emit('movestart', gesture ? new MouseEvent('mousedown') : undefined)
+      map.getCenter.mockReturnValue({ lng, lat: 47 })
+      emit('moveend')
+    }
+    const release = holdCamera(map as unknown as import('maplibre-gl').Map)
+    move(12)
+    move(13, true)
+    expect(loadViewport()).toEqual(initial)
+    release()
+    emit('style.load')
+    move(14)
+    expect(loadViewport()).toEqual(initial)
+    move(15, true)
+    expect(loadViewport()?.center).toEqual([15, 47])
+  })
 
   it('RoutePlannerMapHandle.setHoverPoint creates+positions marker', () => {
     const { ref, map } = renderRoutePlannerMap()

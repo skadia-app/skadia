@@ -15,6 +15,8 @@ import { AdminGuard } from '@/components/AdminGuard'
 import { MustChangePasswordGuard } from '@/components/MustChangePasswordGuard'
 import { UserProviderLayout } from '@/providers/UserProvider'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import { GpxFileBoundary } from '@/components/GpxFileBoundary'
+import { syncGpxHandoffLocation } from '@/lib/gpx/handoff'
 import { ToastContainer } from '@/components/Toast'
 import { ModalContainer } from '@/components/Modal'
 import { isLicensesPath, LICENSES_PATH } from '@/lib/publicPaths'
@@ -185,6 +187,20 @@ export function LoadingSpinner() {
   )
 }
 
+function PageBoundary({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    syncGpxHandoffLocation(pathname)
+  }, [pathname])
+  return (
+    <GpxFileBoundary onUnavailable={() => addToast({ type: 'warning', title: t('gpx.unavailable') })}>
+      <ErrorBoundary>{children}</ErrorBoundary>
+    </GpxFileBoundary>
+  )
+}
+
 export default function App() {
   const { pathname } = useLocation()
   return (
@@ -193,7 +209,7 @@ export default function App() {
         <ModalProvider>
           <AccentColorProvider>
             <GlobalSportSettingsProvider>
-              <ErrorBoundary>
+              <PageBoundary>
                 <Suspense fallback={<LoadingSpinner />}>
                   <Routes>
                     {/* Public routes */}
@@ -291,7 +307,7 @@ export default function App() {
                     </Route>
                   </Routes>
                 </Suspense>
-              </ErrorBoundary>
+              </PageBoundary>
             </GlobalSportSettingsProvider>
             <ModalContainer />
           </AccentColorProvider>

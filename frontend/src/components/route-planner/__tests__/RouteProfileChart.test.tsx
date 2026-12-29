@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import '@/i18n/i18n'
 import { withCrosshairFormats } from '@/lib/chartCrosshair'
+import { climbAndDescent, elevationTotals } from '@/hooks/routePlanner/geometry'
 import type { RouteElevationPoint } from '@/api/routes'
 
 const mockUserPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' }))
@@ -43,6 +44,7 @@ vi.mock('echarts/components', () => ({
   DataZoomComponent: {},
   BrushComponent: {},
   ToolboxComponent: {},
+  VisualMapComponent: {},
 }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
@@ -264,8 +266,7 @@ describe('buildProfile — null ele_m preserved as transparent gap', () => {
     expect(result[2].elevation).toBe(550)
     // Middle point must be null (gap), NOT 0 or interpolated
     expect(result[1].elevation).toBeNull()
-    // Grade for gap point must be 0
-    expect(result[1].grade).toBe(0)
+    expect(result.map(p => p.grade)).toEqual([null, null, null])
   })
 
   it('TestBuildProfile_PreservesNullEleM_AsGap: indices are preserved so ECharts series data has null at correct index', () => {
@@ -282,13 +283,30 @@ describe('buildProfile — null ele_m preserved as transparent gap', () => {
     expect(elevationSeries[2]).toBe(420)
   })
 
-  it('returns empty when fewer than 2 non-null points', () => {
+  it('shows a single elevation without inventing a grade', () => {
     const raw: RouteElevationPoint[] = [
       { dist_m: 0, ele_m: null },
       { dist_m: 3000, ele_m: null },
-      { dist_m: 6000, ele_m: 500 }, // only 1 non-null — not renderable
+      { dist_m: 6000, ele_m: 500 },
     ]
-    expect(buildProfile(raw, [])).toHaveLength(0)
+    expect(buildProfile(raw, [])[2]).toMatchObject({ elevation: 500, grade: null })
+    expect(elevationTotals(raw.map(p => p.ele_m))).toBeNull()
+  })
+
+  it('ends a measured block at the last sample or a trailing gap', () => {
+    expect(elevationTotals([])).toBeNull()
+    expect(elevationTotals([null, 0, 5])).toEqual({ gain: 5, loss: 0, partial: true })
+    expect(elevationTotals([5, 0, null])).toEqual({ gain: 0, loss: 5, partial: true })
+  })
+
+  it('uses the same continuous blocks for slope and both climb totals', () => {
+    const values = [0, 10, null, 80, 75]
+    const profile = values.map((ele_m, i) => ({ dist_m: i * 100, ele_m }))
+    expect(buildProfile(profile, []).map(p => p.grade)).toEqual([10, 10, null, -5, -5])
+    expect(climbAndDescent(values)).toEqual([10, 5])
+    expect(elevationTotals(values)).toEqual({ gain: 10, loss: 5, partial: true })
+    expect(elevationTotals([0, null, 5, NaN, -4])).toBeNull()
+    expect(elevationTotals([-3, -3])).toEqual({ gain: 0, loss: 0, partial: false })
   })
 })
 
@@ -376,6 +394,94 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
     ])
     expect(option.tooltip.formatter([{ dataIndex: 1, axisValue: 3 }])).not.toContain('%')
   })
+
+  it('colors only the drawn edge between two original sections', () => {
+    const segments: RouteSegment[] = [true, false, true].map((original, i) => ({
+      from_waypoint: String(i),
+      to_waypoint: String(i + 1),
+      mode: original ? 'routed' : 'offroad',
+      gpx_original: original,
+      control_points: [],
+      smooth: false,
+      distance_m: 1000,
+      elevation_gain: 0,
+      elevation_loss: 0,
+      elevation_profile: [0, 1000].map(dist_m => ({ dist_m, ele_m: 10 })),
+    }))
+    render(
+      <RouteProfileChart
+        segments={segments}
+        profile={[0, 1000, 2000, 3000].map(dist_m => ({ dist_m, ele_m: 10 }))}
+        totalDistanceM={3000}
+        routeStats={null}
+        scalePin={null}
+        onTogglePin={() => {}}
+      />,
+    )
+    const option = chartMockState.optionFactory!() as { series: { lineStyle: { color: string }; data: unknown[] }[] }
+    const drawn = option.series.find(s => s.lineStyle.color === 'rgba(139,92,246,0.85)')
+    expect(drawn?.data).toEqual([
+      [1, 10],
+      [2, 10],
+    ])
+  })
+
+  it.each(['preview', 'reopened'])(
+    'retains all 50,000 file samples without per-point intervals or smoothing (%s)',
+    source => {
+      const profile = Array.from({ length: 50_000 }, (_, i) => ({ dist_m: i * 100, ele_m: i % 5 === 0 ? null : i % 2 }))
+      render(
+        <RouteProfileChart
+          fileHeights={source === 'preview' ? true : undefined}
+          segments={
+            source === 'reopened'
+              ? [
+                  {
+                    from_waypoint: 'start',
+                    to_waypoint: 'end',
+                    mode: 'routed',
+                    gpx_original: true,
+                    control_points: [],
+                    smooth: false,
+                    distance_m: profile.at(-1)!.dist_m,
+                    elevation_gain: 0,
+                    elevation_loss: 0,
+                    elevation_profile: profile,
+                  },
+                ]
+              : undefined
+          }
+          profile={profile}
+          totalDistanceM={profile.at(-1)!.dist_m}
+          routeStats={null}
+          scalePin={null}
+          onTogglePin={() => {}}
+        />,
+      )
+      const option = chartMockState.optionFactory!() as {
+        visualMap?: unknown
+        series: { data: unknown[]; smooth: boolean }[]
+      }
+      expect(option.series[0].data).toHaveLength(50_000)
+      expect(option.series[0].smooth).toBe(false)
+      expect(option.visualMap).toBeUndefined()
+      const strokes = option.series.slice(1)
+      expect(strokes.length).toBeGreaterThan(0)
+      expect(strokes.length).toBeLessThanOrEqual(7)
+      const edges = strokes.flatMap(series => {
+        const path = series.data as [number, number | null][]
+        return path.flatMap(([x, y], i) => {
+          const previous = path[i - 1]
+          if (!previous || y === null || previous[1] === null) return []
+          return [[previous[0], x]]
+        })
+      })
+      const expected = profile.flatMap(({ dist_m, ele_m }, i) =>
+        ele_m !== null && profile[i - 1]?.ele_m != null ? [[profile[i - 1].dist_m / 1000, dist_m / 1000]] : [],
+      )
+      expect(edges.sort((a, b) => a[0] - b[0])).toEqual(expected)
+    },
+  )
 
   it('shows placeholder when all ele_m are null (no renderable data)', () => {
     const allNullProfile: RouteElevationPoint[] = [

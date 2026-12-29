@@ -17,6 +17,7 @@
   "node_modules/tslib": "097674005ab2d6f55e9f8ce98da79b2d47ba965817601792608d50aa0e77d376",
   "node_modules/vfile": "033c62fdc76eeb597bb7209fb07eef71abc4bb86598cad53ba40439f92b8a1f4",
   "node_modules/warning": "3ce0a334eb483f231686548b580fba2dbfb0d8cc66f4f96c633c3248c5314011",
+  "node_modules/xmlchars": "0eda395f5859e5fba0e847d651f4604b7e87dbdab3c7ea64a97c2bb590d3fbf0",
   "node_modules/zrender": "31ea7a9e6afe3000bcf2e1d93e09459d35572a87aea83ee37d8e90d2a3799df2",
   "node_modules/zrender/node_modules/tslib": "424de7b1d921d5112cce7b85810df6d596d69f024d6c97e995d062a2110e5cae"
 }

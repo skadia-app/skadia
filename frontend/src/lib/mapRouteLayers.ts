@@ -18,7 +18,11 @@
 // and this shared helper.
 import type * as maplibregl from 'maplibre-gl'
 
+// Local comparison lines stay above activity data and below the editable draft.
+export const GPX_LAYERS = ['gpx-halo', 'gpx-lines', 'gpx-waypoints', 'gpx-labels'] as const
+
 const ROUTE_LAYERS_BOTTOM_TO_TOP = [
+  ...GPX_LAYERS,
   'route-planner-line-casing',
   'route-planner-line',
   'route-planner-offroad',

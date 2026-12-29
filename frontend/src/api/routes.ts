@@ -1,4 +1,4 @@
-import { apiClient, apiDownload, apiUpload, storeETagForPath } from './client'
+import { apiClient, apiDownload, ApiError, apiResponse, apiUpload, storeETagForPath } from './client'
 import type { Tag } from './tags'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
@@ -22,12 +22,13 @@ export interface RouteSegment {
   from_waypoint: string // Waypoint ID
   to_waypoint: string // Waypoint ID
   mode: 'routed' | 'offroad'
-  geometry?: GeoJSON.LineString // BRouter or offroad polyline
+  gpx_original?: boolean // Original line and file elevations, including gaps
+  geometry?: GeoJSON.LineString
   control_points: [number, number][] // Offroad: shape points
   smooth: boolean // Catmull-Rom spline on/off
   distance_m: number // network-only (routed edges, without approach)
   total_distance_m?: number // approach-inclusive (= ElevationProfile[last].DistM); absent for BRouter/offroad
-  elevation_gain: number // DEM-based
+  elevation_gain: number
   elevation_loss: number
   elevation_estimated?: boolean // true for offroad segments (no DEM lookup)
   approach_from?: number[][] // [lon, lat] pairs: click point → edge projection
@@ -406,12 +407,93 @@ export async function getRoute(id: string): Promise<PlannedRoute> {
 
 export async function createRoute(route: Partial<PlannedRoute>): Promise<PlannedRoute> {
   const created = await apiClient<PlannedRoute>('/routes', { method: 'POST', body: route })
-  // The ETag of the answer was stored for the list. Updates of the new route need it.
-  if (created.version != null) storeETagForPath(`/routes/${created.id}`, `"${created.version}"`)
+  bindRouteVersion(created)
   return created
 }
 
-export async function updateRoute(id: string, route: Partial<PlannedRoute>): Promise<PlannedRoute> {
+/** Accept a created route as the basis for future writes to its individual URL. */
+export function bindRouteVersion({ id, version }: Pick<PlannedRoute, 'id' | 'version'>): void {
+  if (version != null) storeETagForPath(`/routes/${id}`, `"${version}"`)
+}
+
+// Only writable fields may travel with a GPX operation, even when the caller
+// starts from a full server response or an edit carrying replacement consent.
+const routeFields = [
+  'name',
+  'description',
+  'sport_type',
+  'sub_type',
+  'is_electric',
+  'is_indoor',
+  'is_virtual',
+  'is_commute',
+  'difficulty',
+  'profile',
+  'geometry_geojson',
+  'waypoints',
+  'segments',
+  'total_distance_m',
+  'total_elevation_gain',
+  'total_elevation_loss',
+  'estimated_time_min',
+  'time_override',
+  'auto_tag',
+  'elevation_profile',
+  'enrichment',
+  'routing_engine',
+] as const satisfies readonly (keyof PlannedRoute)[]
+
+type RouteFields = {
+  [K in (typeof routeFields)[number]]?: K extends 'total_elevation_gain' | 'total_elevation_loss'
+    ? number | null
+    : PlannedRoute[K]
+}
+
+export interface CreateGpxRouteRequest {
+  operation_id: string
+  allow_copy?: boolean
+  tag_ids?: string[]
+  route: RouteFields &
+    Required<Pick<PlannedRoute, 'name' | 'sport_type' | 'profile' | 'geometry_geojson' | 'waypoints' | 'segments'>>
+}
+
+export interface CreateGpxRouteResult {
+  status: 201 | 200
+  route: PlannedRoute & { version: number }
+}
+
+const GPX_REQUEST_BYTES = 12 * 1024 * 1024
+
+/** Replays return the current route. Only bind its version when the editor accepts that state. */
+export async function createGpxRoute(
+  { operation_id, allow_copy, tag_ids, route }: CreateGpxRouteRequest,
+  signal?: AbortSignal,
+): Promise<CreateGpxRouteResult> {
+  signal?.throwIfAborted()
+  const body = {
+    operation_id,
+    allow_copy,
+    tag_ids,
+    route: Object.fromEntries(routeFields.map(key => [key, route[key]])),
+  }
+  if (new TextEncoder().encode(JSON.stringify(body)).byteLength > GPX_REQUEST_BYTES) {
+    throw new ApiError(413, 'GPX route exceeds the JSON request limit')
+  }
+  const response = await apiResponse('/routes/gpx', { method: 'POST', body, signal })
+  const { status } = response
+  if (status !== 201 && status !== 200) throw new ApiError(status, 'Unexpected GPX creation status')
+  const saved: CreateGpxRouteResult['route'] = await response.json()
+  if (!saved?.id || !Number.isSafeInteger(saved.version) || saved.version < 1 || !Array.isArray(saved.tags)) {
+    throw new ApiError(status, 'Incomplete GPX route response')
+  }
+  return { status, route: saved }
+}
+
+export type RoutePatch = RouteFields &
+  Pick<PlannedRoute, 'route_schema_version'> &
+  ({ gpx_edit_version?: never; replace_gpx_original?: never } | { gpx_edit_version: 1; replace_gpx_original?: true })
+
+export async function updateRoute(id: string, route: RoutePatch): Promise<PlannedRoute> {
   return apiClient(`/routes/${id}`, { method: 'PATCH', body: route })
 }
 

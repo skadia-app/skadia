@@ -641,4 +641,77 @@ describe('useRouteEditor mouse', () => {
     const { features } = buildControlPointGeoJSON(segments)
     expect(features.map(feature => feature.properties)).toEqual([shapePoint.properties])
   })
+
+  it('splits the original at its vertex in the visible world copy with mouse and touch', () => {
+    const original = {
+      ...leg('a', 'b', 'routed', [
+        [179000, 1000],
+        [-179800, 1000],
+        [-179000, 1000],
+      ]),
+      gpx_original: true,
+    }
+    const { press, swipe } = setup({
+      segments: [original],
+      waypoints: [
+        { id: 'a', type: 'start', latlng: [1, 179] },
+        { id: 'b', type: 'end', latlng: [1, -179] },
+      ],
+    })
+    press([180204, 1000], [way])
+    swipe([180200, 1000], [way])
+    press([181008, 1000], [way])
+    expect(done()).toEqual([
+      ['insertWaypoint', 'a', [1, expect.closeTo(-179.796, 9)], { vertexIndex: 1 }],
+      ['insertWaypoint', 'a', [1, expect.closeTo(-179.8, 9)], { vertexIndex: 1 }],
+    ])
+  })
+
+  it('drags a nearby waypoint in the visible copy and normalizes new and moved points', () => {
+    const { swipe, press } = setup({ waypoints: [{ id: 'b', type: 'start', latlng: [1, -179.8] }], segments: [] })
+    swipe([180212, 1000], [waypoint('b')], [180262, 1000])
+    press([180500, 1000], [])
+    expect(done()).toEqual([
+      ['addWaypoint', [1, -179.5]],
+      ['moveWaypoint', 'b', [1, -179.75]],
+    ])
+  })
+
+  it('inserts a control point on the correct side of the crossing', () => {
+    const { press } = setup({
+      segments: [
+        leg('b', 'c', 'offroad', [
+          [179000, 1000],
+          [-179800, 1000],
+          [-179000, 1000],
+        ]),
+      ],
+    })
+    press([180500, 1000], [drawing])
+    expect(done()).toEqual([['insertControlPoint', drawnLeg, 1, [1, -179.5]]])
+  })
+
+  it('passes the interior vertex index when clicking on an original GPX vertex and omits it off-vertex', () => {
+    const originalLeg: RouteSegment = {
+      ...leg('a', 'b', 'routed', [A, [1100, 1000], B]),
+      gpx_original: true,
+    }
+    const { press } = setup({ segments: [originalLeg, segments[1]] })
+    press([1104, 1000], [way])
+    press([1050, 1000], [way])
+    expect(done()).toEqual([
+      ['insertWaypoint', 'a', [1, 1.104], { vertexIndex: 1 }],
+      ['insertWaypoint', 'a', [1, 1.05]],
+    ])
+  })
+
+  it('highlights explicit protected GPX lines on the highlight source', () => {
+    const line: GeoJSON.Position[] = [
+      [1, 1],
+      [1.2, 1],
+    ]
+    const { drawn } = setup({ highlightedLines: [line] })
+    const feature = drawn.get('route-planner-highlight-source')?.features[0]
+    expect(feature?.geometry).toEqual({ type: 'LineString', coordinates: line })
+  })
 })

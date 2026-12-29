@@ -5,7 +5,26 @@
     "reason": "Missing license in package. Use complete upstream terms at 3ea8293a28131c3dc63f1bb20827bdb8a76df06f.",
     "entry": "dist/esm/index.js",
     "hash": "9d6ee63bee82fd4af79bedaaab538f904341b35fbc1f6254b86166aa4ee24cf1",
-    "files": {}
+    "files": {},
+    "supplied": {
+      "label": "LICENSE.md",
+      "file": "basemaps.txt",
+      "hash": "74f975cfedd168098c43b5cfd6e587e40604684c4ffcec3e90d24b3b09c061b0"
+    }
+  },
+  "saxes": {
+    "license": "ISC",
+    "parts": [],
+    "reason": "The package omits the license at v6.0.0, including the original parser notice.",
+    "entry": "saxes.js",
+    "hash": "d00e2ba27ed7d6ac961d03ff14d6b8c0eb5bf063ed2c996c22c6df06ac121423",
+    "files": {},
+    "version": "6.0.0",
+    "supplied": {
+      "label": "LICENSE",
+      "file": "saxes.txt",
+      "hash": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e"
+    }
   },
   "echarts": {
     "license": "Apache-2.0",

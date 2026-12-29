@@ -1,7 +1,7 @@
 import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
-import { catmullRom, polylineDistanceM } from '@/lib/catmull-rom'
+import { catmullRom, lngNear, normalizeLng, polylineDistanceM } from '@/lib/catmull-rom'
 import { haversineM } from '@/lib/geoUtils'
-import { joinProfiles, placeSegments, routeLengthM } from './routeAxis'
+import { isGpxOriginal, joinProfiles, placeSegments, routeLengthM } from './routeAxis'
 
 export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[] {
   if (waypoints.length === 0) return waypoints
@@ -134,19 +134,38 @@ export function drawnSegment(
   }
 }
 
-/** Climb and descent over all known elevations. */
-export function climbAndDescent(elevations: (number | null | undefined)[]): [number, number] {
-  let up = 0
-  let down = 0
-  let last: number | undefined
-  for (const elevation of elevations) {
-    if (elevation == null || !Number.isFinite(elevation)) continue
-    const diff = elevation - (last ?? elevation)
-    if (diff > 0) up += diff
-    else down -= diff
-    last = elevation
+type Elevation = number | null | undefined
+
+/** Each range is inclusive. A lone value has a position but no slope. */
+export function* elevationBlocks(values: readonly Elevation[]) {
+  let start = 0
+  for (let i = 0; i < values.length; i++) {
+    if (Number.isFinite(values[i])) continue
+    if (start < i) yield { start, end: i - 1 }
+    start = i + 1
   }
-  return [up, down]
+  if (start < values.length) yield { start, end: values.length - 1 }
+}
+
+/** Missing samples separate climbs. A level pair is distinct from no pair. */
+export function elevationTotals(values: readonly Elevation[]) {
+  let gain = 0,
+    loss = 0,
+    pairs = 0
+  for (const { start, end } of elevationBlocks(values)) {
+    pairs += end - start
+    for (let i = start + 1; i <= end; i++) {
+      const diff = values[i]! - values[i - 1]!
+      if (diff > 0) gain += diff
+      else loss -= diff
+    }
+  }
+  return pairs ? { gain, loss, partial: pairs !== values.length - 1 } : null
+}
+
+export function climbAndDescent(elevations: readonly Elevation[]): [number, number] {
+  const totals = elevationTotals(elevations)
+  return [totals?.gain ?? 0, totals?.loss ?? 0]
 }
 
 /** A drawn segment with the elevations of its line. No router provides its climb. */
@@ -155,11 +174,33 @@ export function withSampledElevations(segment: RouteSegment, profile: RouteEleva
   return { ...segment, elevation_profile: profile, elevation_gain: gain, elevation_loss: loss }
 }
 
-export function segmentTotals(segments: RouteSegment[]): {
+/** Only profile-aware views can label and show partial climbs. */
+function gpxProfileTotals(profile: RouteElevationPoint[]) {
+  const profileElevation = elevationTotals(profile.map(p => p.ele_m))
+  return {
+    distance_m: profile.at(-1)?.dist_m ?? 0,
+    elevation_gain: profileElevation && !profileElevation.partial ? profileElevation.gain : 0,
+    elevation_loss: profileElevation && !profileElevation.partial ? profileElevation.loss : 0,
+    profileElevation,
+  }
+}
+
+/** The GPX axis includes approaches and explicit gaps even after a full replacement. */
+export function gpxMeasurements(ordered: RouteSegment[]) {
+  const elevationProfile = joinProfiles(placeSegments(ordered, true)) ?? []
+  return { elevationProfile, totals: gpxProfileTotals(elevationProfile) }
+}
+
+export function segmentTotals(
+  segments: RouteSegment[],
+  joined?: RouteElevationPoint[] | null,
+): {
   distance_m: number
   elevation_gain: number
   elevation_loss: number
+  profileElevation?: ReturnType<typeof elevationTotals>
 } {
+  if (segments.some(isGpxOriginal)) return gpxProfileTotals(joined ?? joinProfiles(placeSegments(segments)) ?? [])
   return {
     distance_m: routeLengthM(segments),
     elevation_gain: segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
@@ -194,22 +235,41 @@ export function buildCombinedProfileFromSegments(
   return joinProfiles(placeSegments(segmentsInWaypointOrder(segments, waypoints)))
 }
 
-/** Subdivide long edges for elevation sampling, preserving all original vertices. */
-export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString {
+/** Preserve every vertex. When a budget is given, reject the whole expansion before allocating samples. */
+export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString
+export function densifyLineString(line: GeoJSON.LineString, stepM: number, maxPoints: number): GeoJSON.LineString | null
+export function densifyLineString(
+  line: GeoJSON.LineString,
+  stepM: number,
+  maxPoints?: number,
+): GeoJSON.LineString | null {
   const coords = line.coordinates
+  const limit = maxPoints ?? Number.MAX_SAFE_INTEGER
+  if (coords.length > limit) return null
   if (coords.length < 2 || stepM <= 0) return line
 
-  const out: GeoJSON.Position[] = [coords[0]]
+  const steps: number[] = []
+  let count = coords.length
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1]
     const b = coords[i]
     const segM = haversineM(a[1], a[0], b[1], b[0])
-    if (segM > stepM) {
-      const subdivisions = Math.ceil(segM / stepM)
-      for (let k = 1; k < subdivisions; k++) {
-        const t = k / subdivisions
-        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
-      }
+    const subdivisions = Math.max(1, Math.ceil(segM / stepM))
+    count += subdivisions - 1
+    // Legacy waypoint placement has no sampling budget and expects a line even for invalid old data.
+    if (!Number.isSafeInteger(count)) return maxPoints === undefined ? line : null
+    if (count > limit) return null
+    steps.push(subdivisions)
+  }
+
+  const out: GeoJSON.Position[] = [coords[0]]
+  for (const [i, subdivisions] of steps.entries()) {
+    const a = coords[i]
+    const b = coords[i + 1]
+    const delta = lngNear(b[0], a[0]) - a[0]
+    for (let k = 1; k < subdivisions; k++) {
+      const t = k / subdivisions
+      out.push([normalizeLng(a[0] + delta * t), a[1] + (b[1] - a[1]) * t])
     }
     out.push(b)
   }

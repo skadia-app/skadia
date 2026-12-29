@@ -85,7 +85,10 @@ const settings: Record<string, unknown> = {
     features: { routing: available, brouter: available, badrouter: available, route_suggestion: available },
   },
   '/routing/profiles': { profiles: [] },
-  '/tags': [],
+  '/tags': [
+    { id: '11111111-1111-4111-8111-111111111111', name: 'Alpen', color: '#2563eb', is_system: false },
+    { id: '22222222-2222-4222-8222-222222222222', name: 'Favorit', color: '#16a34a', is_system: false },
+  ],
 }
 
 function straightWay({ from, to }: ServerRequest['body']) {
@@ -104,9 +107,28 @@ function createServer() {
 
   const create = (body: ServerRequest['body']): Answer => {
     const id = `route${routes.size + 1}`
-    const created = { ...makePlannedRoute(), ...body, id, version: 1 } as PlannedRoute
+    const created = { ...makePlannedRoute(), ...body, id, version: 1, tags: [] } as PlannedRoute
     routes.set(id, created)
     return { status: 201, body: created, etag: '"1"' }
+  }
+
+  const gpxOperations = new Map<string, string>()
+  const createGpx = (body: ServerRequest['body']): Answer => {
+    const operationId = String(body.operation_id ?? '')
+    const existingId = operationId ? gpxOperations.get(operationId) : undefined
+    if (existingId && routes.has(existingId)) {
+      const stored = routes.get(existingId)!
+      return { status: 200, body: stored }
+    }
+    const routeBody = (body.route ?? {}) as Partial<PlannedRoute>
+    const tagIds = Array.isArray(body.tag_ids) ? (body.tag_ids as string[]) : []
+    const allTags = settings['/tags'] as { id: string; name: string; color: string }[]
+    const tags = allTags.filter(tag => tagIds.includes(tag.id))
+    const id = `gpx-route-${routes.size + 1}`
+    const created = { ...makePlannedRoute(), ...routeBody, id, version: 1, tags } as PlannedRoute
+    routes.set(id, created)
+    if (operationId) gpxOperations.set(operationId, id)
+    return { status: 201, body: created }
   }
 
   const change = (stored: PlannedRoute, { body, ifMatch }: ServerRequest): Answer => {
@@ -121,6 +143,7 @@ function createServer() {
     const { method, path, body } = request
     if (path in settings) return { body: settings[path] }
     if (path === '/routing/route-internal') return { body: straightWay(body) }
+    if (path === '/routes/gpx' && method === 'POST') return createGpx(body)
     if (path === '/routes' && method === 'POST') return create(body)
     const stored = routes.get(path.split('/')[2])
     if (!stored || path.endsWith('/tags')) return { body: {} }

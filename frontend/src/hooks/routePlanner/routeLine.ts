@@ -1,7 +1,15 @@
 import type { RouteElevationPoint, RouteSegment, RouteWaypoint } from '@/api/routes'
-import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { drawingLine } from '@/lib/catmull-rom'
+import { cumulativeDistancesM, drawingBounds } from '@/lib/geoUtils'
 import { segmentsInWaypointOrder } from './geometry'
-import { locateDistance, placeSegments, segmentCoordinates, vertexDistancesM, type PlacedSegment } from './routeAxis'
+import {
+  distancesOnAxis,
+  locateDistance,
+  placeSegments,
+  segmentCoordinates,
+  vertexDistancesM,
+  type PlacedSegment,
+} from './routeAxis'
 
 /** The line of a route with the distance of every point on the axis of its elevation chart. */
 export interface RouteLine {
@@ -30,13 +38,18 @@ export function routeLineOf(
     Math.abs(line.lengthM - endM) < Math.abs(best.lengthM - endM) ? line : best,
   )
   const scale = lengthM > 0 && endM > 0 ? endM / lengthM : 1
-  return { coords, distancesM: distancesM.map(distM => distM * scale) }
+  return { coords: drawingLine(coords), distancesM: distancesM.map(distM => distM * scale) }
 }
 
 /** The line as the segments are placed on the axis. It has no place for approaches that their lengths leave out. */
 function placedLine(placed: PlacedSegment[]): RouteLine & { lengthM: number } {
   const parts = placed.flatMap(place => {
-    const { segment, startM, lineStartM, lineLengthM, coversApproaches } = place
+    const { segment, startM, lineStartM, lineLengthM, coversApproaches, gpx } = place
+    if (gpx) {
+      // Scale both approaches together with the main line to keep the axis ascending.
+      const line = segmentCoordinates(segment)
+      return [{ line, distancesM: distancesOnAxis(line, startM, place.lengthM) }]
+    }
     const from = coversApproaches ? (segment.approach_from ?? []) : []
     const to = coversApproaches ? (segment.approach_to ?? []) : []
     return [
@@ -81,13 +94,7 @@ export function boundsOfRange(
     ...line.coords.filter((_, i) => line.distancesM[i] > fromM && line.distancesM[i] < toM),
     positionAtDistance(line, toM),
   ]
-  const bounds: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity]
-  for (const [lng, lat] of positions) {
-    bounds[0] = Math.min(bounds[0], lng)
-    bounds[1] = Math.min(bounds[1], lat)
-    bounds[2] = Math.max(bounds[2], lng)
-    bounds[3] = Math.max(bounds[3], lat)
-  }
+  const bounds = drawingBounds(positions)!
   // The map would zoom in as far as it can on a single point.
   return bounds[0] === bounds[2] && bounds[1] === bounds[3] ? null : bounds
 }

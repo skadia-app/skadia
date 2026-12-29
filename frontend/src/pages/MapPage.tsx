@@ -1,8 +1,16 @@
-import { useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { useAuthSessionRevision } from '@/lib/authSession'
+import { type ReactNode, useLayoutEffect, useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { authSession, useAuthSessionRevision } from '@/lib/authSession'
+import {
+  consumeGpxPlannerHandoff,
+  hasGpxPlannerHandoff,
+  peekGpxPlannerHandoff,
+  stageGpxReturnSelection,
+} from '@/lib/gpx/handoff'
 import { useModal } from '@/lib/modal'
+import { useToast } from '@/lib/toast'
+import type { PlannedRoute } from '@/api/routes'
 import { RulerTool } from './map/ruler/RulerTool'
-import { RulerButton } from './map/ruler/RulerControls'
 import { useRulerEditor } from './map/ruler/useRulerEditor'
 import { MapBottomReadout } from './map/MapBottomReadout'
 import { useMouseCoordinatesPreference } from './map/useMouseCoordinatesPreference'
@@ -31,6 +39,12 @@ import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 import { useMapViewport, useMapStyle } from './map/useMapViewport'
 import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
+import { GpxInput } from '@/components/GpxPreview'
+import { useGpxPreview } from '@/hooks/useGpxPreview'
+import { FileUp, Ruler } from 'lucide-react'
+import { MapToolPicker } from './map/MapToolPicker'
+import { GpxMapPanel } from './map/GpxMapPanel'
+import { useGpxMap, useGpxLayout } from './map/useGpxMap'
 import { useMapPlanner } from './map/useMapPlanner'
 import { useLayerPanel, useRestoreLayerOrder } from './map/useLayerPanel'
 import { useActivityLayers } from './map/useActivityLayers'
@@ -64,6 +78,7 @@ export default function MapPage() {
 
 function LoadedMapPage() {
   const { t } = useTranslation()
+  const userId = useCurrentUserId()
 
   const { modals, prompts } = useModal()
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
@@ -86,14 +101,12 @@ function LoadedMapPage() {
     toggleFilters,
   } = useMapFilters()
   const modalOpen = modals.length > 0 || prompts.length > 0
-  const ruler = useRulerEditor(useCurrentUserId(), modalOpen)
+  const ruler = useRulerEditor(userId, modalOpen)
   const measuring = ruler.active
-  const route = useMapPlanner(mapRef, styleVersion, catalog, measuring)
-  const wasMeasuring = useRef(false)
-  useLayoutEffect(() => {
-    if (wasMeasuring.current !== measuring) mapRef.current?.getCanvas().focus({ preventScroll: true })
-    wasMeasuring.current = measuring
-  }, [measuring])
+  const gpx = useGpxPreview(canOpenGpx)
+  const paused = measuring || gpx.open
+  const route = useMapPlanner(mapRef, styleVersion, catalog, paused, gpx.selection?.selected)
+  const draggingInsidePage = useRef(false)
   const mouseCoordinates = useMouseCoordinatesPreference()
   const {
     mapScaleRef,
@@ -105,18 +118,24 @@ function LoadedMapPage() {
     difficultyLegendOffsetPx,
     mapRelativeRef,
     topButtonsRef,
+    toolsCollapsed,
+    toolRowRef,
     baseStylesFullRowRef,
     collapsedRowRef,
     viewModeGroupRef,
     topAreaRef,
     searchRef,
     searchTopPx,
+    searchShiftPx,
     panelsTopPx,
     searchFits,
     topButtonsFit,
     baseStylesCollapsed,
     viewModesRaised,
-  } = useMapLayout({ mouseCoordinatesEnabled: mouseCoordinates.enabled, hasDifficultyLegend: !!route.scale })
+  } = useMapLayout({
+    mouseCoordinatesEnabled: mouseCoordinates.enabled,
+    hasDifficultyLegend: !paused && !!route.scale,
+  })
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [previewColors, setPreviewColors] = useState<SportColorPatch['colors'] | null>(null)
@@ -128,13 +147,24 @@ function LoadedMapPage() {
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
+  const { gpxButton, hideFilters, hideProfile, padding, showUndo, reserveUndo, panels, showSearch } = useGpxLayout({
+    map: mapInstance,
+    open: gpx.open,
+    paused,
+    plannerActive,
+    plannerAvailable,
+    plannerPanelOpen,
+    filterPanelVisible,
+    topButtonsFit,
+    searchFits,
+  })
   const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
   const currentUserId = me?.user_id ?? ''
   const onStyleReady = useCallback(() => setStyleVersion(v => v + 1), [])
-  const { initialMapStyle, handleMapStyleLoad } = useMapStyle(mapRef, catalog, onStyleReady)
+  const { initialMapStyle, handleMapStyleLoad, awaitingCamera } = useMapStyle(mapRef, catalog, onStyleReady)
 
   const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
   const { teleportThresholdM, waitingForTiles, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
@@ -148,35 +178,23 @@ function LoadedMapPage() {
     globalSportColors: trackColors,
   })
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
-  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags)
+  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, gpx.open)
   const { showIndoorAssign, setShowIndoorAssign } = tags
-  const toolsIdle = !measuring && !plannerActive && !showIndoorAssign && !tags.picking
-  const { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag } = useCustomMapMarkers(
-    mapRef,
-    styleVersion,
-    showCustomMaps,
-    toolsIdle,
-  )
-  const mapFree = toolsIdle && !addMarkerModeMapID
-  const canMeasure =
-    route.canPause &&
-    !showIndoorAssign &&
-    !tags.picking &&
-    !tags.dragging &&
-    !addMarkerModeMapID &&
-    !selectedPhoto &&
-    !tags.dialogOpen &&
-    !modalOpen
-  const openRuler = () => {
-    if (canMeasure && !markerDrag.current?.isPressed()) ruler.open()
-  }
-  const location = useLocationMenu(
-    mapInstance,
-    markerDrag,
-    mapFree && !selectedPhoto && !tags.dialogOpen && !route.dialogOpen && !modalOpen,
-    catalog.styleKey,
-    viewMode,
-  )
+  const { markerDrag, addMarkerModeMapID, setAddMarkerModeMapID, mapFree, canMeasure, openRuler, location, busy } =
+    useMapInteractions({
+      mapRef,
+      mapInstance,
+      styleVersion,
+      showCustomMaps,
+      modalOpen,
+      tags,
+      route,
+      gpx,
+      ruler,
+      photoOpen: Boolean(selectedPhoto),
+      styleKey: catalog.styleKey,
+      viewMode,
+    })
   const inspector = useTrackInspector({
     mapRef,
     styleVersion,
@@ -185,21 +203,59 @@ function LoadedMapPage() {
     setHighlightedTrackIds,
     enabled: viewMode === 'tracks' && mapFree && !location.selection,
   })
-  useSegmentLayer(mapRef, styleVersion, showSegments, !measuring)
+  useSegmentLayer(mapRef, styleVersion, showSegments, !paused)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
+  const gpxMap = useGpxMap(mapInstance, styleVersion, gpx.selection, gpx.open, routePlannerMapRef)
+  function canOpenGpx(): boolean {
+    return Boolean(
+      mapInstance &&
+        styleVersion &&
+        !busy &&
+        !awaitingCamera() &&
+        !draggingInsidePage.current &&
+        !markerDrag.current?.isPressed() &&
+        !mapInstance.dragPan?.isActive() &&
+        !mapInstance.dragRotate?.isActive() &&
+        !mapInstance.touchZoomRotate?.isActive(),
+    )
+  }
+
+  const handleGpxEditInPlanner = useGpxPlannerHandoff(userId, route, gpx)
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col" style={{ top: '3.5rem' }}>
-      <div className="flex flex-row flex-1 min-h-0 relative overflow-hidden">
-        <div hidden={measuring}>
+    <div
+      className="fixed inset-0 z-40 flex flex-col"
+      style={{ top: '3.5rem' }}
+      onDragStartCapture={() => {
+        draggingInsidePage.current = true
+      }}
+      onDragEndCapture={() => {
+        draggingInsidePage.current = false
+      }}
+    >
+      <GpxInput controls={gpx} />
+      {!topButtonsFit && !paused && <div className="h-11 shrink-0 bg-white dark:bg-neutral-900" />}
+      <div className="flex flex-col md:flex-row flex-1 min-h-0 relative overflow-hidden">
+        {gpx.open && gpx.selection && (
+          <GpxMapPanel
+            controls={gpx}
+            selection={gpx.selection}
+            planning={plannerActive}
+            locked={route.resolvingSwitch}
+            blocked={busy}
+            onEditInPlanner={handleGpxEditInPlanner}
+            {...gpxMap}
+          />
+        )}
+        <div hidden={paused}>
           {plannerAvailable && <PlannerSidebar {...route.sidebar} viewMode={viewMode} setViewMode={setViewMode} />}
         </div>
-        <div className="flex flex-col flex-1 min-h-0 min-w-0" style={mapInsets(measuring, route, filterPanelVisible)}>
+        <div className="flex flex-col flex-1 min-h-0 min-w-0" style={measuring ? undefined : padding}>
           {/* --map-controls-left: room for the zoom and undo buttons. In a low window they are side by side. */}
           <div
             ref={mapRelativeRef}
-            className={`relative flex-1 min-h-0 overflow-hidden [--map-controls-left:3rem] pointer-coarse:[--map-controls-left:4rem] ${plannerActive && !plannerPanelOpen ? '[@media(height<30rem)]:[--map-controls-left:7.5rem] pointer-coarse:[@media(height<30rem)]:[--map-controls-left:9rem]' : ''}`}
+            className={`relative flex-1 min-h-0 overflow-hidden [--map-controls-left:3rem] pointer-coarse:[--map-controls-left:4rem] ${reserveUndo ? '[@media(height<30rem)]:[--map-controls-left:7.5rem] pointer-coarse:[@media(height<30rem)]:[--map-controls-left:9rem]' : ''}`}
           >
             <RoutePlannerMap
               ref={routePlannerMapRef}
@@ -226,14 +282,14 @@ function LoadedMapPage() {
             />
 
             {/* Below the zoom buttons, or beside them in a low window. Where the open panel leaves little of the map, it has the buttons. */}
-            {plannerActive && !measuring && (
+            {showUndo && (
               <UndoRedoButtons
                 {...route.undoControls}
                 className={`absolute top-27 left-2.5 z-[9] flex-col shadow-md [@media(height<30rem)]:top-2.5 [@media(height<30rem)]:left-12 [@media(height<30rem)]:flex-row ${plannerPanelOpen ? 'max-sm:hidden [@media(height<30rem)]:hidden' : ''}`}
               />
             )}
             <ScaleLegend
-              kind={measuring ? null : route.scale}
+              kind={paused ? null : route.scale}
               hasUnknownVf={route.hasUnknownVf}
               legendRef={difficultyLegendRef}
               bottomOffsetPx={difficultyLegendOffsetPx}
@@ -273,65 +329,85 @@ function LoadedMapPage() {
                 Next to an open side panel there may be no room for it. */}
               <div
                 ref={topAreaRef}
-                className={`absolute left-[var(--map-controls-left)] right-4 z-[9] flex justify-center pointer-events-none ${searchFits ? '' : 'invisible'}`}
+                className={`absolute left-[var(--map-controls-left)] right-4 z-[9] flex justify-center pointer-events-none ${showSearch ? '' : 'invisible'}`}
                 style={{ top: searchTopPx }}
               >
-                <div ref={searchRef} className="min-w-0 pointer-events-auto">
+                <div
+                  ref={searchRef}
+                  style={{ transform: `translateX(-${searchShiftPx}px)` }}
+                  className="min-w-0 pointer-events-auto"
+                >
                   <GeoSearch mapRef={mapRef} embedded settingsLink onCoordinateChange={location.setSearchPoint} />
                 </div>
               </div>
 
-              {/* Toggle buttons — top-right, above search (z-10 > z-[9]), beside the zoom and undo buttons */}
-              <div
-                ref={topButtonsRef}
-                className={`absolute top-3 right-4 z-10 flex max-w-[calc(100%-1rem-var(--map-controls-left))] gap-1.5 flex-wrap justify-end ${topButtonsFit ? '' : 'invisible'}`}
-              >
-                <RulerButton open={openRuler} disabled={!canMeasure} />
-                <PlannerButton route={route} />
-                {[
+              <MapToolPicker
+                containerRef={topButtonsRef}
+                rowRef={toolRowRef}
+                returnFocus={gpxButton}
+                hidden={paused}
+                collapsed={toolsCollapsed}
+                inHeader={!topButtonsFit}
+                tools={[
+                  {
+                    key: 'planner',
+                    label: t('map.planner'),
+                    run: route.togglePlanner,
+                    title: plannerAvailable ? t('map.routePlanner') : t('map.plannerUnavailableTooltip'),
+                    active: plannerActive && plannerPanelOpen,
+                    unavailable: !plannerAvailable,
+                    icon: (
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                        <path
+                          fillRule="evenodd"
+                          d="M12.207 2.232a.75.75 0 00.025 1.06l4.146 3.958H6.375a5.375 5.375 0 000 10.75H9.75a.75.75 0 000-1.5H6.375a3.875 3.875 0 010-7.75h10.003l-4.146 3.957a.75.75 0 001.036 1.085l5.5-5.25a.75.75 0 000-1.085l-5.5-5.25a.75.75 0 00-1.061.025z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                    ),
+                  },
+                  {
+                    key: 'gpx',
+                    label: t('gpx.open'),
+                    icon: <FileUp size={15} aria-hidden />,
+                    run: gpx.selection ? gpx.reopen : gpx.choose,
+                  },
+                  {
+                    key: 'ruler',
+                    label: t('map.ruler.title'),
+                    title: t('map.ruler.title'),
+                    icon: <Ruler size={16} aria-hidden />,
+                    run: openRuler,
+                    disabled: !canMeasure,
+                  },
                   {
                     key: 'assignment',
                     label: t('map.assignment'),
                     active: showIndoorAssign,
-                    toggle: setShowIndoorAssign,
+                    run: () => setShowIndoorAssign(!showIndoorAssign),
                   },
-                  { key: 'segments', label: t('map.segments'), active: showSegments, toggle: setShowSegments },
-                  { key: 'images', label: t('map.images'), active: showPhotos, toggle: setShowPhotos },
+                  {
+                    key: 'segments',
+                    label: t('map.segments'),
+                    active: showSegments,
+                    run: () => setShowSegments(!showSegments),
+                  },
+                  { key: 'images', label: t('map.images'), active: showPhotos, run: () => setShowPhotos(!showPhotos) },
                   {
                     key: 'customMaps',
                     label: t('map.customMaps.title'),
                     active: showCustomMaps,
-                    toggle: setShowCustomMaps,
+                    run: () => setShowCustomMaps(!showCustomMaps),
                   },
-                ].map(({ key, label, active, toggle }) => (
-                  <button
-                    key={key}
-                    onClick={() => toggle(!active)}
-                    aria-pressed={active}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                        : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+                ]}
+              />
             </div>
-            <ToolSwitch
-              route={route}
-              measuring={measuring}
-              topButtonsFit={topButtonsFit}
-              open={openRuler}
-              close={ruler.close}
-              disabled={!canMeasure}
-            />
+            {measuring && <ReturnToPlanner route={route} close={ruler.close} />}
             {/* Segments overlay — segment lines as a map layer */}
             <SegmentsOverlay
               map={mapRef.current}
               enabled={overlayState.showSegmentsOverlay}
-              interactive={!measuring}
+              interactive={!paused}
               filters={segmentFilters}
               colorConfig={segmentColors}
               styleVersion={styleVersion}
@@ -340,9 +416,9 @@ function LoadedMapPage() {
             {/* Panels of the toggle buttons: below them, above the pickers at the bottom, each scrolling on its own.
                 Side by side, or one below the other where the map is narrow. */}
             <div
-              className={`@container absolute right-4 z-10 w-[calc(100%-1rem-var(--map-controls-left))] pointer-events-none bottom-[calc(var(--map-controls-bottom,1rem)+var(--map-picker-height,2rem)+8px)] ${topButtonsFit ? '' : 'invisible'}`}
               hidden={measuring}
-              style={{ top: panelsTopPx }}
+              className={`@container pointer-events-none bottom-[calc(var(--map-controls-bottom,1rem)+var(--map-picker-height,2rem)+8px)] ${panels}`}
+              style={{ top: topButtonsFit ? panelsTopPx : '6.25rem' }}
             >
               <div className="flex h-full flex-col items-end gap-2 @min-[35rem]:flex-row-reverse @min-[35rem]:items-start">
                 {showCustomMaps && (
@@ -384,12 +460,12 @@ function LoadedMapPage() {
               <TrackInspectorPopover
                 {...inspector}
                 containerRef={mapRelativeRef}
-                suspendKeyboard={Boolean(selectedPhoto || tags.dialogOpen || route.dialogOpen)}
+                suspendKeyboard={Boolean(gpx.open || selectedPhoto || tags.dialogOpen || route.dialogOpen)}
                 getSportColor={getSportColor}
               />
             )}
           </div>
-          <div className={measuring ? 'hidden' : 'contents'}>
+          <div className={hideProfile ? 'hidden' : 'contents'}>
             <PlannerProfile {...route.profile} />
           </div>
           {(measuring || ruler.value.points.length > 0) && (
@@ -402,122 +478,35 @@ function LoadedMapPage() {
             />
           )}
         </div>
-        {/* Overlay approach: map container never changes width → no WebGL flicker */}
-        <div
-          className={`absolute right-0 top-0 bottom-0 z-10 w-64 ${measuring ? 'hidden' : 'flex'} transition-transform duration-200 ease-in-out ${filterPanelVisible ? 'translate-x-0' : 'translate-x-[calc(100%-1.25rem)]'}`}
+        <FilterDrawer
+          hidden={measuring || hideFilters}
+          filterPanelVisible={filterPanelVisible}
+          toggleFilters={toggleFilters}
         >
-          {/* Collapse toggle tab */}
-          <button
-            onClick={toggleFilters}
-            className="w-5 flex-shrink-0 flex flex-col items-center justify-center gap-1.5 bg-neutral-50 dark:bg-neutral-800 border-l border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors overflow-hidden"
-            title={filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
-          >
-            <svg
-              className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${filterPanelVisible ? '' : 'rotate-180'}`}
-              viewBox="0 0 20 20"
-              fill="currentColor"
-            >
-              <path
-                fillRule="evenodd"
-                d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                clipRule="evenodd"
-              />
-            </svg>
-            <span
-              className="text-[10px] text-neutral-300 select-none leading-none"
-              style={{ writingMode: 'vertical-rl' }}
-            >
-              {filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
-            </span>
-          </button>
-          {/* Panel content — always rendered so transform animation works in both directions */}
-          <div
-            inert={!filterPanelVisible}
-            className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
-          >
-            <MapFilters
-              mouseCoordinates={mouseCoordinates}
-              filters={filters}
-              onChange={handleFilterChange}
-              panelVisible={filterPanelVisible}
-              previewColors={previewColors}
-              onColorPreview={setPreviewColors}
-              forceDark={selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')}
-              viewMode={viewMode}
-              docked
-              showSegmentsOverlay={overlayState.showSegmentsOverlay}
-              segmentFilters={segmentFilters}
-              onSegmentFiltersChange={setSegmentFilters}
-              segmentColors={segmentColors}
-              onSegmentColorsChange={setSegmentColors}
-            />
-          </div>
-        </div>
+          <MapFilters
+            mouseCoordinates={mouseCoordinates}
+            filters={filters}
+            onChange={handleFilterChange}
+            panelVisible={filterPanelVisible}
+            previewColors={previewColors}
+            onColorPreview={setPreviewColors}
+            forceDark={selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')}
+            viewMode={viewMode}
+            docked
+            showSegmentsOverlay={overlayState.showSegmentsOverlay}
+            segmentFilters={segmentFilters}
+            onSegmentFiltersChange={setSegmentFilters}
+            segmentColors={segmentColors}
+            onSegmentColorsChange={setSegmentColors}
+          />
+        </FilterDrawer>
       </div>
     </div>
   )
 }
 
-function PlannerButton({ route }: { route: ReturnType<typeof useMapPlanner> }) {
+function ReturnToPlanner({ route, close }: { route: ReturnType<typeof useMapPlanner>; close: () => void }) {
   const { t } = useTranslation()
-  const { plannerAvailable, plannerActive, plannerPanelOpen } = route
-  return (
-    <button
-      onClick={route.togglePlanner}
-      title={plannerAvailable ? t('map.routePlanner') : t('map.plannerUnavailableTooltip')}
-      className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors ${
-        !plannerAvailable
-          ? 'opacity-50 cursor-not-allowed bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600'
-          : plannerActive && plannerPanelOpen
-            ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT cursor-pointer'
-            : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer'
-      }`}
-    >
-      {/* Route icon (arrow path) */}
-      <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-        <path
-          fillRule="evenodd"
-          d="M12.207 2.232a.75.75 0 00.025 1.06l4.146 3.958H6.375a5.375 5.375 0 000 10.75H9.75a.75.75 0 000-1.5H6.375a3.875 3.875 0 010-7.75h10.003l-4.146 3.957a.75.75 0 001.036 1.085l5.5-5.25a.75.75 0 000-1.085l-5.5-5.25a.75.75 0 00-1.061.025z"
-          clipRule="evenodd"
-        />
-      </svg>
-      {t('map.planner')}
-    </button>
-  )
-}
-
-function mapInsets(
-  measuring: boolean,
-  { plannerAvailable, plannerActive, plannerPanelOpen }: ReturnType<typeof useMapPlanner>,
-  filters: boolean,
-) {
-  if (measuring) return {}
-  const sidebar = plannerActive && plannerPanelOpen ? '18rem' : '1.25rem'
-  return { paddingLeft: plannerAvailable ? sidebar : 0, paddingRight: filters ? '16rem' : '1.25rem' }
-}
-
-function ToolSwitch({
-  route,
-  measuring,
-  topButtonsFit,
-  open,
-  close,
-  disabled,
-}: {
-  route: ReturnType<typeof useMapPlanner>
-  measuring: boolean
-  topButtonsFit: boolean
-  open: () => void
-  close: () => void
-  disabled: boolean
-}) {
-  const { t } = useTranslation()
-  if (!measuring)
-    return topButtonsFit ? null : (
-      <div className="absolute right-2 top-2 z-10">
-        <RulerButton open={open} disabled={disabled} />
-      </div>
-    )
   if (!route.plannerAvailable) return null
   return (
     <button
@@ -531,4 +520,170 @@ function ToolSwitch({
       {t('map.planner')}
     </button>
   )
+}
+
+function useGpxPlannerHandoff(
+  userId: string,
+  route: ReturnType<typeof useMapPlanner>,
+  gpx: ReturnType<typeof useGpxPreview>,
+) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { addToast } = useToast()
+  useEffect(() => {
+    if (!userId || userId === ANONYMOUS_USER_ID || !route.capabilitiesSettled) return
+    const pending = peekGpxPlannerHandoff(userId)
+    if (!pending) return
+    const consumed = consumeGpxPlannerHandoff(pending.id, userId)
+    if (!consumed) return
+    let returned = false
+    const returnToRoutes = (reason: 'unavailable' | 'busy' | 'failed') => {
+      if (returned) return
+      returned = true
+      stageGpxReturnSelection({ userId, selection: consumed.selection, reason })
+      navigate('/routes', { replace: true })
+    }
+    if (!route.plannerAvailable) {
+      returnToRoutes('unavailable')
+      return
+    }
+    const started = route.requestGpxDraft(consumed.draft, {
+      expectedSessionRevision: consumed.sessionRevision,
+      onCancelled: () => returnToRoutes('failed'),
+    })
+    if (!started) returnToRoutes('busy')
+  }, [userId, route.capabilitiesSettled, route.plannerAvailable, route.requestGpxDraft, navigate])
+
+  return useCallback(
+    (draft: PlannedRoute) => {
+      const started = route.requestGpxDraft(draft, {
+        expectedSessionRevision: authSession.revision,
+        onAccepted: () => gpx.remove(),
+      })
+      if (!started) {
+        addToast({
+          type: 'warning',
+          title: route.plannerAvailable ? t('gpx.error.busy') : t('gpx.error.plannerUnavailable'),
+        })
+      }
+    },
+    [route, gpx, addToast, t],
+  )
+}
+
+// Keep the map width stable when the filters slide in and out.
+function FilterDrawer({
+  hidden,
+  filterPanelVisible,
+  toggleFilters,
+  children,
+}: {
+  hidden: boolean
+  filterPanelVisible: boolean
+  toggleFilters: () => void
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  return (
+    <div
+      className={`absolute right-0 top-0 bottom-0 z-10 w-64 ${hidden ? 'hidden' : 'flex'} transition-transform duration-200 ease-in-out ${filterPanelVisible ? 'translate-x-0' : 'translate-x-[calc(100%-1.25rem)]'}`}
+    >
+      {/* Collapse toggle tab */}
+      <button
+        onClick={toggleFilters}
+        className="w-5 flex-shrink-0 flex flex-col items-center justify-center gap-1.5 bg-neutral-50 dark:bg-neutral-800 border-l border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors overflow-hidden"
+        title={filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
+      >
+        <svg
+          className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${filterPanelVisible ? '' : 'rotate-180'}`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+        >
+          <path
+            fillRule="evenodd"
+            d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+            clipRule="evenodd"
+          />
+        </svg>
+        <span className="text-[10px] text-neutral-300 select-none leading-none" style={{ writingMode: 'vertical-rl' }}>
+          {filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
+        </span>
+      </button>
+      {/* Panel content — always rendered so transform animation works in both directions */}
+      <div
+        inert={!filterPanelVisible}
+        className="flex-1 border-l border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 overflow-y-auto"
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function useMapInteractions({
+  mapRef,
+  mapInstance,
+  styleVersion,
+  showCustomMaps,
+  modalOpen,
+  tags,
+  route,
+  gpx,
+  ruler,
+  photoOpen,
+  styleKey,
+  viewMode,
+}: {
+  mapRef: React.RefObject<maplibregl.Map | null>
+  mapInstance: maplibregl.Map | null
+  styleVersion: number
+  showCustomMaps: boolean
+  modalOpen: boolean
+  tags: ReturnType<typeof useLocationTags>
+  route: ReturnType<typeof useMapPlanner>
+  gpx: ReturnType<typeof useGpxPreview>
+  ruler: ReturnType<typeof useRulerEditor>
+  photoOpen: boolean
+  styleKey: ReturnType<typeof useMapViewport>['catalog']['styleKey']
+  viewMode: ReturnType<typeof useMapViewport>['viewMode']
+}) {
+  const measuring = ruler.active
+  const wasMeasuring = useRef(false)
+  useLayoutEffect(() => {
+    if (wasMeasuring.current !== measuring) mapRef.current?.getCanvas().focus({ preventScroll: true })
+    wasMeasuring.current = measuring
+  }, [measuring])
+  const { showIndoorAssign } = tags
+  const toolsIdle = !measuring && !gpx.open && !route.plannerActive && !showIndoorAssign && !tags.picking
+  const { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag } = useCustomMapMarkers(
+    mapRef,
+    styleVersion,
+    showCustomMaps,
+    toolsIdle,
+  )
+  const mapFree = toolsIdle && !addMarkerModeMapID
+  const toolBusy = Boolean(
+    !route.canPause ||
+      tags.picking ||
+      tags.dragging ||
+      tags.dialogOpen ||
+      addMarkerModeMapID ||
+      photoOpen ||
+      modalOpen ||
+      hasGpxPlannerHandoff(),
+  )
+  const canMeasure = !toolBusy && !showIndoorAssign && !gpx.open && !gpx.reading
+  const openRuler = () => {
+    if (canMeasure && !markerDrag.current?.isPressed()) ruler.open()
+  }
+  const location = useLocationMenu(
+    mapInstance,
+    markerDrag,
+    mapFree && !photoOpen && !tags.dialogOpen && !route.dialogOpen && !modalOpen,
+    styleKey,
+    viewMode,
+  )
+
+  const busy = toolBusy || measuring || !!location.selection
+  return { markerDrag, addMarkerModeMapID, setAddMarkerModeMapID, mapFree, canMeasure, openRuler, location, busy }
 }

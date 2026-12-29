@@ -8,13 +8,14 @@ const box = (left: number, right: number) => (element: HTMLElement | null) => {
   if (element) element.getBoundingClientRect = () => ({ left, right, width: right - left }) as DOMRect
 }
 
+const at = (ref: { current: HTMLDivElement | null }, left: number, right: number) => (e: HTMLDivElement | null) => {
+  box(left, right)(e)
+  ref.current = e
+}
+
 function Layout() {
   const { baseStylesFullRowRef, collapsedRowRef, viewModeGroupRef, baseStylesCollapsed, viewModesRaised } =
     useMapLayout()
-  const at = (ref: { current: HTMLDivElement | null }, left: number, right: number) => (e: HTMLDivElement | null) => {
-    box(left, right)(e)
-    ref.current = e
-  }
   return (
     <>
       <div ref={at(baseStylesFullRowRef, 16, place.fullRow)} />
@@ -46,6 +47,23 @@ function SearchLayout({ map, buttons, search }: { map: Rect; buttons: Rect; sear
       <output>{searchFits ? `${searchTopPx} px` : topButtonsFit ? 'no search' : 'no search, no buttons'}</output>
       <div role="group" style={{ top: panelsTopPx }} />
     </div>
+  )
+}
+
+function ToolLayout({ room, row }: { room: number; row: number }) {
+  const { topAreaRef, toolRowRef, searchRef, toolsCollapsed } = useMapLayout()
+  return (
+    <>
+      <div
+        ref={e => {
+          topAreaRef.current = e
+          if (e) Object.defineProperty(e, 'clientWidth', { value: room, configurable: true })
+        }}
+      />
+      <div ref={at(searchRef, 0, 320)} />
+      <div ref={at(toolRowRef, 0, row)} />
+      <output>{toolsCollapsed ? 'folded' : 'full'}</output>
+    </>
   )
 }
 
@@ -107,6 +125,24 @@ describe('useMapLayout', () => {
     act(() => vi.advanceTimersToNextFrame())
     return screen.getByRole('status').textContent
   }
+
+  it('measures all tools beside the search, even while only the trigger is shown', () => {
+    const view = render(<ToolLayout room={900} row={560} />)
+    const result = () => {
+      act(() => vi.advanceTimersToNextFrame())
+      return screen.getByRole('status').textContent
+    }
+    expect(result()).toBe('full')
+    const change = (room: number, row: number) => {
+      view.rerender(<ToolLayout room={room} row={row} />)
+      fireEvent.resize(window)
+      return result()
+    }
+    expect(change(800, 560)).toBe('folded')
+    expect(change(888, 560)).toBe('full')
+    expect(change(888, 615)).toBe('folded')
+    expect(change(1000, 615)).toBe('full')
+  })
 
   it('raises the view modes only where they would cover the layer buttons', () => {
     expect(layout({ viewModes: 38, fullRow: 140, collapsedRow: 160 })).toBe('raised')
