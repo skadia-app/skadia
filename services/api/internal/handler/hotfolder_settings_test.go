@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -121,7 +123,9 @@ func TestHotfolderSettingsIsolatePreferencesAndSchema(t *testing.T) {
 		return nil
 	}, h.Settings)
 	defer h.WatcherManager.StopAll()
-	h.WatcherManager.SyncUsers(ctx, h.DB)
+	worker := &database.DB{}
+	worker.Pool, worker.Accounts = strict.Open(t)
+	h.WatcherManager.SyncUsers(ctx, worker)
 	select {
 	case id := <-imported:
 		if id != userID || h.WatcherManager.IsWatching(otherID) {

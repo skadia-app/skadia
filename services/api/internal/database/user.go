@@ -961,22 +961,12 @@ func (db *DB) StartHotfolderIfEligible(ctx context.Context, userID string, start
 
 // GetUsersWithHotfolderEnabled lists only accounts eligible for a watcher.
 func (db *DB) GetUsersWithHotfolderEnabled(ctx context.Context) ([]string, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM users WHERE `+hotfolderEligible)
-	if err != nil {
-		return nil, fmt.Errorf("get users with hotfolder enabled: %w", err)
-	}
-	defer rows.Close()
-
 	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan user id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	err := db.userPages(ctx, dbaccount.Upkeep, "SELECT id FROM users WHERE "+hotfolderEligible, func(page []string) error {
+		ids = append(ids, page...)
+		return nil
+	})
+	return ids, err
 }
 
 // UpdateUserHotfolderEnabled persists the hotfolder_enabled toggle for a user.
