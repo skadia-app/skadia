@@ -12,6 +12,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import onnxruntime
 
+# Read once when the runtime loads. Its disable_telemetry_events() comes too late
+# to stop the start event. Set here because the image subprocess starts with an
+# empty environment.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 DIM = 1152
 SIDE = 384
 RGB_BYTES = SIDE * SIDE * 3
@@ -20,7 +25,6 @@ RGB_BYTES = SIDE * SIDE * 3
 def session(path: Path) -> "onnxruntime.InferenceSession":
     import onnxruntime as ort
 
-    ort.disable_telemetry_events()
     return ort.InferenceSession(path, providers=["CPUExecutionProvider"])
 
 
@@ -80,7 +84,6 @@ def _gpu_session(path: Path, device: str) -> tuple["onnxruntime.InferenceSession
     import onnxruntime as ort
     import onnxruntime_ep_webgpu as plugin
 
-    ort.disable_telemetry_events()
     ort.register_execution_provider_library("webgpu", plugin.get_library_path())
     provider = plugin.get_ep_name()
     for candidate in ort.get_ep_devices():
