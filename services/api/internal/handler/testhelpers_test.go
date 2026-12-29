@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -311,7 +312,7 @@ func waitForJobEnd(t *testing.T, pool *pgxpool.Pool, jobID string) string {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var status string
-		if err := pool.QueryRow(context.Background(),
+		if err := pool.QueryRow(dbaccount.System(t.Context(), dbaccount.Jobs),
 			`SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
 			t.Fatalf("read job %s: %v", jobID, err)
 		}

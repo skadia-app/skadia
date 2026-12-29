@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -122,7 +123,7 @@ func advanceWorkshopAccount(ctx context.Context, tx pgx.Tx, owner string, p work
 // ownWorkshopProjection lets tx write the equipment, parts and records of an
 // account kept in the workshop until it ends.
 func ownWorkshopProjection(ctx context.Context, tx pgx.Tx, owner string) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('skadia.workshop_projection_owner',$1,true)`, owner); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "skadia.workshop_projection_owner", owner); err != nil {
 		return fmt.Errorf("own workshop projection: %w", err)
 	}
 	return nil

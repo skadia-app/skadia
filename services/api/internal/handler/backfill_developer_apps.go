@@ -3,13 +3,20 @@ package handler
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // backfillDeveloperAppsRow is the result of a single backfill query row.
@@ -31,6 +38,9 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ctx := r.Context()
+	if !h.requireAdminWork(w, r) {
+		return
+	}
 
 	// Load all activity IDs that have developer_fields in streams
 	// and have matching developer_field_definitions with application_id,
@@ -47,7 +57,7 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 	// Fix #3: The inner subquery uses DISTINCT ON (activity_id) so
 	// jsonb_object_keys is evaluated on only ONE stream row per activity,
 	// instead of the full 10k+ rows that TimescaleDB-compressed chunks can have.
-	rows, err := h.DB.Pool.Query(ctx, `
+	activities, err := database.CollectWork[activityUser](ctx, h.DB.Pool, `
 		SELECT DISTINCT a.id::text, a.user_id::text, a.started_at
 		FROM activities a
 		WHERE EXISTS (
@@ -74,24 +84,6 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var activities []activityUser
-	for rows.Next() {
-		var au activityUser
-		if err := rows.Scan(&au.ActivityID, &au.UserID, &au.StartedAt); err != nil {
-			rows.Close()
-			slog.Error("backfill developer apps: scan activity row failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to scan activities", r.URL.Path)
-			return
-		}
-		activities = append(activities, au)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		slog.Error("backfill developer apps: rows error", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to iterate activities", r.URL.Path)
-		return
-	}
-
 	if len(activities) == 0 {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"processed": 0, "inserted": 0})
 		return
@@ -102,16 +94,20 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 		"queued": len(activities),
 	})
 
-	go func() {
-		bgCtx := context.Background()
-		processed := 0
-		inserted := 0
-
-		const batchSize = 50
-		for batchStart := range (len(activities) + batchSize - 1) / batchSize {
-			end := min((batchStart+1)*batchSize, len(activities))
-			batch := activities[batchStart*batchSize : end]
-
+	shutdown.Go("developer-apps:"+uuid.NewString(), func(worker context.Context) {
+		processed, inserted, failed, skipped := 0, 0, 0, 0
+		for batchStart := 0; batchStart < len(activities); {
+			if worker.Err() != nil {
+				break
+			}
+			owner := activities[batchStart].UserID
+			end := batchStart + 1
+			for end < len(activities) && end-batchStart < 50 && activities[end].UserID == owner {
+				end++
+			}
+			batch := activities[batchStart:end]
+			batchStart = end
+			bgCtx := dbaccount.As(worker, owner)
 			// Collect activity IDs for this batch.
 			activityIDs := make([]string, len(batch))
 			for i, au := range batch {
@@ -152,35 +148,28 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 				JOIN developer_field_definitions dfd
 				    ON dfd.field_name IN (SELECT jsonb_object_keys(s.developer_fields - $2::text))
 				JOIN activities a ON a.id = s.activity_id
-				WHERE dfd.application_id IS NOT NULL
+				WHERE dfd.application_id IS NOT NULL AND a.user_id=$3
 				ORDER BY s.activity_id
-			`, activityIDs, model.DeveloperFieldsFormatKey)
-			if err != nil {
-				slog.Error("backfill developer apps: batch query failed",
-					"batch_start", batchStart, "error", err)
-				processed += len(batch)
-				continue
-			}
-
+			`, activityIDs, model.DeveloperFieldsFormatKey, owner)
 			var batchResults []backfillDeveloperAppsRow
-			for batchRows.Next() {
-				var row backfillDeveloperAppsRow
-				if err := batchRows.Scan(&row.ActivityID, &row.AppIDHex, &row.UserID); err != nil {
-					slog.Error("backfill developer apps: scan batch row failed", "error", err)
-					continue
-				}
-				batchResults = append(batchResults, row)
+			if err == nil {
+				batchResults, err = pgx.CollectRows(batchRows, pgx.RowToStructByPos[backfillDeveloperAppsRow])
 			}
-			batchRows.Close()
-			if err := batchRows.Err(); err != nil {
-				slog.Error("backfill developer apps: batch rows error",
-					"batch_start", batchStart, "error", err)
-				processed += len(batch)
+			if worker.Err() != nil {
+				break
+			}
+			if err != nil {
+				slog.Error("backfill developer apps: batch query failed", "batch_start", batchStart-len(batch), "error", err)
+				failed += len(batch)
 				continue
 			}
 
 			// Process each (activity, app) pair.
+			outcomes := make(map[string]bool, len(batch))
 			for _, row := range batchResults {
+				if worker.Err() != nil {
+					break
+				}
 				appName, appCategory, known := fitimport.LookupDeveloperApp(row.AppIDHex)
 				if !known {
 					// Unknown app — skip device resolution but still record what we found.
@@ -189,14 +178,9 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 					continue
 				}
 
-				// Decode application_id bytes from hex.
-				appIDBytes, decErr := hex.DecodeString(row.AppIDHex)
-				if decErr != nil {
-					slog.Error("backfill developer apps: hex decode failed",
-						"app_id_hex", row.AppIDHex, "error", decErr)
-					continue
+				if _, seen := outcomes[row.ActivityID]; !seen {
+					outcomes[row.ActivityID] = true
 				}
-
 				// Determine seenAt from the activity.
 				var seenAt time.Time
 				if au, ok := userByActivity[row.ActivityID]; ok {
@@ -205,47 +189,59 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 					seenAt = time.Now()
 				}
 
-				// Insert into activity_developer_apps.
-				apps := []model.DeveloperAppRecord{
-					{
-						ApplicationID: appIDBytes,
-						AppName:       appName,
-						AppCategory:   appCategory,
-					},
+				added, err := h.recordDeveloperApp(bgCtx, row, appName, appCategory, seenAt)
+				if added {
+					inserted++
 				}
-				if err := h.DB.InsertDeveloperApps(bgCtx, row.ActivityID, apps); err != nil {
-					slog.Error("backfill developer apps: insert failed",
-						"activity_id", row.ActivityID, "app_id_hex", row.AppIDHex, "error", err)
-					continue
-				}
-				inserted++
-
-				// Upsert hardware device and link.
-				deviceID, err := h.DB.UpsertHWDevice(bgCtx, model.DeviceUpsert{
-					UserID:      row.UserID,
-					Type:        "sensor",
-					ProductName: appName,
-					SeenAt:      seenAt,
-				})
 				if err != nil {
-					slog.Error("backfill developer apps: upsert hw device failed",
-						"activity_id", row.ActivityID, "app_name", appName, "error", err)
-					continue
-				}
-				if deviceID != "" {
-					if err := h.DB.SetDeveloperAppDeviceID(bgCtx, row.ActivityID, appIDBytes, deviceID); err != nil {
-						slog.Error("backfill developer apps: set device id failed",
-							"activity_id", row.ActivityID, "error", err)
-					}
+					outcomes[row.ActivityID] = false
+					slog.Error("backfill developer apps: record failed", "activity_id", row.ActivityID, "app_id_hex", row.AppIDHex, "error", err)
 				}
 			}
 
-			processed += len(batch)
+			if worker.Err() != nil {
+				break
+			}
+			skipped += len(batch) - len(outcomes)
+			for _, ok := range outcomes {
+				if ok {
+					processed++
+				} else {
+					failed++
+				}
+			}
 		}
+		attrs := []any{"total", len(activities), "processed_activities", processed, "skipped", skipped, "failed", failed, "unfinished", len(activities) - processed - skipped - failed, "inserted", inserted}
+		switch {
+		case worker.Err() != nil:
+			slog.Warn("backfill developer apps: stopped", attrs...)
+		case failed > 0:
+			slog.Error("backfill developer apps: incomplete", attrs...)
+		default:
+			slog.Info("backfill developer apps: completed", attrs...)
+		}
+	})
+}
 
-		slog.Info("backfill developer apps: completed",
-			"processed_activities", processed,
-			"inserted", inserted,
-		)
-	}()
+// A device or link error can follow a successful app insert. Report both
+// so the batch counts the insert and still marks the activity incomplete.
+func (h *Handler) recordDeveloperApp(ctx context.Context, row backfillDeveloperAppsRow, name, category string, seenAt time.Time) (bool, error) {
+	appID, err := hex.DecodeString(row.AppIDHex)
+	if err != nil {
+		return false, fmt.Errorf("decode application id: %w", err)
+	}
+	apps := []model.DeveloperAppRecord{{ApplicationID: appID, AppName: name, AppCategory: category}}
+	if err := h.DB.InsertDeveloperApps(ctx, row.ActivityID, apps); err != nil {
+		return false, fmt.Errorf("insert app: %w", err)
+	}
+	deviceID, err := h.DB.UpsertHWDevice(ctx, model.DeviceUpsert{UserID: row.UserID, Type: "sensor", ProductName: name, SeenAt: seenAt})
+	if err != nil {
+		return true, fmt.Errorf("upsert device: %w", err)
+	}
+	if deviceID != "" {
+		if err := h.DB.SetDeveloperAppDeviceID(ctx, row.ActivityID, appID, deviceID); err != nil {
+			return true, fmt.Errorf("link device: %w", err)
+		}
+	}
+	return true, nil
 }

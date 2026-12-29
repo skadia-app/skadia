@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
@@ -273,7 +274,7 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if locationPresent && lat != nil && lng != nil {
-		h.StartTagLocationBackfill(userID, tagID)
+		h.backfillTagForAccount(r.Context(), userID, tagID, nil, true, nil)
 	}
 
 	h.writeTag(w, r, userID, *tag)
@@ -710,7 +711,7 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 
 	// Newly assigned locations only fill missing or unavailable sources.
 	if len(accepted) > 0 {
-		h.startLocationBackfill(userID, tagID, accepted, false, nil)
+		h.backfillTagForAccount(r.Context(), userID, tagID, accepted, false, nil)
 	}
 
 	if postCommitErr != nil {
@@ -729,8 +730,19 @@ func (h *Handler) StartTagLocationBackfill(userID, tagID string) {
 }
 
 func (h *Handler) startLocationBackfill(userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {
+	h.queueLocationBackfill(context.Background(), userID, tagID, ids, recompute, metadata)
+}
+
+func (h *Handler) backfillTagForAccount(parent context.Context, userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {
+	work, err := h.DB.Accounts.WorkAccount(parent, userID)
+	if err == nil {
+		h.queueLocationBackfill(work, userID, tagID, ids, recompute, metadata)
+	}
+}
+
+func (h *Handler) queueLocationBackfill(work context.Context, userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {
 	shutdown.Go("location-backfill:"+userID+":"+tagID+":"+uuid.NewString(), func(parent context.Context) {
-		ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+		ctx, cancel := context.WithTimeout(dbaccount.InheritWork(parent, work), 5*time.Minute)
 		defer cancel()
 		if err := h.runLocationBackfill(ctx, userID, tagID, ids, recompute, metadata); err != nil {
 			slog.Warn("location backfill failed", "tag_id", tagID, "error", err)
@@ -1061,7 +1073,7 @@ func (h *Handler) SyncTagLocation(w http.ResponseWriter, r *http.Request) {
 		updated[actID] = true
 	}
 
-	h.startLocationBackfill(userID, tagID, nil, true, updated)
+	h.backfillTagForAccount(r.Context(), userID, tagID, nil, true, updated)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]int{"updated_count": len(updated)})
 }

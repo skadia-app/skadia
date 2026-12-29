@@ -154,9 +154,9 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 func TestRouteWorkMem(t *testing.T) {
 	for shared, want := range map[int64]string{
 		0:         "",
-		512 * mib: "SET LOCAL work_mem = '32MB';",
-		2 * gib:   "SET LOCAL work_mem = '64MB';",
-		8 * gib:   "SET LOCAL work_mem = '128MB';",
+		512 * mib: "32MB",
+		2 * gib:   "64MB",
+		8 * gib:   "128MB",
 	} {
 		if got := routeWorkMem(shared); got != want {
 			t.Errorf("shared_buffers=%d: got %q, want %q", shared, got, want)

@@ -11,7 +11,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // geoSubmodules lists the modules selected by "geo" for re-enrichment.
@@ -108,7 +107,7 @@ func (h *Handler) ReEnrichActivities(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Dispatch async
-	shutdown.Go(jobID, func(ctx context.Context) {
+	h.goLocalJob(r.Context(), jobID, jobID, "activity_re_enrich", userID, func(ctx context.Context) {
 		var gr routing.GraphReader
 		if h.GraphManager != nil {
 			gr = h.GraphManager.Reader()

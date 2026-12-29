@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
@@ -25,12 +26,12 @@ func (h *Handler) writeImportArtifactObject(ctx context.Context, userID, jobID s
 		return gdprartifacts.ObjectRef{}, err
 	}
 	if _, err := io.Copy(writer, data); err != nil {
-		_ = writer.Abort(context.Background())
+		_ = writer.Abort(context.WithoutCancel(ctx))
 		return gdprartifacts.ObjectRef{}, err
 	}
 	ref, err := writer.Commit(ctx)
 	if err != nil {
-		_ = writer.Abort(context.Background())
+		_ = writer.Abort(context.WithoutCancel(ctx))
 	}
 	return ref, err
 }

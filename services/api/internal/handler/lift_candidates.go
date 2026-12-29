@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -463,7 +464,12 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	jobCtx := context.Background()
+	jobCtx, ok := h.detachedJob(r.Context(), jobID, "lift_recompute", userID)
+	if !ok {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
+		return
+	}
+	jobs := dbaccount.System(jobCtx, dbaccount.Jobs)
 	// The detection usually finds the same lifts again, so their segments are
 	// refreshed after it, at every end of the job.
 	segments := &database.SegmentCollector{}
@@ -479,7 +485,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		}
 	}()
 	if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID, segments); err != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 			return
@@ -491,14 +497,14 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 
 	settings, settingsErr := h.DB.GetEnrichmentSettings(jobCtx, userID)
 	if settingsErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(settingsErr))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(settingsErr))
 		slog.Error("recalculate lifts: get enrichment settings failed", "activity_id", activityID, "error", settingsErr)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
 	overrideOSM, overrideHeuristic, overrideErr := h.DB.GetLiftDetectionOverride(jobCtx, activityID)
 	if overrideErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, true, publicerr.Text(overrideErr))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(overrideErr))
 		slog.Error("recalculate lifts: get lift override failed", "activity_id", activityID, "error", overrideErr)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
@@ -511,31 +517,24 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		overrideHeuristic,
 	)
 	if !effective.OSMSnap && !effective.Heuristic {
-		_ = h.DB.UpdateBackgroundJobProgress(jobCtx, jobID, 1)
-		_ = h.DB.CompleteBackgroundJob(jobCtx, jobID, false, "")
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
-	// Capture copies for the goroutine (request values must not be read after
-	// ServeHTTP returns — the goroutine must use context.Background()).
-	capturedUserID := userID
-	capturedActivityID := activityID
-	capturedJobID := jobID
-
 	dispatched = true
 	go func() {
-		ctx := context.Background()
-		err := h.dispatchLiftReEnrichmentBackground(ctx, capturedUserID, capturedActivityID, segments)
+		err := h.dispatchLiftReEnrichmentBackground(jobCtx, userID, activityID, segments)
 		refreshSegments()
 		if err != nil {
 			slog.Warn("recalculate lifts: background re-enrichment failed (non-fatal)",
-				"activity_id", capturedActivityID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, capturedJobID, true, publicerr.Text(err))
+				"activity_id", activityID, "error", err)
+			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 			return
 		}
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, capturedJobID, 1)
-		_ = h.DB.CompleteBackgroundJob(ctx, capturedJobID, false, "")
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 	}()
 
 	w.WriteHeader(http.StatusNoContent)

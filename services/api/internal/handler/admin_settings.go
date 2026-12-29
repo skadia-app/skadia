@@ -157,6 +157,9 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if compressionChange != nil && !h.requireAdminWork(w, r) {
+		return
+	}
 	changed, err := h.Settings.Put(r.Context(), updates, adminID)
 	if err != nil {
 		// Validation/policy errors (unknown key, locked field, cross-field constraint,
@@ -199,7 +202,7 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// The key is NOT written by Put(); the job writes it after successful completion.
 	if compressionChange != nil {
 		newVal := *compressionChange
-		insertCtx, cancelInsert := jobInsertContext(r.Context())
+		insertCtx, cancelInsert := jobInsertContext(dbaccount.System(r.Context(), dbaccount.Jobs))
 		jobID, created, err := h.DB.InsertCompressionJob(insertCtx, adminID)
 		cancelInsert()
 		if err != nil || !created {
@@ -216,13 +219,7 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, status, map[string]any{"error": code, "changed": keys})
 			return
 		}
-		shutdown.Go(jobID, func(_ context.Context) {
-			if newVal == "true" {
-				h.enableCompression(jobID)
-			} else {
-				h.disableCompression(jobID)
-			}
-		})
+		shutdown.Go(jobID, func(context.Context) { h.runCompression(jobID, newVal == "true") })
 	}
 
 	changedKeys, meta := settingsAuditChanges(changed, beforeValues, compressionChange)
@@ -315,55 +312,68 @@ func (h *Handler) AdminTestEmail(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "test_email_sent"})
 }
 
+// Compression is registered with shutdown but runs to completion.
+func (h *Handler) runCompression(jobID string, enable bool) {
+	ctx, ok := h.jobContext(context.Background(), jobID, "compression_toggle", "")
+	if !ok {
+		return
+	}
+	if enable {
+		h.enableCompression(ctx, jobID)
+	} else {
+		h.disableCompression(ctx, jobID)
+	}
+}
+
 // enableCompression runs as a background job to enable TimescaleDB compression on
 // activity_streams with a 7-day compression policy.
-func (h *Handler) enableCompression(jobID string) {
-	ctx := dbaccount.System(context.Background(), dbaccount.Admin)
-	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "enabling compression")
+func (h *Handler) enableCompression(ctx context.Context, jobID string) {
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
+	_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "enabling compression")
 
 	_, err := h.DB.Pool.Exec(ctx, activityStreamsCompressionSQL)
 	if err != nil {
 		slog.Error("enableCompression: ALTER TABLE failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
 	_, err = h.DB.Pool.Exec(ctx, scheduleCompressionSQL)
 	if err != nil {
 		slog.Error("enableCompression: add_compression_policy failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
 	// F28: actor="system" — adminID is intentionally empty so updated_by is NULL (system-initiated).
 	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": new("true")}, ""); err != nil {
 		slog.Error("enableCompression: settings update failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
 	slog.Info("compression enabled successfully", "actor", "system", "job_id", jobID)
-	_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 }
 
 // disableCompression runs as a background job to remove the TimescaleDB compression
 // policy and decompress all existing chunks on activity_streams.
-func (h *Handler) disableCompression(jobID string) {
-	ctx := dbaccount.System(context.Background(), dbaccount.Admin)
-	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "removing compression policy")
+func (h *Handler) disableCompression(ctx context.Context, jobID string) {
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
+	_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "removing compression policy")
 
 	if _, err := h.DB.Pool.Exec(ctx, removeCompressionSQL); err != nil {
 		slog.Error("disableCompression: remove_compression_policy failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
-	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "decompressing chunks")
+	_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "decompressing chunks")
 
 	rows, err := h.DB.Pool.Query(ctx, `SELECT show_chunks('public.activity_streams', older_than => INTERVAL '0 seconds')`)
 	if err != nil {
 		slog.Error("disableCompression: show_chunks failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 	defer rows.Close()
@@ -372,30 +382,30 @@ func (h *Handler) disableCompression(jobID string) {
 		var chunkName string
 		if err := rows.Scan(&chunkName); err != nil {
 			slog.Error("disableCompression: scan chunk failed", "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 			return
 		}
 		if _, err := h.DB.Pool.Exec(ctx, activityStreamsDecompressionSQL, chunkName); err != nil {
 			slog.Error("disableCompression: decompress_chunk failed", "chunk", chunkName, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 			return
 		}
 	}
 	if err := rows.Err(); err != nil {
 		slog.Error("disableCompression: chunk rows failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
 	// F28: actor="system" — adminID is intentionally empty so updated_by is NULL (system-initiated).
 	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": new("false")}, ""); err != nil {
 		slog.Error("disableCompression: settings update failed", "error", err)
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(err))
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 		return
 	}
 
 	slog.Info("compression disabled successfully", "actor", "system", "job_id", jobID)
-	_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 }
 
 // AdminToggleUserHotfolder handles POST /api/v1/admin/users/{id}/hotfolder.

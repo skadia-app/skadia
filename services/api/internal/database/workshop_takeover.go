@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/buildinfo"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -569,26 +570,34 @@ func (db *DB) InsertWorkshopTakeoverJob(ctx context.Context, userID string) (boo
 // returns the number of started jobs; concurrent sweeps of several processes
 // are safe.
 func (db *DB) EnsureWorkshopTakeoverJobs(ctx context.Context, limit int) (int, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT c.user_id::text FROM workshop_takeover_checks c
+	due := `SELECT c.user_id::text FROM workshop_takeover_checks c
  JOIN users u ON u.id=c.user_id
  LEFT JOIN workshop_accounts a ON a.user_id=c.user_id
  WHERE c.outcome<>'activated'
    AND u.deleted_at IS NULL
-   AND NOT `+workshopActiveSQL("c.user_id")+`
+   AND NOT ` + workshopActiveSQL("c.user_id") + `
    AND (c.skipped_until IS NULL OR c.skipped_until<=now())
    AND (c.outcome='pending'
         OR (c.outcome='error' AND c.next_attempt_at<=now())
         OR (c.outcome<>'error' AND c.checked_revision IS DISTINCT FROM coalesce(a.revision,0))
-        OR (c.outcome='failed' AND c.details->>'build' IS DISTINCT FROM $3))
-   AND NOT `+workshopTakeoverDeferredSQL("c.user_id::text", "$1")+`
- ORDER BY coalesce(c.skipped_until, c.checked_at), c.user_id
- LIMIT $2`, append([]string{JobTypeWorkshopTakeover}, workshopTakeoverDeferringJobs...), limit, workshopTakeoverBuild())
+        OR (c.outcome='failed' AND c.details->>'build' IS DISTINCT FROM $2))
+   AND NOT ` + workshopTakeoverDeferredSQL("c.user_id::text", "$1")
+	types := append([]string{JobTypeWorkshopTakeover}, workshopTakeoverDeferringJobs...)
+	build := workshopTakeoverBuild()
+	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Jobs), due+`
+ ORDER BY coalesce(c.skipped_until, c.checked_at), c.user_id LIMIT $3`, types, build, limit)
 	if err != nil {
 		return 0, fmt.Errorf("accounts due for a workshop takeover: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return 0, fmt.Errorf("accounts due for a workshop takeover: %w", err)
+		return 0, err
 	}
-	return startUserJobs(users, func(u string) (bool, error) { return db.InsertWorkshopTakeoverJob(ctx, u) })
+	return db.RunUserWork(ctx, users, func(account context.Context, id string) (bool, error) {
+		var ready bool
+		if err := db.Pool.QueryRow(account, "SELECT EXISTS ("+due+" AND c.user_id=$3)", types, build, id).Scan(&ready); err != nil || !ready {
+			return false, err
+		}
+		return db.InsertWorkshopTakeoverJob(account, id)
+	})
 }

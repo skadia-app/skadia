@@ -176,20 +176,22 @@ const (
 
 // Definition is one task of the catalogue (§4.2).
 type Definition struct {
+	// Work applies only to system schedules. User schedules take their owner from the locked row.
+	Work dbaccount.WorkOrigin `json:"-"`
 	// Keep progress updates on the pool holding this task’s session locks.
-	MapProgress       bool                                        `json:"-"`
-	Key               string                                      // unique, dotted
-	JobType           string                                      // background_jobs.job_type; defaults to Key
-	Scope             string                                      // "system" | "user"
-	Locality          Locality                                    // Cluster or Instance
-	Resource          string                                      // "" | "geodata" | "user_bulk" | "offline_map"
-	NeedsVolumes      []string                                    // subset of AllVolumes
-	VolumesFn         func(ctx context.Context) ([]string, error) // optional: evaluated at every claim in place of NeedsVolumes; an error leaves the schedule due (ErrNotThisWorker without a warning)
-	BuildCapabilities []string                                    // capability keys that must be configured on the worker
-	MaxRuntime        time.Duration                               // required for Cluster tasks; default limit of a unit of work
-	Retry             []time.Duration                             // backoff after a failed attempt; nil = none
-	RetryInterrupted  bool                                        // may an attempt killed with its worker be retried
-	TimeoutFinal      bool                                        // a run stopped at its time limit fails for good: it would take as long again
+	MapProgress       bool                                            `json:"-"`
+	Key               string                                          // unique, dotted
+	JobType           string                                          // background_jobs.job_type; defaults to Key
+	Scope             string                                          // "system" | "user"
+	Locality          Locality                                        // Cluster or Instance
+	Resource          string                                          // "" | "geodata" | "user_bulk" | "offline_map"
+	NeedsVolumes      []string                                        // subset of AllVolumes
+	VolumesFn         func(context.Context, pgx.Tx) ([]string, error) // replaces NeedsVolumes, tx is nil outside a bound claim. Errors leave the schedule due (ErrNotThisWorker without a warning)
+	BuildCapabilities []string                                        // capability keys that must be configured on the worker
+	MaxRuntime        time.Duration                                   // required for Cluster tasks; default limit of a unit of work
+	Retry             []time.Duration                                 // backoff after a failed attempt; nil = none
+	RetryInterrupted  bool                                            // may an attempt killed with its worker be retried
+	TimeoutFinal      bool                                            // a run stopped at its time limit fails for good: it would take as long again
 	UserSchedulable   bool
 	MinInterval       time.Duration // lower bound for user schedules and user run-now
 	Hidden            bool          // grouped under "System maintenance"
@@ -425,11 +427,25 @@ func (c *Catalog) All() []*Definition {
 	return out
 }
 
-// clusterKeys returns the keys of all cluster tasks (the only ones claimable).
-func (c *Catalog) clusterKeys() []string {
+// Origin returns the source of the callback identity, independent of who requested the run.
+func (d *Definition) Origin() dbaccount.WorkOrigin {
+	if d.Scope == ScopeUser {
+		return dbaccount.WorkOrigin{Source: dbaccount.JobRow}
+	}
+	return d.Work
+}
+
+// Check the adoption gate before opening the claim transaction when the
+// map reader has its own pool. Adoption only moves from pending to ready.
+func (c *Catalog) clusterKeys(checkEnabled bool) []string {
 	var keys []string
 	for _, d := range c.All() {
 		if d.Locality == Cluster {
+			if checkEnabled && d.Enabled != nil {
+				if ok, _ := d.Enabled(); !ok {
+					continue
+				}
+			}
 			keys = append(keys, d.Key)
 		}
 	}
@@ -458,7 +474,11 @@ func normalizeDefinition(def *Definition) error {
 		def.JobType = def.Key
 	}
 	switch def.Scope {
-	case ScopeSystem, ScopeUser:
+	case ScopeSystem:
+	case ScopeUser:
+		if def.Work != (dbaccount.WorkOrigin{}) {
+			return errors.New("user tasks always run as the schedule owner")
+		}
 	case "":
 		def.Scope = ScopeSystem
 	default:

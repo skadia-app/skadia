@@ -3,9 +3,12 @@ package dataimport
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Origins of a recording group's primary (recording_groups.primary_choice).
@@ -48,7 +51,7 @@ func normalizeRecordingGroupImportRow(row map[string]any, targetCols []targetCol
 // Temporary primaries during group and member restore must not transfer
 // their own exclusions to other imported recordings.
 func setRestoringCountingTx(ctx context.Context, tx pgx.Tx, restoring bool) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('skadia.restore_counting', $1::boolean::text, true)", restoring); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "skadia.restore_counting", strconv.FormatBool(restoring)); err != nil {
 		return fmt.Errorf("set recording group counting restore mode: %w", err)
 	}
 	return nil

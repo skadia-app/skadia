@@ -403,9 +403,5 @@ func (db *DB) InsertEffortZoneJob(ctx context.Context, userID string) (bool, err
 // EnsureEffortZoneJobs inserts a job for every user with queued checks and no
 // running job (startUserJobs).
 func (db *DB) EnsureEffortZoneJobs(ctx context.Context) (int, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "segment_effort_zone_checks", "true", JobTypeSegmentEffortZones)
-	if err != nil {
-		return 0, fmt.Errorf("users with queued privacy zone checks: %w", err)
-	}
-	return startUserJobs(users, func(u string) (bool, error) { return db.InsertEffortZoneJob(ctx, u) })
+	return db.startUserJobs(ctx, "SELECT user_id FROM segment_effort_zone_checks", JobTypeSegmentEffortZones)
 }

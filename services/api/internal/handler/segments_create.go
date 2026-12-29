@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
@@ -167,8 +168,9 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	// Backfill uses the same segment visibility predicate as candidate matching:
 	// public, owned, admin, or shared through a live viewer grant.
 	segID := segment.ID
+	parent := r.Context()
 	shutdown.Go("segment-backfill-"+segID, func(ctx context.Context) {
-		h.backfillSegmentEfforts(ctx, userID, segID, sourceActivity)
+		h.backfillSegmentEfforts(dbaccount.InheritWork(ctx, parent), userID, segID, sourceActivity)
 	})
 }
 

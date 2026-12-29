@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
@@ -27,7 +28,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 var geoSearchCache = geosearch.NewCache(10 * time.Minute)
@@ -82,12 +82,16 @@ func (h *Handler) setBackgroundJobI18nMetadata(ctx context.Context, jobID string
 	if h == nil || h.DB == nil || h.DB.Pool == nil || jobID == "" {
 		return
 	}
+	writeJobMetadata(ctx, h.DB, jobID, meta)
+}
+
+func writeJobMetadata(ctx context.Context, db *database.DB, jobID string, meta adminJobI18n) {
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		slog.Warn("background job i18n metadata marshal failed", "job_id", jobID, "error", err)
 		return
 	}
-	if _, err := h.DB.Pool.Exec(ctx, `
+	if _, err := db.Pool.Exec(dbaccount.System(ctx, dbaccount.Jobs), `
 		UPDATE background_jobs
 		SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
 		    updated_at = NOW()
@@ -105,20 +109,9 @@ func (r *jobReporter) SetMessageCode(code string, params map[string]any) {
 		return
 	}
 	meta := adminJobI18n{MessageCode: code, StatusCode: "failed", Params: params}
-	raw, err := json.Marshal(meta)
-	if err != nil {
-		slog.Warn("job reporter i18n metadata marshal failed", "job_id", r.jobID, "error", err)
-		return
-	}
-	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := r.db.Pool.Exec(dbCtx, `
-		UPDATE background_jobs
-		SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
-		    updated_at = NOW()
-		WHERE id = $1`, r.jobID, raw); err != nil {
-		slog.Warn("job reporter i18n metadata update failed", "job_id", r.jobID, "error", err)
-	}
+	writeJobMetadata(ctx, r.db, r.jobID, meta)
 }
 
 type osmStatusCounts struct {
@@ -531,7 +524,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
+	if !ok || !h.requireAdminWork(w, r) {
 		return
 	}
 
@@ -544,7 +537,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Concurrent-Guard: nur ein Enrichment gleichzeitig
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "osm_enrichment"); running {
+	if running, _ := h.DB.HasRunningJobGlobal(dbaccount.System(r.Context(), dbaccount.Jobs), "osm_enrichment"); running {
 		httputil.WriteJSON(w, http.StatusOK, adminJobAcceptedResponse("", map[string]any{"status": "already_running"}, adminJobI18n{
 			MessageCode: "admin.osm.enrichment.already_running",
 			StatusCode:  "already_running",
@@ -557,7 +550,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	// Ways-Vorprüfung wenn Regionen angegeben
 	if len(req.Regions) > 0 {
 		var wayCount int
-		if err := h.DB.Pool.QueryRow(r.Context(),
+		if err := h.DB.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.Maps),
 			`SELECT count(*) FROM osm_way_regions WHERE region_id = ANY($1)`, req.Regions).Scan(&wayCount); err != nil {
 			slog.Error("osm enrichment: way pre-check failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "way pre-check failed", r.URL.Path)
@@ -594,16 +587,20 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
 	regionFilter := strings.Join(req.Regions, ",")
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		defer capabilities.InvalidateCache()
-		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
-		pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
-		pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
-		h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
-		failStoppedJob(ctx, reporter)
+	h.goLegacyJob(context.Background(), jobID, "osm_enrichment", "", func(ctx context.Context) {
+		h.runOSMEnrichment(ctx, jobID, regionFilter)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
+}
+
+func (h *Handler) runOSMEnrichment(ctx context.Context, jobID, regionFilter string) {
+	defer capabilities.InvalidateCache()
+	reporter := h.mapJobReporter(ctx, jobID)
+	pipeline := &osmregions.Pipeline{Pool: reporter.db.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
+	pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
+	h.recordGeodataChange(reporter.db.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
+	failStoppedJob(ctx, reporter)
 }
 
 // RetryOSMTopology was removed: BadRouter's CSR graph builder computes topology

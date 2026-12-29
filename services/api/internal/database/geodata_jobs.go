@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ResourceClassGeodata is the resource class of everything that writes OSM
@@ -87,7 +89,11 @@ func (db *DB) BeginGeodataJob(ctx context.Context, fn func(tx pgx.Tx) error) (bu
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+geodataLockTimeout+"'"); err != nil {
+	var previous string
+	if err := tx.QueryRow(ctx, "SHOW lock_timeout").Scan(&previous); err != nil {
+		return false, fmt.Errorf("read lock timeout: %w", err)
+	}
+	if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", geodataLockTimeout); err != nil {
 		return false, fmt.Errorf("set lock timeout: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ResourceLockName(ResourceClassGeodata)); err != nil {
@@ -104,7 +110,7 @@ func (db *DB) BeginGeodataJob(ctx context.Context, fn func(tx pgx.Tx) error) (bu
 		return true, nil
 	}
 	// The timeout only guards the claim lock; fn's statements wait normally.
-	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = DEFAULT"); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", previous); err != nil {
 		return false, fmt.Errorf("reset lock timeout: %w", err)
 	}
 	if err := fn(tx); err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -64,6 +65,7 @@ func scanMapLayer(row pgx.CollectableRow) (m model.MapLayer, err error) {
 // When includeDisabled is false, only rows with enabled=true are returned —
 // use false for the public authenticated endpoint, true for the admin endpoint.
 func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.MapLayer, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Settings)
 	query := `SELECT ` + mapLayerColumns + ` FROM map_layers`
 	if !includeDisabled {
 		query += " WHERE enabled = true"
@@ -78,6 +80,7 @@ func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.
 
 // GetMapLayer returns one map layer, or ErrNotFound.
 func (db *DB) GetMapLayer(ctx context.Context, id int64) (model.MapLayer, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Settings)
 	return queryLayer(ctx, db.Pool, scanMapLayer, `SELECT `+mapLayerColumns+` FROM map_layers WHERE id = $1`, id)
 }
 
@@ -196,6 +199,7 @@ func (db *DB) BulkSortMapLayers(ctx context.Context, items []SortItem) error {
 
 // ListSystemLayerVisibility returns all visibility overrides ordered by layer_key.
 func (db *DB) ListSystemLayerVisibility(ctx context.Context) ([]model.SystemLayerVisibility, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Settings)
 	rows, err := db.Pool.Query(ctx, `
 		SELECT layer_key, enabled, default_enabled_for_new_users, default_opacity, label_override, updated_at
 		FROM system_layer_visibility

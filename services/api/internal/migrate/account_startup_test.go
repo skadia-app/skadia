@@ -75,6 +75,10 @@ func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verif
 		}
 	}
 	install()
+	modifierSync := func() map[string]string {
+		return textRows(t, pool, "SELECT proname,pg_get_functiondef(oid) FROM pg_proc WHERE oid='public.skadia_resync_system_modifier_tags(uuid[])'::regprocedure")
+	}
+	definition := modifierSync()
 	before := startupGrants(t, pool)
 	rules := ruleSnapshot(t, pool)
 	for _, m := range all[start : end+1] {
@@ -98,6 +102,7 @@ func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verif
 		}
 		execRuleSQL(t, pool, string(down))
 	}
+	requireSame(t, "modifier sync after rollback", modifierSync(), definition)
 	requireSame(t, "rollback before installation", startupGrants(t, pool), before)
 	execRuleSQL(t, pool, "UPDATE schema_migrations SET version=$1", all[start-1].version)
 	install()
@@ -205,4 +210,53 @@ func TestMigration_AccountStartup_Grants(t *testing.T) {
 	}
 	defer pool.Close()
 	checkStartupGrants(t, pool)
+}
+
+func TestMigration_WorkerSessions_Grants(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_map_workers.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+		for signature, caller := range map[string]string{
+			"skadia_writer_gone(text,inet)": "jobs", "skadia_reap_worker_sessions(double precision)": "jobs",
+			"skadia_document_source(uuid)": "jobs", "skadia_analyze_imports()": "upkeep",
+		} {
+			expected["owner function "+signature] = owner
+			expected["routine public."+signature] = "{" + caller + "}"
+			expected["function "+signature+" "+roles[caller]+" EXECUTE"] = owner + " f"
+			for id, role := range roles {
+				var got bool
+				if err := pool.QueryRow(t.Context(), "SELECT has_function_privilege($1,$2,'EXECUTE')", role, signature).Scan(&got); err != nil || got != (id == caller) {
+					t.Errorf("%s %s: %t %v", id, signature, got, err)
+				}
+			}
+		}
+		// Selection may see login time, queue ownership and scheduling state.
+		role := roles["upkeep"]
+		expected["purpose upkeep users"] = strings.Replace(before["purpose upkeep users"], "hotfolder_enabled)", "hotfolder_enabled,last_login_at,purge_started_at)", 1)
+		expected["column users.purge_started_at "+role+" SELECT"] = owner + " f"
+		expected["column users.last_login_at "+role+" SELECT"] = owner + " f"
+		for rel, cols := range map[string]string{"recording_groups": "id,user_id,sport_retry_at", "recording_group_members": "group_id,sport_sync", "activity_sport_changes": "activity_id,retry_at"} {
+			expected["purpose upkeep "+rel] = `{"rel": "` + rel + `", "task": "upkeep", "locks": false, "rights": "SELECT (` + cols + `)", "rows_only": null}`
+			for col := range strings.SplitSeq(cols, ",") {
+				expected["column "+rel+"."+col+" "+role+" SELECT"] = owner + " f"
+			}
+			expected["policy public."+rel+".sk_rule_upkeep"] = "{" + role + "}|ALL|PERMISSIVE|true|true"
+		}
+		// Deletion retries use the last start even after job retention expires.
+		expected["purpose removal auth_audit_log"] = `{"rel": "auth_audit_log", "task": "removal", "locks": false, "rights": "SELECT (user_id,event_type,created_at)", "rows_only": "event_type = 'gdpr_purge_started'"}`
+		for _, col := range []string{"user_id", "event_type", "created_at"} {
+			expected["column auth_audit_log."+col+" "+roles["removal"]+" SELECT"] = owner + " f"
+		}
+		const started = "(event_type = 'gdpr_purge_started'::text)"
+		expected["policy public.auth_audit_log.sk_rule_removal"] = "{" + roles["removal"] + "}|ALL|PERMISSIVE|" + started + "|" + started
+		key := "purpose maps task_workers"
+		expected[key] = strings.Replace(before[key], "worker_id)", "worker_id,heartbeat_at,runs_tasks,volumes)", 1)
+		for _, col := range []string{"heartbeat_at", "runs_tasks", "volumes"} {
+			expected["column task_workers."+col+" "+roles["maps"]+" SELECT"] = owner + " f"
+		}
+		requireSame(t, "worker grants", after, expected)
+	})
 }

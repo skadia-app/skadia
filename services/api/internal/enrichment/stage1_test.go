@@ -22,7 +22,6 @@ package enrichment
 
 import (
 	"context"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 	"time"
 
@@ -30,6 +29,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -500,5 +502,21 @@ func TestRunStage1_VirtualActivity_WeatherAndGeoSkipped(t *testing.T) {
 	}
 	if !excludeFromHeatmap {
 		t.Errorf("exclude_from_heatmap = false for virtual activity, want true")
+	}
+}
+
+func TestRunStage1_AsyncWeatherIdentity(t *testing.T) {
+	fixture := stage1TestPool(t)
+	user := stage1TestUser(t, fixture)
+	id := stage1TestActivity(t, fixture, user)
+	pool, sw := strict.Open(t)
+	db := &database.DB{Pool: pool, Accounts: sw}
+	data := minimalData(time.Now().UTC().Add(-time.Hour))
+	weather := &fakeWeather{readings: []model.WeatherReading{{ReadingType: "single", RecordedAt: data.StartedAt}}}
+	RunStage1(dbaccount.As(t.Context(), user), db, user, id, data, true, true, nil, true, &Stage1Deps{Weather: weather, Geocoder: &fakeGeocoder{}})
+	for start := time.Now(); weatherReadingCount(t, fixture, id) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("missing weather reading")
+		}
 	}
 }

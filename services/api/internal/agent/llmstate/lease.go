@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 var (
@@ -35,7 +36,7 @@ func (b *Backend) Acquire(parent context.Context, role string, revision int64, r
 		l.interval = time.Minute / time.Duration(rpm)
 	}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(parent, queryTimeout)
+	ctx, cancel := stateQuery(parent)
 	defer cancel()
 	tag, err := b.pool.Exec(ctx, `INSERT INTO llm_backend_state AS s (scope,owner,lease_until)
   VALUES($1,$2,clock_timestamp()+interval '45 seconds')
@@ -70,7 +71,7 @@ func (l *Lease) maintain(ctx context.Context, start time.Time) {
 			return
 		case <-ticker.C:
 			started := time.Now()
-			query, cancel := context.WithTimeout(ctx, queryTimeout)
+			query, cancel := stateQuery(ctx)
 			tag, err := l.pool.Exec(query, `UPDATE llm_backend_state SET lease_until=clock_timestamp()+interval '45 seconds',
     updated_at=clock_timestamp() WHERE scope=$1 AND owner=$2 AND lease_until>clock_timestamp()`, l.quota, l.owner)
 			cancel()
@@ -86,7 +87,7 @@ func (l *Lease) maintain(ctx context.Context, start time.Time) {
 func (l *Lease) Release() {
 	l.cancel(context.Canceled)
 	<-l.stopped
-	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	ctx, cancel := stateQuery(context.Background())
 	defer cancel()
 	if _, err := l.pool.Exec(ctx, `UPDATE llm_backend_state SET owner=NULL,lease_until=NULL,updated_at=clock_timestamp()
  WHERE scope=$1 AND owner=$2`, l.quota, l.owner); err != nil {
@@ -102,8 +103,10 @@ func (l *Lease) Release() {
 // report. The evaluation store separately checks the revision under lock.
 func (l *Lease) Guard(ctx context.Context, tx pgx.Tx) error {
 	var valid bool
-	err := tx.QueryRow(ctx, `SELECT owner=$2 AND lease_until>clock_timestamp() FROM llm_backend_state
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Common, func(ctx context.Context) error {
+		return tx.QueryRow(ctx, `SELECT owner=$2 AND lease_until>clock_timestamp() FROM llm_backend_state
  WHERE scope=$1 FOR UPDATE`, l.quota, l.owner).Scan(&valid)
+	})
 	if err != nil || !valid {
 		return ErrUnavailable
 	}
@@ -135,7 +138,7 @@ func (l *Lease) Reserve(ctx context.Context, waiting func()) error {
 }
 
 func (l *Lease) reserve(parent context.Context) (time.Duration, error) {
-	ctx, cancel := context.WithTimeout(parent, queryTimeout)
+	ctx, cancel := stateQuery(parent)
 	defer cancel()
 	var micros int64
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
@@ -143,7 +146,10 @@ func (l *Lease) reserve(parent context.Context) (time.Duration, error) {
 			return err
 		}
 		var revision int64
-		err := tx.QueryRow(ctx, `SELECT revision FROM llm_system_config WHERE role=$1 FOR UPDATE`, l.role).Scan(&revision)
+		// Only the role lock needs configuration write privileges.
+		err := dbaccount.InSystem(ctx, tx, dbaccount.Admin, func(ctx context.Context) error {
+			return tx.QueryRow(ctx, `SELECT revision FROM llm_system_config WHERE role=$1 FOR UPDATE`, l.role).Scan(&revision)
+		})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && revision != l.revision {
 			return ErrChanged
 		}

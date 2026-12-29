@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 type jobReporterDB interface {
@@ -27,6 +28,13 @@ type jobReporter struct {
 	stop context.Context
 }
 
+// Map jobs borrow the map pool for progress and completion. The handler
+// retains ownership of both pools.
+func (h *Handler) mapJobReporter(ctx context.Context, jobID string) *jobReporter {
+	db := &database.DB{Pool: h.DB.MapPool(), Accounts: h.DB.Accounts}
+	return &jobReporter{db: db, jobID: jobID, stop: ctx}
+}
+
 // stopCode returns the stop code of the job's context, or "" while it runs.
 func (r *jobReporter) stopCode() string {
 	if r == nil || r.stop == nil {
@@ -43,15 +51,19 @@ func (r *jobReporter) reporterOps() jobReporterDB {
 }
 
 func (r *jobReporter) SetPhase(phase string) {
-	_ = r.reporterOps().UpdateBackgroundJobPhase(context.Background(), r.jobID, phase)
+	if err := r.reporterOps().UpdateBackgroundJobPhase(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, phase); err != nil {
+		slog.Warn("job reporter: failed to update phase", "error", err, "job_id", r.jobID)
+	}
 }
 
 func (r *jobReporter) SetTotal(total int64) {
-	_ = r.reporterOps().UpdateBackgroundJobTotal(context.Background(), r.jobID, total)
+	_ = r.reporterOps().UpdateBackgroundJobTotal(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, total)
 }
 
 func (r *jobReporter) SetProgress(current int64) {
-	_ = r.reporterOps().UpdateBackgroundJobProgress(context.Background(), r.jobID, current)
+	if err := r.reporterOps().UpdateBackgroundJobProgress(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, current); err != nil {
+		slog.Warn("job reporter: failed to update progress", "error", err, "job_id", r.jobID)
+	}
 }
 
 func (r *jobReporter) Fail(errMsg string) {

@@ -20,7 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
@@ -576,5 +578,44 @@ func TestLeaseRenewalLossCancelsProvider(t *testing.T) {
 	if err := <-done; ctx.Err() != context.Canceled || !errors.Is(context.Cause(run), ErrUnavailable) ||
 		(!errors.Is(err, ErrUnavailable) && !errors.Is(err, context.Canceled)) {
 		t.Fatalf("request error %v, lease cause %v", err, context.Cause(run))
+	}
+}
+
+func TestSharedStateBound(t *testing.T) {
+	fixture, _ := testBackends(t, "")
+	role := seedRole(t, fixture.pool)
+	b := *fixture
+	b.pool, _ = strict.Open(t)
+	ctx := dbaccount.As(t.Context(), uuid.NewString())
+	b.learn(ctx, []llmwire.Rule{{Name: "max_tokens"}})
+	if len(b.load(ctx, nil)) != 1 {
+		t.Fatal("missing learned rule")
+	}
+	run, lease, err := b.Acquire(ctx, role, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if err := lease.Reserve(run, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(run, b.pool, func(tx pgx.Tx) error {
+		if err := lease.Guard(run, tx); err != nil {
+			return err
+		}
+		var allowed bool
+		if err := tx.QueryRow(run, "SELECT has_table_privilege('llm_backend_state','SELECT')").Scan(&allowed); err != nil {
+			return err
+		}
+		if allowed {
+			return errors.New("lease guard retained shared privileges")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.block(ctx, "rate_limited", time.Minute)
+	if code, _ := llmwire.Limit(b.check(ctx)); code != "rate_limited" {
+		t.Fatal("missing backend limit")
 	}
 }

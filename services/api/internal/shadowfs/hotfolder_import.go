@@ -30,7 +30,11 @@ func GuardHotfolderImports(ctx context.Context, db *database.DB, importFile func
 			return ctx.Err()
 		}
 
-		unlock, acquired, err := db.TryAcquireHotfolderFileLock(ctx, userID, filepath.Base(path))
+		account, err := db.Accounts.WorkAccount(ctx, userID)
+		if err != nil {
+			return err
+		}
+		unlock, acquired, err := db.TryAcquireHotfolderFileLock(account, userID, filepath.Base(path))
 		if err != nil {
 			return fmt.Errorf("claim hotfolder file: %w", err)
 		}
@@ -46,6 +50,6 @@ func GuardHotfolderImports(ctx context.Context, db *database.DB, importFile func
 		} else if err != nil {
 			return err
 		}
-		return importFile(ctx, userID, path)
+		return importFile(account, userID, path)
 	}
 }

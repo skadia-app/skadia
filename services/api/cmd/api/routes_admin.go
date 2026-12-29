@@ -141,10 +141,10 @@ func mountAdminRoutes(
 		// Map layers — admin CRUD + system layer visibility.
 		// Admin GET includes disabled rows; GET /api/v1/map-layers filters them out.
 		r.Get("/map-layers", h.GetAdminMapLayers)
-		r.Post("/map-layers", h.CreateMapLayer)
-		r.Patch("/map-layers/{id}", h.PatchMapLayer)
-		r.Delete("/map-layers/{id}", h.DeleteMapLayer)
-		r.Post("/map-layers/sort", h.BulkSortMapLayers)
-		r.Patch("/system-layer-visibility/{key}", h.PatchSystemLayerVisibility)
+		manage.Post("/map-layers", h.CreateMapLayer)
+		manage.Patch("/map-layers/{id}", h.PatchMapLayer)
+		manage.Delete("/map-layers/{id}", h.DeleteMapLayer)
+		manage.Post("/map-layers/sort", h.BulkSortMapLayers)
+		manage.Patch("/system-layer-visibility/{key}", h.PatchSystemLayerVisibility)
 	})
 }

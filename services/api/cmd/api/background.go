@@ -57,7 +57,7 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 
 	// Library watcher (polling, local backend only)
 	if cfg.StorageBackend == "local" && cfg.LibrarySyncEnabled {
-		watcher := shadowfs.NewLibraryWatcher(db.Pool, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
+		watcher := shadowfs.NewLibraryWatcher(db, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
 		shutdown.Go("library-watcher", watcher.Run)
 	}
 }
@@ -122,7 +122,7 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).
 	if pub != nil {
 		maintenance.readinessReconcile = func(ctx context.Context) error {
-			return analytics.ReconcileReadiness(ctx, db.Pool, pub)
+			return analytics.ReconcileReadiness(ctx, db, pub)
 		}
 		maintenance.readinessInterval = analytics.LoadReconcileConfig().TickInterval
 	}

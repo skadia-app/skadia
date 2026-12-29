@@ -127,9 +127,11 @@ BEGIN
                 'task_key',CASE WHEN idx=1 THEN 'geodata.' ELSE 'synthetic.' END||gen_random_uuid(),
                 'category',CASE WHEN idx=1 THEN 'geodata' ELSE 'other' END,
                 'encrypted',(t.id='rekey')=(idx=1),
+                'event_type',CASE WHEN idx=1 THEN 'gdpr_purge_started' ELSE 'login' END,
                 'user_id',CASE WHEN idx<>1 OR t.rel<>'routing_profiles' THEN (SELECT id FROM subjects WHERE n=idx) END);
-            key_name:=CASE WHEN t.rel IN ('server_settings','system_flags') THEN 'key' ELSE 'id' END;
-            key_value:=CASE WHEN key_name='key' THEN attrs->>'key' ELSE pg_temp.key_for(t.rel,idx)::text END;
+            key_name:=CASE WHEN t.rel IN ('server_settings','system_flags') THEN 'key'
+                WHEN t.rel='auth_audit_log' THEN 'user_id' ELSE 'id' END;
+            key_value:=CASE WHEN key_name='id' THEN pg_temp.key_for(t.rel,idx)::text ELSE attrs->>key_name END;
             stmt:=pg_temp.example(t.tab,idx,attrs);
             IF t.rights LIKE '%INSERT%' THEN
                 PERFORM pg_temp.check_rows(t.dbrole,stmt,CASE WHEN idx=1 THEN 1 ELSE -1 END);

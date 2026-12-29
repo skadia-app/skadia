@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Event payloads are JSON objects. Two payloads of one schedule — an event
@@ -161,6 +163,7 @@ func (e *Engine) EmitEvent(ctx context.Context, key string, payload json.RawMess
 	if len(keys) == 0 {
 		return 0, nil
 	}
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
 		return 0, err

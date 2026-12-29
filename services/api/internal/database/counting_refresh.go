@@ -7,6 +7,8 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // CountingBatch holds the changes to acknowledge after refreshing stored
@@ -278,15 +280,11 @@ func (db *DB) StartCountingRefresh(ctx context.Context, userID string) {
 // a job for every user with pending changes and no running job. It returns how
 // many it started (startUserJobs).
 func (db *DB) EnsureCountingRefreshJobs(ctx context.Context) (int, error) {
-	_, orphanErr := db.Pool.Exec(ctx, `
+	_, orphanErr := db.Pool.Exec(dbaccount.System(ctx, dbaccount.Removal), `
 		WITH removed AS (DELETE FROM counting_companion_changes c
 		                 WHERE NOT EXISTS (SELECT FROM users u WHERE u.id = c.user_id))
 		DELETE FROM counting_changes c
 		WHERE NOT EXISTS (SELECT FROM users u WHERE u.id = c.user_id)`)
-	users, err := db.usersWithoutRunningJob(ctx, countingQueues, "EXISTS (SELECT FROM users u WHERE u.id = q.user_id)", JobTypeCountingRefresh)
-	if err != nil {
-		return 0, errors.Join(orphanErr, fmt.Errorf("users with counting changes: %w", err))
-	}
-	n, err := startUserJobs(users, func(u string) (bool, error) { return db.InsertCountingRefreshJob(ctx, u) })
+	n, err := db.startUserJobs(ctx, "SELECT q.user_id FROM "+countingQueues+" q WHERE EXISTS (SELECT FROM users u WHERE u.id = q.user_id)", JobTypeCountingRefresh)
 	return n, errors.Join(orphanErr, err)
 }

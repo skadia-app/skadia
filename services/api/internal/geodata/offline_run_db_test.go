@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -1513,5 +1515,37 @@ func TestOfflineMapDefinition(t *testing.T) {
 	// A builder without its database, store or upstream refuses to run.
 	if err := NewOfflineBuilder(OfflineConfig{}).Run(context.Background(), tasks.RunContext{JobID: uuid.NewString()}); err == nil {
 		t.Fatal("unconfigured builder ran")
+	}
+}
+
+func TestMapJobMetadataAccess(t *testing.T) {
+	pool, _ := strict.Open(t)
+	ctx := dbaccount.System(t.Context(), dbaccount.Maps)
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
+	id := uuid.NewString()
+	if _, err := pool.Exec(jobs, `INSERT INTO background_jobs (id,user_id,job_type,status,task_key)
+		VALUES ($1,'system',$2,'running',$3)`, id, "map_test_"+id[:8], OfflineMapKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.WithoutCancel(jobs), "DELETE FROM background_jobs WHERE id=$1", id); err != nil {
+			t.Error(err)
+		}
+	})
+	run := offlineRun{db: pool, jobID: id, cellsBuilt: 2}
+	run.recordMetadata(ctx)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := markApplied(ctx, tx, id); err != nil {
+		t.Fatal(err)
+	}
+	var complete bool
+	if err := tx.QueryRow(ctx, `SELECT metadata->>'cells_built'='2' AND metadata->>$2::text='true'
+		AND NOT has_column_privilege('background_jobs','metadata','UPDATE')
+		FROM background_jobs WHERE id=$1`, id, appliedMarker).Scan(&complete); err != nil || !complete {
+		t.Fatalf("metadata or map role not restored: %v", err)
 	}
 }

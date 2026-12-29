@@ -8,15 +8,16 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type allUsersBestEffortsDB interface {
-	ForEachUser(ctx context.Context, fn func(userID string) error) error
+	ForEachUser(ctx context.Context, fn func(context.Context, string) error) error
 	UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error
 	UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error
 	UpdateBackgroundJobMetadata(ctx context.Context, jobID string, metadata []byte) error
@@ -53,7 +54,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	entityName := "Bestleistungen (alle User)"
 	// Use fixed "system" user so the job guard prevents parallel runs regardless of which admin triggers it.
 	systemUser := "00000000-0000-0000-0000-000000000000"
-	jobID, created, err := h.registerJobGuarded(r.Context(), systemUser,
+	jobID, created, err := h.registerJobGuarded(dbaccount.System(r.Context(), dbaccount.Jobs), systemUser,
 		"recalc_best_efforts_all", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", publicerr.Text(err), r.URL.Path)
@@ -68,7 +69,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	}
 
 	svc := h.BestEfforts
-	tasks.GoJob(jobID, func(ctx context.Context) {
+	h.goLegacyJob(context.Background(), jobID, "recalc_best_efforts_all", systemUser, func(ctx context.Context) {
 		runAllUsersBestEffortsRecalc(ctx, h.DB, svc, jobID)
 	})
 
@@ -84,15 +85,15 @@ func runAllUsersBestEffortsRecalc(ctx context.Context, db allUsersBestEffortsDB,
 
 func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsersBestEffortsDB, svc allUsersBestEffortsService, jobID string, checkpoint allUsersBestEffortsCheckpoint) {
 	var users []string
-	iterErr := db.ForEachUser(ctx, func(userID string) error {
+	iterErr := db.ForEachUser(ctx, func(_ context.Context, userID string) error {
 		users = append(users, userID)
 		return nil
 	})
 	totalUsers := len(users)
-	_ = db.UpdateBackgroundJobTotal(ctx, jobID, int64(totalUsers))
+	_ = db.UpdateBackgroundJobTotal(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(totalUsers))
 
 	var doneUsers int
-	var failedUsers int
+	failedUsers := checkpoint.FailedUsers
 	var firstUserErr string
 	doneUserIDs := append([]string(nil), checkpoint.DoneUserIDs...)
 	doneUserSet := make(map[string]bool, len(doneUserIDs))
@@ -101,6 +102,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 	}
 
 	resumeUserID := checkpoint.LastUserID
+	legacy := len(doneUserIDs) == 0 && slices.Contains(users, resumeUserID)
 	resumeAfterActivityID := checkpoint.LastActivityID
 	for _, userID := range users {
 		if ctx.Err() != nil {
@@ -114,7 +116,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		afterActivityID := ""
 		if resumeUserID != "" {
 			if userID != resumeUserID {
-				if len(doneUserSet) == 0 {
+				if legacy && doneUsers < checkpoint.DoneUsers {
 					doneUsers++
 					doneUserIDs = append(doneUserIDs, userID)
 					doneUserSet[userID] = true
@@ -135,7 +137,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			}
 		}
 		var lastProgress bestefforts.RecalcProgress
-		if err := svc.RecalcAllFromCheckpoint(ctx, userID, afterActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
+		if err := svc.RecalcAllFromCheckpoint(dbaccount.As(ctx, userID), userID, afterActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			lastProgress = progress
 			updateAllUsersBestEffortsCheckpoint(ctx, db, jobID, allUsersBestEffortsCheckpoint{
 				LastUserID:     userID,
@@ -165,8 +167,8 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			doneUserIDs = append(doneUserIDs, userID)
 			doneUserSet[userID] = true
 		}
-		_ = db.UpdateBackgroundJobProgress(ctx, jobID, int64(doneUsers))
-		updateAllUsersBestEffortsCheckpoint(ctx, db, jobID, allUsersBestEffortsCheckpoint{
+		_ = db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(doneUsers))
+		updateAllUsersBestEffortsCheckpoint(dbaccount.System(ctx, dbaccount.Jobs), db, jobID, allUsersBestEffortsCheckpoint{
 			LastUserID:     userID,
 			LastActivityID: lastProgress.LastProcessedActivityID,
 			UserDone:       lastProgress.Done,
@@ -185,12 +187,12 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		return
 	}
 	if code := legacyJobStopCode(ctx); code != "" {
-		_ = db.CompleteBackgroundJob(context.Background(), jobID, true, code)
+		_ = db.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, true, code)
 		return
 	}
 	failed := iterErr != nil || failedUsers > 0
 	errText := allUsersBestEffortsErrorText(failedUsers, firstUserErr, iterErr)
-	_ = db.CompleteBackgroundJob(context.Background(), jobID, failed, errText)
+	_ = db.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, failed, errText)
 }
 
 func updateAllUsersBestEffortsCheckpoint(ctx context.Context, db allUsersBestEffortsDB, jobID string, checkpoint allUsersBestEffortsCheckpoint) {
@@ -215,6 +217,12 @@ func allUsersBestEffortsErrorText(failedUsers int, firstUserErr string, iterator
 	userSummary := fmt.Sprintf("%d user recalcs failed; first error: %s", failedUsers, firstUserErr)
 	if failedUsers == 1 {
 		userSummary = fmt.Sprintf("1 user recalc failed; first error: %s", firstUserErr)
+	}
+	if firstUserErr == "" {
+		userSummary = fmt.Sprintf("%d user recalcs failed", failedUsers)
+		if failedUsers == 1 {
+			userSummary = "1 user recalc failed"
+		}
 	}
 	if iteratorErr != nil {
 		return fmt.Sprintf("%s; iteration error: %v", userSummary, publicerr.Text(iteratorErr))

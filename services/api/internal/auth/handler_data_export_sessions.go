@@ -17,6 +17,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -65,6 +67,10 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 	allowedRefs, err := selectDownloadSessionObjects(*artifact, req.Single, req.Part, req.All)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_part"})
+		return
+	}
+	if err := h.checkTransferObjects(userID, jobID, "export", allowedRefs); err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusGone, map[string]string{"error": "artifact_unavailable"})
 		return
 	}
 	for _, ref := range allowedRefs {
@@ -181,19 +187,21 @@ func (h *Handler) consumeDataExportDownloadSession(ctx context.Context, jobID, s
 }
 
 func (h *Handler) resolveDataExportDownloadSession(ctx context.Context, jobID, sessionID, rawSecret, objectName string, markUsed bool) (gdprartifacts.ObjectRef, bool, int, string) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return gdprartifacts.ObjectRef{}, false, http.StatusInternalServerError, "download_session_invalid"
 	}
 	defer tx.Rollback(ctx)
 
+	var owner string
 	var metadata []byte
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(metadata, '{}'::jsonb)
+		`SELECT user_id, COALESCE(metadata, '{}'::jsonb)
 		 FROM background_jobs
 		 WHERE id = $1 AND job_type = 'gdpr_export'
 		 FOR UPDATE`,
-		jobID).Scan(&metadata); err != nil {
+		jobID).Scan(&owner, &metadata); err != nil {
 		return gdprartifacts.ObjectRef{}, false, http.StatusNotFound, "not_found"
 	}
 	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
@@ -209,6 +217,10 @@ func (h *Handler) resolveDataExportDownloadSession(ctx context.Context, jobID, s
 		return gdprartifacts.ObjectRef{}, false, http.StatusUnauthorized, "download_session_invalid"
 	}
 	if subtle.ConstantTimeCompare([]byte(session.SecretHash), []byte(gdprartifacts.HashDownloadSessionSecret([]byte(rawSecret)))) != 1 {
+		return gdprartifacts.ObjectRef{}, false, http.StatusUnauthorized, "download_session_invalid"
+	}
+	if h.DB.Accounts.Enabled() && session.UserID != owner {
+		_ = h.DB.Accounts.WorkConflict()
 		return gdprartifacts.ObjectRef{}, false, http.StatusUnauthorized, "download_session_invalid"
 	}
 	var allowed *gdprartifacts.DownloadSessionObject
@@ -228,7 +240,7 @@ func (h *Handler) resolveDataExportDownloadSession(ctx context.Context, jobID, s
 	if !ok {
 		return gdprartifacts.ObjectRef{}, false, http.StatusGone, "artifact_unavailable"
 	}
-	if ref.Role != allowed.Role || ref.SHA256 != allowed.SHA256 || ref.SizeBytes != allowed.SizeBytes {
+	if h.checkTransferObjects(owner, jobID, "export", []gdprartifacts.ObjectRef{ref}) != nil || ref.Role != allowed.Role || ref.SHA256 != allowed.SHA256 || ref.SizeBytes != allowed.SizeBytes {
 		return gdprartifacts.ObjectRef{}, false, http.StatusUnauthorized, "download_session_invalid"
 	}
 	if !markUsed {

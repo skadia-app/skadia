@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -440,7 +441,7 @@ func (db *DB) UpdateTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, name, c
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('skadia.tag_rename_user_locked', true), '')`).Scan(&prevUserLocked); err != nil {
 			return nil, fmt.Errorf("update tag: read user rename lock gate: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('skadia.tag_rename_user_locked', 'true', true)`); err != nil {
+		if err := dbaccount.SetLocal(ctx, tx, "skadia.tag_rename_user_locked", "true"); err != nil {
 			return nil, fmt.Errorf("update tag: set user rename lock gate: %w", err)
 		}
 	}
@@ -454,7 +455,7 @@ func (db *DB) UpdateTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, name, c
 
 	t, err := scanTag(tx.QueryRow(ctx, query, args...))
 	if renaming {
-		_, restoreErr := tx.Exec(ctx, `SELECT set_config('skadia.tag_rename_user_locked', $1, true)`, prevUserLocked)
+		restoreErr := dbaccount.SetLocal(ctx, tx, "skadia.tag_rename_user_locked", prevUserLocked)
 		if err == nil && restoreErr != nil {
 			return nil, fmt.Errorf("update tag: restore user rename lock gate: %w", restoreErr)
 		}

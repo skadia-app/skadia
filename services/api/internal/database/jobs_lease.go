@@ -155,6 +155,7 @@ func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string
 // not nil. The limit exists for tests, which must not claim jobs of other
 // users left in a shared database.
 func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration, userIDs []string) (*LeaseJob, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	if workerID == "" {
 		return nil, errors.New("claim lease job: empty worker id")
 	}
@@ -237,6 +238,7 @@ type LeaseState struct {
 // returns ErrLeaseLost when workerID no longer holds the job or the job is
 // no longer running.
 func (db *DB) storeLease(ctx context.Context, jobID, workerID string, st LeaseState, keepItem bool, item string, ttl time.Duration) (cancel bool, err error) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	var meta *string
 	if st.Metadata != nil {
 		meta = new(string(st.Metadata))
@@ -272,6 +274,7 @@ func (db *DB) storeLease(ctx context.Context, jobID, workerID string, st LeaseSt
 // A short job that ends a bounded run with work left yields. It returns
 // ErrLeaseLost when workerID no longer holds the job.
 func (db *DB) YieldLeaseJob(ctx context.Context, jobID, workerID string, st LeaseState) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	var meta *string
 	if st.Metadata != nil {
 		meta = new(string(st.Metadata))
@@ -303,6 +306,7 @@ func (db *DB) YieldLeaseJob(ctx context.Context, jobID, workerID string, st Leas
 // SetLeaseJobTotal stores progress_total of workerID's job; ErrLeaseLost
 // when workerID no longer holds it.
 func (db *DB) SetLeaseJobTotal(ctx context.Context, jobID, workerID string, total int64) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	tag, err := db.Pool.Exec(ctx, `
 		UPDATE background_jobs SET progress_total = $3, updated_at = NOW()
 		WHERE id = $1 AND locked_by = $2 AND status = 'running'
@@ -320,6 +324,7 @@ func (db *DB) SetLeaseJobTotal(ctx context.Context, jobID, workerID string, tota
 // a graceful shutdown), so another process can claim it at once. A clean
 // give-back: the claim count and the item in progress are reset.
 func (db *DB) ReleaseLeaseJob(ctx context.Context, jobID, workerID string) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE background_jobs
 		SET locked_by = NULL, lease_until = NULL, lease_claims = 0, lease_item = NULL, updated_at = NOW()
@@ -360,6 +365,7 @@ func LeaseJobRetries(metadata []byte) int {
 // item in progress are reset. It returns ErrLeaseLost when workerID no
 // longer holds the job.
 func (db *DB) RetryLeaseJobLater(ctx context.Context, jobID, workerID string, retries int, backoff time.Duration) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	tag, err := db.Pool.Exec(ctx, `
 		UPDATE background_jobs
 		SET locked_by = NULL,
@@ -439,6 +445,7 @@ type LeaseJobCompletion struct {
 // longer holds the job. The in-app completion notification follows
 // c.Notify; a cancelled job sends none.
 func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c LeaseJobCompletion) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	status := "completed"
 	switch {
 	case c.Cancelled:

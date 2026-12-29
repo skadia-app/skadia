@@ -13,6 +13,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
@@ -68,8 +69,8 @@ func (h *Handler) StartPhashBackfill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func() {
-		ctx := context.Background()
+	h.goDetachedJob(r.Context(), jobID, "phash_backfill", userID, func(ctx context.Context) {
+		jobs := dbaccount.System(ctx, dbaccount.Jobs)
 		processed := int64(0)
 		anyFailed := false
 
@@ -94,7 +95,7 @@ func (h *Handler) StartPhashBackfill(w http.ResponseWriter, r *http.Request) {
 			if photo.FileID == "" {
 				slog.Warn("phash backfill: photo has no file_id, skipping", "photo_id", photo.ID)
 				processed++
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, processed)
+				_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, processed)
 				continue
 			}
 
@@ -103,7 +104,7 @@ func (h *Handler) StartPhashBackfill(w http.ResponseWriter, r *http.Request) {
 				slog.Warn("phash backfill: download failed", "photo_id", photo.ID, "error", err)
 				anyFailed = true
 				processed++
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, processed)
+				_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, processed)
 				continue
 			}
 
@@ -148,12 +149,12 @@ func (h *Handler) StartPhashBackfill(w http.ResponseWriter, r *http.Request) {
 			}
 
 			processed++
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, processed)
+			_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, processed)
 		}
 
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, anyFailed, "")
+		_ = h.DB.CompleteBackgroundJob(jobs, jobID, anyFailed, "")
 		slog.Info("phash backfill: completed", "user_id", userID, "job_id", jobID, "processed", processed, "any_failed", anyFailed)
-	}()
+	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"job_id": jobID,

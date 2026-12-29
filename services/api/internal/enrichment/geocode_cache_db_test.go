@@ -6,6 +6,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -37,6 +38,7 @@ func TestReverseGeocodeCacheKeepsServicesApart(t *testing.T) {
 	}
 	clearCache()
 	t.Cleanup(clearCache)
+	worker, _ := strict.Open(t)
 
 	own, padded, other, blank := "https://geo.example/reverse?key=secret", " https://geo.example/reverse?key=secret ", "https://other.example/reverse", "  "
 	for _, step := range []struct {
@@ -62,7 +64,7 @@ func TestReverseGeocodeCacheKeepsServicesApart(t *testing.T) {
 			t.Fatal(err)
 		}
 		provider := &cannedProvider{Provider: built, city: step.answer}
-		got := reverseThroughCache(t.Context(), geocoding.NewCache(db.Pool), provider, lat, lng)
+		got := reverseThroughCache(t.Context(), geocoding.NewCache(worker), provider, lat, lng)
 		if city := cityOf(got); city != step.want || provider.calls != step.calls {
 			t.Errorf("%s: city %q after %d requests, want %q after %d", step.name, city, provider.calls, step.want, step.calls)
 		}

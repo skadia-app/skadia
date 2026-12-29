@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
@@ -82,7 +83,7 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("sport conflict: failed to create background job", "error", jobErr)
 		}
 
-		go func() {
+		h.goDetachedJob(r.Context(), jobID, "activity_recompute", userID, func(ctx context.Context) {
 			failed := false
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -90,15 +91,14 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 					failed = true
 				}
 				if jobID != "" {
-					_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, failed, "")
+					_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, failed, "")
 				}
 			}()
-			ctx := context.Background()
 			if reErr := h.reprocessActivity(ctx, activityID, userID, nil, 0, false, nil); reErr != nil {
 				slog.Warn("sport conflict resolve: recompute failed", "id", activityID, "error", reErr)
 				failed = true
 			}
-		}()
+		})
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "resolved"})

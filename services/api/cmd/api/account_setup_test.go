@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
@@ -231,13 +232,36 @@ func TestStrictServerStartup(t *testing.T) {
 			env = append(env, "SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", "WORKSHOP_AUTO_TAKEOVER=true")
 		}
 		process, _ := startAccountRestartAPI(t, exe, root, accountRestartAddress(t), env, "-test.run=^TestStrictServerStartup$")
-		process.stop(t)
+		if mode != "worker" {
+			process.stop(t)
+			continue
+		}
+		verifyMapWorker(t, dsn, process)
 	}
+}
+
+func verifyMapWorker(t *testing.T, dsn string, process *accountRestartProcess) {
+	t.Helper()
 	db, err := database.NewSetup(t.Context(), dsn, "inspect", dbaccount.Strict)
 	if err != nil {
 		t.Fatal("inspect installation")
 	}
 	defer db.Close()
+	ctx, cancel := context.WithTimeout(dbaccount.System(t.Context(), dbaccount.Maps), 10*time.Second)
+	defer cancel()
+	for {
+		var ready bool
+		err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM server_settings WHERE key=$1)
+			AND EXISTS(SELECT FROM server_settings WHERE key=$2 AND value::jsonb <> '{}'::jsonb)`, geodata.AdoptedKey, geodata.SegmentBuildKey).Scan(&ready)
+		if err != nil {
+			t.Fatal("waiting for map adoption and segment registration", err)
+		}
+		if ready {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	process.stop(t)
 	var n int
 	if err = db.Pool.QueryRow(dbaccount.System(t.Context(), dbaccount.SignIn), "SELECT count(*) FROM users WHERE is_admin AND is_active AND username='test_first'").Scan(&n); err != nil || n != 1 {
 		t.Fatal("bootstrap administrator", n, err)
@@ -282,28 +306,9 @@ func (h startupReports) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
-// These loops can start before readiness and run independently of setup.
+// The confirmation listener starts independently of setup.
 func backgroundCaller(caller string) bool {
-	allowed := false
-	switch caller {
-	case "internal/agent.(*ConfirmationManager).listenLoop",
-		"internal/auth.cleanupOwnedTransferFiles",
-		"internal/database.(*DB).ClaimAbandonedSegmentRecalculation",
-		"internal/database.(*DB).ClaimEmptySegmentRecalculation",
-		"internal/database.(*DB).EnsureCountingRefreshJobs",
-		"internal/database.(*DB).claimLeaseJob",
-		"internal/database.(*DB).usersWithoutRunningJob",
-		"internal/geodata.ReadVersion",
-		// Worker loops begin independently of synchronous registration.
-		"internal/geodata.Adopt",
-		"internal/geodata.RecordSegmentBuild",
-		"internal/tasks.(*Engine).claimOne",
-		"internal/database.(*DB).EnsureWorkshopTakeoverJobs",
-		"internal/tasks.(*Engine).nextLeaseEnd":
-		allowed = true
-	case "internal/dbutil.trySessionLock":
-	// Only the asynchronous field reimport may use this shared helper here.
-	default:
+	if caller != "internal/agent.(*ConfirmationManager).listenLoop" {
 		return false
 	}
 	var pcs [64]uintptr
@@ -317,11 +322,8 @@ func backgroundCaller(caller string) bool {
 		if strings.HasSuffix(f.Function, ".serveWithAccounts") {
 			return false
 		}
-		if strings.HasSuffix(f.Function, "/internal/handler.(*Handler).RunDeveloperFieldReimport") {
-			allowed = true
-		}
 		if !more {
-			return allowed
+			return true
 		}
 	}
 }

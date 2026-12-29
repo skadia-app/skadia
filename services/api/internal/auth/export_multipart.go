@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -56,7 +57,7 @@ func (h *Handler) executeMultipartExportJobOnce(
 	storageWritten := false
 	defer func() {
 		if !keepArtifacts && storageWritten && h.ArtifactStore != nil {
-			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID); cleanupErr != nil {
+			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.WithoutCancel(ctx), userID, jobID); cleanupErr != nil {
 				retErr = wrapUnpublishedExportCleanupError(retErr, cleanupErr)
 			}
 		}

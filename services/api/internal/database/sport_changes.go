@@ -229,9 +229,5 @@ func (db *DB) startSportChangeJob(ctx context.Context, userID string) {
 }
 
 func (db *DB) EnsureSportChangeJobs(ctx context.Context) (int, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "(SELECT a.user_id"+dueSportChanges+")", "TRUE", JobTypeSportChanges)
-	if err != nil {
-		return 0, err
-	}
-	return startUserJobs(users, func(id string) (bool, error) { return db.InsertSportChangeJob(ctx, id) })
+	return db.startUserJobs(ctx, "SELECT a.user_id"+dueSportChanges, JobTypeSportChanges)
 }

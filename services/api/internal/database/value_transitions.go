@@ -594,12 +594,5 @@ func (db *DB) InsertValueTransitionJob(ctx context.Context, userID string) (jobI
 // with pending transitions and no running job, and returns how many it
 // inserted (startUserJobs).
 func (db *DB) EnsureValueTransitionJobs(ctx context.Context) (int, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "activity_value_transitions", "q.failed_code IS NULL", JobTypeValueTransition)
-	if err != nil {
-		return 0, fmt.Errorf("users with pending value transitions: %w", err)
-	}
-	return startUserJobs(users, func(u string) (bool, error) {
-		_, started, err := db.InsertValueTransitionJob(ctx, u)
-		return started, err
-	})
+	return db.startUserJobs(ctx, "SELECT q.user_id FROM activity_value_transitions q WHERE q.failed_code IS NULL", JobTypeValueTransition)
 }

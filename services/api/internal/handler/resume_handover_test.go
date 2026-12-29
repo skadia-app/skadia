@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -211,7 +212,7 @@ func startTestEngineAs(t *testing.T, pool *pgxpool.Pool, workerID string, cat *t
 		drained := mgr.Shutdown(5 * time.Second)
 		e.FinishShutdown(context.Background(), drained)
 		tasks.SetDefault(prev)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM task_workers WHERE worker_id = $1`, workerID)
+		_, _ = pool.Exec(dbaccount.System(context.Background(), dbaccount.Jobs), `DELETE FROM task_workers WHERE worker_id = $1`, workerID)
 	})
 	return e
 }

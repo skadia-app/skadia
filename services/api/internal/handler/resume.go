@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -96,7 +97,7 @@ var resumeLoadTimeout = 10 * time.Second
 // Only a row that is gone or of a type without resume function is failed
 // here.
 func (h *Handler) ResumeJob(j tasks.LegacyJob) {
-	ctx, cancel := context.WithTimeout(context.Background(), resumeLoadTimeout)
+	ctx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), resumeLoadTimeout)
 	job, err := h.DB.GetBackgroundJobByType(ctx, j.UserID, j.JobType, j.ID)
 	cancel()
 	if err != nil {
@@ -194,6 +195,7 @@ func (h *Handler) startSegmentRecalculationRuns(reason string) {
 const segmentRecalculationRetryPause = time.Second
 
 func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	var lookedForAbandoned time.Time
 	for ctx.Err() == nil {
 		// A worker can be busy for hours.
@@ -255,6 +257,10 @@ func (h *Handler) processSegmentRecalculationActivity(ctx context.Context, claim
 		}
 	}
 	h.refreshOrFinishSegmentRecalculation(ctx, claim)
+}
+
+func segmentComparison(ctx context.Context) context.Context {
+	return dbaccount.System(ctx, database.JobOrigin("segment_recalculation").Purpose)
 }
 
 // endingContext is for a short statement that ends a piece of work. It still
@@ -354,7 +360,7 @@ func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim datab
 		// What held up the recalculation may still hold the activity.
 		failCtx, cancel := context.WithTimeout(ctx, segmentEffortTimeout)
 		defer cancel()
-		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(failCtx, claim)
+		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(segmentComparison(failCtx), claim)
 	}
 	if err != nil {
 		slog.Warn("resume: end segment recalculation activity failed", "action", action, "run_id", claim.RunID, "error", err)
@@ -379,13 +385,48 @@ func bestEffortsCheckpointFromJob(job database.BackgroundJob) allUsersBestEffort
 	return checkpoint
 }
 
+// jobContext uses the same source on the initial run and on takeover.
+// An empty id means there is no background_jobs row to end on refusal.
+func (h *Handler) jobContext(parent context.Context, id, kind, owner string) (context.Context, bool) {
+	ctx, err := database.JobOrigin(kind).Bind(parent, h.DB.Accounts, owner)
+	if err != nil && id != "" {
+		h.failUnresumableJob(id)
+	}
+	return ctx, err == nil
+}
+
+// detachedJob keeps the caller's identity and restrictions, but leaves the
+// run independent of the request and of shutdown registration.
+func (h *Handler) detachedJob(parent context.Context, id, kind, owner string) (context.Context, bool) {
+	work, ok := h.jobContext(parent, id, kind, owner)
+	return dbaccount.InheritWork(context.Background(), work), ok
+}
+
+func (h *Handler) goDetachedJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
+	if ctx, ok := h.detachedJob(parent, id, kind, owner); ok {
+		go run(ctx)
+	}
+}
+
+func (h *Handler) goLegacyJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
+	if work, ok := h.jobContext(parent, id, kind, owner); ok {
+		tasks.GoJobContext(work, id, run)
+	}
+}
+
+func (h *Handler) goLocalJob(parent context.Context, name, id, kind, owner string, run func(context.Context)) {
+	if work, ok := h.jobContext(parent, id, kind, owner); ok {
+		shutdown.Go(name, func(ctx context.Context) { run(dbaccount.InheritWork(ctx, work)) })
+	}
+}
+
 func (h *Handler) resumeBestEffortsRecalc(job database.BackgroundJob) {
 	if h.BestEfforts == nil {
 		h.failUnresumableJob(job.ID)
 		return
 	}
 	checkpoint := bestEffortsCheckpointFromJob(job)
-	tasks.GoJob(job.ID, func(ctx context.Context) {
+	h.goLegacyJob(context.Background(), job.ID, job.JobType, job.UserID, func(ctx context.Context) {
 		err := h.BestEfforts.RecalcAllFromCheckpoint(ctx, job.UserID, checkpoint.LastActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(progress.Done))
 			if progress.Total > 0 {
@@ -412,7 +453,7 @@ func (h *Handler) resumeAllUsersBestEffortsRecalc(job database.BackgroundJob) {
 		return
 	}
 	checkpoint := bestEffortsCheckpointFromJob(job)
-	tasks.GoJob(job.ID, func(ctx context.Context) {
+	h.goLegacyJob(context.Background(), job.ID, job.JobType, job.UserID, func(ctx context.Context) {
 		runAllUsersBestEffortsRecalcFromCheckpoint(ctx, h.DB, h.BestEfforts, job.ID, checkpoint)
 	})
 }
@@ -428,7 +469,7 @@ func (h *Handler) resumeSegmentRanks(job database.BackgroundJob) {
 	}
 	segmentID := *job.EntityID
 	slog.Info("resume: restarting segment rank refresh", "job_id", job.ID, "segment_id", segmentID)
-	tasks.GoJob(job.ID, func(ctx context.Context) {
+	h.goLegacyJob(context.Background(), job.ID, job.JobType, job.UserID, func(ctx context.Context) {
 		h.runSegmentToPrivateRecompute(ctx, job.ID, segmentID)
 	})
 }

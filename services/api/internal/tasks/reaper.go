@@ -23,15 +23,19 @@ const foreignServiceJobType = "photo_clip_embed"
 // unstampedWriterGoneSQL is true for a row (alias j) set running by an
 // unstamped session whose writer can no longer be connected: the trigger
 // recorded the writing session's login role and client address, the role is
-// the reaper's own (so pg_stat_activity shows its sessions in full), and no
+// the reaper's login, and no
 // unstamped client session of that role from that address is connected to
 // this database. A process that does not stamp its rows (a server of an
 // earlier version, a command-line run) and holds any connection keeps its
 // rows; so does every process behind a shared address (Unix socket, NAT,
 // connection pooler) while another unstamped session from there is
 // connected. The worker pool's own sessions are stamped and do not count.
-// $1 is the application_name prefix of the worker sessions.
-const unstampedWriterGoneSQL = `
+// The bound role asks the installer to check the same login and address.
+func (e *Engine) unstampedWriterGoneSQL() string {
+	if e.cfg.Accounts.Enabled() {
+		return `j.worker_id IS NULL AND j.writer_role IS NOT NULL AND public.skadia_writer_gone(j.writer_role, j.writer_addr)`
+	}
+	return `
 	j.worker_id IS NULL AND j.writer_role IS NOT NULL AND j.writer_role = session_user::text
 	AND NOT EXISTS (
 	    SELECT 1 FROM pg_stat_activity a
@@ -39,7 +43,8 @@ const unstampedWriterGoneSQL = `
 	       AND a.backend_type = 'client backend'
 	       AND a.usename::text = j.writer_role
 	       AND a.client_addr IS NOT DISTINCT FROM j.writer_addr
-	       AND NOT starts_with(COALESCE(a.application_name, ''), $1))`
+	       AND NOT starts_with(COALESCE(a.application_name, ''), @prefix))`
+}
 
 // reapDueSlack is added to the time until the next lease end, so that the
 // pass sees the lease as ended on the database clock; reapMinWait keeps the
@@ -159,7 +164,8 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 		slog.Debug("tasks: reaper waits for the own heartbeat to settle", "left", left)
 		return
 	}
-	lctx, cancel := e.stmtCtx(dbaccount.System(ctx, dbaccount.Jobs))
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
+	lctx, cancel := e.stmtCtx(ctx)
 	var got bool
 	err := e.withHB(lctx, func(conn *pgx.Conn) error {
 		return conn.QueryRow(lctx, `SELECT pg_try_advisory_lock(hashtext($1))`, reaperLockKey).Scan(&got)
@@ -173,7 +179,7 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 		return
 	}
 	defer func() {
-		uctx, ucancel := e.stmtCtx(context.Background())
+		uctx, ucancel := e.stmtCtx(context.WithoutCancel(ctx))
 		defer ucancel()
 		_ = e.withHB(uctx, func(conn *pgx.Conn) error {
 			_, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(hashtext($1))`, reaperLockKey)
@@ -359,10 +365,10 @@ func (e *Engine) reapUnstampedJobs(ctx context.Context) {
 	defer cancel()
 	tag, err := e.pool.Exec(sctx, `
 		UPDATE background_jobs j
-		   SET status = 'failed', finished_at = now(), error = $2, updated_at = now()
-		 WHERE j.status = 'running' AND j.run_params IS NULL AND j.job_type <> $3
-		   AND `+unstampedWriterGoneSQL,
-		database.WorkerApplicationName(""), CodeInterrupted, foreignServiceJobType)
+		   SET status = 'failed', finished_at = now(), error = @code, updated_at = now()
+		 WHERE j.status = 'running' AND j.run_params IS NULL AND j.job_type <> @foreign
+		   AND `+e.unstampedWriterGoneSQL(),
+		pgx.NamedArgs{"prefix": database.WorkerApplicationName(""), "code": CodeInterrupted, "foreign": foreignServiceJobType})
 	if err != nil {
 		slog.Warn("tasks: reaper: unstamped jobs failed", "error", err)
 		return
@@ -380,14 +386,14 @@ func (e *Engine) reapImportJobs(ctx context.Context) {
 		sctx, cancel := e.stmtCtx(ctx)
 		tag, err := e.pool.Exec(sctx, `
 			UPDATE `+table+` j
-			   SET status = 'failed', completed_at = now(), current_module=NULL, errors = jsonb_build_array($4::text)
+			   SET status = 'failed', completed_at = now(), current_module=NULL, errors = jsonb_build_array(@code::text)
 			 WHERE j.status = 'running'
-			   AND ((j.worker_id IS NOT NULL AND j.worker_id <> $2
+			   AND ((j.worker_id IS NOT NULL AND j.worker_id <> @worker
 			         AND NOT EXISTS (SELECT 1 FROM task_workers w
 			                          WHERE w.worker_id = j.worker_id
-			                            AND w.heartbeat_at > now() - make_interval(secs => $3)))
-			        OR (`+unstampedWriterGoneSQL+`))`,
-			database.WorkerApplicationName(""), e.cfg.WorkerID, e.leaseSeconds(), importdiag.JobError("interrupted"))
+			                            AND w.heartbeat_at > now() - make_interval(secs => @lease)))
+			        OR (`+e.unstampedWriterGoneSQL()+`))`,
+			pgx.NamedArgs{"prefix": database.WorkerApplicationName(""), "worker": e.cfg.WorkerID, "lease": e.leaseSeconds(), "code": importdiag.JobError("interrupted")})
 		cancel()
 		if err != nil {
 			slog.Warn("tasks: reaper: import jobs failed", "table", table, "reason", importdiag.LogReason(err))
@@ -475,14 +481,20 @@ func (e *Engine) reapWorkerRows(ctx context.Context) {
 	defer cancel()
 	// Sessions of registered, dead workers only (never unstamped sessions,
 	// never other applications).
-	if _, err := e.pool.Exec(sctx, `
+	var err error
+	if e.cfg.Accounts.Enabled() {
+		_, err = e.pool.Exec(sctx, "SELECT public.skadia_reap_worker_sessions($1)", e.leaseSeconds())
+	} else {
+		_, err = e.pool.Exec(sctx, `
 		SELECT pg_terminate_backend(a.pid)
 		  FROM pg_stat_activity a
 		  JOIN task_workers w ON a.application_name = $3 || w.worker_id
 		 WHERE w.worker_id <> $1
 		   AND w.heartbeat_at <= now() - make_interval(secs => $2)
 		   AND a.pid <> pg_backend_pid()
-		   AND a.usename = current_user`, e.cfg.WorkerID, e.leaseSeconds(), database.WorkerApplicationName("")); err != nil {
+		   AND a.usename = current_user`, e.cfg.WorkerID, e.leaseSeconds(), database.WorkerApplicationName(""))
+	}
+	if err != nil {
 		slog.Warn("tasks: terminating sessions of dead workers failed", "error", err)
 	}
 	if tag, err := e.pool.Exec(sctx, `

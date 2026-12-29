@@ -75,11 +75,11 @@ func listActivityCountryBackfillCandidates(ctx context.Context, q countryQuerier
 	rows, err := q.Query(ctx, `
 		SELECT a.id::text, a.user_id::text
 		FROM activities a
-		WHERE ($1 = '' OR a.id > $1::uuid)
+		WHERE ($1::uuid IS NULL OR a.id > $1)
 		  AND `+activityCountryBackfillWhere(force)+`
 		ORDER BY a.id
 		LIMIT $2`,
-		afterID, limit,
+		nullIfEmpty(afterID), limit,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list activity country backfill candidates: %w", err)

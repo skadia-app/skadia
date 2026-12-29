@@ -17,8 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
@@ -94,13 +92,13 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 			// Without a row (e.g. another recompute of this user is running)
 			// the counts are still refreshed, just not shown as a job.
 			slog.Warn("update segment: recompute job row not created", "segment_id", id, "error", err)
-			shutdown.Go("segment-to-private-"+id, func(ctx context.Context) {
+			h.goLocalJob(r.Context(), "segment-to-private-"+id, "", "segment_recompute", userID, func(ctx context.Context) {
 				if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
 					slog.Warn("update segment: recompute after public→private failed", "segment_id", id, "error", err)
 				}
 			})
 		} else {
-			tasks.GoJob(jID, func(ctx context.Context) {
+			h.goLegacyJob(r.Context(), jID, "segment_recompute", userID, func(ctx context.Context) {
 				h.runSegmentToPrivateRecompute(ctx, jID, id)
 			})
 		}

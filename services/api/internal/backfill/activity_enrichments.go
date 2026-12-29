@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -80,7 +81,7 @@ func RunActivityEnrichmentsBackfill(
 		"force", opts.Force,
 	)
 	if opts.OwnedJobID != "" {
-		_ = db.UpdateBackgroundJobTotal(ctx, opts.OwnedJobID, int64(len(candidates)))
+		_ = db.UpdateBackgroundJobTotal(dbaccount.System(ctx, dbaccount.Jobs), opts.OwnedJobID, int64(len(candidates)))
 	}
 	if opts.DryRun {
 		return nil
@@ -102,6 +103,7 @@ func DryRunActivityEnrichmentsBackfill(ctx context.Context, db *database.DB, opt
 }
 
 func checkActivityEnrichmentsBackfillMutex(ctx context.Context, db *database.DB, ownedJobID string) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	if running, err := db.HasRunningJobGlobal(ctx, "tile_build"); err != nil {
 		return fmt.Errorf("check running tile_build job: %w", err)
 	} else if running {
@@ -164,6 +166,9 @@ func runActivityEnrichmentsBackfill(
 
 	for i, candidate := range candidates {
 		iterErr := enrichOneCandidate(ctx, db, graphReader, candidate)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if iterErr != nil {
 			failed++
 			slog.Warn("activity enrichments backfill: activity failed",
@@ -180,21 +185,19 @@ func runActivityEnrichmentsBackfill(
 
 		// Progress always advances — every iteration counts, success or failure.
 		if opts.OwnedJobID != "" {
-			_ = db.UpdateBackgroundJobProgress(ctx, opts.OwnedJobID, int64(i+1))
+			_ = db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), opts.OwnedJobID, int64(i+1))
 		}
 
 		// Early abort if failure rate exceeds threshold (avoids burning through
 		// the whole candidate set when enrichment is systematically broken).
-		if total > 10 && i >= 10 {
-			if float64(failed)/float64(i+1) > backfillFailureRateAbort {
-				slog.Error("activity enrichments backfill: failure rate too high, aborting",
-					"processed", processed,
-					"failed", failed,
-					"total", total,
-					"rate", float64(failed)/float64(i+1),
-				)
-				return writeBackfillResult(ctx, db, opts.OwnedJobID, processed, failed, total, failedIDs, true)
-			}
+		if abortActivityBackfill(failed, i+1) {
+			slog.Error("activity enrichments backfill: failure rate too high, aborting",
+				"processed", processed,
+				"failed", failed,
+				"total", total,
+				"rate", float64(failed)/float64(i+1),
+			)
+			return writeBackfillResult(ctx, db, opts.OwnedJobID, processed, failed, total, failedIDs, true)
 		}
 
 		if (i+1)%backfillBatchSize == 0 {
@@ -222,6 +225,10 @@ func runActivityEnrichmentsBackfill(
 	return writeBackfillResult(ctx, db, opts.OwnedJobID, processed, failed, total, failedIDs, false)
 }
 
+func abortActivityBackfill(failed, done int) bool {
+	return done > 10 && float64(failed)/float64(done) > backfillFailureRateAbort
+}
+
 // enrichOneCandidate runs the full enrichment pipeline for a single candidate.
 // It fetches the user's settings and loads the stream, then calls EnrichTrackAnalysis.
 // A per-activity deadline prevents one slow activity from blocking the backfill.
@@ -231,7 +238,7 @@ func enrichOneCandidate(
 	graphReader routing.GraphReader,
 	candidate activityEnrichmentBackfillCandidate,
 ) error {
-	actCtx, cancel := context.WithTimeout(ctx, backfillPerActivityTimeout)
+	actCtx, cancel := context.WithTimeout(dbaccount.As(ctx, candidate.UserID), backfillPerActivityTimeout)
 	defer cancel()
 
 	settings, err := db.GetEnrichmentSettings(actCtx, candidate.UserID)
@@ -292,7 +299,7 @@ func writeBackfillResult(
 		meta.FailedIDs = failedIDs
 	}
 	metaJSON, _ := json.Marshal(meta)
-	_, _ = db.Pool.Exec(ctx,
+	_, _ = db.Pool.Exec(dbaccount.System(ctx, dbaccount.Jobs),
 		`UPDATE background_jobs SET metadata = $1 WHERE id = $2`,
 		string(metaJSON), jobID,
 	)
@@ -325,7 +332,7 @@ func listActivityEnrichmentBackfillCandidates(
 	// Water-sport sport_types cannot be reliably encoded in SQL (taxonomy is
 	// in Go) — those are filtered in-process after the query via
 	// enrichment.ShouldEnrichSurfaces with a synthetic *model.Activity.
-	rows, err := db.Pool.Query(ctx, `
+	selected, err := database.CollectWork[activityEnrichmentBackfillCandidate](ctx, db.Pool, `
 		SELECT a.id, a.user_id, a.sport_type
 		FROM activities a
 		WHERE a.has_gps = true
@@ -343,15 +350,9 @@ func listActivityEnrichmentBackfillCandidates(
 	if err != nil {
 		return nil, fmt.Errorf("list activity enrichments backfill candidates: query: %w", err)
 	}
-	defer rows.Close()
-
-	var candidates []activityEnrichmentBackfillCandidate
+	candidates := selected[:0]
 	var skippedWater int
-	for rows.Next() {
-		var candidate activityEnrichmentBackfillCandidate
-		if err := rows.Scan(&candidate.ActivityID, &candidate.UserID, &candidate.SportType); err != nil {
-			return nil, fmt.Errorf("list activity enrichments backfill candidates: scan: %w", err)
-		}
+	for _, candidate := range selected {
 		// Apply ShouldEnrichSurfaces water-sport gate via a synthetic Activity.
 		// is_virtual already filtered in SQL; only sport-category check remains.
 		synthetic := &model.Activity{SportType: candidate.SportType}
@@ -360,9 +361,6 @@ func listActivityEnrichmentBackfillCandidates(
 			continue
 		}
 		candidates = append(candidates, candidate)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list activity enrichments backfill candidates: rows: %w", err)
 	}
 	if skippedWater > 0 {
 		slog.Info("activity enrichments backfill: skipped water-sport candidates",

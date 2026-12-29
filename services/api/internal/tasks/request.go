@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // RequestMode says who stands behind a run requested by a task.
@@ -46,7 +48,7 @@ type RequestResult struct {
 // Automatic request leaves a disabled or retired target alone (logged, no
 // error); a Manual one refuses it with a 409 error.
 func (e *Engine) RequestRun(ctx context.Context, builtinKey string, mode RequestMode) (RequestResult, error) {
-	return e.request(ctx, `s.builtin_key = $1`, builtinKey, mode, nil, "", nil)
+	return e.request(dbaccount.System(ctx, dbaccount.Jobs), `s.builtin_key = $1`, builtinKey, mode, nil, "", nil)
 }
 
 // requestCheck runs inside the request transaction on the locked schedule

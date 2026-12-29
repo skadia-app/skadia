@@ -201,20 +201,9 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 	if s.ShadowFS == nil || photoID == "" {
 		return "", ""
 	}
-	parentType := "photo"
-	parentID := photoID
 	var thumbID, previewID string
 	if thumbData != nil {
-		rec, err := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "thumb",
-			ContentType: "image/jpeg",
-			FileName:    fileHash + "_thumb.jpg",
-			SizeBytes:   int64(len(thumbData)),
-			FileHash:    fileHash + "_thumb",
-			ParentType:  &parentType,
-			ParentID:    &parentID,
-		}, bytes.NewReader(thumbData))
+		rec, err := s.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photoID, fileHash, "thumb", thumbData), bytes.NewReader(thumbData))
 		if err != nil {
 			slog.Warn("importer: ShadowFS.Put thumb failed", "photo_id", photoID, "reason", importdiag.LogReason(err))
 		} else {
@@ -222,16 +211,7 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 		}
 	}
 	if previewData != nil {
-		rec, err := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "preview",
-			ContentType: "image/jpeg",
-			FileName:    fileHash + "_preview.jpg",
-			SizeBytes:   int64(len(previewData)),
-			FileHash:    fileHash + "_preview",
-			ParentType:  &parentType,
-			ParentID:    &parentID,
-		}, bytes.NewReader(previewData))
+		rec, err := s.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photoID, fileHash, "preview", previewData), bytes.NewReader(previewData))
 		if err != nil {
 			slog.Warn("importer: ShadowFS.Put preview failed", "photo_id", photoID, "reason", importdiag.LogReason(err))
 		} else {

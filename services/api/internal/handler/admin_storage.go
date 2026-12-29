@@ -1,11 +1,11 @@
 // All handlers in this file MUST be registered inside the admin middleware group.
-// They do NOT perform their own admin role check — they rely on RequireAdmin() middleware.
+// RequireAdmin authorizes the route before it can dispatch storage work.
 package handler
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,16 +13,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
@@ -167,7 +168,7 @@ var shadowfsMigrationJobTypes = []string{
 // job types is currently running. Used for cross-job mutual exclusion (M23).
 func (h *Handler) hasRunningShadowfsJob(ctx context.Context) (bool, error) {
 	for _, jt := range shadowfsMigrationJobTypes {
-		running, err := h.DB.HasRunningJobGlobal(ctx, jt)
+		running, err := h.DB.HasRunningJobGlobal(dbaccount.System(ctx, dbaccount.Jobs), jt)
 		if err != nil {
 			return false, err
 		}
@@ -194,7 +195,7 @@ func (h *Handler) NewStorageReconcileJob() *shadowfs.ReconcileJob {
 // POST /api/v1/admin/storage/reconcile
 func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
+	if !ok || !h.requireAdminWork(w, r) {
 		return
 	}
 
@@ -223,7 +224,7 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jobID, inserted, err := h.registerJobGuarded(
-		r.Context(),
+		dbaccount.System(r.Context(), dbaccount.Jobs),
 		userID,
 		"shadowfs_reconcile",
 		nil, nil,
@@ -243,16 +244,16 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 	job := h.NewStorageReconcileJob()
 
 	db := h.DB
-	shutdown.Go(jobID, func(ctx context.Context) {
+	h.goLocalJob(context.Background(), jobID, jobID, "shadowfs_reconcile", "", func(ctx context.Context) {
 		_, runErr := job.Run(ctx, func(current int) {
-			db.UpdateBackgroundJobProgress(ctx, jobID, int64(current)) //nolint:errcheck
+			db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(current)) //nolint:errcheck
 		})
 		if runErr != nil {
 			slog.Error("admin: shadowfs reconciliation failed", "job_id", jobID, "error", runErr)
-			db.CompleteBackgroundJob(ctx, jobID, true, publicerr.Text(runErr)) //nolint:errcheck
+			_ = h.endJob(jobID, true, legacyJobErrorText(ctx, runErr), database.CompleteJobOptions{})
 			return
 		}
-		db.CompleteBackgroundJob(ctx, jobID, false, "") //nolint:errcheck
+		_ = h.endJob(jobID, false, "", database.CompleteJobOptions{})
 	})
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
@@ -261,36 +262,38 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) fileBackfillReady(w http.ResponseWriter, r *http.Request, kind string) (string, bool) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok || !h.requireAdminWork(w, r) {
+		return "", false
+	}
+	if h.ShadowFS == nil {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "skipped", "reason": "ShadowFS not configured"})
+		return "", false
+	}
+	var running bool
+	if err := h.DB.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.Jobs),
+		`SELECT EXISTS(SELECT 1 FROM background_jobs WHERE job_type=$1 AND status IN ('pending','running'))`, kind).Scan(&running); err != nil {
+		slog.Error("file backfill: check running job failed", "job_type", kind, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not check running jobs", r.URL.Path)
+		return "", false
+	}
+	if running {
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	}
+	return userID, !running
+}
+
 // BackfillThumbnails generates missing thumbnails for all activity photos whose
 // original media file is stored in ShadowFS but that have no 'thumb' derivative.
 // It runs globally across all users (admin-only endpoint).
 //
 // POST /api/v1/admin/storage/backfill-thumbnails
 func (h *Handler) BackfillThumbnails(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	userID, ok := h.fileBackfillReady(w, r, "thumbnail_backfill")
 	if !ok {
 		return
 	}
-
-	if h.ShadowFS == nil {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "skipped", "reason": "ShadowFS not configured"})
-		return
-	}
-
-	// Check whether a thumbnail_backfill job is already running (global, any user).
-	var alreadyRunning bool
-	if err := h.DB.Pool.QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM background_jobs WHERE job_type = 'thumbnail_backfill' AND status IN ('pending', 'running'))`,
-	).Scan(&alreadyRunning); err != nil {
-		slog.Error("thumbnail backfill: check running job failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not check running jobs", r.URL.Path)
-		return
-	}
-	if alreadyRunning {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
-		return
-	}
-
 	// Collect photos without thumbnails across all users (admin-global scope).
 	missing, err := h.DB.PhotosWithoutThumb(r.Context())
 	if err != nil {
@@ -304,103 +307,49 @@ func (h *Handler) BackfillThumbnails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := h.registerJob(r.Context(), userID, "thumbnail_backfill", nil, nil, int64(len(missing)))
+	jobID, err := h.registerJob(dbaccount.System(r.Context(), dbaccount.Jobs), userID, "thumbnail_backfill", nil, nil, int64(len(missing)))
 	if err != nil {
 		slog.Error("thumbnail backfill: insert job failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create job", r.URL.Path)
 		return
 	}
 
-	fs := h.ShadowFS
-	db := h.DB
-
-	shutdown.Go(jobID, func(ctx context.Context) {
-		sem := make(chan struct{}, 4)
-		var mu sync.Mutex
-		processed := int64(0)
-		anyFailed := false
-
-		var wg sync.WaitGroup
-		for _, row := range missing {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-
-				// Read original media.
-				rc, getErr := fs.Get(ctx, row.UserID, row.FileID)
-				if getErr != nil {
-					slog.Warn("thumbnail backfill: ShadowFS.Get failed", "file_id", row.FileID, "error", getErr)
-					mu.Lock()
-					anyFailed = true
-					processed++
-					mu.Unlock()
-					_ = db.UpdateBackgroundJobProgress(ctx, jobID, processed) //nolint:errcheck
-					return
-				}
-				data, readErr := io.ReadAll(rc)
-				rc.Close()
-				if readErr != nil {
-					slog.Warn("thumbnail backfill: read failed", "file_id", row.FileID, "error", readErr)
-					mu.Lock()
-					anyFailed = true
-					processed++
-					mu.Unlock()
-					_ = db.UpdateBackgroundJobProgress(ctx, jobID, processed) //nolint:errcheck
-					return
-				}
-
-				// Generate thumbnail.
-				thumbData, resizeErr := imageutil.Resize(data, 200, 200, 80)
-				if resizeErr != nil || thumbData == nil {
-					slog.Warn("thumbnail backfill: resize failed", "file_id", row.FileID, "error", resizeErr)
-					mu.Lock()
-					anyFailed = true
-					processed++
-					mu.Unlock()
-					_ = db.UpdateBackgroundJobProgress(ctx, jobID, processed) //nolint:errcheck
-					return
-				}
-
-				// Derive a stable file_hash for the thumbnail (original hash + suffix).
-				thumbHash := fmt.Sprintf("%s_thumb", row.FileID)
-				thumbName := row.FileID + "_thumb.jpg"
-
-				_, putErr := fs.Put(ctx, shadowfs.FileEntry{
-					UserID:      row.UserID,
-					FileType:    "thumb",
-					ContentType: "image/jpeg",
-					FileName:    thumbName,
-					SizeBytes:   int64(len(thumbData)),
-					FileHash:    thumbHash,
-					ParentType:  new("photo"),
-					ParentID:    new(row.ParentID),
-				}, bytes.NewReader(thumbData))
-				if putErr != nil {
-					slog.Warn("thumbnail backfill: ShadowFS.Put thumb failed", "parent_id", row.ParentID, "error", putErr)
-					mu.Lock()
-					anyFailed = true
-					mu.Unlock()
-				}
-
-				mu.Lock()
-				processed++
-				mu.Unlock()
-				_ = db.UpdateBackgroundJobProgress(ctx, jobID, processed) //nolint:errcheck
-			}()
-		}
-		wg.Wait()
-
-		_ = db.CompleteBackgroundJob(ctx, jobID, anyFailed, "")
-		slog.Info("thumbnail backfill: completed", "user_id", userID, "job_id", jobID, "processed", processed, "any_failed", anyFailed)
+	h.goLocalJob(context.Background(), jobID, jobID, "thumbnail_backfill", "", func(ctx context.Context) {
+		h.runFileBackfill(ctx, jobID, 0, filePhase{missing, h.writeMissingThumbnail})
 	})
-
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"job_id": jobID,
 		"queued": len(missing),
 	})
 }
+
+func (h *Handler) writeMissingThumbnail(ctx context.Context, row database.FileBackfillRow) error {
+	if pending, err := h.DB.ThumbnailPending(ctx, row); err != nil || !pending {
+		return err
+	}
+	rc, err := h.ShadowFS.Get(ctx, row.UserID, row.FileID)
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		return err
+	}
+	thumbData, err := imageutil.Resize(data, 200, 200, 80)
+	if err != nil {
+		return err
+	}
+	if thumbData == nil {
+		return errors.New("thumbnail backfill: image did not resize")
+	}
+	_, err = h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(row.UserID, row.ParentID, row.FileID, "thumb", thumbData), bytes.NewReader(thumbData))
+	return err
+}
+
+var errIncompletePhotoLocation = errors.New("incomplete photo location")
+
+const missingSidecarSQL = `uf.has_sidecar=false AND ` + database.ActiveFileSQL
 
 // BackfillMetaSidecars generates missing .meta companions for:
 //   - Phase 1: activity files that don't have a sidecar yet (has_sidecar=false)
@@ -410,224 +359,171 @@ func (h *Handler) BackfillThumbnails(w http.ResponseWriter, r *http.Request) {
 //
 // POST /api/v1/admin/storage/backfill-meta
 func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	userID, ok := h.fileBackfillReady(w, r, "meta_backfill")
 	if !ok {
 		return
 	}
-	if h.ShadowFS == nil {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "skipped", "reason": "ShadowFS not configured"})
-		return
-	}
-
-	// Check for already-running job.
-	var alreadyRunning bool
-	if err := h.DB.Pool.QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM background_jobs WHERE job_type = 'meta_backfill' AND status IN ('pending', 'running'))`,
-	).Scan(&alreadyRunning); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not check running jobs", r.URL.Path)
-		return
-	}
-	if alreadyRunning {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
-		return
-	}
-
-	// ── Phase 1: activity files missing companions ─────────────────────────
-
-	type backfillRow struct {
-		FileID     string
-		UserID     string
-		ActivityID string
-	}
-
-	rows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT uf.id, uf.user_id, a.id AS activity_id
-		FROM user_files uf
-		JOIN activities a ON a.file_id = uf.id
-		WHERE uf.file_type = 'activity' AND `+database.ActiveFileSQL+`
-		  AND uf.has_sidecar = false
-		ORDER BY a.started_at`)
+	missing, err := database.CollectWork[database.FileBackfillRow](r.Context(), h.DB.Pool, `
+		SELECT uf.id, a.id, uf.user_id FROM user_files uf
+		JOIN activities a ON a.file_id=uf.id
+		WHERE uf.file_type='activity' AND `+missingSidecarSQL+` ORDER BY a.started_at`)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not query activities", r.URL.Path)
 		return
 	}
-	defer rows.Close()
-
-	var missing []backfillRow
-	for rows.Next() {
-		var row backfillRow
-		if err := rows.Scan(&row.FileID, &row.UserID, &row.ActivityID); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "scan failed", r.URL.Path)
-			return
+	// A manual latitude without longitude used to fail the preflight scan.
+	// Validate the pair without reading the coordinates outside the account.
+	var missingPhotos []database.FileBackfillRow
+	err = database.ScanWork(r.Context(), h.DB.Pool, `
+		SELECT uf.id, ap.id, uf.user_id, ap.lng IS NOT NULL
+		FROM activity_photos ap JOIN user_files uf ON uf.id=ap.file_id
+		WHERE ap.lat IS NOT NULL AND ap.location_source='manual' AND `+missingSidecarSQL, func(row pgx.CollectableRow) error {
+		var file database.FileBackfillRow
+		var complete bool
+		if err := row.Scan(&file.FileID, &file.ParentID, &file.UserID, &complete); err != nil {
+			return err
 		}
-		missing = append(missing, row)
-	}
-	if err := rows.Err(); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "query error", r.URL.Path)
-		return
-	}
-
-	// ── Phase 2: photo files with manual locations missing companions ───────
-
-	type photoBackfillRow struct {
-		FileID         string
-		UserID         string
-		Lat            float64
-		Lng            float64
-		TakenAt        *time.Time
-		LocationSource string
-	}
-
-	photoRows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT uf.id AS file_id, uf.user_id, ap.lat, ap.lng, ap.taken_at, ap.location_source
-		FROM activity_photos ap
-		JOIN user_files uf ON uf.id = ap.file_id
-		WHERE ap.lat IS NOT NULL
-		  AND ap.location_source = 'manual'
-		  AND uf.has_sidecar = false
-		  AND `+database.ActiveFileSQL)
+		if !complete {
+			return errIncompletePhotoLocation
+		}
+		missingPhotos = append(missingPhotos, file)
+		return nil
+	})
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not query photos", r.URL.Path)
-		return
-	}
-	defer photoRows.Close()
-
-	var missingPhotos []photoBackfillRow
-	for photoRows.Next() {
-		var row photoBackfillRow
-		if err := photoRows.Scan(&row.FileID, &row.UserID, &row.Lat, &row.Lng, &row.TakenAt, &row.LocationSource); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "scan photo row failed", r.URL.Path)
-			return
+		message := "could not query photos"
+		if errors.Is(err, errIncompletePhotoLocation) {
+			message = "scan photo row failed"
 		}
-		missingPhotos = append(missingPhotos, row)
-	}
-	if err := photoRows.Err(); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "photo query error", r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", message, r.URL.Path)
 		return
 	}
-
 	total := len(missing) + len(missingPhotos)
 	if total == 0 {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "processed": 0})
 		return
 	}
 
-	jobID, err := h.registerJob(r.Context(), userID, "meta_backfill", nil, nil, int64(total))
+	jobID, err := h.registerJob(dbaccount.System(r.Context(), dbaccount.Jobs), userID, "meta_backfill", nil, nil, int64(total))
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create job", r.URL.Path)
 		return
 	}
 
-	fs := h.ShadowFS
-	db := h.DB
-
-	type photoMetaSidecar struct {
-		Lat            float64    `json:"lat"`
-		Lng            float64    `json:"lng"`
-		TakenAt        *time.Time `json:"taken_at,omitempty"`
-		LocationSource string     `json:"location_source"`
-		UpdatedAt      time.Time  `json:"updated_at"`
-	}
-
-	shutdown.Go(jobID, func(ctx context.Context) {
-		sem := make(chan struct{}, 4)
-		var mu sync.Mutex
-		var processed atomic.Int64
-		anyFailed := false
-		var errMsgs []string
-
-		var wg sync.WaitGroup
-
-		// Phase 1: activity companions.
-	outer:
-		for _, row := range missing {
-			wg.Add(1)
-			select {
-			case <-ctx.Done():
-				wg.Done()
-				break outer
-			case sem <- struct{}{}:
-			}
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-
-				act, getErr := db.GetActivity(ctx, row.ActivityID)
-				if getErr != nil || act == nil {
-					mu.Lock()
-					anyFailed = true
-					if len(errMsgs) < 5 {
-						msg := row.ActivityID + ": activity not found"
-						if getErr != nil {
-							msg = publicerr.Text(getErr)
-						}
-						errMsgs = append(errMsgs, msg)
-					}
-					mu.Unlock()
-				} else {
-					sidecar.WriteMetaCompanion(ctx, fs, db, row.UserID, row.ActivityID, row.FileID, nil, act)
-				}
-
-				cur := processed.Add(1)
-				_ = db.UpdateBackgroundJobProgress(ctx, jobID, cur)
-			}()
-		}
-		wg.Wait()
-
-		// Phase 2: photo location companions.
-		wg = sync.WaitGroup{}
-	outerPhoto:
-		for _, row := range missingPhotos {
-			wg.Add(1)
-			select {
-			case <-ctx.Done():
-				wg.Done()
-				break outerPhoto
-			case sem <- struct{}{}:
-			}
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-
-				meta := photoMetaSidecar{
-					Lat:            row.Lat,
-					Lng:            row.Lng,
-					TakenAt:        row.TakenAt,
-					LocationSource: row.LocationSource,
-					UpdatedAt:      time.Now().UTC(),
-				}
-				jsonBytes, marshalErr := json.Marshal(meta)
-				if marshalErr != nil {
-					slog.Warn("meta backfill: photo marshal failed", "file_id", row.FileID, "error", marshalErr)
-					mu.Lock()
-					anyFailed = true
-					if len(errMsgs) < 5 {
-						errMsgs = append(errMsgs, fmt.Sprintf("photo %s: %v", row.FileID, marshalErr))
-					}
-					mu.Unlock()
-				} else if putErr := fs.PutCompanion(ctx, row.UserID, row.FileID, ".meta", jsonBytes); putErr != nil {
-					slog.Warn("meta backfill: photo PutCompanion failed", "file_id", row.FileID, "error", putErr)
-					mu.Lock()
-					anyFailed = true
-					if len(errMsgs) < 5 {
-						errMsgs = append(errMsgs, fmt.Sprintf("photo %s: %v", row.FileID, putErr))
-					}
-					mu.Unlock()
-				}
-
-				cur := processed.Add(1)
-				_ = db.UpdateBackgroundJobProgress(ctx, jobID, cur)
-			}()
-		}
-		wg.Wait()
-
-		_ = db.CompleteBackgroundJob(ctx, jobID, anyFailed, strings.Join(errMsgs, "; "))
+	h.goLocalJob(context.Background(), jobID, jobID, "meta_backfill", "", func(ctx context.Context) {
+		h.runFileBackfill(ctx, jobID, 5, filePhase{missing, h.writeActivityCompanion}, filePhase{missingPhotos, h.writePhotoCompanion})
 	})
-
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"job_id":            jobID,
 		"queued":            total,
 		"queued_activities": len(missing),
 		"queued_photos":     len(missingPhotos),
 	})
+}
+
+func (h *Handler) companionPending(ctx context.Context, row database.FileBackfillRow) (bool, error) {
+	var pending bool
+	err := h.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_files uf
+		WHERE uf.id=$1 AND uf.user_id=$2 AND `+missingSidecarSQL+")", row.FileID, row.UserID).Scan(&pending)
+	return pending, err
+}
+
+func (h *Handler) writeActivityCompanion(ctx context.Context, row database.FileBackfillRow) error {
+	act, err := h.DB.GetActivity(ctx, row.ParentID)
+	if err != nil {
+		return err
+	}
+	if act == nil || act.UserID != row.UserID || act.FileID == nil || *act.FileID != row.FileID {
+		return fmt.Errorf("%s: activity not found", row.ParentID)
+	}
+	if pending, err := h.companionPending(ctx, row); err != nil || !pending {
+		return err
+	}
+	return sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, row.UserID, row.ParentID, row.FileID, nil, act)
+}
+
+func (h *Handler) writePhotoCompanion(ctx context.Context, row database.FileBackfillRow) error {
+	photo, err := h.DB.GetActivityPhoto(ctx, row.ParentID, row.UserID)
+	if err != nil {
+		return err
+	}
+	if photo.FileID == nil || *photo.FileID != row.FileID || photo.Lat == nil || photo.LocationSource == nil || *photo.LocationSource != "manual" {
+		return nil
+	}
+	if pending, err := h.companionPending(ctx, row); err != nil || !pending {
+		return err
+	}
+	if photo.Lng == nil {
+		return errIncompletePhotoLocation
+	}
+	err = h.writePhotoMetaSidecar(ctx, row.UserID, row.FileID, patchPhotoLocationRequest{
+		Lat: photo.Lat, Lng: photo.Lng, TakenAt: photo.TakenAt, LocationSource: *photo.LocationSource,
+	})
+	if err != nil {
+		return fmt.Errorf("photo %s: %w", row.FileID, err)
+	}
+	return nil
+}
+
+type filePhase struct {
+	rows  []database.FileBackfillRow
+	write func(context.Context, database.FileBackfillRow) error
+}
+
+// Wait for each phase before starting the next. Serialize the counter with
+// its write so a late worker cannot publish an earlier progress value.
+func (h *Handler) runFileBackfill(ctx context.Context, jobID string, maxErrors int, phases ...filePhase) {
+	jobs := dbaccount.System(ctx, dbaccount.Jobs)
+	var mu sync.Mutex
+	var failures, processed, total int
+	var messages []string
+	record := func(row database.FileBackfillRow, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			slog.Warn("file backfill failed", "file_id", row.FileID, "error", err)
+			failures++
+			if len(messages) < maxErrors {
+				messages = append(messages, publicerr.Text(err))
+			}
+		}
+		processed++
+		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(processed))
+	}
+	for _, phase := range phases {
+		total += len(phase.rows)
+		h.runFilePhase(ctx, phase, record)
+	}
+	reporter := jobReporter{db: h.DB, jobID: jobID, stop: ctx}
+	if ctx.Err() != nil || processed != total {
+		reporter.Fail("file backfill incomplete")
+	} else if failures > 0 {
+		reporter.Fail(strings.Join(messages, "; "))
+	} else {
+		reporter.Complete()
+	}
+}
+
+func (h *Handler) runFilePhase(ctx context.Context, phase filePhase, record func(database.FileBackfillRow, error)) {
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+dispatch:
+	for _, row := range phase.rows {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case sem <- struct{}{}:
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			account, err := h.DB.Accounts.WorkAccount(ctx, row.UserID)
+			if err == nil {
+				err = phase.write(account, row)
+			}
+			record(row, err)
+		})
+	}
+	wg.Wait()
 }

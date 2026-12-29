@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
@@ -118,6 +119,7 @@ func (s *activityStatistics) close(refresh func(context.Context) error) {
 }
 
 func (db *DB) refreshActivityStatistics(ctx context.Context) error {
+	ctx = dbaccount.System(ctx, dbaccount.Upkeep)
 	for {
 		err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error { return refreshActivityStatisticsTx(ctx, tx) })
 		if !errors.Is(err, errStatisticsBusy) {
@@ -141,9 +143,13 @@ func refreshActivityStatisticsTx(ctx context.Context, tx pgx.Tx) error {
 	if !acquired {
 		return errStatisticsBusy
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '250ms'"); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", "250ms"); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, analyzeActivityImports)
+	query := analyzeActivityImports
+	if dbaccount.Bound(tx) {
+		query = "SELECT public.skadia_analyze_imports()"
+	}
+	_, err := tx.Exec(ctx, query)
 	return err
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func activityEnrichmentsTestDB(t *testing.T) *database.DB {
@@ -110,7 +111,7 @@ func TestRunActivityEnrichmentsBackfill_DryRunDoesNotCreateSettings(t *testing.T
 	userID := insertBackfillTestUser(t, db)
 	insertBackfillTestActivity(t, db, userID, time.Now())
 
-	if err := RunActivityEnrichmentsBackfill(ctx, db, nil, BackfillOptions{DryRun: true}); err != nil {
+	if err := RunActivityEnrichmentsBackfill(ctx, strictBackfillDB(t), nil, BackfillOptions{DryRun: true}); err != nil {
 		t.Fatalf("dry-run backfill: %v", err)
 	}
 
@@ -280,7 +281,7 @@ func TestEnrichOneCandidate_NoSettings(t *testing.T) {
 	actID := insertBackfillTestActivity(t, db, userID, time.Now())
 
 	// No user_enrichment_settings row → GetEnrichmentSettings returns nil → should be no-op.
-	err := enrichOneCandidate(ctx, db, nil, activityEnrichmentBackfillCandidate{
+	err := enrichOneCandidate(ctx, strictBackfillDB(t), nil, activityEnrichmentBackfillCandidate{
 		ActivityID: actID,
 		UserID:     userID,
 	})
@@ -296,4 +297,30 @@ func candidateContains(candidates []activityEnrichmentBackfillCandidate, activit
 		}
 	}
 	return false
+}
+
+func strictBackfillDB(t *testing.T) *database.DB {
+	db := &database.DB{}
+	db.Pool, db.Accounts = strict.Open(t)
+	return db
+}
+
+func TestCountryBackfillIdentity(t *testing.T) {
+	fixture, db := activityEnrichmentsTestDB(t), strictBackfillDB(t)
+	ctx := t.Context()
+	var ids []string
+	for range 2 {
+		id := insertBackfillTestActivity(t, fixture, insertBackfillTestUser(t, fixture), time.Now())
+		ids = append(ids, id)
+	}
+	if _, err := fixture.Pool.Exec(ctx, "UPDATE activities SET start_country_code='IT' WHERE id=ANY($1::uuid[])", ids); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := RunActivityCountriesBackfill(ctx, db, ActivityCountriesOptions{}); err != nil || res.Processed < 2 {
+		t.Fatal(res, err)
+	}
+	var updated int
+	if err := fixture.Pool.QueryRow(ctx, "SELECT count(*) FROM activities WHERE id=ANY($1::uuid[]) AND visited_country_codes=ARRAY['IT']::text[]", ids).Scan(&updated); err != nil || updated != 2 {
+		t.Fatal(updated, err)
+	}
 }

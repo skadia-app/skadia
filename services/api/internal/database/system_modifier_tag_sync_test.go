@@ -17,8 +17,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func systemModifierTagSyncTestDB(t *testing.T) (*DB, string, []string) {
@@ -481,5 +485,48 @@ func TestLinkActivityTagTxAcceptsFlaggedTx(t *testing.T) {
 
 	if err := db.LinkActivityTagTx(ctx, tx, ids[0], indoorTagID, "test"); err != nil {
 		t.Fatalf("LinkActivityTagTx on flagged tx returned error: %v", err)
+	}
+}
+
+func TestAccountModifierSync(t *testing.T) {
+	_, owner, ids := systemModifierTagSyncTestDB(t)
+	ctx := dbaccount.As(t.Context(), owner)
+	pool, sw := strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"permission denied": 1})
+	db := DB{Pool: pool, Accounts: sw}
+	err := db.WithSystemModifierTagSyncSuspended(ctx, "test", ids, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE activities SET is_indoor=true WHERE id=$1", ids[0])
+		return err
+	})
+	if err != nil || !activityHasIndoorTagDB(t, ctx, pool, ids[0]) || !indoorJunctionExists(t, ctx, pool, ids[0]) || indoorJunctionExists(t, ctx, pool, ids[1]) {
+		t.Fatal("modifier sync", err)
+	}
+	for _, mode := range []pgx.TxAccessMode{pgx.ReadWrite, pgx.ReadOnly} {
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx) //nolint:errcheck
+		if err := dbaccount.SetLocal(ctx, tx, "skadia.skip_system_modifier_tag_sync", "false"); err != nil {
+			t.Fatal(err)
+		}
+		err = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+			_, err := sp.Exec(ctx, "SELECT * FROM skadia_resync_system_modifier_tags($1::uuid[])", ids)
+			return err
+		})
+		if mode == pgx.ReadOnly {
+			if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "25006" {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		var restored bool
+		if err := tx.QueryRow(ctx, `SELECT current_setting('skadia.skip_system_modifier_tag_sync')='false'
+			AND NOT has_function_privilege('pg_catalog.set_config(text,text,boolean)','EXECUTE')`).Scan(&restored); err != nil || !restored {
+			t.Fatal(restored, err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

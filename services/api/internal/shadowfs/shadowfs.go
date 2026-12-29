@@ -113,6 +113,17 @@ type FileEntry struct {
 	LinkActivityEdits bool
 }
 
+// PhotoDerivative describes a JPEG thumbnail or preview attached to a photo.
+// The source key is the original hash or, for a missing thumbnail, its file ID.
+func PhotoDerivative(userID, photoID, sourceKey, kind string, data []byte) FileEntry {
+	hash := sourceKey + "_" + kind
+	return FileEntry{
+		UserID: userID, FileType: kind, ContentType: "image/jpeg",
+		FileName: hash + ".jpg", FileHash: hash, SizeBytes: int64(len(data)),
+		ParentType: new("photo"), ParentID: new(photoID),
+	}
+}
+
 // hasOwnObject reports whether the upload never shares its object and record
 // with another upload of the same content. Whoever stores a photo or document
 // also deletes it by its ID, so a shared one would take the other's file along.

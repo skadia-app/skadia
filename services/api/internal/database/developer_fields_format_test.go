@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -202,4 +203,25 @@ func TestStreamDeveloperFieldsFormatRoundTrip(t *testing.T) {
 		t.Fatalf("re-insert streams: %v", err)
 	}
 	assertMarkers("after rewrite")
+}
+
+func TestDeveloperFieldCatalogAcrossAccounts(t *testing.T) {
+	db := strictDB(t)
+	app := uuid.New()
+	ctx := dbaccount.System(t.Context(), dbaccount.Common)
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.WithoutCancel(ctx), "DELETE FROM developer_field_definitions WHERE application_id=$1", app[:]); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{"first", "second"} {
+		defs := []model.DeveloperFieldDef{{ApplicationID: app[:], FieldName: name}}
+		if err := db.UpsertDeveloperFieldDefs(dbaccount.As(t.Context(), uuid.NewString()), defs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var field string
+	if err := db.Pool.QueryRow(ctx, "SELECT field_name FROM developer_field_definitions WHERE application_id=$1", app[:]).Scan(&field); err != nil || field != "first" {
+		t.Fatalf("shared definition: %q, %v", field, err)
+	}
 }

@@ -17,11 +17,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
 const queryTimeout = 3 * time.Second
+
+func stateQuery(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(dbaccount.System(ctx, dbaccount.Common), queryTimeout)
+}
 
 type Backend struct {
 	pool         *pgxpool.Pool
@@ -84,7 +89,7 @@ func recordFailure(operation string) {
 }
 
 func (b *Backend) load(ctx context.Context, values []string) []llmwire.Rule {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	ctx, cancel := stateQuery(ctx)
 	defer cancel()
 	rows, err := b.pool.Query(ctx, `SELECT rule,value_key,(extract(epoch FROM expires_at)*1000000)::bigint
  FROM llm_parameter_rules WHERE scope=$1 AND expires_at>statement_timestamp()
@@ -109,7 +114,7 @@ func (b *Backend) learn(ctx context.Context, rules []llmwire.Rule) {
 	if len(rules) == 0 || ctx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	ctx, cancel := stateQuery(ctx)
 	defer cancel()
 	err := pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
 		// Serialize only writers for this model, including eviction of value rules.
@@ -154,7 +159,7 @@ const cleanup = `DELETE FROM llm_backend_state WHERE ctid IN
   AND next_eval_at<=statement_timestamp() ORDER BY updated_at LIMIT 64 FOR UPDATE SKIP LOCKED)`
 
 func (b *Backend) block(ctx context.Context, code string, wait time.Duration) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
+	ctx, cancel := stateQuery(context.WithoutCancel(ctx))
 	defer cancel()
 	_, err := b.pool.Exec(ctx, `INSERT INTO llm_backend_state AS s (scope,blocked_until,blocked_code)
   VALUES($1,clock_timestamp()+$2::bigint*interval '1 microsecond',$3)
@@ -174,7 +179,7 @@ func (b *Backend) block(ctx context.Context, code string, wait time.Duration) {
 }
 
 func (b *Backend) check(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	ctx, cancel := stateQuery(ctx)
 	defer cancel()
 	var code string
 	var seconds int64

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // segmentRefreshGrace is how long a refresh goes on after its context ended. It
@@ -28,7 +30,7 @@ func (db *DB) RefreshSegmentResults(ctx context.Context, segmentIDs ...string) e
 // RefreshSegmentResultsFully does the same after the efforts of many activities
 // have changed, and adds all missing target observations.
 func (db *DB) RefreshSegmentResultsFully(ctx context.Context, segmentIDs ...string) error {
-	return db.refreshSegmentResults(ctx, true, segmentIDs...)
+	return db.refreshSegmentResults(dbaccount.System(ctx, dbaccount.Compare), true, segmentIDs...)
 }
 
 func (db *DB) refreshSegmentResults(ctx context.Context, allObservations bool, segmentIDs ...string) error {

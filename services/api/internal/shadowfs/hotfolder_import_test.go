@@ -10,14 +10,17 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestHotfolderFileClaimAcrossInstances(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	first := &database.DB{Pool: testdb.Open(t)}
-	second := &database.DB{Pool: testdb.OpenOwn(t)}
+	first := &database.DB{}
+	first.Pool, first.Accounts = strict.Open(t)
+	second := &database.DB{}
+	second.Pool, second.Accounts = strict.Open(t)
 	const userID = "00000000-0000-0000-0000-000000000001"
 	path := filepath.Join(t.TempDir(), "example.fit")
 	other := filepath.Join(t.TempDir(), "example.fit")
@@ -51,7 +54,10 @@ func TestHotfolderFileClaimAcrossInstances(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	var calls int
-	peer := GuardHotfolderImports(ctx, second, func(_ context.Context, id, p string) error {
+	peer := GuardHotfolderImports(ctx, second, func(account context.Context, id, p string) error {
+		if owner, ok := dbaccount.Viewer(account); !ok || owner != id {
+			t.Fatal(owner, id)
+		}
 		calls++
 		return os.Remove(p)
 	})

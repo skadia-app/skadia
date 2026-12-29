@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/runningform"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -111,12 +112,17 @@ func (r *Reconciler) ReconcileAfterChange(
 		actID := after.ID
 		userID := after.UserID
 		sportType := after.SportType
-		shutdown.Cancel("best-efforts-sport-edit:" + actID)
-		shutdown.Go("best-efforts-sport-edit:"+actID, func(runCtx context.Context) {
-			if err := r.ReconcileBestEffortsAndRunningForm(runCtx, userID, actID, sportType, true, false); err != nil {
-				slog.Warn("activitysync: async best efforts recompute failed", "activity_id", actID, "error", err)
-			}
-		})
+		work, err := r.DB.Accounts.WorkAccount(ctx, userID)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			shutdown.Cancel("best-efforts-sport-edit:" + actID)
+			shutdown.Go("best-efforts-sport-edit:"+actID, func(runCtx context.Context) {
+				if err := r.ReconcileBestEffortsAndRunningForm(dbaccount.InheritWork(runCtx, work), userID, actID, sportType, true, false); err != nil {
+					slog.Warn("activitysync: async best efforts recompute failed", "activity_id", actID, "error", err)
+				}
+			})
+		}
 	}
 
 	// 5. .meta sidecar (aligned 1:1 with sidecar.GenerateMetaFull).

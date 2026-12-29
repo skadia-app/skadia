@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -40,7 +40,7 @@ func (h *Handler) ImportDEM(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireFeatureAvailable(w, r, capabilities.KeyDEMCorrection) {
+	if !h.requireFeatureAvailable(w, r, capabilities.KeyDEMCorrection) || !h.requireAdminWork(w, r) {
 		return
 	}
 
@@ -77,70 +77,57 @@ func (h *Handler) ImportDEM(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) runDEMImportJob(jobID, source string) {
-	ctx := context.Background()
-
+	ctx, ok := h.jobContext(context.Background(), jobID, "dem_import", "")
+	if !ok {
+		return
+	}
+	reporter := h.mapJobReporter(ctx, jobID)
+	pool := reporter.db.Pool
+	structure := dbaccount.MapStructure(ctx)
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("dem import job panicked", "panic", rec, "job_id", jobID)
-			h.completeDEMImportJob(jobID, true)
+			reporter.Fail("")
 		}
 	}()
 
 	slog.Info("dem import: starting post-import maintenance", "job_id", jobID, "source", source)
 	// The elevation rows were loaded before this job: whatever its outcome,
 	// readers that remember missing cells look again.
-	defer h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadElevation}})
+	defer h.recordGeodataChange(pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadElevation}})
 
-	// Phase 1: ANALYZE — aktualisiert Query-Planer-Statistiken nach dem Import
-	if err := h.DB.UpdateBackgroundJobPhase(ctx, jobID, "analyze"); err != nil {
-		slog.Warn("dem import: failed to update phase", "error", err)
-	}
-	if _, err := h.DB.Pool.Exec(ctx, `ANALYZE dem.raster_tiles`); err != nil {
+	reporter.SetPhase("analyze")
+	if _, err := pool.Exec(structure, "ANALYZE dem.raster_tiles"); err != nil {
 		slog.Error("dem import: ANALYZE failed", "error", err, "job_id", jobID)
-		h.completeDEMImportJob(jobID, true)
+		reporter.Fail("")
 		return
 	}
-	h.updateDEMImportProgress(ctx, jobID, 1)
+	reporter.SetProgress(1)
 
-	// Phase 2: Overview-Raster (optional, für schnelle Zoom-out-Abfragen)
-	// AddRasterConstraints stellt sicher, dass Metadaten korrekt sind.
-	if err := h.DB.UpdateBackgroundJobPhase(ctx, jobID, "overview"); err != nil {
-		slog.Warn("dem import: failed to update phase", "error", err)
-	}
-	_, err := h.DB.Pool.Exec(ctx, `
+	reporter.SetPhase("overview")
+	_, err := pool.Exec(structure, `
 		SELECT AddRasterConstraints('dem', 'raster_tiles', 'rast', TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE)
 	`)
 	if err != nil {
-		// Nicht fatal — Constraints können bereits existieren oder Tabelle hat noch keine Daten
+		// Constraints may already exist or the table may be empty.
 		slog.Warn("dem import: AddRasterConstraints skipped", "error", err, "job_id", jobID)
 	}
-	h.updateDEMImportProgress(ctx, jobID, 2)
+	reporter.SetProgress(2)
 
-	// Phase 3: VACUUM ANALYZE — gibt Bloat nach upserts frei
-	if err := h.DB.UpdateBackgroundJobPhase(ctx, jobID, "vacuum"); err != nil {
-		slog.Warn("dem import: failed to update phase", "error", err)
+	reporter.SetPhase("vacuum")
+	// VACUUM must run outside a transaction. Keep the child process in legacy mode.
+	if h.DB.Accounts.Enabled() {
+		_, err = pool.Exec(structure, "VACUUM ANALYZE dem.raster_tiles")
+	} else {
+		err = runVacuumAnalyzeDEM(ctx, h.childApplicationName())
 	}
-	// VACUUM kann nicht innerhalb einer Transaktion laufen → exec über psql
-	if err := runVacuumAnalyzeDEM(ctx, h.childApplicationName()); err != nil {
-		// Nicht fatal — VACUUM ist eine Optimierung, kein Fehler
+	if err != nil {
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)
 	}
-	h.updateDEMImportProgress(ctx, jobID, 3)
+	reporter.SetProgress(3)
 
 	slog.Info("dem import: post-import maintenance complete", "job_id", jobID, "source", source)
-	h.completeDEMImportJob(jobID, false)
-}
-
-func (h *Handler) completeDEMImportJob(jobID string, failed bool) {
-	if err := h.endJob(jobID, failed, "", database.CompleteJobOptions{}); err != nil {
-		slog.Error("dem import: failed to complete job", "error", err, "job_id", jobID)
-	}
-}
-
-func (h *Handler) updateDEMImportProgress(ctx context.Context, jobID string, current int64) {
-	if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, current); err != nil {
-		slog.Warn("dem import: failed to update progress", "error", err, "job_id", jobID)
-	}
+	reporter.Complete()
 }
 
 // childApplicationName is the application_name of the pool's sessions; a

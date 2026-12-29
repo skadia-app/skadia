@@ -4,16 +4,19 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 func TestImportLiftSegmentsCreatesCompleteSegmentAndIsIdempotent(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
+	worker := strictDB(t)
 	osmID := time.Now().UnixNano()
 	cleanupLiftImportFixture(t, db, osmID)
 	insertOSMLiftFixture(t, db, osmID, "Test lift")
 
-	count, err := db.ImportLiftSegments(ctx, userID)
+	count, err := worker.ImportLiftSegments(ctx, userID)
 	if err != nil {
 		t.Fatalf("ImportLiftSegments first: %v", err)
 	}
@@ -30,7 +33,7 @@ func TestImportLiftSegmentsCreatesCompleteSegmentAndIsIdempotent(t *testing.T) {
 		return rev
 	}
 	first := revisions()
-	count, err = db.ImportLiftSegments(ctx, userID)
+	count, err = worker.ImportLiftSegments(ctx, userID)
 	if err != nil {
 		t.Fatalf("ImportLiftSegments second: %v", err)
 	}
@@ -45,7 +48,8 @@ func TestImportLiftSegmentsCreatesCompleteSegmentAndIsIdempotent(t *testing.T) {
 
 func TestImportLiftSegmentsRepairsExistingSegmentWithoutVersion(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
+	worker := strictDB(t)
 	osmID := time.Now().UnixNano()
 	cleanupLiftImportFixture(t, db, osmID)
 	insertOSMLiftFixture(t, db, osmID, "Repair lift")
@@ -57,7 +61,7 @@ func TestImportLiftSegmentsRepairsExistingSegmentWithoutVersion(t *testing.T) {
 		t.Fatalf("insert existing lift segment: %v", err)
 	}
 
-	count, err := db.ImportLiftSegments(ctx, userID)
+	count, err := worker.ImportLiftSegments(ctx, userID)
 	if err != nil {
 		t.Fatalf("ImportLiftSegments: %v", err)
 	}

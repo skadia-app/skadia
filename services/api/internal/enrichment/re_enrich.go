@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -49,7 +50,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 		case <-ctx.Done():
 			wg.Wait()
 			refreshSegments()
-			_ = db.CompleteBackgroundJob(ctx, jobID, true, "aborted: shutdown")
+			_ = db.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, true, "aborted: shutdown")
 			return
 		case sem <- struct{}{}:
 		}
@@ -68,7 +69,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 			// Progress update every 5 activities
 			done := processed.Load() + errors.Load()
 			if done%5 == 0 || done == int64(total) {
-				_ = db.UpdateBackgroundJobProgress(ctx, jobID, done)
+				_ = db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, done)
 			}
 		})
 	}
@@ -82,8 +83,8 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 	if hasErrors {
 		errMsg = fmt.Sprintf("%d/%d activities had errors", errors.Load(), total)
 	}
-	_ = db.CompleteBackgroundJob(ctx, jobID, hasErrors, errMsg)
-	_ = db.UpdateBackgroundJobProgress(ctx, jobID, int64(total))
+	_ = db.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, hasErrors, errMsg)
+	_ = db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(total))
 
 	// Single analytics invalidation (Signatur: string, NICHT struct!)
 	if events != nil {

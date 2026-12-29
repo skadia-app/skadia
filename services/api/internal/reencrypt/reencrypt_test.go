@@ -16,6 +16,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -44,8 +45,8 @@ func seal(t *testing.T, key string, c cell, value string) string {
 // fixture is a database with one value in every column with encrypted values.
 type fixture struct {
 	*testing.T
-	pool   *pgxpool.Pool
-	stored []cell
+	pool, worker *pgxpool.Pool
+	stored       []cell
 }
 
 type cell struct {
@@ -59,6 +60,7 @@ func (c cell) update() string {
 
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{T: t, pool: testdb.Open(t)}
+	f.worker, _ = strict.Open(t)
 	user, mail, address := uuid.NewString(), uuid.NewString(), "https://llm.example.org"
 	clear := func() {
 		for _, sql := range []string{
@@ -130,7 +132,7 @@ func (f *fixture) get(c cell) (stored string) {
 }
 
 func (f *fixture) service(ring *secretstore.Ring) *Service {
-	s := New(f.pool, ring)
+	s := New(f.worker, ring)
 	s.pause, s.wait = 200*time.Millisecond, dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Second, Limit: 20 * time.Second}
 	return s
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 )
 
@@ -157,6 +158,7 @@ func plainDedupError(s string) string {
 
 func TestStreamDedupJob_RequestedActivities(t *testing.T) {
 	e := newDedupJobEnv(t)
+	e.h.DB.Pool, e.h.DB.Accounts = strict.Open(t, e.log)
 	clean, double := e.activities(1, false)[0], e.activities(1, true)[0]
 	foreign, missing := *e, uuid.NewString()
 	foreign.userID = insertDedupTestUser(t, context.Background(), e.pool)
@@ -502,6 +504,7 @@ func TestStreamDedupJob_Panic(t *testing.T) {
 // A run tells every user once, in a fixed order, and notes the open chunks.
 func TestStreamDedupJob_TellsAffectedUsersOnce(t *testing.T) {
 	e := newDedupJobEnv(t)
+	e.h.DB.Pool, e.h.DB.Accounts = strict.Open(t, e.log)
 	ids := e.activities(2, true)
 	untouched := *e
 	untouched.userID = insertDedupTestUser(t, context.Background(), e.pool)

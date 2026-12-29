@@ -93,17 +93,12 @@ func purgeStorageFailure(err error) error {
 	return PurgeStorageError{"library", "cleanup failure", 1}
 }
 
-// PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
-// already-claimed purges, including explicit attempts started before expiry.
-// Intended to be called by a daily cleanup job. A canceled ctx ends the run with
-// its error: the account in progress keeps its claim, the others are untouched.
-// storageCleanup is an optional callback that deletes all stored files for a user;
-// pass nil to skip external storage cleanup.
-func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
+func (db *DB) purgeCandidates(ctx context.Context) ([]string, error) {
 	// Give the longest-waiting account the first turn. A retry waits from
 	// its last audited start, even if short job retention has already
 	// removed the tracking row. The original claim covers missing events.
-	rows, err := db.Pool.Query(ctx,
+	var userIDs []string
+	err := scanWork(dbaccount.System(ctx, dbaccount.Removal), db.Pool,
 		`SELECT id FROM users WHERE deleted_at IS NOT NULL
 		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - `+purgeGracePeriodSQL+`)
 		  ORDER BY CASE WHEN purge_started_at IS NULL THEN deleted_at + `+purgeGracePeriodSQL+`
@@ -111,32 +106,46 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 		                    SELECT MAX(a.created_at) FROM auth_audit_log a
 		                    WHERE a.user_id = users.id AND a.event_type = 'gdpr_purge_started'
 		                )) END,
-		           deleted_at, id`)
+		           deleted_at, id`, func(row pgx.CollectableRow) error {
+			id, err := pgx.RowTo[string](row)
+			if err == nil {
+				userIDs = append(userIDs, id)
+			}
+			return err
+		})
+	return userIDs, err
+}
+
+// PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
+// already-claimed purges, including explicit attempts started before expiry.
+// Intended to be called by a daily cleanup job. A canceled ctx ends the run with
+// its error: the account in progress keeps its claim, the others are untouched.
+// storageCleanup is an optional callback that deletes all stored files for a user;
+// pass nil to skip external storage cleanup.
+func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
+	userIDs, err := db.purgeCandidates(ctx)
 	if err != nil {
 		slog.Error("query expired deleted users", "reason", importdiag.LogReason(err))
-		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
-	}
-	userIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		slog.Error("read expired deleted users", "reason", importdiag.LogReason(err))
-		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection read failure", 1})
+		reason := "account selection failure"
+		if errors.Is(err, errUserPageRead) {
+			reason = "account selection read failure"
+		}
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", reason, 1})
 	}
 
 	var failures PurgeFailures
 	var failedAccounts int
-	for _, uid := range userIDs {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("purge of deleted users stopped: %w", err)
-		}
+	_, err = db.RunUserWork(ctx, userIDs, func(ctx context.Context, uid string) (bool, error) {
 		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// The run was canceled, which says nothing about this account.
 				// A later run rechecks any remaining claim.
 				slog.Info("GDPR purge stopped", "user_id", uid, "reason", importdiag.LogReason(ctxErr))
-				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
+				return false, ctxErr
 			}
 			if errors.Is(err, ErrPurgeSkipped) {
 				slog.Info("GDPR purge skipped (user no longer eligible, or account storage is busy)", "user_id", uid)
+				return false, nil
 			} else {
 				failedAccounts++
 				if !failures.Collect(err) {
@@ -144,8 +153,15 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 					slog.Error("GDPR purge failed", "user_id", uid, "reason", importdiag.LogReason(err))
 				}
 			}
-			// Continue with other users — don't let one failure block the rest.
 		}
+		return true, nil
+	})
+	if ctx.Err() != nil {
+		return fmt.Errorf("purge of deleted users stopped: %w", ctx.Err())
+	}
+	if err != nil {
+		slog.Error("bind scheduled purge", "reason", importdiag.LogReason(err))
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("%d account purges failed: %s. See the log for details", failedAccounts, failures.Error())

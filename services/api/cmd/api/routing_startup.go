@@ -128,11 +128,11 @@ func startGeodataAdoption(cfg *config.Config, db *database.DB, taskCfg tasks.Con
 		// Every worker that runs the geodata work tells every process
 		// whether it can build segments.
 		shutdown.Go("geodata-segment-build", func(ctx context.Context) {
-			recordGeodataSegmentBuild(ctx, newSegmentBuildRecorder(db.Pool, taskCfg.WorkerID), capabilityConfiguredFunc(cfg),
+			recordGeodataSegmentBuild(dbaccount.System(ctx, dbaccount.Maps), newSegmentBuildRecorder(db.MapPool(), taskCfg.WorkerID), capabilityConfiguredFunc(cfg),
 				geodataSegmentBuildRetry)
 		})
 		shutdown.Go("geodata-adoption", func(ctx context.Context) {
-			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
+			runGeodataAdoption(dbaccount.System(ctx, dbaccount.Maps), db.MapPool(), geo.adoptEnv, geo.gate, geodataAdoptionRetry)
 		})
 	} else {
 		warnGeodataAdoption(dbaccount.System(context.Background(), dbaccount.Maps), db.MapPool(), taskCfg.RunsTasks, taskCfg.Volumes)
@@ -147,7 +147,7 @@ func startSegmentFormat(taskCfg tasks.Config, geo geodataRuntime) {
 		return
 	}
 	shutdown.Go("geodata-segment-format", func(ctx context.Context) {
-		requestSegmentFormat(ctx, segmentFormatRuns{
+		requestSegmentFormat(dbaccount.System(ctx, dbaccount.Maps), segmentFormatRuns{
 			due: geo.formatter.Due, state: geo.formatter.RunState,
 			request: func(ctx context.Context) error {
 				_, err := tasks.RequestRun(ctx, geodata.SegmentFormatKey, tasks.Manual)

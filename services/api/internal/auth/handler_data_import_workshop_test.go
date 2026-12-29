@@ -69,7 +69,7 @@ func TestDataImportReportsSkippedWorkshopRecords(t *testing.T) {
 	store, artifact, zipPath := stageSingleImportArtifactForTest(t, ctx, userID, buf.Bytes(), false)
 	jobID := artifact.Objects[0].JobID
 	h := &Handler{DB: db, Config: &config.Config{}, ArtifactStore: store.LocalStore, shutdownCtx: ctx}
-	h.runImportJob(jobID, userID, zipPath)
+	h.runImportJob(ctx, jobID, userID, zipPath)
 
 	w := httptest.NewRecorder()
 	h.DataImportStatus(w, newJobActionRequest(t, userID, http.MethodGet, "/api/v1/auth/data-import/"+jobID, jobID))

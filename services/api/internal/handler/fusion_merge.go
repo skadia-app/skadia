@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -315,7 +316,7 @@ func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizePa
 
 	// After commit, the supervisor owns cleanup independently of the request.
 	shutdown.Go(fusionCleanupTask(merged.ID), func(bgCtx context.Context) {
-		h.postCommitFusionCleanup(bgCtx, fp)
+		h.postCommitFusionCleanup(dbaccount.InheritWork(bgCtx, dbaccount.As(ctx, userID)), fp)
 	})
 
 	h.DB.StartCountingRefresh(ctx, userID)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
@@ -327,6 +328,7 @@ type completion struct {
 // expected worker; when it matches no row nothing else is written and false
 // is returned.
 func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	meta := c.meta
 	if meta == nil {
 		meta = map[string]any{}
@@ -432,7 +434,13 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 		}
 	}
 	if def != nil && def.Ended != nil {
-		if err := inSavepoint(ctx, tx, def.Ended); err != nil {
+		end := def.Ended
+		if def.Work.Purpose != "" && e.cfg.Accounts.Enabled() {
+			end = func(ctx context.Context, sp pgx.Tx) error {
+				return dbaccount.InSystem(ctx, sp, def.Work.Purpose, func(ctx context.Context) error { return def.Ended(ctx, sp) })
+			}
+		}
+		if err := inSavepoint(ctx, tx, end); err != nil {
 			slog.Warn("tasks: end hook failed", "job_id", run.jobID, "task", run.taskKey, "error", err)
 		}
 	}
@@ -536,7 +544,7 @@ func (e *Engine) completeWithRetry(c completion) bool {
 			return ok
 		}
 		slog.Warn("tasks: completing run failed", "job_id", c.jobID, "attempt", attempt+1, "error", err)
-		if closing && attempt >= 1 {
+		if dbaccount.Refused(err) || closing && attempt >= 1 {
 			return false
 		}
 		if !sleepCtx(e.hbCtx, time.Duration(attempt+1)*time.Second) {

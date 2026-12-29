@@ -5,26 +5,22 @@ package analytics
 import (
 	"context"
 	"fmt"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 )
 
-// reconcileTestPool connects to TEST_DATABASE_URL, skipping if unset.
-func reconcileTestPool(t *testing.T) *pgxpool.Pool {
+func reconcileTestPool(t *testing.T) (*pgxpool.Pool, *database.DB) {
 	t.Helper()
-	dsn := testdb.RequireSafeDSN(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("reconcileTestPool: connect: %v", err)
-	}
-	t.Cleanup(func() { pool.Close() })
-	return pool
+	pool, sw := strict.Open(t)
+	return testdb.Open(t), &database.DB{Pool: pool, Accounts: sw}
 }
 
 // seedReconcileUser inserts a test user, sets last_login_at to the given value,
@@ -71,11 +67,11 @@ func insertFreshCache(t *testing.T, pool *pgxpool.Pool, userID string) {
 
 // TestReconcileReadiness_ActiveUserNoCache — active user within 14d, no cache → 1 invalidate.
 func TestReconcileReadiness_ActiveUserNoCache(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 	uid := seedReconcileUser(t, pool, time.Now().Add(-24*time.Hour)) // 1 day ago
 
 	fake := &event.FakeInvalidator{}
-	if err := ReconcileReadiness(context.Background(), pool, fake); err != nil {
+	if err := ReconcileReadiness(context.Background(), db, fake); err != nil {
 		t.Fatalf("ReconcileReadiness returned error: %v", err)
 	}
 
@@ -92,12 +88,12 @@ func TestReconcileReadiness_ActiveUserNoCache(t *testing.T) {
 
 // TestReconcileReadiness_ActiveUserFreshCache — active user with fresh cache → 0 invalidates.
 func TestReconcileReadiness_ActiveUserFreshCache(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 	uid := seedReconcileUser(t, pool, time.Now().Add(-2*time.Hour)) // 2 hours ago
 	insertFreshCache(t, pool, uid)
 
 	fake := &event.FakeInvalidator{}
-	if err := ReconcileReadiness(context.Background(), pool, fake); err != nil {
+	if err := ReconcileReadiness(context.Background(), db, fake); err != nil {
 		t.Fatalf("ReconcileReadiness returned error: %v", err)
 	}
 
@@ -110,11 +106,11 @@ func TestReconcileReadiness_ActiveUserFreshCache(t *testing.T) {
 
 // TestReconcileReadiness_InactiveUser — user last_login_at > 14 days ago → 0 invalidates.
 func TestReconcileReadiness_InactiveUser(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 	uid := seedReconcileUser(t, pool, time.Now().Add(-30*24*time.Hour)) // 30 days ago
 
 	fake := &event.FakeInvalidator{}
-	if err := ReconcileReadiness(context.Background(), pool, fake); err != nil {
+	if err := ReconcileReadiness(context.Background(), db, fake); err != nil {
 		t.Fatalf("ReconcileReadiness returned error: %v", err)
 	}
 
@@ -128,7 +124,7 @@ func TestReconcileReadiness_InactiveUser(t *testing.T) {
 // TestReconcileReadiness_LimitRespected — when more stale users than the per-run
 // limit exist, only limit many publishes are issued.
 func TestReconcileReadiness_LimitRespected(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 
 	// Seed 3 stale users with distinct login times so ORDER BY is deterministic.
 	uids := make([]string, 3)
@@ -144,7 +140,7 @@ func TestReconcileReadiness_LimitRespected(t *testing.T) {
 	t.Setenv("RECONCILE_PUBLISH_DELAY_MS", "0")
 
 	fake := &event.FakeInvalidator{}
-	if err := ReconcileReadiness(context.Background(), pool, fake); err != nil {
+	if err := ReconcileReadiness(context.Background(), db, fake); err != nil {
 		t.Fatalf("ReconcileReadiness returned error: %v", err)
 	}
 
@@ -165,7 +161,7 @@ func TestReconcileReadiness_LimitRespected(t *testing.T) {
 // TestReconcileReadiness_PublishDelay — verifies that the per-publish sleep is
 // observed: N users with a known delay must take at least (N-1)*delay.
 func TestReconcileReadiness_PublishDelay(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 
 	// Seed 3 stale users.
 	for i := range 3 {
@@ -178,7 +174,7 @@ func TestReconcileReadiness_PublishDelay(t *testing.T) {
 
 	fake := &event.FakeInvalidator{}
 	start := time.Now()
-	if err := ReconcileReadiness(context.Background(), pool, fake); err != nil {
+	if err := ReconcileReadiness(context.Background(), db, fake); err != nil {
 		t.Fatalf("ReconcileReadiness returned error: %v", err)
 	}
 	elapsed := time.Since(start)
@@ -195,7 +191,7 @@ func TestReconcileReadiness_PublishDelay(t *testing.T) {
 // TestReconcileReadiness_ContextCancelDuringDelay — cancelling the context while
 // the function is sleeping between publishes causes an early return with an error.
 func TestReconcileReadiness_ContextCancelDuringDelay(t *testing.T) {
-	pool := reconcileTestPool(t)
+	pool, db := reconcileTestPool(t)
 
 	// Seed 3 stale users so there are multiple sleeps to cancel.
 	for i := range 3 {
@@ -211,7 +207,7 @@ func TestReconcileReadiness_ContextCancelDuringDelay(t *testing.T) {
 
 	fake := &event.FakeInvalidator{}
 	start := time.Now()
-	err := ReconcileReadiness(ctx, pool, fake)
+	err := ReconcileReadiness(ctx, db, fake)
 	elapsed := time.Since(start)
 
 	if err == nil {

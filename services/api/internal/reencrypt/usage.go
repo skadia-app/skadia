@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
@@ -48,6 +49,7 @@ type UnusableStore struct {
 
 // Usage reads and decrypts every stored value.
 func (s *Service) Usage(ctx context.Context) (Usage, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Rekey)
 	usage := Usage{CanStore: s.secrets.CanSeal(), Keys: []KeyUsage{}, Settled: s.settled.Load(), Failing: s.failing.Load(), Unusable: []UnusableStore{}}
 	for _, k := range s.secrets.Keys() {
 		usage.Keys = append(usage.Keys, KeyUsage{Variables: k.Variables, Current: k.Current})

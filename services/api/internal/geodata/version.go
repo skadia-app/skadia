@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Querier is implemented by *pgxpool.Pool and pgx.Tx.
@@ -55,7 +57,7 @@ func BumpVersion(ctx context.Context, q Querier) (int64, error) {
 // ReadVersion returns geodata.version; 0 when it was never bumped.
 func ReadVersion(ctx context.Context, q Querier) (int64, error) {
 	var v string
-	err := q.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, VersionKey).Scan(&v)
+	err := q.QueryRow(dbaccount.System(ctx, dbaccount.Settings), `SELECT value FROM server_settings WHERE key = $1`, VersionKey).Scan(&v)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}

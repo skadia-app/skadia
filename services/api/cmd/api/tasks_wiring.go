@@ -412,9 +412,10 @@ func runWithoutLimit(fn func(context.Context) error) func(context.Context, tasks
 
 // lightClusterTask is a hidden, cluster-wide maintenance task with the
 // light-maintenance time limit and a built-in schedule under its own key.
-func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body func(context.Context) error) tasks.Definition {
+func lightClusterTask(key string, origin dbaccount.WorkOrigin, timing tasks.Timing, runAtStart bool, body func(context.Context) error) tasks.Definition {
 	return tasks.Definition{
 		Key:        key,
+		Work:       origin,
 		Scope:      tasks.ScopeSystem,
 		Locality:   tasks.Cluster,
 		MaxRuntime: lightMaintenanceMaxRuntime,
@@ -427,13 +428,19 @@ func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body fun
 // registerMaintenanceTasks registers the maintenance tasks that replace the
 // former background loops of the server process.
 func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps) {
-	register(lightClusterTask(taskImportLogStaleCleanup, intervalTiming(10*time.Minute), false, d.importLogCleanup))
-	register(lightClusterTask(taskGDPRArtifacts, intervalTiming(5*time.Minute), false, d.gdprArtifacts))
+	jobs := dbaccount.WorkOrigin{Source: dbaccount.Instance, Purpose: dbaccount.Jobs}
+	cleanup := dbaccount.WorkOrigin{Source: dbaccount.Instance, Purpose: dbaccount.Cleanup}
+	maps := dbaccount.WorkOrigin{Source: dbaccount.Instance, Purpose: dbaccount.Maps}
+	upkeep := dbaccount.WorkOrigin{Source: dbaccount.WorkRow, Purpose: dbaccount.Upkeep}
+	removal := dbaccount.WorkOrigin{Source: dbaccount.WorkRow, Purpose: dbaccount.Removal}
+	register(lightClusterTask(taskImportLogStaleCleanup, jobs, intervalTiming(10*time.Minute), false, d.importLogCleanup))
+	register(lightClusterTask(taskGDPRArtifacts, jobs, intervalTiming(5*time.Minute), false, d.gdprArtifacts))
 
 	// Local export and import files live in each instance's temp dir: every
 	// instance cleans up its own.
 	register(tasks.Definition{
 		Key:           taskLocalTransferFiles,
+		Work:          jobs,
 		Scope:         tasks.ScopeSystem,
 		Locality:      tasks.Instance,
 		Hidden:        true,
@@ -441,9 +448,9 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 		Run:           runOnly(d.localTransferFiles),
 	})
 
-	register(lightClusterTask(taskTokenCleanup, dailyTiming("03:30"), true, d.tokenCleanup))
+	register(lightClusterTask(taskTokenCleanup, cleanup, dailyTiming("03:30"), true, d.tokenCleanup))
 
-	purge := lightClusterTask(taskPurgeDeletedUsers, dailyTiming("03:40"), true, d.purgeDeletedUsers)
+	purge := lightClusterTask(taskPurgeDeletedUsers, removal, dailyTiming("03:40"), true, d.purgeDeletedUsers)
 	purge.MaxRuntime = heavyMaintenanceMaxRuntime
 	if d.purgeNeedsLibrary {
 		purge.NeedsVolumes = []string{tasks.VolumeLibrary}
@@ -453,7 +460,7 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	// A missing index on the large OSM tables is built concurrently with no
 	// statement timeout; on a big import that takes hours. The run therefore
 	// has no time limit, as the index build before it had none.
-	indexes := lightClusterTask(taskOSMRequiredIndexes, dailyTiming("04:00"), true, d.osmIndexes)
+	indexes := lightClusterTask(taskOSMRequiredIndexes, maps, dailyTiming("04:00"), true, d.osmIndexes)
 	indexes.Run = runWithoutLimit(d.osmIndexes)
 	indexes.BuildCapabilities = []string{capabilities.KeyOSMImport}
 	indexes.Retry = []time.Duration{osmIndexRetry}
@@ -463,7 +470,7 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	}
 	register(indexes)
 
-	retention := lightClusterTask(taskJobRetention, dailyTiming("04:30"), false, d.jobRetention)
+	retention := lightClusterTask(taskJobRetention, jobs, dailyTiming("04:30"), false, d.jobRetention)
 	if !d.jobRetentionEnabled {
 		retention.Enabled = func() (bool, string) { return false, reasonJobRetentionDisabled }
 		retention.DisabledCode = "job_retention_off"
@@ -471,7 +478,7 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	register(retention)
 
 	if d.shadowfsReconcile != nil {
-		reconcile := lightClusterTask(taskShadowfsReconcile, dailyTiming("05:00"), true, d.shadowfsReconcile)
+		reconcile := lightClusterTask(taskShadowfsReconcile, upkeep, dailyTiming("05:00"), true, d.shadowfsReconcile)
 		reconcile.MaxRuntime = heavyMaintenanceMaxRuntime
 		reconcile.NeedsVolumes = []string{tasks.VolumeLibrary}
 		register(reconcile)
@@ -480,14 +487,14 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	// The readiness reconcile also runs shortly after every start, as the
 	// former loop did after its start delay.
 	if d.readinessReconcile != nil {
-		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), true, d.readinessReconcile)
+		readiness := lightClusterTask(taskReadinessReconcile, upkeep, intervalTiming(d.readinessInterval), true, d.readinessReconcile)
 		readiness.Builtin.TimingFromConfig = true
 		register(readiness)
 	}
 
-	register(lightClusterTask(taskDeviceOrphanCleanup, weeklyTiming(isoSunday, "05:30"), false, d.deviceOrphanCleanup))
-	register(lightClusterTask(taskIdempotencyKeys, intervalTiming(time.Hour), false, d.idempotencyKeys))
-	register(lightClusterTask(taskAgentRateLimits, intervalTiming(time.Hour), false, d.agentRateLimits))
+	register(lightClusterTask(taskDeviceOrphanCleanup, upkeep, weeklyTiming(isoSunday, "05:30"), false, d.deviceOrphanCleanup))
+	register(lightClusterTask(taskIdempotencyKeys, cleanup, intervalTiming(time.Hour), false, d.idempotencyKeys))
+	register(lightClusterTask(taskAgentRateLimits, cleanup, intervalTiming(time.Hour), false, d.agentRateLimits))
 }
 
 // validateMaintenanceDeps reports a missing body of an always-registered task

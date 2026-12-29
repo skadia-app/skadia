@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -82,6 +83,9 @@ func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
 	var got []string
 	for _, def := range cat.All() {
 		got = append(got, def.Key)
+		if origin := def.Origin(); origin.Purpose == "" || (origin.Source != dbaccount.WorkRow && origin.Source != dbaccount.Instance) {
+			t.Errorf("%s: missing maintenance origin", def.Key)
+		}
 	}
 	var keys []string
 	for k := range wants {

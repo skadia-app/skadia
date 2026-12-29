@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -102,7 +103,7 @@ func (db *DB) UpsertDeveloperFieldDefs(ctx context.Context, defs []model.Develop
 		)
 	}
 
-	br := db.Pool.SendBatch(ctx, batch)
+	br := db.Pool.SendBatch(dbaccount.System(ctx, dbaccount.Common), batch)
 	defer br.Close()
 
 	for range defs {

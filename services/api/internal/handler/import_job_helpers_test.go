@@ -71,7 +71,7 @@ func TestMakeProgressCallbacksPreservesCurrentTotal(t *testing.T) {
 		},
 	}
 
-	onProgress, _ := makeProgressCallbacks(cb, "test import", "job-1")
+	onProgress, _ := makeProgressCallbacks(t.Context(), cb, "test import", "job-1")
 	onProgress(3, 10, "activities: 3/10")
 	onProgress(2, 5, "privacy_zones")
 	onProgress(4, 8, "")

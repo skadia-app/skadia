@@ -93,7 +93,7 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.ValidateParams == nil || def.Run == nil {
 		t.Fatal("ValidateParams or Run missing")
 	}
-	if vols, err := def.VolumesFn(context.Background()); err != nil || vols != nil {
+	if vols, err := def.VolumesFn(context.Background(), nil); err != nil || vols != nil {
 		t.Fatalf("volumes without storage config = %v %v", vols, err)
 	}
 	// The catalogue accepts it.
@@ -146,7 +146,7 @@ func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
 		if def.NeedsVolumes != nil || def.VolumesFn == nil {
 			t.Fatalf("%s: the volumes must be decided at claim", tc.name)
 		}
-		got, err := def.VolumesFn(context.Background())
+		got, err := def.VolumesFn(context.Background(), nil)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: volumes = %v %v, want %v", tc.name, got, err, tc.want)
 		}
@@ -167,7 +167,7 @@ func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
 	dir := t.TempDir()
 	g := &routing.GraphManager{}
 	def := (&Handler{Config: objectStore, GraphManager: g}).RecomputeTaskDefinition()
-	if got, err := def.VolumesFn(context.Background()); err != nil || len(got) != 0 {
+	if got, err := def.VolumesFn(context.Background(), nil); err != nil || len(got) != 0 {
 		t.Fatalf("before tiles: %v %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "tile_0_0.bin"), nil, 0o600); err != nil {
@@ -176,7 +176,7 @@ func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
 	if _, err := g.Reload(dir, 1<<20); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := def.VolumesFn(context.Background()); err != nil || !slices.Equal(got, []string{tasks.VolumeRouting}) {
+	if got, err := def.VolumesFn(context.Background(), nil); err != nil || !slices.Equal(got, []string{tasks.VolumeRouting}) {
 		t.Fatalf("after tiles appeared: %v %v", got, err)
 	}
 }

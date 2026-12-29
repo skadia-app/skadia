@@ -362,7 +362,7 @@ func New(pool *pgxpool.Pool, cfg Config, hooks Hooks) (*Engine, error) {
 		cfg.Now = time.Now
 	}
 	cfg.Timing.applyDefaults()
-	loopsCtx, loopsCancel := context.WithCancelCause(context.Background())
+	loopsCtx, loopsCancel := context.WithCancelCause(dbaccount.System(context.Background(), dbaccount.Jobs))
 	hbCtx, hbCancel := context.WithCancel(context.Background())
 	e := &Engine{
 		pool:          pool,
@@ -741,11 +741,18 @@ var ErrNoEngine = errors.New("tasks: no engine installed")
 // set (cancellable, ownership-checked). Without an engine it falls back to
 // shutdown.Go.
 func GoJob(jobID string, fn func(ctx context.Context)) {
+	GoJobContext(context.Background(), jobID, fn)
+}
+
+// GoJobContext keeps the initiating identity with or without a local engine.
+// Only the worker controls cancellation after registration.
+func GoJobContext(parent context.Context, jobID string, fn func(context.Context)) {
+	run := func(worker context.Context) { fn(dbaccount.InheritWork(worker, parent)) }
 	if e := defaultEngine.Load(); e != nil {
-		e.GoJob(jobID, fn)
+		e.GoJob(jobID, run)
 		return
 	}
-	shutdown.Go(jobID, fn)
+	shutdown.Go(jobID, run)
 }
 
 // RequestRun requests a run of the built-in schedule builtinKey through the

@@ -329,7 +329,7 @@ func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	job := automation.RuleApplication{UserID: userID, JobID: id, IDs: ids, Rules: active, Options: opts, Reconciler: h.activitySync()}
-	job.Start()
+	h.goLegacyJob(r.Context(), id, kind, userID, job.Run)
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "apply rules started", "job_id": id})
 }
 

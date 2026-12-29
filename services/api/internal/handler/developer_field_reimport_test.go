@@ -23,6 +23,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -594,6 +595,7 @@ func (f reimportFixture) completedAt(t *testing.T) *time.Time {
 // Requires TEST_DATABASE_URL to be set.
 func TestRunDeveloperFieldReimport_Pass(t *testing.T) {
 	f := newReimportFixture(t)
+	f.h.DB.Pool, f.h.DB.Accounts = strict.Open(t)
 	ctx := context.Background()
 	logs, filter := f.runFixture(t)
 
@@ -732,4 +734,23 @@ func TestRunDeveloperFieldReimport_NotRecorded(t *testing.T) {
 			t.Error("pass recorded although every candidate failed for the same reason")
 		}
 	})
+}
+
+func TestRunDeveloperFieldReimport_ColumnFailureKeepsMarker(t *testing.T) {
+	f := newReimportFixture(t)
+	f.h.DB.Pool, f.h.DB.Accounts = strict.Open(t, testdb.FailQueries("WITH possibly_raw AS"))
+	logs, filter := f.runFixture(t)
+	id := f.activity(t, activityOpts{file: f.tempFile(t, 3302)}, storedRow{Offset: 0, Fields: f.tempJSON("3302")})
+	if err := f.h.runDeveloperFieldReimport(t.Context(), filter); err != nil {
+		t.Fatal(err)
+	}
+	if !logs.contains("column backfill incomplete", "failed_users=1") || logs.contains("developer field reimport complete") {
+		t.Fatal(logs)
+	}
+	if rows := f.rows(t, id); len(rows) != 1 || rows[0].Format != "1" || f.completedAt(t) == nil {
+		t.Fatal("missing format or completion marker", rows)
+	}
+	if calls := f.inval.CallsCopy(); len(calls) != 1 || calls[0] != f.userID {
+		t.Fatal(calls)
+	}
 }

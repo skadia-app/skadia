@@ -159,7 +159,7 @@ func (e *Engine) GoJob(jobID string, fn func(ctx context.Context)) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	j := &localJob{id: jobID, cancel: cancel}
 	e.addJob(j)
-	uctx, ucancel := e.stmtCtx(context.Background())
+	uctx, ucancel := e.stmtCtx(dbaccount.System(context.Background(), dbaccount.Jobs))
 	if _, err := e.pool.Exec(uctx,
 		`UPDATE background_jobs SET cancellable = true WHERE id = $1::uuid AND status = 'running'`, jobID); err != nil {
 		slog.Warn("tasks: could not mark job cancellable", "job_id", jobID, "error", err)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // completeJobAttempts, completeJobTimeout and completeJobPause bound
@@ -38,11 +39,11 @@ func completeJob(db jobCompleter, pause time.Duration, jobID string, failed bool
 		if attempt > 1 {
 			time.Sleep(pause)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), completeJobTimeout)
+		ctx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), completeJobTimeout)
 		err = db.CompleteBackgroundJobWithOptions(ctx, jobID, failed, errText, opts)
 		cancel()
-		if err == nil {
-			return nil
+		if err == nil || dbaccount.Refused(err) {
+			return err
 		}
 	}
 	return err

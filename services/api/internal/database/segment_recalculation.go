@@ -585,9 +585,10 @@ func lockSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, claim Se
 		WHERE ra.run_id = $1
 		  AND ra.activity_id = $2
 		  AND ra.claim_token = $3::uuid
+		  AND (NOT $4 OR (r.segment_id::text = $5 AND ra.user_id::text = $6))
 		  AND ra.status = 'running'
 		FOR NO KEY UPDATE OF r, ra
-	`, claim.RunID, claim.ActivityID, claim.ClaimToken).Scan(&unfinished)
+	`, claim.RunID, claim.ActivityID, claim.ClaimToken, dbaccount.Bound(tx), claim.SegmentID, claim.UserID).Scan(&unfinished)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("%w: stale segment recalculation activity claim", ErrSegmentValidation)
 	}

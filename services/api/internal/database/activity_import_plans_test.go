@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -306,4 +307,35 @@ func TestActivityImportPlansWarmConnection(t *testing.T) {
 	}
 	testdb.SetRequestAccount(t, after.tx, id)
 	checkImportPlan(t, "warm distribution", before, execute(after))
+}
+
+func TestActivityImportStatisticsBound(t *testing.T) {
+	db := strictDB(t)
+	db.workerID = "statistics"
+	ctx := dbaccount.System(t.Context(), dbaccount.Upkeep)
+	for _, shutdown := range []bool{false, true} {
+		var start time.Time
+		if err := db.Pool.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&start); err != nil {
+			t.Fatal(err)
+		}
+		db.ActivityImported()
+		if shutdown {
+			db.activityStats.close(db.refreshActivityStatistics)
+		}
+		// A successful command tag alone does not prove a table was analyzed.
+		deadline := time.Now().Add(statisticsTimeout)
+		for {
+			var n int
+			err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_all_tables WHERE schemaname='public'
+			AND relname IN ('activities','activity_fusion_memberships','recording_groups','recording_group_members')
+			AND last_analyze > $1`, start).Scan(&n)
+			if err != nil || time.Now().After(deadline) {
+				t.Fatalf("shutdown=%t: %d tables analyzed, want 4: %v", shutdown, n, err)
+			}
+			if n == 4 {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 }

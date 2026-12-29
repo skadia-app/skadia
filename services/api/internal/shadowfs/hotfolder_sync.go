@@ -87,7 +87,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 			retry = append(retry, id)
 			continue
 		}
-		wm.startEligibleUserLocked(ctx, db, id)
+		wm.startEligibleUserLocked(dbaccount.As(ctx, id), db, id)
 	}
 	wm.mu.Unlock()
 
@@ -97,7 +97,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 		if ctx.Err() != nil {
 			break
 		}
-		wm.syncUser(ctx, db, id)
+		wm.syncUser(dbaccount.As(ctx, id), db, id)
 	}
 }
 

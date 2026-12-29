@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -82,10 +84,8 @@ func (h *Handler) DataExport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusTooManyRequests, map[string]string{"error": "export_already_running"})
 		return
 	}
-	var serverCount int
-	if err := tx.QueryRow(ctx,
-		`SELECT COUNT(*) FROM background_jobs WHERE job_type = 'gdpr_export' AND status IN ('queued','running')`,
-	).Scan(&serverCount); err != nil {
+	serverCount, err := transferCount(ctx, tx, "gdpr_export", false)
+	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
@@ -133,7 +133,7 @@ func (h *Handler) DataExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.runExportJob(h.shutdownCtx, jobID, userID)
+	go h.runExportJob(dbaccount.InheritWork(h.shutdownCtx, ctx), jobID, userID)
 
 	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "data_export_requested",
 		middleware.ClientIP(r), r.UserAgent(), nil)

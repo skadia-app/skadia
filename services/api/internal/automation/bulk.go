@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -29,17 +30,30 @@ type RuleApplication struct {
 
 func (job RuleApplication) Start() {
 	tasks.GoJob(job.JobID, func(ctx context.Context) {
-		err := job.run(ctx)
-		reason := tasks.LegacyJobErrorText(ctx, err)
-		finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := job.Reconciler.DB.CompleteBackgroundJob(finish, job.JobID, reason != "", reason); err != nil {
-			slog.Error("finish rule application", "job_id", job.JobID, "error", err)
-		}
+		job.finish(ctx, ctx, job.run(ctx))
 	})
 }
 
-func (job RuleApplication) run(ctx context.Context) (result error) {
+// Run executes a job already registered by the request handler.
+func (job RuleApplication) Run(ctx context.Context) {
+	control := dbaccount.System(ctx, dbaccount.Jobs)
+	job.finish(ctx, control, job.runWithProgress(ctx, control))
+}
+
+func (job RuleApplication) finish(ctx, control context.Context, err error) {
+	reason := tasks.LegacyJobErrorText(ctx, err)
+	finish, cancel := context.WithTimeout(context.WithoutCancel(control), 5*time.Second)
+	defer cancel()
+	if err := job.Reconciler.DB.CompleteBackgroundJob(finish, job.JobID, reason != "", reason); err != nil {
+		slog.Error("finish rule application", "job_id", job.JobID, "error", err)
+	}
+}
+
+func (job RuleApplication) run(ctx context.Context) error {
+	return job.runWithProgress(ctx, ctx)
+}
+
+func (job RuleApplication) runWithProgress(ctx, control context.Context) (result error) {
 	db := job.Reconciler.DB
 	stats := make(map[string]*ruleStats, len(job.Rules))
 	eligible := make([]model.AutomationRule, 0, len(job.Rules))
@@ -66,7 +80,7 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 		if result == nil && ctx.Err() == nil {
 			return
 		}
-		finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		for _, rule := range job.Rules {
 			if s := stats[rule.ID]; s.applied > 0 {
@@ -125,7 +139,7 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 			}
 			done++
 			if done%50 == 0 || done == len(job.IDs) {
-				if err := db.UpdateBackgroundJobProgress(ctx, job.JobID, int64(done)); err != nil {
+				if err := db.UpdateBackgroundJobProgress(control, job.JobID, int64(done)); err != nil {
 					return err
 				}
 			}

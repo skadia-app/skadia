@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -29,7 +30,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
@@ -353,7 +353,9 @@ func (h *Handler) PatchActivityPhotoLocation(w http.ResponseWriter, r *http.Requ
 
 	// ShadowFS: write .meta companion when position was manually set.
 	if req.LocationSource == "manual" && photo.FileID != nil && *photo.FileID != "" {
-		h.writePhotoMetaSidecar(r.Context(), userID, *photo.FileID, req)
+		if err := h.writePhotoMetaSidecar(r.Context(), userID, *photo.FileID, req); err != nil {
+			slog.Warn("photo meta sidecar: write failed", "file_id", *photo.FileID, "error", err)
+		}
 	}
 
 	setPhotoURLs(&photo)
@@ -363,7 +365,7 @@ func (h *Handler) PatchActivityPhotoLocation(w http.ResponseWriter, r *http.Requ
 // writePhotoMetaSidecar writes a .meta companion alongside the photo file.
 // Uses PutCompanion (no own user_files entry — tracked via has_sidecar on the photo's
 // user_files row). The original photo file remains untouched.
-func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID string, req patchPhotoLocationRequest) {
+func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID string, req patchPhotoLocationRequest) error {
 	type metaSidecar struct {
 		Lat            *float64   `json:"lat"`
 		Lng            *float64   `json:"lng"`
@@ -381,17 +383,10 @@ func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID stri
 	}
 
 	sidecarBytes, err := json.Marshal(meta)
-	if err != nil {
-		slog.Error("photo meta sidecar: marshal failed", "error", err)
-		return
+	if err != nil || h.ShadowFS == nil {
+		return err
 	}
-
-	if h.ShadowFS != nil {
-		if putErr := h.ShadowFS.PutCompanion(ctx, userID, fileID, ".meta", sidecarBytes); putErr != nil {
-			slog.Warn("photo meta sidecar: PutCompanion failed", "file_id", fileID, "error", putErr)
-		}
-	}
-
+	return h.ShadowFS.PutCompanion(ctx, userID, fileID, ".meta", sidecarBytes)
 }
 
 func (h *Handler) StreamActivityPhotoPreview(w http.ResponseWriter, r *http.Request) {
@@ -468,13 +463,13 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	shutdown.Go("photo-previews-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-previews-recompute", jobID, "photo_preview_recompute", userID, func(ctx context.Context) {
 		fixed := int64(0)
 		for i, photo := range photos {
 			if ctx.Err() != nil {
 				break
 			}
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 
 			// Skip if preview already exists in ShadowFS.
 			var exists bool
@@ -516,23 +511,14 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
 			}
 
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "preview",
-				ContentType: "image/jpeg",
-				FileName:    hash + "_preview.jpg",
-				SizeBytes:   int64(len(previewData)),
-				FileHash:    hash + "_preview",
-				ParentType:  new("photo"),
-				ParentID:    new(photo.ID),
-			}, bytes.NewReader(previewData))
+			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "preview", previewData), bytes.NewReader(previewData))
 			if putErr != nil {
 				slog.Warn("recompute previews: put preview failed", "photo_id", photo.ID, "err", putErr)
 				continue
 			}
 			fixed++
 		}
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 		slog.Info("recompute previews done", "fixed", fixed, "total", len(photos))
 	})
 
@@ -566,13 +552,13 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	shutdown.Go("photo-thumbs-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-thumbs-recompute", jobID, "photo_thumb_recompute", userID, func(ctx context.Context) {
 		fixed := int64(0)
 		for i, photo := range photos {
 			if ctx.Err() != nil {
 				break
 			}
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(i+1))
 
 			// Skip if thumb already exists in ShadowFS.
 			var exists bool
@@ -614,23 +600,14 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 				hash = fmt.Sprintf("%x", sha256.Sum256(origData))
 			}
 
-			_, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "thumb",
-				ContentType: "image/jpeg",
-				FileName:    hash + "_thumb.jpg",
-				SizeBytes:   int64(len(thumbData)),
-				FileHash:    hash + "_thumb",
-				ParentType:  new("photo"),
-				ParentID:    new(photo.ID),
-			}, bytes.NewReader(thumbData))
+			_, putErr := h.ShadowFS.Put(ctx, shadowfs.PhotoDerivative(userID, photo.ID, hash, "thumb", thumbData), bytes.NewReader(thumbData))
 			if putErr != nil {
 				slog.Warn("recompute thumbs: put thumb failed", "photo_id", photo.ID, "err", putErr)
 				continue
 			}
 			fixed++
 		}
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, false, "")
 		slog.Info("recompute thumbs done", "fixed", fixed, "total", len(photos))
 	})
 
@@ -669,7 +646,7 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	shutdown.Go("photo-embeddings-recompute", func(ctx context.Context) {
+	h.goLocalJob(r.Context(), "photo-embeddings-recompute", jobID, "photo_embed_backfill", userID, func(ctx context.Context) {
 		published := int64(0)
 		anyFailed := false
 
@@ -691,10 +668,10 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			published++
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, published)
+			_ = h.DB.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, published)
 		}
 
-		_ = h.DB.CompleteBackgroundJob(ctx, jobID, anyFailed, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, anyFailed, "")
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{

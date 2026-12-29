@@ -24,11 +24,7 @@ func (db *DB) InsertRecordingSportJob(ctx context.Context, userID string) (bool,
 // The periodic sweep also picks up changes committed by other processes,
 // cascading deletes and imports that did not start a job.
 func (db *DB) EnsureRecordingSportJobs(ctx context.Context) (int, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "(SELECT g.user_id"+dueRecordingSports+")", "TRUE", JobTypeRecordingGroupSports)
-	if err != nil {
-		return 0, err
-	}
-	return startUserJobs(users, func(id string) (bool, error) { return db.InsertRecordingSportJob(ctx, id) })
+	return db.startUserJobs(ctx, "SELECT g.user_id"+dueRecordingSports, JobTypeRecordingGroupSports)
 }
 
 func (db *DB) startRecordingSportJob(ctx context.Context, userID string) {

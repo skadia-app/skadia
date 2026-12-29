@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -569,12 +570,14 @@ func markApplied(ctx context.Context, tx pgx.Tx, jobID string) error {
 	if _, err := uuid.Parse(jobID); err != nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `
+	return dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(ctx context.Context) error {
+		if _, err := tx.Exec(ctx, `
 		UPDATE background_jobs SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, true)
 		 WHERE id = $1::uuid`, jobID, appliedMarker); err != nil {
-		return fmt.Errorf("mark the planned change applied: %w", err)
-	}
-	return nil
+			return fmt.Errorf("mark the planned change applied: %w", err)
+		}
+		return nil
+	})
 }
 
 // refuse ends the run of a change the rules refused (err): it sets the

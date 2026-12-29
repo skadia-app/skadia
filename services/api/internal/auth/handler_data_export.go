@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 )
@@ -59,7 +61,7 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return fmt.Errorf("set export rls context: %w", err)
 	}
 
@@ -106,7 +108,7 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 	storageWritten := false
 	defer func() {
 		if !keepArtifacts && storageWritten && h.ArtifactStore != nil {
-			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID); cleanupErr != nil {
+			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.WithoutCancel(ctx), userID, jobID); cleanupErr != nil {
 				retErr = wrapUnpublishedExportCleanupError(retErr, cleanupErr)
 			}
 		}

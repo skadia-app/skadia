@@ -75,18 +75,15 @@ func TestCompressionJobSettings(t *testing.T) {
 	}
 	h := &Handler{DB: db, Settings: settings.NewSettingsStore(db, nil, "local")}
 	admin := dbaccount.System(ctx, dbaccount.Admin)
-	for _, step := range []struct {
-		run  func(string)
-		want string
-	}{{h.enableCompression, "true"}, {h.disableCompression, "false"}} {
+	for _, want := range []string{"true", "false"} {
 		id := uuid.NewString()
-		if _, err = db.Pool.Exec(admin, `INSERT INTO background_jobs(id,user_id,job_type,status) VALUES($1,'system','test_compression','running')`, id); err != nil {
+		if _, err = db.Pool.Exec(admin, `INSERT INTO background_jobs(id,user_id,job_type,status) VALUES($1,'system','compression_toggle','running')`, id); err != nil {
 			t.Fatal(err)
 		}
-		step.run(id)
+		h.runCompression(id, want == "true")
 		var status string
-		if err = db.Pool.QueryRow(admin, "SELECT status FROM background_jobs WHERE id=$1", id).Scan(&status); err != nil || status != "completed" || h.Settings.Get("timescale.compression").Value != step.want || db.Accounts.Reports() != 0 {
-			t.Fatal(status, step.want, db.Accounts.ReportCounts(), err)
+		if err = db.Pool.QueryRow(admin, "SELECT status FROM background_jobs WHERE id=$1", id).Scan(&status); err != nil || status != "completed" || h.Settings.Get("timescale.compression").Value != want || db.Accounts.Reports() != 0 {
+			t.Fatal(status, want, db.Accounts.ReportCounts(), err)
 		}
 	}
 }

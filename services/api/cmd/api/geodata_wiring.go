@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
@@ -337,9 +338,13 @@ func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.
 // geodata.rebuild_derived, geodata.segment_format, geodata.change_area and,
 // with a builder, geodata.offline_map; all stay disabled until the existing installation
 // was adopted.
-func registerGeodataTasks(register func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
+func registerGeodataTasks(add func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
 	reb *geodata.DerivedRebuilder, fmtr *geodata.SegmentFormatter, chg *geodata.AreaChanger,
 	off *geodata.OfflineBuilder, gate *geodata.AdoptionGate) {
+	register := func(def tasks.Definition) {
+		def.Work = dbaccount.WorkOrigin{Source: dbaccount.Instance, Purpose: dbaccount.Maps}
+		add(def)
+	}
 	register(geodata.ReconcileDefinition(rec, gate))
 	register(geodata.RefreshDefinition(ref, gate))
 	register(geodata.RebuildDerivedDefinition(reb, gate))

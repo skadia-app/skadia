@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
@@ -106,6 +107,9 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s not registered", key)
 		}
+		if o := def.Origin(); o.Source != dbaccount.Instance || o.Purpose != dbaccount.Maps {
+			t.Fatalf("%s: incorrect map origin", key)
+		}
 		if def.Enabled == nil {
 			t.Fatalf("%s has no adoption gate", key)
 		}
@@ -134,7 +138,7 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	if sfd.Resource != tasks.ResourceGeodata || sfd.Builtin == nil || !sfd.Builtin.Required || !sfd.DiskGuard {
 		t.Errorf("segment_format definition = resource %q, builtin %+v, disk guard %v", sfd.Resource, sfd.Builtin, sfd.DiskGuard)
 	}
-	if vs, err := sfd.VolumesFn(t.Context()); err != nil || !slices.Contains(vs, tasks.VolumeBRouter) {
+	if vs, err := sfd.VolumesFn(t.Context(), nil); err != nil || !slices.Contains(vs, tasks.VolumeBRouter) {
 		t.Errorf("segment_format volumes = %v, %v", vs, err)
 	}
 

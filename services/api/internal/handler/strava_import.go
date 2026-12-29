@@ -37,6 +37,7 @@ func (h *Handler) buildStravaRegistry() *strava.ImportRegistry {
 func (h *Handler) stravaJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
 		label:                "strava",
+		kind:                 "strava_import",
 		createJob:            h.DB.CreateStravaImportJob,
 		failJob:              h.DB.FailStravaImportJob,
 		completeJob:          h.DB.CompleteStravaImportJob,
@@ -76,7 +77,7 @@ func (h *Handler) StartStravaImport(w http.ResponseWriter, r *http.Request) {
 	h.startImportAsync(w, r, start.userID, start.sourcePath, start.isTemp, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &strava.DirSource{DirSource: source}
-			params := newImportParams[strava.ExportSource](h, cb, "strava import", start.userID, jobID, src)
+			params := newImportParams[strava.ExportSource](ctx, h, cb, "strava import", start.userID, jobID, src)
 			params.Options = start.options
 			report, err := h.buildStravaRegistry().RunModules(ctx, start.modules, params)
 			cb.finish(ctx, jobID, report, err)
@@ -105,7 +106,7 @@ func (h *Handler) UploadStravaZIP(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &strava.DirSource{DirSource: source}
 			modules := availableModules(h.buildStravaRegistry().Detect(src))
-			params := newImportParams[strava.ExportSource](h, cb, "strava import (zip)", userID, jobID, src)
+			params := newImportParams[strava.ExportSource](ctx, h, cb, "strava import (zip)", userID, jobID, src)
 			report, err := h.buildStravaRegistry().RunModules(ctx, modules, params)
 			cb.finish(ctx, jobID, report, err)
 		},

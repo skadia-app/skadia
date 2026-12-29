@@ -197,9 +197,18 @@ func waitForRecalcLock(ctx context.Context, tick <-chan time.Time, try func(cont
 	}
 }
 
+// RecalculateUploadedActivity resolves the subject of an upload before taking
+// its account lock. Redelivery uses the current stored activity.
+func (s *Service) RecalculateUploadedActivity(ctx context.Context, activityID, userID string) error {
+	ctx, err := s.DB.ActivityWork(ctx, activityID, userID)
+	if err != nil {
+		return err
+	}
+	return s.RecalculatePMC(ctx, userID, time.Now())
+}
+
 // RecalculatePMC recalculates PMC (combined + per-sport) from the user's earliest activity
-// up to 90 days from now, and clears it when the user has no activities. This satisfies
-// the event.ActivityHandler interface.
+// up to 90 days from now, and clears it when the user has no activities.
 //
 // Recalculations of a user run one after another. A nil result means the
 // stored curve covers every change committed before the call.

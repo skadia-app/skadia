@@ -243,7 +243,8 @@ func (e *Engine) runInstanceWithRecorder(ctx context.Context, def *Definition, r
 		t := time.AfterFunc(def.MaxRuntime, func() { cancel(ErrCauseTimeout) })
 		defer t.Stop()
 	}
-	err, panicked := safeRun(rctx, def, RunContext{UserID: SystemUserID, TriggeredBy: TriggerSchedule, Reporter: noopReporter{}, Params: []byte("{}")})
+	run := claimedRun{def: def, accounts: e.cfg.Accounts, scope: ScopeSystem, userID: SystemUserID, triggeredBy: TriggerSchedule, params: []byte("{}")}
+	err, panicked := run.run(rctx, noopReporter{})
 	if err == nil || ctx.Err() != nil {
 		return
 	}

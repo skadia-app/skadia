@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -496,27 +497,46 @@ func (db *DB) DeleteHWDevice(ctx context.Context, userID, id string) (bool, erro
 // since); the foreign key clears that reference, so those activities are
 // queued for a re-check in the same transaction, as DeleteHWDevice does.
 func (db *DB) DeleteOrphanDevices(ctx context.Context) (int64, error) {
+	var deleted int64
+	err := db.forSelectedUsers(ctx, dbaccount.Upkeep, "SELECT d.user_id"+orphanDevices, func(account context.Context, owner string) error {
+		n, err := db.deleteUserOrphans(account, owner)
+		deleted += n
+		return err
+	})
+	return deleted, err
+}
+
+const orphanDevices = ` FROM devices d
+		WHERE NOT EXISTS (SELECT 1 FROM activities a WHERE a.recording_device_id = d.id)
+		  AND NOT EXISTS (SELECT 1 FROM activity_sensors s WHERE s.device_id = d.id)`
+
+func (db *DB) deleteUserOrphans(ctx context.Context, owner string) (int64, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("delete orphan devices: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// The row locks keep a concurrent writer from linking a device between
-	// the selection and the delete (its foreign key check waits, then
-	// fails on the deleted row).
-	rows, err := tx.Query(ctx, `
-		SELECT d.id::text FROM devices d
-		WHERE NOT EXISTS (SELECT 1 FROM activities a WHERE a.recording_device_id = d.id)
-		  AND NOT EXISTS (SELECT 1 FROM activity_sensors s WHERE s.device_id = d.id)
-		ORDER BY d.id
-		FOR UPDATE OF d`)
+	// Lock in device order, then check all references in a fresh snapshot:
+	// a writer may have committed while the lock was waiting.
+	rows, err := tx.Query(ctx, "SELECT d.id"+orphanDevices+" AND d.user_id=$1 ORDER BY d.id FOR UPDATE OF d", owner)
 	if err != nil {
-		return 0, fmt.Errorf("delete orphan devices: select: %w", err)
+		return 0, err
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return 0, fmt.Errorf("delete orphan devices: select: %w", err)
+		return 0, err
+	}
+	err = dbaccount.InSystem(ctx, tx, dbaccount.Upkeep, func(ctx context.Context) error {
+		rows, err := tx.Query(ctx, "SELECT d.id"+orphanDevices+" AND d.id=ANY($1::uuid[]) AND d.user_id=$2", ids, owner)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices: recheck: %w", err)
 	}
 	if len(ids) == 0 {
 		return 0, nil

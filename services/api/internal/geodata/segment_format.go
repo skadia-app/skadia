@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -89,8 +91,8 @@ func SegmentFormatDefinition(f *SegmentFormatter, gate *AdoptionGate) tasks.Defi
 		Scope:    tasks.ScopeSystem,
 		Locality: tasks.Cluster,
 		Resource: tasks.ResourceGeodata,
-		VolumesFn: func(ctx context.Context) ([]string, error) {
-			vs, err := AreaVolumes(ctx, f.cfg.DB)
+		VolumesFn: func(ctx context.Context, tx pgx.Tx) ([]string, error) {
+			vs, err := areaVolumeLookup(ctx, tx, f.cfg.DB)
 			if err != nil || slices.Contains(vs, tasks.VolumeBRouter) {
 				return vs, err
 			}

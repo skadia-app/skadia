@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -105,7 +106,12 @@ func (h *Handler) writeUserFileSettings(ctx context.Context, userID string, enab
 		if err := settings.LockStoredShared(ctx, tx); err != nil {
 			return err
 		}
-		mode, err := settings.StoredHotfolderMode(ctx, tx)
+		var mode string
+		err := dbaccount.InSystem(ctx, tx, dbaccount.Settings, func(ctx context.Context) error {
+			var err error
+			mode, err = settings.StoredHotfolderMode(ctx, tx)
+			return err
+		})
 		if err != nil {
 			return err
 		}
