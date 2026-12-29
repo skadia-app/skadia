@@ -31,3 +31,34 @@ export function onCameraMoved(map: MapLibreMap, moved: (camera: Camera) => void)
     map.off('zoomend', check)
   }
 }
+
+// An empty set still protects the last temporary position until a new
+// interaction starts. Delayed fits, style restoration and resize do not count.
+const temporary = new WeakMap<MapLibreMap, Set<symbol>>()
+
+/** Acquire before fitting a temporary overlay. Release only when it is removed. */
+export function holdCamera(map: MapLibreMap): () => void {
+  const holds = temporary.get(map) ?? new Set<symbol>()
+  const key = Symbol()
+  holds.add(key)
+  temporary.set(map, holds)
+  return () => {
+    holds.delete(key)
+  }
+}
+
+/** Filter the preference writer only. Geographic data still follows every move. */
+export function onPersistentCameraMoved(map: MapLibreMap, moved: (camera: Camera) => void): () => void {
+  const start = (event: { originalEvent?: Event }) => {
+    if (temporary.get(map)?.size !== 0 || !event?.originalEvent || event.originalEvent.type === 'resize') return
+    temporary.delete(map)
+  }
+  map.on('movestart', start)
+  const stop = onCameraMoved(map, camera => {
+    if (!temporary.has(map)) moved(camera)
+  })
+  return () => {
+    map.off('movestart', start)
+    stop()
+  }
+}

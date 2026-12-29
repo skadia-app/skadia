@@ -4,7 +4,7 @@ import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 import { keepControlsAboveAttribution } from '@/lib/mapAttribution'
-import { onCameraMoved } from '@/lib/mapCamera'
+import { onPersistentCameraMoved } from '@/lib/mapCamera'
 import { createViewportWriter, type StoredViewport } from '@/lib/mapViewport'
 import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 
@@ -137,7 +137,7 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
     })
 
     const saveViewport = createViewportWriter()
-    onCameraMoved(map, ({ lng, lat, zoom }) => {
+    onPersistentCameraMoved(map, ({ lng, lat, zoom }) => {
       saveViewport({ ...getViewportSnapshot(), center: [lng, lat], zoom })
     })
 
