@@ -42,7 +42,11 @@ export interface CheckpointControlMapFeature {
   required: boolean
 }
 
+export const COURSE_LOCK_REASONS = ['lap', 'checkpoint', 'map_lift', 'from_route', 'read_only'] as const
+
 export interface Segment {
+  course_editable?: boolean
+  course_locked_reason?: (typeof COURSE_LOCK_REASONS)[number]
   state?: string
   versions_read_only?: boolean
   current_version_valid_from_at?: string | null
@@ -456,6 +460,17 @@ export async function fetchSegmentPerformances(segmentId: string): Promise<Segme
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {
   return apiClient<UpdatedSegment>(`/segments/${id}`, { method: 'PUT', body: payload })
+}
+
+export function updateSegmentCourse(
+  id: string,
+  coordinates: [number, number][],
+  payload: Pick<UpdateSegmentPayload, 'state' | 'version_change' | 'privacy_zone_confirmed'>,
+) {
+  return apiClient<UpdatedSegment>(`/segments/${id}/course`, {
+    method: 'PUT',
+    body: { ...payload, geojson_track: JSON.stringify({ type: 'LineString', coordinates }) },
+  })
 }
 
 export async function updateSegmentVersion(

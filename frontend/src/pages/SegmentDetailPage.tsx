@@ -23,6 +23,7 @@ import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
 import { useSegmentVersionHistory } from '@/components/SegmentDetail/useSegmentVersionHistory'
 import { SegmentVersionsSection } from '@/components/SegmentDetail/SegmentVersionsSection'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
+import { CourseEditor } from '@/components/segment-editor/CourseEditor'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import DateRangePicker from '@/components/DateRangePicker'
@@ -56,6 +57,7 @@ export default function SegmentDetailPage() {
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
   const [showLeaderboard, setShowLeaderboard] = useState(false)
+  const [course, setCourse] = useState<Segment | null>(null)
   const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
@@ -161,6 +163,15 @@ export default function SegmentDetailPage() {
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
             >
               <Pencil size={14} /> {t('segmentDetail.actions.edit')}
+            </button>
+          )}
+          {segment.course_editable && me?.user_id === segment.created_by && (
+            <button
+              type="button"
+              onClick={() => setCourse(segment)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+            >
+              <MapIcon size={14} /> {t('segmentEditor.titles.course')}
             </button>
           )}
           {segmentRecomputeAvailable && !isImportedLift(segment) && (
@@ -368,6 +379,7 @@ export default function SegmentDetailPage() {
       />
 
       {/* Edit Modal */}
+      {course && course.id === segment.id && <CourseEditor segment={course} onClose={() => setCourse(null)} />}
       {showEdit && (
         <SegmentEditModal
           segment={segment}

@@ -3,6 +3,7 @@ import {
   MAX_LINE_POINTS,
   nearestPointOnPolyline,
   normalizeLng,
+  type LatLng,
   smoothLine,
   type SmoothLine,
 } from '@/lib/catmull-rom'
@@ -65,13 +66,37 @@ export interface SmoothDrawnLine extends Pick<SmoothLine, 'pointIndex'> {
   coords: LngLat[]
 }
 
-export function smoothDrawnLine(line: DrawnLine): SmoothDrawnLine {
-  const smooth = smoothLine(line.map(p => ({ latLng: [p.lat, p.lng], corner: p.corner })))
+/** Fixed ends are outside the editable points, including their limit and undo history. */
+export interface FixedEnds {
+  from: LngLat
+  to?: LngLat
+}
+
+export function smoothDrawnLine(line: DrawnLine, fixed?: FixedEnds): SmoothDrawnLine {
+  const anchors = line.map(p => ({ latLng: [p.lat, p.lng] as LatLng, corner: p.corner }))
+  const corner = ([lng, lat]: LngLat) => ({ latLng: [lat, lng] as LatLng, corner: true })
+  if (fixed) anchors.unshift(corner(fixed.from))
+  if (fixed?.to) anchors.push(corner(fixed.to))
+  const smooth = smoothLine(anchors)
+  const pointIndex = smooth.pointIndex.slice(fixed ? 1 : 0, line.length + Number(!!fixed))
+  const mapCoords: LngLat[] = smooth.line.map(([lat, lng]) => [lng, lat])
+  const coords: LngLat[] = mapCoords.map(([lng, lat]) => [normalizeLng(lng), lat])
+  // A straight replacement needs just the two cuts. Smoothing may merge
+  // points less than a centimetre apart or shift a longitude by a full turn.
+  if (fixed?.to) {
+    if (!line.length || coords.length === 1) {
+      coords.splice(0, coords.length, fixed.from, fixed.to)
+      mapCoords.splice(0, mapCoords.length, fixed.from, [lngNear(fixed.to[0], fixed.from[0]), fixed.to[1]])
+    } else {
+      coords[coords.length - 1] = fixed.to
+      mapCoords[mapCoords.length - 1] = [lngNear(fixed.to[0], mapCoords.at(-1)![0]), fixed.to[1]]
+    }
+  }
   return {
-    pointIndex: smooth.pointIndex,
-    mapPoints: line.map((p, i) => ({ ...p, lng: lngNear(p.lng, smooth.line[smooth.pointIndex[i]][1]) })),
-    mapCoords: smooth.line.map(([lat, lng]) => [lng, lat]),
-    coords: smooth.line.map(([lat, lng]) => [normalizeLng(lng), lat]),
+    pointIndex,
+    mapPoints: line.map((p, i) => ({ ...p, lng: lngNear(p.lng, mapCoords[pointIndex[i]][0]) })),
+    mapCoords,
+    coords,
   }
 }
 
@@ -80,7 +105,7 @@ export function smoothDrawnLine(line: DrawnLine): SmoothDrawnLine {
  * the copy of the line near `lng`. A map repeats the world, and its own
  * longitudes start again at the 180th meridian.
  */
-export function shiftToCopyNear({ mapCoords }: SmoothDrawnLine, lng: number): number {
+export function shiftToCopyNear({ mapCoords }: Pick<SmoothDrawnLine, 'mapCoords'>, lng: number): number {
   let [west, east] = [Infinity, -Infinity]
   for (const [at] of mapCoords) {
     west = Math.min(west, at)

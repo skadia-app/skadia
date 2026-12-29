@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 
 interface SegmentEditorToolbarProps {
-  mode: SegmentEditorModalProps['mode']
+  mode: SegmentEditorModalProps['mode'] | 'course'
   supportedBase: MapLayer[]
   mapStyle: string
   onSelectStyle: (key: string) => void

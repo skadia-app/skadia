@@ -6560,6 +6560,10 @@
       "noSports": "aucun",
       "course": "Tracé",
       "courseChanged": "modifié",
+      "courseEffect": "Les sorties de tout le monde {{period}} seront réévaluées. Les temps seront absents jusque-là. Certains temps pourront disparaître ou s’ajouter. L’ancien tracé ne sera plus affiché, mais restera dans ton export de données.",
+      "courseFromStart": "depuis le début",
+      "courseSince": "depuis le {{date}}",
+      "courseWrong": "Non, le tracé était imprécis",
       "becomes": "devient",
       "yesSince": "Oui, depuis le",
       "appliesSince": "S’applique depuis le",
@@ -11460,7 +11464,32 @@
       "title": "Détails du segment",
       "close": "Fermer les détails"
     },
+    "course": {
+      "switch": "Changer de repère",
+      "hint": "{{mark}} · Flèches 10 m, avec Maj 100 m",
+      "redraw": "Redessiner",
+      "trim": "Raccourcir",
+      "extend": "Prolonger",
+      "start": "Départ",
+      "end": "Arrivée",
+      "apply": "Appliquer",
+      "center": "Placer un point au centre",
+      "redrawHint": "Trace du premier repère au second. Sans point ajouté, le trait reste droit.",
+      "startHint": "Trace en remontant depuis le départ.",
+      "endHint": "Continue à tracer depuis l’arrivée.",
+      "review": "Vérifie si le revêtement, la difficulté et le profil d’altitude correspondent toujours au tracé.",
+      "conflict": "Ton brouillon est conservé. Le tracé actuel apparaît en pâle en dessous. Vérifie-le et enregistre à nouveau.",
+      "reversed": "Ce tracé est exactement inversé. Utilise « Inverser » dans « Modifier ».",
+      "locked": {
+        "lap": "Tu ne peux pas modifier le tracé d’un circuit.",
+        "checkpoint": "Tu ne peux pas modifier le tracé d’un parcours à points de contrôle.",
+        "map_lift": "Le tracé de cette remontée vient des données cartographiques.",
+        "from_route": "Le tracé est lié à un itinéraire publié.",
+        "read_only": "Les versions de ce segment sont en lecture seule."
+      }
+    },
     "titles": {
+      "course": "Modifier le tracé",
       "track": "Segment depuis la trace",
       "draw": "Dessiner un segment",
       "lap": "Définir un tour",
@@ -11579,6 +11608,7 @@
       "courseLength": "Circuit : {{distance}}"
     },
     "draw": {
+      "clearPiece": "Effacer",
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
       "clear": "Tout supprimer",

@@ -362,6 +362,31 @@ describe('SegmentEditModal', () => {
     fireEvent.click(direction())
   }
 
+  it('fits the change sheet to the keyboard but leaves pinch zoom alone', async () => {
+    const viewport = Object.assign(new EventTarget(), { scale: 1, height: 300, offsetTop: 10 })
+    vi.stubGlobal('visualViewport', viewport)
+    try {
+      mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly))
+      renderModal()
+      fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+      save()
+      const question = await screen.findByRole('dialog', { name: 'Hat sich der Weg verändert?' })
+      const panel = within(question).getByRole('button', { name: 'Zurück' }).parentElement!
+      expect(panel.style.maxHeight).toBe('300px')
+      expect(panel.style.marginBottom).toBe(window.innerHeight - 310 + 'px')
+      viewport.scale = 2
+      viewport.height = 150
+      viewport.dispatchEvent(new Event('resize'))
+      expect(panel.style.maxHeight).toBe('')
+      expect(panel.style.marginBottom).toBe('')
+      viewport.scale = 1
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(panel.style.maxHeight).toBe('150px')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('asks whether the path changed with nothing preselected, supports date/comparable/note, and submits correction or changed_since', async () => {
     // 1. Correction path
     mocks.updateSegment.mockRejectedValueOnce(changeConflict(wayOnly)).mockResolvedValueOnce(segmentFixture())

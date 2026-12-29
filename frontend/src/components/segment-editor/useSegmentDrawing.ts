@@ -10,6 +10,7 @@ import {
   setCorner,
   smoothDrawnLine,
   type DrawnLine,
+  type FixedEnds,
   type Position,
 } from './drawnLine'
 
@@ -24,7 +25,7 @@ const HISTORY_LIMIT = 1000
  * and whether clicks currently continue the line. The map only shows it, see
  * `useSegmentDrawingMap`.
  */
-export function useSegmentDrawing() {
+export function useSegmentDrawing(fixed?: FixedEnds) {
   const history = useEditHistory<DrawnLine, DrawStep>(() => [], HISTORY_LIMIT)
   const { value: line, revision, getValue, commit, begin, change } = history
   const [initialRevision] = useState(revision)
@@ -106,11 +107,17 @@ export function useSegmentDrawing() {
     return true
   }
 
-  const smooth = useMemo(() => smoothDrawnLine(line), [line])
+  const smooth = useMemo(() => smoothDrawnLine(line, fixed), [line, fixed])
 
   return {
     line,
     smooth,
+    fixed,
+    reset: () => {
+      history.reset(() => [])
+      setFinished(false)
+      setSelectedId(null)
+    },
     drawing,
     selected,
     full: isFull(line),

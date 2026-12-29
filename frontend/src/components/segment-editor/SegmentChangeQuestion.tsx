@@ -1,9 +1,10 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useRef, useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import type { SegmentFieldChange, SegmentVersionChange } from '@/api/segments'
 import { ModalShell } from '@/components/ui/ModalShell'
+import type { useSegmentChangeMutation } from './useSegmentChangeMutation'
 import type { SegType } from './constants'
 import { formatSurfaceLabel } from './segmentEdits'
 import { segmentSportsText } from './segmentSportsText'
@@ -231,6 +232,12 @@ function resolveCorrectionCopy(
   currentStartLabel: string | null,
   t: ReturnType<typeof useTranslation>['t'],
 ): { label: string; effect: string } {
+  if (changed.some(c => c.field === 'course')) {
+    const period = currentStartLabel
+      ? t('segmentEdit.change.courseSince', { date: currentStartLabel })
+      : t('segmentEdit.change.courseFromStart')
+    return { label: t('segmentEdit.change.courseWrong'), effect: t('segmentEdit.change.courseEffect', { period }) }
+  }
   const wayFields = changed.filter(c => c.concerns === 'way')
   const singleWayLabel =
     topic === 'way' && wayFields.length === 1
@@ -568,6 +575,29 @@ export function SegmentChangeQuestion({
     })
   }
 
+  const backRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // A soft keyboard can cover part of the layout viewport even with dvh.
+    const viewport = window.visualViewport
+    const panel = backRef.current?.parentElement
+    if (!viewport || !panel) return
+    const resize = () => {
+      if (viewport.scale !== 1) {
+        panel.style.maxHeight = ''
+        panel.style.marginBottom = ''
+        return
+      }
+      panel.style.maxHeight = Math.min(window.innerHeight * 0.9, viewport.height) + 'px'
+      panel.style.marginBottom = Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height) + 'px'
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    viewport.addEventListener('scroll', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      viewport.removeEventListener('scroll', resize)
+    }
+  }, [])
   const titleId = `${idPrefix}-title`
   const listId = `${idPrefix}-list`
   const radioName = `${idPrefix}-choice`
@@ -579,13 +609,14 @@ export function SegmentChangeQuestion({
     <ModalShell
       onClose={isPending ? () => {} : onBack}
       maxWidth="max-w-md"
-      className="mx-3 w-full min-w-0 max-h-[90dvh] space-y-4 overflow-y-auto"
+      className="mx-3 w-full min-w-0 max-h-[90dvh] space-y-4 overflow-y-auto compact:mx-0 compact:self-end compact:rounded-b-none compact:p-4 compact:[&_button]:min-h-11 compact:[&_label]:min-h-11 compact:[&_input[type=date]]:min-h-11 compact:[&_textarea]:text-base"
       ariaLabelledBy={titleId}
       ariaDescribedBy={visibleChanges.length > 0 ? listId : undefined}
     >
       {/* First in the dialog, so that Enter right after saving triggers nothing. */}
       <button
         type="button"
+        ref={backRef}
         onClick={onBack}
         disabled={isPending}
         className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 text-sm text-accent-DEFAULT hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT disabled:opacity-50"
@@ -648,5 +679,29 @@ export function SegmentChangeQuestion({
         </button>
       </div>
     </ModalShell>
+  )
+}
+
+export function SegmentMutationQuestion({
+  mutation,
+  segmentType,
+}: {
+  mutation: ReturnType<typeof useSegmentChangeMutation>
+  segmentType: SegType
+}) {
+  if (!mutation.question || !mutation.questionDraft) return null
+  return (
+    <SegmentChangeQuestion
+      refusal={mutation.question.refusal}
+      manualOnly={mutation.question.manualOnly}
+      segmentType={segmentType}
+      draft={mutation.questionDraft}
+      onDraftChange={mutation.updateDraft}
+      serverDateError={mutation.serverDateError}
+      saveError={mutation.questionSaveError}
+      isPending={mutation.isPending}
+      onAnswer={mutation.answerQuestion}
+      onBack={mutation.closeQuestion}
+    />
   )
 }

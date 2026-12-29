@@ -29,7 +29,7 @@ import { DifficultyColorPicker } from './segment-editor/DifficultyColorPicker'
 import { ClimbTypePills } from './segment-editor/ClimbTypePills'
 import { MapPreview } from './segment-editor/MapPreview'
 import { SportCategoryChips } from './segment-editor/SportCategoryChips'
-import { SegmentChangeQuestion } from './segment-editor/SegmentChangeQuestion'
+import { SegmentMutationQuestion } from './segment-editor/SegmentChangeQuestion'
 import { ConflictNoticeBanner } from './segment-editor/ConflictNoticeBanner'
 import {
   isSegmentChangedError,
@@ -302,7 +302,6 @@ function SegmentEditForm({
   )
 
   function reloadAfterSaveConflict() {
-    changeMut.clearForConflict()
     setConflictNotice({})
     void conflictReload.reload()
   }
@@ -645,20 +644,7 @@ function SegmentEditForm({
           </div>
         </div>
       </SegmentEditShell>
-      {changeMut.question && changeMut.questionDraft && (
-        <SegmentChangeQuestion
-          refusal={changeMut.question.refusal}
-          manualOnly={changeMut.question.manualOnly}
-          segmentType={initialSegType}
-          draft={changeMut.questionDraft}
-          onDraftChange={changeMut.updateDraft}
-          serverDateError={changeMut.serverDateError}
-          saveError={changeMut.questionSaveError}
-          isPending={changeMut.isPending}
-          onAnswer={changeMut.answerQuestion}
-          onBack={changeMut.closeQuestion}
-        />
-      )}
+      <SegmentMutationQuestion mutation={changeMut} segmentType={initialSegType} />
     </>
   )
 }
