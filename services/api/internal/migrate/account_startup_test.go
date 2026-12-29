@@ -213,10 +213,9 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	const migration = "_worker_sessions.up.sql"
-	checkGrantRange(t, pool, migration, migration, func(_, expected, after, roles map[string]string, owner string) {
-		// Only the scheduler checks unstamped writers and expires worker sessions.
-		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)"} {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_document_source.up.sql", func(_, expected, after, roles map[string]string, owner string) {
+		// Only the jobs role may check worker sessions and resolve document events.
+		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)", "skadia_document_source(uuid)"} {
 			expected["owner function "+signature] = owner
 			expected["routine public."+signature] = "{jobs}"
 			expected["function "+signature+" "+roles["jobs"]+" EXECUTE"] = owner + " f"

@@ -7,11 +7,13 @@ import (
 	"time"
 
 	natsgo "github.com/nats-io/nats.go"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ActivityHandler processes activity events.
 type ActivityHandler interface {
-	RecalculatePMC(ctx context.Context, userID string, activityDate time.Time) error
+	RecalculateUploadedActivity(ctx context.Context, activityID, userID string) error
 }
 
 // Consumer subscribes to NATS subjects and handles events.
@@ -52,9 +54,15 @@ func (c *Consumer) handleActivityUploaded(msg *natsgo.Msg) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if err := c.handler.RecalculatePMC(ctx, evt.UserID, time.Now()); err != nil {
-		slog.Error("PMC recalculation failed", "user_id", evt.UserID, "error", err)
-		nakMessage(msg)
+	if err := c.handler.RecalculateUploadedActivity(ctx, evt.ActivityID, evt.UserID); err != nil {
+		slog.Error("PMC recalculation failed", "error", err)
+		if dbaccount.Refused(err) {
+			if err := msg.Term(); err != nil {
+				slog.Warn("failed to end activity event delivery", "error", err)
+			}
+		} else {
+			nakMessage(msg)
+		}
 		return
 	}
 

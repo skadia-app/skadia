@@ -14,6 +14,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -115,6 +117,62 @@ func TestResumeRankWorkIdentity(t *testing.T) {
 		}
 		if status != "running" || time.Since(start) > 5*time.Second {
 			t.Fatal(status)
+		}
+	}
+}
+
+func TestStoredEventIdentities(t *testing.T) {
+	e := newResumeTestEnv(t)
+	activity := insertMinimalActivity(t, e.db, e.userID)
+	gear := insertGroupRefreshGear(t, e.pool, e.userID)
+	doc := insertStoredGearDocument(t, e.pool, newActivityPhotoStorageTestFS(t, e.pool), e.userID, gear, "application/pdf", "manual.pdf", []byte("sample"))
+	var file string
+	if err := e.pool.QueryRow(t.Context(), "SELECT file_id FROM gear_documents WHERE id=$1", doc).Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := json.Marshal(map[string]string{"target_id": doc, "file_id": file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logID, err := e.db.InsertImportLog(t.Context(), model.ImportLogEntry{UserID: e.userID, SourcePlatform: "manual", Status: "processing", Metadata: meta, ImportType: new("document")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []dbaccount.Mode{dbaccount.Report, dbaccount.Strict} {
+		pool, sw := strict.OpenProbe(t, mode, map[string]uint64{"conflicting work identity": 3})
+		h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+		other := uuid.NewString()
+		service := pmc.Service{DB: h.DB}
+		if err := service.RecalculateUploadedActivity(t.Context(), activity, other); !errors.Is(err, dbaccount.ErrCrossed) {
+			t.Fatal(err)
+		}
+		for _, msg := range []documentProcessedMessage{{DocID: doc, UserID: other, FileID: file}, {DocID: doc, UserID: e.userID, FileID: uuid.NewString()}} {
+			data, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.HandleDocumentProcessedMessage(t.Context(), data); !errors.Is(err, dbaccount.ErrCrossed) {
+				t.Fatal(err)
+			}
+		}
+	}
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	service := pmc.Service{DB: h.DB}
+	if err := service.RecalculateUploadedActivity(t.Context(), activity, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(documentProcessedMessage{DocID: doc, UserID: e.userID, FileID: file, Success: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"processing", "completed", "completed"} {
+		var got string
+		if err := e.pool.QueryRow(t.Context(), "SELECT status FROM import_log WHERE id=$1", logID).Scan(&got); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+		if err := h.HandleDocumentProcessedMessage(t.Context(), data); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
