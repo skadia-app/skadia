@@ -289,6 +289,31 @@ async def test_unreapable_replacement_blocks_further_starts(worker, monkeypatch)
             pytest.fail("third process started")
 
 
+@pytest.mark.parametrize("owner", ["service", "worker"])
+def test_runtime_telemetry_stays_off(tmp_path, owner):
+    home = tmp_path / "home"
+    home.mkdir()
+    tiny_model(tmp_path)
+    path = str(tmp_path / VISION)
+    if owner == "worker":
+        command = ["-I", onnx_model.__file__, path, str(os.getpid())]
+    else:
+        code = "import sys; from pathlib import Path; from models.onnx_model import session; session(Path(sys.argv[1]))"
+        command = ["-c", code, path]
+    result = subprocess.run(
+        [sys.executable, "-B", *command],
+        cwd=Path(onnx_model.__file__).parents[1],
+        # Keep this minimal: the runtime also turns telemetry off when CI is set.
+        env={"HOME": str(home)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    # With telemetry on, loading the runtime stores a device ID and queued events here.
+    assert list(home.rglob("*")) == []
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux container process lifetime")
 @pytest.mark.parametrize("stage", ["starting", "video"])
 async def test_hard_parent_death_kills_worker(tmp_path, stage):
