@@ -175,7 +175,7 @@ func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutio
 		return err
 	}
 	if e.Deps != nil && e.Deps.Confirm != nil {
-		e.Deps.Confirm.CancelAction(formatActionID(auditRow.ID))
+		e.Deps.Confirm.CancelAction(ctx, formatActionID(auditRow.ID))
 	}
 	return tx.Commit(ctx)
 }

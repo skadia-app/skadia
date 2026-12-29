@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -295,35 +293,12 @@ func (h startupReports) Handle(ctx context.Context, r slog.Record) error {
 			}
 			return true
 		})
-		if reason != "missing identity" || !backgroundCaller(caller) {
-			_, err := fmt.Fprintf(h.reports, "%s in %s\n", reason, caller)
-			return err
-		}
+
+		_, err := fmt.Fprintf(h.reports, "%s in %s\n", reason, caller)
+		return err
 	}
 	if h.Handler.Enabled(ctx, r.Level) {
 		return h.Handler.Handle(ctx, r)
 	}
 	return nil
-}
-
-// The confirmation listener starts independently of setup.
-func backgroundCaller(caller string) bool {
-	if caller != "internal/agent.(*ConfirmationManager).listenLoop" {
-		return false
-	}
-	var pcs [64]uintptr
-	n := runtime.Callers(2, pcs[:]) //nolint:forbidigo // Check only function names.
-	if n == len(pcs) {
-		return false
-	}
-	frames := runtime.CallersFrames(pcs[:n])
-	for {
-		f, more := frames.Next()
-		if strings.HasSuffix(f.Function, ".serveWithAccounts") {
-			return false
-		}
-		if !more {
-			return true
-		}
-	}
 }

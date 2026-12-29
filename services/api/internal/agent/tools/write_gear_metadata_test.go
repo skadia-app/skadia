@@ -815,7 +815,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatalf("uppercase workshop gear_id PrepareAction: %v", err)
 		}
-		pending, ok := wkEnv.Deps.Confirm.PendingAction(prepared.ActionID)
+		pending, ok := wkEnv.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
 		if !ok {
 			t.Fatal("missing pending confirmation for uppercase workshop gear_id")
 		}
@@ -948,7 +948,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareAction: %v", err)
 		}
-		pending, ok := envelope.Deps.Confirm.PendingAction(prep.ActionID)
+		pending, ok := envelope.Deps.Confirm.PendingAction(t.Context(), prep.ActionID)
 		if !ok {
 			t.Fatal("missing pending confirmation for prepared args")
 		}

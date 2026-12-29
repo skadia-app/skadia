@@ -290,7 +290,7 @@ func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -330,7 +330,7 @@ func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecr
 	if err != nil {
 		t.Fatalf("PrepareAction A: %v", err)
 	}
-	if !confirm.Resolve(sessionID, callID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, callID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -374,7 +374,7 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 	if calls != 0 {
 		t.Fatalf("write calls without confirmation = %d, want 0", calls)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	result, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID)
@@ -410,7 +410,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	envelope.Deps.Access = grantedAccess()
@@ -424,7 +424,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if status.Status != ActionStatusError {
 		t.Fatalf("status = %#v, want error", status)
 	}
-	if _, _, ok := confirm.ConsumeConfirmedAction(prepared.ActionID); ok {
+	if _, _, ok := confirm.ConsumeConfirmedAction(t.Context(), prepared.ActionID); ok {
 		t.Fatal("confirmation remained consumable after preflight failure")
 	}
 }
@@ -446,7 +446,7 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -484,7 +484,7 @@ func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 	if err := envelope.RecordDeclinedAction(context.Background(), prepared.ActionID, userID, "cancelled"); err != nil {
 		t.Fatalf("RecordDeclinedAction: %v", err)
 	}
-	if confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "late-click"}) {
+	if confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "late-click"}) {
 		t.Fatal("late confirmation resolved after cancellation")
 	}
 }
@@ -673,7 +673,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	if writeCalls != 0 {
 		t.Fatalf("writeCalls = %d, want 0 after demotion", writeCalls)
 	}
-	if _, _, ok := confirm.ConsumeConfirmedAction(prepared.ActionID); ok {
+	if _, _, ok := confirm.ConsumeConfirmedAction(t.Context(), prepared.ActionID); ok {
 		t.Fatal("confirmation remained consumable after admin demotion failure")
 	}
 }

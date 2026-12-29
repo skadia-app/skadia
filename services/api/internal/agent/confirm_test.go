@@ -8,8 +8,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestConfirmationManagerRegisterResolve(t *testing.T) {
@@ -27,14 +31,14 @@ func TestConfirmationManagerRegisterResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if !manager.Resolve("session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !manager.Resolve(t.Context(), "session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	resp := <-ch
 	if !resp.Confirmed || resp.Source != "user" {
 		t.Fatalf("unexpected response: %#v", resp)
 	}
-	if manager.Resolve("session-1", "call-1", ConfirmResponse{Confirmed: false, Source: "user"}) {
+	if manager.Resolve(t.Context(), "session-1", "call-1", ConfirmResponse{Confirmed: false, Source: "user"}) {
 		t.Fatal("second Resolve returned true")
 	}
 }
@@ -84,15 +88,15 @@ func TestConfirmationManagerConsumeResolvedAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if !manager.Resolve("session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !manager.Resolve(t.Context(), "session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	<-ch
-	resp, args, ok := manager.ConsumeConfirmedAction("audit:1")
+	resp, args, ok := manager.ConsumeConfirmedAction(ctx, "audit:1")
 	if !ok || !resp.Confirmed || string(args) != `{"id":"original"}` {
 		t.Fatalf("ConsumeConfirmedAction = %#v %s %v, want confirmed original args", resp, args, ok)
 	}
-	if _, _, ok := manager.ConsumeConfirmedAction("audit:1"); ok {
+	if _, _, ok := manager.ConsumeConfirmedAction(ctx, "audit:1"); ok {
 		t.Fatal("second ConsumeConfirmedAction returned true")
 	}
 }
@@ -109,11 +113,11 @@ func TestConfirmationManagerPrunesExpiredResolvedActions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if !manager.Resolve("session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !manager.Resolve(t.Context(), "session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	time.Sleep(80 * time.Millisecond)
-	if _, ok := manager.ResolvedAction("audit:1"); ok {
+	if _, ok := manager.ResolvedAction(ctx, "audit:1"); ok {
 		t.Fatal("ResolvedAction returned expired confirmation")
 	}
 }
@@ -127,7 +131,7 @@ func TestConfirmationManagerSurvivesFirstRequestCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Register: %v", err)
 	}
-	if !manager.Resolve("session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !manager.Resolve(t.Context(), "session-1", "call-1", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve first returned false")
 	}
 	<-ch1
@@ -199,7 +203,7 @@ func confirmTestPGPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
 	// Reserve room for two listeners, their polling queries, the row lock,
 	// two competing transactions and the lock observer even on small runners.
-	pool := testdb.SmallPool(t, 8, "")
+	pool := testdb.SmallPool(t, 1, "")
 	ctx := context.Background()
 
 	userID := uuid.NewString()
@@ -214,14 +218,22 @@ func confirmTestPGPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1::uuid`, userID)
 	})
-	return pool, userID
+	base, _ := strict.Open(t)
+	cfg := base.Config()
+	cfg.MaxConns = 8
+	program, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(program.Close)
+	return program, userID
 }
 
 func TestConfirmationManagerPGCrossReplicaNotifyAndUserCheck(t *testing.T) {
 	pool, userID := confirmTestPGPool(t)
 	otherUserID := uuid.NewString()
 	sessionID := uuid.NewString()
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
 
 	podA := NewConfirmationManagerWithPool(pool, time.Minute)
 	podB := NewConfirmationManagerWithPool(pool, time.Minute)
@@ -295,7 +307,7 @@ func TestConfirmationManagerPGCrossReplicaNotifyAndUserCheck(t *testing.T) {
 
 func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 	pool, userID := confirmTestPGPool(t)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
 
 	podA := NewConfirmationManagerWithPool(pool, time.Minute)
 	podB := NewConfirmationManagerWithPool(pool, time.Minute)
@@ -317,7 +329,11 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	waitChB, ok := podB.PendingActionResponse(actionID)
+	if _, ok := podB.PendingAction(dbaccount.As(t.Context(), uuid.NewString()), actionID); ok {
+		t.Fatal("pending action visible to another account")
+	}
+
+	waitChB, ok := podB.PendingActionResponse(ctx, actionID)
 	if !ok {
 		t.Fatal("podB.PendingActionResponse returned false")
 	}
@@ -336,11 +352,11 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 	}
 
 	// Consume on podB returns original args and scrubs DB args to {}.
-	resp, args, ok := podB.ConsumeConfirmedAction(actionID)
+	resp, args, ok := podB.ConsumeConfirmedAction(ctx, actionID)
 	if !ok || !resp.Confirmed || string(args) != `{"id": "a1", "title": "New"}` && string(args) != `{"id":"a1","title":"New"}` {
 		t.Fatalf("ConsumeConfirmedAction = (%+v, %s, %v)", resp, args, ok)
 	}
-	if _, _, ok := podA.ConsumeConfirmedAction(actionID); ok {
+	if _, _, ok := podA.ConsumeConfirmedAction(ctx, actionID); ok {
 		t.Fatal("second ConsumeConfirmedAction must return false")
 	}
 	var scrubbedArgs string
@@ -367,10 +383,12 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 	if !podA.ResolveForUser(ctx, userID, cancelSess, "call-cancel", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve cancel action returned false")
 	}
-	if !podB.CancelAction(cancelActionID) {
+	aborted, cancel := context.WithCancel(ctx)
+	cancel()
+	if !podB.CancelAction(aborted, cancelActionID) {
 		t.Fatal("podB.CancelAction on confirmed row returned false")
 	}
-	if _, _, ok := podA.ConsumeConfirmedAction(cancelActionID); ok {
+	if _, _, ok := podA.ConsumeConfirmedAction(ctx, cancelActionID); ok {
 		t.Fatal("confirmed action remained consumable after CancelAction")
 	}
 	if err := pool.QueryRow(ctx, `SELECT args::text FROM agent_confirmations WHERE action_id = $1`, cancelActionID).Scan(&scrubbedArgs); err != nil {
@@ -413,7 +431,7 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 
 func TestConfirmationManagerPGConsumedPreservesStatusReusedIDAndExpiryRace(t *testing.T) {
 	pool, userID := confirmTestPGPool(t)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
 
 	podA := NewConfirmationManagerWithPool(pool, time.Minute)
 	podB := NewConfirmationManagerWithPool(pool, time.Minute)
@@ -434,14 +452,14 @@ func TestConfirmationManagerPGConsumedPreservesStatusReusedIDAndExpiryRace(t *te
 	}); err != nil {
 		t.Fatalf("Register m3: %v", err)
 	}
-	waitChB, ok := podB.PendingActionResponse(actID)
+	waitChB, ok := podB.PendingActionResponse(ctx, actID)
 	if !ok {
 		t.Fatal("podB.PendingActionResponse returned false")
 	}
 	if !podA.ResolveForUser(ctx, userID, sess, "call-m3", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("podA.ResolveForUser returned false")
 	}
-	if resp, _, ok := podA.ConsumeConfirmedAction(actID); !ok || !resp.Confirmed {
+	if resp, _, ok := podA.ConsumeConfirmedAction(ctx, actID); !ok || !resp.Confirmed {
 		t.Fatalf("podA.ConsumeConfirmedAction = (%+v, %v), want confirmed", resp, ok)
 	}
 	// Force sync on Pod B after consumption.
@@ -506,7 +524,7 @@ func TestConfirmationManagerPGConsumedPreservesStatusReusedIDAndExpiryRace(t *te
 	go func() {
 		defer wg.Done()
 		time.Sleep(45 * time.Millisecond)
-		podA.resolveExpired(ctx, time.Now().Add(time.Second))
+		podA.resolveExpired(dbaccount.System(t.Context(), dbaccount.Jobs), time.Now().Add(time.Second))
 	}()
 	wg.Wait()
 
@@ -524,5 +542,119 @@ func TestConfirmationManagerPGConsumedPreservesStatusReusedIDAndExpiryRace(t *te
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for race confirmation result")
+	}
+}
+
+type subscriptionTrace struct {
+	ready     chan uint32
+	reconnect chan struct{}
+	release   chan struct{}
+	first     bool
+}
+
+type listeningKey struct{}
+
+func (s *subscriptionTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if q.SQL != "LISTEN "+confirmNotifyChannel {
+		return ctx
+	}
+	// The single listener reconnects after its first connection was lost.
+	if s.first {
+		select {
+		case s.reconnect <- struct{}{}:
+		default:
+		}
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+		}
+	}
+	s.first = true
+	return context.WithValue(ctx, listeningKey{}, true)
+}
+
+func (s *subscriptionTrace) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryEndData) {
+	if ctx.Value(listeningKey{}) == true && q.Err == nil {
+		rows, err := conn.PgConn().Exec(ctx, "SELECT current_user").ReadAll()
+		if err != nil || len(rows) != 1 || len(rows[0].Rows) != 1 || string(rows[0].Rows[0][0]) != dbrole.ForDatabase("sk_task_jobs", conn.Config().Database) {
+			return
+		}
+		select {
+		case s.ready <- conn.PgConn().PID():
+		default:
+		}
+	}
+}
+
+func TestConfirmationManagerReconnect(t *testing.T) {
+	trace := &subscriptionTrace{ready: make(chan uint32, 2), reconnect: make(chan struct{}, 1), release: make(chan struct{})}
+	pool, _ := strict.Open(t, trace)
+	control := testdb.SmallPool(t, 1, "")
+	pod := NewConfirmationManagerWithPool(pool, time.Minute)
+	pod.pollInterval = time.Minute
+	defer pod.Close()
+	release := sync.OnceFunc(func() { close(trace.release) })
+	defer release()
+	remotePool, a := confirmTestPGPool(t)
+	_, b := confirmTestPGPool(t)
+	remote := NewConfirmationManagerWithPool(remotePool, time.Minute)
+	defer remote.Close()
+	next := func() uint32 {
+		select {
+		case pid := <-trace.ready:
+			return pid
+		case <-time.After(5 * time.Second):
+			t.Fatal("listener did not subscribe")
+			return 0
+		}
+	}
+	type registration struct {
+		user, session string
+		result        <-chan ConfirmResponse
+	}
+	var pending []registration
+	for _, user := range []string{a, b} {
+		session := uuid.NewString()
+		ch, err := pod.Register(dbaccount.As(t.Context(), user), &PendingConfirm{UserID: user, SessionID: session, ToolCallID: "reconnect", Tool: "update_activity", Args: json.RawMessage("{}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending = append(pending, registration{user, session, ch})
+	}
+	first := next()
+	var stopped bool
+	if err := control.QueryRow(t.Context(), `SELECT pg_terminate_backend(pid)
+		FROM pg_stat_activity WHERE datname=current_database() AND pid=$1`, first).Scan(&stopped); err != nil || !stopped {
+		t.Fatalf("stop test listener: %v, %v", stopped, err)
+	}
+	select {
+	case <-trace.reconnect:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing reconnect")
+	}
+	for i, r := range pending {
+		if !remote.ResolveForUser(dbaccount.As(t.Context(), r.user), r.user, r.session, "reconnect", ConfirmResponse{Confirmed: true, Source: "user"}) {
+			t.Fatal("resolve")
+		}
+		if i == 0 {
+			release()
+			if next() == first {
+				t.Fatal("expected a fresh listener connection")
+			}
+		}
+		select {
+		case response := <-r.result:
+			pod.syncPendingFromDB(dbaccount.System(t.Context(), dbaccount.Jobs))
+			select {
+			case <-r.result:
+				t.Fatal("duplicate response")
+			default:
+			}
+			if !response.Confirmed {
+				t.Fatal("wrong response")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing delivery")
+		}
 	}
 }

@@ -169,7 +169,7 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 		if err != nil {
 			t.Fatalf("uppercase gear_id PrepareAction: %v", err)
 		}
-		pending, ok := envelope.Deps.Confirm.PendingAction(prepared.ActionID)
+		pending, ok := envelope.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
 		if !ok {
 			t.Fatal("missing pending confirmation for uppercase gear_id")
 		}

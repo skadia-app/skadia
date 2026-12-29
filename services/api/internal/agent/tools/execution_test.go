@@ -136,7 +136,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 	if _, err := envelope.PrepareConfirmation(context.Background(), req); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if !confirm.Resolve(req.SessionID, req.ToolCallID, agent.ConfirmResponse{
+	if !confirm.Resolve(t.Context(), req.SessionID, req.ToolCallID, agent.ConfirmResponse{
 		Confirmed:     true,
 		Source:        "user",
 		ArgsOverrides: json.RawMessage(`{"id":"forged"}`),
@@ -417,7 +417,7 @@ func confirmEnvelopeTool(t *testing.T, envelope *ExecutionEnvelope, sessionID, t
 	if envelope == nil || envelope.Deps == nil || envelope.Deps.Confirm == nil {
 		t.Fatal("envelope confirmation manager is not configured")
 	}
-	if !envelope.Deps.Confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !envelope.Deps.Confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatalf("Resolve(%s, %s) returned false", sessionID, toolCallID)
 	}
 }

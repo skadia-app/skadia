@@ -147,7 +147,7 @@ func TestTagMergeBindsOnlyIDsAndRewritesConvergingRule(t *testing.T) {
 	if err != nil || b.ActionID != a.ActionID || b.SummaryParams["rules"] != 1 {
 		t.Fatalf("retry=%+v err=%v", b, err)
 	}
-	pending, ok := r.Deps.Confirm.PendingAction(a.ActionID)
+	pending, ok := r.Deps.Confirm.PendingAction(t.Context(), a.ActionID)
 	if !ok || !jsonEqualRaw(pending.Args, req.Args) || strings.Contains(fmt.Sprint(b.Summary, b.SummaryParams, b.Preview), tagRuleMarker) {
 		t.Fatalf("pending=%+v summary=%+v", pending, b)
 	}
@@ -253,7 +253,7 @@ func TestTagDeleteRetryAndAutoAll(t *testing.T) {
 	if err != nil || b.ActionID != a.ActionID || b.SummaryParams["direct_assignments"] != 1 {
 		t.Fatalf("retry=%+v err=%v", b, err)
 	}
-	pending, ok := r.Deps.Confirm.PendingAction(a.ActionID)
+	pending, ok := r.Deps.Confirm.PendingAction(t.Context(), a.ActionID)
 	if !ok || !jsonEqualRaw(pending.Args, req.Args) {
 		t.Fatalf("pending=%+v", pending)
 	}
@@ -268,7 +268,7 @@ func TestTagDeleteRetryAndAutoAll(t *testing.T) {
 	if _, err := r.Execute(ctx, call, sink); !errors.Is(err, agent.ErrConfirmationConflict) || len(sink.events) != 0 {
 		t.Fatalf("chat reused a non-interactive action: %v events=%v", err, sink.events)
 	}
-	if p, ok := r.Deps.Confirm.PendingAction(a.ActionID); !ok || p.ConfirmationID != pending.ConfirmationID || !jsonEqualRaw(p.Args, req.Args) {
+	if p, ok := r.Deps.Confirm.PendingAction(t.Context(), a.ActionID); !ok || p.ConfirmationID != pending.ConfirmationID || !jsonEqualRaw(p.Args, req.Args) {
 		t.Fatalf("pending action changed: %+v", p)
 	}
 	assertActivityTagLinked(t, db.Pool, id, source, true)

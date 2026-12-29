@@ -105,7 +105,7 @@ func TestUpdateTagLocationFirstLinkBeforeWrite(t *testing.T) {
 			if err := pool.QueryRow(ctx, "SELECT id FROM agent_audit_log WHERE user_id=$1 AND session_id=$2", user, req.SessionID).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, ok := env.Deps.Confirm.PeekConfirmedAction(formatActionID(id)); ok {
+			if _, _, ok := env.Deps.Confirm.PeekConfirmedAction(t.Context(), formatActionID(id)); ok {
 				t.Fatal("confirmation is still available")
 			}
 		})
@@ -143,7 +143,7 @@ func TestUpdateTagLocationPreparation(t *testing.T) {
 	if err != nil || !p.Impact.RequireManualConfirm {
 		t.Fatalf("manual confirmation missing: %v", err)
 	}
-	pending, ok := env.Deps.Confirm.PendingAction(p.ActionID)
+	pending, ok := env.Deps.Confirm.PendingAction(t.Context(), p.ActionID)
 	expected := json.RawMessage(`{"tag_id":"` + tag + `","prepared_assignments":2,"fields":{"lat":null,"lng":null,"description":"Changed"}}`)
 	if !ok || !jsonEqualRaw(pending.Args, expected) || !jsonEqualRaw(mustLocationJSON(t, p.Preview), mustLocationJSON(t, actionPreview("update_tag", expected))) {
 		t.Fatal("wrong count or proposal")
