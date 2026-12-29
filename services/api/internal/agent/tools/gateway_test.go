@@ -40,7 +40,7 @@ func (a *changingAccess) revoke(scopes ...agent.ReadScope) {
 var refusedWithout = map[agent.ReadScope][]string{
 	agent.ScopeActivities: {
 		"aggregate_stats", "aggregate_time_series", "apply_automation_rule_retroactively", "batch_set_activity_gear",
-		"bulk_tag_activities", "compare_periods", "dry_run_rule", "get_activity_detail", "get_background_job_status",
+		"bulk_tag_activities", "compare_periods", "dry_run_rule", "get_activity_detail", "get_activity_tags", "get_background_job_status",
 		"preview_activity_selection", "query_activities", "query_activity_geo_context", "query_activity_terrain_summary",
 		"query_geo_features", "query_records", "query_segments", "query_weather_at_point_time", "rename_activity",
 		"search_routes", "start_recompute_activities", "tag_activity", "update_activity_metadata",
@@ -62,7 +62,7 @@ var refusedWithout = map[agent.ReadScope][]string{
 	agent.ScopeRoutes: {"geocode_place", "resolve_user_location", "save_planned_route"},
 	agent.ScopeTags: {
 		"apply_automation_rule_retroactively", "create_automation_rule", "create_tag", "delete_automation_rule",
-		"delete_tag", "disable_automation_rule", "dry_run_rule", "enable_automation_rule", "list_automation_rules", "list_tags", "merge_tags",
+		"delete_tag", "disable_automation_rule", "dry_run_rule", "enable_automation_rule", "get_activity_tags", "list_automation_rules", "list_tags", "merge_tags",
 		"update_automation_rule", "update_tag",
 	},
 	agent.ScopeSQL: {"run_sql"},

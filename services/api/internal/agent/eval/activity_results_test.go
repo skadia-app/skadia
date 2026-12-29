@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +73,7 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 	reg := newFixtureRegistry()
 	runtime := productionRuntime(reg, agent.DefaultAccessSettings())
 	const periods = `{"period1_start":"2025-01-02","period1_end":"2025-01-03","period2_start":"2025-02-02","period2_end":"2025-02-03"}`
+	const recording = `{"activity_id":"10000000-0000-4000-8000-000000000001",`
 	for _, tc := range []struct{ name, args, hint string }{
 		{"compare_periods", strings.TrimSuffix(periods, `,"period2_end":"2025-02-03"}`) + "}", "period2_end is required"},
 		{"search_routes", `{"location_role":"any"}`, "location_role requires location_name"},
@@ -126,6 +129,15 @@ func TestActivityInputErrorsReachModel(t *testing.T) {
 		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"tag_name":42}`, "tag_name must be string"},
 		{"compare_periods", strings.TrimSuffix(periods, "}") + `,"min_distance_km":3,"max_distance_km":2}`, "min_distance_km exceeds max_distance_km"},
 		{"query_records", `{"gear_id":"private"}`, "gear_id must be a UUID"},
+		{"get_activity_detail", `{"activity_id":"private"}`, "activity_id must be a UUID"},
+		{"get_activity_detail", `{"activity_id":"private","section":"private"}`, "section must be a listed value"},
+		{"get_activity_detail", recording + `"user_confirmed":true}`, "arguments contain an unknown field"},
+		{"get_activity_detail", recording + `"external_consent_token":"private"}`, "arguments contain an unknown field"},
+		{"get_activity_tags", recording + `"confirmed":true}`, "arguments contain an unknown field"},
+		{"get_activity_tags", recording + `"consent_token":"private"}`, "arguments contain an unknown field"},
+		{"get_activity_tags", recording + `"offset":1.00000000000000001}`, "offset must be integer"},
+		{"get_activity_tags", `{"activity_id":"private","private":null}`, "arguments contain an unknown field"},
+		{"get_activity_tags", `{"activity_id":"private","offset":2147483648}`, "offset must be at most 2147483647"},
 	} {
 		t.Run(tc.hint, func(t *testing.T) {
 			reply, event := activityReply(t, runtime, harnessUserID, tc.name, tc.args, 1)
@@ -273,6 +285,125 @@ func TestActivityTitleTrust(t *testing.T) {
 		reply, event := activityReplyWithTrust(t, runtime, seed.UserID, external, args, 5, store)
 		if event.Outcome != "succeeded" || !strings.Contains(reply, "Peak Trail") || decide().Reason != agent.AutoConfirmForeignContent {
 			t.Errorf("after %s: %v %s", external, decide(), reply)
+		}
+	}
+}
+
+func TestRecordingSmallWindows(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	id := seed.Activities["ride"]
+	if _, err := pool.Exec(t.Context(), `UPDATE activities SET title='Test ride',description=repeat('a',1500) WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
+	runtime.Deps.Readonly = testdb.OpenReadonly(t)
+	skills := loadHarnessSkills(t)
+	for _, tc := range []struct{ name, extra, key string }{
+		{"get_activity_detail", `,"section":"effort"`, "effort"},
+		{"get_activity_tags", "", "tags"},
+	} {
+		args := json.RawMessage(`{"activity_id":"` + id + `"` + tc.extra + `}`)
+		full := activityViews(t, runtime, seed.UserID, tc.name, string(args))[10000].Data
+		for _, profile := range []struct{ preset, mode, want string }{
+			{"tiny", agent.ExposureAuto, agent.ExposureDomains},
+			{"small", agent.ExposureAuto, agent.ExposureIndex},
+			{"small", agent.ExposureDomains, agent.ExposureDomains},
+		} {
+			preset, mode := profile.preset, profile.mode
+			for _, lang := range model.SupportedUserLocales {
+				for _, resolve := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/%s/%s/resolve=%v", tc.name, preset, mode, lang, resolve), func(t *testing.T) {
+						load := func(name string) []scriptedCall {
+							return []scriptedCall{{Tool: agent.MetaToolLoadTools, Args: json.RawMessage(`{"names":["` + name + `"]}`)}}
+						}
+						script := [][]scriptedCall{load(tc.name), {{Tool: tc.name, Args: args}}}
+						if resolve {
+							script = append([][]scriptedCall{load("resolve_entity"), {{Tool: "resolve_entity", Args: json.RawMessage(`{"entity_type":"activity","query":"Test ride"}`)}}}, script...)
+						}
+						m := newScriptedModel(script, "done")
+						conn := titleConnection
+						conn.ContextWindow = presetContextWindow(t, preset)
+						a := agent.New(agent.Config{LLMResolver: harnessResolver(conn), ProfileStore: fixtureProfileStore{setting: fmt.Appendf(nil, `{"base_profile":%q,"overrides":{"tool_exposure":%q}}`, preset, mode)}, Tools: runtime, Skills: skills, StreamChat: m.stream, Now: scenarioDay})
+						req := agent.ChatRequest{UserID: seed.UserID, SessionID: uuid.NewString(), MessageID: "m", Message: "Test ride?", Locale: lang, AccountZone: new("UTC"), PreviousTurnTools: []string{"query_activities", "gear_list"}}
+						sink := &captureSink{}
+						if err := a.Stream(t.Context(), req, sink); err != nil {
+							t.Fatal(err)
+						}
+						checkRecordingOffer(t, sink.events, profile.want)
+						if m.loadCalls != 0 {
+							t.Fatalf("needed %d extra loads after explicit load_tools", m.loadCalls)
+						}
+						if resolve {
+							checkResolvedRecording(t, m.requests, id)
+						}
+						last := m.requests[len(m.requests)-1]
+						if !m.completed() || len(last.Results) == 0 {
+							t.Fatalf("missing %v, tools %v", m.missing, last.Tools)
+						}
+						var reply activityView
+						if err := json.Unmarshal([]byte(last.Results[len(last.Results)-1]), &reply); err != nil {
+							t.Fatal(err)
+						}
+						values := func(row map[string]any) any {
+							if tc.key == "effort" {
+								row, _ = row["activity"].(map[string]any)
+							}
+							return row[tc.key]
+						}
+						if reply.Outcome != "succeeded" || values(reply.Data) == nil || !reflect.DeepEqual(values(reply.Data), values(full)) {
+							t.Fatalf("incomplete result %v", reply)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func checkRecordingOffer(t *testing.T, events []agent.SSEEvent, want string) {
+	t.Helper()
+	for _, event := range events {
+		if event.Type == agent.EventToolsLoaded {
+			if event.Mode != want {
+				t.Fatalf("requested %s, got %s (%s)", want, event.Mode, event.Reason)
+			}
+			return
+		}
+	}
+	t.Fatal("missing tool offer")
+}
+
+func checkResolvedRecording(t *testing.T, requests []modelRequest, id string) {
+	t.Helper()
+	for _, request := range requests {
+		for _, result := range request.Results {
+			var reply struct {
+				agent.ResultStatus
+				Data struct{ Matches []struct{ ID string } }
+			}
+			if json.Unmarshal([]byte(result), &reply) == nil && reply.Outcome == "succeeded" && len(reply.Data.Matches) == 1 && reply.Data.Matches[0].ID == id {
+				return
+			}
+		}
+	}
+	t.Fatal("resolved recording ID never reached the model")
+}
+
+func TestRecordingTagsReplayRights(t *testing.T) {
+	id := uuid.NewString()
+	call := agent.HistoryToolCall{Tool: "get_activity_tags", Args: fmt.Appendf(nil, `{"activity_id":%q}`, id), Structured: true, Result: fmt.Sprintf(`{"outcome":"succeeded","data":{"activity_id":%q,"tags":[{"name":"Sample tag"}],"count":1,"total":1,"offset":0}}`, id)}
+	for _, revoked := range []agent.ReadScope{"", agent.ScopeActivities, agent.ScopeTags} {
+		settings := agent.DefaultAccessSettings()
+		settings.ReadScopes = slices.DeleteFunc(slices.Clone(settings.ReadScopes), func(scope agent.ReadScope) bool { return scope == revoked })
+		m := newScriptedModel(nil, "done")
+		a := agent.New(agent.Config{LLMResolver: harnessResolver(titleConnection), ProfileStore: fixtureProfileStore{setting: []byte(`{"base_profile":"small"}`)}, Tools: productionRuntime(newFixtureRegistry(), settings), StreamChat: m.stream, Now: scenarioDay})
+		req := agent.ChatRequest{UserID: uuid.NewString(), SessionID: uuid.NewString(), MessageID: "m", Message: "Which tags?", Locale: "en", History: []agent.ChatHistoryMessage{{Role: "user", Content: "Show tags"}, {Role: "assistant", Content: "Here.", ToolSteps: [][]agent.HistoryToolCall{{call}}}}}
+		if err := a.Stream(t.Context(), req, &captureSink{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(m.requests[0].body, "Sample tag"); got != (revoked == "") {
+			t.Errorf("revoked %q, replayed=%t", revoked, got)
 		}
 	}
 }

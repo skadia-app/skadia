@@ -126,6 +126,7 @@
       ],
       "read_tools": [
         "dry_run_rule",
+        "get_activity_tags",
         "list_automation_rules",
         "list_tags"
       ],

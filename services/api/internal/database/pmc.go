@@ -17,8 +17,10 @@ import (
 // storedTrainingLoadFilter selects the activities, aliased as a, that have a
 // training load. The load can depend on the activity's day (daily resting heart
 // rate), also for activities that do not count in the curve.
-const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL
-		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])`
+const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL AND NOT ` + TrainingLoadPendingSQL
+
+// TrainingLoadPendingSQL marks a computed load that cannot yet be used.
+const TrainingLoadPendingSQL = `(a.rule_unavailable_sources && ARRAY['load','totals'])`
 
 // trainingLoadFilter selects the activities, aliased as a, whose load counts in
 // the training load curve. The load of a multisport activity is that of its legs.

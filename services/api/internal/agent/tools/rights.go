@@ -82,6 +82,7 @@ var toolRights = map[string]ToolRights{
 	"aggregate_time_series":      rightsIn(agent.ScopeActivities),
 	"compare_periods":            rightsIn(agent.ScopeActivities),
 	"get_activity_detail":        rightsIn(agent.ScopeActivities),
+	"get_activity_tags":          rightsIn(agent.ScopeActivities, agent.ScopeTags),
 	"get_background_job_status":  rightsIn(agent.ScopeActivities),
 	"preview_activity_selection": rightsIn(agent.ScopeActivities),
 	"query_activities":           rightsIn(agent.ScopeActivities),

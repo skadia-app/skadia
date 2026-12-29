@@ -377,7 +377,7 @@ func validateInstance(toolName string, compiled *jsonschema.Schema, args json.Ra
 func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.RawMessage, err error) error {
 	if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
 		switch toolName {
-		case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
+		case "get_activity_detail", "get_activity_tags", "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
 			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
 			"list_automation_rules", "list_tags":
 			return schemaInputError(compiled, invalid)

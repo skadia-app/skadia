@@ -70,7 +70,7 @@ func TestEveryToolDeclaresRights(t *testing.T) {
 		}
 	}
 	wantReads := map[agent.ReadScope]int{
-		agent.ScopeActivities: 14, agent.ScopeHealth: 2, agent.ScopeGear: 8, agent.ScopeDocuments: 2, agent.ScopePhotos: 1,
+		agent.ScopeActivities: 15, agent.ScopeHealth: 2, agent.ScopeGear: 8, agent.ScopeDocuments: 2, agent.ScopePhotos: 1,
 		agent.ScopePlanning: 5, agent.ScopeRoutes: 2, agent.ScopeTags: 3, agent.ScopeSQL: 1, agent.ScopePublic: 10,
 	}
 	wantWrites := map[agent.ReadScope]int{
@@ -83,8 +83,8 @@ func TestEveryToolDeclaresRights(t *testing.T) {
 			}
 		}
 	}
-	if perCall != 2 || nReads != 50 || len(reg.Names()) != 78 {
-		t.Errorf("%d tools per call, %d reads, %d tools; want 2, 50, 78", perCall, nReads, len(reg.Names()))
+	if perCall != 2 || nReads != 51 || len(reg.Names()) != 79 {
+		t.Errorf("%d tools per call, %d reads, %d tools; want 2, 51, 79", perCall, nReads, len(reg.Names()))
 	}
 }
 

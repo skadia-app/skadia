@@ -329,3 +329,26 @@ func TestCatalogPageBudgets(t *testing.T) {
 		t.Fatal("discarded entries reappeared")
 	}
 }
+
+func TestRecordingTagProjection(t *testing.T) {
+	const tool = "get_activity_tags"
+	raw := `{"offset":10,"count":4,"total":14,"tags":[{"name":"` + strings.Repeat("x", 100) + `"},{"name":"` + strings.Repeat("y", 100) + `"},{"name":"` + strings.Repeat("z", 100) + `"},{"name":"` + strings.Repeat("q", 100) + `"}]}`
+	p := newProjection(tool, raw, ResultStatus{Outcome: OutcomeSucceeded, Source: SourceReplay})
+	for _, budget := range []int{500, 400, 300, 200} {
+		p = p.fitBudget(tool, budget)
+		if !p.DetailsLimited {
+			t.Fatal(p)
+		}
+		if budget == 200 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Fatal(p)
+			}
+			continue
+		}
+		data := p.Data.(map[string]any)
+		n := len(data["tags"].([]any))
+		if n == 0 || resultCount(data["count"]) != n || resultCount(data["next_offset"]) != 10+n || resultCount(data["total"]) != 14 {
+			t.Error(data)
+		}
+	}
+}
