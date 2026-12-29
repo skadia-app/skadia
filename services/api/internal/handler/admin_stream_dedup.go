@@ -22,6 +22,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -127,7 +128,7 @@ func (h *Handler) AdminStreamDedupApply(w http.ResponseWriter, r *http.Request) 
 //
 // GET /api/v1/admin/streams/dedup/latest (ScopeAdminOps)
 func (h *Handler) GetAdminStreamDedupLatest(w http.ResponseWriter, r *http.Request) {
-	job, err := h.DB.GetLatestBackgroundJobByType(r.Context(), adminStreamDedupSystemUser, adminStreamDedupJobType)
+	job, err := h.DB.GetLatestBackgroundJobByType(dbaccount.System(r.Context(), dbaccount.Jobs), adminStreamDedupSystemUser, adminStreamDedupJobType)
 	if err != nil {
 		slog.Error("stream dedup: load latest job failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to load latest stream dedup job", r.URL.Path)
@@ -151,7 +152,7 @@ func (h *Handler) GetAdminStreamDedupJob(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid jobID: must be a valid UUID", r.URL.Path)
 		return
 	}
-	job, err := h.DB.GetBackgroundJobByType(r.Context(), adminStreamDedupSystemUser, adminStreamDedupJobType, parsedID.String())
+	job, err := h.DB.GetBackgroundJobByType(dbaccount.System(r.Context(), dbaccount.Jobs), adminStreamDedupSystemUser, adminStreamDedupJobType, parsedID.String())
 	if err != nil {
 		slog.Error("stream dedup: load job failed", "job_id", parsedID.String(), "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to load stream dedup job", r.URL.Path)
@@ -285,13 +286,16 @@ func (h *Handler) startAdminStreamDedup(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	if !h.requireAdminWork(w, r) {
+		return
+	}
 	entityName := "Stream Timestamp Dedup (apply)"
 	if dryRun {
 		entityName = "Stream Timestamp Dedup (dry-run)"
 	}
 
 	jobID, created, err := h.registerJobGuarded(
-		r.Context(),
+		dbaccount.System(r.Context(), dbaccount.Jobs),
 		adminStreamDedupSystemUser,
 		adminStreamDedupJobType,
 		nil,
@@ -304,7 +308,7 @@ func (h *Handler) startAdminStreamDedup(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !created {
-		runningID, _ := h.DB.GetRunningBackgroundJobID(r.Context(), adminStreamDedupSystemUser, adminStreamDedupJobType)
+		runningID, _ := h.DB.GetRunningBackgroundJobID(dbaccount.System(r.Context(), dbaccount.Jobs), adminStreamDedupSystemUser, adminStreamDedupJobType)
 		httputil.WriteJSON(w, http.StatusConflict, map[string]any{
 			"status": "already_running",
 			"job_id": runningID,
@@ -320,7 +324,7 @@ func (h *Handler) startAdminStreamDedup(w http.ResponseWriter, r *http.Request, 
 		Conflicts:    []StreamDedupConflictItem{},
 		Errors:       []string{},
 	}
-	initCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	initCtx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), 5*time.Second)
 	_, _ = saveRunningStreamDedupReport(initCtx, h.DB, jobID, &initialReport)
 	cancel()
 
@@ -375,6 +379,10 @@ type streamDedupRun struct {
 }
 
 func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, params parsedStreamDedupParams) {
+	ctx, ok := h.jobContext(ctx, jobID, adminStreamDedupJobType, "")
+	if !ok {
+		return
+	}
 	run := &streamDedupRun{
 		h:      h,
 		jobID:  jobID,
@@ -393,7 +401,7 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 
 	// Cross-replica advisory lock prevents concurrent dedup execution even if a
 	// peer restart marks an active job row as failed on startup.
-	unlockCluster, acquired, lockErr := h.DB.TryAcquireAdminStreamDedupLock(ctx)
+	unlockCluster, acquired, lockErr := h.DB.TryAcquireAdminStreamDedupLock(dbaccount.System(ctx, dbaccount.Jobs))
 	if lockErr != nil {
 		run.fail(publicerr.Text(lockErr))
 		return
@@ -507,8 +515,8 @@ func (run *streamDedupRun) processCandidates(ctx context.Context, cands []databa
 			return false
 		}
 		run.report.ScannedActivities++
-		run.processCandidate(ctx, cand)
-		run.saveProgress(ctx)
+		run.processCandidate(dbaccount.As(ctx, cand.UserID), cand)
+		run.saveProgress(dbaccount.System(ctx, dbaccount.Jobs))
 		if run.superseded || run.fatalErr != nil ||
 			run.report.AffectedActivities >= run.params.Limit || run.report.ScannedActivities >= run.params.MaxScanned {
 			return false
@@ -620,7 +628,7 @@ func (run *streamDedupRun) conclude() (failed bool, errText string) {
 }
 
 func (h *Handler) finishStreamDedupJob(jobID string, report *StreamDedupReport, failed bool, errText string) {
-	finishCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	finishCtx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), 10*time.Second)
 	defer cancel()
 	_, _ = saveRunningStreamDedupReport(finishCtx, h.DB, jobID, report)
 	_ = h.DB.CompleteBackgroundJobWithOptions(finishCtx, jobID, failed, errText, database.CompleteJobOptions{
@@ -736,7 +744,7 @@ func (h *Handler) applyStreamDedupActivity(
 		// Run targeted derived recompute AFTER the stream lock transaction commits
 		// using a decoupled bounded context so a shutdown/supersede right after
 		// commit does not leave derived rows half-updated.
-		recomputeCtx, cancel := context.WithTimeout(context.Background(), streamDedupRecomputeTimeout)
+		recomputeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamDedupRecomputeTimeout)
 		defer cancel()
 
 		var recomputeErrs []error

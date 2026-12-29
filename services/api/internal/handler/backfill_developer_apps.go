@@ -38,8 +38,7 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ctx := r.Context()
-	if !h.DB.Accounts.AllowsAdminWork(ctx) {
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "admin required", r.URL.Path)
+	if !h.requireAdminWork(w, r) {
 		return
 	}
 

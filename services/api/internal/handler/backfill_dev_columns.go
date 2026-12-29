@@ -30,8 +30,7 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 	}
 
 	ctx := r.Context()
-	if !h.DB.Accounts.AllowsAdminWork(ctx) {
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "admin required", r.URL.Path)
+	if !h.requireAdminWork(w, r) {
 		return
 	}
 

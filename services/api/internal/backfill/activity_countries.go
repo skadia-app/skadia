@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ActivityCountriesJobType is the background job type of the activity
@@ -50,6 +51,7 @@ type activityCountriesStore interface {
 // in background_jobs, so the check holds across API instances. ownedJobID
 // is the caller's own running job, if already inserted.
 func CheckActivityCountriesBackfillMutex(ctx context.Context, db *database.DB, ownedJobID string) error {
+	ctx = dbaccount.System(ctx, dbaccount.Jobs)
 	if running, err := db.HasRunningJobGlobal(ctx, "osm_import"); err != nil {
 		return fmt.Errorf("check running osm_import job: %w", err)
 	} else if running {
@@ -60,7 +62,7 @@ func CheckActivityCountriesBackfillMutex(ctx context.Context, db *database.DB, o
 		SELECT EXISTS(
 			SELECT 1 FROM background_jobs
 			WHERE job_type = $1 AND status = 'running'
-			  AND ($2 = '' OR id <> $2::uuid)
+			  AND id IS DISTINCT FROM NULLIF($2::text, '')::uuid
 		)`, ActivityCountriesJobType, ownedJobID).Scan(&otherRunning); err != nil {
 		return fmt.Errorf("check running activity countries backfill: %w", err)
 	}
@@ -99,7 +101,7 @@ func runActivityCountriesBackfill(
 		if err := ctx.Err(); err != nil {
 			return res, false, failedIDs, err
 		}
-		batch, err := store.ListActivityCountryBackfillCandidates(ctx, afterID, activityCountriesBatchSize, opts.Force)
+		batch, err := store.ListActivityCountryBackfillCandidates(dbaccount.System(ctx, dbaccount.Upkeep), afterID, activityCountriesBatchSize, opts.Force)
 		if err != nil {
 			return res, false, failedIDs, err
 		}
@@ -108,7 +110,7 @@ func runActivityCountriesBackfill(
 		}
 		for _, c := range batch {
 			afterID = c.ID
-			actCtx, cancel := context.WithTimeout(ctx, backfillPerActivityTimeout)
+			actCtx, cancel := context.WithTimeout(dbaccount.As(ctx, c.UserID), backfillPerActivityTimeout)
 			changed, err := store.BackfillActivityCountries(actCtx, c.UserID, c.ID)
 			cancel()
 			switch {
@@ -132,9 +134,9 @@ func runActivityCountriesBackfill(
 
 		done := res.Processed + res.Failed
 		if opts.OwnedJobID != "" {
-			_ = store.UpdateBackgroundJobProgress(ctx, opts.OwnedJobID, int64(done))
+			_ = store.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), opts.OwnedJobID, int64(done))
 		}
-		if done > 10 && float64(res.Failed)/float64(done) > backfillFailureRateAbort {
+		if abortActivityBackfill(res.Failed, done) {
 			slog.Error("activity countries backfill: failure rate too high, aborting",
 				"processed", res.Processed, "failed", res.Failed)
 			return res, true, failedIDs, nil

@@ -258,6 +258,15 @@ func TestDirectActivityWork(t *testing.T) {
 			t.Fatal(sport, status)
 		}
 	}
+
+	admin := dbaccount.Authenticated(t.Context(), uuid.NewString(), true, true)
+	rec := httptest.NewRecorder()
+	h.AdminStreamDedupDryRun(rec, httptest.NewRequestWithContext(admin, "POST", "/", strings.NewReader(`{"user_id":"`+user+`","conflict_mode":"skip","limit":10}`)))
+	job := directJobID(t, rec)
+	t.Cleanup(func() { _, _ = e.pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", job) })
+	if status := waitForJobEnd(t, pool, job); status != "completed" {
+		t.Fatal(status)
+	}
 }
 
 func TestDirectLiftWork(t *testing.T) {

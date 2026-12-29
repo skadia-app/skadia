@@ -7,10 +7,10 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/backfill"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // AdminBackfillActivityEnrichments starts the global activity track enrichment backfill.
@@ -19,13 +19,10 @@ import (
 //
 // POST /api/v1/admin/backfill-activity-enrichments?dry_run=true&force=true
 func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *http.Request) {
-	adminID, ok := httputil.RequireUserID(w, r)
+	adminID, force, ok := h.activityBackfillRequest(w, r)
 	if !ok {
 		return
 	}
-
-	force := r.URL.Query().Get("force") == "true"
-	dryRun := r.URL.Query().Get("dry_run") == "true"
 	opts := backfill.BackfillOptions{Force: force}
 
 	candidates, err := backfill.DryRunActivityEnrichmentsBackfill(r.Context(), h.DB, opts)
@@ -33,52 +30,46 @@ func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *htt
 		h.writeActivityEnrichmentsBackfillError(w, r, err)
 		return
 	}
-	if dryRun {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":     "dry_run",
-			"candidates": candidates,
-			"force":      force,
-		})
-		return
-	}
-
-	entityName := "Track-Anreicherungen"
-	jobID, created, err := h.registerJobGuarded(
-		r.Context(),
-		adminID,
-		backfill.ActivityEnrichmentsJobType,
-		nil,
-		&entityName,
-		int64(candidates),
-	)
-	if !jobRegistered(w, r, created, err) {
-		return
-	}
-
 	var graphReader routing.GraphReader
 	if h.GraphManager != nil {
 		graphReader = h.GraphManager.Reader()
 	}
+	h.startActivityBackfill(w, r, adminID, backfill.ActivityEnrichmentsJobType, "Track-Anreicherungen", candidates, force, func(ctx context.Context, jobID string) error {
+		opts.OwnedJobID = jobID
+		return backfill.RunActivityEnrichmentsBackfill(ctx, h.DB, graphReader, opts)
+	})
+}
 
-	shutdown.Go(jobID, func(ctx context.Context) {
-		runErr := backfill.RunActivityEnrichmentsBackfill(ctx, h.DB, graphReader, backfill.BackfillOptions{
-			Force:      force,
-			OwnedJobID: jobID,
-		})
-		if runErr != nil {
-			slog.Error("activity enrichments backfill failed", "job_id", jobID, "error", runErr)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, publicerr.Text(runErr))
-			return
+func (h *Handler) activityBackfillRequest(w http.ResponseWriter, r *http.Request) (adminID string, force, ok bool) {
+	adminID, ok = httputil.RequireUserID(w, r)
+	if !ok || !h.requireAdminWork(w, r) {
+		return "", false, false
+	}
+	return adminID, r.URL.Query().Get("force") == "true", true
+}
+
+func (h *Handler) startActivityBackfill(w http.ResponseWriter, r *http.Request, adminID, kind, name string, candidates int, force bool, run func(context.Context, string) error) {
+	reply := map[string]any{"status": "dry_run", "candidates": candidates, "force": force}
+	if r.URL.Query().Get("dry_run") == "true" {
+		httputil.WriteJSON(w, http.StatusOK, reply)
+		return
+	}
+	jobID, created, err := h.registerJobGuarded(dbaccount.System(r.Context(), dbaccount.Jobs), adminID, kind, nil, &name, int64(candidates))
+	if !jobRegistered(w, r, created, err) {
+		return
+	}
+	h.goLocalJob(context.Background(), jobID, jobID, kind, "", func(ctx context.Context) {
+		err := run(ctx, jobID)
+		var message string
+		if err != nil {
+			slog.Error("activity backfill failed", "job_type", kind, "job_id", jobID, "error", err)
+			message = publicerr.Text(err)
 		}
-		_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
+		_ = h.DB.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, err != nil, message)
 	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status":     "started",
-		"job_id":     jobID,
-		"candidates": candidates,
-		"force":      force,
-	})
+	reply["status"] = "started"
+	reply["job_id"] = jobID
+	httputil.WriteJSON(w, http.StatusAccepted, reply)
 }
 
 func (h *Handler) writeActivityEnrichmentsBackfillError(w http.ResponseWriter, r *http.Request, err error) {

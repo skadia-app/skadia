@@ -7,9 +7,9 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/backfill"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // AdminBackfillActivityCountries starts the global activity country backfill:
@@ -20,60 +20,27 @@ import (
 //
 // POST /api/v1/admin/backfill-activity-countries?dry_run=true&force=true
 func (h *Handler) AdminBackfillActivityCountries(w http.ResponseWriter, r *http.Request) {
-	adminID, ok := httputil.RequireUserID(w, r)
+	adminID, force, ok := h.activityBackfillRequest(w, r)
 	if !ok {
 		return
 	}
-	force := r.URL.Query().Get("force") == "true"
-	dryRun := r.URL.Query().Get("dry_run") == "true"
-
 	if err := backfill.CheckActivityCountriesBackfillMutex(r.Context(), h.DB, ""); err != nil {
 		h.writeActivityCountriesBackfillError(w, r, err)
 		return
 	}
-	candidates, err := h.DB.CountActivityCountryBackfillCandidates(r.Context(), force)
+	candidates, err := h.DB.CountActivityCountryBackfillCandidates(dbaccount.System(r.Context(), dbaccount.Upkeep), force)
 	if err != nil {
 		slog.Error("activity countries backfill: count candidates failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to count candidates", r.URL.Path)
 		return
 	}
-	if dryRun {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":     "dry_run",
-			"candidates": candidates,
-			"force":      force,
-		})
-		return
-	}
-
-	entityName := "Aktivitätsländer"
-	jobID, created, err := h.registerJobGuarded(
-		r.Context(), adminID, backfill.ActivityCountriesJobType, nil, &entityName, int64(candidates),
-	)
-	if !jobRegistered(w, r, created, err) {
-		return
-	}
-
-	shutdown.Go(jobID, func(ctx context.Context) {
-		res, runErr := backfill.RunActivityCountriesBackfill(ctx, h.DB, backfill.ActivityCountriesOptions{
-			Force:      force,
-			OwnedJobID: jobID,
-		})
-		if runErr != nil {
-			slog.Error("activity countries backfill failed", "job_id", jobID, "error", runErr)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, publicerr.Text(runErr))
-			return
+	h.startActivityBackfill(w, r, adminID, backfill.ActivityCountriesJobType, "Aktivitätsländer", candidates, force, func(ctx context.Context, jobID string) error {
+		res, err := backfill.RunActivityCountriesBackfill(ctx, h.DB, backfill.ActivityCountriesOptions{Force: force, OwnedJobID: jobID})
+		if err == nil {
+			slog.Info("activity countries backfill finished", "job_id", jobID,
+				"processed", res.Processed, "changed", res.Changed, "failed", res.Failed)
 		}
-		slog.Info("activity countries backfill finished", "job_id", jobID,
-			"processed", res.Processed, "changed", res.Changed, "failed", res.Failed)
-		_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status":     "started",
-		"job_id":     jobID,
-		"candidates": candidates,
-		"force":      force,
+		return err
 	})
 }
 
