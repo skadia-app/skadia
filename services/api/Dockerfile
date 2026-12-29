@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -ldflags "-X github.com/skadia-app/skadia/services/api/internal/buildinfo.GitCommit=${SKADIA_GIT_COMMIT} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.CommitTime=${SKADIA_GIT_COMMIT_TIME} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.BuildTime=${SKADIA_BUILD_TIME} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.ImageDigest=${SKADIA_IMAGE_DIGEST} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.ConfigVersion=${SKADIA_CONFIG_VERSION}" \
       -o /api ./cmd/api
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # OCI image labels — make the published container traceable back to source,
 # license, and project. Standard set per OCI image spec; CI builds with
