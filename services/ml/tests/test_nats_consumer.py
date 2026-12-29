@@ -646,37 +646,34 @@ async def test_process_photo_embed_acks_without_processing_in_core_profile(monke
 
 
 @pytest.mark.asyncio
-async def test_photo_embed_catchup_skips_db_scan_when_storage_read_unready(monkeypatch):
-    class _StopLoop(Exception):
-        pass
-
-    class _Pool:
-        acquire_calls = 0
-
-        def acquire(self):
-            self.acquire_calls += 1
-            raise AssertionError("catch-up must not query photos when storage_read is unready")
-
-    async def stop_sleep(_seconds):
-        raise _StopLoop()
+async def test_photo_catchup_reconciles_when_storage_unready(concurrent_pool, monkeypatch):
+    from tests.test_photo_embedding_jobs import Publisher, add_photo, end_catch_up_after_one_pass, photo_jobs
 
     async def unready_storage():
         return {"local": {"status": "disabled"}, "s3": {"status": "degraded", "error": "probe_failed"}}
 
     monkeypatch.setenv("SKADIA_DEPLOYMENT_PROFILE", "full")
-    monkeypatch.setattr(
-        nats_consumer,
-        "get_storage_readiness_async",
-        unready_storage,
-        raising=False,
-    )
-    monkeypatch.setattr(nats_consumer.asyncio, "sleep", stop_sleep)
-
-    pool = _Pool()
-    with pytest.raises(_StopLoop):
-        await nats_consumer._catchup_missing_embeddings(pool, js=None)
-
-    assert pool.acquire_calls == 0
+    monkeypatch.setattr(nats_consumer, "get_storage_readiness_async", unready_storage)
+    end_catch_up_after_one_pass(monkeypatch)
+    publisher = Publisher()
+    async with concurrent_pool.acquire() as conn:
+        user = await seed_user(conn)
+    try:
+        photo = await add_photo(concurrent_pool, user)
+        with pytest.raises(asyncio.CancelledError):
+            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher, publisher)
+        [(job, *state)] = await photo_jobs(concurrent_pool, user)
+        assert state == ["running", 0, 1]
+        assert publisher.photos == []
+        async with concurrent_pool.acquire() as conn:
+            await conn.execute("UPDATE user_files SET status='archived' WHERE id=$1", photo["file_id"])
+        with pytest.raises(asyncio.CancelledError):
+            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher, publisher)
+        assert await photo_jobs(concurrent_pool, user) == [(job, "completed", 1, 1)]
+    finally:
+        async with concurrent_pool.acquire() as conn:
+            await conn.execute("DELETE FROM background_jobs WHERE user_id=$1", user)
+            await conn.execute("DELETE FROM users WHERE id=$1", user)
 
 
 @pytest.mark.asyncio
@@ -701,7 +698,7 @@ async def test_photo_embed_catchup_skips_db_scan_in_core_profile(monkeypatch):
     class _Pool:
         acquire_calls = 0
 
-        def acquire(self):
+        def acquire(self, **kwargs):
             self.acquire_calls += 1
             raise AssertionError("catch-up must not query photos in core profile")
 
@@ -713,7 +710,7 @@ async def test_photo_embed_catchup_skips_db_scan_in_core_profile(monkeypatch):
 
     pool = _Pool()
     with pytest.raises(_StopLoop):
-        await nats_consumer._catchup_missing_embeddings(pool, js=None)
+        await nats_consumer._catchup_missing_embeddings(pool, js=None, sub_photo=None)
 
     assert pool.acquire_calls == 0
 

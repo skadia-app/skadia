@@ -6,12 +6,20 @@ import logging
 import os
 from bisect import bisect_right
 from collections.abc import Awaitable, Callable
+from time import monotonic
 from typing import Any
 
 import aioboto3
 
 from db import ACTIVE_FILE_SQL
-from nats_photo_state import PHOTO_WORK, ensure_photo_job, list_photo_accounts, lock_account, scan_account
+from nats_photo_state import (
+    PHOTO_WORK,
+    ensure_photo_job,
+    list_failed_accounts,
+    list_photo_accounts,
+    lock_account,
+    scan_account,
+)
 from nats_runtime import (
     _decode_or_ack,
     _metrics,
@@ -241,9 +249,60 @@ async def _infer_photo(
     return await embed_image(image_bytes)
 
 
+async def _catchup_limit(subscription: Any, storage_ready: Callable[[], Awaitable[tuple[bool, dict]]]) -> int:
+    try:
+        ready, readiness = await storage_ready()
+        if not ready:
+            logger.warning("photo_embed catch-up: storage_read not ready: %s", readiness)
+            return 0
+        info = await subscription.consumer_info()
+        # num_pending omits returned messages that wait for another delivery.
+        # They count as unacknowledged, like the photos being processed.
+        return 50 if info.num_pending == 0 and info.num_ack_pending <= MAX_CONCURRENT_PHOTO_EMBED else 0
+    except Exception as exc:
+        logger.warning("photo_embed catch-up: cannot determine publication readiness: %s", exc)
+        return 0
+
+
+class PhotoCatchup:
+    def __init__(self) -> None:
+        self.last_published = ""
+        self.next_retry: float | None = None
+        self.retry_due: set[str] = set()
+
+    async def run_pass(self, pool: Any, js: Any, remaining: int) -> None:
+        async with pool.acquire(timeout=5) as conn:
+            users = await list_photo_accounts(conn)
+            now = monotonic()
+            if self.next_retry is None or now >= self.next_retry:
+                try:
+                    self.retry_due.update(await list_failed_accounts(conn))
+                except Exception as exc:
+                    logger.warning("photo_embed catch-up: cannot list accounts with failed photos: %s", exc)
+                else:
+                    self.next_retry = now + 24 * 60 * 60
+        users = sorted(self.retry_due.union(users))
+        # Rotate even if one account fills the batch. Zero-limit scans
+        # still settle jobs and reopen eligible failures.
+        start = bisect_right(users, self.last_published)
+        for user in users[start:] + users[:start]:
+            try:
+                async with pool.acquire(timeout=5) as conn:
+                    rows, settled = await scan_account(conn, user, remaining, retry=user in self.retry_due)
+                if settled:
+                    self.retry_due.discard(user)
+                for row in rows:
+                    remaining -= 1
+                    await js.publish("skadia.photo.embed", json.dumps(row).encode())
+                    self.last_published = user
+            except Exception as exc:
+                logger.warning("photo_embed catch-up: account scan failed: %s", exc)
+
+
 async def _catchup_missing_embeddings(
     pool: Any,
     js: Any,
+    subscription: Any,
     *,
     _full_only_processing_disabled: Callable[[], bool],
     _storage_read_ready_for_full_processing: Callable[[], Awaitable[tuple[bool, dict]]],
@@ -256,34 +315,14 @@ async def _catchup_missing_embeddings(
     closed, PostgreSQL first ends its transaction, at most 345 seconds after
     the last statement (see _embed_current_photo).
     """
-    last_published = ""
+    catchup = PhotoCatchup()
     while True:
         try:
             if _full_only_processing_disabled():
                 await asyncio.sleep(60)
                 continue
-            ready, storage_readiness = await _storage_read_ready_for_full_processing()
-            if not ready:
-                logger.warning("photo_embed catch-up: storage_read not ready: %s", storage_readiness)
-                await asyncio.sleep(60)
-                continue
-            async with pool.acquire(timeout=5) as conn:
-                users = await list_photo_accounts(conn)
-            # Rotate past the last account served, even when it still has
-            # enough work to use the whole batch. Continue zero-limit scans
-            # for other active jobs so completion never waits for a slot.
-            start = bisect_right(users, last_published)
-            remaining = 50
-            for user in users[start:] + users[:start]:
-                try:
-                    async with pool.acquire(timeout=5) as conn:
-                        rows = await scan_account(conn, user, remaining)
-                    for row in rows:
-                        await js.publish("skadia.photo.embed", json.dumps(row).encode())
-                        remaining -= 1
-                        last_published = user
-                except Exception as exc:
-                    logger.warning("photo_embed catch-up: account scan failed: %s", exc)
+            remaining = await _catchup_limit(subscription, _storage_read_ready_for_full_processing)
+            await catchup.run_pass(pool, js, remaining)
         except Exception as exc:
             logger.warning("photo_embed catch-up scan failed: %s", exc)
         await asyncio.sleep(60)

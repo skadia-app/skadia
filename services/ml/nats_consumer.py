@@ -118,10 +118,11 @@ async def _process_photo_embed(msg, pool, nc) -> None:
     )
 
 
-async def _catchup_missing_embeddings(pool, js) -> None:
+async def _catchup_missing_embeddings(pool, js, sub_photo) -> None:
     await _run_photo_catchup(
         pool,
         js,
+        sub_photo,
         _full_only_processing_disabled=_full_only_processing_disabled,
         _storage_read_ready_for_full_processing=_storage_read_ready_for_full_processing,
     )
@@ -267,7 +268,7 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
                 max_inflight=MAX_CONCURRENT_PHOTO_EMBED,
             )
         ),
-        asyncio.create_task(_catchup_missing_embeddings(pool, js)),
+        asyncio.create_task(_catchup_missing_embeddings(pool, js, sub_photo)),
     ]
 
     logger.info("All NATS pull consumers started (%d tasks)", len(tasks))

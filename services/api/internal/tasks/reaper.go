@@ -17,7 +17,7 @@ const reaperLockKey = "skadia.tasks.reaper"
 
 // foreignServiceJobType is the job type the ML service writes into
 // background_jobs from its own sessions. Its rows are the ML service's: it
-// ends them at its own start, the engine never does.
+// ends them in its periodic catch-up, the engine never does.
 const foreignServiceJobType = "photo_clip_embed"
 
 // unstampedWriterGoneSQL is true for a row (alias j) set running by an

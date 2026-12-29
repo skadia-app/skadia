@@ -248,6 +248,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.
 
 - Rule previews stop loading when you change the selection or close the dialog. Applying rules or enabling delivery requires a fresh preview for the current selection.
+- Photo search retries failed photos when the ML service starts and every 24 hours after that. Photos already waiting in your account go first.
+- Photos waiting for photo search indexing are no longer queued again every minute.
+- Photo indexing jobs now finish even when storage is unavailable and the last waiting photos have been archived.
 - Transfer maintenance keeps records for files on a previous storage backend, bucket or prefix. It logs the affected job and continues with other transfers.
 
 - Startup explains when a symbolic link or missing permissions prevent access to a transfer directory or the watched import folder.
