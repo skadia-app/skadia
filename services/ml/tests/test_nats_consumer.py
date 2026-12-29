@@ -661,14 +661,14 @@ async def test_photo_catchup_reconciles_when_storage_unready(concurrent_pool, mo
     try:
         photo = await add_photo(concurrent_pool, user)
         with pytest.raises(asyncio.CancelledError):
-            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher)
+            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher, publisher)
         [(job, *state)] = await photo_jobs(concurrent_pool, user)
         assert state == ["running", 0, 1]
         assert publisher.photos == []
         async with concurrent_pool.acquire() as conn:
             await conn.execute("UPDATE user_files SET status='archived' WHERE id=$1", photo["file_id"])
         with pytest.raises(asyncio.CancelledError):
-            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher)
+            await nats_consumer._catchup_missing_embeddings(concurrent_pool, publisher, publisher)
         assert await photo_jobs(concurrent_pool, user) == [(job, "completed", 1, 1)]
     finally:
         async with concurrent_pool.acquire() as conn:
@@ -698,7 +698,7 @@ async def test_photo_embed_catchup_skips_db_scan_in_core_profile(monkeypatch):
     class _Pool:
         acquire_calls = 0
 
-        def acquire(self):
+        def acquire(self, **kwargs):
             self.acquire_calls += 1
             raise AssertionError("catch-up must not query photos in core profile")
 
@@ -710,7 +710,7 @@ async def test_photo_embed_catchup_skips_db_scan_in_core_profile(monkeypatch):
 
     pool = _Pool()
     with pytest.raises(_StopLoop):
-        await nats_consumer._catchup_missing_embeddings(pool, js=None)
+        await nats_consumer._catchup_missing_embeddings(pool, js=None, sub_photo=None)
 
     assert pool.acquire_calls == 0
 

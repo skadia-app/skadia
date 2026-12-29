@@ -49,6 +49,13 @@ class Publisher:
     def __init__(self):
         self.photos: list[dict] = []
 
+    pending = 0
+    # A busy worker must not keep the next batch waiting.
+    ack_pending = nats_photo.MAX_CONCURRENT_PHOTO_EMBED
+
+    async def consumer_info(self) -> types.SimpleNamespace:
+        return types.SimpleNamespace(num_pending=self.pending, num_ack_pending=self.ack_pending)
+
     async def publish(self, subject: str, payload: bytes) -> None:
         assert subject == "skadia.photo.embed"
         self.photos.append(json.loads(payload))
@@ -134,6 +141,7 @@ async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
             await nats_photo._catchup_missing_embeddings(
                 pool,
                 publisher,
+                publisher,
                 _full_only_processing_disabled=lambda: False,
                 _storage_read_ready_for_full_processing=ready,
             )
@@ -150,7 +158,7 @@ async def start_workers(pools: list[asyncpg.Pool], monkeypatch) -> None:
             return "synthetic"
 
         async def pull_subscribe(self, *args, **kwargs) -> object:
-            return object()
+            return self if args[0] == "skadia.photo.embed" else object()
 
     async def no_messages(*args, **kwargs) -> None:
         pass
@@ -764,10 +772,9 @@ async def test_photo_catchup_omits_quiescent_account_but_reconciles_old_running_
 async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users, monkeypatch):
     pool, users = photo_users
     first, second = sorted(users)
-    # With no workers settling yet, the first account can fill each batch.
-    for _ in range(50):
+    for _ in range(51):
         await add_photo(pool, first)
-    await add_photo(pool, second)
+        await add_photo(pool, second)
     publisher = Publisher()
     passes = []
 
@@ -778,7 +785,8 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
         assert seconds == 60
         passes.append(publisher.photos[:])
         publisher.photos.clear()
-        if len(passes) == 2:
+        publisher.pending = 50 if len(passes) < 4 else 0
+        if len(passes) == 5:
             raise asyncio.CancelledError()
 
     monkeypatch.setattr(nats_photo, "list_photo_accounts", only_own_accounts)
@@ -787,8 +795,42 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
         await nats_photo._catchup_missing_embeddings(
             pool,
             publisher,
+            publisher,
             _full_only_processing_disabled=lambda: False,
             _storage_read_ready_for_full_processing=ready,
         )
     assert [row["user_id"] for row in passes[0]] == [first] * 50
-    assert [row["user_id"] for row in passes[1]] == [second] + [first] * 49
+    assert passes[1:4] == [[], [], []]
+    assert [row["user_id"] for row in passes[4]] == [second] * 50
+
+
+@pytest.mark.parametrize(
+    ("pending", "ack_pending"),
+    [(1, 0), (None, 0), (0, nats_photo.MAX_CONCURRENT_PHOTO_EMBED + 1), (0, None), ("unavailable", 0)],
+)
+@pytest.mark.asyncio
+async def test_backlog_or_unknown_depth_pauses_only_publication(photo_users, monkeypatch, pending, ack_pending):
+    pool, users = photo_users
+    await add_photo(pool, users[0])
+    await add_photo(pool, users[1], active=False)
+    async with pool.acquire() as conn:
+        await conn.execute("INSERT INTO background_jobs(user_id,job_type) VALUES($1,'photo_clip_embed')", users[1])
+
+    async def consumer_info():
+        if pending == "unavailable":
+            raise TimeoutError
+        return types.SimpleNamespace(num_pending=pending, num_ack_pending=ack_pending)
+
+    end_catch_up_after_one_pass(monkeypatch)
+    publisher = Publisher()
+    with pytest.raises(asyncio.CancelledError):
+        await nats_photo._catchup_missing_embeddings(
+            pool,
+            publisher,
+            types.SimpleNamespace(consumer_info=consumer_info),
+            _full_only_processing_disabled=lambda: False,
+            _storage_read_ready_for_full_processing=ready,
+        )
+    assert publisher.photos == []
+    assert (await photo_jobs(pool, users[0]))[0][1:] == ("running", 0, 1)
+    assert (await photo_jobs(pool, users[1]))[0][1:] == ("completed", 1, 1)
