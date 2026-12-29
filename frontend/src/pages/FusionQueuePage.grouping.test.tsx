@@ -481,6 +481,78 @@ describe('recording decisions', () => {
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: i18n.t('groupMerge.busy') }))
   })
 
+  it('names each blocked recording and links its own activity by display title', async () => {
+    cases.mockResolvedValue(
+      queueOf({
+        ...queueEntry,
+        blocked: true,
+        blockers: [
+          {
+            recording_id: 'activity-a',
+            reason: 'multisport_leg',
+            activity: { id: 'one', title: 'Source', display_title: 'Morning race' },
+          },
+          {
+            recording_id: 'activity-b',
+            reason: 'fusion_source',
+            activity: { id: 'two', title: null, title_auto: 'Lake loop' },
+          },
+        ],
+      }),
+    )
+    show()
+    const leg = await screen.findByRole('link', { name: 'Morning race' })
+    expect(leg).toHaveAttribute('href', '/activities/one')
+    expect(leg.closest('p')).toHaveTextContent(/Morning Ride.*Multisport.*Morning race/)
+    const source = screen.getByRole('link', { name: 'Lake loop' })
+    expect(source).toHaveAttribute('href', '/activities/two')
+    expect(source.closest('p')).toHaveTextContent(/Device Track.*Lake loop.*zusammengeführt/)
+    expect(button('dismiss')).toBeEnabled()
+  })
+  it('tells recordings with the same title apart', async () => {
+    const twin = (id: string, recording_device_name: string) => recording(id, { title: 'Ride', recording_device_name })
+    cases.mockResolvedValue(
+      queueOf({
+        ...decision(side(null, twin('a', 'Watch')), side(null, twin('b', 'Bike computer'))),
+        blocked: true,
+        blockers: [{ recording_id: 'b', reason: 'multisport_leg', activity: null }],
+      }),
+    )
+    show()
+    expect(await screen.findByText(/^Ride \(Bike computer, \d/)).toBeInTheDocument()
+  })
+  it.each([
+    ['distance', { distance_m: 31000 }, { distance_m: 42000 }, '42.00 km'],
+    ['elevation gain', { elevation_gain_m: 310 }, { elevation_gain_m: 420 }, '420 m'],
+  ])('points at the tile with the other %s when title, device and start match', async (_, first, second, detail) => {
+    const twin = (id: string, values: object) =>
+      recording(id, { title: 'Ride', recording_device_name: 'Watch', ...values })
+    cases.mockResolvedValue(
+      queueOf({
+        ...decision(side(null, twin('a', first)), side(null, twin('b', second))),
+        blocked: true,
+        blockers: [{ recording_id: 'b', reason: 'multisport_leg', activity: null }],
+      }),
+    )
+    show()
+    const named = await screen.findByText(/^Ride \(Watch, \d/)
+    expect(named).toHaveTextContent(detail)
+    const tiles = screen.getAllByRole('listitem').filter(tile => tile.textContent?.includes(detail))
+    expect(tiles).toHaveLength(1)
+  })
+  it('names the recording and the reason without a link for an unavailable activity', async () => {
+    cases.mockResolvedValue(
+      queueOf({
+        ...queueEntry,
+        blocked: true,
+        blockers: [{ recording_id: 'activity-a', reason: 'multisport_leg', activity: null }],
+      }),
+    )
+    show()
+    const message = await screen.findByText(/gehört zu einer Multisport-Aktivität/)
+    expect(message).toHaveTextContent('Morning Ride')
+    expect(within(message).queryByRole('link')).toBeNull()
+  })
   it('keeps blocked cases dismissible and draws separate legs without fetching streams', async () => {
     const blocked = decision(side(null, recording('a', { track_geojson: multi })), side(null, recording('b')))
     cases.mockResolvedValue(queueOf({ ...blocked, blocked: true }))

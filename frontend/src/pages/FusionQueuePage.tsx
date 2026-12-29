@@ -5,6 +5,7 @@ import { fetchGroupOverview, GROUP_PAGE_SIZE } from '@/api/recordingGroups'
 import { getFusionCases, rescanFusionQueue, type RecordingCase, type RecordingCases } from '@/api/importWizard'
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
+import { RecordingBlockers } from '@/components/fusion/RecordingBlockers'
 import MergeRecordingGroupsDialog from '@/components/fusion/MergeRecordingGroupsDialog'
 import { GroupSportPicks } from '@/components/fusion/RecordingGroupSport'
 import { RecordingCard, secondaryButton } from '@/components/fusion/RecordingCard'
@@ -311,7 +312,7 @@ export default function FusionQueuePage() {
             )}
             {data.cases.slice(0, limit).map(item => (
               <RecordingCard key={item.key} value={item}>
-                {item.blocked && <p className="mb-2 text-sm">{t('recordingCards.blocked')}</p>}
+                {item.blocked && <RecordingBlockers item={item} />}
                 <div className="flex flex-wrap gap-2">
                   {!item.blocked && (
                     <button

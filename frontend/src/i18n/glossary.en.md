@@ -43,6 +43,7 @@
 - Lap course (segment editor): lap course (segment of the type “Lap”), lap (once around the course), finish, create lap, laps detected.
 - Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text). Merge groups, primary recording. Open case = one decision, even for several pairs. Overlap and start time difference compare recordings. Fused marks the result of a fusion.
 - Partial overlap — One track covers part of the other.
+- Blocked recordings — multisport activity, merged recording.
 - Compare recordings to find matches for the same trip. A notification about possible recording groups omits the pair count.
 - Sport in recording groups — Review sports, Keep as is, Change sport.
 - Duplicate activities on import — enrich_missing = Fill gaps, use the better recording, replace_all = Replace everything, skip = Skip.

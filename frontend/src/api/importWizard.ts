@@ -101,10 +101,17 @@ export interface RecordingSide {
   recordings: RecordingPreview[]
 }
 
+interface RecordingBlocker {
+  recording_id: string
+  reason: 'multisport_leg' | 'fusion_source'
+  activity: Pick<RecordingPreview, 'id' | 'title' | 'display_title' | 'title_auto' | 'title_is_manual'> | null
+}
+
 export interface RecordingCase {
   key: string
   kind: 'pair' | 'join' | 'merge'
   blocked: boolean
+  blockers: RecordingBlocker[]
   pairs: CasePair[]
   possible_pairs: number
   sides: [RecordingSide, RecordingSide]
