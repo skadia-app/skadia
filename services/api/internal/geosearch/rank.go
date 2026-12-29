@@ -8,6 +8,30 @@ import (
 	"strings"
 )
 
+// matchKind says how a local result's name matches the query. Lower kinds
+// rank first.
+type matchKind int
+
+const (
+	// matchExact: the name equals the query, ignoring case.
+	matchExact matchKind = iota
+	// matchMajorPlace: a major place (majorPlaceSQL) whose name starts with
+	// the query or contains it as a whole word ("Bad Example" for
+	// "Example"). It ranks before smaller places and streets that only
+	// start with the query.
+	matchMajorPlace
+	// matchPrefix: the name starts with the query, ignoring case, or (places
+	// only) contains it as a whole word.
+	matchPrefix
+	// matchSimilar: the name is similar to the query (trigram similarity).
+	matchSimilar
+)
+
+// sql returns the kind as an SQL literal, for the match_kind columns.
+func (k matchKind) sql() string {
+	return strconv.Itoa(int(k))
+}
+
 // Ranking of local results. Results first group by how their name matches
 // the query (matchKind). Within a group:
 //
