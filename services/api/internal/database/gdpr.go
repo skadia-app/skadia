@@ -93,17 +93,12 @@ func purgeStorageFailure(err error) error {
 	return PurgeStorageError{"library", "cleanup failure", 1}
 }
 
-// PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
-// already-claimed purges, including explicit attempts started before expiry.
-// Intended to be called by a daily cleanup job. A canceled ctx ends the run with
-// its error: the account in progress keeps its claim, the others are untouched.
-// storageCleanup is an optional callback that deletes all stored files for a user;
-// pass nil to skip external storage cleanup.
-func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
+func (db *DB) purgeCandidates(ctx context.Context) ([]string, error) {
 	// Give the longest-waiting account the first turn. A retry waits from
 	// its last audited start, even if short job retention has already
 	// removed the tracking row. The original claim covers missing events.
-	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Removal),
+	var userIDs []string
+	err := scanWork(dbaccount.System(ctx, dbaccount.Removal), db.Pool,
 		`SELECT id FROM users WHERE deleted_at IS NOT NULL
 		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - `+purgeGracePeriodSQL+`)
 		  ORDER BY CASE WHEN purge_started_at IS NULL THEN deleted_at + `+purgeGracePeriodSQL+`
@@ -111,15 +106,31 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 		                    SELECT MAX(a.created_at) FROM auth_audit_log a
 		                    WHERE a.user_id = users.id AND a.event_type = 'gdpr_purge_started'
 		                )) END,
-		           deleted_at, id`)
+		           deleted_at, id`, func(row pgx.CollectableRow) error {
+			id, err := pgx.RowTo[string](row)
+			if err == nil {
+				userIDs = append(userIDs, id)
+			}
+			return err
+		})
+	return userIDs, err
+}
+
+// PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
+// already-claimed purges, including explicit attempts started before expiry.
+// Intended to be called by a daily cleanup job. A canceled ctx ends the run with
+// its error: the account in progress keeps its claim, the others are untouched.
+// storageCleanup is an optional callback that deletes all stored files for a user;
+// pass nil to skip external storage cleanup.
+func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
+	userIDs, err := db.purgeCandidates(ctx)
 	if err != nil {
 		slog.Error("query expired deleted users", "reason", importdiag.LogReason(err))
-		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
-	}
-	userIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		slog.Error("read expired deleted users", "reason", importdiag.LogReason(err))
-		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection read failure", 1})
+		reason := "account selection failure"
+		if errors.Is(err, errUserPageRead) {
+			reason = "account selection read failure"
+		}
+		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", reason, 1})
 	}
 
 	var failures PurgeFailures

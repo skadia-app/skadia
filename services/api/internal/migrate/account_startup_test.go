@@ -218,7 +218,7 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_sweep_candidates.up.sql", func(before, expected, after, roles map[string]string, owner string) {
+	checkGrantRange(t, pool, "_worker_sessions.up.sql", "_file_selection.up.sql", func(before, expected, after, roles map[string]string, owner string) {
 		// Only the jobs role may check worker sessions and resolve document events.
 		for _, signature := range []string{"skadia_writer_gone(text,inet)", "skadia_reap_worker_sessions(double precision)", "skadia_document_source(uuid)"} {
 			expected["owner function "+signature] = owner
@@ -233,7 +233,8 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 		}
 		// Selection may see login time, queue ownership and scheduling state.
 		role := roles["upkeep"]
-		expected["purpose upkeep users"] = strings.Replace(before["purpose upkeep users"], "hotfolder_enabled)", "hotfolder_enabled,last_login_at)", 1)
+		expected["purpose upkeep users"] = strings.Replace(before["purpose upkeep users"], "hotfolder_enabled)", "hotfolder_enabled,last_login_at,purge_started_at)", 1)
+		expected["column users.purge_started_at "+role+" SELECT"] = owner + " f"
 		expected["column users.last_login_at "+role+" SELECT"] = owner + " f"
 		for rel, cols := range map[string]string{"recording_groups": "id,user_id,sport_retry_at", "recording_group_members": "group_id,sport_sync", "activity_sport_changes": "activity_id,retry_at"} {
 			expected["purpose upkeep "+rel] = `{"rel": "` + rel + `", "task": "upkeep", "locks": false, "rights": "SELECT (` + cols + `)", "rows_only": null}`

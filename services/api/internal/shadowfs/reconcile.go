@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"golang.org/x/sync/errgroup"
 )
@@ -72,6 +74,7 @@ const ReconcileChecks = 9
 // The provided progressFn is called after each check with the current check
 // index (1–ReconcileChecks); passing nil is valid if progress tracking is not needed.
 func (j *ReconcileJob) Run(ctx context.Context, progressFn func(current int)) (ReconcileResult, error) {
+	ctx = dbaccount.System(ctx, dbaccount.Upkeep)
 	var result ReconcileResult
 
 	type check struct {
@@ -142,25 +145,10 @@ func (j *ReconcileJob) checkOrphanedFiles(ctx context.Context, r *ReconcileResul
 	// L11: Build a set of ALL known storage_paths (including archived) from the registry.
 	// Archived files have storage_paths pointing into _archive/ directories, and these
 	// must be in knownPaths so they are not flagged as orphans during the walk.
-	rows, err := j.pool.Query(ctx,
-		`SELECT storage_path FROM user_files WHERE storage_backend = 'local'`)
+	knownPaths := make(map[string]struct{})
+	err := j.localPaths(ctx, func(path string) { knownPaths[path] = struct{}{} })
 	if err != nil {
 		return fmt.Errorf("query registry paths: %w", err)
-	}
-	defer rows.Close()
-
-	knownPaths := make(map[string]struct{})
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			return fmt.Errorf("scan storage_path: %w", err)
-		}
-		if rel, ok := libraryPath(j.basePath, p, "local"); ok {
-			knownPaths[rel] = struct{}{}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate registry paths: %w", err)
 	}
 
 	const largeRegistryThreshold = 100_000
@@ -264,7 +252,7 @@ func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f miss
 	}
 	// L60: Include user_id as defense-in-depth to prevent accidental cross-user
 	// deletion if the id column ever has an unexpected collision.
-	tag, err := j.pool.Exec(ctx,
+	tag, err := j.pool.Exec(dbaccount.As(ctx, f.userID),
 		`DELETE FROM user_files uf WHERE id = $1 AND user_id = $2 AND storage_backend = $3
 		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming AND `+database.ActiveFileSQL,
 		f.id, f.userID, backend, f.path, f.updatedAt)
@@ -280,38 +268,31 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 	if j.local == nil {
 		return nil
 	}
-	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id, updated_at, status = 'archived' FROM user_files
-		 WHERE storage_backend = 'local' AND `+AvailableFileSQL+`
-		   AND is_renaming = false
-		   AND updated_at < NOW() - INTERVAL '1 hour'`)
-	if err != nil {
-		return fmt.Errorf("query records: %w", err)
-	}
-	defer rows.Close()
-
 	var toDelete []missingFile
 	var scanned, archived int
-
-	for rows.Next() {
-		var d missingFile
-		if err := rows.Scan(&d.id, &d.path, &d.userID, &d.updatedAt, &d.archived); err != nil {
-			return fmt.Errorf("scan record: %w", err)
-		}
-		scanned++
-		rel, ok := libraryPath(j.basePath, d.path, "local")
-		if !ok {
-			continue
-		}
-		fullPath := filepath.Join(j.basePath, rel)
-		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
-			toDelete = append(toDelete, d)
-			if d.archived {
-				archived++
+	err := database.ScanWork(ctx, j.pool,
+		`SELECT id, storage_path, user_id, updated_at, status = 'archived' FROM user_files
+		WHERE storage_backend = 'local' AND `+AvailableFileSQL+` AND NOT is_renaming
+		  AND updated_at < NOW() - INTERVAL '1 hour'`, func(rows pgx.CollectableRow) error {
+			var d missingFile
+			if err := rows.Scan(&d.id, &d.path, &d.userID, &d.updatedAt, &d.archived); err != nil {
+				return fmt.Errorf("scan record: %w", err)
 			}
-		}
-	}
-	if err := rows.Err(); err != nil {
+			scanned++
+			rel, ok := libraryPath(j.basePath, d.path, "local")
+			if !ok {
+				return nil
+			}
+			fullPath := filepath.Join(j.basePath, rel)
+			if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+				toDelete = append(toDelete, d)
+				if d.archived {
+					archived++
+				}
+			}
+			return nil
+		})
+	if err != nil {
 		return fmt.Errorf("iterate records: %w", err)
 	}
 
@@ -338,14 +319,16 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 }
 
 func (j *ReconcileJob) removeDanglingLocal(ctx context.Context, r *ReconcileResult, toDelete []missingFile) error {
+	var failures error
 	for _, d := range toDelete {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(failures, ctx.Err())
 		}
 		deleted, err := j.deleteMissing(ctx, "local", d)
 		if err != nil {
 			slog.Error("shadowfs reconcile: failed to delete dangling record",
 				"file_id", d.id, "error", err)
+			failures = errors.Join(failures, err)
 			continue
 		}
 		if !deleted {
@@ -355,7 +338,7 @@ func (j *ReconcileJob) removeDanglingLocal(ctx context.Context, r *ReconcileResu
 		slog.Warn("shadowfs reconcile: removed dangling record (no physical file)",
 			"file_id", d.id, "path", d.path, "user_id", d.userID)
 	}
-	return nil
+	return failures
 }
 
 // ---------- Check 3: Size mismatch ----------
@@ -364,48 +347,33 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 	if j.local == nil {
 		return nil
 	}
-	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, size_bytes FROM user_files
-		 WHERE storage_backend = 'local' AND status = 'active' AND `+AvailableFileSQL)
-	if err != nil {
-		return fmt.Errorf("query records: %w", err)
-	}
-	defer rows.Close()
-
 	type mismatch struct {
-		id       string
-		path     string
-		dbSize   int64
-		diskSize int64
+		id, owner, path, raw string
+		dbSize, diskSize     int64
+		version              time.Time
 	}
 	var fixes []mismatch
-
-	for rows.Next() {
-		var id, path string
-		var dbSize int64
-		if err := rows.Scan(&id, &path, &dbSize); err != nil {
-			return fmt.Errorf("scan record: %w", err)
+	err := database.ScanWork(ctx, j.pool, `SELECT id, user_id, storage_path, size_bytes, updated_at FROM user_files uf
+		WHERE storage_backend='local' AND `+database.ActiveFileSQL, func(row pgx.CollectableRow) error {
+		var m mismatch
+		if err := row.Scan(&m.id, &m.owner, &m.raw, &m.dbSize, &m.version); err != nil {
+			return err
 		}
-		rel, ok := libraryPath(j.basePath, path, "local")
-		if !ok {
-			continue
+		if rel, ok := libraryPath(j.basePath, m.raw, "local"); ok {
+			if info, err := os.Stat(filepath.Join(j.basePath, rel)); err == nil && info.Size() != m.dbSize {
+				m.path, m.diskSize = rel, info.Size()
+				fixes = append(fixes, m)
+			}
 		}
-		fullPath := filepath.Join(j.basePath, rel)
-		info, err := os.Stat(fullPath)
-		if err != nil {
-			continue // missing file handled by check 2
-		}
-		if info.Size() != dbSize {
-			fixes = append(fixes, mismatch{id: id, path: rel, dbSize: dbSize, diskSize: info.Size()})
-		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate records: %w", err)
-	}
-
+	var failures error
 	for _, m := range fixes {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(failures, ctx.Err())
 		}
 		// Also rehash: a size change means the old hash is stale. Without this,
 		// watcher move-detection (hash+size) produces false negatives.
@@ -427,24 +395,18 @@ func (j *ReconcileJob) checkSizeMismatches(ctx context.Context, r *ReconcileResu
 		}
 		slog.Warn("shadowfs reconcile: size mismatch, updating registry",
 			"file_id", m.id, "path", m.path, "db_size", m.dbSize, "disk_size", m.diskSize)
-		if newHash != nil {
-			if _, err := j.pool.Exec(ctx,
-				`UPDATE user_files SET size_bytes = $1, file_hash = $2, updated_at = NOW() WHERE id = $3`,
-				m.diskSize, *newHash, m.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to update size+hash",
-					"file_id", m.id, "error", err)
-				continue
-			}
-		} else if _, err := j.pool.Exec(ctx,
-			`UPDATE user_files SET size_bytes = $1, updated_at = NOW() WHERE id = $2`,
-			m.diskSize, m.id); err != nil {
-			slog.Error("shadowfs reconcile: failed to update size",
-				"file_id", m.id, "error", err)
-			continue
+		tag, err := j.pool.Exec(dbaccount.As(ctx, m.owner),
+			`UPDATE user_files uf SET size_bytes=$1,file_hash=COALESCE($2,file_hash),updated_at=NOW()
+		WHERE id=$3 AND user_id=$4 AND storage_backend='local' AND storage_path=$5
+		  AND updated_at=$6 AND size_bytes=$7 AND `+database.ActiveFileSQL,
+			m.diskSize, newHash, m.id, m.owner, m.raw, m.version, m.dbSize)
+		if err != nil {
+			failures = errors.Join(failures, err)
+		} else {
+			r.SizeMismatches += int(tag.RowsAffected())
 		}
-		r.SizeMismatches++
 	}
-	return nil
+	return failures
 }
 
 // ---------- Check 4: Temp cleanup ----------
@@ -583,22 +545,9 @@ func (j *ReconcileJob) removeStaleTemp(ctx context.Context, r *ReconcileResult, 
 // ---------- Check 5: Duplicate storage_path ----------
 // Multiple registry entries with the same storage_path. Log warning.
 func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResult) error {
-	rows, err := j.pool.Query(ctx, `
-		SELECT storage_path FROM user_files WHERE storage_backend = 'local'`)
-	if err != nil {
-		return fmt.Errorf("query duplicate paths: %w", err)
-	}
-	defer rows.Close()
-
 	counts := make(map[string]int)
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return fmt.Errorf("scan duplicate: %w", err)
-		}
-		if path, ok := libraryPath(j.basePath, raw, "local"); ok {
-			counts[path]++
-		}
+	if err := j.localPaths(ctx, func(path string) { counts[path]++ }); err != nil {
+		return err
 	}
 	for path, cnt := range counts {
 		if cnt < 2 {
@@ -608,7 +557,20 @@ func (j *ReconcileJob) checkDuplicatePaths(ctx context.Context, r *ReconcileResu
 			"path", path, "count", cnt)
 		r.DuplicatePaths++
 	}
-	return rows.Err()
+	return nil
+}
+
+func (j *ReconcileJob) localPaths(ctx context.Context, visit func(string)) error {
+	return database.ScanWork(ctx, j.pool, "SELECT storage_path FROM user_files WHERE storage_backend='local'", func(row pgx.CollectableRow) error {
+		var raw string
+		if err := row.Scan(&raw); err != nil {
+			return err
+		}
+		if path, ok := libraryPath(j.basePath, raw, "local"); ok {
+			visit(path)
+		}
+		return nil
+	})
 }
 
 // ---------- Check 6: Rename cleanup ----------
@@ -620,115 +582,86 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 	if j.local == nil {
 		return nil
 	}
-	rows, err := j.pool.Query(ctx,
-		`SELECT user_files.id, user_files.user_id, user_files.storage_path, user_files.file_type, user_files.file_name,
-		        COALESCE(u.library_dir_name, user_files.user_id::text) AS user_dir
-		 FROM user_files
-		 JOIN users u ON u.id = user_files.user_id
-		 WHERE `+AvailableFileSQL+` AND user_files.is_renaming = true AND user_files.storage_backend = 'local'`)
+	type candidate struct{ ID, UserID string }
+	items, err := database.CollectWork[candidate](ctx, j.pool, "SELECT id, user_id FROM user_files WHERE "+pendingRename)
 	if err != nil {
-		return fmt.Errorf("query renaming records: %w", err)
+		return err
 	}
-	defer rows.Close()
-
-	type renaming struct {
-		id, userID, storagePath, fileType, fileName, userDir string
-	}
-	var items []renaming
-
-	for rows.Next() {
-		var item renaming
-		if err := rows.Scan(&item.id, &item.userID, &item.storagePath,
-			&item.fileType, &item.fileName, &item.userDir); err != nil {
-			return fmt.Errorf("scan renaming record: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate renaming records: %w", err)
-	}
-
+	var failures error
 	for _, item := range items {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(failures, ctx.Err())
 		}
-
-		// Resolve schema via ResolveUserSchema so that lockdown (library.user_can_edit_schemas=false)
-		// prevents user overrides from being applied during reconcile.
-		schema, err := ResolveUserSchema(ctx, j.pool, j.settings, j.renderer, item.userID, item.fileType)
+		fixed, err := j.retryRename(dbaccount.As(ctx, item.UserID), item.ID, item.UserID)
 		if err != nil {
-			slog.Warn("shadowfs reconcile: resolve user schema failed, using built-in default",
-				"user_id", item.userID, "file_type", item.fileType, "error", err)
-			schema = j.renderer.DefaultSchema(item.fileType)
-		}
-
-		rel, ok := libraryPath(j.basePath, item.storagePath, "local")
-		if !ok {
-			continue
-		}
-		ext := filepath.Ext(item.fileName)
-		// Extract best-effort tags from the existing storage_path so that schema
-		// variables ({year}, {sport}, etc.) can be resolved. This may produce a
-		// different path than the original rename intent if the path structure
-		// doesn't match the schema. Case 1 handles "already at target"; Case 3
-		// handles "rename happened but DB not updated". Case 2 uses this as
-		// best-effort recovery for interrupted renames.
-		tags := extractTagsFromPath(rel, item.fileType)
-		rendered := j.renderer.RenderPath(item.fileType, schema, tags, ext)
-		targetRel := filepath.Join(item.userDir, DirForType(item.fileType), rendered)
-
-		currentFull := filepath.Join(j.basePath, rel)
-		targetFull := filepath.Join(j.basePath, targetRel)
-
-		// Case 1: File is already at the target (or current == target) — just finalize.
-		if rel == targetRel {
-			if _, err := j.pool.Exec(ctx,
-				`UPDATE user_files SET is_renaming = false, updated_at = NOW() WHERE id = $1`,
-				item.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to finalize rename",
-					"file_id", item.id, "error", err)
-				continue
-			}
+			failures = errors.Join(failures, fmt.Errorf("rename file %s: %w", item.ID, err))
+		} else if fixed {
 			r.RenameFixed++
-			continue
 		}
-
-		// Case 2: Source file exists — attempt the move.
-		if _, err := os.Stat(currentFull); err == nil {
-			file := LocalFile{BasePath: j.basePath, ID: item.id, UserID: item.userID, Path: item.storagePath}
-			newRel, err := file.Relocate(ctx, j.pool, targetRel, "")
-			if err != nil {
-				slog.Error("shadowfs reconcile: rename retry failed",
-					"file_id", item.id, "from", currentFull, "to", targetFull, "error", err)
-				continue
-			}
-			slog.Info("shadowfs reconcile: rename retry succeeded",
-				"file_id", item.id, "from", item.storagePath, "to", newRel)
-			r.RenameFixed++
-			continue
-		}
-
-		// Case 3: Source file missing — check if target already exists
-		// (rename happened but DB update failed).
-		if _, err := os.Stat(targetFull); err == nil {
-			if _, err := j.pool.Exec(ctx,
-				`UPDATE user_files SET storage_path = $1, is_renaming = false, updated_at = NOW()
-				 WHERE id = $2`, targetRel, item.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to finalize moved rename",
-					"file_id", item.id, "error", err)
-				continue
-			}
-			slog.Info("shadowfs reconcile: rename finalized (file already at target)",
-				"file_id", item.id, "target", targetRel)
-			r.RenameFixed++
-			continue
-		}
-
-		// Both source and target missing — will be caught by check 2 (dangling records).
-		slog.Warn("shadowfs reconcile: renaming record with no file at source or target",
-			"file_id", item.id, "source", item.storagePath, "target", targetRel)
 	}
-	return nil
+	return failures
+}
+
+const pendingRename = `is_renaming AND storage_backend = 'local' AND ` + AvailableFileSQL
+
+func (j *ReconcileJob) retryRename(ctx context.Context, id, userID string) (bool, error) {
+	var storagePath, fileType, fileName string
+	var version time.Time
+	err := j.pool.QueryRow(ctx, `SELECT storage_path, file_type, file_name, updated_at FROM user_files
+		WHERE id=$1 AND user_id=$2 AND `+pendingRename, id, userID).Scan(&storagePath, &fileType, &fileName, &version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	userDir, err := ResolveLibraryDirName(ctx, j.pool, userID)
+	if err != nil {
+		return false, err
+	}
+
+	// Resolve schema via ResolveUserSchema so that lockdown (library.user_can_edit_schemas=false)
+	// prevents user overrides from being applied during reconcile.
+	schema, err := ResolveUserSchema(ctx, j.pool, j.settings, j.renderer, userID, fileType)
+	if err != nil {
+		slog.Warn("shadowfs reconcile: resolve user schema failed, using built-in default",
+			"user_id", userID, "file_type", fileType, "error", err)
+		schema = j.renderer.DefaultSchema(fileType)
+	}
+
+	rel, ok := libraryPath(j.basePath, storagePath, "local")
+	if !ok {
+		return false, nil
+	}
+	ext := filepath.Ext(fileName)
+	// Extract best-effort tags from the existing storage_path so that schema
+	// variables such as the year can be resolved on retry.
+	tags := extractTagsFromPath(rel, fileType)
+	rendered := j.renderer.RenderPath(fileType, schema, tags, ext)
+	targetRel := filepath.Join(userDir, DirForType(fileType), rendered)
+
+	currentFull := filepath.Join(j.basePath, rel)
+	targetFull := filepath.Join(j.basePath, targetRel)
+
+	// The registration may have changed between the lookup and the move.
+	const unchanged = `id=$1 AND user_id=$2 AND storage_path=$3 AND updated_at=$4 AND ` + pendingRename
+	args := []any{id, userID, storagePath, version}
+	if rel == targetRel {
+		targetRel = storagePath
+	} else if _, err := os.Stat(currentFull); err == nil {
+		file := LocalFile{BasePath: j.basePath, ID: id, UserID: userID, Path: storagePath}
+		_, err = file.relocateChecked(ctx, j.pool, targetRel, "", func(ctx context.Context, tx pgx.Tx) error {
+			var one int
+			return tx.QueryRow(ctx, "SELECT 1 FROM user_files WHERE "+unchanged, args...).Scan(&one)
+		})
+		return err == nil, err
+	} else if _, err := os.Stat(targetFull); err != nil {
+		slog.Warn("shadowfs reconcile: renaming record with no file at source or target", "file_id", id, "source", storagePath, "target", targetRel)
+		return false, nil
+	}
+	tag, err := j.pool.Exec(ctx, `UPDATE user_files SET storage_path=$5, is_renaming=false, updated_at=now()
+		WHERE `+unchanged, append(args, targetRel)...)
+	return tag.RowsAffected() == 1, err
 }
 
 // ---------- Check 7: Archive size warning ----------
@@ -736,24 +669,25 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileResult) error {
 	const warnThreshold int64 = 1024 * 1024 * 1024 // 1 GB
 
-	rows, err := j.pool.Query(ctx, `
-		SELECT uf.user_id, COALESCE(u.username, uf.user_id::text) AS username,
-		       SUM(uf.size_bytes) AS total
-		FROM user_files uf
-		JOIN users u ON u.id = uf.user_id
-		WHERE uf.status = 'archived'
-		GROUP BY uf.user_id, u.username
-		HAVING SUM(uf.size_bytes) > $1`, warnThreshold)
-	if err != nil {
-		return fmt.Errorf("query archive sizes: %w", err)
+	type archive struct {
+		UserID string
+		Total  int64
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var userID, username string
-		var total int64
-		if err := rows.Scan(&userID, &username, &total); err != nil {
-			return fmt.Errorf("scan archive size: %w", err)
+	items, err := database.CollectWork[archive](ctx, j.pool, `SELECT user_id, sum(size_bytes) FROM user_files
+		WHERE status='archived' GROUP BY user_id HAVING sum(size_bytes)>$1`, warnThreshold)
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, item := range items {
+		if ctx.Err() != nil {
+			return errors.Join(failures, ctx.Err())
+		}
+		userID, total := item.UserID, item.Total
+		var username string
+		if err := j.pool.QueryRow(dbaccount.As(ctx, userID), "SELECT COALESCE(username,id::text) FROM users WHERE id=$1", userID).Scan(&username); err != nil {
+			failures = errors.Join(failures, err)
+			continue
 		}
 		mb := total / (1024 * 1024)
 		msg := fmt.Sprintf("user %s (%s): %d MB archived", username, userID, mb)
@@ -761,7 +695,7 @@ func (j *ReconcileJob) checkArchiveWarnings(ctx context.Context, r *ReconcileRes
 			"username", username, "archive_mb", mb)
 		r.ArchiveWarnings = append(r.ArchiveWarnings, msg)
 	}
-	return rows.Err()
+	return failures
 }
 
 // ---------- Check 8: S3 dangling records ----------
@@ -772,31 +706,25 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	if j.s3 == nil {
 		return nil
 	}
-	rows, err := j.pool.Query(ctx,
-		`SELECT id, storage_path, user_id, updated_at, status = 'archived', file_type
-		 FROM user_files WHERE storage_backend = 's3' AND `+AvailableFileSQL)
-	if err != nil {
-		return fmt.Errorf("query s3 records: %w", err)
-	}
-	defer rows.Close()
-
 	type entry struct {
 		missingFile
 		fileType, bucket string
 		missing, failed  bool
 	}
 	var entries []*entry
-	for rows.Next() {
+	err := database.ScanWork(ctx, j.pool, `SELECT id, storage_path, user_id, updated_at, status='archived', file_type
+		FROM user_files WHERE storage_backend='s3' AND `+AvailableFileSQL, func(rows pgx.CollectableRow) error {
 		var e entry
 		if err := rows.Scan(&e.id, &e.path, &e.userID, &e.updatedAt, &e.archived, &e.fileType); err != nil {
-			continue
+			return err
 		}
 		if j.bucketFn != nil {
 			e.bucket = j.bucketFn(e.fileType)
 		}
 		entries = append(entries, &e)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("iterate s3 records: %w", err)
 	}
 
@@ -805,8 +733,11 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 	var eg errgroup.Group
 	eg.SetLimit(16)
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		eg.Go(func() error {
-			exists, err := j.s3.Exists(ctx, e.path, &BackendOpts{Bucket: e.bucket})
+			exists, err := j.s3.Exists(dbaccount.As(ctx, e.userID), e.path, &BackendOpts{Bucket: e.bucket})
 			if err != nil {
 				slog.Warn("reconcile: s3 exists check failed", "path", e.path, "err", err)
 			}
@@ -815,6 +746,9 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		})
 	}
 	_ = eg.Wait() // The checks return no error.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 
 	// The file type decides about the bucket, so each type is judged on its own:
 	// other types in the same bucket must not hide that one is looked for in the
@@ -870,6 +804,7 @@ func (j *ReconcileJob) checkS3Dangling(ctx context.Context, r *ReconcileResult) 
 		deleted, err := j.deleteMissing(ctx, "s3", d.missingFile)
 		if err != nil {
 			slog.Error("reconcile: failed to delete dangling S3 record", "id", d.id, "err", err)
+			errs = append(errs, err)
 			continue
 		}
 		if !deleted {

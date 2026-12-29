@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // bucketStore answers Exists from a set of "bucket/path" keys. It fails for
@@ -73,7 +74,8 @@ func TestCheckS3Dangling(t *testing.T) {
 		}
 		var result ReconcileResult
 		bucketFn := func(string) string { return "files" }
-		job := NewReconcileJob(pool, nil, store, "", bucketFn, NewSchemaRenderer(), nil)
+		worker, _ := strict.Open(t)
+		job := NewReconcileJob(worker, nil, store, "", bucketFn, NewSchemaRenderer(), nil)
 		if err := job.checkS3Dangling(t.Context(), &result); err != nil {
 			kept = strings.Contains(err.Error(), fileType+" files not found, records kept")
 		}
@@ -170,7 +172,8 @@ func TestDeleteMissingKeepsChangedRecords(t *testing.T) {
 	if err := os.Remove(filepath.Join(base, rec.StoragePath)); err != nil {
 		t.Fatal(err)
 	}
-	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
+	worker, _ := strict.Open(t)
+	job := NewReconcileJob(worker, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
 	seen := missingFile{id: rec.ID, path: rec.StoragePath, userID: userID}
 	if err := pool.QueryRow(t.Context(), `SELECT updated_at FROM user_files WHERE id = $1`, rec.ID).Scan(&seen.updatedAt); err != nil {
 		t.Fatal(err)
@@ -207,7 +210,8 @@ func TestReconcileFailsWhenMostLocalFilesAreMissing(t *testing.T) {
 		}
 	}
 	base := t.TempDir()
-	job := NewReconcileJob(pool, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
+	worker, _ := strict.Open(t)
+	job := NewReconcileJob(worker, NewLocalBackend(base), nil, base, nil, NewSchemaRenderer(), nil)
 	result, err := job.Run(t.Context(), nil)
 	if err == nil || !strings.Contains(err.Error(), "local files not found, records kept") {
 		t.Errorf("error %v, want one for the missing files", err)

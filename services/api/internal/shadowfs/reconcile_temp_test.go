@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestReconcileTempKeepsRegistrations(t *testing.T) {
@@ -62,7 +63,7 @@ func TestReconcileLegacyLocalPaths(t *testing.T) {
 	u, base := testUnifiedStore(t, pool)
 	id := createShadowFSTestUser(t, pool)
 	old := time.Now().Add(-40 * 24 * time.Hour)
-	insert := func(raw string) {
+	insert := func(id, raw string) {
 		storageSQL(t, pool, `INSERT INTO user_files(user_id,storage_backend,storage_path,file_type,file_name,content_type,size_bytes,updated_at)
 		 VALUES($1,'local',$2,'activity','sample.fit','application/octet-stream',1,$3)`, id, raw, old)
 	}
@@ -78,14 +79,15 @@ func TestReconcileLegacyLocalPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		if path == "other.fit" {
-			insert(path)
+			insert(id, path)
 		} else {
-			insert(full)
+			insert(id, full)
 		}
 	}
-	insert("track.fit")
-	insert(filepath.Join(t.TempDir(), "outside.fit"))
-	job := NewReconcileJob(pool, u.local, nil, base, nil, NewSchemaRenderer(), nil)
+	insert(id, "track.fit")
+	insert(id, filepath.Join(t.TempDir(), "outside.fit"))
+	worker, _ := strict.Open(t)
+	job := NewReconcileJob(worker, u.local, nil, base, nil, NewSchemaRenderer(), nil)
 	report, err := job.Run(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -99,5 +101,15 @@ func TestReconcileLegacyLocalPaths(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM user_files WHERE user_id=$1", id).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("registrations = %d, err = %v", count, err)
+	}
+
+	// Only this account has lost all its files. The store is still present.
+	other := createShadowFSTestUser(t, pool)
+	insert(other, "missing.fit")
+	insert(other, "archive.fit")
+	storageSQL(t, pool, "UPDATE user_files SET status='archived',size_bytes=$2 WHERE user_id=$1 AND storage_path='archive.fit'", other, 2<<30)
+	result, err := job.Run(t.Context(), nil)
+	if err != nil || result.DanglingRecords != 1 || result.MissingKept != 1 || len(result.ArchiveWarnings) != 1 {
+		t.Fatal(result, err)
 	}
 }

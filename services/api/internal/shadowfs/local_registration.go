@@ -114,20 +114,11 @@ func isTempPath(path string) bool {
 }
 
 func (j *ReconcileJob) tempRegistrations(ctx context.Context) (registeredNames, error) {
-	rows, err := j.pool.Query(ctx, `SELECT storage_path FROM user_files WHERE storage_backend='local'`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	names := registeredNames{}
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if path, ok := libraryPath(j.basePath, raw, "local"); ok && isTempPath(libraryKey(path)) {
+	err := j.localPaths(ctx, func(path string) {
+		if isTempPath(libraryKey(path)) {
 			names.add(path)
 		}
-	}
-	return names, rows.Err()
+	})
+	return names, err
 }

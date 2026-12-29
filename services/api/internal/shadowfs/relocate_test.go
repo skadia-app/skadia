@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestRelocate(t *testing.T) {
@@ -152,7 +153,8 @@ func TestRelocate(t *testing.T) {
 			os.WriteFile(filepath.Join(l.base, "old.fit.meta"), []byte("{}"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		job := NewReconcileJob(pool, NewLocalBackend(l.base), nil, l.base, nil, NewSchemaRenderer(), nil)
+		worker, _ := strict.Open(t)
+		job := NewReconcileJob(worker, NewLocalBackend(l.base), nil, l.base, nil, NewSchemaRenderer(), nil)
 		if err := job.checkRenameCleanup(t.Context(), &ReconcileResult{}); err != nil {
 			t.Fatal(err)
 		}
