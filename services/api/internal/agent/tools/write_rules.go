@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -410,6 +411,18 @@ func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json
 }
 
 func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*model.AutomationRuleCreate, error) {
+	create, err := parseRuleCreate(args)
+	if err != nil {
+		return nil, err
+	}
+	codes, err := automationRuleTagCodes(ctx, deps, userID)
+	if err != nil {
+		return nil, err
+	}
+	return create, normalizeAutomationRuleCreate(create, codes)
+}
+
+func parseRuleCreate(args json.RawMessage) (*model.AutomationRuleCreate, error) {
 	var create model.AutomationRuleCreate
 	if err := json.Unmarshal(args, &create); err != nil {
 		return nil, err
@@ -422,9 +435,6 @@ func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID stri
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	if err := validateAutomationTriggerEvent(create.TriggerEvent); err != nil {
-		return nil, err
-	}
-	if err := normalizeAutomationRuleCreate(ctx, deps, userID, &create); err != nil {
 		return nil, err
 	}
 	return &create, nil
@@ -464,7 +474,7 @@ func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, err
 	return in, nil
 }
 
-func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID string, create *model.AutomationRuleCreate) error {
+func normalizeAutomationRuleCreate(create *model.AutomationRuleCreate, tagCodes map[string]string) error {
 	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(rules.SportTaxonomyRuleJSON{
 		ConditionsLogic: create.ConditionsLogic,
 		Conditions:      create.Conditions,
@@ -476,10 +486,6 @@ func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID strin
 		return err
 	}
 	candidate := model.AutomationRule{Conditions: rewritten.Conditions, ConditionGroups: rewritten.ConditionGroups, ConditionsLogic: create.ConditionsLogic, Actions: rewritten.Actions, Branches: rewritten.Branches, TriggerEvent: create.TriggerEvent}
-	tagCodes, err := automationRuleTagCodes(ctx, deps, userID)
-	if err != nil {
-		return err
-	}
 	if err = rules.NormalizeRule(&candidate, tagCodes); err != nil {
 		return err
 	}
@@ -545,15 +551,16 @@ func validateAutomationTriggerEvent(event string) error {
 }
 
 func automationRuleTagCodes(ctx context.Context, deps *Deps, userID string) (map[string]string, error) {
-	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT lower(id::text) AS id, system_code AS tag_key FROM tags WHERE user_id = $1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("list tags: %w", err)
+	if strings.TrimSpace(userID) == "" {
+		return nil, database.ErrNotFound
 	}
-	keys := make(map[string]string, len(rows))
-	for _, row := range rows {
-		keys[stringValue(row["id"])] = stringValue(row["tag_key"])
-	}
-	return keys, nil
+	var codes map[string]string
+	err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		var err error
+		codes, err = database.RuleTagCodes(ctx, tx, userID)
+		return err
+	})
+	return codes, err
 }
 
 func ownedAutomationRule(ctx context.Context, deps *Deps, userID, ruleID string) (*model.AutomationRule, error) {
