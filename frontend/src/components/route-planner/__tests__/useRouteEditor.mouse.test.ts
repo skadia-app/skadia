@@ -121,7 +121,7 @@ function createMap() {
     at: number[],
     under: Hit[],
     to = at,
-    { restMs = 100, during }: { restMs?: number; during?: () => void } = {},
+    { restMs = 100, during, mouseEvents }: { restMs?: number; during?: () => void; mouseEvents?: boolean } = {},
   ) => {
     hits = under
     const finger = ([clientX, clientY]: number[]) => ({ targetTouches: [{ identifier: 1, clientX, clientY }] })
@@ -132,7 +132,13 @@ function createMap() {
     const preventDefault = vi.fn()
     const [clientX, clientY] = to
     fire('touchend', to, { targetTouches: [], changedTouches: [{ clientX, clientY }], timeStamp, preventDefault })
-    if (to === at && preventDefault.mock.calls.length === 0) fire('click', to, { timeStamp })
+    if (to !== at || preventDefault.mock.calls.length) return
+    if (mouseEvents) {
+      fire('mousedown', to, { timeStamp })
+      fire('mouseup', to, { timeStamp })
+      release()
+    }
+    fire('click', to, { timeStamp })
   }
   /** A new style of the map drops what the editor has added. */
   const loseSources = () => {
@@ -222,18 +228,91 @@ describe('useRouteEditor mouse', () => {
       ...changes,
     }
     const mapRef = { current: map }
-    const initialProps = { planner, active: true, styleVersion: 0 }
+    const initialProps = { planner, active: true, styleVersion: 0, paused: false }
     const { result, rerender, unmount } = renderHook(
-      props => useRouteEditor(mapRef, props.planner, props.active, props.styleVersion, { onContextMenu }),
+      props =>
+        useRouteEditor(mapRef, props.planner, props.active, props.styleVersion, {
+          onContextMenu,
+          paused: props.paused,
+        }),
       { initialProps },
     )
     const update = (props: Partial<typeof initialProps>) => rerender({ ...initialProps, ...props })
-    return { ...mouse, editor: result, planner, update, unmount }
+    return { ...mouse, map, editor: result, planner, update, unmount }
   }
 
   /** The actions of the planner that have been called, with their arguments. */
   const done = () =>
     Object.entries(actions).flatMap(([name, action]) => (action.mock.calls as unknown[][]).map(args => [name, ...args]))
+
+  it('reports the whole press, including the time before a drag or long press', () => {
+    const { editor, press, swipe } = setup()
+    const during = () => expect(editor.current).toMatchObject({ isPressed: true, isDragging: false })
+    press(B, [waypoint('b')], { during })
+    expect(editor.current.isPressed).toBe(false)
+    swipe(SHAPE, [shapePoint], SHAPE, { during })
+    expect(editor.current.isPressed).toBe(false)
+    press(B, [waypoint('b')], { to: C, during: () => expect(editor.current.isPressed).toBe(true) })
+    expect(editor.current.isPressed).toBe(false)
+  })
+
+  it('ignores a press released after the other tool closed, until a fresh map press', () => {
+    const { press, update } = setup()
+    const at = [1600, 1000]
+    update({ paused: true })
+    press(at, [], { during: () => update({ paused: false }) })
+    expect(done()).toEqual([])
+    press(at, [])
+    expect(done()).toEqual([['addWaypoint', place(at)]])
+  })
+
+  it.each([true, false])(
+    'ignores the end of a touch from the other tool (compatibility mouse events: %s)',
+    mouseEvents => {
+      const { swipe, update } = setup()
+      const at = [1100, 1000]
+      update({ paused: true })
+      swipe(at, [way], at, { mouseEvents, during: () => update({ paused: false }) })
+      expect(done()).toEqual([])
+      swipe(at, [way], at, { mouseEvents })
+      expect(done()).toEqual([['insertWaypoint', 'a', place(at)]])
+    },
+  )
+
+  it('ignores a context menu released across a tool change but accepts a new right click', () => {
+    const { press, update } = setup()
+    update({ paused: true })
+    press(SHAPE, [shapePoint], { ...RIGHT, menuAt: 'release', during: () => update({ paused: false }) })
+    expect(done()).toEqual([])
+    press(SHAPE, [shapePoint], RIGHT)
+    expect(done()).toEqual([['removeControlPoint', drawnLeg, 1]])
+  })
+
+  it('keeps drawing a paused draft across style changes and leaves all gestures to the other tool', () => {
+    const { map, press, swipe, update, canvas, drawn, listeners } = setup()
+    press([1100, 1000], [way], RIGHT)
+    expect(popups).toHaveLength(1)
+    update({ paused: true })
+    expect(map.removeLayer).not.toHaveBeenCalled()
+    expect(listeners()).toBe(0)
+    drawn.clear()
+    update({ paused: true, styleVersion: 2 })
+    expect(drawn.get('route-planner-waypoints-source')?.features).toHaveLength(3)
+    expect(drawn.get('route-planner-source')?.features).toHaveLength(2)
+    popups[0].querySelector('button')!.click()
+    press([1100, 1000], [way], RIGHT)
+    press([1100, 1000], [way])
+    press([1500, 1500], [])
+    press(B, [waypoint('b')], { to: C })
+    swipe(SHAPE, [shapePoint], SHAPE, { restMs: 600 })
+    swipe(B, [waypoint('b')], C)
+    expect(canvas.style.cursor).toBe('')
+    expect(popups).toHaveLength(1)
+    expect(done()).toEqual([])
+    update({ paused: false, styleVersion: 2 })
+    press([1100, 1000], [way])
+    expect(done()).toEqual([['insertWaypoint', 'a', [1, 1.1]]])
+  })
 
   it.each([
     ['a waypoint', B, [waypoint('b')]],

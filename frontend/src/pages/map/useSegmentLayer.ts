@@ -20,7 +20,7 @@ const SEGMENT_COLORS = {
 
 // The toolbar shows segment starts and direction arrows. The separate
 // SegmentsOverlay component handles the filter panel's course geometry.
-export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegments: boolean) {
+export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegments: boolean, interactive = true) {
   const getSportColor = useSportColor()
   const [segmentBbox, setSegmentBbox] = useState<string>('')
   // Segments
@@ -150,7 +150,15 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
       arrowImg.src = 'data:image/svg+xml,' + encodeURIComponent(arrowSVG)
     }
 
-    // Hover tooltip
+    return () => {
+      if (arrowImg) arrowImg.onload = null
+    }
+  }, [showSegments, segmentData, styleVersion])
+
+  // Pausing hover keeps the source, palette and direction arrows intact.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!interactive || !showSegments || !styleVersion || !map?.getLayer('segments-lines')) return
     const popup = new maplibregl.Popup({
       closeButton: false,
       closeOnClick: false,
@@ -174,12 +182,11 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
     map.on('mouseenter', 'segments-lines', onEnter)
     map.on('mouseleave', 'segments-lines', onLeave)
     return () => {
-      if (arrowImg) arrowImg.onload = null
       map.off('mouseenter', 'segments-lines', onEnter)
       map.off('mouseleave', 'segments-lines', onLeave)
       onLeave()
     }
-  }, [showSegments, segmentData, styleVersion])
+  }, [showSegments, segmentData, styleVersion, interactive])
 
   // Repaint after a layer rebuild or palette change without reparsing the tracks.
   useEffect(() => {

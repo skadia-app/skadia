@@ -39,7 +39,7 @@ export interface StickyHighlightApi<H = HighlightKind> {
  * - ActivityDetailPage uses `{ kind: 'highway'; key: string } | { kind: 'surface'; key: string }`,
  *   removing the need to filter out `descriptor` manually after the call.
  */
-export function useStickyHighlight<H = HighlightKind>(): StickyHighlightApi<H> {
+export function useStickyHighlight<H = HighlightKind>(escapeEnabled = true): StickyHighlightApi<H> {
   const [hover, setHoverState] = useState<H | null>(null)
   const [sticky, setSticky] = useState<H | null>(null)
 
@@ -55,12 +55,13 @@ export function useStickyHighlight<H = HighlightKind>(): StickyHighlightApi<H> {
   }, [])
 
   useEffect(() => {
+    if (!escapeEnabled) return
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setSticky(null)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [escapeEnabled])
 
   const effective = hover ?? sticky
   return { effective, sticky, setHover, handleClick, clearSticky }

@@ -589,12 +589,15 @@ describe('map page layers', () => {
     }
     const palette = vi.spyOn(sportSettings, 'useSportColor').mockReturnValue((_, fallback) => fallback ?? '')
     try {
-      const { rerender } = renderHook(() => useSegmentLayer(mapRef, 1, true), { wrapper })
+      const { rerender } = renderHook((interactive: boolean) => useSegmentLayer(mapRef, 1, true, interactive), {
+        wrapper,
+        initialProps: true,
+      })
       map.addSource.mockClear()
       map.on.mockClear()
       map.setPaintProperty.mockClear()
       palette.mockReturnValue((sport, fallback) => (sport.sport_type === 'cycling' ? '#123456' : (fallback ?? '')))
-      rerender()
+      rerender(true)
       expect(map.setPaintProperty).toHaveBeenCalledWith(
         'segments-lines',
         'circle-color',
@@ -602,6 +605,11 @@ describe('map page layers', () => {
       )
       expect(map.addSource).not.toHaveBeenCalled()
       expect(map.on).not.toHaveBeenCalled()
+      rerender(false)
+      expect(map.off).toHaveBeenCalledWith('mouseenter', 'segments-lines', expect.any(Function))
+      rerender(true)
+      expect(map.on).toHaveBeenCalledWith('mouseenter', 'segments-lines', expect.any(Function))
+      expect(map.addSource).not.toHaveBeenCalled()
     } finally {
       palette.mockRestore()
     }
@@ -821,9 +829,12 @@ describe('map page layers', () => {
         },
       },
     ] as RouteSuggestion[]
-    const initialProps: { version: number; routes: RouteSuggestion[] | null } = { version: 1, routes: suggestions }
+    const initialProps: { version: number; routes: RouteSuggestion[] | null; paused?: boolean } = {
+      version: 1,
+      routes: suggestions,
+    }
     const { result, rerender, unmount } = renderHook(
-      ({ version, routes }) => useSuggestionLayers(mapRef, routes, version),
+      ({ version, routes, paused }) => useSuggestionLayers(mapRef, routes, version, paused),
       { wrapper, initialProps },
     )
     expect(map.fitBounds).toHaveBeenCalledTimes(1)
@@ -840,6 +851,14 @@ describe('map page layers', () => {
     rerender({ version: 2, routes: [...suggestions] })
     expect(result.current.hoveredSuggestion).toBeNull()
     expect(map.setPaintProperty).toHaveBeenLastCalledWith('suggestion-layer-0', 'line-width', 4)
+    expect(map.fitBounds).toHaveBeenCalledTimes(2)
+    const pending = [...suggestions]
+    rerender({ version: 0, routes: pending })
+    rerender({ version: 0, routes: pending, paused: true })
+    rerender({ version: 3, routes: pending, paused: true })
+    expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
+    expect(layers.has('suggestion-layer-0')).toBe(true)
+    rerender({ version: 3, routes: pending })
     expect(map.fitBounds).toHaveBeenCalledTimes(2)
     unmount()
     expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
