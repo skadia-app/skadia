@@ -90,7 +90,7 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		return p
 	}
 	switch tool {
-	case "list_automation_rules":
+	case "list_automation_rules", "list_tags":
 		if _, ok := data["entries"].([]any); ok && data["total"] != nil {
 			p.Coverage = "complete"
 			p.DetailsLimited = p.DetailsLimited || data["details_limited"] == true
@@ -133,7 +133,7 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 		if fitTagAssignment(tool, obj, try) {
 			return p
 		}
-	case tool == "list_automation_rules" && p.Outcome == OutcomeSucceeded:
+	case (tool == "list_automation_rules" || tool == "list_tags") && p.Outcome == OutcomeSucceeded:
 		if fitCatalogPage(obj, try) {
 			return p
 		}

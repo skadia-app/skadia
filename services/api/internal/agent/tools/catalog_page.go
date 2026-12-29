@@ -1,9 +1,11 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -36,6 +38,36 @@ func parseCatalogArgs(raw json.RawMessage, defaultLimit int) (catalogArgs, error
 		}
 	}
 	return in, nil
+}
+
+type catalogReader func(context.Context, pgx.Tx, string, catalogArgs) (map[string]any, error)
+
+func readCatalogSnapshot(ctx context.Context, deps *Deps, userID string, raw json.RawMessage, defaultLimit int, read catalogReader) (any, error) {
+	in, err := parseCatalogArgs(raw, defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := readonlyPool(deps)
+	if err != nil {
+		return nil, err
+	}
+	var page map[string]any
+	err = withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		var err error
+		page, err = read(ctx, tx, userID, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
+}
+
+func knownCatalogCode(value string, known bool) string {
+	if known && len(value) <= 40 {
+		return value
+	}
+	return "unknown"
 }
 
 func catalogText(row map[string]any, key, value string, limit int) {

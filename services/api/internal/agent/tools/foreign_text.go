@@ -91,6 +91,7 @@ var toolForeignText = map[string]ForeignText{
 	"aggregate_stats":               ForeignTextNone,
 	"aggregate_time_series":         ForeignTextNone,
 	"compare_periods":               ForeignTextNone,
+	"list_tags":                     ForeignTextNone,
 	"list_automation_rules":         ForeignTextNone,
 	"dry_run_rule":                  ForeignTextNone,
 	"find_gear":                     ForeignTextNone,

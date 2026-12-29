@@ -295,6 +295,7 @@
     "get_training_load",
     "list_automation_rules",
     "list_routing_profiles",
+    "list_tags",
     "plan_route",
     "plan_route_between",
     "preview_activity_selection",

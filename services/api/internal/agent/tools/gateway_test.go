@@ -62,7 +62,7 @@ var refusedWithout = map[agent.ReadScope][]string{
 	agent.ScopeRoutes: {"geocode_place", "resolve_user_location", "save_planned_route"},
 	agent.ScopeTags: {
 		"apply_automation_rule_retroactively", "create_automation_rule", "create_tag", "delete_automation_rule",
-		"delete_tag", "disable_automation_rule", "dry_run_rule", "enable_automation_rule", "list_automation_rules", "merge_tags",
+		"delete_tag", "disable_automation_rule", "dry_run_rule", "enable_automation_rule", "list_automation_rules", "list_tags", "merge_tags",
 		"update_automation_rule", "update_tag",
 	},
 	agent.ScopeSQL: {"run_sql"},

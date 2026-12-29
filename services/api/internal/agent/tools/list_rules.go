@@ -26,39 +26,27 @@ func ListAutomationRulesTool() *Tool {
 }
 
 func executeListAutomationRules(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	in, err := parseCatalogArgs(raw, 2)
-	if err != nil {
-		return nil, err
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
+	return readCatalogSnapshot(ctx, deps, userID, raw, 2, rulePage)
+}
+
+func rulePage(ctx context.Context, tx pgx.Tx, userID string, in catalogArgs) (map[string]any, error) {
 	rights := agent.AccessRightsFrom(ctx)
 	check := rights.CanRead(agent.ScopeActivities) && rights.CanRead(agent.ScopeGear)
-	var page map[string]any
-	err = withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		items, total, err := database.RulePage(ctx, tx, userID, trimmedStringValue(in.Query), trimmedStringValue(in.RuleID), in.Offset, in.Limit)
-		if err != nil {
-			return err
-		}
-		rows := make([]map[string]any, 0, len(items))
-		for _, rule := range items {
-			row := ruleListEntry(rule)
-			if check {
-				if err := checkListedRule(ctx, tx, userID, rule, row); err != nil {
-					return err
-				}
-			}
-			rows = append(rows, row)
-		}
-		page = catalogPage(total, in.Offset, rows)
-		return nil
-	})
+	items, total, err := database.RulePage(ctx, tx, userID, trimmedStringValue(in.Query), trimmedStringValue(in.RuleID), in.Offset, in.Limit)
 	if err != nil {
 		return nil, err
 	}
-	return page, nil
+	rows := make([]map[string]any, 0, len(items))
+	for _, rule := range items {
+		row := ruleListEntry(rule)
+		if check {
+			if err := checkListedRule(ctx, tx, userID, rule, row); err != nil {
+				return nil, err
+			}
+		}
+		rows = append(rows, row)
+	}
+	return catalogPage(total, in.Offset, rows), nil
 }
 
 func ruleListEntry(rule model.AutomationRule) map[string]any {
@@ -82,13 +70,6 @@ func ruleListEntry(rule model.AutomationRule) map[string]any {
 		}
 	}
 	return row
-}
-
-func knownCatalogCode(value string, known bool) string {
-	if known && len(value) <= 40 {
-		return value
-	}
-	return "unknown"
 }
 
 func storedWarningCode(code string) string {

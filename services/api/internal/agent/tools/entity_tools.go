@@ -31,6 +31,7 @@ func EntityTools() []*Tool {
 	return []*Tool{
 		ResolveEntityTool(),
 		ListAutomationRulesTool(),
+		ListTagsTool(),
 		FindGearTool(),
 		GetBackgroundJobStatusTool(),
 	}

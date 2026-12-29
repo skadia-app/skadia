@@ -94,6 +94,7 @@
     "### automation_tags: Tag and automation-rule management with previewed writes.",
     "- dry_run_rule: Preview which owned activities an automation rule would match without mutating user data.",
     "- list_automation_rules: Page own rules (2 by default).",
+    "- list_tags: Page selectable tags by stored name (5 by default), most outings first with activity…",
     "",
     "### geo: Stored geographic features and activity geographic context.",
     "- query_activity_geo_context: Answer hybrid questions that combine owned activities with visited geo features, such as…",

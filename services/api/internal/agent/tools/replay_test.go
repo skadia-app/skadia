@@ -18,7 +18,7 @@ func TestReplayNeverTools(t *testing.T) {
 		}
 	}
 	slices.Sort(never)
-	want := []string{"get_gear_documents", "list_automation_rules", "search_documents"}
+	want := []string{"get_gear_documents", "list_automation_rules", "list_tags", "search_documents"}
 	if !slices.Equal(never, want) {
 		t.Fatalf("tools with ReplayNever = %v, want %v", never, want)
 	}

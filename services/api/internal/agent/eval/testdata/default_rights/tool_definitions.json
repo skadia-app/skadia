@@ -1991,6 +1991,25 @@
       "additionalProperties": false
     }
   },
+  "list_tags": {
+    "name": "list_tags",
+    "description": "Page selectable tags by stored name (5 by default), most outings first with activity access. Import eligibility is for conditions only. Labels may translate or collide. Page past capped searches, ask by ID if unclear. Never select by position, translation or shortened name. Restart if rights or order change.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "additionalProperties": false
+    }
+  },
   "merge_tags": {
     "name": "merge_tags",
     "description": "Merge one user-owned tag into another after user confirmation.",

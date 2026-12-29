@@ -211,6 +211,7 @@ func readerDeps(t testing.TB, db *database.DB) *Deps {
 // sends nothing over the network.
 var readCallsWithoutReader = map[string]string{
 	"compare_periods":             `{"period1_start":"2025-01-01","period1_end":"2025-01-31","period2_start":"2025-02-01","period2_end":"2025-02-28"}`,
+	"list_tags":                   `{}`,
 	"list_automation_rules":       `{}`,
 	"dry_run_rule":                `{"rule_id":"00000000-0000-4000-8000-000000000003"}`,
 	"gear_component_detail":       `{"gear_id":"00000000-0000-4000-8000-000000000001"}`,

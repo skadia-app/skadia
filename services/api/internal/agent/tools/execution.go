@@ -353,23 +353,27 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 			return exponentInputError(toolName, instance)
 		}
 		err = compiled.Validate(instance)
-		if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
-			switch toolName {
-			case "list_automation_rules",
-				"query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
-				"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric":
-				return schemaInputError(compiled, invalid)
-			}
+	}
+	return validateToolInput(toolName, compiled, args, err)
+}
+
+func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.RawMessage, err error) error {
+	if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
+		switch toolName {
+		case "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
+			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
+			"list_automation_rules", "list_tags":
+			return schemaInputError(compiled, invalid)
 		}
 	}
-	if toolName == "list_automation_rules" {
+	switch toolName {
+	case "list_automation_rules", "list_tags":
 		if err != nil {
 			return agent.ToolInputError("use a JSON object with valid list arguments")
 		}
-		_, err = parseCatalogArgs(args, 2)
+		_, err = parseCatalogArgs(args, 0)
 		return err
-	}
-	if toolName == "record_health_metric" {
+	case "record_health_metric":
 		if err != nil {
 			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
 		}

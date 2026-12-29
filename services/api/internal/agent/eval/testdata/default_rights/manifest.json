@@ -126,7 +126,8 @@
       ],
       "read_tools": [
         "dry_run_rule",
-        "list_automation_rules"
+        "list_automation_rules",
+        "list_tags"
       ],
       "write_tools": [
         "apply_automation_rule_retroactively",
