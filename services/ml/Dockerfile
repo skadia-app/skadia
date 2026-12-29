@@ -5,7 +5,9 @@ LABEL org.opencontainers.image.description="Skadia ML service — embeddings, mu
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 LABEL org.opencontainers.image.source="https://github.com/skadia-app/skadia"
 
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+# Keep the software Vulkan driver out, including on package upgrades.
+RUN printf '%s\n' 'path-exclude=/usr/share/vulkan/icd.d/lvp*' 'path-exclude=/usr/lib/*/libvulkan_lvp*' > /etc/dpkg/dpkg.cfg.d/no-software-vulkan \
+    && apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     ca-certificates \
     ffmpeg \
     poppler-utils \
@@ -13,7 +15,12 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     libjxl-dev \
     build-essential \
     curl \
+    libvulkan1 \
+    mesa-vulkan-drivers \
+    pci.ids \
     && rm -rf /var/lib/apt/lists/*
+RUN test -z "$(find /usr -name 'libvulkan_lvp*' -o -name 'lvp*json')" \
+    && test -s /usr/share/misc/pci.ids
 WORKDIR /app
 COPY requirements.txt .
 ARG SKADIA_GIT_COMMIT=unknown

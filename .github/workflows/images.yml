@@ -9,7 +9,7 @@ name: Images
 #   - api:      the image also contains the frontend build, so it covers the
 #               frontend sources as well.
 #   - frontend: the standalone nginx image.
-#   - ml:       the Python service with CPU inference for photo search.
+#   - ml:       the Python service with CPU and optional graphics inference for photo search.
 #
 # The weekly run catches what changes without a commit in this repository:
 # the package sources and releases the builds fetch (several ml requirements
@@ -303,12 +303,38 @@ jobs:
           # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
           paths: |
             services/ml/**
+            docker-compose.yml
             .github/workflows/images.yml
             .github/actions/changed-paths/**
 
       - name: Build ml image
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --file services/ml/Dockerfile --tag skadia-ml:ci services/ml
+
+      - name: Start the ML image with the default device and group
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
+        run: |
+          set -euo pipefail
+          TILES_DB_PASSWORD=unused docker compose --profile ml -f docker-compose.yml config --format json |
+            jq -e '.services.ml | {services: {probe: {
+              "image": "skadia-ml:ci", network_mode: "none", devices, group_add,
+              environment: {SKADIA_ML_GPU_DEVICE: .environment.SKADIA_ML_GPU_DEVICE}
+            }}}' > "$RUNNER_TEMP/probe.json"
+          docker compose -p ml-probe -f "$RUNNER_TEMP/probe.json" run --rm --no-deps probe \
+            python -c 'import os, config; assert os.getuid() == 10001 and not config.ML_GPU_DEVICE'
+          # The runner has no card. Loading the provider and finding the drivers
+          # still catches missing packages.
+          docker run --rm --network none skadia-ml:ci python -c '
+          import ctypes
+          from pathlib import Path
+          import onnxruntime as ort
+          import onnxruntime_ep_webgpu as plugin
+          ort.register_execution_provider_library("webgpu", plugin.get_library_path())
+          print(plugin.get_ep_name(), [device.ep_name for device in ort.get_ep_devices()])
+          ctypes.CDLL("libvulkan.so.1")
+          for driver in ("radeon_icd*.json", "intel*_icd*.json"):
+              assert list(Path("/usr/share/vulkan/icd.d").glob(driver)), driver
+          '
 
       - name: Collect Debian package versions
         if: github.event_name == 'schedule'

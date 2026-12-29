@@ -57,6 +57,7 @@ scripts/check-licenses.py
 .github/workflows/images.yml
 .github/actions/changed-paths/**'
 IMAGES_ML_PATHS='services/ml/**
+docker-compose.yml
 .github/workflows/images.yml
 .github/actions/changed-paths/**'
 
@@ -567,6 +568,7 @@ test_images_build_only_on_their_inputs() {
   images_case "$src" services/api/main.go                 true  false false
   images_case "$src" services/api/Dockerfile              true  false false
   images_case "$src" .dockerignore                        true  false false
+  images_case "$src" docker-compose.yml                 true  false true
   images_case "$src" services/ml/app.py                   false false true
   images_case "$src" services/ml/requirements.txt         false false true
   images_case "$src" .github/workflows/images.yml         true  true  true
