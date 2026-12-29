@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 func TestLeaseJobCatalogMetadata(t *testing.T) {
@@ -46,5 +47,18 @@ func TestLeaseJobCatalogMetadata(t *testing.T) {
 	}
 	if eligible := leaseJobShortTypes(); !slices.Equal(slices.Sorted(slices.Values(eligible)), slices.Sorted(slices.Values(short))) {
 		t.Errorf("short jobs = %v, want %v", eligible, short)
+	}
+}
+
+func TestResumableJobOrigins(t *testing.T) {
+	for kind := range leaseJobCatalog {
+		if database.JobOrigin(kind).Source != dbaccount.JobRow {
+			t.Errorf("lease %q must use the job owner", kind)
+		}
+	}
+	for kind := range legacyResumeCatalog {
+		if database.JobOrigin(kind).Source == 0 {
+			t.Errorf("no origin for %q", kind)
+		}
 	}
 }

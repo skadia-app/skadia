@@ -3,6 +3,7 @@ package database
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -163,5 +164,20 @@ func TestJobCompletionTitleDoesNotExposeUnknownJobType(t *testing.T) {
 	got := jobCompletionTitle("private_unknown_job", nil, true)
 	if strings.Contains(got, "private_unknown_job") {
 		t.Fatalf("unknown job type leaked into title: %q", got)
+	}
+}
+
+func TestJobOrigins(t *testing.T) {
+	for _, kind := range append(slices.Clone(knownJobTypes), "admin_stream_dedup", "backfill_activity_countries", JobTypeValueBulk, JobTypeCountingRefresh, JobTypeWorkshopTakeover) {
+		switch kind {
+		case "activity_recompute_all": // scheduled task
+		case "photo_clip_embed", "gdpr_purge", "segment_publish": // external worker or status only
+		case "device_orphan_cleanup", "distance_correction", "distance_reset", "elevation_correction", "elevation_reset", "routing_graph_build",
+			"osm_import", "osm_update", "osm_update_all", "tile_build", "coverage_build", "brouter_segment_build", "brouter_segment_download", "dem_download": // retired
+		default:
+			if JobOrigin(kind).Source == 0 {
+				t.Errorf("job %q has no origin", kind)
+			}
+		}
 	}
 }
