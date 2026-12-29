@@ -11,7 +11,7 @@ import type { AutomationRule } from '@/api/types'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { useRuleTargetSchedules } from '@/lib/ruleSchedules'
 import { displayAutomationRuleName } from '@/lib/i18nDisplay'
-import { TRIGGER_LABEL_KEYS } from '@/components/rule-editor/catalog'
+import { isReadonlySyncRule, TRIGGER_LABEL_KEYS } from '@/components/rule-editor/catalog'
 import { RulePreview, reasonLabel } from '@/components/rule-editor/Preview'
 import { RuleSummary } from '@/components/rule-editor/Summary'
 import type { ApplyResult } from '@/api/rules'
@@ -20,15 +20,6 @@ import RuleEditor from '@/components/RuleEditor'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { fmtDateNumeric, fmtDateTimeMedium } from '@/lib/format'
-const READONLY_SYNC_SYSTEM_TYPES = ['electric_sync', 'virtual_sync', 'indoor_sync'] as const
-
-function isReadonlySyncRule(rule: AutomationRule): boolean {
-  return Boolean(
-    rule.is_system &&
-      rule.system_type &&
-      READONLY_SYNC_SYSTEM_TYPES.includes(rule.system_type as (typeof READONLY_SYNC_SYSTEM_TYPES)[number]),
-  )
-}
 
 function isRuleConflict(error: unknown) {
   return error instanceof ApiError && (error.status === 412 || error.status === 409)

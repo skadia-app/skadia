@@ -245,6 +245,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Rule previews stop loading when you change the selection or close the dialog. Applying rules or enabling delivery requires a fresh preview for the current selection.
 - Transfer maintenance keeps records for files on a previous storage backend, bucket or prefix. It logs the affected job and continues with other transfers.
 
 - Startup explains when a symbolic link or missing permissions prevent access to a transfer directory or the watched import folder.

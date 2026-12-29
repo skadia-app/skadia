@@ -707,7 +707,9 @@ describe('Saved rule safeguards', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Simulate' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(dryRunSingleRule).toHaveBeenLastCalledWith('paused', true, 50))
+    await waitFor(() =>
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith('paused', true, 50, undefined, expect.any(AbortSignal)),
+    )
     expect(screen.queryByRole('button', { name: 'Apply now' })).toBeNull()
   })
   it('uses OR in groups, hides stale null operands and ignores the flat mirror', async () => {

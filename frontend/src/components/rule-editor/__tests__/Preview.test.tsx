@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeRule } from './previewFixtures'
 import { RulePreview } from '../Preview'
 import { applyRules, applySingleRule, dryRunAllRules, dryRunSingleRule, type DryRunAllMatch } from '@/api/rules'
 import { fetchTags, type Tag } from '@/api/tags'
@@ -27,30 +28,6 @@ vi.mock('@/api/rules', () => ({
 vi.mock('@/api/tags', () => ({
   fetchTags: vi.fn(),
 }))
-
-function makeRule(overrides: Partial<AutomationRule> = {}): AutomationRule {
-  return {
-    id: 'rule-1',
-    user_id: 'user-1',
-    name: 'Race tagger',
-    is_active: true,
-    priority: 0,
-    trigger_event: 'on_import',
-    stop_on_match: false,
-    apply_retroactively: false,
-    conditions: [{ field: 'sport_type', op: 'eq', value: 'running' }],
-    condition_groups: null,
-    actions: [{ action: 'add_tag', params: { tag_id: 'tag-race' } }],
-    branches: null,
-    times_applied: 0,
-    is_system: false,
-    system_type: null,
-    version: 3,
-    updated_at: '2026-06-01T00:00:00Z',
-    created_at: '2026-06-01T00:00:00Z',
-    ...overrides,
-  }
-}
 
 function makeTag(overrides: Partial<Tag> = {}): Tag {
   return {
@@ -377,13 +354,21 @@ describe('RulePreview', () => {
 
     expect(await screen.findByText(/3 tag assignments across the checked activities/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(dryRunSingleRule).toHaveBeenLastCalledWith('rule-1', true, 50))
+    await waitFor(() =>
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith('rule-1', true, 50, undefined, expect.any(AbortSignal)),
+    )
 
     const checkbox = screen.getByRole('checkbox', { name: /Override manual tag removals/ })
     fireEvent.click(checkbox)
 
     await waitFor(() =>
-      expect(dryRunSingleRule).toHaveBeenLastCalledWith('rule-1', true, 0, { override_tag_removals: true }),
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith(
+        'rule-1',
+        true,
+        0,
+        { override_tag_removals: true },
+        expect.any(AbortSignal),
+      ),
     )
     expect(screen.queryByText(/tag assignments across the checked activities/)).not.toBeInTheDocument()
 
@@ -431,7 +416,9 @@ describe('RulePreview', () => {
 
     const checkbox = await screen.findByRole('checkbox', { name: /Override manual tag removals/ })
     fireEvent.click(checkbox)
-    await waitFor(() => expect(dryRunAllRules).toHaveBeenLastCalledWith(0, { override_tag_removals: true }))
+    await waitFor(() =>
+      expect(dryRunAllRules).toHaveBeenLastCalledWith(0, { override_tag_removals: true }, expect.any(AbortSignal)),
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
     await waitFor(() => expect(applyRules).toHaveBeenCalledWith({ override_tag_removals: true }))
@@ -465,10 +452,10 @@ describe('RulePreview', () => {
     expect(screen.getByText('Cycling · 2026-03-08 – 2026-03-08 (UTC)')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
     if (selected === 'all') {
-      expect(dryRunAllRules).toHaveBeenLastCalledWith(0, options)
+      expect(dryRunAllRules).toHaveBeenLastCalledWith(0, options, expect.any(AbortSignal))
       await waitFor(() => expect(applyRules).toHaveBeenLastCalledWith(options))
     } else {
-      expect(dryRunSingleRule).toHaveBeenLastCalledWith(selected, true, 0, options)
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith(selected, true, 0, options, expect.any(AbortSignal))
       await waitFor(() => expect(applySingleRule).toHaveBeenLastCalledWith(selected, options))
     }
   })
