@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { i18n } from '@/i18n/i18n'
 import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
@@ -30,6 +31,38 @@ describe('ToolCallCard', () => {
     expect(screen.getByText(de.chatPage.toolCard.reason.invalid_input)).toBeInTheDocument()
     expect(screen.queryByText('internal detail')).not.toBeInTheDocument()
   })
+
+  it.each(Object.entries({ de, en, es, fr, it: itLocale }))(
+    'explains an unavailable condition without preview data in %s',
+    async (language, locale) => {
+      const previous = i18n.language
+      try {
+        await i18n.changeLanguage(language)
+        for (const reason of ['invalid_reference', 'legacy_time_of_day', 'source_unavailable', 'not_manual'] as const) {
+          const card = render(
+            <ToolCallCard
+              call={{
+                tool: 'dry_run_rule',
+                outcome: 'succeeded',
+                reason_code: reason,
+                details_limited: true,
+                coverage: 'unknown',
+              }}
+              active={false}
+              waiting={false}
+            />,
+          )
+          fireEvent.click(screen.getByRole('button', { name: /dry_run_rule/ }))
+          expect(screen.getByText(locale.chatPage.toolCard.reason[reason])).toBeInTheDocument()
+          expect(screen.getByText(locale.chatPage.toolCard.unknownScope)).toBeInTheDocument()
+          expect(screen.getByRole('button')).toHaveTextContent(locale.chatPage.toolCard.changesUnchecked)
+          card.unmount()
+        }
+      } finally {
+        await i18n.changeLanguage(previous)
+      }
+    },
+  )
 
   it('keeps the previous display when no reason_code is stored', () => {
     render(

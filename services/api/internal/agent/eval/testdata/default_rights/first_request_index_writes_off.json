@@ -92,7 +92,7 @@
     "- get_training_load: Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
     "",
     "### automation_tags: Tag and automation-rule management with previewed writes.",
-    "- dry_run_rule: Preview which owned activities an automation rule would match without mutating user data.",
+    "- dry_run_rule: Test rule conditions only.",
     "- list_automation_rules: Page own rules (2 by default).",
     "- list_tags: Page selectable tags by stored name (5 by default), most outings first with activity…",
     "",

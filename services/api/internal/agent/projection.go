@@ -107,10 +107,27 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 				p.DetailsLimited = p.DetailsLimited || c["next_interval_offset"] != nil
 			}
 		}
+	case "dry_run_rule":
+		p.describeRuleSample(data)
 	case "run_sql":
 		p.DetailsLimited = p.DetailsLimited || data["has_more"] == true
 	}
 	return p
+}
+
+func (p *toolProjection) describeRuleSample(data map[string]any) {
+	if data["check"] == "conditions_only" {
+		p.Coverage = "unknown"
+		if data["reason"] == nil && data["scan_capped"] == false && resultCount(data["skipped"]) == 0 && resultCount(data["invalid"]) == 0 {
+			p.Coverage = "complete"
+		}
+		switch data["reason"] {
+		case "invalid_reference", "legacy_time_of_day", "source_unavailable", "not_manual":
+			p.ReasonCode = data["reason"].(string)
+		}
+		p.DetailsLimited = p.DetailsLimited || data["truncated"] == true || resultCount(data["offset"]) > 0 || data["details_limited"] == true
+		delete(data, "details_limited")
+	}
 }
 
 // fit never mutates the source. A later fit starts from the previous
@@ -125,6 +142,10 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	obj, _ := original.(map[string]any)
 	try := func(v any) bool { p.Data = v; return fits() }
 	switch {
+	case tool == "dry_run_rule" && p.Outcome == OutcomeSucceeded:
+		if fitRuleSample(obj, try) {
+			return p
+		}
 	case tool == "record_health_metric" && p.Outcome == OutcomeSucceeded:
 		if fitHealthResult(obj, try) || fitGeneric(tool, original, try) {
 			return p
@@ -444,4 +465,37 @@ func fitMaintenance(data map[string]any, try func(any) bool) bool {
 		return true
 	}
 	return try(base)
+}
+
+// RuleSamplePage describes only the examples that fit this projection.
+// A page without examples cannot advance, even if matches remain.
+func RuleSamplePage(page map[string]any, offset, visible, total int) {
+	page["offset"] = offset
+	page["truncated"] = offset < total-visible
+	delete(page, "next_offset")
+	if visible > 0 && offset < total-visible {
+		page["next_offset"] = offset + visible
+	}
+}
+
+func fitRuleSample(data map[string]any, try func(any) bool) bool {
+	rows, ok := data["examples"].([]any)
+	if !ok {
+		return false
+	}
+	page := maps.Clone(data)
+	offset, total := resultCount(data["offset"]), resultCount(data["total_matched"])
+	// At most ten examples. The last next_offset can disappear, so test
+	// actual sizes instead of assuming they increase monotonically.
+	for n := max(len(rows)-1, 0); n >= 0; n-- {
+		page["examples"] = rows[:n]
+		RuleSamplePage(page, offset, n, total)
+		if n == 0 {
+			delete(page, "examples")
+		}
+		if try(page) {
+			return true
+		}
+	}
+	return false
 }

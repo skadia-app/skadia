@@ -199,14 +199,7 @@ func normalizedLogic(raw string) string {
 	}
 }
 
-func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored bool) (parsedRule, error) {
-	p := parsedRule{trigger: r.TriggerEvent, logic: normalizedLogic(r.ConditionsLogic)}
-	if !slices.Contains(Triggers, p.trigger) {
-		return p, &ValidationError{"trigger_event", "invalid_trigger"}
-	}
-	if p.logic == "" {
-		return p, &ValidationError{"conditions_logic", "invalid_logic"}
-	}
+func (p *parsedRule) decode(r model.AutomationRule) error {
 	for _, part := range []struct {
 		raw  json.RawMessage
 		dst  any
@@ -215,8 +208,64 @@ func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored boo
 		{r.Branches, &p.branches, "branches"}, {r.ConditionGroups, &p.groups, "condition_groups"}, {r.Conditions, &p.flat, "conditions"}, {r.Actions, &p.actions, "actions"},
 	} {
 		if err := decodeRuleList(part.raw, part.dst, part.path); err != nil {
-			return p, err
+			return err
 		}
+	}
+	return nil
+}
+
+// NeedsGear checks every surface before resolving identifiers. In particular,
+// a null test has no reference and a template can read the assigned name.
+func NeedsGear(r model.AutomationRule) bool {
+	var p parsedRule
+	if p.decode(r) != nil || r.TriggerEvent == gearTrigger {
+		return true
+	}
+	p.groups = append(p.groups, ConditionGroup{Conditions: p.flat})
+	for _, b := range append(p.branches, ruleBranch{Groups: p.groups, Actions: p.actions}) {
+		for _, g := range b.Groups {
+			for _, c := range g.Conditions {
+				if f, ok := fieldIndex[c.Field]; !ok || f.Source == "gear" || f.Reference == "gear" {
+					return true
+				}
+			}
+		}
+		if slices.ContainsFunc(b.Actions, actionNeedsGear) {
+			return true
+		}
+	}
+	return false
+}
+
+func actionNeedsGear(a Action) bool {
+	if def, ok := actionIndex[a.Action]; !ok || def.Reference == "gear" {
+		return true
+	}
+	var params struct {
+		Template string `json:"template"`
+	}
+	if json.Unmarshal(a.Params, &params) != nil {
+		return true
+	}
+	for _, token := range templateToken.FindAllString(params.Template, -1) {
+		key, _, _ := strings.Cut(token[1:len(token)-1], "|")
+		if strings.TrimSpace(key) == "gear_name" {
+			return true
+		}
+	}
+	return false
+}
+
+func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored bool) (parsedRule, error) {
+	p := parsedRule{trigger: r.TriggerEvent, logic: normalizedLogic(r.ConditionsLogic)}
+	if !slices.Contains(Triggers, p.trigger) {
+		return p, &ValidationError{"trigger_event", "invalid_trigger"}
+	}
+	if p.logic == "" {
+		return p, &ValidationError{"conditions_logic", "invalid_logic"}
+	}
+	if err := p.decode(r); err != nil {
+		return p, err
 	}
 	if err := p.conditions(p.flat, "conditions"); err != nil {
 		return p, err

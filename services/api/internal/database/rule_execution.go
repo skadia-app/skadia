@@ -678,20 +678,8 @@ func setDeliveryStatus(r *model.AutomationRule, digest []byte) {
 // tag system_codes (is_system AND non-empty system_code only; no name fallback).
 // stored is the rule that r replaces, or nil.
 func normalizeForWrite(ctx context.Context, q Querier, userID string, r, stored *model.AutomationRule) error {
-	rows, err := q.Query(ctx, `SELECT lower(id::text), system_code FROM tags WHERE user_id=$1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
+	tagKeys, err := RuleTagCodes(ctx, q, userID)
 	if err != nil {
-		return err
-	}
-	tagKeys := map[string]string{}
-	for rows.Next() {
-		var id, key string
-		if err := rows.Scan(&id, &key); err != nil {
-			rows.Close()
-			return err
-		}
-		tagKeys[id] = key
-	}
-	if err = rows.Err(); err != nil {
 		return err
 	}
 	if err = rules.NormalizeRule(r, tagKeys); err != nil {
@@ -701,4 +689,25 @@ func normalizeForWrite(ctx context.Context, q Querier, userID string, r, stored 
 		return err
 	}
 	return validateNewRuleSegments(ctx, q, userID, *r, stored)
+}
+
+// RuleTagCodes reads the owner's system tags in the caller's snapshot.
+func RuleTagCodes(ctx context.Context, q Querier, userID string) (map[string]string, error) {
+	rows, err := q.Query(ctx, `SELECT lower(id::text), system_code FROM tags WHERE user_id=$1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
+	if err != nil {
+		return nil, err
+	}
+	tagKeys := map[string]string{}
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		tagKeys[id] = key
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return tagKeys, nil
 }

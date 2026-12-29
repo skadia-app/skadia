@@ -11268,6 +11268,7 @@
       "partial": "Résultat partiel",
       "limited": "Détails abrégés",
       "complete": "Le décompte porte sur toute la sélection.",
+      "changesUnchecked": "Modifications non vérifiées",
       "unknownScope": "On ignore si le résultat est complet.",
       "status": {
         "succeeded": "Exécuté",
@@ -11298,6 +11299,10 @@
         "sql_operation": "Ce type de requête n’est pas autorisé.",
         "sql_statement": "Le format de la requête est incorrect.",
         "sql_limit": "Après deux erreurs, les requêtes SQL sont suspendues pour ce message.",
+        "invalid_reference": "Une référence dans la condition de la règle n’a pas pu être vérifiée.",
+        "legacy_time_of_day": "L’ancienne condition sur le moment de la journée ne peut pas être vérifiée.",
+        "source_unavailable": "Il manque des données pour vérifier certains enregistrements.",
+        "not_manual": "Cette règle ne peut pas être appliquée manuellement.",
         "sql_repeat": "Une requête qui avait déjà échoué a été ignorée."
       },
       "preview": "Aperçu",

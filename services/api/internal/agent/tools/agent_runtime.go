@@ -76,7 +76,9 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 		ToolExecutionRequest: toExecutionRequest(req, tool.AuditMode),
 		CanAsk:               sink != nil && r.Deps.Confirm != nil,
 	}
-	call.Args = stripExternalReadConsentArgs(req.Args)
+	if tool.Name != "dry_run_rule" {
+		call.Args = stripExternalReadConsentArgs(req.Args)
+	}
 	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
 		released, result, err := r.releaseDeclaredExternalRead(ctx, req, call, sink, tool)
 		if released == nil {
@@ -222,6 +224,9 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 		return nil, false
 	}
 	if tool.Permission == PermissionRead {
+		if toolName == "dry_run_rule" {
+			return agent.PublicRulePreviewArgs(args), true
+		}
 		clean := stripExternalReadConsentArgs(args)
 		var parsed any
 		if err := json.Unmarshal(clean, &parsed); err == nil {

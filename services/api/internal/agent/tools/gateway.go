@@ -130,6 +130,9 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 // Only the arguments are known, not the areas granted back then; what they do
 // not decide is not replayed.
 func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.AccessRights) bool {
+	if tool.Replay == ReplayNever {
+		return false
+	}
 	if rights.CanReadEveryArea() {
 		return true
 	}

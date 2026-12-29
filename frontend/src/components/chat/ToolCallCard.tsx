@@ -24,6 +24,10 @@ const REASONS = new Set([
   'sql_statement',
   'sql_limit',
   'sql_repeat',
+  'invalid_reference',
+  'legacy_time_of_day',
+  'source_unavailable',
+  'not_manual',
 ])
 
 function formatJson(value: unknown): string {
@@ -66,6 +70,7 @@ export default function ToolCallCard({ call, active, waiting }: ToolCallCardProp
     status &&
       t(`chatPage.toolCard.status.${status === 'unknown' && reason_code === 'in_progress' ? 'in_progress' : status}`),
     coverage === 'partial' && t('chatPage.toolCard.partial'),
+    tool === 'dry_run_rule' && outcome === 'succeeded' && t('chatPage.toolCard.changesUnchecked'),
     call.details_limited && t('chatPage.toolCard.limited'),
   ].filter(Boolean)
   const scope =

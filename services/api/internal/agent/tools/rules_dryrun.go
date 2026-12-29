@@ -3,234 +3,292 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 var dryRunRuleInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "rule_id": {"type": "string", "minLength": 1},
-    "rule_body": {"type": "object"},
-    "sample_size": {"type": "integer", "minimum": 1, "maximum": 500},
-    "filter": {
-      "type": "object",
-      "properties": {
-        "sport_type": {"type": "string"},
-        "since": {"type": "string", "format": "date"},
-        "until": {"type": "string", "format": "date"}
-      },
-      "additionalProperties": false
-    }
-  },
-  "additionalProperties": false
+  "type":"object","properties":{
+    "rule_id":{"type":"string","format":"uuid"},
+    "rule_body":{"type":"object","description":"create_automation_rule"},
+    "sample_size":{"type":"integer","minimum":1,"maximum":500},
+    "limit":{"type":"integer","minimum":1,"maximum":10},
+    "offset":{"type":"integer","minimum":0},
+    "filter":{"type":"object","properties":{
+      "sport_type":{"type":"string"},
+      "since":{"type":"string","format":"date"},
+      "until":{"type":"string","format":"date"}
+    },"additionalProperties":false}
+  },"additionalProperties":false
 }`)
 
 func DryRunRuleTool() *Tool {
 	return &Tool{
 		Name:           "dry_run_rule",
-		Description:    "Preview which owned activities an automation rule would match without mutating user data.",
+		Description:    "Test rule conditions only. ID or draft. Latest 50 (500 for counts) by default. Inclusive UTC. Explain local-day differences. Give scope, skips, else. No estimates or effects. Branch +1. Fresh pages: reset on change, never sum.",
 		InputSchema:    dryRunRuleInputSchema,
 		Permission:     PermissionRead,
 		AuditMode:      AuditPreview,
+		Replay:         ReplayNever,
 		IsUserOwned:    true,
 		ExecutePreview: executeDryRunRule,
 	}
 }
 
-func RegisterRulePreviewTools(reg *Registry) {
-	reg.Register(DryRunRuleTool())
-}
+func RegisterRulePreviewTools(reg *Registry) { reg.Register(DryRunRuleTool()) }
 
-type dryRunRuleArgs struct {
-	RuleID     *string                     `json:"rule_id"`
-	RuleBody   *model.AutomationRuleCreate `json:"rule_body"`
-	SampleSize *int                        `json:"sample_size"`
-	Filter     *dryRunRuleFilter           `json:"filter"`
-}
+const invalidDraft = agent.ToolInputError("invalid rule_body or invalid_reference")
 
-type dryRunRuleFilter struct {
-	SportType string `json:"sport_type"`
-	Since     string `json:"since"`
-	Until     string `json:"until"`
+func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database.ActivityRuleFilter, error) {
+	in, filter, err := agent.ParseRulePreviewArgs(args)
+	if err != nil {
+		return in, filter, err
+	}
+	if in.SampleSize == 0 {
+		in.SampleSize = 50
+	}
+	if in.Limit == 0 {
+		in.Limit = 3
+	}
+	if in.RuleBody != nil && validateArgs("create_automation_rule", createAutomationRuleInputSchema, in.RuleBody) != nil {
+		return in, filter, invalidDraft
+	}
+	return in, filter, nil
 }
 
 func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	in, err := decodeDryRunRuleArgs(args)
-	if err != nil {
-		return nil, err
-	}
 	if deps == nil || deps.Readonly == nil {
 		return nil, agent.ReaderUnavailableError{}
 	}
-	db := &database.DB{Pool: deps.Readonly}
-	rule, err := loadDryRunRule(ctx, db, userID, in, deps)
+	in, filter, err := decodeDryRunRuleArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	if rule.TriggerEvent == "on_gear_usage_update" {
-		return nil, fmt.Errorf("gear rules require a gear preview")
-	}
-	activityIDs, err := listDryRunActivityIDs(ctx, deps.Readonly, userID, in)
-	if err != nil {
-		return nil, err
-	}
-	segments := deps.StoredRuleSegment
-	if in.RuleBody != nil {
-		segments = deps.NewRuleSegment
-	}
-	matches, err := automation.PreviewRuleMatches(ctx, db, segments, userID, *rule, activityIDs)
-	if err != nil {
-		return nil, err
-	}
-	matchedIDs := make([]string, 0, len(matches))
-	byActivity := make([]map[string]any, 0, len(matches))
-	for _, match := range matches {
-		matchedIDs = append(matchedIDs, match.ActivityID)
-		row := map[string]any{
-			"activity_id": match.ActivityID,
-			"actions":     match.Actions,
-		}
-		if match.BranchIndex != nil {
-			row["branch_index"] = *match.BranchIndex
-		}
-		byActivity = append(byActivity, row)
-	}
-	return map[string]any{
-		"rule_id":                     rule.ID,
-		"matched_activity_ids":        matchedIDs,
-		"matched_actions_by_activity": byActivity,
-		"total_evaluated":             len(activityIDs),
-		"total_matched":               len(matches),
-	}, nil
-}
-
-func decodeDryRunRuleArgs(args json.RawMessage) (dryRunRuleArgs, error) {
-	var in dryRunRuleArgs
-	if len(args) == 0 {
-		args = json.RawMessage(`{}`)
-	}
-	if err := json.Unmarshal(args, &in); err != nil {
-		return in, err
-	}
-	hasRuleID := in.RuleID != nil && strings.TrimSpace(*in.RuleID) != ""
-	hasRuleBody := in.RuleBody != nil
-	if hasRuleID == hasRuleBody {
-		return in, fmt.Errorf("exactly one of rule_id or rule_body is required")
-	}
-	if in.Filter != nil {
-		if _, err := parseDryRunDate(in.Filter.Since); err != nil {
-			return in, err
-		}
-		if _, err := parseDryRunDate(in.Filter.Until); err != nil {
-			return in, err
-		}
-	}
-	return in, nil
-}
-
-func loadDryRunRule(ctx context.Context, db *database.DB, userID string, in dryRunRuleArgs, deps *PreviewExecutionDeps) (*model.AutomationRule, error) {
-	if in.RuleID != nil {
-		rule, err := database.LoadRuleForPreview(ctx, deps.Readonly, userID, strings.TrimSpace(*in.RuleID))
+	db := &database.DB{ReadonlyPool: deps.Readonly}
+	var result map[string]any
+	err = db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
+		rule, err := loadDryRunRule(ctx, tx, db, userID, in)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if rule == nil {
-			return nil, fmt.Errorf("rule not found")
+		draft := in.RuleBody != nil
+		result = map[string]any{
+			"check": "conditions_only", "changes_checked": false, "target": "activity",
+			"rule_id": rule.ID, "is_active": rule.IsActive,
+			"filter": in.Filter, "sample_size": in.SampleSize,
 		}
-		return rule, nil
-	}
-	create := *in.RuleBody
-	if create.TriggerEvent == "" {
-		create.TriggerEvent = "on_import"
-	}
-	fullDeps := &Deps{DB: db, Readonly: deps.Readonly}
-	normalized, err := decodeCreateAutomationRuleArgs(ctx, fullDeps, userID, mustMarshalRaw(create))
+		rule.IsActive = true
+		if !automation.CanApplyManually(rule) {
+			result["reason"] = "not_manual"
+			return nil
+		}
+		segments := deps.StoredRuleSegment
+		if draft {
+			segments = deps.NewRuleSegment
+		}
+		reason, err := checkSampleTargets(ctx, tx, segments, userID, rule, draft)
+		if err != nil {
+			return err
+		}
+		ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, filter, in.SampleSize)
+		if err != nil {
+			return err
+		}
+		sample := ruleSample{args: in, examples: []map[string]any{}}
+		return sample.evaluate(ctx, tx, userID, rule, ids, total, reason, result)
+	})
 	if err != nil {
 		return nil, err
 	}
-	rule := ruleFromCreate(normalized)
-	rule.ID, rule.UserID, rule.IsActive, rule.CreatedAt = "adhoc", userID, true, time.Now().UTC()
-	return &rule, nil
+	return result, nil
 }
 
-func listDryRunActivityIDs(ctx context.Context, pool *pgxpool.Pool, userID string, in dryRunRuleArgs) ([]string, error) {
-	limit := 50
-	if in.SampleSize != nil {
-		limit = *in.SampleSize
-	}
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	where := []string{"user_id = $1"}
-	params := []any{userID}
-	if in.Filter != nil {
-		if strings.TrimSpace(in.Filter.SportType) != "" {
-			params = append(params, strings.TrimSpace(in.Filter.SportType))
-			where = append(where, fmt.Sprintf("sport_type = $%d", len(params)))
+func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, ids []string, total int, reason string, result map[string]any) error {
+	if reason != "" {
+		result["reason"] = reason
+		s.skipped = len(ids)
+	} else {
+		if err := automation.WalkRulePreview(ctx, tx, userID, rule, ids, rules.NeedsGear(rule), s.visit); err != nil {
+			return err
 		}
-		if since, _ := parseDryRunDate(in.Filter.Since); since != nil {
-			params = append(params, *since)
-			where = append(where, fmt.Sprintf("started_at::date >= $%d", len(params)))
-		}
-		if until, _ := parseDryRunDate(in.Filter.Until); until != nil {
-			params = append(params, *until)
-			where = append(where, fmt.Sprintf("started_at::date <= $%d", len(params)))
+		if err := s.addTitles(ctx, tx, userID); err != nil {
+			return err
 		}
 	}
-	params = append(params, limit)
-	query := fmt.Sprintf(`SELECT id::text FROM activities WHERE %s ORDER BY started_at DESC NULLS LAST, id DESC LIMIT $%d`, strings.Join(where, " AND "), len(params))
-	ids := make([]string, 0, limit)
-	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, query, params...)
+	s.report(result, total, len(ids))
+	return nil
+}
+
+func loadDryRunRule(ctx context.Context, tx pgx.Tx, db *database.DB, userID string, in agent.RulePreviewArgs) (model.AutomationRule, error) {
+	var r model.AutomationRule
+	var draft *model.AutomationRuleCreate
+	if in.RuleBody == nil {
+		list, err := db.PreviewRulesTx(ctx, tx, userID, in.RuleID)
+		if errors.Is(err, database.ErrNotFound) {
+			return r, agent.ToolInputError("rule not found")
+		}
 		if err != nil {
-			return fmt.Errorf("list dry-run activity ids: %w", err)
+			return r, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scan dry-run activity id: %w", err)
-			}
-			ids = append(ids, id)
+		r = list[0]
+	} else {
+		var err error
+		draft, err = parseRuleCreate(in.RuleBody)
+		if err != nil {
+			return r, invalidDraft
 		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("list dry-run activity ids: %w", err)
+		r = ruleFromCreate(draft)
+	}
+	if rules.NeedsGear(r) && !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeGear) {
+		return r, &agent.AccessDeniedError{Tool: "dry_run_rule", Reason: agent.ToolUnavailableDisabledByUser, Areas: []agent.ReadScope{agent.ScopeGear}}
+	}
+	if draft != nil {
+		codes, err := database.RuleTagCodes(ctx, tx, userID)
+		if err != nil {
+			return r, err
 		}
+		if normalizeAutomationRuleCreate(draft, codes) != nil {
+			return r, invalidDraft
+		}
+		r = ruleFromCreate(draft)
+		r.ID, r.UserID = "draft", userID
+	}
+	if r.TriggerEvent == "on_gear_usage_update" || validateAutomationTriggerEvent(r.TriggerEvent) != nil {
+		return r, agent.ToolInputError("only activity rules can be checked")
+	}
+	return r, nil
+}
+
+func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.SegmentCheck, userID string, r model.AutomationRule, draft bool) (string, error) {
+	err := database.ValidatePreviewRuleTargets(ctx, tx, segments, userID, r)
+	if err == nil && draft {
+		err = database.ValidateDraftTargets(ctx, tx, userID, r)
+	}
+	if err == nil {
+		return "", nil
+	}
+	validation, bad := errors.AsType[*rules.ValidationError](err)
+	missing := errors.Is(err, database.ErrRuleReference) || errors.Is(err, database.ErrInvalidRuleReference)
+	if draft && (missing || bad) {
+		return "", invalidDraft
+	}
+	if missing {
+		return "invalid_reference", nil
+	}
+	if bad {
+		if validation.Code == "legacy_time_of_day" {
+			return "legacy_time_of_day", nil
+		}
+		return "", agent.ToolInputError("invalid rule definition")
+	}
+	return "", err
+}
+
+type ruleSample struct {
+	limited                                      bool
+	args                                         agent.RulePreviewArgs
+	matched, otherwise, missed, skipped, invalid int
+	examples                                     []map[string]any
+	ids                                          []string
+}
+
+func (s *ruleSample) visit(id string, input map[string]any, d rules.Decision) error {
+	if input == nil {
+		return database.ErrNotFound
+	}
+	switch d.Status {
+	case "matched":
+		s.matched++
+		if d.BranchType == "else" {
+			s.otherwise++
+		}
+		if s.matched <= s.args.Offset || len(s.examples) >= s.args.Limit {
+			return nil
+		}
+		started, ok := input["started_at"].(time.Time)
+		if !ok {
+			return errors.New("missing activity start")
+		}
+		row := map[string]any{"activity_id": id, "day_utc": started.UTC().Format(time.DateOnly), "branch_type": d.BranchType}
+		if d.BranchIndex >= 0 {
+			row["branch_index"] = d.BranchIndex
+		}
+		const maxActions = 10
+		actions := automation.PreviewActions(d, maxActions)
+		if len(actions) < len(d.Actions) {
+			row["actions_truncated"] = true
+			s.limited = true
+		}
+		row["actions"] = actions
+		s.examples = append(s.examples, row)
+		s.ids = append(s.ids, id)
+	case "no_match":
+		s.missed++
+	case "skipped":
+		s.skipped++
+	case "invalid":
+		s.invalid++
+	default:
+		return errors.New("unexpected rule decision")
+	}
+	return nil
+}
+
+func (s *ruleSample) addTitles(ctx context.Context, tx pgx.Tx, userID string) error {
+	if len(s.ids) == 0 {
 		return nil
-	}); err != nil {
-		return nil, err
 	}
-	return ids, nil
+	rows, err := tx.Query(ctx, `SELECT a.id::text,`+activityTitleSQL("a")+`,a.sport_type FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, s.ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, sport string
+		var pair []string
+		if err := rows.Scan(&id, &pair, &sport); err != nil {
+			return err
+		}
+		title := readActivityTitle(pair[0], pair[1])
+		if title == "" {
+			title = singleLineName(sport)
+		}
+		names[id] = title
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, id := range s.ids {
+		title, ok := names[id]
+		if !ok {
+			return database.ErrNotFound
+		}
+		s.examples[i]["title"] = title
+	}
+	return nil
 }
 
-func parseDryRunDate(value string) (*time.Time, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return nil, nil
+func (s *ruleSample) report(out map[string]any, total, n int) {
+	out["total_activities"], out["total_evaluated"], out["scan_capped"] = total, n, total > n
+	out["total_matched"], out["condition_matched"], out["else_matched"] = s.matched, s.matched-s.otherwise, s.otherwise
+	out["no_match"], out["skipped"], out["invalid"] = s.missed, s.skipped, s.invalid
+	if s.skipped > 0 && out["reason"] == nil {
+		out["reason"] = "source_unavailable"
 	}
-	parsed, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid date %q", value)
+	if s.invalid > 0 {
+		out["invalid_reason"] = "invalid_definition"
 	}
-	return &parsed, nil
-}
-
-func mustMarshalRaw(v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
+	out["examples"] = s.examples
+	agent.RuleSamplePage(out, s.args.Offset, len(s.examples), s.matched)
+	if s.limited || s.args.Offset > 0 || out["truncated"] == true {
+		out["details_limited"] = true
 	}
-	return b
 }

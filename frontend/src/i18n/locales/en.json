@@ -11268,6 +11268,7 @@
       "partial": "Partial result",
       "limited": "Details shortened",
       "complete": "The count covers the entire selection.",
+      "changesUnchecked": "Changes not checked",
       "unknownScope": "It is unclear whether the result is complete.",
       "status": {
         "succeeded": "Executed",
@@ -11298,6 +11299,10 @@
         "sql_operation": "This type of query is not allowed.",
         "sql_statement": "The query format is invalid.",
         "sql_limit": "SQL queries are paused for this message after two errors.",
+        "invalid_reference": "A reference in the rule condition could not be checked.",
+        "legacy_time_of_day": "The old time-of-day condition cannot be checked.",
+        "source_unavailable": "Some recordings lack the data needed for this check.",
+        "not_manual": "This rule cannot be applied manually.",
         "sql_repeat": "A previously failed query was skipped."
       },
       "preview": "Preview",

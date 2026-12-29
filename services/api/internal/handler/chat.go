@@ -775,6 +775,10 @@ func historyToolCalls(raw json.RawMessage) []agent.HistoryToolCall {
 	}
 	out := make([]agent.HistoryToolCall, 0, len(calls))
 	for _, call := range calls {
+		if call.Tool == "dry_run_rule" {
+			call.ModelArgs = nil
+			call.Args = agent.PublicRulePreviewArgs(call.Args)
+		}
 		args := call.ModelArgs
 		if len(args) == 0 {
 			args = call.Args
@@ -813,6 +817,9 @@ func clientToolCalls(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	for i := range calls {
+		if calls[i].Tool == "dry_run_rule" {
+			calls[i].Args = agent.PublicRulePreviewArgs(calls[i].Args)
+		}
 		calls[i].Step = 0
 		calls[i].ModelArgs = nil
 		calls[i].ModelResult = ""

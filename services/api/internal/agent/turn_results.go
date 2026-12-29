@@ -45,7 +45,9 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	if loaded || overLimit {
 		start := event
 		start.Type = EventToolCall
-		if json.Valid(args) {
+		if call.Name == "dry_run_rule" {
+			start.Args = PublicRulePreviewArgs(args)
+		} else if json.Valid(args) {
 			start.Args = a.publicToolCallArgs(call.Name, args)
 		}
 		if err := sink.Send(start); err != nil {

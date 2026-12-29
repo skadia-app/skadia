@@ -10,15 +10,20 @@ import (
 // GetActivitiesAsMapBatch loads one user's rule inputs for a chunk. Missing
 // activities and IDs belonging to another user are absent from the result.
 func (db *DB) GetActivitiesAsMapBatch(ctx context.Context, userID string, activityIDs []string) (map[string]map[string]any, error) {
-	return getActivitiesAsMapBatch(ctx, db.Pool, userID, activityIDs)
+	return getActivitiesAsMapBatch(ctx, db.Pool, userID, activityIDs, true)
 }
 
 // GetActivitiesAsMapBatchTx uses the caller's transaction and RLS context.
 func (db *DB) GetActivitiesAsMapBatchTx(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) (map[string]map[string]any, error) {
-	return getActivitiesAsMapBatch(ctx, tx, userID, activityIDs)
+	return getActivitiesAsMapBatch(ctx, tx, userID, activityIDs, true)
 }
 
-func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, ids []string) (map[string]map[string]any, error) {
+// PreviewRuleInputs reads only activity data for a gear-independent rule.
+func PreviewRuleInputs(ctx context.Context, tx pgx.Tx, userID string, ids []string, includeGear bool) (map[string]map[string]any, error) {
+	return getActivitiesAsMapBatch(ctx, tx, userID, ids, includeGear)
+}
+
+func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, ids []string, includeGear bool) (map[string]map[string]any, error) {
 	if userID == "" {
 		return nil, ErrNotFound
 	}
@@ -26,7 +31,7 @@ func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, id
 	if len(ids) == 0 {
 		return inputs, nil
 	}
-	rows, err := q.Query(ctx, activityRuleMapSQL+`
+	rows, err := q.Query(ctx, activityRuleMapSQL(includeGear)+`
 		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("load activity rule inputs: %w", err)
@@ -37,6 +42,10 @@ func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, id
 		input, err := scanActivityRuleMap(rows)
 		if err != nil {
 			return nil, err
+		}
+		if !includeGear {
+			delete(input.fields, "gear_id")
+			delete(input.fields, "gear_name")
 		}
 		inputs[input.id] = input.fields
 		ownedIDs = append(ownedIDs, input.id)
