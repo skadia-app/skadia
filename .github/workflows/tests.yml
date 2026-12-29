@@ -927,10 +927,9 @@ jobs:
         working-directory: services/ml
         run: |
           # Install test deps plus the pure-wheel subset of requirements.txt
-          # (excluding torch, transformers, and native
-          # libheif/libjxl bindings) so API, analytics, NeuroKit2, and TSFEL
+          # (excluding native libheif/libjxl bindings) so API, analytics, NeuroKit2, and TSFEL
           # regression tests run against the declared versions in requirements.txt.
-          grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin)' requirements.txt > /tmp/requirements-ci-light.txt
+          grep -Ev '^(#|[[:space:]]*$|pillow-heif|pillow-jxl-plugin)' requirements.txt > /tmp/requirements-ci-light.txt
           pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
 
       - name: Set up Go for the standard test migrations
@@ -992,7 +991,7 @@ jobs:
                   (
                       "photo embedding lifecycle",
                       [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
-                      41,
+                      44,
                   ),
                   (
                       "missing local photo mount",

@@ -94,6 +94,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Photo search now runs faster on the CPU. Existing photos need no reindexing. Administrators can check the image and text models separately in System status. The ML service downloads about 3.2 GB of model files once and resumes interrupted downloads. After all ML containers have switched, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory (default `data/ml`) if you no longer need the previous version. The ML service needs more RAM than before: in a test, up to 5.4 GB with both models loaded instead of 4.4 GB, and up to 6.3 GB while indexing a 4K video. Raise a memory limit you set for its container. Old `ML_TORCH_*` settings have no effect.
 - The storage settings and dashboard show how many earlier file versions to keep and where the setting comes from. Automatic cleanup is paused even for “Keep none”. Existing archives stay in storage. Stop all previous server processes, importers and maintenance jobs before upgrading.
 - The storage dashboard API adds `keep_versions_setting` and returns `keep_versions: null` for an unknown choice. An unreadable `LIBRARY_KEEP_VERSIONS_FILE` now keeps the field locked and prevents fallback to `LIBRARY_KEEP_VERSIONS`.
 - Compose now passes `LIBRARY_KEEP_VERSIONS` and `LIBRARY_KEEP_VERSIONS_FILE` to the API. Nonempty values in `.env` that Compose previously ignored now override the saved choice and lock the field. Check them before upgrading.
@@ -402,7 +403,6 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Renaming the files of the library to a new naming scheme no longer deletes a file that an import stores under the same name at that moment. A file also gets a new name if the wanted one belongs to a record whose file is missing, and a numbered file keeps its number when the files are renamed again.
 - On narrow screens the import history can be scrolled sideways. Before, the duration, the activity and the date were cut off.
 - The import history lists a sensor file, course, workout or segment from the hot folder under its own type when the import fails. Before, it appeared as an activity.
-- The ML image uses PyTorch 2.16.0. In 2.10.0, a rare race on first use could crash the process on processors without AVX-512 and give imprecise results on newer ones. Stored photo embeddings stay valid. In an existing installation, run `./scripts/setup.sh` after `git pull` and before the rebuild: it clears the old version from `.env`. A PyTorch build you chose yourself stays.
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.
 - The number of activities on the page of a segment counts an activity once, also if it passed the segment several times.
 - The buttons above a segment wrap on narrow screens. Before, some of them were outside of the page.

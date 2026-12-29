@@ -2482,6 +2482,28 @@
         "system_layers_vector": "Vector system layer",
         "unknown": "Unknown feature"
       },
+      "photoModels": {
+        "image_model": "Image model",
+        "text_model": "Text model",
+        "states": {
+          "cpu": "CPU",
+          "idle": "Idle",
+          "loading": "Loading",
+          "ready": "Ready",
+          "unused": "Not used yet",
+          "failed": "Unavailable",
+          "unknown": "Unknown"
+        },
+        "reasons": {
+          "connection": "No connection",
+          "space": "Insufficient disk space",
+          "storage": "Cannot access model files",
+          "source": "Download source unavailable",
+          "checksum": "Checksum mismatch",
+          "runtime": "Model error",
+          "unknown": "Unknown reason"
+        }
+      },
       "reasons": {
         "artifact_store_probe_failed": "Artifact Storage could not be checked.",
         "brouter_segment_check_failed": "BRouter segments could not be checked: lookups.dat or the segment folder is not readable.",
@@ -2511,6 +2533,7 @@
         "missing_service": "Required service is not running.",
         "ml_disabled": "ML service is disabled.",
         "ml_not_ready": "ML service is not ready yet.",
+        "ml_photo_model_unavailable": "A photo search model is unavailable.",
         "ml_roles_unavailable": "ML roles are not fully available.",
         "ml_status_unavailable": "Internal ML status is unreachable.",
         "ml_unreachable": "ML service is unreachable.",

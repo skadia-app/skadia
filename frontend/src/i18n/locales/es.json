@@ -2482,6 +2482,28 @@
         "system_layers_vector": "Capa de sistema vectorial",
         "unknown": "Funcionalidad desconocida"
       },
+      "photoModels": {
+        "image_model": "Modelo de imágenes",
+        "text_model": "Modelo de texto",
+        "states": {
+          "cpu": "CPU",
+          "idle": "En reposo",
+          "loading": "Cargando",
+          "ready": "Listo",
+          "unused": "Aún sin usar",
+          "failed": "No disponible",
+          "unknown": "Desconocido"
+        },
+        "reasons": {
+          "connection": "Sin conexión",
+          "space": "Espacio en disco insuficiente",
+          "storage": "No se puede acceder a los archivos del modelo",
+          "source": "Origen de la descarga no disponible",
+          "checksum": "Suma de comprobación incorrecta",
+          "runtime": "Error del modelo",
+          "unknown": "Motivo desconocido"
+        }
+      },
       "reasons": {
         "artifact_store_probe_failed": "No se pudo comprobar el Storage de artefactos.",
         "brouter_segment_check_failed": "No se pudieron comprobar los segmentos BRouter: lookups.dat o la carpeta de segmentos no es legible.",
@@ -2511,6 +2533,7 @@
         "missing_service": "El servicio requerido no se está ejecutando.",
         "ml_disabled": "Servicio ML desactivado.",
         "ml_not_ready": "Servicio ML aún no listo.",
+        "ml_photo_model_unavailable": "Un modelo de búsqueda de fotos no está disponible.",
         "ml_roles_unavailable": "Roles ML no completamente disponibles.",
         "ml_status_unavailable": "Estado ML interno no disponible.",
         "ml_unreachable": "Servicio ML no disponible.",

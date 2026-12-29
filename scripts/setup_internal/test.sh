@@ -1970,7 +1970,7 @@ ENV
     assert_env "$tmp/.env" "S3_SECRET_KEY" 'abc&def|ghi\jkl'
 }
 
-test_outdated_torch_template_value_is_cleared() {
+test_legacy_torch_template_is_ignored() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
@@ -1978,8 +1978,19 @@ test_outdated_torch_template_value_is_cleared() {
 
     run_setup "$tmp"
 
-    grep -Eq $'^ML_TORCH_PACKAGE=\r?$' "$tmp/.env" || fail "outdated torch default kept"
-    assert_contains "Cleared the outdated ML_TORCH_PACKAGE" "$tmp/out"
+    grep -Eq $'^ML_TORCH_PACKAGE=torch==2.10.0[+]cpu\r?$' "$tmp/.env" || fail "legacy value changed"
+    assert_contains "The ML service ignores ML_TORCH_* settings" "$tmp/out"
+}
+
+test_empty_torch_setting_gives_no_notice() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '%s\n' 'ML_TORCH_PACKAGE=' > "$tmp/.env"
+
+    run_setup "$tmp"
+
+    assert_not_contains "ML_TORCH_" "$tmp/out"
 }
 
 test_own_torch_build_is_kept() {
@@ -1993,7 +2004,7 @@ test_own_torch_build_is_kept() {
 
     assert_env "$tmp/.env" "ML_TORCH_PACKAGE" "torch==2.10.0+example"
     assert_env "$tmp/.env" "ML_TORCH_INDEX_URL" "https://example.org/whl"
-    assert_not_contains "Cleared the outdated ML_TORCH_PACKAGE" "$tmp/out"
+    assert_contains "The ML service ignores ML_TORCH_* settings" "$tmp/out"
 }
 
 test_timescale_compression_is_admin_managed_not_setup_managed() {

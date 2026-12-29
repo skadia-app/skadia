@@ -12,7 +12,6 @@ from .image_checks import (
 from .ml_checks import (
     check_ml_python,
     check_python_ignores,
-    check_torch_pin,
 )
 from .policy import (
     DEPENDABOT_FILE,
@@ -72,7 +71,6 @@ def check_ignore_rules(repo, net):
 
 CHECKS = [
     ("ML Python version", check_ml_python),
-    ("torch image pin", check_torch_pin),
     ("ignored Python packages", check_python_ignores),
     ("Dependabot ignore rules", check_ignore_rules),
     ("data service majors", check_compose_majors),

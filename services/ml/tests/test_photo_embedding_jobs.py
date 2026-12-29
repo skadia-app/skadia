@@ -10,7 +10,7 @@ import sys
 import types
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 import asyncpg
@@ -54,7 +54,7 @@ class Publisher:
 
     pending = 0
     # A busy worker must not keep the next batch waiting.
-    ack_pending = nats_photo.MAX_CONCURRENT_PHOTO_EMBED
+    ack_pending = nats_photo.MAX_BUSY_DELIVERIES
 
     async def consumer_info(self) -> types.SimpleNamespace:
         return types.SimpleNamespace(num_pending=self.pending, num_ack_pending=self.ack_pending)
@@ -207,10 +207,13 @@ def synthetic_embeddings(monkeypatch):
     async def embed(*args, **kwargs) -> list[float]:
         return [0.1] * 1152
 
-    clip = types.ModuleType("models.clip")
-    clip.embed_image = clip.embed_video_bytes = embed
-    clip.is_video = lambda *args: False
-    monkeypatch.setitem(sys.modules, "models.clip", clip)
+    from models import clip
+
+    monkeypatch.setattr(clip, "embed_image", embed)
+    monkeypatch.setattr(clip, "embed_video_bytes", embed)
+    monkeypatch.setattr(
+        nats_photo, "image_model", types.SimpleNamespace(photo=nullcontext, accepting=True, request=lambda: None)
+    )
 
 
 @pytest.mark.asyncio
@@ -328,7 +331,10 @@ async def test_busy_photo_does_not_finish_account_or_block_another_account(photo
     worker = asyncio.create_task(process(pool, photo, blocked_download))
     try:
         await asyncio.wait_for(started.wait(), 2)
-        duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
+        # A duplicate in a second replica owns a separate local photo slot.
+        with monkeypatch.context() as other:
+            other.setattr(nats_photo, "_photo_embed_semaphore", asyncio.Semaphore(1))
+            duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
         assert duplicate.acked == 1
         assert downloads == 1
         async with pool.acquire() as conn:
@@ -376,7 +382,10 @@ async def test_cancelled_original_leaves_duplicate_acknowledged_photo_recoverabl
     worker = asyncio.create_task(process(pool, photo, blocked_download))
     try:
         await asyncio.wait_for(started.wait(), 2)
-        duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
+        # A duplicate in a second replica owns a separate local photo slot.
+        with monkeypatch.context() as other:
+            other.setattr(nats_photo, "_photo_embed_semaphore", asyncio.Semaphore(1))
+            duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
         assert duplicate.acked == 1
     finally:
         worker.cancel()
@@ -481,7 +490,9 @@ async def test_next_catch_up_continues_the_job_of_a_lost_worker(photo_users, mon
         selected = await scan(pool, monkeypatch)
         assert photo["photo_id"] in [row["photo_id"] for row in selected]
         assert await photo_jobs(pool, users[0]) == [(job, "running", 0, 1)]
-        assert (await process(pool, photo, successful_download, delivery=2)).acked == 1
+        with monkeypatch.context() as other:
+            other.setattr(nats_photo, "_photo_embed_semaphore", asyncio.Semaphore(1))
+            assert (await asyncio.wait_for(process(pool, photo, successful_download, delivery=2), 5)).acked == 1
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
@@ -818,7 +829,7 @@ async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users
 
 @pytest.mark.parametrize(
     ("pending", "ack_pending"),
-    [(1, 0), (None, 0), (0, nats_photo.MAX_CONCURRENT_PHOTO_EMBED + 1), (0, None), ("unavailable", 0)],
+    [(1, 0), (None, 0), (0, nats_photo.MAX_BUSY_DELIVERIES + 1), (0, None), ("unavailable", 0)],
 )
 @pytest.mark.asyncio
 async def test_backlog_or_unknown_depth_pauses_only_publication(photo_users, monkeypatch, pending, ack_pending):
@@ -1003,7 +1014,7 @@ async def test_manual_and_automatic_retry_preserve_vectors_in_both_orders(photo_
     async with pool.acquire() as manual, pool.acquire() as automatic:
         if first == "automatic":
             async with automatic.transaction(isolation="repeatable_read"):
-                batch, settled = await nats_photo.scan_account(automatic, user, 50, retry=True)
+                batch, settled, _ = await nats_photo.scan_account(automatic, user, 50, retry=True)
                 assert settled and {row["photo_id"] for row in batch} == expected
                 click = asyncio.create_task(manual.fetch(sql, user, timeout=5))
                 async with asyncio.timeout(2):
@@ -1093,7 +1104,7 @@ async def test_two_starting_workers_defer_retry_during_inference(photo_users):
     assert task.result().acked == 1
     async with pool.acquire() as conn:
         async with conn.transaction(isolation="repeatable_read"):
-            batch, settled = await nats_photo.scan_account(conn, user, 50, retry=True)
+            batch, settled, _ = await nats_photo.scan_account(conn, user, 50, retry=True)
             assert settled and [row["photo_id"] for row in batch] == [failed["photo_id"]]
             msg = await asyncio.wait_for(process(pool, failed, successful_download), 2)
             assert (msg.acked, msg.naked) == (0, 1)
@@ -1118,3 +1129,90 @@ async def test_retry_discovery_error_does_not_skip_jobs_or_consume_the_day(photo
         assert await catchup_ids(pool, worker) == [pending["photo_id"]]
     assert (await photo_jobs(pool, user))[0][1] == "failed"
     assert set(await catchup_ids(pool, worker)) == {failed["photo_id"], pending["photo_id"]}
+
+
+async def test_paused_replica_requests_files_reconciles_and_leaves_work_for_peer(photo_users, monkeypatch):
+    pool, (user, peer) = photo_users
+    photo = await add_photo(pool, user)
+    archived = await add_photo(pool, peer)
+    requested = asyncio.Event()
+    paused = types.SimpleNamespace(accepting=False, request=requested.set)
+    with monkeypatch.context() as patch:
+        patch.setattr(nats_photo, "image_model", paused)
+        assert not await catchup_ids(pool, nats_photo.PhotoCatchup(), limit=0)
+        assert requested.is_set()
+        await pool.execute("UPDATE user_files SET status='archived' WHERE id=$1", archived["file_id"])
+        assert not await catchup_ids(pool, nats_photo.PhotoCatchup())
+        assert (await photo_jobs(pool, peer))[0][1:] == ("completed", 1, 1)
+        assert (await photo_jobs(pool, user))[0][1:] == ("running", 0, 1)
+    assert await catchup_ids(pool, nats_photo.PhotoCatchup()) == [photo["photo_id"]]
+    assert (await process(pool, photo, successful_download)).acked == 1
+    assert not await catchup_ids(pool, nats_photo.PhotoCatchup())
+    assert (await photo_jobs(pool, user))[0][1:] == ("completed", 1, 1)
+
+
+async def test_startup_is_heartbeating_before_work_timeout_or_connection(photo_users, monkeypatch):
+    pool, (user, _) = photo_users
+    photo = await add_photo(pool, user)
+    pulse = asyncio.Event()
+    msg = Message(photo)
+
+    async def heartbeat():
+        pulse.set()
+
+    msg.in_progress = heartbeat
+    monkeypatch.setattr(nats_photo, "PHOTO_HEARTBEAT_SECONDS", 0.01)
+    monkeypatch.setattr(nats_photo, "PHOTO_WORK_TIMEOUT_SECONDS", 0.25)
+
+    observed = []
+
+    @asynccontextmanager
+    async def failed_start():
+        await asyncio.wait_for(pulse.wait(), 1)
+        await asyncio.sleep(0.3)
+        observed.append((pool.get_idle_size() == pool.get_size(), await photo_jobs(pool, user)))
+        raise RuntimeError("startup failed")
+        yield
+
+    monkeypatch.setattr(nats_photo.image_model, "photo", failed_start)
+    await nats_photo._process_photo_embed(
+        msg,
+        pool,
+        None,
+        download_user_file=successful_download,
+        _stop_if_full_processing_unavailable=enabled,
+        max_image_bytes=1024,
+        max_video_bytes=2048,
+    )
+    assert (msg.acked, msg.naked) == (0, 1)
+    assert observed == [(True, [])]
+    assert await pool.fetchval(
+        "SELECT clip_embedding_error IS NULL AND clip_embedding IS NULL FROM activity_photos WHERE id=$1",
+        photo["photo_id"],
+    )
+
+
+async def test_invalid_frame_is_never_written(photo_users, monkeypatch, tmp_path):
+    from models import clip
+    from models.image_process import ImageProcess
+    from models.onnx_model import RGB_BYTES
+    from tests.test_clip import tiny_model
+
+    pool, (user, _) = photo_users
+    photo = await add_photo(pool, user)
+    model = ImageProcess(tiny_model(tmp_path))
+
+    async def invalid_frame(_):
+        return await model.embed([bytes(RGB_BYTES), bytes([0, 255]) * (RGB_BYTES // 2)])
+
+    monkeypatch.setattr(nats_photo, "image_model", model)
+    monkeypatch.setattr(clip, "embed_image", invalid_frame)
+    try:
+        msg = await process(pool, photo, successful_download)
+        assert (msg.acked, msg.naked) == (0, 1)
+        assert await pool.fetchval(
+            "SELECT clip_embedding IS NULL AND clip_embedding_error IS NULL FROM activity_photos WHERE id=$1",
+            photo["photo_id"],
+        )
+    finally:
+        await model.close()

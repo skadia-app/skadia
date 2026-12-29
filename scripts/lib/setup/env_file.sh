@@ -133,12 +133,8 @@ env_set "SKADIA_BUILD_TIME" "$SKADIA_BUILD_TIME_VALUE"
 if ! env_is_set "SKADIA_CONFIG_VERSION"; then
     env_set "SKADIA_CONFIG_VERSION" "1"
 fi
-# .env.example used to set the torch version of the ML image, so setup copied it
-# into .env, where it outlives every update. Empty, it follows the default of
-# docker-compose.yml. Any other build is the operator's choice.
-if [ "$(env_get "ML_TORCH_PACKAGE")" = "torch==2.10.0+cpu" ]; then
-    env_set "ML_TORCH_PACKAGE" ""
-    info "Cleared the outdated ML_TORCH_PACKAGE in .env; the ML image uses the default torch version."
+if grep -Eq '^[[:space:]]*ML_TORCH_[[:alnum:]_]+=[^[:space:]]' "$SETUP_ENV"; then
+    info "The ML service ignores ML_TORCH_* settings. Setup leaves them unchanged in .env."
 fi
 
 # Track which secrets were freshly generated (for summary display)

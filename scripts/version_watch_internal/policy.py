@@ -15,7 +15,6 @@ API_GO_MOD = "services/api/go.mod"
 ML_DOCKERFILE = "services/ml/Dockerfile"
 ML_REQUIREMENTS = "services/ml/requirements.txt"
 COMPOSE_FILE = "docker-compose.yml"
-ENV_EXAMPLE = ".env.example"
 DEPENDABOT_FILE = ".github/dependabot.yml"
 NVMRC = "frontend/.nvmrc"
 BASEMAP_MANIFEST = "frontend/basemap-assets.manifest.json"
@@ -169,7 +168,7 @@ class Item:
     # every Go release (security fixes), a new major of a Go module or data
     # service, a new version line of a copied or CI image, a new Node.js major or
     # a change of its LTS status, a new Python minor or a change in which minors
-    # the ML image could use, and a newer torch build within the allowed range.
+    # the ML image could use.
     # The table always shows the current available version.
     # Summary rows carry the signals of the individual items they replace.
     signal: str | dict[str, str] = ""

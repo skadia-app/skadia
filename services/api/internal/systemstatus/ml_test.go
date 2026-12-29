@@ -55,3 +55,28 @@ func TestMLStatusDegradesWhenInternalStatusUnavailable(t *testing.T) {
 		t.Fatalf("status = %+v", got)
 	}
 }
+
+func TestPhotoModelStatusDetails(t *testing.T) {
+	for _, test := range []struct {
+		image, text                     PhotoModelStatus
+		wantImage, wantText, wantReason string
+	}{
+		{PhotoModelStatus{}, PhotoModelStatus{}, "unknown", "unknown", ""},
+		{PhotoModelStatus{State: "idle"}, PhotoModelStatus{State: "unused"}, "idle", "unused", ""},
+		{PhotoModelStatus{State: "cpu"}, PhotoModelStatus{State: "loading"}, "cpu", "loading", ""},
+		{PhotoModelStatus{State: "failed", Reason: "space"}, PhotoModelStatus{State: "ready"}, "failed", "ready", "space"},
+		{PhotoModelStatus{State: "unexpected", Reason: "raw error"}, PhotoModelStatus{State: "failed", Reason: "raw error"}, "unknown", "failed", "unknown"},
+	} {
+		st := SanitizeComponentStatus(MLStatusFromSnapshot(MLSnapshot{
+			Configured: true, Live: true, Ready: true, StatusAccessible: true, ImageModel: test.image, TextModel: test.text,
+		}))
+		details := st.Details
+		if details["image_model"] != test.wantImage || details["text_model"] != test.wantText ||
+			details["image_model_reason"]+details["text_model_reason"] != test.wantReason {
+			t.Errorf("model details = %v for %+v", details, test)
+		}
+		if test.wantReason == "" && st.State != StatusOK || test.wantReason != "" && (st.State != StatusDegraded || st.ReasonCode != "ml_photo_model_unavailable") {
+			t.Errorf("unexpected model status %+v for %+v", st, test)
+		}
+	}
+}

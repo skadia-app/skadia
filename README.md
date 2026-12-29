@@ -136,7 +136,7 @@ Open the URL shown at the end of `./scripts/setup.sh` (by default `http://localh
 - **Local language model:** The `llm` profile includes no model. After the first start, download one with `./scripts/compose.sh exec ollama ollama pull <model>` and select it in the Admin UI.
 - **Local S3 via Garage:** If you choose *Local S3 via Garage* as storage, the wizard offers to initialize Garage at the end. If you skip that, run `./scripts/init-garage.sh --start` before `./scripts/compose.sh up`, otherwise the API cannot start.
 - **Admin account:** When the wizard creates the admin account, sign in with the **email address** you entered, not the username. Without an admin account from the wizard, the first account registered in the browser becomes the administrator. If the admin settings in `.env` are invalid, the API does not start and logs the reason.
-- **First build:** Prebuilt container images are not yet published, so the first `--build` compiles the web app and API locally (plus geospatial tools, and PyTorch if the ML service is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
+- **First build:** Prebuilt container images are not yet published, so the first `--build` compiles the web app and API locally (plus geospatial tools and the optional ML service). Expect several minutes and multiple GB of downloaded base images and packages.
 - **Access from other machines:** By default Skadia only listens on `127.0.0.1`. For LAN or internet access, choose the server mode in `./scripts/setup.sh`: a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for a trusted local network, or your own reverse proxy in front of Skadia. Making Skadia reachable from the internet is not recommended at this stage, see [SECURITY.md](SECURITY.md).
 - **Ports and memory:** If port `8080` is taken, the wizard offers a free port and updates the URLs. It also picks PostgreSQL memory defaults from the detected RAM; see [Resource Usage](#resource-usage).
 - **First geodata region (optional):** Open **Settings -> Admin -> Geodata** to add a region for local maps, routing, elevation, and OSM enrichment. Start with a small region first, as larger areas are resource-intensive and can take hours to import. Activities imported before adding a region can be enriched afterwards via **Workshop -> Reprocess**.
@@ -198,6 +198,23 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 - **Resource-intensive workloads:** Large local OpenStreetMap and DEM imports, local routing graph builds, and the optional `ml` and `llm` profiles use significantly more RAM, CPU, and disk space. CPU-only ML works without CUDA, and storage scales with imported map regions, elevation rasters, and media volume.
 - **Multi-user scaling:** Larger multi-user or multi-replica deployments require shared storage or S3, tuned PostgreSQL settings, and workload-appropriate worker sizing.
 
+### Photo search model files
+
+The optional `ml` service downloads about 3.2 GB once. Pending photos trigger the image download, followed by the text files. A search can start the text download independently. An interrupted text download also continues when the service starts. Until the text files are ready, photo search can still match titles. Check both models under **Settings → Admin → System status**. Each response describes the ML container that answered.
+
+For offline setup, copy the following files from [the pinned model revision](https://huggingface.co/upshift/siglip2-so400m-patch14-384-onnx/tree/5979929b48f6ca99dbba82377087ea0033a40099) or another installation. Under the ML data directory (default `data/ml`), use `hf_cache/siglip2/5979929b48f6ca99dbba82377087ea0033a40099/` with these subdirectories.
+
+| Directory | Files |
+| --- | --- |
+| `image/` | `vision_model.onnx`, `vision_model.onnx_data` |
+| `text/` | `text_model_fp16.onnx`, `text_model_fp16.onnx_data`, `tokenizer.json` |
+
+Keep the names unchanged. The service checks each file against the [SHA-256 digests](services/ml/models/model_files.py) before use. The user of the container must be able to read them. The cache directory must support file locking and atomic renames. Containers can share it or use one each. Run one server process per container.
+
+Allow about 7 GB of RAM for the service. In a test, it needed up to 5.4 GB with both models loaded and up to 6.3 GB while indexing a 4K video. Other files can need more. After five minutes without photos, it unloads the image model and frees that memory.
+
+Once all ML containers have switched and you no longer need to roll back, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory. Existing photo vectors remain usable.
+
 ---
 
 ## Local Geodata (Maps, Routing & Elevation)
@@ -252,7 +269,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 | **Web Frontend** | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, ECharts, i18next |
 | **Database** | PostgreSQL 18, TimescaleDB, PostGIS |
 | **Maps & Routing** | BRouter, local routing graph engine, Martin vector tile server |
-| **Optional Services** | Garage (S3), Python ML worker (PyTorch CPU), Ollama, Traefik |
+| **Optional Services** | Garage (S3), Python ML worker (ONNX Runtime on CPU), Ollama, Traefik |
 
 ---
 

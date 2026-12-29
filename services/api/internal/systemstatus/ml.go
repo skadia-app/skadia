@@ -19,7 +19,14 @@ type NATSSnapshot struct {
 	CheckedAt              time.Time
 }
 
+type PhotoModelStatus struct {
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
+
 type MLSnapshot struct {
+	ImageModel       PhotoModelStatus
+	TextModel        PhotoModelStatus
 	Configured       bool
 	Live             bool
 	Ready            bool
@@ -80,6 +87,25 @@ func NATSStatusFromSnapshot(s NATSSnapshot) ComponentStatus {
 	return st
 }
 
+// Only stable model codes belong in the admin view and diagnostic export.
+// Older workers omit both fields. Future codes must not expose raw errors.
+func (m PhotoModelStatus) addDetails(details map[string]string, key string) {
+	switch m.State {
+	case "idle", "cpu", "loading", "ready", "unused", "failed":
+		details[key] = m.State
+	default:
+		details[key] = "unknown"
+	}
+	if m.State == "failed" {
+		switch m.Reason {
+		case "space", "storage", "connection", "source", "checksum", "runtime":
+			details[key+"_reason"] = m.Reason
+		default:
+			details[key+"_reason"] = "unknown"
+		}
+	}
+}
+
 func MLStatusFromSnapshot(s MLSnapshot) ComponentStatus {
 	st := ComponentStatus{
 		Key:       "ml",
@@ -99,6 +125,8 @@ func MLStatusFromSnapshot(s MLSnapshot) ComponentStatus {
 		st.ReasonCode = "ml_disabled"
 		return st
 	}
+	s.ImageModel.addDetails(st.Details, "image_model")
+	s.TextModel.addDetails(st.Details, "text_model")
 	if !s.Live {
 		st.State = StatusUnavailable
 		st.ReasonCode = "ml_unreachable"
@@ -112,6 +140,11 @@ func MLStatusFromSnapshot(s MLSnapshot) ComponentStatus {
 	if !s.Ready {
 		st.State = StatusDegraded
 		st.ReasonCode = "ml_not_ready"
+		return st
+	}
+	if s.ImageModel.State == "failed" || s.TextModel.State == "failed" {
+		st.State = StatusDegraded
+		st.ReasonCode = "ml_photo_model_unavailable"
 		return st
 	}
 	if len(s.MissingRoles) > 0 || s.LLMBrokerStatus == "degraded" {

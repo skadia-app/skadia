@@ -106,8 +106,9 @@ Important limitations:
 - Scientific Python wheels can bundle native libraries with their own notices;
   preserve wheel-provided license files in binary distributions.
 - The ML service downloads model weights at runtime; they are not part of the
-  repository. The model card for `google/siglip2-so400m-patch14-384` lists
-  Apache-2.0 for the weights.
+  repository. The ONNX export `upshift/siglip2-so400m-patch14-384-onnx`
+  and its base model `google/siglip2-so400m-patch14-384` list Apache-2.0 on
+  their model cards.
 
 ## Runtime Images
 

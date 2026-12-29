@@ -19,6 +19,9 @@ from config import (
     storage_readiness_degraded,
 )
 from db import close_pool, get_pool
+from models.clip import text_status
+from models.image_process import image_model
+from models.model_files import image_files, text_files
 from nats_consumer import start_consumers
 from nats_runtime import get_metrics
 
@@ -71,6 +74,13 @@ async def lifespan(app: FastAPI):
         )
         logger.info("Connected to NATS at %s", nats_url)
 
+        # Check installed text files now instead of during the first search, and
+        # continue an interrupted download. Without the directory, wait until a
+        # photo or a search needs the model. Unlike Path.is_dir(), this never
+        # raises, so an unreadable directory cannot stop the service.
+        if os.path.isdir(text_files.directory):
+            text_files.request()
+
         # Start JetStream pull consumers (returns asyncio.Task list)
         _consumer_tasks = await start_consumers(_nc)
 
@@ -85,6 +95,8 @@ async def lifespan(app: FastAPI):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+        await asyncio.gather(image_model.close(), image_files.close(), text_files.close())
 
         nc, _nc = _nc, None
         if nc and not nc.is_closed:
@@ -191,6 +203,8 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
         "image_digest": os.getenv("SKADIA_IMAGE_DIGEST", ""),
         "config_version": os.getenv("SKADIA_CONFIG_VERSION", "1") or "1",
         "metrics": get_metrics(),
+        "image_model": image_model.status(),
+        "text_model": text_status(),
         "llm_broker": llm_broker,
     }
 

@@ -7,15 +7,12 @@ from pathlib import Path
 from .policy import (
     COMPOSE_FILE,
     DEPENDABOT_FILE,
-    ENV_EXAMPLE,
     FROM_PREFIX,
     MAJOR_UPDATE,
-    ML_DOCKERFILE,
     ML_REQUIREMENTS,
     UPDATE_TYPES,
     WatchError,
     require_release,
-    satisfies,
 )
 
 
@@ -213,39 +210,6 @@ def requirement(text, name):
 
 def ml_python(dockerfile):
     return find(rf"{FROM_PREFIX}python:(\d+\.\d+)", dockerfile, "ML python base image")[1]
-
-
-def torch_pin(dockerfile):
-    """Return (torch version, wheel index URL) of the ML image."""
-    version = find(
-        r"^ARG TORCH_PACKAGE=[\"']?torch==([0-9.]+(?:\+[\w.]+)?)", dockerfile, "ARG TORCH_PACKAGE"
-    )
-    index = find(
-        r"^ARG TORCH_INDEX_URL=[\"']?(https://[^\s\"']+)", dockerfile, "ARG TORCH_INDEX_URL"
-    )
-    return version[1], index[1]
-
-
-def torch_pins(repo):
-    """Return (base version, build suffix, wheel index URL, files) after cross-checking every pin."""
-    version, index = torch_pin(repo.read(ML_DOCKERFILE))
-    found = {ML_DOCKERFILE: version}
-    patterns = {
-        COMPOSE_FILE: r"^\s+TORCH_PACKAGE:\s*\$\{ML_TORCH_PACKAGE:-torch==([0-9.]+(?:\+[\w.]+)?)",
-        ENV_EXAMPLE: r"^#[ \t]*ML_TORCH_PACKAGE=torch==([0-9.]+(?:\+[\w.]+)?)",
-    }
-    if re.search(r"^ML_TORCH_PACKAGE=.", repo.read(ENV_EXAMPLE), re.M):
-        # Setup copies the template into .env, where a set version outlives updates.
-        raise WatchError(f"{ENV_EXAMPLE} must not set ML_TORCH_PACKAGE")
-    for path, pattern in patterns.items():
-        found[path] = find(pattern, repo.read(path), f"torch version in {path}")[1]
-    if set(found.values()) != {version}:
-        raise WatchError(f"torch pins disagree: {found}")
-    spec = requirement(repo.read(ML_REQUIREMENTS), "torch")[0]
-    base, suffix, build = version.partition("+")
-    if not satisfies(base, spec):
-        raise WatchError(f"torch {version} does not satisfy `{spec}` in {ML_REQUIREMENTS}")
-    return base, suffix + build, index, list(found)
 
 
 def go_version(repo, path):

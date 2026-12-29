@@ -245,18 +245,3 @@ def python_minors(net):
     if not minors:
         raise WatchError("no python slim images listed")
     return sorted(minors, key=release)
-
-
-def torch_wheels(net, index, suffix):
-    """Map torch version to the CPython minors with a Linux x86_64 wheel."""
-    wheels = {}
-    for version, build, tag in re.findall(
-        r">torch-(\d+(?:\.\d+)*)(\+[\w.]+)?-cp(\d+)-cp\3-manylinux[\w.]*x86_64\.whl<",
-        net.text(index.rstrip("/") + "/torch/"),
-    ):
-        if suffix and suffix != build:
-            continue
-        wheels.setdefault(version, set()).add(f"{tag[0]}.{tag[1:]}")
-    if not wheels:
-        raise WatchError("torch index lists no Linux x86_64 wheels")
-    return wheels

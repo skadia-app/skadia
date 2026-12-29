@@ -46,8 +46,7 @@ check_workflow_images = _image_checks.check_workflow_images
 
 check_ml_python = _ml_checks.check_ml_python
 check_python_ignores = _ml_checks.check_python_ignores
-check_torch_pin = _ml_checks.check_torch_pin
-sklearn_blocker = _ml_checks.sklearn_blocker
+wheel_blocker = _ml_checks.wheel_blocker
 
 API_DOCKERFILE = _policy.API_DOCKERFILE
 API_GO_MOD = _policy.API_GO_MOD
@@ -60,7 +59,6 @@ COPY_FROM_RE = _policy.COPY_FROM_RE
 DEBIAN_RE = _policy.DEBIAN_RE
 DEPENDABOT_FILE = _policy.DEPENDABOT_FILE
 DOCKERFILES = _policy.DOCKERFILES
-ENV_EXAMPLE = _policy.ENV_EXAMPLE
 FROM_PREFIX = _policy.FROM_PREFIX
 COPIED_SOURCES = _tool_checks.COPIED_SOURCES
 GO_MODS = _policy.GO_MODS
@@ -124,8 +122,6 @@ normal_directory = _repository.normal_directory
 parse_ignores = _repository.parse_ignores
 requirement = _repository.requirement
 split_image = _repository.split_image
-torch_pin = _repository.torch_pin
-torch_pins = _repository.torch_pins
 
 check_basemap_assets = _tool_checks.check_basemap_assets
 check_copied_go = _tool_checks.check_copied_go
@@ -149,7 +145,6 @@ newest_tag = _upstream.newest_tag
 python_minors = _upstream.python_minors
 retry_after = _upstream.retry_after
 tag_family = _upstream.tag_family
-torch_wheels = _upstream.torch_wheels
 
 
 def main(argv=None):

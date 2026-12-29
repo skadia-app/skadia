@@ -118,6 +118,8 @@ except Exception:  # noqa: BLE001
 
 import analytics.readiness as readiness_mod  # noqa: E402
 import nats_consumer  # noqa: E402
+from models.image_process import ImageProcess  # noqa: E402
+from models.onnx_model import RGB_BYTES  # noqa: E402
 from tests.conftest import seed_hrv_today, seed_user  # noqa: E402
 
 DOC_ID = "11111111-1111-1111-1111-111111111111"
@@ -597,6 +599,7 @@ async def test_process_photo_embed_naks_when_local_storage_mount_unavailable(con
     async def must_not_infer(*args, **kwargs):
         pytest.fail("unavailable mount reached the model")
 
+    monkeypatch.setattr(nats_consumer.image_model, "photo", contextlib.nullcontext)
     clip = types.ModuleType("models.clip")
     clip.embed_image = clip.embed_video_bytes = must_not_infer
     clip.is_video = lambda *args: False
@@ -654,6 +657,7 @@ async def test_photo_catchup_reconciles_when_storage_unready(concurrent_pool, mo
 
     monkeypatch.setenv("SKADIA_DEPLOYMENT_PROFILE", "full")
     monkeypatch.setattr(nats_consumer, "get_storage_readiness_async", unready_storage)
+    monkeypatch.setattr(nats_consumer.image_model, "request", lambda: None)
     end_catch_up_after_one_pass(monkeypatch)
     publisher = Publisher()
     async with concurrent_pool.acquire() as conn:
@@ -1627,3 +1631,88 @@ async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
         return "synthetic result"
 
     assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
+
+
+async def test_crashing_container_leaves_the_returned_photo_to_another(monkeypatch):
+    queue = asyncio.Queue()
+    queue.put_nowait("photo")
+    returned, done = asyncio.Event(), asyncio.Event()
+    deliveries = []
+    ready = types.SimpleNamespace(ready=asyncio.Event())
+    ready.ready.set()
+    ready.available = lambda: asyncio.sleep(0, True)
+    crashing, healthy = ImageProcess(ready), ImageProcess(ready)
+
+    async def fetch(**kwargs):
+        return [await queue.get()]
+
+    async def crash(msg):
+        deliveries.append("crashing")
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        crashing.process = types.SimpleNamespace(
+            stdin=types.SimpleNamespace(write=lambda _: None, drain=lambda: asyncio.sleep(0)),
+            stdout=reader,
+            kill=lambda: None,
+            wait=lambda: asyncio.sleep(0),
+            returncode=-11,
+        )
+        with pytest.raises(asyncio.IncompleteReadError):
+            await crashing.embed([bytes(RGB_BYTES)])
+        queue.put_nowait(msg)  # The broker offers a returned photo at once.
+        returned.set()
+
+    async def finish(msg):
+        deliveries.append("healthy")
+        done.set()
+
+    monkeypatch.setattr(nats_consumer, "_full_only_processing_disabled", lambda: False)
+    sub = types.SimpleNamespace(fetch=fetch)
+    tasks = []
+
+    def start(handler, before_fetch):
+        tasks.append(
+            asyncio.create_task(
+                nats_consumer._pull_loop(sub, handler, "photo", max_inflight=1, before_fetch=before_fetch)
+            )
+        )
+
+    try:
+        start(crash, crashing.before_fetch)
+        await asyncio.wait_for(returned.wait(), 1)
+        await asyncio.sleep(0.02)
+        start(finish, healthy.before_fetch)
+        await asyncio.wait_for(done.wait(), 1)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks)
+    assert deliveries == ["crashing", "healthy"]
+    assert crashing.accepting
+
+
+@pytest.mark.parametrize("depth", [(1, 0), (0, 1)])
+async def test_missing_model_never_fetches_pending_or_returned_photo(depth, monkeypatch):
+    asked = asyncio.Event()
+
+    async def info():
+        return types.SimpleNamespace(num_pending=depth[0], num_ack_pending=depth[1])
+
+    async def fetch(**kwargs):
+        pytest.fail("unavailable replica reserved a delivery")
+
+    sub = types.SimpleNamespace(consumer_info=info, fetch=fetch)
+    monkeypatch.setattr(nats_consumer, "_full_only_processing_disabled", lambda: False)
+    monkeypatch.setattr(nats_consumer.image_model, "request", asked.set)
+    assert nats_consumer.MAX_CONCURRENT_PHOTO_EMBED == 1
+    task = asyncio.create_task(
+        nats_consumer._pull_loop(
+            sub, None, "photo", max_inflight=1, before_fetch=lambda: nats_consumer._photo_ready(sub)
+        )
+    )
+    try:
+        await asyncio.wait_for(asked.wait(), 1)
+        await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        await task

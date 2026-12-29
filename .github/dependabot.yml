@@ -73,17 +73,6 @@ updates:
         update-types: [minor, patch]
     labels: [dependencies, python]
     ignore:
-      # ML stack: hold majors by hand, model-loading often regresses on bumps.
-      # Dependabot reads a version only from `==` pins, so for the range
-      # requirements here `update-types` has no effect; use `versions`.
-      # `sentence-transformers` is NOT in current services/ml/requirements.txt
-      # (verified 2026-04-29) — re-add to this list if it returns.
-      # services/ml/Dockerfile pins the torch build (`ARG TORCH_PACKAGE`). Newer
-      # builds need a manual check on CPUs without AVX2 before the pin moves.
-      - dependency-name: torch
-        versions: [">=2.17"]
-      - dependency-name: transformers
-        versions: [">=6"]
       # Activity clusters can change with a new release and no test compares
       # them numerically; check the results by hand before raising the limit.
       - dependency-name: scikit-learn

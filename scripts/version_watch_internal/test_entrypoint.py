@@ -84,7 +84,6 @@ class ModuleBoundaryTests(TestCase):
             [name for name, _ in checks.CHECKS],
             [
                 "ML Python version",
-                "torch image pin",
                 "ignored Python packages",
                 "Dependabot ignore rules",
                 "data service majors",

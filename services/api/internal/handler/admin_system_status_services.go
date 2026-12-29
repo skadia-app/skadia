@@ -132,13 +132,15 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			return snap, nil
 		}
 		var payload struct {
-			Service       string `json:"service"`
-			GitCommit     string `json:"git_commit"`
-			CommitTime    string `json:"commit_time"`
-			BuildTime     string `json:"build_time"`
-			ImageDigest   string `json:"image_digest"`
-			ConfigVersion string `json:"config_version"`
-			Metrics       any    `json:"metrics"`
+			Service       string                        `json:"service"`
+			GitCommit     string                        `json:"git_commit"`
+			CommitTime    string                        `json:"commit_time"`
+			BuildTime     string                        `json:"build_time"`
+			ImageDigest   string                        `json:"image_digest"`
+			ConfigVersion string                        `json:"config_version"`
+			Metrics       any                           `json:"metrics"`
+			ImageModel    systemstatus.PhotoModelStatus `json:"image_model"`
+			TextModel     systemstatus.PhotoModelStatus `json:"text_model"`
 			LLMBroker     struct {
 				Status string            `json:"status"`
 				Roles  map[string]string `json:"roles"`
@@ -158,6 +160,8 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			if snap.Build.Service == "" {
 				snap.Build.Service = "ml"
 			}
+			snap.ImageModel = payload.ImageModel
+			snap.TextModel = payload.TextModel
 			snap.MetricsAvailable = payload.Metrics != nil
 			snap.LLMBrokerStatus = payload.LLMBroker.Status
 			snap.RoleStatuses = payload.LLMBroker.Roles

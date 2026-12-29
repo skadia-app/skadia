@@ -82,14 +82,14 @@ async def ensure_photo_job(conn: Any, user_id: str, photo_id: str, file_id: str)
     )
 
 
-async def scan_account(conn: Any, user_id: str, limit: int, *, retry: bool = False) -> tuple[list[dict], bool]:
-    """Return the batch and whether the scheduled retry was settled."""
+async def scan_account(conn: Any, user_id: str, limit: int, *, retry: bool = False) -> tuple[list[dict], bool, bool]:
+    """Return the batch, retry settlement and demand even when publication is paused."""
     # A retry must see the same sources and backlog before and after closing
     # the previous job. A concurrent change to a target row postpones the retry.
     async with conn.transaction(isolation="repeatable_read" if retry else None):
         await conn.execute("SET LOCAL statement_timeout = '5s'")
         if not await lock_account(conn, user_id, shared=False):
-            return [], False
+            return [], False, False
         row = await _reconcile_job(conn, user_id, limit)
         settled = retry and not row["pending"]
         if settled and row["failed"]:
@@ -101,7 +101,7 @@ async def scan_account(conn: Any, user_id: str, limit: int, *, retry: bool = Fal
             except asyncpg.PostgresError as exc:
                 logger.warning("photo_embed catch-up: failed photos stay due for a retry: %s", exc)
                 settled = False
-        return json.loads(row["photos"]), settled
+        return json.loads(row["photos"]), settled, bool(row["pending"])
 
 
 async def _clear_failures(conn: Any, user_id: str) -> None:
