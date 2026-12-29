@@ -45,3 +45,17 @@ export function fileProblem(file: File): GpxFailure | null {
   if (!/\.gpx$/i.test(file.name) || file.webkitRelativePath) return 'file'
   return file.size > limits.bytes ? 'bytes' : null
 }
+
+export const GPX_NAME_LIMIT = 200
+
+/** Reserve the part number before shortening a suggestion. Never truncate user input. */
+export function gpxLabel(value: string, suffix = '') {
+  const text = value.trim()
+  const limit = GPX_NAME_LIMIT - Array.from(suffix).length
+  const chars: string[] = []
+  for (const c of text) {
+    if (chars.length === limit) return chars.slice(0, -1).join('') + '…' + suffix
+    chars.push(c)
+  }
+  return text + suffix
+}

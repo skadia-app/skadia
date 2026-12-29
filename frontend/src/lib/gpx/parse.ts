@@ -1,6 +1,6 @@
 import { SaxesParser, type SaxesTagNS } from 'saxes'
 import { checkLimit, Course, InvalidGpx, numeric, position } from './lines'
-import { fileProblem, type GpxPreview, type GpxResult } from './preview'
+import { fileProblem, gpxLabel, type GpxPreview, type GpxResult } from './preview'
 
 const children: Record<string, readonly string[]> = {
   gpx: ['metadata', 'name', 'trk', 'rte', 'wpt'],
@@ -22,16 +22,6 @@ function rootNamespace({ local, uri, attributes }: SaxesTagNS) {
   )
     throw new InvalidGpx('format')
   return uri
-}
-
-function label(value: string) {
-  const text = value.trim()
-  const chars: string[] = []
-  for (const c of text) {
-    if (chars.length === 200) return chars.slice(0, 199).join('') + '…'
-    chars.push(c)
-  }
-  return text
 }
 
 interface Sample {
@@ -109,12 +99,12 @@ function parserFor(preview: GpxPreview) {
   parser.on('closetag', () => {
     switch (stack.pop()) {
       case 'name':
-        if (sample) sample.name = label(text)
-        else if (course) course.name = label(text)
-        else preview.metadataName = label(text)
+        if (sample) sample.name = gpxLabel(text)
+        else if (course) course.name = gpxLabel(text)
+        else preview.metadataName = gpxLabel(text)
         break
       case 'type':
-        course!.type = label(text)
+        course!.type = gpxLabel(text)
         break
       case 'ele': {
         const elevation = numeric(text)

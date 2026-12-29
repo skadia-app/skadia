@@ -159,6 +159,17 @@ export function lngNear(lng: number, near: number): number {
   return lng + 360 * Math.round((near - lng) / 360)
 }
 
+/** Display a line in a continuous world copy without changing its stored coordinates. */
+export function drawingLine<T extends GeoJSON.Position>(points: readonly T[], near = points[0]?.[0]): T[] {
+  return points.map(point => {
+    near = lngNear(point[0], near)
+    if (near === point[0]) return point
+    const copy = [...point] as T
+    copy[0] = near
+    return copy
+  })
+}
+
 /** Drops repeated points, which have no direction, and makes the longitudes continuous. */
 function mergeRepeated(points: readonly LinePoint[]): { placed: Required<LinePoint>[]; sourceIndex: number[] } {
   const placed: Required<LinePoint>[] = []

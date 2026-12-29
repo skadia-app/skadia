@@ -1,12 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useGpxRouteSaves } from './useGpxRouteSaves'
 import { useGpxInput } from '@/components/GpxFileBoundary'
 import { refreshToken } from '@/lib/auth'
 import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import { fileProblem, type GpxResult } from '@/lib/gpx/preview'
 import { changeChoice, type Choice, type GpxSelection, initialSelection } from '@/lib/gpx/selection'
 
-type Problem = Exclude<GpxResult, { preview: unknown }> | { error: 'busy' | 'multiple' | 'session' }
+type Problem =
+  | Exclude<GpxResult, { preview: unknown }>
+  | { error: 'busy' | 'multiple' | 'session' | 'plannerUnavailable' | 'handoffFailed' }
 interface View {
   selection: GpxSelection | null
   open: boolean
@@ -19,6 +22,7 @@ const empty: View = { selection: null, open: false, reading: false, problem: nul
 export function useGpxPreview(canOpen: () => boolean) {
   const revision = useAuthSessionRevision()
   const [view, setView] = useState<View>(empty)
+  const saves = useGpxRouteSaves(view.selection?.preview ?? null)
   const allowed = useRef(canOpen)
   useLayoutEffect(() => {
     allowed.current = canOpen
@@ -75,7 +79,7 @@ export function useGpxPreview(canOpen: () => boolean) {
 
   function blocked(): Problem | null {
     if (!verified.current || revision !== authSession.revision) return { error: 'session' }
-    if (!allowed.current() || otherDialogOpen()) return { error: 'busy' }
+    if (saves.pendingId !== null || !allowed.current() || otherDialogOpen()) return { error: 'busy' }
     return null
   }
   function report(problem: Problem) {
@@ -141,7 +145,14 @@ export function useGpxPreview(canOpen: () => boolean) {
     if (problem) return report(problem)
     setView(old => (old.selection ? { ...old, open: true, problem: null } : old))
   }
-  return { ...view, ...picker, choose, change, cancel, close, remove, reopen }
+  const restore = useCallback(
+    (selection: GpxSelection, problem: Problem | null = null) => {
+      stop()
+      setView({ selection, open: true, reading: false, problem })
+    },
+    [stop],
+  )
+  return { ...view, ...picker, saves, choose, change, cancel, close, remove, reopen, restore }
 }
 
 export type GpxControls = ReturnType<typeof useGpxPreview>

@@ -1,6 +1,14 @@
 import type { GpxLine, GpxPreview } from './preview'
 
+export interface GpxDetails {
+  name: string
+  sport_type: string
+  sub_type: string
+  is_electric: boolean
+}
+
 export interface GpxSelection {
+  details: ReadonlyMap<number, GpxDetails>
   preview: GpxPreview
   visible: ReadonlySet<number>
   focused: number | null
@@ -12,6 +20,7 @@ export function initialSelection(preview: GpxPreview): GpxSelection {
   const ids = preview.lines.map(line => line.id)
   return {
     preview,
+    details: new Map(),
     visible: new Set(ids),
     focused: ids[0] ?? null,
     selected: new Set(ids.length === 1 ? ids : []),
@@ -20,7 +29,11 @@ export function initialSelection(preview: GpxPreview): GpxSelection {
 }
 
 export type Choice =
-  { kind: 'focus' | 'visibility' | 'select'; id: number } | { kind: 'all'; selected: boolean } | { kind: 'waypoints' }
+  | { kind: 'details'; values: ReadonlyMap<number, GpxDetails> }
+  | { kind: 'saved'; ids: number[] }
+  | { kind: 'focus' | 'visibility' | 'select'; id: number }
+  | { kind: 'all'; selected: boolean }
+  | { kind: 'waypoints' }
 
 function toggled(ids: ReadonlySet<number>, id: number) {
   const result = new Set(ids)
@@ -35,6 +48,13 @@ export function changeChoice(state: GpxSelection, action: Choice): GpxSelection 
   switch (action.kind) {
     case 'visibility':
       return { ...state, visible: toggled(state.visible, action.id) }
+    case 'details':
+      return { ...state, details: new Map([...state.details, ...action.values]) }
+    case 'saved': {
+      const selected = new Set(state.selected)
+      for (const id of action.ids) selected.delete(id)
+      return { ...state, selected }
+    }
     case 'focus':
       return { ...state, focused: action.id }
     case 'waypoints':

@@ -1,4 +1,4 @@
-import { lngNear } from '@/lib/catmull-rom'
+import { drawingLine, lngNear } from '@/lib/catmull-rom'
 import { drawingBounds } from '@/lib/geoUtils'
 import { getSourceColor } from '@/lib/comparisonColors'
 import type { GpxPosition, GpxPreview } from './preview'
@@ -19,11 +19,7 @@ export function gpxStroke(id: number) {
 export function gpxDrawing(preview: GpxPreview) {
   const origin = preview.lines[0]?.coordinates[0][0] ?? preview.waypoints[0]?.coordinates[0] ?? 0
   const lines = preview.lines.map(line => {
-    let near = origin
-    const coordinates = line.coordinates.map(([lng, lat]): GpxPosition => {
-      near = lngNear(lng, near)
-      return [near, lat]
-    })
+    const coordinates = drawingLine(line.coordinates, origin)
     return {
       id: line.id,
       coordinates,
