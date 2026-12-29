@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -967,11 +968,35 @@ func (db *DB) GetUserHotfolderEnabled(ctx context.Context, userID string) (bool,
 
 const hotfolderEligible = "hotfolder_enabled = true AND is_active = true AND deleted_at IS NULL"
 
+const checkHotfolderEligible = `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND ` + hotfolderEligible + `)`
+
 // HotfolderEligible checks current eligibility without changing the saved preference.
 func (db *DB) HotfolderEligible(ctx context.Context, userID string) (bool, error) {
 	var eligible bool
-	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND `+hotfolderEligible+`)`, userID).Scan(&eligible)
+	err := db.Pool.QueryRow(ctx, checkHotfolderEligible, userID).Scan(&eligible)
 	return eligible, err
+}
+
+// Recheck a watcher snapshot under the same shared lock used for imports.
+// No account row lock is held during directory setup.
+func (db *DB) StartHotfolderIfEligible(ctx context.Context, userID string, start func()) error {
+	key, err := userPurgeLockKey(ctx, db.Pool, userID)
+	if err != nil {
+		return err
+	}
+	lock, err := dbutil.TrySharedSessionLock(ctx, db.Pool, key, "hotfolder setup", nil)
+	if lock == nil {
+		return err
+	}
+	defer lock.Unlock()
+	var eligible bool
+	if err := lock.Conn().QueryRow(ctx, checkHotfolderEligible, userID).Scan(&eligible); err != nil {
+		return err
+	}
+	if eligible {
+		start()
+	}
+	return nil
 }
 
 // GetUsersWithHotfolderEnabled lists only accounts eligible for a watcher.

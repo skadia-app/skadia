@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const (
@@ -228,7 +228,7 @@ func userPrefix(key string) (prefix, userID string, ok bool) {
 	if isUUID(first) {
 		return first + "/", first, true
 	}
-	if !slices.Contains(legacyUserRoots, first) {
+	if !slices.Contains(storagecleanup.LegacyUserRoots(), first) {
 		return "", "", false
 	}
 	userID, _, found = strings.Cut(rest, "/")
@@ -240,8 +240,7 @@ func userPrefix(key string) (prefix, userID string, ok bool) {
 
 // isUUID reports whether s is a UUID as the database prints it.
 func isUUID(s string) bool {
-	id, err := uuid.Parse(s)
-	return err == nil && id.String() == s
+	return storagecleanup.ValidID(s)
 }
 
 // pathOnlySidecarActivity returns the activity of a key with the layout of

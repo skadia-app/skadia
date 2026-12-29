@@ -15,12 +15,14 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -62,6 +64,14 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 
 func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *auth.Handler, taskEngine *tasks.Engine, pub *event.Publisher) maintenanceDeps {
 	db := h.DB
+	bases := []string{cfg.HotfolderPath}
+	if _, local := authHandler.ArtifactStore.(*gdprartifacts.LocalStore); local {
+		bases = append(bases, cfg.ExportsBasePath, cfg.ImportsBasePath)
+	}
+	separate := storagecleanup.SeparateStores(cfg.LibraryBasePath, bases...)
+	if !separate {
+		slog.Warn("account cleanup requires separate storage directories")
+	}
 	// Maintenance runs as scheduled jobs of the task engine (one run per due
 	// time across all instances; local temp files per instance).
 	maintenance := maintenanceDeps{
@@ -70,8 +80,19 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 		localTransferFiles: func(ctx context.Context) error {
 			return authHandler.RunLocalTransferFileCleanup(ctx, taskEngine.WorkerID())
 		},
-		tokenCleanup:      db.CleanupExpiredTokens,
-		purgeDeletedUsers: runPurgeDeletedUsers(db, h.ShadowFS.DeleteAllForUser),
+		tokenCleanup: db.CleanupExpiredTokens,
+		purgeDeletedUsers: runPurgeDeletedUsers(db, func(ctx context.Context, user string) error {
+			if !separate {
+				return database.PurgeStorageError{Location: "local storage", Kind: "overlapping directories", Count: 1}
+			}
+			if err := shadowfs.RemoveHotfolder(ctx, cfg.HotfolderPath, user); err != nil {
+				return err
+			}
+			if err := h.ShadowFS.DeleteAllForUser(ctx, user); err != nil {
+				return err
+			}
+			return authHandler.DeleteAccountTransfers(ctx, user)
+		}),
 		// The purge deletes files of a local store: only a worker that
 		// mounts the library may run it.
 		purgeNeedsLibrary:   cfg.LibraryBasePath != "" || cfg.StorageBackend == "local",

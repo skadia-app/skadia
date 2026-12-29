@@ -38,11 +38,15 @@ func (wm *WatcherManager) syncUser(ctx context.Context, db *database.DB, userID 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if wm.hotfolderEnabled(ctx) {
+		if wm.watchers[userID] == nil {
+			wm.startEligibleUserLocked(ctx, db, userID)
+			wm.mu.Unlock()
+			return
+		}
 		enabled, err := db.HotfolderEligible(ctx, userID)
 		if err != nil {
 			slog.Warn("hotfolder: account lookup failed", "reason", importdiag.LogReason(err))
 		} else if enabled {
-			wm.startConfiguredUserLocked(userID)
 			wm.mu.Unlock()
 			return
 		}
@@ -83,7 +87,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 			retry = append(retry, id)
 			continue
 		}
-		wm.startConfiguredUserLocked(id)
+		wm.startEligibleUserLocked(ctx, db, id)
 	}
 	wm.mu.Unlock()
 
@@ -106,12 +110,18 @@ func (wm *WatcherManager) hotfolderEnabled(ctx context.Context) bool {
 	return mode != "disabled"
 }
 
-func (wm *WatcherManager) startConfiguredUserLocked(userID string) {
+func (wm *WatcherManager) startEligibleUserLocked(ctx context.Context, db *database.DB, userID string) {
 	if wm.watchers[userID] != nil {
 		return
 	}
-	// The server applies previously authorized preferences in either enabled mode.
-	// The account's settings report the hot folder as inactive (IsWatching).
+	if err := db.StartHotfolderIfEligible(ctx, userID, func() {
+		wm.startConfiguredUserLocked(userID)
+	}); err != nil {
+		slog.Error("hotfolder: account lookup failed", "reason", importdiag.LogReason(err))
+	}
+}
+
+func (wm *WatcherManager) startConfiguredUserLocked(userID string) {
 	if err := wm.enableUserLocked(userID); err != nil {
 		slog.Error("hotfolder: watcher start failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}

@@ -395,3 +395,50 @@ func committedLocalObject(t *testing.T, ctx context.Context, store *LocalStore, 
 	}
 	return ref
 }
+
+func TestLocalAccountDirectoryBoundaries(t *testing.T) {
+	store, base, _ := newLocalStoreForTest(t)
+	user, other := localObjectSpec("a.zip"), localObjectSpec("b.zip")
+	ref := committedLocalObject(t, t.Context(), store, other, "keep")
+	if err := os.Symlink(filepath.Join(base, other.UserID), filepath.Join(base, user.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeletePrefix(t.Context(), ArtifactPrefix{Kind: "export", UserID: user.UserID, JobID: other.JobID}); err == nil {
+		t.Fatal("expected account link rejection")
+	}
+	if err := store.DeleteAccount(t.Context(), "export", user.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(base, user.UserID)); !os.IsNotExist(err) {
+		t.Fatal("account link remains")
+	}
+	if stat, err := store.Stat(t.Context(), ref); err != nil || stat.State != ObjectPresent {
+		t.Fatalf("other account: %v %v", stat, err)
+	}
+	if err := os.Rename(base, base+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base+".old", base); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteAccount(t.Context(), "export", other.UserID); err == nil {
+		t.Fatal("expected base link rejection")
+	}
+}
+
+func TestLocalAccountStoreOverlap(t *testing.T) {
+	user, other := localObjectSpec("a.zip"), localObjectSpec("b.zip")
+	root := t.TempDir()
+	store, err := NewLocalStore(root, filepath.Join(root, user.UserID, "imports"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Kind = "import"
+	ref := committedLocalObject(t, t.Context(), store, other, "keep")
+	if err := store.DeleteAccount(t.Context(), "export", user.UserID); err == nil {
+		t.Fatal("expected overlapping directory error")
+	}
+	if stat, err := store.Stat(t.Context(), ref); err != nil || stat.State != ObjectPresent {
+		t.Fatalf("other account: %v %v", stat, err)
+	}
+}

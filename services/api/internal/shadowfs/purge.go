@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const purgeBatchSize = 20
@@ -104,7 +105,7 @@ func (u *UnifiedShadowFS) deleteAccountFiles(ctx context.Context, user string, c
 	if fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, "/\\\x00") && !u.LibraryDirs.Reserved(name) && !isUUID(libraryKey(name)) {
 		p.roots = append(p.roots, name)
 	}
-	for _, dir := range legacyUserRoots {
+	for _, dir := range storagecleanup.LegacyUserRoots() {
 		p.roots = append(p.roots, dir+"/"+user)
 	}
 	p.foldedRoots = registeredNames{}
@@ -438,7 +439,7 @@ func (p *accountPurge) logFailure(s *purgePlace, id, operation string, err error
 	s.logged = true
 	reason := importdiag.LogReason(err)
 	switch {
-	case err == errUnconfirmed || err == errMarker || err == errRegisteredLink:
+	case err == storagecleanup.ErrUnconfirmed || err == errMarker || err == errRegisteredLink:
 		reason = err.Error()
 	case errors.Is(err, errParent) || errors.Is(err, syscall.ENOTDIR):
 		reason = errParent.Error()

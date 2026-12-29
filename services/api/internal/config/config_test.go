@@ -456,7 +456,7 @@ func TestLoadRejectsSameS3BucketWithoutDistinctPrefixes(t *testing.T) {
 	t.Setenv("S3_BUCKET_EXPORTS", "skadia-artifacts")
 	t.Setenv("S3_BUCKET_IMPORTS", "skadia-artifacts")
 	t.Setenv("S3_EXPORTS_PREFIX", "gdpr")
-	t.Setenv("S3_IMPORTS_PREFIX", "gdpr")
+	t.Setenv("S3_IMPORTS_PREFIX", "staging/../gdpr")
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load accepted identical S3 artifact bucket/prefix")

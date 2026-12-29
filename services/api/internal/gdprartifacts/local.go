@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 	"golang.org/x/sys/unix"
 )
 
@@ -261,44 +262,28 @@ func (s *LocalStore) DeletePrefix(ctx context.Context, prefix ArtifactPrefix) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !storagecleanup.SeparateStores("", s.exportsBase, s.importsBase) {
+		return storagecleanup.Failure("overlapping transfer directories")
+	}
 	base, _, err := s.baseForKind(prefix.Kind)
 	if err != nil {
 		return err
 	}
-	if err := validateUUID("user_id", prefix.UserID); err != nil {
-		return fmt.Errorf("unsafe prefix: %w", err)
-	}
-	if err := validateUUID("job_id", prefix.JobID); err != nil {
-		return fmt.Errorf("unsafe prefix: %w", err)
-	}
-	parent := filepath.Join(base, prefix.UserID)
-	if err := checkDirChainNoSymlink(base, []string{prefix.UserID}); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+	return storagecleanup.RemoveJob(base, prefix.UserID, prefix.JobID)
+}
+
+func (s *LocalStore) DeleteAccount(ctx context.Context, kind, user string) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(base)
+	if !storagecleanup.SeparateStores("", s.exportsBase, s.importsBase) {
+		return storagecleanup.Failure("overlapping transfer directories")
+	}
+	base, _, err := s.baseForKind(kind)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
-	defer root.Close()
-	targetRel := filepath.Join(prefix.UserID, prefix.JobID)
-	if info, err := root.Lstat(targetRel); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	} else if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refuse to delete symlink prefix %q", targetRel)
-	}
-	if err := root.RemoveAll(targetRel); err != nil {
-		return err
-	}
-	return fsyncDir(parent)
+	return storagecleanup.RemoveAccount(base, user)
 }
 
 func (w *localObjectWriter) Write(p []byte) (int, error) {

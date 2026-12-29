@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -130,9 +131,16 @@ func TestStartupSweepPreservesExportRefsWhenDeleteFails(t *testing.T) {
 		t.Fatalf("insert job: %v", err)
 	}
 
-	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: deleteFailStore{Store: store}}
-	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
-		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO gdpr_artifact_reservations
+			(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+		VALUES ($1, $2, 'local', 'export', 1024, NOW() + INTERVAL '1 hour')`,
+		jobID, userID); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: failingExportStore{store}}
+	if err := h.RunGDPRArtifactMaintenance(ctx); err == nil {
+		t.Fatal("expected expired export cleanup failure")
 	}
 
 	var updated []byte
@@ -145,6 +153,24 @@ func TestStartupSweepPreservesExportRefsWhenDeleteFails(t *testing.T) {
 	}
 	if len(obj["artifact"]) == 0 {
 		t.Fatalf("artifact refs were stripped after delete failure: %s", updated)
+	}
+
+	h.ArtifactStore = failingExportAbort{store}
+	if err := h.cleanupExpiredExportArtifacts(ctx); err == nil {
+		t.Fatal("expected multipart cleanup failure")
+	}
+	if stat, err := store.Stat(ctx, ref); err != nil || stat.State != gdprartifacts.ObjectMissing {
+		t.Fatalf("expired object: state=%s err=%v", stat.State, err)
+	}
+	var pending bool
+	if err := pool.QueryRow(ctx, `SELECT j.metadata ? 'artifact' AND r.released_at IS NULL
+		FROM background_jobs j JOIN gdpr_artifact_reservations r ON r.job_id=j.id
+		WHERE j.id=$1`, jobID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("pending export: %v err=%v", pending, err)
+	}
+	h.ArtifactStore = store
+	if err := h.cleanupExpiredExportArtifacts(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -195,10 +221,6 @@ func TestStartupSweepDoesNotAbortUnscopedIncompleteMultipartUploads(t *testing.T
 	}
 }
 
-type deleteFailStore struct {
-	gdprartifacts.Store
-}
-
 type deletePrefixFailStore struct{}
 
 func (s deletePrefixFailStore) CreateWriter(context.Context, gdprartifacts.ObjectSpec) (gdprartifacts.ObjectWriter, error) {
@@ -223,10 +245,6 @@ func (s deletePrefixFailStore) Delete(context.Context, gdprartifacts.ObjectRef) 
 
 func (s deletePrefixFailStore) DeletePrefix(context.Context, gdprartifacts.ArtifactPrefix) error {
 	return fmt.Errorf("delete prefix failed")
-}
-
-func (s deleteFailStore) Delete(context.Context, gdprartifacts.ObjectRef) error {
-	return fmt.Errorf("delete failed")
 }
 
 type abortRecordingStore struct {
@@ -260,4 +278,127 @@ func (s abortRecordingStore) DeletePrefix(context.Context, gdprartifacts.Artifac
 func (s abortRecordingStore) AbortIncompleteUploads(context.Context, gdprartifacts.ArtifactPrefix) error {
 	atomic.AddInt32(s.calls, 1)
 	return nil
+}
+
+func TestMissingTransferBaseWithoutPendingJob(t *testing.T) {
+	pool := testdb.Open(t)
+	id := createArtifactExportUser(t, pool)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id=$1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, id)
+	})
+	exp, imp := t.TempDir(), t.TempDir()
+	store, err := gdprartifacts.NewLocalStore(exp, imp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{exp, imp} {
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	if err := h.DeleteAccountTransfers(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	job := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO background_jobs(id,user_id,job_type,status,metadata)
+ VALUES ($1,$2,'data_import','failed','{"artifact":{"objects":[{"backend":"local"}]}}')`, job, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO gdpr_artifact_reservations
+ (job_id,user_id,backend,kind,reserved_bytes,expires_at) VALUES ($1,$2,'local','import',10,now())`, job, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeleteAccountTransfers(t.Context(), id); err == nil {
+		t.Fatal("expected missing base error")
+	}
+	if err := h.releaseGDPRArtifactCapacity(t.Context(), job, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeleteAccountTransfers(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO background_jobs(id,user_id,job_type,status,metadata)
+ VALUES ($1,$2,'gdpr_export','completed','{"artifact":{"objects":[{"backend":"local"}]}}')`, uuid.NewString(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeleteAccountTransfers(t.Context(), id); err == nil {
+		t.Fatal("expected missing export base error")
+	}
+	if err := os.Mkdir(exp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeleteAccountTransfers(t.Context(), id); err != nil {
+		t.Fatalf("empty replacement export directory: %v", err)
+	}
+}
+
+type failingExportStore struct{ *gdprartifacts.LocalStore }
+
+type failingExportAbort struct{ *gdprartifacts.LocalStore }
+
+func (failingExportAbort) AbortIncompleteUploads(context.Context, gdprartifacts.ArtifactPrefix) error {
+	return fmt.Errorf("abort failed")
+}
+
+func (failingExportStore) DeletePrefix(context.Context, gdprartifacts.ArtifactPrefix) error {
+	return fmt.Errorf("delete failed")
+}
+
+func TestExpiredExportSkipsUnreadableMetadata(t *testing.T) {
+	pool := testdb.Open(t)
+	id := createArtifactExportUser(t, pool)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id=$1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, id)
+	})
+	store, err := gdprartifacts.NewLocalStore(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	for _, raw := range []string{`{"artifact":null}`, `{"artifact":"unknown"}`} {
+		job := uuid.NewString()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO background_jobs(id,user_id,job_type,status,metadata) VALUES($1,$2,'gdpr_export','completed',$3::jsonb)`, job, id, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.cleanupExpiredExportArtifacts(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var unchanged bool
+		if err := pool.QueryRow(t.Context(), `SELECT metadata=$2::jsonb FROM background_jobs WHERE id=$1`, job, raw).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatalf("metadata unchanged: %v %v", unchanged, err)
+		}
+	}
+}
+
+func TestExpiredExportRetainsPreviousStoreReference(t *testing.T) {
+	pool := testdb.Open(t)
+	id := createArtifactExportUser(t, pool)
+	job := uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id=$1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, id)
+	})
+	ref := gdprartifacts.ObjectRef{UserID: id, JobID: job, Kind: "export", Backend: "s3", Bucket: "previous", Key: id + "/" + job + "/archive.zip", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ContentType: "application/zip", Role: gdprartifacts.RoleSingleZIP, Name: "archive.zip"}
+	metadata, err := gdprartifacts.MergeArtifactJSON(nil, gdprartifacts.Artifact{Version: 1, Format: gdprartifacts.ArtifactFormatSingleZIP, ExpiresAt: time.Now().Add(-time.Hour), Objects: []gdprartifacts.ObjectRef{ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO background_jobs(id,user_id,job_type,status,metadata) VALUES($1,$2,'gdpr_export','completed',$3)`, job, id, metadata); err != nil {
+		t.Fatal(err)
+	}
+	store, err := gdprartifacts.NewLocalStore(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	if err := h.cleanupExpiredExportArtifacts(t.Context()); err == nil {
+		t.Fatal("expected previous store error")
+	}
+	var retained bool
+	if err := pool.QueryRow(t.Context(), `SELECT metadata ? 'artifact' FROM background_jobs WHERE id=$1`, job).Scan(&retained); err != nil || !retained {
+		t.Fatalf("reference retained: %v %v", retained, err)
+	}
 }

@@ -508,3 +508,24 @@ func TestPurgeFileParentReason(t *testing.T) {
 		t.Fatal(log.String())
 	}
 }
+
+func TestPurgeSharedTransferRoot(t *testing.T) {
+	u, id, s := purgeFixture(t, "s3", 0)
+	other := uuid.NewString()
+	storageSQL(t, u.pool, "UPDATE users SET library_dir_name='transfer'")
+	storageSQL(t, u.pool, "INSERT INTO users(id) VALUES ($1)", other)
+	u.LibraryDirs = LibraryDirs{"original/../transfer/exports", "./transfer/imports"}
+	keep := "files/transfer/exports/" + other + "/archive.zip"
+	remove := "files/gear/" + id + "/item"
+	s.objects.Store(keep, true)
+	s.objects.Store(remove, true)
+	if err := u.DeleteAllForUser(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.objects.Load(keep); !ok {
+		t.Fatal("other account transfer missing")
+	}
+	if _, ok := s.objects.Load(remove); ok {
+		t.Fatal("own legacy object remains")
+	}
+}

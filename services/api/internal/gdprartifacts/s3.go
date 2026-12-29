@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 const (
@@ -33,6 +34,7 @@ type S3Config struct {
 	ForcePathStyle  bool
 	ExportBucket    string
 	ImportBucket    string
+	LibraryBuckets  []string
 	ExportPrefix    string
 	ImportPrefix    string
 	PartSizeBytes   int64
@@ -79,12 +81,16 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 		Credentials:  credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
 		UsePathStyle: cfg.ForcePathStyle,
 	})
-	return newS3StoreForTest(client, cfg), nil
+	store := newS3StoreForTest(client, cfg)
+	if err := store.cfg.validatePrefixes(); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 func newS3StoreForTest(client s3CoreAPI, cfg S3Config) *S3Store {
-	cfg.ExportPrefix = cleanS3Prefix(cfg.ExportPrefix)
-	cfg.ImportPrefix = cleanS3Prefix(cfg.ImportPrefix)
+	cfg.ExportPrefix = storagecleanup.S3Prefix(cfg.ExportPrefix)
+	cfg.ImportPrefix = storagecleanup.S3Prefix(cfg.ImportPrefix)
 	if cfg.PartSizeBytes <= 0 {
 		cfg.PartSizeBytes = defaultS3ArtifactPartSize
 	} else if cfg.PartSizeBytes < minS3MultipartPartSize {
@@ -202,125 +208,6 @@ func (s *S3Store) Delete(ctx context.Context, ref ObjectRef) error {
 		Key:    aws.String(key),
 	})
 	return err
-}
-
-func (s *S3Store) DeletePrefix(ctx context.Context, prefix ArtifactPrefix) error {
-	bucket, s3Prefix, err := s.bucketAndPrefix(prefix.Kind)
-	if err != nil {
-		return err
-	}
-	if prefix.UserID == "" || prefix.JobID == "" {
-		return fmt.Errorf("refusing to delete unscoped artifact prefix")
-	}
-	scoped, err := scopedPrefix(s3Prefix, prefix)
-	if err != nil {
-		return err
-	}
-	var token *string
-	for {
-		out, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket:            aws.String(bucket),
-			Prefix:            aws.String(scoped),
-			ContinuationToken: token,
-		})
-		if err != nil {
-			return err
-		}
-		if len(out.Contents) > 0 {
-			objects := make([]s3types.ObjectIdentifier, 0, len(out.Contents))
-			for _, obj := range out.Contents {
-				objects = append(objects, s3types.ObjectIdentifier{Key: obj.Key})
-			}
-			out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-				Bucket: aws.String(bucket),
-				Delete: &s3types.Delete{Objects: objects, Quiet: aws.Bool(true)},
-			})
-			if err != nil {
-				return err
-			}
-			if len(out.Errors) > 0 {
-				return fmt.Errorf("delete prefix partially failed: %s", aws.ToString(out.Errors[0].Key))
-			}
-		}
-		if !aws.ToBool(out.IsTruncated) {
-			return nil
-		}
-		token = out.NextContinuationToken
-	}
-}
-
-func (s *S3Store) AbortIncompleteUploads(ctx context.Context, prefix ArtifactPrefix) error {
-	bucket, s3Prefix, err := s.bucketAndPrefix(prefix.Kind)
-	if err != nil {
-		return err
-	}
-	scoped, err := scopedPrefix(s3Prefix, prefix)
-	if err != nil {
-		return err
-	}
-	var keyMarker *string
-	var uploadMarker *string
-	for {
-		out, err := s.client.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{
-			Bucket:         aws.String(bucket),
-			Prefix:         aws.String(scoped),
-			KeyMarker:      keyMarker,
-			UploadIdMarker: uploadMarker,
-		})
-		if err != nil {
-			return err
-		}
-		for _, upload := range out.Uploads {
-			if _, err := s.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
-				Bucket:   aws.String(bucket),
-				Key:      upload.Key,
-				UploadId: upload.UploadId,
-			}); err != nil {
-				return err
-			}
-		}
-		if !aws.ToBool(out.IsTruncated) {
-			return nil
-		}
-		keyMarker = out.NextKeyMarker
-		uploadMarker = out.NextUploadIdMarker
-	}
-}
-
-func (s *S3Store) CountIncompleteUploads(ctx context.Context, prefix ArtifactPrefix) (int, error) {
-	bucket, s3Prefix, err := s.bucketAndPrefix(prefix.Kind)
-	if err != nil {
-		return 0, err
-	}
-	scoped := cleanS3Prefix(s3Prefix)
-	if prefix.UserID != "" || prefix.JobID != "" {
-		scoped, err = scopedPrefix(s3Prefix, prefix)
-		if err != nil {
-			return 0, err
-		}
-	} else if scoped != "" {
-		scoped += "/"
-	}
-	var count int
-	var keyMarker *string
-	var uploadMarker *string
-	for {
-		out, err := s.client.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{
-			Bucket:         aws.String(bucket),
-			Prefix:         aws.String(scoped),
-			KeyMarker:      keyMarker,
-			UploadIdMarker: uploadMarker,
-		})
-		if err != nil {
-			return 0, err
-		}
-		count += len(out.Uploads)
-		if !aws.ToBool(out.IsTruncated) {
-			return count, nil
-		}
-		keyMarker = out.NextKeyMarker
-		uploadMarker = out.NextUploadIdMarker
-	}
 }
 
 func (s *S3Store) validateRef(ref ObjectRef) (string, string, error) {
@@ -587,26 +474,6 @@ func objectKey(prefix, userID, jobID string, role ObjectRole, name string) (stri
 		return "", fmt.Errorf("unsupported object role %q", role)
 	}
 	return path.Join(prefix, userID, jobID, segment), nil
-}
-
-func scopedPrefix(prefix string, artifactPrefix ArtifactPrefix) (string, error) {
-	if artifactPrefix.UserID == "" && artifactPrefix.JobID == "" {
-		if prefix == "" {
-			return "", fmt.Errorf("refusing empty artifact prefix")
-		}
-		return path.Clean(prefix) + "/", nil
-	}
-	if _, err := uuid.Parse(artifactPrefix.UserID); err != nil {
-		return "", fmt.Errorf("invalid user_id: %w", err)
-	}
-	if _, err := uuid.Parse(artifactPrefix.JobID); err != nil {
-		return "", fmt.Errorf("invalid job_id: %w", err)
-	}
-	return path.Join(prefix, artifactPrefix.UserID, artifactPrefix.JobID) + "/", nil
-}
-
-func cleanS3Prefix(prefix string) string {
-	return strings.Trim(strings.TrimSpace(prefix), "/")
 }
 
 func defaultContentType(contentType string) string {

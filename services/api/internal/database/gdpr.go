@@ -127,7 +127,7 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
 			}
 			if errors.Is(err, ErrPurgeSkipped) {
-				slog.Info("GDPR purge skipped (user no longer eligible, or another purge of the user is running)", "user_id", uid)
+				slog.Info("GDPR purge skipped (user no longer eligible, or account storage is busy)", "user_id", uid)
 			} else {
 				failedAccounts++
 				if !failures.Collect(err) {
@@ -222,7 +222,7 @@ func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: acquire advisory lock: %w", err)
 	}
 	if lock == nil {
-		slog.Warn("GDPR: another purge for this user is in progress, skipping", "user_id", userID)
+		slog.Warn("GDPR: account storage is busy, skipping", "user_id", userID)
 		return ErrPurgeSkipped
 	}
 	defer lock.Unlock()

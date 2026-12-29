@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
@@ -114,4 +115,51 @@ func privateArtifactDirs(t *testing.T) (string, string) {
 		}
 	}
 	return exportsBase, importsBase
+}
+
+func TestArtifactStorageSharedBucket(t *testing.T) {
+	const account = "10000000-0000-4000-8000-000000000001"
+	for _, tc := range []struct {
+		name, exportBucket, exportPrefix, importBucket, importPrefix, problem string
+	}{
+		{"siblings", "files", "a/../outgoing", "files", "./incoming", ""},
+		{"same after cleaning", "shared", "./out", "shared", "a/../out", "S3_EXPORTS_PREFIX"},
+		{"empty after cleaning", "shared", "a/..", "shared", "in", "S3_EXPORTS_PREFIX"},
+		{"export inside import", "shared", "in/" + account + "/out", "shared", "in", "S3_EXPORTS_PREFIX"},
+		{"import inside export", "shared", "out", "shared", "out/" + account, "S3_IMPORTS_PREFIX"},
+		{"empty library prefix", "files", "a/..", "in", "in", "S3_EXPORTS_PREFIX"},
+		{"legacy directory", "activity", "a/../gear", "in", "in", "S3_EXPORTS_PREFIX"},
+		{"legacy account", "out", "out", "media", "gear/" + account + "/in", "S3_IMPORTS_PREFIX"},
+		{"legacy sibling", "activity", "_temp/exports", "media", "gear/in", ""},
+		{"marker directory", "out", "out", "files", ".skadia/purge", "S3_IMPORTS_PREFIX"},
+		{"account directory", "out", "out", "media", "./" + account + "/files", "S3_IMPORTS_PREFIX"},
+		{"outside bucket", "out", "out", "files", "../in", "S3_IMPORTS_PREFIX"},
+		{"dedicated buckets", "out", "gear", "in", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				StorageBackend: "local", GDPRArtifactBackend: "s3", S3Endpoint: "https://objects.invalid",
+				S3AccessKey: "key", S3SecretKey: "secret", S3Bucket: "files", S3BucketActivity: "activity", S3BucketMedia: "media",
+				S3BucketExports: tc.exportBucket, S3ExportsPrefix: tc.exportPrefix,
+				S3BucketImports: tc.importBucket, S3ImportsPrefix: tc.importPrefix,
+				AllowStorageMismatch: true,
+			}
+			_, err := buildGDPRArtifactStore(cfg)
+			if tc.problem != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.problem) || strings.Contains(err.Error(), account) {
+					t.Fatalf("want safe error naming %s, got %v", tc.problem, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "siblings" {
+				dirs := reservedLibraryDirs(cfg)
+				if !dirs.Reserved("outgoing") || !dirs.Reserved("incoming") || dirs.Reserved("a") {
+					t.Fatal("library reservations differ from transfer roots")
+				}
+			}
+		})
+	}
 }

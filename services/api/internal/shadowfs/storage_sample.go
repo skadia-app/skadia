@@ -3,14 +3,13 @@ package shadowfs
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"net"
-	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
 // The local library has a single sample. Each S3 group has its own
@@ -118,8 +117,7 @@ func lookupError(err error) lookupResult {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || network && netErr.Timeout() {
 		return lookupTimeout
 	}
-	status, ok := errors.AsType[storageHTTPError](err)
-	if errors.Is(err, fs.ErrPermission) || ok && (status.HTTPStatusCode() == http.StatusForbidden || status.HTTPStatusCode() == http.StatusUnauthorized) {
+	if storagecleanup.Denied(err) {
 		return lookupDenied
 	}
 	return lookupFailed

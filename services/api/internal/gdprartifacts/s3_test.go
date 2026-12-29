@@ -200,6 +200,7 @@ func (f *fakeS3Client) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Inpu
 
 func (f *fakeS3Client) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
 	var failures []s3types.Error
+	var deleted []s3types.DeletedObject
 	for _, obj := range in.Delete.Objects {
 		key := aws.ToString(obj.Key)
 		if f.failDeleteKeys[key] {
@@ -207,8 +208,9 @@ func (f *fakeS3Client) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInpu
 			continue
 		}
 		delete(f.objects, f.objectKey(aws.ToString(in.Bucket), key))
+		deleted = append(deleted, s3types.DeletedObject{Key: obj.Key})
 	}
-	return &s3.DeleteObjectsOutput{Errors: failures}, nil
+	return &s3.DeleteObjectsOutput{Errors: failures, Deleted: deleted}, nil
 }
 
 func (f *fakeS3Client) ListMultipartUploads(_ context.Context, in *s3.ListMultipartUploadsInput, _ ...func(*s3.Options)) (*s3.ListMultipartUploadsOutput, error) {
