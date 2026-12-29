@@ -15,17 +15,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-var ErrTargetOverlayValidation = errors.New("target overlay validation failed")
-
-func validateOverlaySubjectKind(kind string) error {
-	switch strings.TrimSpace(kind) {
-	case "course", "route_publication", "place", "region", "collection":
-		return nil
-	default:
-		return fmt.Errorf("%w: invalid overlay subject kind %q", ErrTargetOverlayValidation, kind)
-	}
-}
-
 func validateOverlayVisibility(visibility string, accessScopeID *string) error {
 	switch strings.TrimSpace(visibility) {
 	case "", "public", "private":
@@ -38,58 +27,6 @@ func validateOverlayVisibility(visibility string, accessScopeID *string) error {
 		}
 	default:
 		return fmt.Errorf("%w: invalid overlay visibility %q", ErrTargetOverlayValidation, visibility)
-	}
-	return nil
-}
-
-func validateObservationType(observationType string) error {
-	switch strings.TrimSpace(observationType) {
-	case "matched_traversal", "visit", "dwell", "check_in", "completion":
-		return nil
-	default:
-		return fmt.Errorf("%w: invalid observation type %q", ErrTargetOverlayValidation, observationType)
-	}
-}
-
-func validateReportType(reportType string) error {
-	switch strings.TrimSpace(reportType) {
-	case "condition", "issue", "warning", "trail_work", "closure", "metadata":
-		return nil
-	default:
-		return fmt.Errorf("%w: invalid report type %q", ErrTargetOverlayValidation, reportType)
-	}
-}
-
-func validateReportStatus(status string) error {
-	switch strings.TrimSpace(status) {
-	case "open", "resolved", "rejected", "superseded", "informational", "redacted":
-		return nil
-	default:
-		return fmt.Errorf("%w: invalid report status %q", ErrTargetOverlayValidation, status)
-	}
-}
-
-func validateUserContentKind(kind string) error {
-	switch strings.TrimSpace(kind) {
-	case "comment", "rating", "save", "completion", "check_in":
-		return nil
-	default:
-		return fmt.Errorf("%w: invalid target content kind %q", ErrTargetOverlayValidation, kind)
-	}
-}
-
-func validateRatingPayload(payload json.RawMessage) error {
-	var body struct {
-		Rating *float64 `json:"rating"`
-	}
-	if err := json.Unmarshal(rawOrDefault(payload, `{}`), &body); err != nil {
-		return fmt.Errorf("%w: rating payload must be valid JSON", ErrTargetOverlayValidation)
-	}
-	if body.Rating == nil {
-		return fmt.Errorf("%w: rating payload requires rating", ErrTargetOverlayValidation)
-	}
-	if *body.Rating < 1 || *body.Rating > 5 {
-		return fmt.Errorf("%w: rating must be between 1 and 5", ErrTargetOverlayValidation)
 	}
 	return nil
 }
@@ -363,28 +300,6 @@ func (db *DB) CreateTargetReport(ctx context.Context, userID string, input model
 	status := "open"
 	report.LatestStatus = &status
 	return report, nil
-}
-
-func validateCreateTargetReportInput(input model.CreateTargetReportInput) error {
-	if err := validateOverlaySubjectKind(input.SubjectKind); err != nil {
-		return err
-	}
-	if strings.TrimSpace(input.SubjectID) == "" {
-		return fmt.Errorf("%w: subject_id is required", ErrTargetOverlayValidation)
-	}
-	if err := validateReportType(input.ReportType); err != nil {
-		return err
-	}
-	if err := validateOverlayVisibility(targetOverlayVisibilityOrDefault(input.Visibility), input.AccessScopeID); err != nil {
-		return err
-	}
-	if err := validateAttributionMode(input.AttributionMode); err != nil {
-		return err
-	}
-	if strings.TrimSpace(input.Description) == "" {
-		return fmt.Errorf("%w: description is required", ErrTargetOverlayValidation)
-	}
-	return nil
 }
 
 func insertTargetReportTx(ctx context.Context, tx pgx.Tx, userID string, input model.CreateTargetReportInput) (*model.TargetReport, error) {
@@ -724,19 +639,6 @@ func (db *DB) CreateTargetActivityObservation(ctx context.Context, actor model.T
 	return observation, nil
 }
 
-func validateCreateTargetObservationInput(input model.CreateTargetActivityObservationInput) error {
-	if err := validateOverlaySubjectKind(input.SubjectKind); err != nil {
-		return err
-	}
-	if strings.TrimSpace(input.SubjectID) == "" || strings.TrimSpace(input.SourceType) == "" || strings.TrimSpace(input.SourceID) == "" || strings.TrimSpace(input.SourceOccurrenceKey) == "" {
-		return fmt.Errorf("%w: subject and source identity are required", ErrTargetOverlayValidation)
-	}
-	if err := validateObservationType(input.ObservationType); err != nil {
-		return err
-	}
-	return validateOverlayVisibility(targetOverlayVisibilityOrDefault(input.Visibility), input.AccessScopeID)
-}
-
 func (db *DB) ListTargetActivityObservations(ctx context.Context, params model.ListTargetActivityObservationsParams) ([]model.TargetActivityObservation, error) {
 	if ok, err := db.CanViewTargetOverlaySubject(ctx, params.UserID, params.Admin, params.SubjectKind, params.SubjectID, params.VisibleAccessScopeIDs); err != nil {
 		return nil, err
@@ -1015,24 +917,6 @@ func (db *DB) CreateTargetUserContent(ctx context.Context, userID string, input 
 		return nil, fmt.Errorf("commit create target user content: %w", err)
 	}
 	return content, nil
-}
-
-func validateCreateTargetUserContentInput(input model.CreateTargetUserContentInput) error {
-	if err := validateOverlaySubjectKind(input.SubjectKind); err != nil {
-		return err
-	}
-	if strings.TrimSpace(input.SubjectID) == "" {
-		return fmt.Errorf("%w: subject_id is required", ErrTargetOverlayValidation)
-	}
-	if err := validateUserContentKind(input.ContentKind); err != nil {
-		return err
-	}
-	if strings.TrimSpace(input.ContentKind) == "rating" {
-		if err := validateRatingPayload(input.Payload); err != nil {
-			return err
-		}
-	}
-	return validateOverlayVisibility(targetOverlayVisibilityOrDefault(input.Visibility), input.AccessScopeID)
 }
 
 func upsertTargetUserContentTx(ctx context.Context, q Querier, userID string, input model.CreateTargetUserContentInput) (*model.TargetUserContent, error) {
@@ -1492,13 +1376,6 @@ func targetOverlayVisibilityOrDefault(visibility string) string {
 		return "private"
 	}
 	return visibility
-}
-
-func rawOrDefault(raw json.RawMessage, fallback string) json.RawMessage {
-	if len(raw) == 0 || string(raw) == "null" {
-		return json.RawMessage(fallback)
-	}
-	return raw
 }
 
 func targetReportSelectSQL() string {
