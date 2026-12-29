@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -167,13 +168,21 @@ func TestHotfolderDisableAcrossInstances(t *testing.T) {
 		}
 	}
 	setMode("self-service")
+	h.DB = &database.DB{}
+	h.DB.Pool, h.DB.Accounts = strict.Open(t)
+	ctx := dbaccount.As(t.Context(), userID)
 	h.Settings = settings.NewSettingsStore(h.DB, nil, "local")
-	if err := h.DB.UpdateUserHotfolderEnabled(t.Context(), userID, true); err != nil {
-		t.Fatal(err)
-	}
 	wm := shadowfs.NewWatcherManager(t.TempDir(), func(string, string) error { return nil }, h.Settings)
 	defer wm.StopAll()
 	h.WatcherManager = wm
+	if err := h.writeUserFileSettings(ctx, userID, new(true), ""); err != nil {
+		t.Fatal(err)
+	}
+	upload := shadowfs.GuardHotfolderImports(t.Context(), h.DB, h.UploadFromFile)
+	path := t.TempDir()
+	if err := upload(userID, path); err == nil || err.Error() != "hotfolder input must be a regular file" {
+		t.Fatalf("enabled hotfolder did not reach input validation: %v", err)
+	}
 	wm.SyncUser(h.DB, userID)
 	if !wm.IsWatching(userID) {
 		t.Fatal("watcher not active before disable")
@@ -182,10 +191,13 @@ func TestHotfolderDisableAcrossInstances(t *testing.T) {
 	if h.Settings.Get("hotfolder.mode").Value != "self-service" {
 		t.Fatal("test requires a stale settings cache")
 	}
-	if err := h.UploadFromFile(t.Context(), userID, "must-not-open.fit"); err == nil || err.Error() != "hotfolder inactive" {
+	if err := h.writeUserFileSettings(ctx, userID, new(false), ""); err != errHotfolderManaged {
+		t.Fatalf("disabled hotfolder accepted preference: %v", err)
+	}
+	if err := upload(userID, path); err == nil || err.Error() != "hotfolder inactive" {
 		t.Fatalf("disabled hotfolder reached filesystem: %v", err)
 	}
-	if state, err := h.hotfolderSettings(t.Context(), userID); err != nil || state.CanEdit || state.HotfolderActive {
+	if state, err := h.hotfolderSettings(ctx, userID); err != nil || state.CanEdit || state.HotfolderActive {
 		t.Fatalf("stale settings: %+v %v", state, err)
 	}
 	wm.SyncUsers(t.Context(), h.DB)

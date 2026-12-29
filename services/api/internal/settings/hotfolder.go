@@ -3,6 +3,8 @@ package settings
 import (
 	"context"
 	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // HotfolderMode reads the current policy on each decision. The settings cache
@@ -15,7 +17,7 @@ func (s *SettingsStore) HotfolderMode(ctx context.Context) (string, error) {
 		// In-memory stores have no other source of settings.
 		return validHotfolderMode(s.Get("hotfolder.mode").Value)
 	}
-	return StoredHotfolderMode(ctx, s.db.Pool)
+	return StoredHotfolderMode(dbaccount.System(ctx, dbaccount.Settings), s.db.Pool)
 }
 
 // StoredHotfolderMode resolves env > database > default. Callers changing a

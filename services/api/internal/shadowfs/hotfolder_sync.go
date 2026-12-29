@@ -102,7 +102,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 }
 
 func (wm *WatcherManager) hotfolderEnabled(ctx context.Context) bool {
-	mode, err := wm.settings.HotfolderMode(dbaccount.System(ctx, dbaccount.Settings))
+	mode, err := wm.settings.HotfolderMode(ctx)
 	if err != nil {
 		slog.Warn("hotfolder: mode lookup failed", "reason", importdiag.LogReason(err))
 		return false
