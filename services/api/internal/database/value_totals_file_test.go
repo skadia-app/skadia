@@ -23,6 +23,9 @@ func TestFileTotalsFiniteCopy(t *testing.T) {
 	if got == &f || !reflect.DeepEqual(got, want) {
 		t.Fatalf("finite copy = %+v, want %+v in a new struct", got, want)
 	}
+	if got.DistanceM != f.DistanceM || got.MovingTimeS != f.MovingTimeS {
+		t.Fatal("finite copy lost the original finite pointers")
+	}
 	if !math.IsNaN(*f.ElevationGainM) || !math.IsInf(*f.ElevationLossM, 1) || !math.IsInf(*f.AvgSpeedMS, -1) {
 		t.Fatal("finite changed its input")
 	}
@@ -53,9 +56,9 @@ func TestFileTotalsSetWindowDistance(t *testing.T) {
 	}
 }
 
-func TestTotalsStateMergeFile(t *testing.T) {
+func TestTotalsFileMerge(t *testing.T) {
 	defaults := model.TotalsOrigins{
-		Distance: model.OriginDeviceSession, Elevation: model.OriginDeviceSession, MovingTime: model.OriginDeviceSession,
+		Distance: model.OriginDeviceSession, Elevation: model.OriginParserDerived, MovingTime: model.OriginPlatform,
 	}
 	base := totalsFile{
 		Distance:   fileMetric{Value: new(100.0), Origin: model.OriginDeviceSession},
@@ -76,8 +79,8 @@ func TestTotalsStateMergeFile(t *testing.T) {
 			incoming: &FileTotals{DistanceM: new(200.0), ElevationGainM: new(30.0), ElevationLossM: new(15.0), MovingTimeS: new(80.0), AvgSpeedMS: new(2.5), MaxSpeedMS: new(5.0)},
 			want: totalsFile{
 				Distance:   fileMetric{Value: new(200.0), Origin: model.OriginDeviceSession, Changed: true},
-				Elevation:  fileMetric{Value: new(30.0), Loss: new(15.0), Origin: model.OriginDeviceSession, Changed: true},
-				MovingTime: fileMetric{Value: new(80.0), Origin: model.OriginDeviceSession, Changed: true},
+				Elevation:  fileMetric{Value: new(30.0), Loss: new(15.0), Origin: model.OriginParserDerived, Changed: true},
+				MovingTime: fileMetric{Value: new(80.0), Origin: model.OriginPlatform, Changed: true},
 				AvgSpeedMS: new(2.5), MaxSpeedMS: new(5.0),
 			},
 		},
@@ -100,8 +103,8 @@ func TestTotalsStateMergeFile(t *testing.T) {
 			incoming: &FileTotals{DistanceM: new(100.0), ElevationLossM: new(8.0), MovingTimeS: new(50.0), AvgSpeedMS: new(2.0), MaxSpeedMS: new(4.0), Origins: model.TotalsOrigins{MovingTimeIsElapsedFallback: true}},
 			want: totalsFile{
 				Distance:   fileMetric{Value: new(100.0), Origin: model.OriginDeviceSession, Changed: true},
-				Elevation:  fileMetric{Loss: new(8.0), Origin: model.OriginDeviceSession, Changed: true},
-				MovingTime: fileMetric{Value: new(50.0), Origin: model.OriginDeviceSession, Changed: true},
+				Elevation:  fileMetric{Loss: new(8.0), Origin: model.OriginParserDerived, Changed: true},
+				MovingTime: fileMetric{Value: new(50.0), Origin: model.OriginPlatform, Changed: true},
 				AvgSpeedMS: new(2.0), MaxSpeedMS: new(4.0), MovingTimeIsElapsedFallback: true,
 			},
 		},
@@ -112,9 +115,21 @@ func TestTotalsStateMergeFile(t *testing.T) {
 			want:     totalsFile{Elevation: fileMetric{Value: new(20.0), Loss: new(8.0), Origin: model.OriginEdited, Changed: true}},
 		},
 		{
+			name: "fill keeps a zero speed when incoming speed is absent", fillMissing: true,
+			before:   totalsFile{Distance: base.Distance, AvgSpeedMS: new(0.0)},
+			incoming: &FileTotals{MaxSpeedMS: new(4.0), Only: []valuecheck.Metric{valuecheck.MetricDistance}},
+			want:     totalsFile{Distance: base.Distance, AvgSpeedMS: new(0.0), MaxSpeedMS: new(4.0)},
+		},
+		{
+			name: "fill missing moving time also replaces elapsed flag", fillMissing: true,
+			before:   totalsFile{MovingTime: fileMetric{Value: new(0.0)}, MovingTimeIsElapsedFallback: true},
+			incoming: &FileTotals{MovingTimeS: new(50.0), Only: []valuecheck.Metric{valuecheck.MetricMovingTime}},
+			want:     totalsFile{MovingTime: fileMetric{Value: new(50.0), Origin: model.OriginPlatform, Changed: true}},
+		},
+		{
 			name: "replace missing moving time clears elapsed flag", before: base,
 			incoming: &FileTotals{Only: []valuecheck.Metric{valuecheck.MetricMovingTime}, Origins: model.TotalsOrigins{MovingTimeIsElapsedFallback: true}},
-			want:     totalsFile{Distance: base.Distance, Elevation: base.Elevation, MovingTime: fileMetric{Origin: model.OriginDeviceSession, Changed: true}, AvgSpeedMS: base.AvgSpeedMS, MaxSpeedMS: base.MaxSpeedMS},
+			want:     totalsFile{Distance: base.Distance, Elevation: base.Elevation, MovingTime: fileMetric{Origin: model.OriginPlatform, Changed: true}, AvgSpeedMS: base.AvgSpeedMS, MaxSpeedMS: base.MaxSpeedMS},
 		},
 		{
 			name: "fill missing without incoming value keeps elapsed flag", fillMissing: true,
@@ -129,16 +144,16 @@ func TestTotalsStateMergeFile(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := totalsState{File: tc.before}
-			st.mergeFile(tc.incoming, tc.fillMissing, defaults)
-			if !reflect.DeepEqual(st.File, tc.want) {
-				t.Fatalf("merged file = %+v, want %+v", st.File, tc.want)
+			file := tc.before
+			file.mergeFile(tc.incoming, tc.fillMissing, defaults)
+			if !reflect.DeepEqual(file, tc.want) {
+				t.Fatalf("merged file = %+v, want %+v", file, tc.want)
 			}
 		})
 	}
 }
 
-func TestTotalsStateCheckFile(t *testing.T) {
+func TestTotalsFileCheck(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		origin            model.TotalsOrigin
@@ -150,17 +165,17 @@ func TestTotalsStateCheckFile(t *testing.T) {
 		{"elapsed fallback", model.OriginPlatform, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := totalsState{File: totalsFile{
+			file := totalsFile{
 				Distance:                    fileMetric{Value: new(100.0)},
 				Elevation:                   fileMetric{Value: new(20.0), Loss: new(15.0), Origin: model.OriginPlatform},
 				MovingTime:                  fileMetric{Value: new(50.0), Origin: tc.origin},
 				MovingTimeIsElapsedFallback: tc.fallback,
-			}}
+			}
 			want := valuecheck.FileValues{DistanceM: new(100.0), ElevationGainM: new(20.0), ElevationLossM: new(15.0), MovingTimeS: new(50.0), MovingTimeDerived: tc.derived, ElevationPlatform: true}
 			if tc.fallback {
 				want.MovingTimeS = nil
 			}
-			if got := st.checkFile(); !reflect.DeepEqual(got, want) {
+			if got := file.checkFile(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("check file = %+v, want %+v", got, want)
 			}
 		})

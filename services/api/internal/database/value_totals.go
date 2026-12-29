@@ -468,7 +468,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 	}
 
 	st := newTotalsState(rows, act)
-	st.mergeFile(opt.File, opt.FillMissingOnly, act.defaultOrigins())
+	st.File.mergeFile(opt.File, opt.FillMissingOnly, act.defaultOrigins())
 	if opt.ReplacedFile {
 		st.dropAutomaticDecisions()
 	}
@@ -477,7 +477,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 
 	var res *valuecheck.Result
 	if !opt.SkipCheck {
-		r, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), mode)
+		r, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.File.checkFile(), st.altitudeIsDEM(), mode)
 		if err != nil {
 			return p, err
 		}
@@ -493,7 +493,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 		// summary from the stream once and, on the write path and best
 		// effort in a dry run, store the completed result under the same
 		// input hash.
-		ci, k, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
+		ci, k, err := LoadValueCheckInputTx(ctx, tx, activityID, st.File.checkFile(), st.altitudeIsDEM())
 		if err != nil {
 			return p, err
 		}

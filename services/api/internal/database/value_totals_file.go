@@ -1,9 +1,10 @@
 package database
 
 import (
-	"math"
+	"cmp"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -40,7 +41,7 @@ func (f *FileTotals) SetWindowDistance(distanceM, avgSpeedMS, maxSpeedMS float64
 // non-finite parsed total never becomes a stored file value.
 func (f *FileTotals) finite() *FileTotals {
 	fin := func(v *float64) *float64 {
-		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		if v == nil || !activityutil.IsFinite(*v) {
 			return nil
 		}
 		return v
@@ -62,6 +63,28 @@ type fileMetric struct {
 }
 
 func (f fileMetric) known() bool { return f.Origin != "" }
+
+// A stored zero counts as missing when filling: older writers stored 0
+// for an absent total, and enrichment has always treated 0 as unset.
+func missingFileValue(p *float64) bool { return p == nil || *p == 0 }
+
+func takesFileValue(old, incoming *float64, fillMissing bool) bool {
+	return !fillMissing || (missingFileValue(old) && incoming != nil)
+}
+
+func (dst *fileMetric) merge(val, loss *float64, origin model.TotalsOrigin, fillMissing bool) {
+	before := *dst
+	if takesFileValue(dst.Value, val, fillMissing) {
+		dst.Value, dst.Origin = val, origin
+	}
+	if takesFileValue(dst.Loss, loss, fillMissing) {
+		dst.Loss = loss
+		if missingFileValue(before.Value) && val == nil {
+			dst.Origin = origin
+		}
+	}
+	dst.Changed = !floatPtrEqual(before.Value, dst.Value) || !floatPtrEqual(before.Loss, dst.Loss) || before.Origin != dst.Origin
+}
 
 // totalsFile holds the file values after merging the stored and the new
 // ones.
@@ -85,70 +108,34 @@ func (f *totalsFile) metric(m valuecheck.Metric) *fileMetric {
 	}
 }
 
-// mergeFile merges new file values into the state: replace (default) or
+// mergeFile merges new file values into the stored totals: replace (default) or
 // fill only what is not stored. Empty origins come from def; a non-finite
 // value counts as absent. Each metric is marked Changed when its file value
 // or origin differs afterwards.
-func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.TotalsOrigins) {
+func (file *totalsFile) mergeFile(f *FileTotals, fillMissing bool, def model.TotalsOrigins) {
 	if f == nil {
 		return
 	}
 	f = f.finite()
-	o := f.Origins
-	if o.Distance == "" {
-		o.Distance = def.Distance
-	}
-	if o.Elevation == "" {
-		o.Elevation = def.Elevation
-	}
-	if o.MovingTime == "" {
-		o.MovingTime = def.MovingTime
-	}
-	// A stored zero counts as missing when filling: older writers stored 0
-	// for an absent total, and enrichment has always treated 0 as unset.
-	missing := func(p *float64) bool { return p == nil || *p == 0 }
-	set := func(dst *fileMetric, val, loss *float64, origin model.TotalsOrigin) {
-		before := *dst
-		if fillMissing {
-			valueMissing := missing(dst.Value)
-			if valueMissing && val != nil {
-				dst.Value, dst.Origin = val, origin
-			}
-			if missing(dst.Loss) && loss != nil {
-				dst.Loss = loss
-				if valueMissing && val == nil {
-					dst.Origin = origin
-				}
-			}
-		} else {
-			dst.Value, dst.Loss, dst.Origin = val, loss, origin
-		}
-		dst.Changed = !floatPtrEqual(before.Value, dst.Value) || !floatPtrEqual(before.Loss, dst.Loss) || before.Origin != dst.Origin
-	}
 	touches := func(m valuecheck.Metric) bool { return len(f.Only) == 0 || slices.Contains(f.Only, m) }
 	if touches(valuecheck.MetricDistance) {
-		set(&st.File.Distance, f.DistanceM, nil, o.Distance)
-		if fillMissing {
-			if missing(st.File.AvgSpeedMS) && f.AvgSpeedMS != nil {
-				st.File.AvgSpeedMS = f.AvgSpeedMS
-			}
-			if missing(st.File.MaxSpeedMS) && f.MaxSpeedMS != nil {
-				st.File.MaxSpeedMS = f.MaxSpeedMS
-			}
-		} else {
-			st.File.AvgSpeedMS, st.File.MaxSpeedMS = f.AvgSpeedMS, f.MaxSpeedMS
+		file.Distance.merge(f.DistanceM, nil, cmp.Or(f.Origins.Distance, def.Distance), fillMissing)
+		if takesFileValue(file.AvgSpeedMS, f.AvgSpeedMS, fillMissing) {
+			file.AvgSpeedMS = f.AvgSpeedMS
+		}
+		if takesFileValue(file.MaxSpeedMS, f.MaxSpeedMS, fillMissing) {
+			file.MaxSpeedMS = f.MaxSpeedMS
 		}
 	}
 	if touches(valuecheck.MetricElevation) {
-		set(&st.File.Elevation, f.ElevationGainM, f.ElevationLossM, o.Elevation)
+		file.Elevation.merge(f.ElevationGainM, f.ElevationLossM, cmp.Or(f.Origins.Elevation, def.Elevation), fillMissing)
 	}
 	if touches(valuecheck.MetricMovingTime) {
-		mtMissing := missing(st.File.MovingTime.Value)
-		set(&st.File.MovingTime, f.MovingTimeS, nil, o.MovingTime)
 		// The elapsed-time flag follows the moving time it describes.
-		if !fillMissing || (mtMissing && f.MovingTimeS != nil) {
-			st.File.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback && f.MovingTimeS != nil
+		if takesFileValue(file.MovingTime.Value, f.MovingTimeS, fillMissing) {
+			file.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback && f.MovingTimeS != nil
 		}
+		file.MovingTime.merge(f.MovingTimeS, nil, cmp.Or(f.Origins.MovingTime, def.MovingTime), fillMissing)
 	}
 }
 
@@ -159,17 +146,17 @@ func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.Tota
 // check treats it as absent too. Elevation totals a platform reported
 // without the original file are marked (valuecheck.FileValues.
 // ElevationPlatform): they raise no elevation hint.
-func (st *totalsState) checkFile() valuecheck.FileValues {
-	mtOrigin := st.File.MovingTime.Origin
+func (file *totalsFile) checkFile() valuecheck.FileValues {
+	mtOrigin := file.MovingTime.Origin
 	fv := valuecheck.FileValues{
-		DistanceM:         st.File.Distance.Value,
-		ElevationGainM:    st.File.Elevation.Value,
-		ElevationLossM:    st.File.Elevation.Loss,
-		MovingTimeS:       st.File.MovingTime.Value,
+		DistanceM:         file.Distance.Value,
+		ElevationGainM:    file.Elevation.Value,
+		ElevationLossM:    file.Elevation.Loss,
+		MovingTimeS:       file.MovingTime.Value,
 		MovingTimeDerived: mtOrigin == model.OriginParserDerived || mtOrigin == model.OriginPlatform,
-		ElevationPlatform: st.File.Elevation.Origin == model.OriginPlatform,
+		ElevationPlatform: file.Elevation.Origin == model.OriginPlatform,
 	}
-	if st.File.MovingTimeIsElapsedFallback {
+	if file.MovingTimeIsElapsedFallback {
 		fv.MovingTimeS = nil
 	}
 	return fv
