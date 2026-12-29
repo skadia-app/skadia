@@ -583,7 +583,8 @@ func TestAdminCreateUserPasswordCreatesSystemArtifactsAndAccountState(t *testing
 	body := bytes.NewBufferString(`{"email":"` + email + `","username":"` + username + `","password":` + `"` + password + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", body)
 	req.RemoteAddr = net.JoinHostPort("127.0.0.1", "12345")
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, "00000000-0000-0000-0000-000000000001"))
+	adminID, _ := insertAPIKeyTestUser(t, db, true)
+	req = withSessionUser(req, adminID, true)
 	rr := httptest.NewRecorder()
 
 	h.AdminCreateUser(rr, req)
@@ -599,6 +600,7 @@ func TestAdminCreateUserPasswordCreatesSystemArtifactsAndAccountState(t *testing
 		t.Fatalf("admin-created flags: must_change_password=%v email_verified=%v", user.MustChangePassword, user.EmailVerified)
 	}
 	assertUserSystemArtifacts(t, db, user.ID)
+	assertAccountAudit(t, db, adminID, "admin_create_user", `{"method":"password","target_user_id":"`+user.ID+`"}`)
 }
 
 func TestAdminCreateUserInviteCreatesSystemArtifactsAndResetToken(t *testing.T) {
@@ -616,7 +618,8 @@ func TestAdminCreateUserInviteCreatesSystemArtifactsAndResetToken(t *testing.T) 
 	body := bytes.NewBufferString(`{"email":"` + email + `","username":"` + username + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", body)
 	req.RemoteAddr = net.JoinHostPort("127.0.0.1", "12345")
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, "00000000-0000-0000-0000-000000000001"))
+	adminID, _ := insertAPIKeyTestUser(t, db, true)
+	req = withSessionUser(req, adminID, true)
 	rr := httptest.NewRecorder()
 
 	h.AdminCreateUser(rr, req)
@@ -632,6 +635,7 @@ func TestAdminCreateUserInviteCreatesSystemArtifactsAndResetToken(t *testing.T) 
 		t.Fatal("invited user email_verified=false")
 	}
 	assertUserSystemArtifacts(t, db, user.ID)
+	assertAccountAudit(t, db, adminID, "admin_create_user", `{"method":"invite","target_user_id":"`+user.ID+`"}`)
 	assertEmailToken(t, db, user.ID, "reset")
 }
 
