@@ -262,18 +262,20 @@ async def _catchup_missing_embeddings(
             if _full_only_processing_disabled():
                 await asyncio.sleep(60)
                 continue
-            ready, storage_readiness = await _storage_read_ready_for_full_processing()
-            if not ready:
-                logger.warning("photo_embed catch-up: storage_read not ready: %s", storage_readiness)
-                await asyncio.sleep(60)
-                continue
+            try:
+                ready, storage_readiness = await _storage_read_ready_for_full_processing()
+                if not ready:
+                    logger.warning("photo_embed catch-up: storage_read not ready: %s", storage_readiness)
+            except Exception as exc:
+                logger.warning("photo_embed catch-up: storage probe failed: %s", exc)
+                ready = False
             async with pool.acquire(timeout=5) as conn:
                 users = await list_photo_accounts(conn)
             # Rotate past the last account served, even when it still has
             # enough work to use the whole batch. Continue zero-limit scans
             # for other active jobs so completion never waits for a slot.
             start = bisect_right(users, last_published)
-            remaining = 50
+            remaining = 50 if ready else 0
             for user in users[start:] + users[:start]:
                 try:
                     async with pool.acquire(timeout=5) as conn:
