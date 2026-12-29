@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -136,5 +137,83 @@ func TestDeleteUserDataSkippedClaimPreservesHealthData(t *testing.T) {
 				t.Fatalf("skipped purge changed data: unclaimed=%v, weight=%d", unclaimed, weight)
 			}
 		})
+	}
+}
+
+// A canceled retry must move behind the other waiting accounts even though
+// its original claim time is immutable.
+func TestPurgeDeletedUsersRotatesRetries(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := t.Context()
+	recent, oldest, untried := gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true)
+	if _, err := pool.Exec(ctx, `UPDATE users SET deleted_at = now() - interval '60 days',
+		purge_started_at = now() - interval '10 days' WHERE id IN ($1,$2)`, recent, oldest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO background_jobs(user_id, job_type, status, started_at)
+		VALUES ($1, 'gdpr_purge', 'failed', now() - interval '8 days'),
+		       ($1, 'gdpr_purge', 'failed', now() - interval '1 day'),
+		       ($2, 'gdpr_export', 'failed', now())`, recent, oldest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_audit_log(user_id, event_type, created_at)
+		VALUES ($1, 'gdpr_purge_started', now() - interval '8 days'),
+		       ($1, 'gdpr_purge_started', now() - interval '1 day'),
+		       ($2, 'gdpr_purge_skipped', now())`, recent, oldest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET deleted_at = now() - interval '34 days' WHERE id=$1`, untried); err != nil {
+		t.Fatal(err)
+	}
+	// The oldest claim has no surviving purge history. The untried
+	// account has been due for four days, ahead of yesterday's retry.
+	for _, want := range []string{oldest, untried, recent, oldest} {
+		run, cancel := context.WithCancel(ctx)
+		var got string
+		err := db.PurgeDeletedUsers(run, func(_ context.Context, id string) error {
+			if id == recent || id == oldest || id == untried {
+				got = id
+				cancel()
+			}
+			return nil
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || got != want {
+			t.Fatalf("first attempted account %q, want %q, result %v", got, want, err)
+		}
+		// A short report retention period can remove all finished jobs
+		// before the next purge window, including the latest failed one.
+		if _, err := pool.Exec(ctx, `DELETE FROM background_jobs
+			WHERE job_type='gdpr_purge' AND status='failed' AND user_id IN ($1,$2,$3)`, recent, oldest, untried); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPurgeDeletedUsersOrdersFirstAttempts(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := t.Context()
+	later := gdprResumeFixture(t, pool, true)
+	ids := []string{gdprResumeFixture(t, pool, true), gdprResumeFixture(t, pool, true)}
+	slices.Sort(ids)
+	if _, err := pool.Exec(ctx, `UPDATE users SET deleted_at = now() -
+		CASE WHEN id=$1 THEN interval '31 days' ELSE interval '32 days' END
+		WHERE id IN ($1,$2,$3)`, later, ids[1], ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	want := append(ids, later)
+	var got []string
+	if err := db.PurgeDeletedUsers(ctx, func(_ context.Context, id string) error {
+		if slices.Contains(want, id) {
+			got = append(got, id)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("attempt order %v, want %v", got, want)
 	}
 }

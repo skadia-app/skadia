@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+const purgeGracePeriodSQL = `INTERVAL '30 days'`
+
 // claimUserPurge is the irreversible boundary before the first data deletion.
 // The conditional UPDATE serializes with restores on the user row across all
 // processes. The claim survives cancellation or a crash; retries retain it.
@@ -22,7 +24,7 @@ func claimUserPurge(ctx context.Context, conn interface {
 	err := conn.QueryRow(ctx, `UPDATE users
   SET purge_started_at = COALESCE(purge_started_at, NOW()), is_active = false
   WHERE id = $1 AND deleted_at IS NOT NULL
-    AND (NOT $2::boolean OR purge_started_at IS NOT NULL OR deleted_at < NOW() - INTERVAL '30 days')
+    AND (NOT $2::boolean OR purge_started_at IS NOT NULL OR deleted_at < NOW() - `+purgeGracePeriodSQL+`)
   RETURNING id`, userID, onlyExpired).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrPurgeSkipped

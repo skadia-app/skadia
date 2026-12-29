@@ -100,9 +100,18 @@ func purgeStorageFailure(err error) error {
 // storageCleanup is an optional callback that deletes all stored files for a user;
 // pass nil to skip external storage cleanup.
 func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
+	// Give the longest-waiting account the first turn. A retry waits from
+	// its last audited start, even if short job retention has already
+	// removed the tracking row. The original claim covers missing events.
 	rows, err := db.Pool.Query(ctx,
 		`SELECT id FROM users WHERE deleted_at IS NOT NULL
-		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - INTERVAL '30 days')`)
+		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - `+purgeGracePeriodSQL+`)
+		  ORDER BY CASE WHEN purge_started_at IS NULL THEN deleted_at + `+purgeGracePeriodSQL+`
+		                ELSE GREATEST(purge_started_at, (
+		                    SELECT MAX(a.created_at) FROM auth_audit_log a
+		                    WHERE a.user_id = users.id AND a.event_type = 'gdpr_purge_started'
+		                )) END,
+		           deleted_at, id`)
 	if err != nil {
 		slog.Error("query expired deleted users", "reason", importdiag.LogReason(err))
 		return fmt.Errorf("%w. See the log for details", PurgeStorageError{"database", "account selection failure", 1})
@@ -122,8 +131,8 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// The run was canceled, which says nothing about this account.
-				// It stays claimed, and the next run finishes it.
-				slog.Info("GDPR purge stopped, the next run resumes it", "user_id", uid, "reason", importdiag.LogReason(ctxErr))
+				// A later run rechecks any remaining claim.
+				slog.Info("GDPR purge stopped", "user_id", uid, "reason", importdiag.LogReason(ctxErr))
 				return fmt.Errorf("purge of deleted users stopped: %w", ctxErr)
 			}
 			if errors.Is(err, ErrPurgeSkipped) {
