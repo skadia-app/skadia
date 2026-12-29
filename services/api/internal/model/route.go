@@ -20,6 +20,7 @@ type RouteWaypoint struct {
 }
 
 type RouteSegment struct {
+	GPXOriginal   bool         `json:"gpx_original,omitempty"`
 	FromWaypoint  string       `json:"from_waypoint"`
 	ToWaypoint    string       `json:"to_waypoint"`
 	Mode          string       `json:"mode"` // routed, offroad

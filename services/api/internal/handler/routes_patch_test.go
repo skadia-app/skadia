@@ -191,6 +191,17 @@ func TestApplyRoutePatch_SubTypeSetsAndClears(t *testing.T) {
 // Integration-level coverage against a real DB. Skipped unless TEST_DATABASE_URL is set.
 // ----------------------------------------------------------------------------
 
+func insertTestRouteOwner(t *testing.T, h *Handler) string {
+	t.Helper()
+	user := insertTestUser(t, h.DB.Pool)
+	t.Cleanup(func() {
+		if _, err := h.DB.Pool.Exec(context.Background(), "DELETE FROM planned_routes WHERE user_id=$1", user); err != nil {
+			t.Error(err)
+		}
+	})
+	return user
+}
+
 func insertTestRoute(t *testing.T, h *Handler, userID string) string {
 	t.Helper()
 	desc := "orig-desc"

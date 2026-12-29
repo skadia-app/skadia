@@ -141,10 +141,16 @@ func SampleProfileAt(profile []ElevationPoint, distM float64) (float64, bool) {
 			hi = mid
 		}
 	}
-	if profile[lo].EleM == nil || profile[lo+1].EleM == nil {
+	if profile[lo].EleM == nil {
 		return 0, false
 	}
 	d0, e0 := profile[lo].DistM, *profile[lo].EleM
+	if distM == d0 {
+		return e0, true
+	}
+	if profile[lo+1].EleM == nil {
+		return 0, false
+	}
 	d1, e1 := profile[lo+1].DistM, *profile[lo+1].EleM
 	span := d1 - d0
 	if span <= 0 {

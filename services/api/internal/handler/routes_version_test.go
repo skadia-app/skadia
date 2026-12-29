@@ -203,7 +203,7 @@ func TestUpdateRoute_IfMatchHappyPath_BumpsVersion_Integration(t *testing.T) {
 func TestSaveRoute_ResponseCarriesSchemaVersion_Integration(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	userID := insertTestUser(t, pool)
+	userID := insertTestRouteOwner(t, h)
 
 	const segments = `"segments":[{"from_waypoint":"a","to_waypoint":"b","mode":"routed","distance_m":100}]`
 	const profile = `"elevation_profile":[{"dist_m":0,"ele_m":500},{"dist_m":100,"ele_m":510}]`

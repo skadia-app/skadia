@@ -1,15 +1,14 @@
 package handler
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
-	"slices"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -37,6 +36,12 @@ func (h *Handler) ExportRouteGPX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	path, err := originalTrack(route)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "invalid saved route", r.URL.Path)
+		return
+	}
+
 	// Sanitise filename: replace characters problematic in Content-Disposition headers.
 	safeName := sanitizeFilename(route.Name)
 
@@ -44,7 +49,7 @@ func (h *Handler) ExportRouteGPX(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", attachmentDisposition(safeName+".gpx"))
 	w.WriteHeader(http.StatusOK)
 
-	writeRouteGPX(w, route)
+	renderRouteGPX(w, route, path)
 }
 
 // geoJSONLineCoords decodes coordinates from a PostGIS ST_AsGeoJSON LineString.
@@ -61,6 +66,20 @@ type geoJSONLineCoords struct {
 // and a <cmt> warning is added to the <trk> when any offroad segment exists.
 // Legacy routes without per-segment geometry fall back to a single trkseg from GeometryGeoJSON.
 func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
+	path, err := originalTrack(route)
+	if err == nil {
+		renderRouteGPX(w, route, path)
+	}
+}
+
+func originalTrack(route *model.PlannedRoute) (*routing.GPXPath, error) {
+	if !routing.HasGPXOriginal(route.Segments) {
+		return nil, nil
+	}
+	return routing.BuildGPXPath(route)
+}
+
+func renderRouteGPX(w io.Writer, route *model.PlannedRoute, path *routing.GPXPath) {
 	escapedName := html.EscapeString(route.Name)
 
 	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
@@ -102,93 +121,10 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 `)
 	}
 
-	// Spec Rev 2.3 §6.3 Option A: parse persisted elevation profile once.
-	// Used below for defensive coord[2] override on non-offroad segments.
-	profile := parsePersistedProfile(route.ElevationProfile)
-
-	if hasSegmentGeometry {
-		// Per-segment trkseg path. The profile covers the whole route, so each
-		// segment starts where the previous one ended.
-		var segStartM float64
-		segments := segmentsInWaypointOrder(route)
-		for i := range segments {
-			seg := &segments[i]
-			geometryStartM, lengthM := segmentProfileRange(seg)
-			fmt.Fprint(w, `    <trkseg>
-`)
-			if seg.Geometry != nil {
-				isOffroad := seg.Mode == "offroad"
-				// Defensive override: for non-offroad segments with an available
-				// profile, replace coord[2] values via cumulative-Haversine
-				// interpolation. Covers legacy routes (pre-Phase-1) where
-				// elevation_profile was Lazy-Filled but segment coords in the DB
-				// still carry stale carriedEle values. Happy-path (post-Phase-1
-				// saved routes) is unaffected because coord[2] is already correct.
-				// Offroad segments are skipped — they carry their own estimated
-				// elevation source and must retain skadia:ele_estimated semantics.
-				coords := seg.Geometry.Coordinates
-				if profile != nil && !isOffroad && len(coords) > 0 {
-					coords = overrideCoord2FromProfile(coords, profile, segStartM+geometryStartM)
-				}
-				for _, coord := range coords {
-					if len(coord) < 2 {
-						continue
-					}
-					lon, lat := coord[0], coord[1]
-					if len(coord) >= 3 && coord[2] != 0 {
-						if isOffroad {
-							fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"><ele>%.1f</ele><extensions><skadia:ele_estimated>true</skadia:ele_estimated></extensions></trkpt>
-`, lat, lon, coord[2])
-						} else {
-							fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"><ele>%.1f</ele></trkpt>
-`, lat, lon, coord[2])
-						}
-					} else {
-						if isOffroad {
-							fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"><extensions><skadia:ele_estimated>true</skadia:ele_estimated></extensions></trkpt>
-`, lat, lon)
-						} else {
-							fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"/>
-`, lat, lon)
-						}
-					}
-				}
-			}
-			fmt.Fprint(w, `    </trkseg>
-`)
-			segStartM += lengthM
-		}
+	if path != nil {
+		writeOriginalTrack(w, path)
 	} else {
-		// Legacy fallback: single trkseg from GeometryGeoJSON.
-		fmt.Fprint(w, `    <trkseg>
-`)
-		if route.GeometryGeoJSON != "" {
-			var ls geoJSONLineCoords
-			if err := json.Unmarshal([]byte(route.GeometryGeoJSON), &ls); err == nil && ls.Type == "LineString" {
-				// Spec Rev 2.3 §6.3 Option A: defensive override for legacy path too.
-				// No seg.Mode available here — apply profile unconditionally (no offroad
-				// segments exist in the legacy single-trkseg path).
-				coords := ls.Coordinates
-				if profile != nil && len(coords) > 0 {
-					coords = overrideCoord2FromProfile(coords, profile, 0)
-				}
-				for _, coord := range coords {
-					if len(coord) < 2 {
-						continue
-					}
-					lon, lat := coord[0], coord[1]
-					if len(coord) >= 3 && coord[2] != 0 {
-						fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"><ele>%.1f</ele></trkpt>
-`, lat, lon, coord[2])
-					} else {
-						fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f"/>
-`, lat, lon)
-					}
-				}
-			}
-		}
-		fmt.Fprint(w, `    </trkseg>
-`)
+		writeStoredTrack(w, route, hasSegmentGeometry)
 	}
 
 	fmt.Fprint(w, `  </trk>
@@ -196,26 +132,88 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 `)
 }
 
+func writeStoredTrack(w io.Writer, route *model.PlannedRoute, hasSegmentGeometry bool) {
+	profile := parsePersistedProfile(route.ElevationProfile)
+	if !hasSegmentGeometry {
+		// Legacy routes only have a route-wide line and no per-point mode.
+		var line geoJSONLineCoords
+		if err := json.Unmarshal([]byte(route.GeometryGeoJSON), &line); err != nil || line.Type != "LineString" {
+			line.Coordinates = nil
+		}
+		writeStoredSegment(w, line.Coordinates, profile, 0, false)
+		return
+	}
+
+	// The profile covers the whole route, including approach distances.
+	var startM float64
+	segments := segmentsInWaypointOrder(route)
+	for i := range segments {
+		seg := &segments[i]
+		geometryStartM, lengthM := segmentProfileRange(seg)
+		var coords [][]float64
+		if seg.Geometry != nil {
+			coords = seg.Geometry.Coordinates
+		}
+		writeStoredSegment(w, coords, profile, startM+geometryStartM, seg.Mode == "offroad")
+		startM += lengthM
+	}
+}
+
+func writeStoredSegment(w io.Writer, coords [][]float64, profile []routing.ElevationPoint, startM float64, offroad bool) {
+	// A backfilled profile takes precedence over stale coordinate heights.
+	// Offroad vertices carry their own estimated elevations.
+	if !offroad && profile != nil {
+		coords = overrideCoord2FromProfile(coords, profile, startM)
+	}
+	fmt.Fprintln(w, "    <trkseg>")
+	for _, coord := range coords {
+		if len(coord) < 2 {
+			continue
+		}
+		// Only legacy coordinate heights use zero as a missing value.
+		var height *float64
+		if len(coord) >= 3 && coord[2] != 0 {
+			height = &coord[2]
+		}
+		if height == nil && !offroad {
+			fmt.Fprintf(w, "      <trkpt lat=\"%.7f\" lon=\"%.7f\"/>\n", coord[1], coord[0])
+			continue
+		}
+		writeGPXPoint(w, orb.Point(coord[:2]), height, offroad)
+	}
+	fmt.Fprintln(w, "    </trkseg>")
+}
+
 // segmentsInWaypointOrder returns the segments in travel order, which the route
 // profile follows. Older routes can store them in another order.
 func segmentsInWaypointOrder(route *model.PlannedRoute) []model.RouteSegment {
-	position := make(map[string]int, len(route.Waypoints))
-	for i, wp := range route.Waypoints {
-		position[wp.ID] = i
-	}
-	// A repeated ID does not tell which of its places a segment starts from.
-	if len(position) < len(route.Waypoints) {
-		return route.Segments
-	}
-	indexOf := func(seg model.RouteSegment) int {
-		if i, ok := position[seg.FromWaypoint]; ok {
-			return i
+	return routing.OrderedSegments(route)
+}
+
+func writeOriginalTrack(w io.Writer, path *routing.GPXPath) {
+	last := -1
+	path.VisitPoints(func(i int, p orb.Point, h *float64, estimated bool) {
+		if i != last {
+			if last >= 0 {
+				fmt.Fprintln(w, "    </trkseg>")
+			}
+			fmt.Fprintln(w, "    <trkseg>")
+			last = i
 		}
-		return len(route.Waypoints)
-	}
-	return slices.SortedStableFunc(slices.Values(route.Segments), func(a, b model.RouteSegment) int {
-		return cmp.Compare(indexOf(a), indexOf(b))
+		writeGPXPoint(w, p, h, estimated)
 	})
+	fmt.Fprintln(w, "    </trkseg>")
+}
+
+func writeGPXPoint(w io.Writer, p orb.Point, h *float64, estimated bool) {
+	fmt.Fprintf(w, `      <trkpt lat="%.7f" lon="%.7f">`, p[1], p[0])
+	if h != nil {
+		fmt.Fprintf(w, "<ele>%.1f</ele>", *h)
+	}
+	if estimated {
+		fmt.Fprint(w, "<extensions><skadia:ele_estimated>true</skadia:ele_estimated></extensions>")
+	}
+	fmt.Fprintln(w, "</trkpt>")
 }
 
 // parsePersistedProfile decodes route.ElevationProfile (json.RawMessage from
