@@ -31,6 +31,7 @@ var SafeDetailKeys = map[string]struct{}{
 	"status_accessible":          {},
 	"metrics_available":          {},
 	"image_model":                {},
+	"image_model_name":           {},
 	"image_model_reason":         {},
 	"text_model":                 {},
 	"text_model_reason":          {},

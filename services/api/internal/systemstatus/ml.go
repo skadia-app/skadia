@@ -1,6 +1,7 @@
 package systemstatus
 
 import (
+	"regexp"
 	"strconv"
 	"time"
 )
@@ -21,6 +22,7 @@ type NATSSnapshot struct {
 
 type PhotoModelStatus struct {
 	State  string `json:"state"`
+	Name   string `json:"name,omitempty"`
 	Reason string `json:"reason"`
 }
 
@@ -87,16 +89,35 @@ func NATSStatusFromSnapshot(s NATSSnapshot) ComponentStatus {
 	return st
 }
 
-// Only stable model codes belong in the admin view and diagnostic export.
-// Older workers omit both fields. Future codes must not expose raw errors.
+// Allow only bounded device labels from the worker's PCI name table.
+var cardName = regexp.MustCompile(`^(AMD|Intel) [A-Za-z0-9][A-Za-z0-9 ._()+/,'&\[\]-]{0,115}$`)
+
+// Older workers omit the model fields. Only known reason codes belong in
+// the admin view and diagnostic export, never a driver's error message.
 func (m PhotoModelStatus) addDetails(details map[string]string, key string) {
+	details[key] = "unknown"
 	switch m.State {
-	case "idle", "cpu", "loading", "ready", "unused", "failed":
+	case "loading", "ready", "unused":
 		details[key] = m.State
-	default:
-		details[key] = "unknown"
-	}
-	if m.State == "failed" {
+	case "gpu":
+		if key == "image_model" {
+			details[key] = m.State
+			if cardName.MatchString(m.Name) && RedactDiagnosticString(m.Name) == m.Name {
+				details["image_model_name"] = m.Name
+			}
+		}
+	case "cpu", "idle":
+		details[key] = m.State
+		if key == "image_model" && m.Reason != "" {
+			switch m.Reason {
+			case "access", "check", "slow", "crash", "memory", "redelivery":
+				details["image_model_reason"] = m.Reason
+			default:
+				details["image_model_reason"] = "unknown"
+			}
+		}
+	case "failed":
+		details[key] = m.State
 		switch m.Reason {
 		case "space", "storage", "connection", "source", "checksum", "runtime":
 			details[key+"_reason"] = m.Reason

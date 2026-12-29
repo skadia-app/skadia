@@ -51,3 +51,4 @@
 - Herkunft der Messwerte — open recording = Geöffnete Aufzeichnung, combined = Kombiniert, selected at merge = Bei der Fusion ausgewählt, saved GPS source = Gespeicherte GPS-Quelle.
 - Ortsmenü — location tag = Standort-Tag, pointer coordinates = Mauskoordinaten, map scale = Kartenmaßstab.
 - Lineal (Karte) — ruler = Lineal, measurement = Messung, measurement point = Messpunkt, leg = Abschnitt, straight line = Luftlinie, along paths = entlang von Wegen, bearing = Richtung, perimeter = Umfang, area (enclosed) = Fläche, elevation profile = Höhenprofil.
+- Fotosuche — graphics card = Grafikkarte, graphics memory = Grafikspeicher, retry = erneuter Versuch.

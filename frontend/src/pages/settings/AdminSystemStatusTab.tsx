@@ -180,15 +180,17 @@ function PhotoModelRows({ details, t }: { details?: ComponentStatus['details']; 
   const prefix = 'settings.adminSystemStatus.photoModels'
   return modelKeys.map(key => {
     const state = details?.[key] ?? 'unknown'
-    const reason = details?.[key + '_reason'] ?? 'unknown'
+    const reason = details?.[key + '_reason']
+    const name = state === 'gpu' ? details?.image_model_name : undefined
     return (
       <div key={key} className="flex items-start justify-between gap-3">
         <dt>{t(`${prefix}.${key}`)}</dt>
         <dd className="text-right text-neutral-700 dark:text-neutral-300">
           {translateKnown(t, `${prefix}.states.${state}`, `${prefix}.states.unknown`)}
-          {state === 'failed' && (
-            <span className="block text-amber-700 dark:text-amber-300">
-              {translateKnown(t, `${prefix}.reasons.${reason}`, `${prefix}.reasons.unknown`)}
+          {name && <span className="block wrap-anywhere">{name}</span>}
+          {(state === 'failed' || ((state === 'cpu' || state === 'idle') && reason)) && (
+            <span className={state === 'failed' ? 'block text-amber-700 dark:text-amber-300' : 'block'}>
+              {translateKnown(t, `${prefix}.reasons.${reason ?? 'unknown'}`, `${prefix}.reasons.unknown`)}
             </span>
           )}
         </dd>
@@ -212,7 +214,7 @@ function StatusCard({
   const reason = component?.reason_code
   const showModels = component?.key === 'ml' && state !== 'disabled' && !compact
   const details = Object.entries(component?.details ?? {})
-    .filter(([key]) => !modelKeys.some(model => key === model || key === model + '_reason'))
+    .filter(([key]) => !modelKeys.some(model => key === model || key.startsWith(model + '_')))
     .slice(0, compact ? 2 : 3)
   return (
     <div

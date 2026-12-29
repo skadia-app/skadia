@@ -2487,6 +2487,7 @@
         "text_model": "Modello per il testo",
         "states": {
           "cpu": "CPU",
+          "gpu": "Scheda grafica",
           "idle": "A riposo",
           "loading": "Caricamento",
           "ready": "Pronto",
@@ -2495,6 +2496,12 @@
           "unknown": "Sconosciuto"
         },
         "reasons": {
+          "access": "Impossibile accedere alla scheda grafica",
+          "check": "Verifica della scheda grafica non riuscita",
+          "slow": "Scheda grafica troppo lenta",
+          "crash": "Il processo sulla scheda grafica si è arrestato",
+          "memory": "Memoria grafica insufficiente",
+          "redelivery": "Nuovo tentativo con la CPU",
           "connection": "Nessuna connessione",
           "space": "Spazio su disco insufficiente",
           "storage": "Impossibile accedere ai file del modello",

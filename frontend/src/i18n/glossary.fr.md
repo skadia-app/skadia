@@ -51,3 +51,4 @@
 - Origine des mesures — open recording = Enregistrement ouvert, combined = Combiné, selected at merge = Sélection lors de la fusion, saved GPS source = Source GPS enregistrée.
 - Menu du lieu — location tag = tag de lieu, pointer coordinates = Coordonnées du pointeur, map scale = Échelle de la carte.
 - Règle (carte) — ruler = règle, measurement = mesure, measurement point = point de mesure, leg = tronçon, straight line = à vol d’oiseau, along paths = par les chemins, bearing = direction, perimeter = périmètre, area (délimitée) = surface, elevation profile = profil d’altitude.
+- Recherche de photos — graphics card = carte graphique, graphics memory = mémoire graphique, retry = nouvel essai.

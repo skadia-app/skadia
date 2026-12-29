@@ -2487,6 +2487,7 @@
         "text_model": "Textmodell",
         "states": {
           "cpu": "CPU",
+          "gpu": "Grafikkarte",
           "idle": "Ruht",
           "loading": "Lädt",
           "ready": "Bereit",
@@ -2495,6 +2496,12 @@
           "unknown": "Unbekannt"
         },
         "reasons": {
+          "access": "Kein Zugriff auf die Grafikkarte",
+          "check": "Prüfung der Grafikkarte fehlgeschlagen",
+          "slow": "Grafikkarte zu langsam",
+          "crash": "Berechnung auf der Grafikkarte abgestürzt",
+          "memory": "Zu wenig Grafikspeicher",
+          "redelivery": "Erneuter Versuch auf der CPU",
           "connection": "Keine Verbindung",
           "space": "Zu wenig Speicherplatz",
           "storage": "Kein Zugriff auf die Modelldateien",
