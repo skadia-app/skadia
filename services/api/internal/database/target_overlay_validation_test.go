@@ -20,17 +20,15 @@ func TestTargetOverlaySupportedValues(t *testing.T) {
 		{"content", validateUserContentKind, []string{"comment", "rating", "save", "completion", "check_in"}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, value := range tt.values {
-				t.Run(value, func(t *testing.T) {
-					for _, input := range []string{value, " \t" + value + "\n"} {
-						if err := tt.validate(input); err != nil {
-							t.Fatalf("validate(%q): %v", input, err)
-						}
+		for _, value := range tt.values {
+			t.Run(tt.name+"/"+value, func(t *testing.T) {
+				for _, input := range []string{value, " \t" + value + "\n"} {
+					if err := tt.validate(input); err != nil {
+						t.Fatalf("validate(%q): %v", input, err)
 					}
-				})
-			}
-		})
+				}
+			})
+		}
 	}
 }
 

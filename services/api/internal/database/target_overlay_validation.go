@@ -12,8 +12,9 @@ import (
 var ErrTargetOverlayValidation = errors.New("target overlay validation failed")
 
 func validateOverlaySubjectKind(kind string) error {
-	switch strings.TrimSpace(kind) {
-	case "course", "route_publication", "place", "region", "collection":
+	switch model.OverlaySubjectKind(strings.TrimSpace(kind)) {
+	case model.OverlaySubjectCourse, model.OverlaySubjectRoutePublication, model.OverlaySubjectPlace,
+		model.OverlaySubjectRegion, model.OverlaySubjectCollection:
 		return nil
 	default:
 		return fmt.Errorf("%w: invalid overlay subject kind %q", ErrTargetOverlayValidation, kind)
