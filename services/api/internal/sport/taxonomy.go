@@ -139,7 +139,6 @@ type CourseEligibilityProjectionRow struct {
 	RankAllowed            bool
 	LeaderboardTemplate    map[string]any
 	SourceHash             string
-	SourceHashPayload      map[string]any
 }
 
 type RuleTupleOption struct {
@@ -516,31 +515,64 @@ func ActivityTraitBucketKeyForActivityLegacyCandidate(sportType, subType string,
 	return activityTraitBucketKeyForTuple(GenericSportType, "", state)
 }
 
-func CourseEligibilityRowsForSegment(input CourseEligibilityInput) []CourseEligibilityProjectionRow {
-	if input.TargetKind != "" && input.TargetKind != "segment" {
-		return nil
+const (
+	CourseEligibilityPolicyKey     = "course_eligibility"
+	CourseEligibilityPolicyVersion = 1
+)
+
+type CourseEligibility struct {
+	MatchAllowed bool
+	RankAllowed  bool
+	SourceHash   string
+}
+
+// CourseEligibilityForBucket evaluates one activity against the version's rule.
+// The historical hash names the GPS contract even for checkpoint courses.
+func CourseEligibilityForBucket(input CourseEligibilityInput, key string) CourseEligibility {
+	bucket, group, ok := matchingCourseBucket(input, key)
+	if !ok {
+		return CourseEligibility{}
+	}
+	return CourseEligibility{MatchAllowed: true, RankAllowed: courseEligibilityRankAllowed(input, bucket), SourceHash: sourceHash(courseEligibilitySourceHashPayload(input, bucket, group))}
+}
+
+// CourseMatchesBucket skips ranking and provenance when only membership is needed.
+func CourseMatchesBucket(input CourseEligibilityInput, key string) bool {
+	_, _, ok := matchingCourseBucket(input, key)
+	return ok
+}
+
+func matchingCourseBucket(input CourseEligibilityInput, key string) (ActivityTraitBucket, string, bool) {
+	ensureActivityTraitBucketIndex()
+	bucket, ok := activityTraitBucketsByKey[key]
+	if !ok || (input.TargetKind != "" && input.TargetKind != "segment") {
+		return ActivityTraitBucket{}, "", false
 	}
 	if !input.AllowedPredicatesSet && (input.SegmentType == "wintersport" || input.SegmentType == "wassersport") {
-		return nil
+		return ActivityTraitBucket{}, "", false
 	}
-	if input.AllowedPredicatesSet && len(input.AllowedPredicates) == 0 {
-		return nil
+	group := activityGroupForBucket(bucket)
+	if (input.AllowedPredicatesSet && len(input.AllowedPredicates) == 0) || !courseEligibilityBucketAllowed(input, bucket, group) {
+		return ActivityTraitBucket{}, "", false
 	}
+	return bucket, group, true
+}
 
-	buckets := ActivityTraitBuckets()
-	rows := make([]CourseEligibilityProjectionRow, 0, len(buckets))
-	for _, bucket := range buckets {
-		group := activityGroupForBucket(bucket)
-		if !courseEligibilityBucketAllowed(input, bucket, group) {
+func CourseEligibilityRowsForSegment(input CourseEligibilityInput) []CourseEligibilityProjectionRow {
+	var rows []CourseEligibilityProjectionRow
+	for _, bucket := range generatedActivityTraitBuckets {
+		decision := CourseEligibilityForBucket(input, bucket.Key)
+		if !decision.MatchAllowed {
 			continue
 		}
+		group := activityGroupForBucket(bucket)
 		row := CourseEligibilityProjectionRow{
 			ActivityTraitBucketKey: bucket.Key,
 			CompatibilityPreset:    input.SegmentType,
 			ActivityGroup:          group,
 			MatchAllowed:           true,
 			CompletionAllowed:      true,
-			RankAllowed:            courseEligibilityRankAllowed(input, bucket),
+			RankAllowed:            decision.RankAllowed,
 			LeaderboardTemplate: map[string]any{
 				"activity_trait_bucket_key": bucket.Key,
 				"assist_class":              "legacy",
@@ -550,8 +582,7 @@ func CourseEligibilityRowsForSegment(input CourseEligibilityInput) []CourseEligi
 				"ranking_scope":             "legacy_segment_wide",
 			},
 		}
-		row.SourceHashPayload = courseEligibilitySourceHashPayload(input, bucket, group)
-		row.SourceHash = sourceHash(row.SourceHashPayload)
+		row.SourceHash = decision.SourceHash
 		rows = append(rows, row)
 	}
 	return rows
@@ -929,8 +960,8 @@ func courseEligibilitySourceHashPayload(input CourseEligibilityInput, bucket Act
 		"elevation_kind":            input.ElevationKind,
 		"matching_contract_key":     "course_gps_v1",
 		"matching_contract_version": 1,
-		"policy_key":                "course_eligibility",
-		"policy_version":            1,
+		"policy_key":                CourseEligibilityPolicyKey,
+		"policy_version":            CourseEligibilityPolicyVersion,
 		"segment_type":              input.SegmentType,
 		"sport_group":               input.SportGroup,
 		"target_id":                 input.TargetID,
