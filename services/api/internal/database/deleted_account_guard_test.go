@@ -89,6 +89,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segment_recalculation.go:listedSegmentJobsSQL":                       contentUpkeep,
 	"internal/database/segment_versioning.go:LoadSegmentVersionSnapshotTx":                  contentUpkeep,
 	"internal/database/segment_versioning.go:createSegmentRecalculationRunTx":               contentUpkeep,
+	"internal/database/segment_rules.go:readCourseRules":                                    contentUpkeep,
 	"internal/database/segments.go:GetSpatialCandidateSegments":                             contentUpkeep,
 	"internal/database/segments.go:GetCheckpointCandidateSegments":                          contentUpkeep,
 	"internal/database/segments_leaderboard.go:updateSegmentEffortRanksTx":                  contentUpkeep,

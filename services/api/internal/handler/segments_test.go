@@ -165,7 +165,9 @@ func TestExportImportCheckpointCourseAPI_DB(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"import_semantics":"private_copy_rebased_on_import"`) ||
 		!strings.Contains(rec.Body.String(), `"source_validity_basis"`) ||
-		!strings.Contains(rec.Body.String(), `"source_eligibility_policy_key"`) {
+		!strings.Contains(rec.Body.String(), `"source_eligibility_policy_key"`) ||
+		!strings.Contains(rec.Body.String(), `"source_eligibility_policy_version"`) ||
+		strings.Contains(rec.Body.String(), `"source_eligibility_source_hash"`) {
 		t.Fatalf("export body missing checkpoint import/source metadata: %s", rec.Body.String())
 	}
 

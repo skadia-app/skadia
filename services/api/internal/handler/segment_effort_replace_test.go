@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -421,5 +424,85 @@ func TestSegmentBackfillRefreshesTheSegment(t *testing.T) {
 	}
 	if efforts == 0 || observations != efforts || !counted {
 		t.Errorf("%d observations of %d efforts, counted: %t", observations, efforts, counted)
+	}
+}
+
+func TestSegmentEligibilityChangesBeforeStore(t *testing.T) {
+	for _, mode := range []string{"visibility", "repeated visibility", "deny", "allow"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newImportedLiftEnv(t)
+			changeRule := func(allow bool) {
+				e.exec(t, `UPDATE segment_versions SET eligibility_allowed_predicates_set=NOT $2::bool,eligibility_allowed_predicates='[]' WHERE segment_id=$1`, e.drawn, allow)
+			}
+			if mode == "allow" {
+				changeRule(false)
+			}
+			h, attempts := beforeStoring(t, func(attempt int) {
+				if attempt != 1 && mode != "repeated visibility" {
+					return
+				}
+				switch mode {
+				case "deny", "allow":
+					changeRule(mode == "allow")
+				default:
+					e.exec(t, `WITH changed AS (UPDATE segments SET visibility=CASE visibility WHEN 'private' THEN 'public' ELSE 'private' END WHERE id=$1 RETURNING visibility)
+ UPDATE segment_versions SET eligibility_visibility=changed.visibility FROM changed WHERE segment_id=$1`, e.drawn)
+				}
+			})
+			err := MatchActivitySegments(t.Context(), h.DB, e.activityID, e.userID)
+			if mode == "repeated visibility" {
+				id, _ := e.current(t, e.drawn)
+				if err == nil || *attempts != 3 || id != e.drawnEffort {
+					t.Fatalf("after %d attempts: %s %v", *attempts, id, err)
+				}
+				return
+			}
+			if err != nil || *attempts != 2 {
+				t.Fatalf("after %d attempts: %v", *attempts, err)
+			}
+			got := e.efforts(t, e.drawn)
+			if mode == "deny" {
+				if len(got) != 0 {
+					t.Fatalf("denied: %v", got)
+				}
+			} else if len(got) != 1 || got[0].elapsedS != 15 {
+				t.Fatalf("matched: %v", got)
+			}
+		})
+	}
+}
+
+func TestSegmentEligibilityRecalculationRemovesEfforts(t *testing.T) {
+	for _, rule := range []string{`[{"sport":"running"}]`, `[]`} {
+		t.Run(rule, func(t *testing.T) {
+			e := newImportedLiftEnv(t)
+			e.exec(t, `UPDATE segment_versions SET eligibility_allowed_predicates_set=true,eligibility_allowed_predicates=$2::jsonb WHERE segment_id=$1`, e.drawn, rule)
+			_, total, err := e.h.DB.SeedSegmentRecalculationRun(t.Context(), e.userID, database.SegmentRecalculationScope{SegmentID: e.drawn, Audience: database.SegmentUser(e.userID), OperationID: uuid.NewString()}, "test", nil)
+			if err != nil || total != 1 {
+				t.Fatalf("queued %d: %v", total, err)
+			}
+			e.h.processSegmentRecalculationRuns(t.Context())
+			if got := e.efforts(t, e.drawn); len(got) != 0 {
+				t.Fatalf("remaining efforts: %v", got)
+			}
+		})
+	}
+}
+
+func TestSegmentEligibilityUnreadableRule(t *testing.T) {
+	e := newImportedLiftEnv(t)
+	other := insertTestSegment(t, e.h.DB.Pool, e.userID, TestSegmentOpts{Track: testCourseNear})
+	t.Cleanup(func() { _, _ = e.h.DB.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id=$1", other) })
+	version := segmentCurrentVersionID(t, e.h.DB.Pool, e.drawn)
+	e.exec(t, `UPDATE segment_versions SET eligibility_allowed_predicates_set=segment_id=$1,eligibility_allowed_predicates='{"sport":"running"}' WHERE segment_id IN ($1,$2)`, e.drawn, other)
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(original)
+	if err := MatchActivitySegments(t.Context(), e.h.DB, e.activityID, e.userID); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.efforts(t, e.drawn)) != 0 || len(e.efforts(t, other)) != 1 || !strings.Contains(logs.String(), version) {
+		t.Fatalf("malformed version was not isolated: %s", logs.String())
 	}
 }

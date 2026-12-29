@@ -1,9 +1,12 @@
 package dataimport
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // An export from before segment_versions.segment_type_meta gives every version
@@ -256,4 +259,61 @@ func TestImportSegmentVersionProfileAndEligibility(t *testing.T) {
 			}
 		}
 	})
+}
+
+// ImportSegmentVersionFixture lets the external matching test use the same
+// import phases as the invalid-rule tests without importing the handler here.
+func ImportSegmentVersionFixture(t *testing.T, rule any, valid bool) (*database.DB, string, string) {
+	t.Helper()
+	ctx := t.Context()
+	pool := testDB(t)
+	user, source, segment := createTestUser(t, pool), uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() { _, _ = pool.Exec(context.WithoutCancel(ctx), "DELETE FROM segments WHERE created_by=$1", user) })
+	track := map[string]any{"type": "LineString", "coordinates": []any{[]any{8, 49}, []any{8.001, 49.001}}}
+	input := ImportInput{TargetUserID: user, Source: openZipSource(t, buildExportZip(t, zipBuildOpts{
+		sourceUserID: source,
+		columns: map[string][]string{
+			"segments":         {"id", "created_by", "name", "sport_group", "segment_type"},
+			"segment_versions": {"id", "segment_id", "version_number", "track", "valid_from", "created_by", "eligibility_allowed_predicates", "eligibility_allowed_predicates_set"},
+		},
+		segments:   []map[string]any{{"id": segment, "created_by": source, "name": "Imported", "sport_group": "foot", "segment_type": "standard"}},
+		extraFiles: map[string][]byte{"data/segment_versions.json": mustMarshalJSON(t, []map[string]any{{"id": uuid.NewString(), "segment_id": segment, "version_number": 1, "track": track, "valid_from": "2025-01-01", "created_by": source, "eligibility_allowed_predicates": rule, "eligibility_allowed_predicates_set": true}})},
+	}))}
+	schema, err := introspectAllTables(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := &ImportResult{UserID: user}
+	ids := NewIDMap(source, user)
+	var deferred []deferredFK
+	for _, table := range []string{"segments", "segment_versions"} {
+		spec := findSpec(table, allTables())
+		if err := newEngine(pool).runSingleTXPhase(ctx, spec.Phase, []tableSpec{spec}, input, ids, schema, 302, result, &deferred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got string
+	var versions int
+	if err := pool.QueryRow(ctx, `SELECT s.id,count(sv.id) FROM segments s LEFT JOIN segment_versions sv ON sv.segment_id=s.id WHERE s.created_by=$1 GROUP BY s.id`, user).Scan(&got, &versions); err != nil {
+		t.Fatal(err)
+	}
+	if !valid {
+		if versions != 0 || len(result.Errors) != 1 {
+			t.Fatalf("%d versions, errors %v", versions, result.Errors)
+		}
+		return nil, "", ""
+	}
+	if versions != 1 || len(result.Errors) != 0 {
+		t.Fatalf("%d versions, errors %v", versions, result.Errors)
+	}
+	return &database.DB{Pool: pool}, user, got
+}
+
+func TestImportSegmentVersionEligibilityInvalid(t *testing.T) {
+	for name, rule := range map[string]any{
+		"unreadable":    map[string]any{"sport": "running"},
+		"unknown sport": []any{map[string]any{"sport": "invented"}},
+	} {
+		t.Run(name, func(t *testing.T) { ImportSegmentVersionFixture(t, rule, false) })
+	}
 }

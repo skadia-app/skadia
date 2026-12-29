@@ -42,6 +42,12 @@ func normalizeSportTaxonomyImportRow(table string, row map[string]any, targetCol
 		if err := normalizeGearImportRow(row, targetCols); err != nil {
 			return nil, err
 		}
+	case "segment_versions":
+		if row["eligibility_allowed_predicates"] != nil && row["eligibility_allowed_predicates_set"] != false {
+			if err := normalizeSegmentPredicateColumn(row, "eligibility_allowed_predicates"); err != nil {
+				return nil, err
+			}
+		}
 	case "segments":
 		if err := normalizeSegmentSportFields(row); err != nil {
 			return nil, err
@@ -474,11 +480,15 @@ func normalizeSegmentSportFields(row map[string]any) error {
 		}
 		return nil
 	}
-	predicates, _, err := normalizePredicateList(value)
+	return normalizeSegmentPredicateColumn(row, "allowed_predicates")
+}
+
+func normalizeSegmentPredicateColumn(row map[string]any, column string) error {
+	predicates, _, err := normalizePredicateList(row[column])
 	if err != nil {
-		return fmt.Errorf("allowed_predicates: %w", err)
+		return fmt.Errorf("%s: %w", column, err)
 	}
-	row["allowed_predicates"] = predicates
+	row[column] = predicates
 	return nil
 }
 

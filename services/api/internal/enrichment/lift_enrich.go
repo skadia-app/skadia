@@ -352,6 +352,11 @@ func replaceStreamLifts(
 		return liftResult{}, err
 	}
 
+	eligibility, err := liftCandidateEligibility(ctx, tx, userID, activityID, osmCandidates)
+	if err != nil {
+		return liftResult{}, err
+	}
+
 	// 5. Persist Stage-1 + Stage-2 results inside the Tx.
 	//
 	// Preserve soft-rejections. Before each
@@ -404,7 +409,7 @@ func replaceStreamLifts(
 			}
 			// Canonical Stage-1 snap or canonical Stage-2 merge.
 			startedAt, durationS, ascentM, distanceM := canonicalRideMetrics(rides, res, osm)
-			effortID, err := insertSegmentEffortTx(ctx, tx, userID, activityID, osm,
+			effortID, err := insertSegmentEffortTx(ctx, tx, userID, activityID, eligibility, osm,
 				startedAt, durationS, distanceM, ascentM, res.IsReverse,
 				true /*isLiftSegmentMatch*/, false /*isMethodAOnly*/, res.IsCableHoldMerge)
 			if err != nil {
@@ -436,7 +441,7 @@ func replaceStreamLifts(
 	//    Uses UNNEST batch inserts to reduce roundtrips to ≤2 INSERTs for
 	//    any number of plan entries.
 	if len(stage3) > 0 {
-		n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, userID, activityID, osmCandidates, stage3)
+		n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, userID, activityID, eligibility, osmCandidates, stage3)
 		if err != nil {
 			return liftResult{}, fmt.Errorf("enrichStreamLifts: stage 3 batch insert: %w", err)
 		}
@@ -863,7 +868,19 @@ func ascentForDirection(r lifts.LiftRide, isReverse bool) float64 {
 	return r.AscentM
 }
 
-// insertSegmentEffortTx writes one Stage-1 / Stage-2 / Stage-3 segment_efforts
+// The snap and gap stages share the same activity and candidate versions.
+func liftCandidateEligibility(ctx context.Context, tx pgx.Tx, userID, activityID string, candidates []lifts.OSMLiftCandidate) (database.LiftEligibility, error) {
+	if len(candidates) == 0 {
+		return database.LiftEligibility{}, nil
+	}
+	ids := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		ids[i] = candidate.SegmentVersionID
+	}
+	return database.LoadLiftEligibilityTx(ctx, tx, userID, activityID, ids)
+}
+
+// insertSegmentEffortTx writes one Stage-1 / Stage-2 segment_efforts
 // row with the OSM-snap audit flags. Returns the inserted id (UUID); the
 // composite-PK hypertable design means we generate the id client-side and
 // thread it back to the audit-candidate insert.
@@ -876,6 +893,7 @@ func insertSegmentEffortTx(
 	ctx context.Context,
 	tx pgx.Tx,
 	userID, activityID string,
+	eligibility database.LiftEligibility,
 	osm lifts.OSMLiftCandidate,
 	startedAt time.Time,
 	durationS int,
@@ -893,36 +911,13 @@ func insertSegmentEffortTx(
 		SELECT $1, $2, $3, $4, a.user_id, $5, $6, $7, $8, $9,
 			   a.sport_type, COALESCE(NULLIF(a.sub_type, ''), 'generic'), false,
 			   $10, $11, $12,
-			   eligibility.activity_trait_bucket_key, eligibility.policy_key, eligibility.policy_version, eligibility.source_hash
+			   NULLIF($14::text,''), $15, $16, NULLIF($17::text,'')
 		FROM activities a
-		LEFT JOIN LATERAL (
-			SELECT cep.activity_trait_bucket_key, cep.policy_key, cep.policy_version, cep.source_hash
-			FROM activity_trait_projection atp
-			JOIN target_course_eligibility_projection cep
-			  ON cep.activity_trait_bucket_key = atp.activity_trait_bucket_key
-			WHERE cep.target_kind = 'segment'
-			  AND cep.target_id = $3
-			  AND cep.target_version_id = $4
-			  AND cep.match_allowed
-			  AND atp.sport_type = CASE
-				WHEN lower(trim(COALESCE(a.sport_type, ''))) IN ('', 'unknown') THEN 'generic'
-				ELSE lower(trim(a.sport_type))
-			  END
-			  AND atp.sub_type = CASE
-				WHEN lower(trim(COALESCE(a.sub_type, ''))) IN ('', 'generic') THEN '_'
-				ELSE lower(trim(a.sub_type))
-			  END
-			  AND atp.is_indoor = COALESCE(a.is_indoor, false)
-			  AND atp.is_virtual = COALESCE(a.is_virtual, false)
-			  AND atp.is_electric = COALESCE(a.is_electric, false)
-			ORDER BY cep.policy_version DESC
-			LIMIT 1
-		) eligibility ON true
 		WHERE a.id = $2 AND a.user_id = $13
 		ON CONFLICT DO NOTHING
 	`, effortID, activityID, osm.SegmentID, osm.SegmentVersionID,
 		startedAt, durationS, distanceM, ascentM, isReverse,
-		isLiftSegmentMatch, isMethodAOnly, isCableHoldMerge, userID)
+		isLiftSegmentMatch, isMethodAOnly, isCableHoldMerge, userID, eligibility.BucketKey, eligibility.PolicyKey, eligibility.PolicyVersion, eligibility.SourceHashes[osm.SegmentVersionID])
 	if err != nil {
 		return "", fmt.Errorf("insert: %w", err)
 	}
@@ -1111,6 +1106,7 @@ func insertStage3SegmentEffortsBatched(
 	db *database.DB,
 	tx pgx.Tx,
 	userID, activityID string,
+	eligibility database.LiftEligibility,
 	osmCandidates []lifts.OSMLiftCandidate,
 	plans []lifts.Stage3PlanEntry,
 ) (int, error) {
@@ -1205,42 +1201,19 @@ func insertStage3SegmentEffortsBatched(
 			u.started_at, u.elapsed_time_s, u.distance_m, u.elevation_gain_m,
 			u.is_reverse, a.sport_type, COALESCE(NULLIF(a.sub_type, ''), 'generic'), false,
 			true, u.is_method_a_only, false,
-			eligibility.activity_trait_bucket_key, eligibility.policy_key, eligibility.policy_version, eligibility.source_hash
+			NULLIF($12::text,''), $13, $14, NULLIF(u.source_hash,'')
 		FROM UNNEST(
 			$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[],
 			$5::timestamptz[], $6::int[], $7::float8[], $8::float8[],
-			$9::bool[], $10::bool[]
+			$9::bool[], $10::bool[], $15::text[]
 		) AS u(id, activity_id, segment_id, segment_version_id,
 		       started_at, elapsed_time_s, distance_m, elevation_gain_m,
-		       is_reverse, is_method_a_only)
+		       is_reverse, is_method_a_only, source_hash)
 		JOIN activities a ON a.id = u.activity_id AND a.user_id = $11
-		LEFT JOIN LATERAL (
-			SELECT cep.activity_trait_bucket_key, cep.policy_key, cep.policy_version, cep.source_hash
-			FROM activity_trait_projection atp
-			JOIN target_course_eligibility_projection cep
-			  ON cep.activity_trait_bucket_key = atp.activity_trait_bucket_key
-			WHERE cep.target_kind = 'segment'
-			  AND cep.target_id = u.segment_id
-			  AND cep.target_version_id = u.segment_version_id
-			  AND cep.match_allowed
-			  AND atp.sport_type = CASE
-				WHEN lower(trim(COALESCE(a.sport_type, ''))) IN ('', 'unknown') THEN 'generic'
-				ELSE lower(trim(a.sport_type))
-			  END
-			  AND atp.sub_type = CASE
-				WHEN lower(trim(COALESCE(a.sub_type, ''))) IN ('', 'generic') THEN '_'
-				ELSE lower(trim(a.sub_type))
-			  END
-			  AND atp.is_indoor = COALESCE(a.is_indoor, false)
-			  AND atp.is_virtual = COALESCE(a.is_virtual, false)
-			  AND atp.is_electric = COALESCE(a.is_electric, false)
-			ORDER BY cep.policy_version DESC
-			LIMIT 1
-		) eligibility ON true
 		ON CONFLICT DO NOTHING
 	`, ids, activityIDs, segIDs, svIDs,
 		startedAts, durationSs, distanceMs, ascentMs,
-		isReverses, isMethodAOnlys, userID)
+		isReverses, isMethodAOnlys, userID, eligibility.BucketKey, eligibility.PolicyKey, eligibility.PolicyVersion, eligibility.HashesFor(svIDs))
 	if err != nil {
 		return 0, fmt.Errorf("stage3 batch segment_efforts insert: %w", err)
 	}

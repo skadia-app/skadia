@@ -340,7 +340,6 @@ func writeCheckpointSegmentGeoJSON(w io.Writer, seg *model.Segment, meta *databa
 			props["source_validity_basis"] = meta.ValidityBasis
 			props["source_eligibility_policy_key"] = meta.EligibilityPolicyKey
 			props["source_eligibility_policy_version"] = meta.EligibilityPolicyVersion
-			props["source_eligibility_source_hash"] = meta.EligibilitySourceHash
 		}
 		if control.Label != "" {
 			props["label"] = control.Label

@@ -110,15 +110,70 @@ type CheckpointCandidateSegment struct {
 	Controls []model.CheckpointControl
 }
 
-// GetSpatialCandidateSegments returns segments whose active version passes
-// within trackNearDistanceM of the activity track, filtered by the course
-// eligibility projection. The activity's grown box is computed once and
-// probes the segment track index; the exact geodesic check runs only on
-// segments whose box overlaps it. Track, type and direction are those of the
-// version valid at activityDate, not those of today. Lifts imported from map data are
-// left out: only the lift detection stores their efforts.
+type candidateSearch struct {
+	prefix, from, exact, track string
+}
+
+// Track, type and direction come from the version valid on the activity date.
+// Both passes apply the same visibility and validity checks. Only the exact
+// pass fetches geometries. Discard its result if the version no longer accepts
+// the activity. StoreSegmentMatch also detects newly eligible versions.
+func (search candidateSearch) candidates(ctx context.Context, q Querier, scope SegmentMatchScope, key string, at time.Time) ([]CandidateSegment, error) {
+	args := []any{scope.ActivityID, scope.UserID, at, scope.SegmentIDs, scope.IncludeHidden}
+	query := search.prefix + " SELECT " + courseRuleColumns + search.from
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read nearby segment rules: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var r courseRule
+		if err := rows.Scan(r.fields()...); err != nil {
+			return nil, err
+		}
+		if r.decode(ctx) && sport.CourseMatchesBucket(r.CourseEligibilityInput, key) {
+			ids = append(ids, r.TargetVersionID)
+		}
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	query = search.prefix + " SELECT " + courseRuleColumns + ", COALESCE(s.distance_m,0), " + search.track + search.from +
+		" AND sv.id = ANY($6::uuid[]) " + search.exact + " ORDER BY s.id"
+	rows, err = q.Query(ctx, query, append(args, ids)...)
+	if err != nil {
+		return nil, fmt.Errorf("read matching versions: %w", err)
+	}
+	defer rows.Close()
+	var candidates []CandidateSegment
+	for rows.Next() {
+		var r courseRule
+		var c CandidateSegment
+		if err := rows.Scan(append(r.fields(), &c.DistanceM, &c.TrackWKB)...); err != nil {
+			return nil, err
+		}
+		if !r.decode(ctx) {
+			continue
+		}
+		decision := sport.CourseEligibilityForBucket(r.CourseEligibilityInput, key)
+		if !decision.MatchAllowed {
+			continue
+		}
+		c.SegmentID, c.VersionID = r.TargetID, r.TargetVersionID
+		c.SegmentType, c.SportGroup, c.Bidirectional = r.SegmentType, r.SportGroup, r.Bidirectional
+		c.ActivityTraitBucketKey, c.EligibilitySourceHash = key, decision.SourceHash
+		c.RankAllowed, c.CompletionAllowed = decision.RankAllowed, true
+		candidates = append(candidates, c)
+	}
+	return candidates, rows.Err()
+}
+
+// GetSpatialCandidateSegments checks the boxes before the geodesic distance.
+// Only lift detection stores efforts on lifts imported from map data.
 func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
-	query := `
+	search := candidateSearch{
+		prefix: `
 		WITH near AS MATERIALIZED (
 			SELECT g.track_full, g.box, ` + segmentNearWrappedBoxSQL("g.box") + ` AS wrapped_box
 			FROM (
@@ -130,50 +185,23 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 			SELECT DISTINCT v.segment_id
 			FROM near JOIN segment_versions v
 			  ON ` + segmentNearBoxesSQL("v.track", "near.box", "near.wrapped_box") + `
-			WHERE $5::uuid[] IS NULL OR v.segment_id = ANY($5)
+			WHERE $4::uuid[] IS NULL OR v.segment_id = ANY($4)
 		)
-		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
-		       sv.eligibility_segment_type,
-		       ST_AsBinary(sv.track), sv.eligibility_bidirectional,
-		       cep.activity_trait_bucket_key, cep.rank_allowed,
-		       cep.completion_allowed, cep.source_hash
-		FROM near_segment ns
-		JOIN segments s ON s.id = ns.segment_id
-		` + activeCourseGPSV1VersionLateral("JOIN", "s.id", "$4", "id, track, eligibility_segment_type, eligibility_bidirectional") + `
-		JOIN target_course_eligibility_projection cep
-		  ON cep.target_kind = 'segment'
-		 AND cep.target_id = s.id
-		 AND cep.target_version_id = sv.id
-		 AND cep.activity_trait_bucket_key = $3
-		 AND cep.match_allowed = true
+`,
+		from: `
+		FROM near_segment ns JOIN segments s ON s.id = ns.segment_id
+		` + activeCourseGPSV1VersionLateral("JOIN", "s.id", "$3", "*") + `
 		CROSS JOIN near
-		WHERE ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
+		WHERE ($5 OR ` + matchableSegmentSQL("s", "$2") + `)
 		  AND NOT ` + ImportedLiftSQL("s") + `
 		  AND sv.track IS NOT NULL
-		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
-		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(trackNearDistanceM) + `)
-		ORDER BY s.id`
-	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
-	if err != nil {
-		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
+		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box"),
+		track: "ST_AsBinary(sv.track)",
+		// The scalar subquery converts the single activity track once, even
+		// when many versions need the exact distance check.
+		exact: fmt.Sprintf(" AND ST_DWithin((SELECT track_full::geography FROM near), sv.track::geography, %d)", trackNearDistanceM),
 	}
-	defer rows.Close()
-
-	var result []CandidateSegment
-	for rows.Next() {
-		var c CandidateSegment
-		if err := rows.Scan(&c.SegmentID, &c.VersionID, &c.SportGroup, &c.DistanceM,
-			&c.SegmentType, &c.TrackWKB, &c.Bidirectional,
-			&c.ActivityTraitBucketKey, &c.RankAllowed, &c.CompletionAllowed,
-			&c.EligibilitySourceHash); err != nil {
-			return nil, fmt.Errorf("scan candidate segment: %w", err)
-		}
-		result = append(result, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
-	}
-	return result, nil
+	return search.candidates(ctx, q, scope, activityTraitBucketKey, activityDate)
 }
 
 func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate CandidateSegment) {
@@ -187,25 +215,18 @@ func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate Candida
 // GetCheckpointCandidateSegments returns the checkpoint courses whose required
 // controls all lie on the activity track.
 func GetCheckpointCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CheckpointCandidateSegment, error) {
-	query := `
-		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
-		       s.segment_type, s.bidirectional,
-		       cep.activity_trait_bucket_key, cep.rank_allowed,
-		       cep.completion_allowed, cep.source_hash
+	search := candidateSearch{
+		from: `
 		FROM segments s
-		` + activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "$4", "id") + `
+		` + activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "$3", "*") + `
 		JOIN checkpoint_course_projection cp ON cp.segment_id = s.id AND cp.active_segment_version_id = sv.id
-		JOIN target_course_eligibility_projection cep
-		  ON cep.target_kind = 'segment'
-		 AND cep.target_id = s.id
-		 AND cep.target_version_id = sv.id
-		 AND cep.activity_trait_bucket_key = $3
-		 AND cep.match_allowed = true
 		JOIN activity_tracks at ON at.activity_id = $1
 		WHERE s.course_kind = 'checkpoint_sequence'
-		  AND ($5::uuid[] IS NULL OR s.id = ANY($5))
-		  AND ($6 OR ` + matchableSegmentSQL("s", "$2") + `)
-		  AND at.track_full IS NOT NULL
+		  AND ($4::uuid[] IS NULL OR s.id = ANY($4))
+		  AND ($5 OR ` + matchableSegmentSQL("s", "$2") + `)
+		  AND at.track_full IS NOT NULL`,
+		track: "NULL::bytea",
+		exact: `
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM course_version_controls c
@@ -226,28 +247,17 @@ func GetCheckpointCandidateSegments(ctx context.Context, q Querier, scope Segmen
 		            )
 		        )
 		  )
-		ORDER BY s.id`
-	rows, err := q.Query(ctx, query, scope.ActivityID, scope.UserID, activityTraitBucketKey, activityDate, scope.SegmentIDs, scope.IncludeHidden)
-	if err != nil {
-		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
+`,
 	}
-	defer rows.Close()
-
-	var result []CheckpointCandidateSegment
-	var versionIDs []string
-	for rows.Next() {
-		var c CheckpointCandidateSegment
-		if err := rows.Scan(&c.SegmentID, &c.VersionID, &c.SportGroup, &c.DistanceM,
-			&c.SegmentType, &c.Bidirectional,
-			&c.ActivityTraitBucketKey, &c.RankAllowed, &c.CompletionAllowed,
-			&c.EligibilitySourceHash); err != nil {
-			return nil, fmt.Errorf("scan checkpoint candidate segment: %w", err)
-		}
-		result = append(result, c)
-		versionIDs = append(versionIDs, c.VersionID)
+	candidates, err := search.candidates(ctx, q, scope, activityTraitBucketKey, activityDate)
+	if err != nil || len(candidates) == 0 {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
+	result := make([]CheckpointCandidateSegment, len(candidates))
+	versionIDs := make([]string, len(candidates))
+	for i, c := range candidates {
+		result[i].CandidateSegment = c
+		versionIDs[i] = c.VersionID
 	}
 	controlsByVersionID, err := getCheckpointControlsByVersionIDs(ctx, q, versionIDs)
 	if err != nil {

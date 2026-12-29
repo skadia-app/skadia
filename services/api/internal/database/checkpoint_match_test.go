@@ -382,6 +382,12 @@ func TestGetCheckpointCandidateSegmentsBatchLoadsControls(t *testing.T) {
 			t.Fatalf("candidate %s controls = %d, want 2", candidate.SegmentID, len(candidate.Controls))
 		}
 	}
+	for _, c := range candidates {
+		_, count, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{SegmentID: c.SegmentID, Audience: SegmentUser(userID), OperationID: uuid.NewString()}, "test", nil)
+		if err != nil || count != 1 || c.EligibilitySourceHash == "" {
+			t.Fatalf("checkpoint %s: %d activities, hash %q, %v", c.SegmentID, count, c.EligibilitySourceHash, err)
+		}
+	}
 	if got := counter.controlSelects.Load(); got != 1 {
 		t.Fatalf("checkpoint control SELECTs = %d, want 1", got)
 	}
