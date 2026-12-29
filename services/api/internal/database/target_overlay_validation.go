@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,4 +132,43 @@ func rawOrDefault(raw json.RawMessage, fallback string) json.RawMessage {
 		return json.RawMessage(fallback)
 	}
 	return raw
+}
+
+func validatePinnedCourseVersion(ctx context.Context, q Querier, targetKind string, targetID *string, targetVersionID *string) error {
+	if strings.TrimSpace(targetKind) != "course" || targetID == nil {
+		return nil
+	}
+	return validateTargetOverlayVersion(ctx, q, "course", strings.TrimSpace(*targetID), targetVersionID)
+}
+
+func validateTargetOverlayVersion(ctx context.Context, q Querier, subjectKind, subjectID string, targetVersionID *string) error {
+	if targetVersionID == nil || strings.TrimSpace(*targetVersionID) == "" {
+		return nil
+	}
+	switch strings.TrimSpace(subjectKind) {
+	case "course":
+		exists, err := segmentVersionBelongs(ctx, q, subjectID, *targetVersionID)
+		if err != nil {
+			return fmt.Errorf("validate target overlay course version: %w", err)
+		}
+		if !exists {
+			return ErrTargetNotFound
+		}
+	case "route_publication":
+		var exists bool
+		if err := q.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM route_course_publications
+				WHERE id = $1 AND course_segment_version_id = $2 AND retired_at IS NULL
+			)
+		`, subjectID, *targetVersionID).Scan(&exists); err != nil {
+			return fmt.Errorf("validate target overlay route publication version: %w", err)
+		}
+		if !exists {
+			return ErrTargetNotFound
+		}
+	default:
+		return fmt.Errorf("%w: target_version_id is only valid for course and route publication overlays", ErrTargetOverlayValidation)
+	}
+	return nil
 }
