@@ -24,6 +24,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -101,7 +102,7 @@ func TestRunImportProgressMergesImportProgressWithoutReplacingArtifact(t *testin
 		shutdownCtx:   ctx,
 	}
 
-	h.runImportJob(jobID, userID, zipPath)
+	h.runImportJob(ctx, jobID, userID, zipPath)
 
 	var metadata []byte
 	if err := pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id = $1`, jobID).Scan(&metadata); err != nil {
@@ -159,7 +160,7 @@ func TestSingleZipImportOpensArtifactSourceForS3Backend(t *testing.T) {
 		shutdownCtx:   ctx,
 	}
 
-	h.runImportJob(jobID, userID, zipPath)
+	h.runImportJob(ctx, jobID, userID, zipPath)
 
 	if !store.openReaderAtCalled.Load() {
 		t.Fatal("single ZIP import did not open artifact through OpenReaderAt")
@@ -180,7 +181,7 @@ func TestCompletedImportDeletesStagedArtifact(t *testing.T) {
 		shutdownCtx:   ctx,
 	}
 
-	h.runImportJob(jobID, userID, zipPath)
+	h.runImportJob(ctx, jobID, userID, zipPath)
 
 	stat, err := store.Stat(ctx, artifact.Objects[0])
 	if err != nil {

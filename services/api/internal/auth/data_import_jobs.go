@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
-func (h *Handler) insertSingleImportUploadJob(ctx context.Context, jobID, userID string, reservedBytes int64, expiresAt time.Time) error {
+func (h *Handler) insertImportUploadJob(ctx context.Context, jobID, userID string, metadata []byte, reservedBytes int64, expiresAt time.Time) error {
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -23,19 +25,28 @@ func (h *Handler) insertSingleImportUploadJob(ctx context.Context, jobID, userID
 	if err := lockGDPRTransferAdmission(ctx, tx); err != nil {
 		return err
 	}
+	// Unbound installations still count in the INSERT's own snapshot.
+	var uploads *int
+	if h.DB.Accounts.Enabled() {
+		count, err := transferCount(ctx, tx, "data_import", true)
+		if err != nil {
+			return err
+		}
+		uploads = &count
+	}
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, metadata)
-		SELECT $1, 'data_import', $2, 'uploading', NOW(), NOW(), '{}'::jsonb
+		SELECT $1, 'data_import', $2, 'uploading', NOW(), NOW(), $3::jsonb
 		WHERE NOT EXISTS (
 			SELECT 1 FROM background_jobs
 			WHERE user_id = $2
 			  AND job_type IN ('gdpr_export', 'data_import')
 			  AND status IN ('uploading', 'queued', 'running')
 		)
-		AND (SELECT COUNT(*) FROM background_jobs
+		AND COALESCE($4::bigint, (SELECT COUNT(*) FROM background_jobs
 		     WHERE job_type = 'data_import'
-		     AND status IN ('uploading', 'queued', 'running')) < 2
-		RETURNING true`, jobID, userID).Scan(new(bool)); err != nil {
+		     AND status IN ('uploading', 'queued', 'running'))) < 2
+		RETURNING true`, jobID, userID, metadata, uploads).Scan(new(bool)); err != nil {
 		return err
 	}
 	if err := h.reserveGDPRArtifactCapacityTx(ctx, tx, gdprArtifactCapacityRequest{
@@ -60,8 +71,16 @@ func (h *Handler) markImportJobFailed(ctx context.Context, jobID, code string) e
 }
 
 // runImportJob transitions the job to running, executes the import, and updates status on completion.
-func (h *Handler) runImportJob(jobID, userID, zipPath string) {
-	ctx := h.shutdownCtx
+func (h *Handler) runImportJob(parent context.Context, jobID, userID, zipPath string) {
+	h.runAcceptedImport(parent, jobID, userID, zipPath, "queued")
+}
+
+func (h *Handler) runAcceptedImport(parent context.Context, jobID, userID, zipPath, status string) {
+	ctx, err := h.transferWork(dbaccount.InheritWork(h.shutdownCtx, parent), jobID, "data_import", userID, status)
+	if err != nil {
+		slog.Error("data import job: resolve work", "job_id", jobID, "error", err)
+		return
+	}
 
 	// Transition to running.
 	if _, err := h.DB.Pool.Exec(ctx,
@@ -77,6 +96,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		MaxStorageBytes: h.Config.MaxUserStorageBytes,
 	}
 	engine := &dataimport.Engine{
+		Accounts:      h.DB.Accounts,
 		DB:            h.DB.Pool,
 		SettingsStore: h.Settings,
 		Config:        engineCfg,
@@ -87,7 +107,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		engine.ShadowFS = h.ShadowFS
 	}
 
-	src, artifact, legacyPath, err := h.openImportJobSource(ctx, jobID, zipPath)
+	src, artifact, legacyPath, err := h.openImportJobSource(ctx, jobID, userID, zipPath)
 	if err != nil {
 		slog.Error("data import job: open source failed", "job_id", jobID, "error", err)
 		if _, dbErr := h.DB.Pool.Exec(ctx,
@@ -100,7 +120,7 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 	}
 	defer src.Close()
 	if artifact != nil && h.ArtifactStore != nil {
-		defer h.finishImportCleanup(jobID, userID)
+		defer h.finishImportCleanup(ctx, jobID, userID)
 	} else if legacyPath != "" {
 		defer os.Remove(legacyPath)
 	}
@@ -216,7 +236,7 @@ func dataImportJobPhaseName(ev dataimport.ProgressEvent) *string {
 	return &key
 }
 
-func (h *Handler) openImportJobSource(ctx context.Context, jobID, fallbackPath string) (dataimport.Source, *gdprartifacts.Artifact, string, error) {
+func (h *Handler) openImportJobSource(ctx context.Context, jobID, userID, fallbackPath string) (dataimport.Source, *gdprartifacts.Artifact, string, error) {
 	var metadata []byte
 	if err := h.DB.Pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id = $1`, jobID).Scan(&metadata); err != nil {
 		return nil, nil, "", fmt.Errorf("load job metadata: %w", err)
@@ -225,39 +245,42 @@ func (h *Handler) openImportJobSource(ctx context.Context, jobID, fallbackPath s
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("decode job metadata: %w", err)
 	}
-	if meta.Artifact != nil {
-		if h.ArtifactStore == nil {
-			return nil, nil, "", fmt.Errorf("artifact store not configured")
+	if meta.Artifact == nil {
+		path := meta.LegacyFilePath
+		if path == "" {
+			path = fallbackPath
 		}
-		if meta.Artifact.Format == gdprartifacts.ArtifactFormatMultipart {
-			src, err := dataimport.NewArtifactMultiPartSource(ctx, h.ArtifactStore, *meta.Artifact)
-			if err != nil {
-				return nil, nil, "", err
-			}
-			return src, meta.Artifact, "", nil
+		if path == "" {
+			return nil, nil, "", fmt.Errorf("import source missing")
 		}
-		if meta.Artifact.Format != gdprartifacts.ArtifactFormatSingleZIP {
-			return nil, nil, "", fmt.Errorf("unsupported import artifact format %q", meta.Artifact.Format)
+		src, err := dataimport.OpenSource(path)
+		if err != nil {
+			return nil, nil, "", err
 		}
-		if len(meta.Artifact.Objects) != 1 {
-			return nil, nil, "", fmt.Errorf("single import artifact has %d objects", len(meta.Artifact.Objects))
-		}
-		src, err := dataimport.NewArtifactZipSource(ctx, h.ArtifactStore, meta.Artifact.Objects[0])
+		return src, nil, path, nil
+	}
+	if err := h.checkTransferObjects(userID, jobID, "import", meta.Artifact.Objects); err != nil {
+		return nil, nil, "", err
+	}
+	if h.ArtifactStore == nil {
+		return nil, nil, "", fmt.Errorf("artifact store not configured")
+	}
+	if meta.Artifact.Format == gdprartifacts.ArtifactFormatMultipart {
+		src, err := dataimport.NewArtifactMultiPartSource(ctx, h.ArtifactStore, *meta.Artifact)
 		if err != nil {
 			return nil, nil, "", err
 		}
 		return src, meta.Artifact, "", nil
 	}
-	path := meta.LegacyFilePath
-	if path == "" {
-		path = fallbackPath
+	if meta.Artifact.Format != gdprartifacts.ArtifactFormatSingleZIP {
+		return nil, nil, "", fmt.Errorf("unsupported import artifact format %q", meta.Artifact.Format)
 	}
-	if path == "" {
-		return nil, nil, "", fmt.Errorf("import source missing")
+	if len(meta.Artifact.Objects) != 1 {
+		return nil, nil, "", fmt.Errorf("single import artifact has %d objects", len(meta.Artifact.Objects))
 	}
-	src, err := dataimport.OpenSource(path)
+	src, err := dataimport.NewArtifactZipSource(ctx, h.ArtifactStore, meta.Artifact.Objects[0])
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return src, nil, path, nil
+	return src, meta.Artifact, "", nil
 }

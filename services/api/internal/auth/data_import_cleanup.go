@@ -115,8 +115,8 @@ func (h *Handler) releaseImportFiles(ctx context.Context, jobID, userID string) 
 	return nil
 }
 
-func (h *Handler) finishImportCleanup(jobID, userID string) {
-	if err := h.releaseImportFiles(context.Background(), jobID, userID); err != nil {
+func (h *Handler) finishImportCleanup(ctx context.Context, jobID, userID string) {
+	if err := h.releaseImportFiles(context.WithoutCancel(ctx), jobID, userID); err != nil {
 		slog.Warn("import cleanup pending", "job_id", jobID, "reason", err)
 	}
 }

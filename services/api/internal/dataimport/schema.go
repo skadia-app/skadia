@@ -15,18 +15,24 @@ type targetColumn struct {
 	HasDefault bool
 }
 
+// TransferColumns selects the columns of the relation the account can use.
+// Account views expose the columns of the base table, but do not describe
+// its defaults or nullability.
+const TransferColumns = `
+	FROM information_schema.columns c
+	JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || quote_ident($1::text))
+		AND a.attname=c.column_name
+	WHERE table_name=$1 AND table_schema=CASE
+		WHEN current_schema()='skadia_account' AND to_regclass('skadia_account.' || quote_ident($1::text)) IS NOT NULL
+		THEN 'skadia_account' ELSE 'public' END
+	ORDER BY ordinal_position`
+
 // introspectTarget reads column metadata for table from the target DB.
 // Columns are returned in ordinal_position order.
 func introspectTarget(ctx context.Context, pool *pgxpool.Pool, table string) ([]targetColumn, error) {
-	const q = `
-		SELECT column_name,
-		       udt_name,
-		       is_nullable = 'YES',
-		       column_default IS NOT NULL
-		FROM   information_schema.columns
-		WHERE  table_schema = 'public'
-		  AND  table_name   = $1
-		ORDER  BY ordinal_position`
+	const q = `SELECT column_name, udt_name,
+		CASE WHEN table_schema='public' THEN is_nullable='YES' ELSE NOT a.attnotnull END,
+		CASE WHEN table_schema='public' THEN column_default IS NOT NULL ELSE a.atthasdef END` + TransferColumns
 
 	rows, err := pool.Query(ctx, q, table)
 	if err != nil {

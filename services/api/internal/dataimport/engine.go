@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -28,6 +29,7 @@ type EngineConfig struct {
 
 // Engine orchestrates the GDPR data import.
 type Engine struct {
+	Accounts      *dbaccount.Switch
 	DB            *pgxpool.Pool
 	ShadowFS      shadowfs.ShadowFS
 	SettingsStore *settings.SettingsStore
@@ -115,7 +117,12 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 
 	// ── 2. Schema-migration check ────────────────────────────────────────────
-	currentMigration, err := migrate.CurrentVersion(ctx, e.DB)
+	var currentMigration int64
+	if e.Accounts.Enabled() {
+		currentMigration, err = migrate.ReadSchemaVersion(ctx, e.DB)
+	} else {
+		currentMigration, err = migrate.CurrentVersion(ctx, e.DB)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("RunImport: read schema_migrations: %w", err)
 	}

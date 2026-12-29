@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
@@ -186,26 +188,23 @@ func (h *Handler) checkGDPRArtifactCapacityTx(ctx context.Context, tx pgx.Tx, us
 			return gdprartifacts.CapacityError{Reason: "user_active_quota_exceeded"}
 		}
 	}
+	var quota int64
 	switch backend {
 	case "local":
-		if limit := h.Config.GDPRArtifactLocalQuotaBytes; limit > 0 {
-			active, err := activeArtifactBytes(ctx, tx, `backend = 'local'`)
-			if err != nil {
-				return err
-			}
-			if active+additionalBytes > limit {
-				return gdprartifacts.CapacityError{Reason: "local_quota_exceeded"}
-			}
-		}
+		quota = h.Config.GDPRArtifactLocalQuotaBytes
 	case "s3":
-		if limit := h.Config.GDPRArtifactS3QuotaBytes; limit > 0 {
-			active, err := activeArtifactBytes(ctx, tx, `backend = 's3'`)
-			if err != nil {
-				return err
+		quota = h.Config.GDPRArtifactS3QuotaBytes
+	}
+	if quota > 0 {
+		err := dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(part context.Context) error {
+			active, err := activeArtifactBytes(part, tx, "backend = $1", backend)
+			if err == nil && active+additionalBytes > quota {
+				return gdprartifacts.CapacityError{Reason: backend + "_quota_exceeded"}
 			}
-			if active+additionalBytes > limit {
-				return gdprartifacts.CapacityError{Reason: "s3_quota_exceeded"}
-			}
+			return err
+		})
+		if err != nil {
+			return err
 		}
 	}
 	if checkStore {

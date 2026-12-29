@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -56,48 +57,12 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	manifestReserveBytes := expectedBytes + int64(len(metadata)) + (1 << 20)
-	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		slog.Error("multipart import: begin create tx failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
-	}
-	defer tx.Rollback(ctx)
-	if err := lockGDPRTransferAdmission(ctx, tx); err != nil {
-		slog.Error("multipart import: admission lock failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
-	}
-	err = tx.QueryRow(ctx, `
-		INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, metadata)
-		SELECT $1, 'data_import', $2, 'uploading', NOW(), NOW(), $3::jsonb
-		WHERE NOT EXISTS (
-			SELECT 1 FROM background_jobs
-			WHERE user_id = $2
-			  AND job_type IN ('gdpr_export', 'data_import')
-			  AND status IN ('uploading', 'queued', 'running')
-		)
-		AND (SELECT COUNT(*) FROM background_jobs
-		     WHERE job_type = 'data_import'
-		     AND status IN ('uploading', 'queued', 'running')) < 2
-		RETURNING true`, jobID, userID, metadata).Scan(new(bool))
+	err = h.insertImportUploadJob(ctx, jobID, userID, metadata, manifestReserveBytes, expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteJSONNoCache(w, http.StatusTooManyRequests, map[string]string{"error": "import_already_running"})
 		return
 	}
 	if err != nil {
-		slog.Error("multipart import: create session failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
-	}
-	if err := h.reserveGDPRArtifactCapacityTx(ctx, tx, gdprArtifactCapacityRequest{
-		JobID:         jobID,
-		UserID:        userID,
-		Backend:       h.gdprArtifactBackendName(),
-		Kind:          "import",
-		ReservedBytes: manifestReserveBytes,
-		ExpiresAt:     expiresAt,
-	}); err != nil {
 		if isArtifactCapacityError(err) {
 			httputil.WriteJSONNoCache(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "artifact_quota_exceeded"})
 			return
@@ -106,12 +71,6 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
-	if err := tx.Commit(ctx); err != nil {
-		slog.Error("multipart import: commit create tx failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
-	}
-
 	manifest.Parts = make([]dataimport.ManifestPart, 0, len(parts))
 	for _, part := range parts {
 		manifest.Parts = append(manifest.Parts, dataimport.ManifestPart{
@@ -130,7 +89,7 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		slog.Error("multipart import: write manifest artifact failed", "error", err)
 		_ = h.markImportJobFailed(ctx, jobID, "manifest_write_failed")
-		h.finishImportCleanup(jobID, userID)
+		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
@@ -138,7 +97,7 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	if err := h.storeImportUploadMetadata(ctx, jobID, metadata, upload, nil); err != nil {
 		slog.Error("multipart import: store manifest metadata failed", "error", err)
 		_ = h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
-		h.finishImportCleanup(jobID, userID)
+		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
@@ -162,6 +121,10 @@ func (h *Handler) DataImportMultipartStart(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	artifact := artifactFromImportUpload(upload)
+	if err := h.checkTransferObjects(userID, jobID, "import", artifact.Objects); err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "invalid_artifact"})
+		return
+	}
 	if src, err := dataimport.NewArtifactMultiPartSource(ctx, h.ArtifactStore, artifact); err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "invalid_artifact"})
 		return
@@ -188,11 +151,8 @@ func (h *Handler) DataImportMultipartStart(w http.ResponseWriter, r *http.Reques
 		httputil.WriteJSONNoCache(w, http.StatusTooManyRequests, map[string]string{"error": "import_already_running"})
 		return
 	}
-	var runningImports int
-	if err := tx.QueryRow(ctx, `
-		SELECT COUNT(*) FROM background_jobs
-		WHERE job_type = 'data_import'
-		  AND status IN ('queued', 'running')`).Scan(&runningImports); err != nil || runningImports >= 2 {
+	runningImports, err := transferCount(ctx, tx, "data_import", false)
+	if err != nil || runningImports >= 2 {
 		httputil.WriteJSONNoCache(w, http.StatusTooManyRequests, map[string]string{"error": "import_already_running"})
 		return
 	}
@@ -216,7 +176,7 @@ func (h *Handler) DataImportMultipartStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_ = h.DB.LogAuthEventStrict(ctx, userID, "data_import_multipart_started", middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID})
-	go h.runImportJob(jobID, userID, "")
+	go h.runAcceptedImport(ctx, jobID, userID, "", "running")
 	httputil.WriteJSONNoCache(w, http.StatusAccepted, map[string]any{"job_id": jobID, "status": "running"})
 }
 

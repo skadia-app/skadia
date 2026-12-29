@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
@@ -743,7 +744,7 @@ func setImportUserRLS(ctx context.Context, tx pgx.Tx, userID string) error {
 	if strings.TrimSpace(userID) == "" {
 		return fmt.Errorf("set import RLS context: userID is required")
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
 		return fmt.Errorf("set import RLS context: %w", err)
 	}
 	return nil

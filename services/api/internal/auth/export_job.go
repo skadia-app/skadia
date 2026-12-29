@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
@@ -54,10 +55,15 @@ func wrapUnpublishedExportCleanupError(err, cleanupErr error) error {
 // runExportJob exclusively claims a queued export job, executes the export,
 // and marks it failed on error.
 func (h *Handler) runExportJob(ctx context.Context, jobID, userID string) {
+	ctx, err := h.transferWork(ctx, jobID, "gdpr_export", userID, "queued")
+	if err != nil {
+		slog.Error("gdpr export job: resolve work", "job_id", jobID, "error", err)
+		return
+	}
 	claimed, err := h.DB.ClaimOwnedBackgroundJobForRun(ctx, jobID, userID, "gdpr_export")
 	if err != nil {
 		slog.Error("gdpr export job: claim queued job failed", "job_id", jobID, "user_id", userID, "error", err)
-		h.failQueuedExportJobAfterClaimError(ctx, jobID, userID, err)
+		h.failTransferStart(ctx, jobID, "gdpr_export", userID, "queued", err)
 		return
 	}
 	if !claimed {
@@ -77,36 +83,11 @@ func (h *Handler) runExportJob(ctx context.Context, jobID, userID string) {
 	}
 }
 
-func (h *Handler) failQueuedExportJobAfterClaimError(ctx context.Context, jobID, userID string, claimErr error) {
-	tag, failErr := h.DB.Pool.Exec(ctx,
-		`UPDATE background_jobs
-		 SET status = 'failed',
-		     error = $3,
-		     finished_at = COALESCE(finished_at, NOW()),
-		     updated_at = NOW()
-		 WHERE id = $1::uuid
-		   AND user_id = $2
-		   AND job_type = 'gdpr_export'
-		   AND status = 'queued'
-		   AND task_key IS NULL`,
-		jobID, userID, publicerr.Text(claimErr))
-	if failErr != nil {
-		slog.Error("gdpr export job: mark queued job failed after claim error failed", "job_id", jobID, "user_id", userID, "error", failErr)
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		return
-	}
-	if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID, false); capacityErr != nil {
-		slog.Warn("gdpr export job: finalize artifact reservation after claim error failed", "job_id", jobID, "user_id", userID, "error", capacityErr)
-	}
-}
-
 func (h *Handler) failExportJobAfterError(ctx context.Context, jobID, userID string, jobErr error) {
 	_, cleanupPending := errors.AsType[*unpublishedExportCleanupError](jobErr)
 	if cleanupPending {
 		prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}
-		if markErr := h.markExportArtifactCleanupPending(context.Background(), jobID, userID, prefix); markErr != nil {
+		if markErr := h.markExportArtifactCleanupPending(context.WithoutCancel(ctx), jobID, userID, prefix); markErr != nil {
 			slog.Warn("gdpr export job: persist pending export cleanup metadata failed", "job_id", jobID, "user_id", userID, "error", markErr)
 		}
 	}

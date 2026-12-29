@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
@@ -58,16 +59,9 @@ type exportTableError struct {
 }
 
 // introspectColumns returns the ordered list of columns for the given table
-// from information_schema.columns, restricted to the public schema.
+// as seen by the exporting account.
 func introspectColumns(ctx context.Context, q querier, table string) ([]columnInfo, error) {
-	rows, err := q.Query(ctx,
-		`SELECT column_name, udt_name
-		 FROM information_schema.columns
-		 WHERE table_schema = 'public'
-		   AND table_name = $1
-		 ORDER BY ordinal_position`,
-		table,
-	)
+	rows, err := q.Query(ctx, "SELECT column_name, udt_name"+dataimport.TransferColumns, table)
 	if err != nil {
 		return nil, fmt.Errorf("introspectColumns %q: %w", table, err)
 	}
