@@ -560,3 +560,50 @@ describe('useRoutePlanner reads the current state in actions', () => {
     expect(result.current.segments[0].elevation_profile?.length ?? 0).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('conflict actions belong to the editing session that offered them', () => {
+  const { reset, wrapper } = createCurrentStateFixture()
+  beforeEach(reset)
+
+  it.each(['pause', 'reopen', 'edit', 'current'])('checks the route and version before reload: %s', async action => {
+    const { updateRoute } = await import('@/api/routes')
+    const { getCachedETag, storeETagForPath, clearETagCache } = await import('@/api/client')
+    const { result, rerender } = renderHook((paused: boolean) => useRoutePlanner(paused), {
+      wrapper,
+      initialProps: false,
+    })
+    await waitFor(() => expect(result.current.capabilities).not.toBeNull())
+    const route = makeTestRoute({ version: 1 })
+    const path = `/routes/${route.id}`
+    storeETagForPath(path, '"1"')
+    try {
+      act(() => result.current.loadRoute(route))
+      const conflict = { status: 412, serverETag: '"2"', json: { ...route, version: 2 } }
+      vi.mocked(updateRoute).mockRejectedValueOnce(conflict)
+      await act(async () => {
+        await expect(result.current.profile.saveRouteAsync({})).rejects.toBe(conflict)
+      })
+      const reload = addToastMock.mock.calls.at(-1)![0].action.onClick
+      if (action === 'pause') rerender(true)
+      if (action === 'reopen') act(() => result.current.loadRoute(route))
+      if (action === 'edit') act(() => result.current.addWaypoint([47.3, 11.3]))
+      const { editSession, revision } = result.current
+      await act(async () => reload())
+      if (action === 'current') {
+        expect(getCachedETag(path)).toBe('"2"')
+        expect(result.current.loadedRoute?.version).toBe(2)
+        return
+      }
+      expect(getCachedETag(path)).toBe('"1"')
+      expect(result.current).toMatchObject({ editSession, revision, loadedRoute: { version: 1 } })
+      if (action === 'pause') {
+        rerender(false)
+        act(() => reload())
+        expect(getCachedETag(path)).toBe('"1"')
+        expect(result.current.editSession).toBe(editSession)
+      }
+    } finally {
+      clearETagCache()
+    }
+  })
+})

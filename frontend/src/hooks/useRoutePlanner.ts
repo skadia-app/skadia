@@ -27,7 +27,7 @@ export { deserializeRouteStats, mergeSegmentStatsForState, type RouteStats } fro
 
 type Scale = 'sac' | 'mtb' | 'vf'
 
-export function useRoutePlanner() {
+export function useRoutePlanner(paused = false) {
   const planner = usePlannerState()
   const { state, revision, getState, commit, patchCurrent, reset } = planner
   const capabilities = useCapabilities()
@@ -51,7 +51,7 @@ export function useRoutePlanner() {
   const waypoints = useWaypointEditing(planner)
   const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
-  const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
+  const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute, paused)
   const { segments, waypoints: places, savedProfile } = state
   const elevationProfile = useMemo(
     () => routeElevationProfile({ segments, waypoints: places, savedProfile }),

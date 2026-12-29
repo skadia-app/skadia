@@ -280,6 +280,14 @@ describe('Saving in the route planner', () => {
       expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument()
     })
 
+    it('withdraws the reload action when the route has been edited again', async () => {
+      await saveOutdated()
+      await act(async () => void fireEvent.click(saveButton()))
+      await screen.findByRole('button', { name: 'Neu laden' })
+      await removeWaypoint(1)
+      expect(screen.queryByRole('button', { name: 'Neu laden' })).not.toBeInTheDocument()
+    })
+
     it('saves the other version after loading it', async () => {
       const { server } = await saveOutdated()
       await act(async () => void fireEvent.click(saveButton()))

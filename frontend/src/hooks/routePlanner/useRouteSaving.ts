@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { refusalDetail, storeETagForPath } from '@/api/client'
@@ -51,14 +51,24 @@ interface SaveRequest {
 }
 
 export function useRouteSaving(
-  { state, getState, getRevision, patch }: Planner,
+  { state, getState, getRevision, revision: currentRevision, patch }: Planner,
   loadRoute: (route: PlannedRoute) => void,
+  paused: boolean,
 ) {
   const { t } = useTranslation()
-  const { addToast, clearGroup } = useToast()
+  const { addToast, clearGroup, removeToast } = useToast()
   const queryClient = useQueryClient()
 
   const { editSession } = state
+  // A dismissed toast can still have a queued click. Withdraw the action as well.
+  const conflict = useRef<{ revision: number; toast: ReturnType<typeof addToast> } | null>(null)
+  useLayoutEffect(() => {
+    const offer = conflict.current
+    if (!offer || (!paused && offer.revision === currentRevision)) return
+    conflict.current = null
+    if (typeof offer.toast === 'string') removeToast(offer.toast)
+    else offer.toast?.()
+  }, [paused, currentRevision, removeToast])
   useEffect(
     () => () => {
       clearGroup(SAVE_TOASTS)
@@ -103,6 +113,7 @@ export function useRouteSaving(
     // One after another: each saves on top of the version the one before has created.
     scope: { id: 'route-planner-save' },
     mutationFn: async ({ state: requested, overrides }: SaveRequest) => {
+      conflict.current = null
       clearGroup(SAVE_TOASTS)
       const route = routePayload(requested)
       if (!route) throw new MissingLineError()
@@ -132,7 +143,7 @@ export function useRouteSaving(
         addToast({ type: 'success', title: t('routePlanner.save.updated'), message: saved.name || undefined })
       }
     },
-    onError: (err, { state, overrides }) => {
+    onError: (err, { state, revision, overrides }) => {
       const report = (title: string, message: string) => reportError(state, title, message, overrides.name)
       if (err instanceof MissingLineError) {
         report(t('routePlanner.hook.routeCannotBeSaved'), t('routePlanner.hook.routeMissingGeometry'))
@@ -144,7 +155,8 @@ export function useRouteSaving(
         return
       }
       // Reloading would replace the route that is planned by now.
-      if (!isPlanned(state)) {
+      const canReload = () => isPlanned(state) && getRevision() === revision
+      if (paused || !canReload()) {
         report(t('routePlanner.save.saveFailed'), t('routePlanner.hook.routeChangedElsewhere'))
         return
       }
@@ -152,7 +164,7 @@ export function useRouteSaving(
       // Otherwise a retry could overwrite the other edit without warning.
       const { json: serverRoute, serverETag } = apiErr
       const routeId = savedIdOf(state)
-      addToast({
+      const toast = addToast({
         type: 'warning',
         title: t('routePlanner.hook.routeChangedElsewhere'),
         message: t('routePlanner.hook.routeChangedElsewhereMessage'),
@@ -161,11 +173,14 @@ export function useRouteSaving(
         action: {
           label: t('routePlanner.hook.reload'),
           onClick: () => {
+            if (!conflict.current || conflict.current.toast !== toast || !canReload()) return
+            conflict.current = null
             if (serverETag && routeId) storeETagForPath(`/routes/${routeId}`, serverETag)
             loadRoute(serverRoute)
           },
         },
       })
+      conflict.current = { revision, toast }
     },
   })
 

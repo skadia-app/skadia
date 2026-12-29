@@ -8,7 +8,7 @@ import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
-import { ROUTE_TOASTS, SAVE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
+import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
 import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
 import { boundsOfRange, positionAtDistance, routeLineOf } from '@/hooks/routePlanner/routeLine'
 import { ROUTING_PROFILES_QUERY_KEY } from '@/components/route-planner/usePlannerProfileChoices'
@@ -71,14 +71,14 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   // On a phone, upright or on its side, the open panel leaves little of the map.
   const roomBesidePanel = useMediaQuery('(min-width: 40rem) and (min-height: 30rem)', true)
 
-  const planner = useRoutePlanner()
+  const planner = useRoutePlanner(paused)
   const { addToast, removeToast, toasts } = useToast()
   const preT0HoverToastRef = useRef<symbol | null>(null)
   useLayoutEffect(() => {
     if (!paused) return
-    // Drop reload and migration actions, retaining unrelated notices and errors.
+    // Drop migration actions, retaining unrelated notices and errors.
     for (const toast of toasts) {
-      if (toast.action && (toast.group === SAVE_TOASTS || toast.group === ROUTE_TOASTS)) removeToast(toast.id)
+      if (toast.action && toast.group === ROUTE_TOASTS) removeToast(toast.id)
     }
     preT0HoverToastRef.current = null
   }, [paused, removeToast, toasts])
