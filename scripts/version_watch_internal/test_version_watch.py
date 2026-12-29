@@ -51,6 +51,7 @@ REQUIREMENTS = """\
 scikit-learn>=1.7.2,<1.8
 httpx==0.29.0
 onnxruntime==1.32.0
+onnxruntime-ep-webgpu==0.6.0
 example-package>=5.0.0,<6.0.0
 # a comment
 """
@@ -123,6 +124,11 @@ def python_answers():
     return {
         tags_url("library/python"): {
             "tags": ["3.12-slim", "3.13-slim", "3.14-slim", "3.15-slim", "3.16.0a1-slim"]
+        },
+        "https://pypi.org/pypi/onnxruntime-ep-webgpu/json": {
+            "releases": {
+                "0.6.0": [{"filename": "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl"}],
+            }
         },
         "https://pypi.org/pypi/onnxruntime/json": {
             "releases": {
@@ -469,6 +475,14 @@ class MLTests(RepoCase):
         releases["1.7.2"][-2]["yanked"] = False
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14,3.15")
+
+    def test_plugin_needs_a_compatible_linux_wheel(self):
+        answers = python_answers()
+        files = answers["https://pypi.org/pypi/onnxruntime-ep-webgpu/json"]["releases"]["0.6.0"]
+        files[0]["requires_python"] = "<3.14"
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertIn("no onnxruntime-ep-webgpu wheel", item.why)
+        self.assertEqual(item.signal, "3.15 ready=")
 
     def test_sklearn_candidate_selection(self):
         answers = python_answers()

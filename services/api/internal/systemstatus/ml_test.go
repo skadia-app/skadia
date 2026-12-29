@@ -80,3 +80,26 @@ func TestPhotoModelStatusDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphicsCardAndFallbackDoNotDegradeService(t *testing.T) {
+	check := func(model PhotoModelStatus, name, reason string) {
+		t.Helper()
+		got := SanitizeComponentStatus(MLStatusFromSnapshot(MLSnapshot{
+			Configured: true, Live: true, Ready: true, StatusAccessible: true, ImageModel: model,
+		}))
+		if got.State != StatusOK || got.Details["image_model"] != model.State ||
+			got.Details["image_model_name"] != name || got.Details["image_model_reason"] != reason {
+			t.Errorf("unexpected graphics status %+v for %+v", got, model)
+		}
+	}
+	const label = "AMD Test XL/XT [Example 1/2]"
+	check(PhotoModelStatus{State: "gpu", Name: label, Reason: "private"}, label, "")
+	check(PhotoModelStatus{State: "gpu", Name: "AMD Test 00000000-0000-0000-0000-000000000000"}, "", "")
+	check(PhotoModelStatus{State: "gpu", Name: "driver error"}, "", "")
+	check(PhotoModelStatus{State: "cpu", Name: label, Reason: "raw error"}, "", "unknown")
+	check(PhotoModelStatus{State: "idle"}, "", "")
+	for _, reason := range []string{"access", "check", "slow", "crash", "memory", "redelivery"} {
+		check(PhotoModelStatus{State: "cpu", Reason: reason}, "", reason)
+		check(PhotoModelStatus{State: "idle", Reason: reason}, "", reason)
+	}
+}

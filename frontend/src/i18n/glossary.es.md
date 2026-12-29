@@ -51,3 +51,4 @@
 - Origen de las métricas — open recording = Grabación abierta, combined = Combinada, selected at merge = Selección al fusionar, saved GPS source = Fuente GPS guardada.
 - Menú de ubicación — location tag = tag de ubicación, pointer coordinates = Coordenadas del puntero, map scale = Escala del mapa.
 - Regla (mapa) — ruler = regla, measurement = medición, measurement point = punto de medición, leg = tramo, straight line = línea recta, along paths = por caminos, bearing = rumbo, perimeter = perímetro, area (encerrada) = área, elevation profile = perfil de elevación.
+- Búsqueda de fotos — graphics card = tarjeta gráfica, graphics memory = memoria gráfica, retry = nuevo intento.

@@ -436,6 +436,11 @@ services:
         SKADIA_IMAGE_DIGEST: ${SKADIA_IMAGE_DIGEST:-}
     profiles: ["ml"]
     userns_mode: ${SKADIA_ML_USERNS_MODE:-}
+    # With no card, pass only an existing device and the image user's group.
+    devices:
+      - "${SKADIA_ML_GPU_DEVICE:-/dev/null}"
+    group_add:
+      - "${SKADIA_ML_GPU_GROUP:-10001}"
     user: ${SKADIA_CONTAINER_USER:-}
     environment:
       DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
@@ -468,6 +473,7 @@ services:
       S3_REGION: ${S3_REGION:-}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
       HF_HOME: /data/hf_cache
+      SKADIA_ML_GPU_DEVICE: ${SKADIA_ML_GPU_DEVICE:-}
     depends_on:
       postgres:
         condition: service_healthy

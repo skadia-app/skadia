@@ -2487,6 +2487,7 @@
         "text_model": "Text model",
         "states": {
           "cpu": "CPU",
+          "gpu": "Graphics card",
           "idle": "Idle",
           "loading": "Loading",
           "ready": "Ready",
@@ -2495,6 +2496,12 @@
           "unknown": "Unknown"
         },
         "reasons": {
+          "access": "Cannot access the graphics card",
+          "check": "Graphics card check failed",
+          "slow": "Graphics card too slow",
+          "crash": "Graphics card processing crashed",
+          "memory": "Not enough graphics memory",
+          "redelivery": "Retrying on the CPU",
           "connection": "No connection",
           "space": "Insufficient disk space",
           "storage": "Cannot access model files",

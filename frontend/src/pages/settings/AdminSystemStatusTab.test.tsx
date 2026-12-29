@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import AdminSystemStatusTab from './AdminSystemStatusTab'
 
 const mocks = vi.hoisted(() => ({
+  photoDetails: vi.fn(),
   downloadSystemStatusExport: vi.fn(),
   triggerBlobDownload: vi.fn(),
   addToast: vi.fn(),
@@ -70,9 +71,7 @@ vi.mock('@/api/systemStatus', () => ({
           version: 'v1',
           missing_role_count: '0',
           metrics_available: 'true',
-          image_model: 'failed',
-          image_model_reason: 'space',
-          text_model: 'ready',
+          ...(mocks.photoDetails() ?? { image_model: 'failed', image_model_reason: 'space', text_model: 'ready' }),
         },
         checked_at: '2026-05-17T10:00:00Z',
       },
@@ -200,6 +199,20 @@ describe('AdminSystemStatusTab', () => {
     expect(screen.getByText('Unbekanntes Feature')).toBeInTheDocument()
     expect(screen.getAllByText('Unbekannter Grund').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('button', { name: 'Diagnose exportieren' })).toBeInTheDocument()
+  })
+
+  it.each([
+    [{ image_model: 'gpu', image_model_name: 'Intel Example' }, 'Grafikkarte', 'Intel Example'],
+    [{ image_model: 'cpu', image_model_reason: 'memory' }, 'CPU', 'Zu wenig Grafikspeicher'],
+    [{ image_model: 'idle', image_model_reason: 'check' }, 'Ruht', 'Prüfung der Grafikkarte fehlgeschlagen'],
+    [{}, 'Unbekannt', 'Unbekannt'],
+  ] as const)('shows the image device and fallback from %o', async (details, device, explanation) => {
+    mocks.photoDetails.mockReturnValueOnce(details)
+    render(<AdminSystemStatusTab />, { wrapper })
+    const value = (await screen.findByText('Bildmodell')).nextElementSibling
+    expect(value).toHaveTextContent(device)
+    expect(value).toHaveTextContent(explanation)
+    expect(screen.queryByText('image_model_name')).not.toBeInTheDocument()
   })
 
   it('shows feedback when export fails', async () => {

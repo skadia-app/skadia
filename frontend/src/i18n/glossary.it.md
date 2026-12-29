@@ -51,3 +51,4 @@
 - Origine delle metriche — open recording = Registrazione aperta, combined = Combinata, selected at merge = Scelta al momento della fusione, saved GPS source = Fonte GPS salvata.
 - Menu del luogo — location tag = tag di luogo, pointer coordinates = Coordinate del puntatore, map scale = Scala della mappa.
 - Righello (mappa) — ruler = righello, measurement = misurazione, measurement point = punto di misurazione, leg = tratto, straight line = linea d’aria, along paths = lungo i percorsi, bearing = direzione, perimeter = perimetro, area (delimitata) = area, elevation profile = profilo altimetrico.
+- Ricerca di foto — graphics card = scheda grafica, graphics memory = memoria grafica, retry = nuovo tentativo.

@@ -2487,6 +2487,7 @@
         "text_model": "Modèle de texte",
         "states": {
           "cpu": "CPU",
+          "gpu": "Carte graphique",
           "idle": "Au repos",
           "loading": "Chargement",
           "ready": "Prêt",
@@ -2495,6 +2496,12 @@
           "unknown": "Inconnu"
         },
         "reasons": {
+          "access": "Accès à la carte graphique impossible",
+          "check": "Échec de la vérification de la carte graphique",
+          "slow": "Carte graphique trop lente",
+          "crash": "Arrêt inattendu du calcul sur la carte graphique",
+          "memory": "Mémoire graphique insuffisante",
+          "redelivery": "Nouvel essai sur le processeur",
           "connection": "Pas de connexion",
           "space": "Espace disque insuffisant",
           "storage": "Accès aux fichiers du modèle impossible",

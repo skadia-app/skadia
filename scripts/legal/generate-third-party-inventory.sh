@@ -205,6 +205,7 @@ LICENSE_OVERRIDES = {
     "ruptures": "BSD-2-Clause",
     "python-json-logger": "BSD-2-Clause",
     "onnxruntime": "MIT",
+    "onnxruntime-ep-webgpu": "MIT",
     "tokenizers": "Apache-2.0",
     "Pillow": "MIT-CMU",
     "pillow-heif": "BSD-3-Clause; package metadata also lists bundled-license files",

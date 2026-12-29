@@ -21,7 +21,7 @@ from .upstream import python_minors
 def wheel_blocker(name, releases, minor, spec):
     """Prefer the highest applicable release, even if it needs a source build."""
     tag = minor.replace(".", "")
-    wheel = re.compile(rf"-cp{tag}-cp{tag}-manylinux[\w.]*x86_64\.whl$")
+    wheel = re.compile(rf"-(?:cp{tag}-cp{tag}|py3-none)-manylinux[\w.]*x86_64\.whl$")
     candidates = {}
     for version, files in releases.items():
         if not release(version) or not satisfies(version, spec):
@@ -54,7 +54,7 @@ def check_ml_python(repo, net):
     requirements = repo.read(ML_REQUIREMENTS)
     packages = {
         name: (net.json(f"https://pypi.org/pypi/{name}/json")["releases"], requirement(requirements, name)[0])
-        for name in ("onnxruntime", "scikit-learn")
+        for name in ("onnxruntime", "onnxruntime-ep-webgpu", "scikit-learn")
     }
     lines, ready = [], []
     for minor in newer:

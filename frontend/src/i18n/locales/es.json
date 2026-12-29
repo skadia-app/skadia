@@ -2487,6 +2487,7 @@
         "text_model": "Modelo de texto",
         "states": {
           "cpu": "CPU",
+          "gpu": "Tarjeta gráfica",
           "idle": "En reposo",
           "loading": "Cargando",
           "ready": "Listo",
@@ -2495,6 +2496,12 @@
           "unknown": "Desconocido"
         },
         "reasons": {
+          "access": "Sin acceso a la tarjeta gráfica",
+          "check": "Falló la comprobación de la tarjeta gráfica",
+          "slow": "Tarjeta gráfica demasiado lenta",
+          "crash": "El proceso de la tarjeta gráfica se cerró inesperadamente",
+          "memory": "Memoria gráfica insuficiente",
+          "redelivery": "Nuevo intento con la CPU",
           "connection": "Sin conexión",
           "space": "Espacio en disco insuficiente",
           "storage": "No se puede acceder a los archivos del modelo",

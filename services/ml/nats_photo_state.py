@@ -82,14 +82,19 @@ async def ensure_photo_job(conn: Any, user_id: str, photo_id: str, file_id: str)
     )
 
 
-async def scan_account(conn: Any, user_id: str, limit: int, *, retry: bool = False) -> tuple[list[dict], bool, bool]:
-    """Return the batch, retry settlement and demand even when publication is paused."""
+async def scan_account(
+    conn: Any, user_id: str, limit: int, *, retry: bool = False
+) -> tuple[list[dict], bool, bool | None]:
+    """Return the batch, retry settlement and demand even when publication is paused.
+
+    Demand is None while a photo of the account is in progress.
+    """
     # A retry must see the same sources and backlog before and after closing
     # the previous job. A concurrent change to a target row postpones the retry.
     async with conn.transaction(isolation="repeatable_read" if retry else None):
         await conn.execute("SET LOCAL statement_timeout = '5s'")
         if not await lock_account(conn, user_id, shared=False):
-            return [], False, False
+            return [], False, None
         row = await _reconcile_job(conn, user_id, limit)
         settled = retry and not row["pending"]
         if settled and row["failed"]:
