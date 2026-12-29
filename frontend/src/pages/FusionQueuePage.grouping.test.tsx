@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiClient } from '@/api/client'
 import type { RecordingCases } from '@/api/importWizard'
@@ -9,6 +9,7 @@ import type { GroupPage } from '@/api/recordingGroups'
 import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 import { i18n } from '@/i18n/i18n'
 import { decision, group, queueEntry, queueOf, recording, side } from './fusionQueue.test-support'
+import QueueJumpLinks from '@/components/fusion/QueueJumpLinks'
 import FusionQueuePage from './FusionQueuePage'
 
 const addToast = vi.fn()
@@ -51,13 +52,19 @@ fresh.pairs[0].overlap_percent = 92
 
 function Location() {
   const location = useLocation()
-  return <output>{location.pathname + location.search}</output>
+  const navigate = useNavigate()
+  return (
+    <>
+      <output>{location.pathname + location.search}</output>
+      <button onClick={() => navigate(-1)}>back</button>
+    </>
+  )
 }
-function show() {
+function show(entry = '/workshop/fusion') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <FusionQueuePage />
         <Location />
       </MemoryRouter>
@@ -115,6 +122,99 @@ function questionedGroup(id = 'team') {
     sport_question: { choices, suggested: { ...cycling } },
   }
 }
+
+describe('recording group jump links', () => {
+  const links = () => within(screen.getByRole('navigation')).getAllByRole('link')
+
+  it('uses the heading totals and focuses each linked heading without fetching again', async () => {
+    cases.mockResolvedValue({ ...queueOf(merge), total: 132, sport_question_count: 7 })
+    questions.mockResolvedValue({ total: 6, groups: [questionedGroup()] })
+    overview.mockResolvedValue({ total: 120, groups: [group('other', recording('newest'))] })
+    show('/workshop/fusion?view=list')
+    await screen.findByRole('link', { name: 'Sportart klären 6' })
+    const headings = screen.getAllByRole('heading', { level: 2 })
+    expect(links().map(link => link.textContent)).toEqual([
+      'Zu entscheiden 132',
+      'Sportart klären 6',
+      'Zusammengefasst 120',
+    ])
+    for (const [index, link] of links().entries()) {
+      expect(link).toHaveAccessibleName(headings[index].textContent!)
+      expect(link).toHaveAttribute('href', '/workshop/fusion?view=list#' + headings[index].id)
+      fireEvent.click(link)
+      await waitFor(() => expect(headings[index]).toHaveFocus())
+    }
+    expect(cases).toHaveBeenCalledOnce()
+    expect(questions).toHaveBeenCalledOnce()
+    expect(overview).toHaveBeenCalledOnce()
+  })
+
+  it('omits absent sections and distinguishes unknown or failed totals from zero', async () => {
+    cases.mockResolvedValue(queueOf())
+    overview.mockRejectedValue(failure)
+    show()
+    expect(links().map(link => link.textContent)).toEqual(['Zu entscheiden', 'Zusammengefasst'])
+    await screen.findByRole('alert')
+    expect(links().map(link => link.textContent)).toEqual(['Zu entscheiden 0', 'Zusammengefasst'])
+  })
+
+  it('has no navigation when only one section is available', () => {
+    render(
+      <MemoryRouter>
+        <QueueJumpLinks sections={[{ id: 'only', label: 'Only section' }]} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+
+  it('returns focus from inside a section to its link when going back', async () => {
+    cases.mockResolvedValue(queueOf(merge))
+    show()
+    await screen.findByRole('link', { name: 'Zu entscheiden 1' })
+    fireEvent.click(links()[0])
+    const dismiss = button('dismiss')
+    dismiss.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'back' }))
+    await waitFor(() => expect(links()[0]).toHaveFocus())
+  })
+
+  it('does not jump again when a section disappears and returns', async () => {
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockResolvedValue({ total: 1, groups: [questionedGroup()] })
+    const client = show('/workshop/fusion#sport-questions-heading')
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Sportart klären 1' })).toHaveFocus())
+    act(() => client.setQueryData(['fusion-queue'], { ...queueOf(), sport_question_count: 0 }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: /Sportart klären/ })).toBeNull())
+    act(() => client.setQueryData(['fusion-queue'], { ...queueOf(), sport_question_count: 1 }))
+    expect(await screen.findByRole('heading', { name: /Sportart klären/ })).not.toHaveFocus()
+  })
+
+  it('cancels a pending fragment jump when the user has moved on', async () => {
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockResolvedValue({ total: 1, groups: [questionedGroup()] })
+    show('/workshop/fusion#sport-questions-heading')
+    fireEvent.keyDown(document, { key: 'Tab' })
+    const refresh = screen.getByRole('button', { name: i18n.t('workshopOperations.duplicateReview.refreshList') })
+    refresh.focus()
+    await screen.findByRole('heading', { name: 'Sportart klären 1' })
+    expect(refresh).toHaveFocus()
+  })
+
+  it('opens a fragment once the question heading appears and leaves later focus alone', async () => {
+    cases.mockResolvedValue({ ...queueOf(), sport_question_count: 1 })
+    questions.mockRejectedValue(failure)
+    const client = show('/workshop/fusion#sport-questions-heading')
+    await screen.findByRole('alert')
+    expect(screen.getByRole('heading', { name: 'Sportart klären' })).toHaveFocus()
+    expect(links()[1]).toHaveAccessibleName('Sportart klären')
+    const refresh = screen.getByRole('button', { name: i18n.t('workshopOperations.duplicateReview.refreshList') })
+    refresh.focus()
+    questions.mockResolvedValue({ total: 1, groups: [questionedGroup()] })
+    await act(() => client.invalidateQueries({ queryKey: ['recording-groups'] }))
+    await screen.findByRole('link', { name: 'Sportart klären 1' })
+    expect(refresh).toHaveFocus()
+  })
+})
 
 describe('group sport answers', () => {
   const save = () => screen.getByRole('button', { name: i18n.t('groupSport.save') })
