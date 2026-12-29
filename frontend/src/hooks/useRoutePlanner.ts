@@ -1,9 +1,17 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
-import { segmentTotals } from './routePlanner/geometry'
-import { routeElevationProfile } from './routePlanner/legElevations'
-import { calculationErrorOf, isIncomplete, isRouting, withDismissedFailures } from './routePlanner/legWork'
+import { hasGpxOriginals, originalsPreserved } from './routePlanner/gpxOriginal'
+import { isGpxOriginal, routeMeasurements } from './routePlanner/legElevations'
+import {
+  calculationErrorOf,
+  hasUnresolvedLine,
+  isIncomplete,
+  isRouting,
+  withDismissedFailures,
+  wouldRecalculateEngine,
+} from './routePlanner/legWork'
 import { writeStoredProfile } from './routePlanner/profileNames'
+import { plannerGpxSaveError } from './routePlanner/routePayload'
 import { emptyRoute, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
@@ -11,7 +19,7 @@ import { useLegQueue } from './routePlanner/useLegQueue'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
 import { useRouting } from './routePlanner/useRouting'
-import { useWaypointEditing } from './routePlanner/useWaypointEditing'
+import { useWaypointEditing, type EditOriginalOptions } from './routePlanner/useWaypointEditing'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -52,13 +60,28 @@ export function useRoutePlanner(paused = false) {
   const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute, paused)
-  const { segments, waypoints: places, savedProfile } = state
-  const elevationProfile = useMemo(
-    () => routeElevationProfile({ segments, waypoints: places, savedProfile }),
-    [segments, places, savedProfile],
+  const { segments, waypoints: places, savedProfile, loadedRoute, gpxDraft } = state
+  const { elevationProfile, totals } = useMemo(
+    () => routeMeasurements({ segments, waypoints: places, savedProfile, loadedRoute, gpxDraft }),
+    [segments, places, savedProfile, loadedRoute, gpxDraft],
+  )
+  const gpxSaveError = useMemo(() => plannerGpxSaveError(state), [state])
+  const needsOriginalReplacementConfirmationOnSave = useMemo(
+    () =>
+      Boolean(
+        state.loadedRoute?.segments.some(isGpxOriginal) &&
+          originalsPreserved(state.loadedRoute.segments, state.segments) === 'replaced',
+      ),
+    [state.loadedRoute, state.segments],
   )
 
-  const clear = useCallback(() => commit('clear', emptyRoute), [commit])
+  const clear = useCallback(
+    (options?: EditOriginalOptions) => {
+      if (getState().segments.some(isGpxOriginal) && !options?.replaceOriginals) return
+      commit('clear', emptyRoute)
+    },
+    [getState, commit],
+  )
   const close = useCallback(() => reset(emptyRoute), [reset])
   const clearError = useCallback(() => patchCurrent(withDismissedFailures), [patchCurrent])
 
@@ -76,6 +99,9 @@ export function useRoutePlanner(paused = false) {
   const redo = useCallback(() => travel(planner.redo), [travel, planner.redo])
 
   const isCalculating = isRouting(state)
+  const isTrulyEmpty = state.waypoints.length === 0 && !planner.canUndo && !planner.canRedo
+  const isCleanSaved = state.loadedRoute !== null && revision === state.savedRevision && !planner.canRedo
+  const getEditSession = useCallback(() => getState().editSession, [getState])
 
   return {
     waypoints: state.waypoints,
@@ -86,18 +112,31 @@ export function useRoutePlanner(paused = false) {
     isCalculating,
     calculationError: calculationErrorOf(state),
     loadedRoute: state.loadedRoute,
+    draftName: state.gpxDraft?.name ?? '',
     editingRouteId: state.loadedRoute?.id ?? null,
     /** Changes when another route is planned, also one with the same ID. */
     editSession: state.editSession,
+    getEditSession,
+    getRevision: planner.getRevision,
+    savedRevision: state.savedRevision,
     routeSchemaVersion: state.routeSchemaVersion,
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
-    totals: segmentTotals(state.segments),
-    canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving,
+    totals,
+    hasGpxOriginals: hasGpxOriginals(state),
+    gpxSaveError,
+    needsOriginalReplacementConfirmationOnSave,
+    hasUnresolvedLine: hasUnresolvedLine(state),
+    canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving && gpxSaveError === null,
     hasUnsavedChanges: state.waypoints.length > 0 && revision !== state.savedRevision,
+    hasProtectedWork: !isTrulyEmpty && !isCleanSaved,
     ...waypoints,
     ...offroad,
     setRoutingEngine: routing.setRoutingEngine,
+    wouldRecalculateEngine: useCallback(
+      (engine: Parameters<typeof routing.setRoutingEngine>[0]) => wouldRecalculateEngine(getState(), engine),
+      [getState],
+    ),
     setBrouterProfile: routing.setBrouterProfile,
     ...loading,
     clear,
@@ -113,6 +152,7 @@ export function useRoutePlanner(paused = false) {
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
     capabilitiesPending: capabilities.isPending,
+    capabilitiesSettled: capabilities.data !== undefined || capabilities.isError,
     elevationProfile,
     profile: {
       config: state.profileConfig,

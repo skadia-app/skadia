@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { drawingLine } from '@/lib/catmull-rom'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 import { keepControlsAboveAttribution } from '@/lib/mapAttribution'
 import { onPersistentCameraMoved } from '@/lib/mapCamera'
@@ -47,18 +48,16 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
 ) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const fullRouteCoordsRef = useRef<[number, number][]>([])
   const fullRouteBoundsRef = useRef<maplibregl.LngLatBounds | null>(null)
   const hoverMarkerRef = useRef<maplibregl.Marker | null>(null)
 
   useEffect(() => {
-    fullRouteCoordsRef.current = fullRouteCoords
     if (fullRouteCoords.length === 0) {
       fullRouteBoundsRef.current = null
       return
     }
     const bounds = new maplibregl.LngLatBounds(fullRouteCoords[0], fullRouteCoords[0])
-    for (const coord of fullRouteCoords) bounds.extend(coord)
+    for (const coord of drawingLine(fullRouteCoords)) bounds.extend(coord)
     fullRouteBoundsRef.current = bounds
   }, [fullRouteCoords])
 

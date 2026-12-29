@@ -4,7 +4,7 @@ import { computeInternalRoute, type Capabilities, type PlannedRoute, type RouteS
 import { featureMissing } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
-import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRoute'
+import { migrateRoute, migrateRouteCached, migrationSchemaVersion, needsMigration } from '../migrateRoute'
 import {
   appendCoordinates,
   buildSegmentFromFeature,
@@ -12,26 +12,25 @@ import {
   withControlPointsAtEnds,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
-import { savedProfileOf } from './legElevations'
+import { isGpxOriginal, needsElevationFill, savedProfileOf } from './legElevations'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
-import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
-import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
+import { profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import { emptyRoute, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
+import { emptyRoute, routeProfiles, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
 import { suggestedLeg } from './suggestion'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
+import type { EditOriginalOptions } from './useWaypointEditing'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
   return {
     ...emptyRoute(state),
     ...(saved ? savedRouteState(route) : sportOf(route)),
-    routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
+    routeSchemaVersion: saved ? migrationSchemaVersion(route) : null,
     waypoints: route.waypoints,
     segments: route.segments,
-    profileConfig: { profile: profileNameForRoute(route) },
-    brouterProfile: brouterProfileForRoute(route) ?? state.brouterProfile,
+    ...routeProfiles(route),
     savedProfile: savedProfileOf(route),
     routeStats: routeStatsForLoadedRoute(route),
     routingEngine: route.routing_engine ?? state.routingEngine,
@@ -100,19 +99,27 @@ export function useRouteLoading(
   badRouterMissing.current = featureMissing(capabilities, 'badrouter')
 
   const load = useCallback(
-    (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
+    (incoming: PlannedRoute, mode: 'saved' | 'draft' | 'gpxDraft') => {
       resetScalePin()
       const loaded = routeWithGeometryFallback(incoming)
       const { waypoints } = loaded
       const segments = withControlPointsAtEnds(loaded.segments, waypoints)
       const route = { ...loaded, segments: segmentsInWaypointOrder(segments, waypoints) }
       const saved = mode === 'saved'
+      const gpxDraft = mode === 'gpxDraft'
       const hasSavedLine =
         saved && incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
-      const lacksElevations = saved ? needsMigration(route) : !route.segments.every(hasElevations)
+      const lacksElevations = !gpxDraft && (saved ? needsMigration(route) : route.segments.some(needsElevationFill))
       // Only the owning request can finish the pending load, in all states that still wait for it.
       const token = hasSavedLine || lacksElevations ? Symbol() : null
-      reset(s => ({ ...withLoadedRoute(s, route, saved), pendingFill: token }))
+      reset(
+        s => ({
+          ...withLoadedRoute(s, route, saved),
+          ...(gpxDraft && { gpxDraft: { name: route.name } }),
+          pendingFill: token,
+        }),
+        { saved: !gpxDraft },
+      )
       if (!token) return
       const finish = (change: (s: RoutePlannerState) => RoutePlannerState) => {
         patch(s => (s.pendingFill === token ? { ...change(s), pendingFill: null } : s))
@@ -153,11 +160,13 @@ export function useRouteLoading(
 
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
   const loadRouteDraft = useCallback((route: PlannedRoute) => load(route, 'draft'), [load])
+  const loadGpxDraft = useCallback((route: PlannedRoute) => load(route, 'gpxDraft'), [load])
 
   // Keep the suggestion's exact line and metrics. Re-routing just its
   // endpoints can produce a completely different route.
   const loadSuggestion = useCallback(
-    (s: RouteSuggestion) => {
+    (s: RouteSuggestion, options?: EditOriginalOptions) => {
+      if (getState().segments.some(isGpxOriginal) && !options?.replaceOriginals) return
       resetScalePin()
       const suggested = suggestedLeg(s)
       if (!suggested) {
@@ -181,8 +190,8 @@ export function useRouteLoading(
       })
       commit('applySuggestion', st => withMissingElevations(load(st)))
     },
-    [commit, patchCurrent, resetScalePin, t],
+    [getState, commit, patchCurrent, resetScalePin, t],
   )
 
-  return { loadRoute, loadRouteDraft, loadSuggestion }
+  return { loadRoute, loadRouteDraft, loadGpxDraft, loadSuggestion }
 }

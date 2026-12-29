@@ -1,7 +1,7 @@
 import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
-import { catmullRom, polylineDistanceM } from '@/lib/catmull-rom'
+import { catmullRom, lngNear, normalizeLng, polylineDistanceM } from '@/lib/catmull-rom'
 import { haversineM } from '@/lib/geoUtils'
-import { joinProfiles, placeSegments, routeLengthM } from './routeAxis'
+import { isGpxOriginal, joinProfiles, placeSegments, routeLengthM } from './routeAxis'
 
 export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[] {
   if (waypoints.length === 0) return waypoints
@@ -174,11 +174,33 @@ export function withSampledElevations(segment: RouteSegment, profile: RouteEleva
   return { ...segment, elevation_profile: profile, elevation_gain: gain, elevation_loss: loss }
 }
 
-export function segmentTotals(segments: RouteSegment[]): {
+/** Only profile-aware views can label and show partial climbs. */
+function gpxProfileTotals(profile: RouteElevationPoint[]) {
+  const profileElevation = elevationTotals(profile.map(p => p.ele_m))
+  return {
+    distance_m: profile.at(-1)?.dist_m ?? 0,
+    elevation_gain: profileElevation && !profileElevation.partial ? profileElevation.gain : 0,
+    elevation_loss: profileElevation && !profileElevation.partial ? profileElevation.loss : 0,
+    profileElevation,
+  }
+}
+
+/** The GPX axis includes approaches and explicit gaps even after a full replacement. */
+export function gpxMeasurements(ordered: RouteSegment[]) {
+  const elevationProfile = joinProfiles(placeSegments(ordered, true)) ?? []
+  return { elevationProfile, totals: gpxProfileTotals(elevationProfile) }
+}
+
+export function segmentTotals(
+  segments: RouteSegment[],
+  joined?: RouteElevationPoint[] | null,
+): {
   distance_m: number
   elevation_gain: number
   elevation_loss: number
+  profileElevation?: ReturnType<typeof elevationTotals>
 } {
+  if (segments.some(isGpxOriginal)) return gpxProfileTotals(joined ?? joinProfiles(placeSegments(segments)) ?? [])
   return {
     distance_m: routeLengthM(segments),
     elevation_gain: segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
@@ -213,22 +235,41 @@ export function buildCombinedProfileFromSegments(
   return joinProfiles(placeSegments(segmentsInWaypointOrder(segments, waypoints)))
 }
 
-/** Subdivide long edges for elevation sampling, preserving all original vertices. */
-export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString {
+/** Preserve every vertex. When a budget is given, reject the whole expansion before allocating samples. */
+export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString
+export function densifyLineString(line: GeoJSON.LineString, stepM: number, maxPoints: number): GeoJSON.LineString | null
+export function densifyLineString(
+  line: GeoJSON.LineString,
+  stepM: number,
+  maxPoints?: number,
+): GeoJSON.LineString | null {
   const coords = line.coordinates
+  const limit = maxPoints ?? Number.MAX_SAFE_INTEGER
+  if (coords.length > limit) return null
   if (coords.length < 2 || stepM <= 0) return line
 
-  const out: GeoJSON.Position[] = [coords[0]]
+  const steps: number[] = []
+  let count = coords.length
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1]
     const b = coords[i]
     const segM = haversineM(a[1], a[0], b[1], b[0])
-    if (segM > stepM) {
-      const subdivisions = Math.ceil(segM / stepM)
-      for (let k = 1; k < subdivisions; k++) {
-        const t = k / subdivisions
-        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
-      }
+    const subdivisions = Math.max(1, Math.ceil(segM / stepM))
+    count += subdivisions - 1
+    // Legacy waypoint placement has no sampling budget and expects a line even for invalid old data.
+    if (!Number.isSafeInteger(count)) return maxPoints === undefined ? line : null
+    if (count > limit) return null
+    steps.push(subdivisions)
+  }
+
+  const out: GeoJSON.Position[] = [coords[0]]
+  for (const [i, subdivisions] of steps.entries()) {
+    const a = coords[i]
+    const b = coords[i + 1]
+    const delta = lngNear(b[0], a[0]) - a[0]
+    for (let k = 1; k < subdivisions; k++) {
+      const t = k / subdivisions
+      out.push([normalizeLng(a[0] + delta * t), a[1] + (b[1] - a[1]) * t])
     }
     out.push(b)
   }

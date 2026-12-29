@@ -16,8 +16,9 @@ import * as maplibregl from '@/lib/maplibre'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment } from '@/api/routes'
 import { isDrawn } from '@/hooks/routePlanner/geometry'
+import { isGpxOriginal } from '@/hooks/routePlanner/routeAxis'
 import type { SegmentKey } from '@/hooks/useRoutePlanner'
-import { nearestPointOnPolyline } from '@/lib/catmull-rom'
+import { drawingLine, lngNear, nearestPointOnPolyline, normalizeLng } from '@/lib/catmull-rom'
 import { attachPointDrag, TOUCH_RADIUS_PX, type PointDrag } from '@/lib/mapPointDrag'
 import { rangeLine } from '@/lib/coordRanges'
 import { surfaceGroupKey } from '@/lib/surfaceConstants'
@@ -45,8 +46,11 @@ const LAYER_CALCULATING_GLOW = 'route-planner-calculating-glow'
 
 // Pixel radius for "close enough to waypoint" snap on click
 const CLICK_SNAP_PX = 20
+// Tighter pixel radius for splitting an original GPX line at an existing vertex
+const VERTEX_SNAP_PX = 12
 
 const toLngLat = ([lat, lng]: [number, number]): [number, number] => [lng, lat]
+const visibleLngLat = ([lat, lng]: [number, number], near: number): [number, number] => [lngNear(lng, near), lat]
 
 /** The plain left button. With Ctrl, it opens the context menu on some systems. */
 const isPrimaryButton = ({ originalEvent }: maplibregl.MapMouseEvent) =>
@@ -63,10 +67,12 @@ export interface RoutePlannerState {
     | { kind: 'surface'; key: string }
     | { kind: 'descriptor'; descriptorKey: DescriptorKey }
     | null
+  /** Explicit lines highlighted on top of the route (e.g. protected GPX sections pending confirmation). */
+  highlightedLines?: GeoJSON.Position[][] | null
   addWaypoint: (latlng: [number, number]) => void
   moveWaypoint: (id: string, latlng: [number, number]) => void
   removeWaypoint: (id: string) => void
-  insertWaypoint: (afterId: string, latlng: [number, number]) => void
+  insertWaypoint: (afterId: string, latlng: [number, number], options?: { vertexIndex?: number }) => void
   setWaypointType: (id: string, type: RouteWaypoint['type']) => void
   makeSegmentOffroad?: (key: SegmentKey) => void
   putSegmentOnWays?: (key: SegmentKey) => void
@@ -101,7 +107,7 @@ function buildRouteGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<
         segment_from: seg.from_waypoint,
         segment_to: seg.to_waypoint,
       },
-      geometry: seg.geometry,
+      geometry: { ...seg.geometry, coordinates: drawingLine(seg.geometry.coordinates) },
     })
   }
   return { type: 'FeatureCollection', features }
@@ -141,14 +147,14 @@ function buildApproachGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollecti
       features.push({
         type: 'Feature',
         properties: {},
-        geometry: { type: 'LineString', coordinates: seg.approach_from },
+        geometry: { type: 'LineString', coordinates: drawingLine(seg.approach_from) },
       })
     }
     if (seg.approach_to && seg.approach_to.length >= 2) {
       features.push({
         type: 'Feature',
         properties: {},
-        geometry: { type: 'LineString', coordinates: seg.approach_to },
+        geometry: { type: 'LineString', coordinates: drawingLine(seg.approach_to) },
       })
     }
   }
@@ -184,10 +190,7 @@ function buildCalculatingGeoJSON(
       properties: {},
       geometry: {
         type: 'LineString',
-        coordinates: [
-          [from.latlng[1], from.latlng[0]], // GeoJSON: [lng, lat]
-          [to.latlng[1], to.latlng[0]],
-        ],
+        coordinates: drawingLine([toLngLat(from.latlng), toLngLat(to.latlng)]),
       },
     })
   }
@@ -198,7 +201,20 @@ function buildCalculatingGeoJSON(
 function buildHighlightGeoJSON(
   segments: RouteSegment[],
   highlighted: RoutePlannerState['highlightedType'],
+  highlightedLines?: GeoJSON.Position[][] | null,
 ): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  if (highlightedLines?.length) {
+    return {
+      type: 'FeatureCollection',
+      features: highlightedLines
+        .filter(coordinates => coordinates.length >= 2)
+        .map(coordinates => ({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: drawingLine(coordinates) },
+        })),
+    }
+  }
   const highlightedIn = (subs: RouteSubSegment[]) => {
     if (!highlighted) return []
     if (highlighted.kind === 'descriptor') return filterSubSegmentsByDescriptor(subs, highlighted.descriptorKey)
@@ -211,7 +227,9 @@ function buildHighlightGeoJSON(
   const features = segments.flatMap(({ geometry, sub_segments }) =>
     highlightedIn((sub_segments ?? []) as RouteSubSegment[]).flatMap((sub): GeoJSON.Feature<GeoJSON.LineString>[] => {
       const coordinates = rangeLine(geometry?.coordinates ?? [], { from: sub.from_idx, to: sub.to_idx })
-      return coordinates ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } }] : []
+      return coordinates
+        ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: drawingLine(coordinates) } }]
+        : []
     }),
   )
   return { type: 'FeatureCollection', features }
@@ -239,7 +257,7 @@ export function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.Featur
   return { type: 'FeatureCollection', features }
 }
 
-type Route = Pick<RoutePlannerState, 'waypoints' | 'segments' | 'highlightedType'>
+type Route = Pick<RoutePlannerState, 'waypoints' | 'segments' | 'highlightedType' | 'highlightedLines'>
 
 /** What a press on the map takes hold of. A new waypoint comes from the line after another one. */
 type Handle =
@@ -291,13 +309,13 @@ function push(map: maplibregl.Map, source: string, data: GeoJSON.FeatureCollecti
 }
 
 /** Draws these waypoints and lines. */
-function pushPlannerData(map: maplibregl.Map, { segments, waypoints, highlightedType }: Route) {
+function pushPlannerData(map: maplibregl.Map, { segments, waypoints, highlightedType, highlightedLines }: Route) {
   push(map, SOURCE_ROUTE, buildRouteGeoJSON(segments))
   push(map, SOURCE_WP, buildWaypointGeoJSON(waypoints))
   push(map, SOURCE_CP, buildControlPointGeoJSON(segments))
   push(map, SOURCE_APPROACH, buildApproachGeoJSON(segments))
   push(map, SOURCE_CALCULATING, buildCalculatingGeoJSON(segments, waypoints))
-  push(map, SOURCE_HIGHLIGHT, buildHighlightGeoJSON(segments, highlightedType))
+  push(map, SOURCE_HIGHLIGHT, buildHighlightGeoJSON(segments, highlightedType, highlightedLines))
 }
 
 // ── Find closest waypoint to a screen pixel position ────────────────────────
@@ -309,8 +327,9 @@ function nearestWaypoint(
   let best: RouteWaypoint | null = null
   let bestDist = CLICK_SNAP_PX
 
+  const near = map.unproject(point).lng
   for (const wp of waypoints) {
-    const screenPt = map.project([wp.latlng[1], wp.latlng[0]])
+    const screenPt = map.project(visibleLngLat(wp.latlng, near))
     const dx = screenPt.x - point.x
     const dy = screenPt.y - point.y
     const d = Math.sqrt(dx * dx + dy * dy)
@@ -348,12 +367,13 @@ interface HandlePlace {
 function pointHandleAt(map: maplibregl.Map, route: Route, at: maplibregl.Point, touch: boolean): HandlePlace | null {
   const layers = [LAYER_WP_CIRCLE, LAYER_CP_CIRCLE].filter(layer => map.getLayer(layer))
   const radius = new maplibregl.Point(TOUCH_RADIUS_PX, TOUCH_RADIUS_PX)
+  const near = map.unproject(at).lng
   const found = map
     .queryRenderedFeatures(touch ? [at.sub(radius), at.add(radius)] : at, { layers })
     .flatMap((feature): HandlePlace[] => {
       const handle = handleOf(feature)
       const place = placeOf(route, handle)
-      return place ? [{ handle, lngLat: toLngLat(place) }] : []
+      return place ? [{ handle, lngLat: visibleLngLat(place, near) }] : []
     })
   if (!touch) return found[0] ?? null
   const distance = ({ lngLat }: HandlePlace) => map.project(lngLat).dist(at)
@@ -370,17 +390,44 @@ function lineAt(map: maplibregl.Map, { segments }: Route, at: maplibregl.Point):
   return { leg: segments.find(s => s.from_waypoint === from && s.to_waypoint === to) }
 }
 
+/** Closest interior vertex of an original GPX line within VERTEX_SNAP_PX, or null. */
+function nearestInteriorVertex(
+  map: maplibregl.Map,
+  point: maplibregl.Point,
+  coords: GeoJSON.Position[],
+): number | null {
+  let best: number | null = null
+  let bestDist = VERTEX_SNAP_PX
+  const near = map.unproject(point).lng
+  for (let i = 1; i < coords.length - 1; i++) {
+    const screenPt = map.project([lngNear(coords[i][0], near), coords[i][1]])
+    const d = Math.hypot(screenPt.x - point.x, screenPt.y - point.y)
+    if (d < bestDist) {
+      bestDist = d
+      best = i
+    }
+  }
+  return best
+}
+
 /** Adds the point that a click on the map means: at the end of the route or within a leg. */
 function addPointAt(map: maplibregl.Map, planner: RoutePlannerState, { point, lngLat }: maplibregl.MapMouseEvent) {
   if (nearestWaypoint(map, point, planner.waypoints)) return
-  const latlng: [number, number] = [lngLat.lat, lngLat.lng]
+  const latlng: [number, number] = [lngLat.lat, normalizeLng(lngLat.lng)]
   const line = lineAt(map, planner, point)
   if (!line) return planner.addWaypoint(latlng)
   const { leg } = line
   if (!leg) return
-  if (!isDrawn(leg)) planner.insertWaypoint(leg.from_waypoint, latlng)
-  else if ((leg.control_points?.length ?? 0) >= 2) {
-    const { insertAfter } = nearestPointOnPolyline(latlng, leg.control_points)
+  if (!isDrawn(leg)) {
+    const vertexIndex =
+      isGpxOriginal(leg) && leg.geometry?.coordinates
+        ? nearestInteriorVertex(map, point, leg.geometry.coordinates)
+        : null
+    if (vertexIndex !== null) planner.insertWaypoint(leg.from_waypoint, latlng, { vertexIndex })
+    else planner.insertWaypoint(leg.from_waypoint, latlng)
+  } else if ((leg.control_points?.length ?? 0) >= 2) {
+    const points = drawingLine(leg.control_points.map(toLngLat), lngLat.lng)
+    const { insertAfter } = nearestPointOnPolyline([lngLat.lng, lngLat.lat], points)
     planner.insertControlPoint?.({ from: leg.from_waypoint, to: leg.to_waypoint }, insertAfter, latlng)
   }
 }
@@ -756,7 +803,7 @@ export function useRouteEditor(
     if (src) src.setData(buildCalculatingGeoJSON(segments, waypoints))
   }, [active, planner.segments, planner.waypoints, mapRef])
 
-  // ── Highlight overlay: yellow sub-segments on hover/pin ───────────────────
+  // ── Highlight overlay: yellow sub-segments on hover/pin, red warning on protected GPX edits ──
   useEffect(() => {
     const map = mapRef.current
     if (!map || !active || !sourcesReadyRef.current) return
@@ -764,15 +811,18 @@ export function useRouteEditor(
     if (!src) return
 
     const ht = planner.highlightedType
-    src.setData(buildHighlightGeoJSON(shownRoute(plannerRef, draggedRef).segments, ht))
-    if (!ht) return
+    const hlLines = planner.highlightedLines
+    src.setData(buildHighlightGeoJSON(shownRoute(plannerRef, draggedRef).segments, ht, hlLines))
+    if (!ht && !hlLines?.length) return
 
     const hlMap = mapRef.current
     if (hlMap && hlMap.getLayer(LAYER_HIGHLIGHT)) {
       const DEFAULT_HL_COLOR = '#FACC15'
       let color = DEFAULT_HL_COLOR
       let dash: number[] | undefined
-      if (ht.kind === 'descriptor') {
+      if (hlLines?.length) {
+        color = '#DC2626'
+      } else if (ht?.kind === 'descriptor') {
         switch (ht.descriptorKey) {
           case 'mtb_technical':
             color = '#F59E0B'
@@ -793,7 +843,7 @@ export function useRouteEditor(
       // undefined unsets the property so MapLibre falls back to a solid line (NOT [1] which = dotted)
       hlMap.setPaintProperty(LAYER_HIGHLIGHT, 'line-dasharray', dash)
     }
-  }, [active, planner.highlightedType, planner.segments])
+  }, [active, planner.highlightedType, planner.highlightedLines, planner.segments])
 
   // ── Animation loop: pulse glow on calculating layer ──────────────────────────
   // Runs during active route calculation AND during waypoint drag (so the triangle
@@ -939,7 +989,7 @@ export function useRouteEditor(
       },
       onDrag: (handle, { lat, lng }) => {
         const isFirst = draggedRef.current === null
-        draggedRef.current = { handle, latlng: [lat, lng] }
+        draggedRef.current = { handle, latlng: [lat, normalizeLng(lng)] }
         // The leg that a new waypoint divides disappears.
         if (isFirst && handle.kind === 'newWaypoint') pushPlannerData(map, shownRoute(plannerRef, draggedRef))
         else showDragged()
@@ -952,6 +1002,8 @@ export function useRouteEditor(
         if (handle.kind === 'waypoint') moveWaypoint(handle.id, latlng)
         else if (handle.kind === 'newWaypoint') insertWaypoint(handle.afterId, latlng)
         else updateControlPoint?.(handle.key, handle.cpIndex, latlng)
+        // Restore the committed route immediately if the edit awaits confirmation.
+        pushPlannerData(map, plannerRef.current)
       },
       onDragCancel: () => {
         endDrag()

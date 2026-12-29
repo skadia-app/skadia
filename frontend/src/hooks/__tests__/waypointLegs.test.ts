@@ -200,6 +200,66 @@ describe('splitAtWaypoints', () => {
     expect(flat.map(leg => Math.round(leg.elevation_gain))).toEqual([50, 10, 40])
     expect(flat.every(leg => leg.elevation_profile === null)).toBe(true)
   })
+
+  it('splits an original GPX leg strictly by vertex index even below 1 m and rejoins with nulls intact', () => {
+    const denseCoords = [
+      [11, 47],
+      [11.000002, 47], // ~0.15 m
+      [11.000004, 47], // ~0.15 m
+      [11.001, 47],
+    ]
+    const denseCum = cumulativeDistancesM(denseCoords)
+    const denseProfile = [null, 500, null, 0].map((ele_m, i) => ({ dist_m: denseCum[i], ele_m }))
+    const original: RouteSegment = {
+      from_waypoint: 'start',
+      to_waypoint: 'end',
+      mode: 'routed',
+      gpx_original: true,
+      geometry: { type: 'LineString', coordinates: denseCoords },
+      control_points: [],
+      smooth: false,
+      distance_m: denseCum.at(-1)!,
+      total_distance_m: denseCum.at(-1)!,
+      elevation_gain: 0,
+      elevation_loss: 0,
+      elevation_profile: denseProfile,
+    }
+    const splitWps: RouteWaypoint[] = [
+      { id: 'start', latlng: [47, 11], type: 'start' },
+      { id: 'mid', latlng: [47, 11.000002], type: 'via' },
+      { id: 'end', latlng: [47, 11.001], type: 'end' },
+    ]
+    const [left, right] = splitAtWaypoints(original, splitWps, [1])
+    expect(left.gpx_original).toBe(true)
+    expect(right.gpx_original).toBe(true)
+    expect(left.geometry!.coordinates).toEqual(denseCoords.slice(0, 2))
+    expect(right.geometry!.coordinates).toEqual(denseCoords.slice(1))
+    expect(left.elevation_profile).toEqual([
+      { dist_m: 0, ele_m: null },
+      { dist_m: denseCum[1], ele_m: 500 },
+    ])
+    expect(right.elevation_profile![0]).toEqual({ dist_m: 0, ele_m: 500 })
+    expect(right.elevation_profile!.map(p => p.ele_m)).toEqual([500, null, 0])
+    expect(right.elevation_profile!.at(-1)!.dist_m).toBeCloseTo(denseCum[3] - denseCum[1], 6)
+
+    const rejoined = joinLegs(left, right)!
+    expect(rejoined).not.toBeNull()
+    expect(rejoined.gpx_original).toBe(true)
+    expect(rejoined.geometry!.coordinates).toEqual(denseCoords)
+    expect(rejoined.elevation_profile!.map(p => p.ele_m)).toEqual([null, 500, null, 0])
+    for (const [i, p] of rejoined.elevation_profile!.entries()) expect(p.dist_m).toBeCloseTo(denseCum[i], 6)
+
+    // Never merge an original with a calculated leg or mark a mixed leg as original.
+    expect(joinLegs(left, { ...right, gpx_original: undefined })).toBeNull()
+    expect(joinLegs({ ...left, gpx_original: undefined }, right)).toBeNull()
+    // Mismatched elevation at shared vertex prevents lossless original join.
+    expect(
+      joinLegs(left, {
+        ...right,
+        elevation_profile: right.elevation_profile!.map((p, i) => (i === 0 ? { ...p, ele_m: 501 } : p)),
+      }),
+    ).toBeNull()
+  })
 })
 
 describe('joinLegs', () => {

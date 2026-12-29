@@ -1,3 +1,4 @@
+import { drawingLine, lngNear } from '@/lib/catmull-rom'
 import { drawingBounds } from '@/lib/geoUtils'
 
 interface SketchProps {
@@ -22,8 +23,14 @@ export function RouteSketch({
   endpoints,
   sampleSize,
 }: SketchProps) {
-  const coords = lines.flatMap(line => line.coordinates)
-  const bounds = drawingBounds([...coords, ...waypoints.map(p => p.coordinates)])
+  const origin = lines.find(line => line.coordinates.length)?.coordinates[0][0] ?? waypoints[0]?.coordinates[0]
+  const paths = lines.map(line => ({ ...line, coordinates: drawingLine(line.coordinates, origin) }))
+  const markers = waypoints.map(({ coordinates: [lng, lat], name }) => ({
+    coordinates: [lngNear(lng, origin), lat],
+    name,
+  }))
+  const coords = paths.flatMap(line => line.coordinates)
+  const bounds = drawingBounds([...coords, ...markers.map(p => p.coordinates)])
   if (!bounds) return null
   const [west, south, east, north] = bounds
   const project = ([lng, lat]: GeoJSON.Position) => ({
@@ -38,7 +45,7 @@ export function RouteSketch({
   })
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-full" preserveAspectRatio="xMidYMid meet">
-      {lines.map(({ coordinates, color, dash, emphasized }, index) => {
+      {paths.map(({ coordinates, color, dash, emphasized }, index) => {
         if (coordinates.length < 2) return null
         const step = sampleSize ? Math.max(1, Math.floor(coordinates.length / sampleSize)) : 1
         const points = coordinates
@@ -60,7 +67,7 @@ export function RouteSketch({
           />
         )
       })}
-      {waypoints.map(({ coordinates, name }, index) => (
+      {markers.map(({ coordinates, name }, index) => (
         <circle key={index} {...project(coordinates)} r={3} fill="currentColor" stroke="white" strokeWidth={1}>
           {name && <title>{name}</title>}
         </circle>

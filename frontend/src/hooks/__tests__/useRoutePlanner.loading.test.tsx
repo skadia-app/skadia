@@ -18,6 +18,24 @@ describe('useRoutePlanner loading', () => {
     await reset()
   })
 
+  it('uses the confirmed sport profile for both routers on an original GPX without an engine', () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    const segment = { ...makeProfileSeg('a', 'b', 15000), gpx_original: true }
+    act(() =>
+      result.current.loadRoute(
+        makeTestRoute({
+          routing_engine: null,
+          profile: 'road',
+          sport_type: 'cycling',
+          waypoints: makeWpList('a', 'b'),
+          segments: [segment],
+        }),
+      ),
+    )
+    expect(result.current.profile.name).toBe('road')
+    expect(result.current.brouterProfile).toBe('fastbike')
+  })
+
   it('samples missing elevations along the approaches too', async () => {
     getElevationAtVerticesChunkedMock.mockClear()
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })

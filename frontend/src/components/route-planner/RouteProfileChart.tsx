@@ -10,13 +10,14 @@ import {
   DataZoomComponent,
   BrushComponent,
   ToolboxComponent,
+  VisualMapComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
 import { elevationBlocks, elevationTotals, isDrawn } from '@/hooks/routePlanner/geometry'
-import { placeSegments, vertexDistancesM } from '@/hooks/routePlanner/routeAxis'
+import { isGpxOriginal, placeSegments, vertexDistancesM } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
@@ -33,6 +34,7 @@ echarts.use([
   DataZoomComponent,
   BrushComponent,
   ToolboxComponent,
+  VisualMapComponent,
   CanvasRenderer,
 ])
 
@@ -43,6 +45,7 @@ interface ProfilePoint {
   elevation: number | null // null = DEM coverage gap (Spec §6 Class A); ECharts renders as gap
   grade: number | null // unavailable at gaps and isolated samples
   isOffroad: boolean
+  incomingOffroad: boolean
 }
 
 interface Props {
@@ -100,12 +103,17 @@ export function buildProfile(raw: RouteElevationPoint[], segments: RouteSegment[
     .filter(({ segment }) => isDrawn(segment))
     .map(({ startM, lengthM }) => ({ start: startM, end: startM + lengthM }))
 
-  const points: ProfilePoint[] = safeRaw.map(pt => ({
-    distanceKm: pt.dist_m / 1000,
-    elevation: pt.ele_m,
-    grade: null,
-    isOffroad: offroadRanges.some(r => pt.dist_m >= r.start && pt.dist_m <= r.end),
-  }))
+  const points: ProfilePoint[] = safeRaw.map(pt => {
+    const drawn = offroadRanges.find(r => pt.dist_m >= r.start && pt.dist_m <= r.end)
+    return {
+      distanceKm: pt.dist_m / 1000,
+      elevation: pt.ele_m,
+      grade: null,
+      isOffroad: !!drawn,
+      // Both endpoints belong to the drawing, but its first point ends the preceding edge.
+      incomingOffroad: !!drawn && pt.dist_m > drawn.start,
+    }
+  })
   for (const { start, end } of elevationBlocks(points.map(p => p.elevation))) {
     for (let i = start; i <= end; i++) {
       const prev = safeRaw[Math.max(start, i - 1)]
@@ -135,28 +143,58 @@ function gradeColor(grade: number): string {
 }
 
 function profileColor(point: ProfilePoint) {
-  return point.isOffroad ? 'rgba(139,92,246,0.85)' : gradeColor(point.grade ?? 0)
+  return point.incomingOffroad ? 'rgba(139,92,246,0.85)' : gradeColor(point.grade ?? 0)
 }
 
-// Looking up one visual-map interval per sample scans the interval list
-// for every point. A fixed axis can draw the same colour changes in one pass.
-function profileStroke(points: ProfilePoint[]) {
-  const first = points.findIndex(p => p.elevation !== null)
-  let last = points.length - 1
-  while (last > first && points[last].elevation === null) last--
-  const start = points[first].distanceKm
-  const length = points[last].distanceKm - start
-  if (!(length > 0)) return profileColor(points[first])
-  const stops: { offset: number; color: string }[] = []
-  for (let i = first + 1; i <= last; i++) {
-    const color = profileColor(points[i])
-    if (stops.at(-1)?.color === color) continue
-    const offset = (points[i - 1].distanceKm - start) / length
-    const previous = stops.at(-1)
-    if (previous) stops.push({ offset, color: previous.color })
-    stops.push({ offset, color })
+function gradeIntervals(points: ProfilePoint[]) {
+  return {
+    visualMap: {
+      show: false,
+      type: 'piecewise',
+      dimension: 0,
+      pieces: points.map((point, index) => ({
+        gt: points[index - 1]?.distanceKm,
+        lte: point.distanceKm,
+        color: profileColor(point),
+      })),
+      seriesIndex: 0,
+      outOfRange: { color: 'rgba(34,197,94,0.80)' },
+    },
   }
-  return new echarts.graphic.LinearGradient(0, 0, 1, 0, stops)
+}
+
+// Keep one continuous path per colour with explicit breaks. A gradient with
+// tens of thousands of stops can block the canvas even after parsing is done.
+// The main series retains every sample for the tooltip, area and isolated dots.
+function fileStrokes(points: ProfilePoint[]) {
+  const paths = new Map<string, [number, number | null][]>()
+  let previous: string | undefined
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1]
+    const to = points[i]
+    if (from.elevation === null || to.elevation === null) {
+      previous = undefined
+      continue
+    }
+    const color = profileColor(to)
+    const path = paths.get(color) ?? []
+    if (color !== previous) {
+      if (path.length) path.push([from.distanceKm, null])
+      path.push([from.distanceKm, from.elevation])
+    }
+    path.push([to.distanceKm, to.elevation])
+    paths.set(color, path)
+    previous = color
+  }
+  return Array.from(paths, ([color, data]) => ({
+    type: 'line',
+    data,
+    smooth: false,
+    showSymbol: false,
+    silent: true,
+    tooltip: { show: false, trigger: 'none' },
+    lineStyle: { width: 2, color },
+  }))
 }
 
 function formatGrade(grade: number): string {
@@ -274,7 +312,7 @@ function lookupWaySurface(ranges: DistRangeWaySurface[], distM: number): { highw
 
 function RouteProfileChart({
   profile,
-  fileHeights = false,
+  fileHeights: preview = false,
   totalDistanceM,
   segments = [],
   onHoverFraction,
@@ -292,6 +330,7 @@ function RouteProfileChart({
 }: Props) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
+  const fileHeights = preview || segments.some(isGpxOriginal)
   const normalizedProfile = useMemo(
     () => normalizeRouteProfileInput(profile, totalDistanceM),
     [profile, totalDistanceM],
@@ -339,21 +378,10 @@ function RouteProfileChart({
     }
   }, [points])
 
+  const strokes = useMemo(() => (fileHeights ? fileStrokes(points) : []), [fileHeights, points])
   const containerRef = useECharts(
     () => {
       if (points.length === 0) return {}
-
-      const xData = points.map(p => p.distanceKm)
-      const yData = points.map(p => p.elevation)
-
-      // Piece-wise visual mapping: each segment coloured by grade
-      const visualPieces = fileHeights
-        ? undefined
-        : points.map((p, i) => ({
-            gt: i === 0 ? undefined : xData[i - 1],
-            lte: xData[i],
-            color: profileColor(p),
-          }))
 
       return {
         backgroundColor: 'transparent',
@@ -426,16 +454,7 @@ function RouteProfileChart({
           },
           splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
         },
-        visualMap: fileHeights
-          ? undefined
-          : {
-              show: false,
-              type: 'piecewise',
-              dimension: 0,
-              pieces: visualPieces,
-              seriesIndex: 0,
-              outOfRange: { color: 'rgba(34,197,94,0.80)' },
-            },
+        ...(fileHeights ? {} : gradeIntervals(points)),
         toolbox: onBrushZoom
           ? {
               show: false,
@@ -470,11 +489,12 @@ function RouteProfileChart({
         series: [
           {
             type: 'line',
-            data: xData.map((x, i) => [x, yData[i]]),
+            data: points.map(p => [p.distanceKm, p.elevation]),
             symbol: (_value: unknown, { dataIndex }: { dataIndex: number }) =>
               points[dataIndex]?.elevation != null && points[dataIndex].grade === null ? 'circle' : 'none',
             smooth: fileHeights ? false : 0.2,
-            lineStyle: fileHeights ? { width: 2, color: profileStroke(points) } : { width: 2 },
+            showSymbol: points.some(point => point.elevation !== null && point.grade === null),
+            lineStyle: { width: fileHeights ? 0 : 2 },
             areaStyle: {
               color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                 { offset: 0, color: 'rgba(34,197,94,0.35)' },
@@ -484,6 +504,7 @@ function RouteProfileChart({
             },
             encode: { x: 0, y: 1 },
           },
+          ...strokes,
         ],
       } as EChartsCoreOption
     },
@@ -492,6 +513,7 @@ function RouteProfileChart({
       yRange,
       effectiveTotalM,
       fileHeights,
+      strokes,
       onHoverFraction,
       onBrushZoom,
       t,

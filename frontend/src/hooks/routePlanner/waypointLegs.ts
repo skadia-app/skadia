@@ -1,7 +1,17 @@
 import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { gpxPosition, samePlace } from '@/lib/gpx/lines'
+import { originalLeg } from './gpxOriginal'
 import { appendCoordinates, climbAndDescent, extractElevationProfile } from './geometry'
-import { hasElevations, joinProfiles, locateDistance, placeSegments, routeLengthM, vertexDistancesM } from './routeAxis'
+import {
+  hasElevations,
+  isGpxOriginal,
+  joinProfiles,
+  locateDistance,
+  placeSegments,
+  routeLengthM,
+  vertexDistancesM,
+} from './routeAxis'
 
 /** Vertices of a line where its interior waypoints split it into legs. */
 interface Placement {
@@ -168,12 +178,33 @@ function profileBetween(profile: RouteElevationPoint[], from: ProfileCut, to: Pr
 export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint[], cuts: number[]): RouteSegment[] {
   const coords = segment.geometry?.coordinates ?? []
   const bounds = [0, ...cuts, coords.length - 1]
+  const profile = extractElevationProfile(segment.elevation_profile)
+
+  // Original GPX legs split strictly by vertex index, even below 1 m, keeping every sample and gap.
+  if (
+    isGpxOriginal(segment) &&
+    profile &&
+    profile.length === coords.length &&
+    cuts.every((cut, i) => Number.isInteger(cut) && cut > (i === 0 ? 0 : cuts[i - 1]) && cut < coords.length - 1)
+  ) {
+    return waypoints.slice(1).map((_, i) => {
+      const fromIdx = bounds[i]
+      const toIdx = bounds[i + 1]
+      const legCoords = coords.slice(fromIdx, toIdx + 1)
+      const baseDist = profile[fromIdx].dist_m
+      const legProfile = profile.slice(fromIdx, toIdx + 1).map((p, j) => ({
+        dist_m: j === 0 ? 0 : p.dist_m - baseDist,
+        ele_m: p.ele_m,
+      }))
+      return originalLeg(waypoints[i].id, waypoints[i + 1].id, legCoords, legProfile, segment.total_distance_m != null)
+    })
+  }
+
   const cumulative = cumulativeDistancesM(coords)
   const lineM = cumulative[cumulative.length - 1]
   const legCount = bounds.length - 1
 
   // Only the outer legs have approaches.
-  const profile = extractElevationProfile(segment.elevation_profile)
   const [placed] = placeSegments([segment])
   const { lengthM: axisEndM, lineStartM, lineLengthM } = placed
   const verticesM = vertexDistancesM(placed)
@@ -221,6 +252,38 @@ export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint
   }))
 }
 
+function joinOriginalLegs(first: RouteSegment, second: RouteSegment): RouteSegment | null {
+  if (first.approach_from?.length || second.approach_to?.length) return null
+  const firstCoords = first.geometry!.coordinates
+  const secondCoords = second.geometry!.coordinates
+  const firstProfile = extractElevationProfile(first.elevation_profile)
+  const secondProfile = extractElevationProfile(second.elevation_profile)
+  if (!firstProfile || !secondProfile) return null
+  if (firstProfile.length !== firstCoords.length || secondProfile.length !== secondCoords.length) return null
+  const end = firstCoords.at(-1)!
+  const start = secondCoords[0]
+  const endPos = gpxPosition(end[0], end[1])
+  const startPos = gpxPosition(start[0], start[1])
+  if (typeof endPos === 'string' || typeof startPos === 'string' || !samePlace(endPos, startPos)) return null
+  if (firstProfile.at(-1)!.ele_m !== secondProfile[0].ele_m) return null
+
+  const coordinates: GeoJSON.Position[] = []
+  appendCoordinates(coordinates, firstCoords)
+  appendCoordinates(coordinates, secondCoords)
+  const firstEndDist = firstProfile.at(-1)!.dist_m
+  const joinedProfile: RouteElevationPoint[] = [
+    ...firstProfile.map(p => ({ ...p })),
+    ...secondProfile.slice(1).map(p => ({ dist_m: firstEndDist + p.dist_m, ele_m: p.ele_m })),
+  ]
+  return originalLeg(
+    first.from_waypoint,
+    second.to_waypoint,
+    coordinates,
+    joinedProfile,
+    first.total_distance_m != null || second.total_distance_m != null,
+  )
+}
+
 /**
  * Joins the legs before and after a waypoint into one with the same line. Returns
  * null unless both follow ways and meet at the same place: only then do line,
@@ -230,6 +293,14 @@ export function joinLegs(first: RouteSegment, second: RouteSegment): RouteSegmen
   const legs = [first, second]
   if (legs.some(leg => leg.mode !== 'routed' || (leg.geometry?.coordinates.length ?? 0) < 2)) return null
   if (first.approach_to?.length || second.approach_from?.length) return null
+
+  const firstOriginal = isGpxOriginal(first)
+  const secondOriginal = isGpxOriginal(second)
+  // Never merge an original GPX leg with a calculated leg or mark a mixed leg as original.
+  if (firstOriginal !== secondOriginal) return null
+
+  if (firstOriginal) return joinOriginalLegs(first, second)
+
   // Legs that were routed separately can end at different places on the way.
   const [end, start] = [first.geometry!.coordinates.at(-1)!, second.geometry!.coordinates[0]]
   if (cumulativeDistancesM([end, start])[1] > 1) return null

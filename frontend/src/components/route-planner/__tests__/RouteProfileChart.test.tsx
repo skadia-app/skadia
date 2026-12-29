@@ -44,6 +44,7 @@ vi.mock('echarts/components', () => ({
   DataZoomComponent: {},
   BrushComponent: {},
   ToolboxComponent: {},
+  VisualMapComponent: {},
 }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
@@ -394,26 +395,93 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
     expect(option.tooltip.formatter([{ dataIndex: 1, axisValue: 3 }])).not.toContain('%')
   })
 
-  it('retains all 50,000 file samples without a per-point interval lookup or smoothing', () => {
-    const profile = Array.from({ length: 50_000 }, (_, i) => ({ dist_m: i * 100, ele_m: i % 5 === 0 ? null : i % 2 }))
+  it('colors only the drawn edge between two original sections', () => {
+    const segments: RouteSegment[] = [true, false, true].map((original, i) => ({
+      from_waypoint: String(i),
+      to_waypoint: String(i + 1),
+      mode: original ? 'routed' : 'offroad',
+      gpx_original: original,
+      control_points: [],
+      smooth: false,
+      distance_m: 1000,
+      elevation_gain: 0,
+      elevation_loss: 0,
+      elevation_profile: [0, 1000].map(dist_m => ({ dist_m, ele_m: 10 })),
+    }))
     render(
       <RouteProfileChart
-        fileHeights
-        profile={profile}
-        totalDistanceM={profile.at(-1)!.dist_m}
+        segments={segments}
+        profile={[0, 1000, 2000, 3000].map(dist_m => ({ dist_m, ele_m: 10 }))}
+        totalDistanceM={3000}
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
       />,
     )
-    const option = chartMockState.optionFactory!() as {
-      visualMap?: unknown
-      series: { data: unknown[]; smooth: boolean }[]
-    }
-    expect(option.series[0].data).toHaveLength(50_000)
-    expect(option.series[0].smooth).toBe(false)
-    expect(option.visualMap).toBeUndefined()
+    const option = chartMockState.optionFactory!() as { series: { lineStyle: { color: string }; data: unknown[] }[] }
+    const drawn = option.series.find(s => s.lineStyle.color === 'rgba(139,92,246,0.85)')
+    expect(drawn?.data).toEqual([
+      [1, 10],
+      [2, 10],
+    ])
   })
+
+  it.each(['preview', 'reopened'])(
+    'retains all 50,000 file samples without per-point intervals or smoothing (%s)',
+    source => {
+      const profile = Array.from({ length: 50_000 }, (_, i) => ({ dist_m: i * 100, ele_m: i % 5 === 0 ? null : i % 2 }))
+      render(
+        <RouteProfileChart
+          fileHeights={source === 'preview' ? true : undefined}
+          segments={
+            source === 'reopened'
+              ? [
+                  {
+                    from_waypoint: 'start',
+                    to_waypoint: 'end',
+                    mode: 'routed',
+                    gpx_original: true,
+                    control_points: [],
+                    smooth: false,
+                    distance_m: profile.at(-1)!.dist_m,
+                    elevation_gain: 0,
+                    elevation_loss: 0,
+                    elevation_profile: profile,
+                  },
+                ]
+              : undefined
+          }
+          profile={profile}
+          totalDistanceM={profile.at(-1)!.dist_m}
+          routeStats={null}
+          scalePin={null}
+          onTogglePin={() => {}}
+        />,
+      )
+      const option = chartMockState.optionFactory!() as {
+        visualMap?: unknown
+        series: { data: unknown[]; smooth: boolean }[]
+      }
+      expect(option.series[0].data).toHaveLength(50_000)
+      expect(option.series[0].smooth).toBe(false)
+      expect(option.visualMap).toBeUndefined()
+      const strokes = option.series.slice(1)
+      expect(strokes.length).toBeGreaterThan(0)
+      expect(strokes.length).toBeLessThanOrEqual(7)
+      const edges = strokes.flatMap(series => {
+        const path = series.data as [number, number | null][]
+        return path.flatMap(([x, y], i) => {
+          const previous = path[i - 1]
+          if (!previous || y === null || previous[1] === null) return []
+          return [[previous[0], x]]
+        })
+      })
+      const expected = profile.flatMap(({ dist_m, ele_m }, i) =>
+        ele_m !== null && profile[i - 1]?.ele_m != null ? [[profile[i - 1].dist_m / 1000, dist_m / 1000]] : [],
+      )
+      expect(edges.sort((a, b) => a[0] - b[0])).toEqual(expected)
+    },
+  )
 
   it('shows placeholder when all ele_m are null (no renderable data)', () => {
     const allNullProfile: RouteElevationPoint[] = [

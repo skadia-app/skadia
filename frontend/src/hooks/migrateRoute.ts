@@ -13,27 +13,21 @@ import type { PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/rout
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { isDrawn, withSampledElevations } from './routePlanner/geometry'
-import { savedRouteProfile } from './routePlanner/legElevations'
-import { hasElevations, segmentCoordinates } from './routePlanner/routeAxis'
-
-// ─── Segment composite key ────────────────────────────────────────────────────
-// RouteSegment has no id field — use from_waypoint:to_waypoint as stable key.
-function segKey(seg: RouteSegment): string {
-  return `${seg.from_waypoint}:${seg.to_waypoint}`
-}
+import { isGpxOriginal, needsElevationFill, savedRouteProfile } from './routePlanner/legElevations'
+import { segmentCoordinates } from './routePlanner/routeAxis'
+import { segmentKey } from './routePlanner/stats'
 
 // ─── needsMigration ───────────────────────────────────────────────────────────
 
-/**
- * Returns true if the route needs pre-T0 migration, i.e.:
- * - route_schema_version < 1 (explicit schema gate), OR
- * - any segment lacks an elevation_profile (defensive check for partial saves).
- *
- * A fresh T0 route (version=1, all segments have profiles) returns false and
- * loadRoute skips the migration path entirely.
- */
+/** A route with original GPX legs cannot be a legacy route, even without a schema hint. */
+export function migrationSchemaVersion(route: PlannedRoute): number | null {
+  const version = route.route_schema_version ?? 0
+  return version < 1 && route.segments.some(isGpxOriginal) ? null : version
+}
+
+/** Legacy routes and partial saves may need elevation work on regular legs. */
 export function needsMigration(route: PlannedRoute): boolean {
-  return (route.route_schema_version ?? 0) < 1 || route.segments.some(segment => !hasElevations(segment))
+  return (migrationSchemaVersion(route) ?? 1) < 1 || route.segments.some(needsElevationFill)
 }
 
 // ─── buildProfileFromCoordZ ───────────────────────────────────────────────────
@@ -67,7 +61,7 @@ function buildProfileFromCoordZ(coords: number[][]): RouteElevationPoint[] {
  *    recorded before the call. Distances are normalised to start at 0 per segment
  *    (buildCombinedProfileFromSegments adds the cumulative offset later).
  *
- * Returns a Map keyed by segKey(seg) with updated segments.
+ * Returns a Map keyed by segmentKey(seg) with updated segments.
  */
 async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<string, RouteSegment>> {
   const allCoords: number[][] = []
@@ -76,7 +70,7 @@ async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<strin
   for (const seg of segs) {
     if (!seg.geometry) {
       // Segment without geometry — cannot sample DEM. Keep as-is.
-      segVertexRanges.push({ key: segKey(seg), seg, start: allCoords.length, end: allCoords.length })
+      segVertexRanges.push({ key: segmentKey(seg), seg, start: allCoords.length, end: allCoords.length })
       continue
     }
     const coords = segmentCoordinates(seg)
@@ -89,7 +83,7 @@ async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<strin
     for (let j = 0; j < coords.length; j++) {
       allCoords.push(coords[j])
     }
-    segVertexRanges.push({ key: segKey(seg), seg, start: startIdx, end: allCoords.length })
+    segVertexRanges.push({ key: segmentKey(seg), seg, start: startIdx, end: allCoords.length })
   }
 
   if (allCoords.length < 2) {
@@ -165,7 +159,7 @@ function tryFillSegmentFromLocalSources(
  * re-running DEM hops on every tab-switch.
  */
 export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]> {
-  const segsNeedingFill = route.segments.filter(segment => !hasElevations(segment))
+  const segsNeedingFill = route.segments.filter(needsElevationFill)
 
   if (segsNeedingFill.length === 0) return route.segments
 
@@ -184,7 +178,7 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
   for (const seg of segsNeedingFill) {
     const filled = tryFillSegmentFromLocalSources(seg, topLevel)
     if (filled !== seg) {
-      stageFilledMap.set(segKey(filled), filled)
+      stageFilledMap.set(segmentKey(filled), filled)
     } else {
       stillNeedsDem.push(seg)
     }
@@ -198,7 +192,7 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
 
   // Merge: original segments array, with filled replacements from both stages.
   return route.segments.map(seg => {
-    const key = segKey(seg)
+    const key = segmentKey(seg)
     const filled = stageFilledMap.get(key) ?? demFilledMap.get(key) ?? seg
     const sampled = filled !== seg && isDrawn(seg) && filled.elevation_profile
     return sampled ? withSampledElevations(seg, sampled) : filled
@@ -223,7 +217,9 @@ const sessionMigratedCache = new Map<string, SegmentElevations[]>()
 export async function migrateRouteCached(route: PlannedRoute): Promise<RouteSegment[]> {
   const key = `${route.id}:${route.updated_at}`
   const cached = sessionMigratedCache.get(key)
-  if (cached !== undefined) return route.segments.map((segment, i) => ({ ...segment, ...cached[i] }))
+  if (cached !== undefined) {
+    return route.segments.map((segment, i) => (isGpxOriginal(segment) ? segment : { ...segment, ...cached[i] }))
+  }
   const result = await migrateRoute(route)
   sessionMigratedCache.set(
     key,

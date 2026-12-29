@@ -2,18 +2,22 @@ import { useCallback } from 'react'
 import type { RouteSegment } from '@/api/routes'
 import { isDrawn, legEnds, type ControlPoint } from './geometry'
 import { isRouting, legKey, withDrawnLeg, withKeptDrawing, withPendingLegs } from './legWork'
+import { isGpxOriginal } from './routeAxis'
 import type { Planner, SegmentKey } from './state'
+import type { EditOriginalOptions } from './useWaypointEditing'
 
 const matches = (key: SegmentKey) => (seg: RouteSegment) => seg.from_waypoint === key.from && seg.to_waypoint === key.to
 
 export function useOffroadEditing({ getState, commit, patchCurrent }: Planner) {
   /** Draws a leg, also after a failed calculation without a line. An existing drawing stays, even if a way was to replace it. */
   const makeSegmentOffroad = useCallback(
-    (key: SegmentKey) => {
+    (key: SegmentKey, options?: EditOriginalOptions) => {
       const { waypoints, segments } = getState()
       const ends = legEnds(waypoints, key.from, key.to)
       if (!ends) return
-      const isKept = segments.some(segment => matches(key)(segment) && isDrawn(segment))
+      const existing = segments.find(matches(key))
+      if (existing && isGpxOriginal(existing) && !options?.replaceOriginals) return
+      const isKept = existing ? isDrawn(existing) : false
       if (!isKept) commit('drawLeg', s => withDrawnLeg(s, ends))
       else if (isRouting(getState(), legKey(...ends))) commit('drawLeg', s => withKeptDrawing(s, legKey(...ends)))
       // Only the message about the way that was not found goes.
