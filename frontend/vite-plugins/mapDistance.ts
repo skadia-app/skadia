@@ -5,8 +5,8 @@ import type { Plugin } from 'vite'
 // Only the two reviewed distribution files may be rewritten. An update
 // must recheck the binding and the function boundaries before it can ship.
 const entries = {
-  'maplibre-gl.mjs': ['wd', '1ce86186e195e19e7c85ca7245183b3d939bd41d393b2345ba77361ddee72361'],
-  'maplibre-gl-worker.mjs': ['Oo', 'a91089b307ec3905be56540fae3468c0ac9e75e603c117d87219424a829922c9'],
+  'maplibre-gl.mjs': ['wd', 'f99eb3be858d8282bb7d02c7b5523e733b5a1dbd2ed9fcd80ca0439d9ee2b2f5'],
+  'maplibre-gl-worker.mjs': ['Oo', 'e3fcb6ebf12f6192267019387b9d430c84303a78102e8270340f5366099dbd57'],
 } as const
 const replacement = '/src/lib/segmentDistanceSquared.ts'
 
