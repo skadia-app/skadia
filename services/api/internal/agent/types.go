@@ -93,19 +93,20 @@ const (
 
 type SSEEvent struct {
 	ResultStatus
-	CallIndex     int             `json:"call_index,omitempty"`
-	ReadStatus    string          `json:"read_status,omitempty"`
-	AuxiliaryRead bool            `json:"auxiliary_read,omitempty"`
-	CodeText      string          `json:"code_text,omitempty"`
-	Type          string          `json:"type"`
-	ID            string          `json:"id"`
-	Step          string          `json:"step,omitempty"`
-	Delta         string          `json:"delta,omitempty"`
-	ToolCallID    string          `json:"tool_call_id,omitempty"`
-	Tool          string          `json:"tool,omitempty"`
-	Tools         []string        `json:"tools,omitempty"`
-	Args          json.RawMessage `json:"args,omitempty"`
-	Summary       string          `json:"summary,omitempty"`
+	CallIndex      int             `json:"call_index,omitempty"`
+	ReadStatus     string          `json:"read_status,omitempty"`
+	AuxiliaryRead  bool            `json:"auxiliary_read,omitempty"`
+	CodeText       string          `json:"code_text,omitempty"`
+	Type           string          `json:"type"`
+	ID             string          `json:"id"`
+	Step           string          `json:"step,omitempty"`
+	Delta          string          `json:"delta,omitempty"`
+	ConfirmationID string          `json:"confirmation_id,omitempty"`
+	ToolCallID     string          `json:"tool_call_id,omitempty"`
+	Tool           string          `json:"tool,omitempty"`
+	Tools          []string        `json:"tools,omitempty"`
+	Args           json.RawMessage `json:"args,omitempty"`
+	Summary        string          `json:"summary,omitempty"`
 	// SummaryParams are the variable parts of a write confirmation's summary
 	// (chat.tool_confirm_request); Summary is its English fallback.
 	SummaryParams map[string]any `json:"summary_params,omitempty"`

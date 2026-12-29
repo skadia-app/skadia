@@ -160,6 +160,9 @@ func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutio
 		return nil
 	}
 	defer tx.Rollback(ctx)
+	if err := checkNonInteractive(auditRow); err != nil {
+		return err
+	}
 	detail, _ := json.Marshal(map[string]string{"reason": reason})
 	if err := e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, auditRow.ID, status, declinedAuditSource(reason), detail); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

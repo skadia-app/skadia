@@ -21,8 +21,14 @@ import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessa
 import ChatInput from '@/components/chat/ChatInput'
 import ChatSessionTrustNotice from '@/components/chat/ChatSessionTrustNotice'
 import { useSessionWriteTrust } from '@/components/chat/useSessionWriteTrust'
-import { applyToolEvent, recordConfirmation, resolveConfirmation, type ToolEvent } from '@/components/chat/toolEvents'
-import type { ToolConfirmRequest } from '@/components/chat/ChatToolConfirm'
+import {
+  applyToolEvent,
+  closeUnanswered,
+  finishToolConfirmation,
+  applyConfirmationEvent,
+  resolveConfirmation,
+  type ToolEvent,
+} from '@/components/chat/toolEvents'
 import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
@@ -49,17 +55,11 @@ function splitCodedTail(content: string, meta?: PersistedChatMetadata): Pick<Str
   return { content: '', codedTail: { code: meta.code, params: meta.params, fallback: content } }
 }
 
-// A closed stream can no longer resolve a pending decision. Mirror the
-// stored cancellation, leaving legacy unnumbered prompts on done intact.
-function finishStream(message: StreamMessage, done = false): StreamMessage {
+function finishStream(message: StreamMessage): StreamMessage {
   return {
     ...message,
     isStreaming: false,
-    confirmations: message.confirmations?.map(request =>
-      request.status === 'pending' && (request.callIndex || !done)
-        ? { ...request, status: 'declined', reason: 'cancelled', readOnly: true }
-        : request,
-    ),
+    confirmations: message.confirmations?.map(closeUnanswered),
   }
 }
 
@@ -87,7 +87,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
           preview: c.preview,
           expiresAtISO: c.expires_at_iso ?? '',
           sessionID: msg.session_id,
-          status: c.status,
+          status: c.status === 'declined' && c.reason === 'cancelled' ? ('unknown' as const) : c.status,
           reason: c.reason,
           readOnly: true,
           ...(isConfirmationSource(c.source) ? { source: c.source } : {}),
@@ -391,13 +391,9 @@ export default function ChatPage() {
             if (!data) continue
 
             let evt: ToolEvent & {
-              id?: string
               delta?: string
               step?: string
               tools?: string[]
-              summary_params?: Record<string, string | number>
-              preview?: unknown
-              expires_at_iso?: string
               sources?: string[]
               error?: string
               read_status?: PersistedChatMetadata['read_status']
@@ -406,10 +402,6 @@ export default function ChatPage() {
               code?: string
               params?: Record<string, string | number>
               question?: string
-              confirmation_source?: string
-              auto_confirm_reason?: string
-              session_auto_confirm_offer?: boolean
-              model_identity_hash?: string
               mode?: string
               preselected_from?: Record<string, string>
               evicted?: string[]
@@ -475,47 +467,41 @@ export default function ChatPage() {
               case 'chat.tool_call':
               case 'chat.tool_result':
                 updateStreamMessages(prev =>
-                  prev.map(m => (m.id === assistantId ? { ...m, toolCalls: applyToolEvent(m.toolCalls, evt) } : m)),
+                  prev.map(m =>
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          toolCalls: applyToolEvent(m.toolCalls, evt),
+                          confirmations: finishToolConfirmation(m.confirmations, evt, messageId),
+                        }
+                      : m,
+                  ),
                 )
                 break
 
               case 'chat.tool_confirm_request':
-              case 'chat.tool_auto_confirmed': {
-                const automatic = evt.type === 'chat.tool_auto_confirmed'
-                const source = isConfirmationSource(evt.confirmation_source) ? evt.confirmation_source : undefined
-                if (automatic && !source) break
-                const request: ToolConfirmRequest = {
-                  callIndex: evt.call_index,
-                  toolCallID: evt.tool_call_id ?? '',
-                  tool: evt.tool ?? '',
-                  preview: evt.preview,
-                  summary: evt.summary ?? t('chatPage.inline.confirmAction'),
-                  summaryParams: evt.summary_params,
-                  expiresAtISO: evt.expires_at_iso ?? '',
-                  sessionID: streamSessionId,
-                  status: automatic ? 'confirmed' : 'pending',
-                  readOnly: automatic || !evt.tool_call_id,
-                  source: automatic ? source : undefined,
-                  autoConfirmReason: evt.auto_confirm_reason,
-                  sessionAutoConfirmOffer: evt.session_auto_confirm_offer === true,
-                  modelIdentityHash: evt.model_identity_hash || undefined,
-                }
+              case 'chat.tool_auto_confirmed':
+              case 'chat.tool_confirmed':
+              case 'chat.tool_declined': {
+                const fallback = t('chatPage.inline.confirmAction')
                 updateStreamMessages(prev =>
                   prev.map(m =>
-                    m.id === assistantId ? { ...m, confirmations: recordConfirmation(m.confirmations, request) } : m,
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          confirmations: applyConfirmationEvent(
+                            m.confirmations,
+                            evt,
+                            messageId,
+                            streamSessionId,
+                            fallback,
+                          ),
+                        }
+                      : m,
                   ),
                 )
                 break
               }
-
-              case 'chat.tool_confirmed':
-              case 'chat.tool_declined':
-                updateStreamMessages(prev =>
-                  prev.map(m =>
-                    m.id === assistantId ? { ...m, confirmations: resolveConfirmation(m.confirmations, evt) } : m,
-                  ),
-                )
-                break
 
               case 'chat.user_question':
                 setThinking(null)
@@ -544,7 +530,7 @@ export default function ChatPage() {
                   prev.map(m =>
                     m.id === assistantId
                       ? {
-                          ...finishStream(m, true),
+                          ...finishStream(m),
                           readStatus: evt.read_status,
                           auxiliaryRead: evt.auxiliary_read,
                           ...splitCodedTail(m.content, evt),
@@ -708,7 +694,31 @@ export default function ChatPage() {
       </div>
 
       {/* Message list */}
-      <ChatMessageList messages={messages} thinking={thinking} onSetSessionGrant={sessionTrust.setGrant} />
+      <ChatMessageList
+        onDecision={(messageID, request, confirmed) => {
+          if (activeSessionIdRef.current !== request.sessionID) return
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === messageID && activeSessionIdRef.current === request.sessionID
+                ? {
+                    ...m,
+                    confirmations: resolveConfirmation(m.confirmations, {
+                      type: confirmed ? 'chat.tool_confirmed' : 'chat.tool_declined',
+                      tool: request.tool,
+                      tool_call_id: request.toolCallID,
+                      call_index: request.callIndex,
+                      confirmation_id: request.confirmationID,
+                      reason: confirmed ? undefined : 'user',
+                    }),
+                  }
+                : m,
+            ),
+          )
+        }}
+        messages={messages}
+        thinking={thinking}
+        onSetSessionGrant={sessionTrust.setGrant}
+      />
 
       {/* Input */}
       <ChatInput

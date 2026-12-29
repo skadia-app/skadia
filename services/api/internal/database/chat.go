@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -69,22 +72,28 @@ func (db *DB) ListSessions(ctx context.Context, userID string) ([]*model.ChatSes
 	return sessions, rows.Err()
 }
 
-// DeleteSession deletes a chat session by ID, verifying ownership.
+// LockChatSession keeps the session alive until the confirmation transition commits.
+func LockChatSession(ctx context.Context, tx pgx.Tx, sessionID, userID string) error {
+	var present bool
+	return tx.QueryRow(ctx, "SELECT true FROM chat_sessions WHERE id=$1 AND user_id=$2 FOR KEY SHARE", sessionID, userID).Scan(&present)
+}
+
 func (db *DB) DeleteSession(ctx context.Context, sessionID, userID string) error {
-	if _, err := db.Pool.Exec(ctx,
-		`DELETE FROM agent_confirmations WHERE session_id = $1 AND user_id = $2`,
-		sessionID, userID,
-	); err != nil {
-		return fmt.Errorf("delete session confirmations: %w", err)
-	}
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2`,
-		sessionID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete chat session: %w", err)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var present bool
+		err := tx.QueryRow(ctx, "SELECT true FROM chat_sessions WHERE id=$1 AND user_id=$2 FOR UPDATE", sessionID, userID).Scan(&present)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM agent_confirmations WHERE session_id=$1 AND user_id=$2", sessionID, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM chat_sessions WHERE id=$1 AND user_id=$2", sessionID, userID)
+		return err
+	})
 }
 
 // CreateMessage persists a chat message and returns the stored record.

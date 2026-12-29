@@ -27,7 +27,7 @@ func TestConfirmChatToolCallResolvesPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	ch, err := h.Confirm.Register(context.Background(), &agent.PendingConfirm{
+	card, err := h.Confirm.RegisterChat(t.Context(), agent.PendingConfirm{
 		UserID:     userID,
 		SessionID:  session.ID,
 		ToolCallID: "call-1",
@@ -37,13 +37,13 @@ func TestConfirmChatToolCallResolvesPending(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/confirm", userID, []byte(`{"tool_call_id":"call-1","confirmed":true}`))
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/confirm", userID, []byte(`{"tool_call_id":"call-1","confirmation_id":"`+card.ID()+`","confirmed":true}`))
 	w := httptest.NewRecorder()
 	h.ChatRoutes().ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("confirm status = %d body=%s", w.Code, w.Body.String())
 	}
-	resp := <-ch
+	resp := <-card.Response()
 	if !resp.Confirmed || resp.Source != "user" {
 		t.Fatalf("confirm response = %#v", resp)
 	}
@@ -104,7 +104,7 @@ func TestConfirmChatToolCallUnknownReturns404(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/confirm", userID, []byte(`{"tool_call_id":"missing","confirmed":true}`))
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/confirm", userID, []byte(`{"tool_call_id":"missing","confirmation_id":"unknown","confirmed":true}`))
 	w := httptest.NewRecorder()
 	h.ChatRoutes().ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
@@ -517,7 +517,7 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-unplanned", Tool: "unknown_tool", Summary: "Error: not available"})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Summary: "Live weather", ExpiresAt: &expiresAt})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolDeclined, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Reason: "timeout"})
-	// Pending confirmation left open at stream end must be normalized to declined/cancelled.
+	// Pending confirmation left open at stream end must be recorded without inferring a decision.
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c2", Tool: "create_gear", Summary: "Create gear", SummaryParams: map[string]any{"gear": "Bike"}})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventChunk, ID: "m1", Delta: "Antwort."})
 	_ = sink.Send(agent.SSEEvent{
@@ -542,7 +542,7 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 		snap.loadedTools.PreselectedFrom["query_activities"] != "previous_turn" || len(snap.loadedTools.Evicted) != 1 {
 		t.Fatalf("unexpected loadedTools: %+v", snap.loadedTools)
 	}
-	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "declined" || snap.confirmations[1].Reason != "cancelled" {
+	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "unknown" || snap.confirmations[1].Reason != "" {
 		t.Fatalf("unexpected confirmations: %+v", snap.confirmations)
 	}
 	if snap.confirmations[1].SummaryParams["gear"] != "Bike" {
@@ -668,4 +668,36 @@ func TestChatPersistSinkMismatchedToolCallIDAndSanitizationAndFallbackRateLimitR
 		})
 	}
 	wg.Wait()
+}
+
+func TestChatAnswerStrictBody(t *testing.T) {
+	const valid = `{"confirmed":false,"confirmation_id":"card","tool_call_id":"same"}`
+	invalid := []string{valid + valid, valid + " null", valid + "!", "[]", "null",
+		`{"tool_call_id":"same","confirmation_id":"card"}`,
+		`{"tool_call_id":"same","confirmed":true}`,
+		`{"confirmation_id":"card","confirmed":true}`}
+	for _, extra := range []string{`"confirmed":true`, `"confir\u006ded":false`, `"foo":null`, `"args_overrides":{}`, `"tool_call_id":"same"`, `"confirmation_id":"card"`} {
+		invalid = append(invalid, valid[:len(valid)-1]+","+extra+"}")
+	}
+	for _, value := range []string{"null", "1", `"true"`, "{}", "[]"} {
+		invalid = append(invalid, strings.Replace(valid, "false", value, 1))
+	}
+	for _, value := range []string{"null", "42", `""`, `" "`, "true"} {
+		for _, field := range []string{`"same"`, `"card"`} {
+			invalid = append(invalid, strings.Replace(valid, field, value, 1))
+		}
+	}
+	for _, body := range invalid {
+		if _, ok := decodeChatAnswer(strings.NewReader(body)); ok {
+			t.Errorf("accepted %q", body)
+		}
+	}
+	for _, extra := range []int{0, 1} {
+		body := valid + strings.Repeat(" ", agent.ConfirmBodyLimit-len(valid)+extra)
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		answer, ok := decodeChatAnswer(http.MaxBytesReader(httptest.NewRecorder(), req.Body, agent.ConfirmBodyLimit))
+		if ok != (extra == 0) || answer.Confirmed {
+			t.Fatalf("size %d: %+v %v", len(body), answer, ok)
+		}
+	}
 }

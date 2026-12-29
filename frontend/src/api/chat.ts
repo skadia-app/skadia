@@ -1,4 +1,4 @@
-import { apiClient } from '@/api/client'
+import { apiClient, apiResponse } from '@/api/client'
 
 export interface ChatSession {
   id: string
@@ -54,7 +54,7 @@ export interface PersistedConfirmation {
   summary_params?: Record<string, string | number>
   preview?: unknown
   expires_at_iso?: string
-  status: 'confirmed' | 'declined' | 'expired'
+  status: 'confirmed' | 'declined' | 'expired' | 'unknown'
   reason?: string
   source?: ConfirmationSource
 }
@@ -141,14 +141,16 @@ export function deleteSession(sessionId: string): Promise<void> {
   return apiClient<void>(`/chat/sessions/${sessionId}`, { method: 'DELETE' })
 }
 
-export function confirmChatToolCall(
+export async function confirmChatToolCall(
   sessionId: string,
-  payload: { tool_call_id: string; confirmed: boolean },
+  payload: { tool_call_id: string; confirmation_id: string; confirmed: boolean },
 ): Promise<void> {
-  return apiClient<void>(`/chat/sessions/${sessionId}/confirm`, {
+  const response = await apiResponse(`/chat/sessions/${sessionId}/confirm`, {
     method: 'POST',
     body: payload,
+    retryAfterRefresh: false,
   })
+  if (response.status !== 204) throw new Error('Unconfirmed decision')
 }
 
 export function getChatWriteTrust(sessionId?: string): Promise<ChatWriteTrust> {

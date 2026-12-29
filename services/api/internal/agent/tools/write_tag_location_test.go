@@ -18,11 +18,13 @@ import (
 
 type locationSink struct {
 	toolsCaptureSink
-	onEvent func(agent.SSEEvent)
+	onEvent func(agent.SSEEvent) error
 }
 
 func (s *locationSink) Send(e agent.SSEEvent) error {
-	s.onEvent(e)
+	if err := s.onEvent(e); err != nil {
+		return err
+	}
 	return s.toolsCaptureSink.Send(e)
 }
 
@@ -68,21 +70,24 @@ func TestUpdateTagLocationFirstLinkBeforeWrite(t *testing.T) {
 				}
 				return result, err
 			}
-			sink := &locationSink{onEvent: func(e agent.SSEEvent) {
+			sink := &locationSink{onEvent: func(e agent.SSEEvent) error {
 				switch e.Type {
 				case agent.EventToolConfirmRequest:
 					if mode != "click" {
-						t.Fatal("expected auto confirmation")
+						return errors.New("expected auto confirmation")
 					}
-					confirmEnvelopeTool(t, env, req.SessionID, req.ToolCallID)
+					if !env.Deps.Confirm.ResolveChat(ctx, user, req.SessionID, agent.ChatAnswer{ToolCallID: req.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: true}) {
+						return errors.New("resolution failed")
+					}
 				case agent.EventToolAutoConfirmed, agent.EventToolConfirmed:
 					if (e.Type == agent.EventToolAutoConfirmed) != (mode == "auto") {
-						t.Fatal("wrong confirmation source")
+						return errors.New("wrong confirmation source")
 					}
 					if _, err := env.Deps.DB.AssignActivitiesToTag(ctx, tag, user, []string{act}); err != nil {
-						t.Fatal(err)
+						return err
 					}
 				}
+				return nil
 			}}
 			_, err := NewAgentToolRuntime(NewGateway(env.Registry, env.Deps)).Execute(ctx, req, sink)
 			if input, ok := errors.AsType[agent.ToolInputError](err); !ok || input != "Tag now has linked activities. Ask for a new request." || writes != 1 {
@@ -323,18 +328,19 @@ func TestUpdateTagLocationHooks(t *testing.T) {
 				hooks += len(*d.AfterCommit)
 				return result, err
 			}
-			sink := &locationSink{onEvent: func(e agent.SSEEvent) {
+			sink := &locationSink{onEvent: func(e agent.SSEEvent) error {
 				if e.Type != agent.EventToolConfirmRequest {
-					return
+					return nil
 				}
 				if tc.name == "last link removed" {
 					if _, err := pool.Exec(ctx, "DELETE FROM activity_tags WHERE tag_id=$1", tag); err != nil {
-						t.Fatal(err)
+						return err
 					}
 				}
-				if !env.Deps.Confirm.ResolveForUser(ctx, user, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: tc.name != "decline"}) {
-					t.Fatal("resolution failed")
+				if !env.Deps.Confirm.ResolveChat(ctx, user, req.SessionID, agent.ChatAnswer{ToolCallID: req.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: tc.name != "decline"}) {
+					return errors.New("resolution failed")
 				}
+				return nil
 			}}
 			result, err := NewAgentToolRuntime(NewGateway(env.Registry, env.Deps)).Execute(ctx, req, sink)
 			if err != nil {

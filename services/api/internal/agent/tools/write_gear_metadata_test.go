@@ -980,6 +980,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		sess2, call2 := uuid.NewString(), "expire-gear"
 		prep2, err := expEnv.PrepareAction(ctx, ConfirmableActionRequest{
 			UserID: fx.userID, SessionID: sess2, ToolCallID: call2,
+			Caller:   CallerContext{Transport: "local_mcp"},
 			ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 		})
 		if err != nil {

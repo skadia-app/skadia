@@ -172,7 +172,7 @@ func (r *ToolRuntimeResult) setFailure(err error) {
 	switch {
 	case denied, noReader:
 		r.Outcome, r.ReasonCode = OutcomeBlocked, "unavailable"
-	case errors.Is(err, ErrReadAuditConflict):
+	case errors.Is(err, ErrReadAuditConflict), errors.Is(err, ErrConfirmationConflict):
 		r.Outcome, r.ReasonCode = OutcomeBlocked, "call_conflict"
 	case errors.Is(err, context.DeadlineExceeded):
 		r.ReasonCode = "timeout"

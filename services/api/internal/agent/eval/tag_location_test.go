@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,18 +11,19 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
-	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 type locationConfirmation struct {
 	captureSink
-	handle func(agent.SSEEvent)
+	handle func(agent.SSEEvent) error
 }
 
 func (s *locationConfirmation) Send(e agent.SSEEvent) error {
-	s.handle(e)
+	if err := s.handle(e); err != nil {
+		return err
+	}
 	return s.captureSink.Send(e)
 }
 
@@ -42,25 +44,20 @@ func TestUpdateTagLocationModelResult(t *testing.T) {
 			runtime.Deps.Audit = agent.NewAuditWriter(db)
 			runtime.Deps.Confirm = agent.NewConfirmationManager(time.Minute)
 			args := json.RawMessage(`{"tag_id":"` + tag + `","fields":{"lat":null,"lng":null}}`)
-			sink := &locationConfirmation{handle: func(e agent.SSEEvent) {
+			sink := &locationConfirmation{handle: func(e agent.SSEEvent) error {
 				switch e.Type {
 				case agent.EventToolConfirmRequest:
-					if !runtime.Deps.Confirm.ResolveForUser(ctx, seed.UserID, harnessSessionID, e.ToolCallID, agent.ConfirmResponse{Confirmed: true}) {
-						t.Fatal("not confirmed")
+					if !runtime.Deps.Confirm.ResolveChat(ctx, seed.UserID, harnessSessionID, agent.ChatAnswer{ToolCallID: e.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: true}) {
+						return errors.New("not confirmed")
 					}
 				case agent.EventToolConfirmed:
-					switch mode {
-					case "first_link":
+					if mode == "first_link" {
 						if _, err := db.AssignActivitiesToTag(ctx, tag, seed.UserID, []string{seed.Activities["triathlon"]}); err != nil {
-							t.Fatal(err)
-						}
-					case "prior_action":
-						// Another consumer completes the same action before the chat reads it.
-						if _, err := runtime.ExecuteConfirmed(ctx, tools.ToolExecutionRequest{UserID: seed.UserID, SessionID: harnessSessionID, ToolName: e.Tool, ToolCallID: e.ToolCallID}); err != nil {
-							t.Fatal(err)
+							return err
 						}
 					}
 				}
+				return nil
 			}}
 			model := newScriptedModel([][]scriptedCall{{{Tool: "update_tag", Args: args}}}, "done")
 			var reply string
@@ -76,6 +73,12 @@ func TestUpdateTagLocationModelResult(t *testing.T) {
 					return model.stream(ctx, cfg, params)
 				},
 			})
+			// Complete the first turn through its original owner before replay.
+			if mode == "prior_action" {
+				if _, err := runtime.Execute(ctx, agent.ToolRuntimeRequest{UserID: seed.UserID, SessionID: harnessSessionID, ToolName: "update_tag", ToolCallID: "call_1", Args: args}, sink); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := a.Stream(ctx, agent.ChatRequest{UserID: seed.UserID, SessionID: harnessSessionID, MessageID: "m", Message: "Remove the location from my tag.", Locale: "en"}, sink); err != nil {
 				t.Fatal(err)
 			}

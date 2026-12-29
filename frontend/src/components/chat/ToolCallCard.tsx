@@ -63,7 +63,8 @@ export default function ToolCallCard({ call, active, waiting }: ToolCallCardProp
     source === 'prior_action' && t('chatPage.toolCard.priorAction'),
     source === 'replay' && t('chatPage.toolCard.replay'),
     preview && t('chatPage.toolCard.preview'),
-    status && t(`chatPage.toolCard.status.${status}`),
+    status &&
+      t(`chatPage.toolCard.status.${status === 'unknown' && reason_code === 'in_progress' ? 'in_progress' : status}`),
     coverage === 'partial' && t('chatPage.toolCard.partial'),
     call.details_limited && t('chatPage.toolCard.limited'),
   ].filter(Boolean)

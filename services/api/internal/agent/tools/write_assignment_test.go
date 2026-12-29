@@ -349,11 +349,12 @@ func TestAssignmentLateNoChangeKeepsAutoConfirmation(t *testing.T) {
 	env.setLevel(t, agent.TrustAutoSingle)
 	call := env.request(req.ToolCallID, false)
 	call.ToolName, call.Args = req.ToolName, req.Args
-	sink := &locationSink{onEvent: func(event agent.SSEEvent) {
+	sink := &locationSink{onEvent: func(event agent.SSEEvent) error {
 		if event.Type != agent.EventToolAutoConfirmed {
-			t.Fatalf("event %s", event.Type)
+			return fmt.Errorf("event %s", event.Type)
 		}
-		f.exec(t, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.a, f.tag)
+		_, err := f.Deps.DB.Pool.Exec(ctx, "INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", f.a, f.tag)
+		return err
 	}}
 	tool, _ := f.Registry.Get(req.ToolName)
 	write := tool.ExecuteWrite

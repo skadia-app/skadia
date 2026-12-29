@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -47,6 +49,7 @@ type ConfirmableActionRequest struct {
 }
 
 type PreparedAction struct {
+	registration *agent.ChatRegistration
 	// ImmediateResult is set only for a newly completed, unchanged assignment.
 	ImmediateResult map[string]any
 	ActionID        string
@@ -76,13 +79,21 @@ type ActionStatusResult struct {
 }
 
 type actionDetail struct {
-	Caller CallerContext `json:"caller"`
-	Reason string        `json:"reason,omitempty"`
-	Error  string        `json:"error,omitempty"`
-	Result any           `json:"result,omitempty"`
+	Interactive bool          `json:"interactive,omitempty"`
+	Caller      CallerContext `json:"caller"`
+	Reason      string        `json:"reason,omitempty"`
+	Error       string        `json:"error,omitempty"`
+	Result      any           `json:"result,omitempty"`
 }
 
 func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableActionRequest) (*PreparedAction, error) {
+	return e.prepareAction(ctx, req, false)
+}
+
+func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableActionRequest, interactive bool) (*PreparedAction, error) {
+	req.UserID = agent.CanonicalConfirmationID(req.UserID)
+	req.SessionID = agent.CanonicalConfirmationID(req.SessionID)
+
 	tool, err := e.writeTool(req.ToolName)
 	if err != nil {
 		return nil, err
@@ -100,6 +111,11 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	auditRow := auditRowFromAction(actionReq, tool.Name)
+	// Retain only the transport marker needed to distinguish a lost
+	// non-chat preparation from an orphaned interactive audit slot.
+	if interactive || req.Caller.Transport != "" {
+		auditRow.ResultDetail, _ = json.Marshal(actionDetail{Caller: CallerContext{Transport: req.Caller.Transport}, Interactive: interactive})
+	}
 	var claimed bool
 	var existing *database.AgentAuditRow
 	if result := preparedPayload.ImmediateResult; result != nil {
@@ -121,61 +137,13 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		}, nil
 	}
 	if !claimed {
-		comparable := preparedPayload.Args
-		if existing.ResultStatus == string(ActionStatusPending) {
-			comparable = auditRow.Args
-		}
-		same := jsonEqualRaw(existing.Args, comparable)
-		if existing.ResultStatus != string(ActionStatusPending) && isTagAssignment(tool.Name) {
-			same = sameFinishedAssignment(existing.Args, comparable)
-		}
-		if existing.ToolName != tool.Name || !same {
-			return nil, fmt.Errorf("audit slot already exists with different arguments (different tool or arguments)")
-		}
-		if existing.ResultStatus == string(ActionStatusPending) {
-			if e.Deps == nil || e.Deps.Confirm == nil {
-				return nil, fmt.Errorf("pending action exists without live confirmation")
-			}
-			pending, ok := e.Deps.Confirm.PendingAction(actionID)
-			if !ok {
-				return nil, fmt.Errorf("pending action exists without live confirmation")
-			}
-			if !jsonEqualRaw(pending.Args, preparedPayload.Args) {
-				return nil, fmt.Errorf("pending action already exists with different arguments")
-			}
-			response, ok := e.Deps.Confirm.PendingActionResponse(actionID)
-			if !ok {
-				return nil, fmt.Errorf("pending action exists without response channel")
-			}
-			return &PreparedAction{
-				ActionID:      actionID,
-				ToolName:      tool.Name,
-				Summary:       pending.Summary,
-				SummaryParams: preparedPayload.SummaryParams,
-				Preview:       previewFromPreparedOrArgs(preparedPayload.Preview, tool.Name, pending.Args),
-				ExpiresAt:     pending.ExpiresAt,
-				Status:        ActionStatusPending,
-				Caller:        callerFromDetail(pending.Metadata),
-				Response:      response,
-				Impact:        impact,
-			}, nil
-		}
-		return &PreparedAction{
-			ActionID:      actionID,
-			ToolName:      tool.Name,
-			Summary:       preparedPayload.Summary,
-			SummaryParams: preparedPayload.SummaryParams,
-			Preview:       preparedPayload.Preview,
-			Status:        ActionStatus(existing.ResultStatus),
-			Caller:        callerFromDetail(existing.ResultDetail),
-		}, nil
+		return e.existingPreparation(req, existing, auditRow.Args, preparedPayload, impact, interactive)
 	}
 	if e.Deps == nil || e.Deps.Confirm == nil {
 		_ = e.audit().CompletePending(ctx, req.UserID, existing.ID, string(ActionStatusError), actionDetailJSON(req.Caller, "", "confirmation manager is not configured", nil))
 		return nil, fmt.Errorf("confirmation manager is not configured")
 	}
-	expiresAt := time.Now().Add(5 * time.Minute)
-	response, err := e.Deps.Confirm.Register(ctx, &agent.PendingConfirm{
+	pending := agent.PendingConfirm{
 		UserID:     req.UserID,
 		ActionID:   actionID,
 		SessionID:  req.SessionID,
@@ -183,9 +151,19 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Tool:       tool.Name,
 		Args:       preparedPayload.Args,
 		Summary:    preparedPayload.Summary,
-		ExpiresAt:  expiresAt,
 		Metadata:   actionDetailJSON(req.Caller, "", "", nil),
-	})
+	}
+	var registration *agent.ChatRegistration
+	var response <-chan agent.ConfirmResponse
+	if interactive {
+		registration, err = e.Deps.Confirm.RegisterChat(ctx, pending)
+		if err == nil {
+			response = registration.Response()
+			pending.ExpiresAt = registration.ExpiresAt()
+		}
+	} else {
+		response, err = e.Deps.Confirm.Register(ctx, &pending)
+	}
 	if err != nil {
 		_ = e.audit().CompletePending(ctx, req.UserID, existing.ID, string(ActionStatusError), actionDetailJSON(req.Caller, "", "confirmation registration failed", nil))
 		return nil, err
@@ -196,9 +174,70 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Summary:       preparedPayload.Summary,
 		SummaryParams: preparedPayload.SummaryParams,
 		Preview:       preparedPayload.Preview,
-		ExpiresAt:     expiresAt,
+		ExpiresAt:     pending.ExpiresAt,
+		registration:  registration,
 		Status:        ActionStatusPending,
 		Caller:        req.Caller,
+		Response:      response,
+		Impact:        impact,
+	}, nil
+}
+
+func (e *ExecutionEnvelope) existingPreparation(req ConfirmableActionRequest, existing *database.AgentAuditRow, auditArgs json.RawMessage, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
+	actionID := formatActionID(existing.ID)
+
+	comparable := preparedPayload.Args
+	if existing.ResultStatus == string(ActionStatusPending) {
+		comparable = auditArgs
+	}
+	same := jsonEqualRaw(existing.Args, comparable)
+	if existing.ResultStatus != string(ActionStatusPending) && isTagAssignment(existing.ToolName) {
+		same = sameFinishedAssignment(existing.Args, comparable)
+	}
+	if existing.ToolName != req.ToolName || !same {
+		return nil, fmt.Errorf("%w: audit slot already exists with different arguments (different tool or arguments)", agent.ErrConfirmationConflict)
+	}
+	if existing.ResultStatus == string(ActionStatusPending) {
+		return e.repeatPendingAction(req, actionID, preparedPayload, impact, interactive)
+	}
+	return &PreparedAction{
+		ActionID:      actionID,
+		ToolName:      existing.ToolName,
+		Summary:       preparedPayload.Summary,
+		SummaryParams: preparedPayload.SummaryParams,
+		Preview:       preparedPayload.Preview,
+		Status:        ActionStatus(existing.ResultStatus),
+		Caller:        callerFromDetail(existing.ResultDetail),
+	}, nil
+}
+
+func (e *ExecutionEnvelope) repeatPendingAction(req ConfirmableActionRequest, actionID string, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
+	if e.Deps == nil || e.Deps.Confirm == nil {
+		return nil, fmt.Errorf("%w: pending action exists without live confirmation", agent.ErrConfirmationConflict)
+	}
+	pending, ok := e.Deps.Confirm.PendingAction(actionID)
+	if !ok {
+		return nil, fmt.Errorf("%w: pending action exists without live confirmation", agent.ErrConfirmationConflict)
+	}
+	if pending.Interactive() != interactive || pending.UserID != req.UserID || pending.SessionID != req.SessionID || pending.ToolCallID != req.ToolCallID || pending.Tool != req.ToolName || !jsonEqualRaw(pending.Args, preparedPayload.Args) {
+		return nil, fmt.Errorf("%w: pending action already exists with different arguments", agent.ErrConfirmationConflict)
+	}
+	if interactive {
+		return &PreparedAction{ActionID: actionID, ToolName: req.ToolName, Status: ActionStatusPending}, nil
+	}
+	response, ok := e.Deps.Confirm.PendingActionResponse(actionID)
+	if !ok {
+		return nil, fmt.Errorf("pending action exists without response channel")
+	}
+	return &PreparedAction{
+		ActionID:      actionID,
+		ToolName:      req.ToolName,
+		Summary:       pending.Summary,
+		SummaryParams: preparedPayload.SummaryParams,
+		Preview:       previewFromPreparedOrArgs(preparedPayload.Preview, req.ToolName, pending.Args),
+		ExpiresAt:     pending.ExpiresAt,
+		Status:        ActionStatusPending,
+		Caller:        callerFromDetail(pending.Metadata),
 		Response:      response,
 		Impact:        impact,
 	}, nil
@@ -215,12 +254,12 @@ func auditRowFromAction(req ConfirmableActionRequest, toolName string) database.
 }
 
 func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID, userID string) (any, error) {
-	return e.executeAction(ctx, actionID, userID, decodeAuditResult)
+	return e.executeAction(ctx, actionID, userID, nil, decodeAuditResult)
 }
 
 type existingActionFunc func(*database.AgentAuditRow) (any, error)
 
-func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID string, existing existingActionFunc) (any, error) {
+func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID string, owner *agent.ChatRegistration, existing existingActionFunc) (any, error) {
 	id, err := parseActionID(actionID)
 	if err != nil {
 		return nil, err
@@ -235,7 +274,17 @@ func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID 
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("confirmation manager is not configured")
 	}
-	confirm, args, ok := e.Deps.Confirm.PeekConfirmedAction(actionID)
+	var confirm agent.ConfirmResponse
+	var args json.RawMessage
+	var ok bool
+	if owner != nil {
+		confirm, args, ok = owner.PreparedWrite(row.UserID, row.SessionID, row.ToolCallID, row.ToolName, actionID)
+		if !ok {
+			return nil, errDecisionUnknown
+		}
+	} else {
+		confirm, args, ok = e.Deps.Confirm.PeekConfirmedAction(actionID)
+	}
 	if !ok || !confirm.Confirmed {
 		return nil, errors.New("action requires Skadia confirmation")
 	}
@@ -252,7 +301,7 @@ func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID 
 		Args:       args,
 		AuditMode:  AuditWrite,
 	}
-	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm), existing)
+	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm), owner, existing)
 }
 
 // confirmedAuditSource is the audit confirmation source of a confirmed
@@ -292,13 +341,11 @@ func (e *ExecutionEnvelope) GetActionStatus(ctx context.Context, actionID, userI
 		if pending, ok := e.Deps.Confirm.PendingAction(actionID); ok {
 			caller = callerFromDetail(pending.Metadata)
 			expiresAt = pending.ExpiresAt
-			if status == ActionStatusPending && !pending.ExpiresAt.IsZero() && !pending.ExpiresAt.After(time.Now()) {
-				_ = e.RecordDeclinedAction(ctx, actionID, userID, "timeout")
-				status = ActionStatusTimeout
-			}
 		}
 	}
-	if status == ActionStatusPending && expiresAt.IsZero() && !row.RequestedAt.IsZero() && row.RequestedAt.Add(5*time.Minute).Before(time.Now()) {
+	var detail actionDetail
+	_ = json.Unmarshal(row.ResultDetail, &detail)
+	if !detail.Interactive && detail.Caller.Transport != "" && detail.Caller.Transport != "internal_chat" && status == ActionStatusPending && expiresAt.IsZero() && !row.RequestedAt.IsZero() && row.RequestedAt.Add(5*time.Minute).Before(time.Now()) {
 		_ = e.RecordDeclinedAction(ctx, actionID, userID, "timeout")
 		status = ActionStatusTimeout
 		expiresAt = row.RequestedAt.Add(5 * time.Minute)
@@ -325,6 +372,9 @@ func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, 
 	}
 	if row.ResultStatus != string(ActionStatusPending) {
 		return nil
+	}
+	if err := checkNonInteractive(row); err != nil {
+		return err
 	}
 	caller := callerFromPendingOrDetail(nil, "", row.ResultDetail)
 	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
@@ -399,7 +449,24 @@ const maxConcurrentActions = 8
 // at once would hold every connection and wait for each other forever.
 var actionSlots = make(chan struct{}, maxConcurrentActions)
 
-func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string, existing existingActionFunc) (any, error) {
+func (e *ExecutionEnvelope) consumeWrite(ctx context.Context, actionID string, row, locked *database.AgentAuditRow, owner *agent.ChatRegistration) (agent.ConfirmResponse, json.RawMessage, error) {
+	if owner != nil {
+		if locked.ID == row.ID && locked.ToolName == row.ToolName {
+			if resp, args, ok := owner.Consume(ctx); ok {
+				return resp, args, nil
+			}
+		}
+		return agent.ConfirmResponse{}, nil, errDecisionUnknown
+	}
+	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
+		if resp, args, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID); ok {
+			return resp, args, nil
+		}
+	}
+	return agent.ConfirmResponse{}, nil, errors.New("action requires Skadia confirmation")
+}
+
+func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string, owner *agent.ChatRegistration, existing existingActionFunc) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
@@ -411,13 +478,21 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, no.err)
 		return nil, no.err
 	}
+	// A decision cannot wait indefinitely for capacity or the audit lock.
+	// Once consumed, the write keeps its original authorized request context.
+	admission := ctx
+	if owner != nil {
+		var stop context.CancelFunc
+		admission, stop = context.WithDeadline(ctx, owner.WaitUntil())
+		defer stop()
+	}
 	select {
 	case actionSlots <- struct{}{}:
 		defer func() { <-actionSlots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-admission.Done():
+		return nil, admission.Err()
 	}
-	tx, auditRow, err := e.beginPendingAuditTx(ctx, req)
+	tx, auditRow, err := e.beginPendingAuditTx(admission, req)
 	if err != nil {
 		return nil, err
 	}
@@ -425,12 +500,9 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		return existing(auditRow)
 	}
 	defer tx.Rollback(ctx)
-	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
-		return nil, fmt.Errorf("confirmation manager is not configured")
-	}
-	consumed, consumedArgs, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID)
-	if !ok {
-		return nil, errors.New("action requires Skadia confirmation")
+	consumed, consumedArgs, err := e.consumeWrite(admission, actionID, row, auditRow, owner)
+	if err != nil {
+		return nil, err
 	}
 	if len(bytes.TrimSpace(consumedArgs)) == 0 {
 		_ = tx.Rollback(ctx)
@@ -589,10 +661,7 @@ func actionDetailJSON(caller CallerContext, reason, errText string, result any) 
 }
 
 func auditArgsJSON(args json.RawMessage) json.RawMessage {
-	var decoded any
-	if len(args) > 0 {
-		_ = json.Unmarshal(args, &decoded)
-	}
+	decoded, _ := jsonschema.UnmarshalJSON(bytes.NewReader(args))
 	raw, _ := json.Marshal(sanitizeAuditValue(decoded))
 	if len(raw) == 0 || string(raw) == "null" {
 		return json.RawMessage(`{}`)
@@ -660,22 +729,45 @@ func sensitivePreviewKey(key string) bool {
 	return false
 }
 
+// Database JSON can change number spelling. Compare exact values without
+// rounding large identifiers through a floating-point representation.
 func jsonEqualRaw(a, b json.RawMessage) bool {
-	var left any
-	var right any
 	if len(a) == 0 {
-		a = json.RawMessage(`{}`)
+		a = json.RawMessage("{}")
 	}
 	if len(b) == 0 {
-		b = json.RawMessage(`{}`)
+		b = json.RawMessage("{}")
 	}
-	if err := json.Unmarshal(a, &left); err != nil {
-		return string(a) == string(b)
+	if bytes.Equal(a, b) {
+		return true
 	}
-	if err := json.Unmarshal(b, &right); err != nil {
+	left, err := jsonschema.UnmarshalJSON(bytes.NewReader(a))
+	if err != nil || hasExtremeExponent(left) {
 		return false
 	}
-	return reflect.DeepEqual(left, right)
+	right, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
+	if err != nil || hasExtremeExponent(right) {
+		return false
+	}
+	return reflect.DeepEqual(exactJSONNumbers(left), exactJSONNumbers(right))
+}
+
+func exactJSONNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if n, ok := new(big.Rat).SetString(v.String()); ok {
+			return json.Number(n.RatString())
+		}
+	case map[string]any:
+		for k, item := range v {
+			v[k] = exactJSONNumbers(item)
+		}
+	case []any:
+		for i, item := range v {
+			v[i] = exactJSONNumbers(item)
+		}
+	}
+	return value
 }
 
 func callerFromDetail(raw json.RawMessage) CallerContext {
@@ -703,4 +795,13 @@ func callerFromConfirmOrDetail(resp agent.ConfirmResponse, detail json.RawMessag
 		return callerFromDetail(resp.Metadata)
 	}
 	return callerFromDetail(detail)
+}
+
+func checkNonInteractive(row *database.AgentAuditRow) error {
+	var detail actionDetail
+	_ = json.Unmarshal(row.ResultDetail, &detail)
+	if detail.Interactive {
+		return errors.New("interactive action belongs to its registering chat")
+	}
+	return nil
 }

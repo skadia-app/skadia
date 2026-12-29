@@ -17,28 +17,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
-// To exercise the prior-action path, finish the confirmed action before
-// the chat resumes. The chat then reads the same action by its ID.
 type tagConfirmationSink struct {
 	captureSink
-	ctx         context.Context
-	runtime     *tools.AgentToolRuntime
-	user        string
-	finishFirst bool
+	ctx     context.Context
+	runtime *tools.AgentToolRuntime
+	user    string
 }
 
 func (s *tagConfirmationSink) Send(e agent.SSEEvent) error {
-	switch e.Type {
-	case agent.EventToolConfirmRequest:
-		if !s.runtime.Deps.Confirm.ResolveForUser(s.ctx, s.user, harnessSessionID, e.ToolCallID, agent.ConfirmResponse{Confirmed: true}) {
+	if e.Type == agent.EventToolConfirmRequest {
+		if !s.runtime.Deps.Confirm.ResolveChat(s.ctx, s.user, harnessSessionID, agent.ChatAnswer{ToolCallID: e.ToolCallID, ConfirmationID: e.ConfirmationID, Confirmed: true}) {
 			return errors.New("confirmation not pending")
-		}
-	case agent.EventToolConfirmed:
-		if s.finishFirst {
-			_, err := s.runtime.ExecuteConfirmed(s.ctx, tools.ToolExecutionRequest{UserID: s.user, SessionID: harnessSessionID, ToolName: e.Tool, ToolCallID: e.ToolCallID})
-			if err != nil {
-				return err
-			}
 		}
 	}
 	return s.captureSink.Send(e)
@@ -75,7 +64,22 @@ func TestTagMergeResultBudget(t *testing.T) {
 					return script.stream(ctx, cfg, p)
 				},
 			})
-			sink := &tagConfirmationSink{ctx: ctx, runtime: runtime, user: seed.UserID, finishFirst: prior}
+			sink := &tagConfirmationSink{ctx: ctx, runtime: runtime, user: seed.UserID}
+			// Both callers prepare while the source exists. The first owner
+			// completes the merge just before the second claims the audit slot.
+			if prior {
+				tool, _ := reg.Get("merge_tags")
+				prepare := tool.PrepareWrite
+				tool.PrepareWrite = func(ctx context.Context, d *tools.Deps, user string, raw json.RawMessage) (*tools.PreparedWrite, error) {
+					tool.PrepareWrite = prepare
+					payload, err := prepare(ctx, d, user, raw)
+					if err != nil {
+						return nil, err
+					}
+					_, err = runtime.Execute(ctx, agent.ToolRuntimeRequest{UserID: user, SessionID: harnessSessionID, ToolName: "merge_tags", ToolCallID: "call_1", Args: raw}, sink)
+					return payload, err
+				}
+			}
 			if err := a.Stream(ctx, agent.ChatRequest{UserID: seed.UserID, SessionID: harnessSessionID, MessageID: "m", Message: "Merge these tags.", Locale: "en"}, sink); err != nil {
 				t.Fatal(err)
 			}

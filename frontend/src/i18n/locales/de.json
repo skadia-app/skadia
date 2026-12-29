@@ -11080,6 +11080,7 @@
           }
         }
       },
+      "unknown": "Entscheidung unbekannt",
       "confirmedDone": "Bestätigt",
       "tools": {
         "update_activity_metadata": {
@@ -11275,6 +11276,7 @@
         "declined": "Abgelehnt",
         "not_executed": "Nicht ausgeführt",
         "unknown": "Ausgang unbekannt",
+        "in_progress": "In Bearbeitung",
         "waiting": "Wartet auf Bestätigung",
         "running": "Läuft"
       },

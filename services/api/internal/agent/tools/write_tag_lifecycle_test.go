@@ -265,8 +265,19 @@ func TestTagDeleteRetryAndAutoAll(t *testing.T) {
 	call := env.request(req.ToolCallID, false)
 	call.ToolName, call.Args = req.ToolName, req.Args
 	sink := &toolsCaptureSink{}
+	if _, err := r.Execute(ctx, call, sink); !errors.Is(err, agent.ErrConfirmationConflict) || len(sink.events) != 0 {
+		t.Fatalf("chat reused a non-interactive action: %v events=%v", err, sink.events)
+	}
+	if p, ok := r.Deps.Confirm.PendingAction(a.ActionID); !ok || p.ConfirmationID != pending.ConfirmationID || !jsonEqualRaw(p.Args, req.Args) {
+		t.Fatalf("pending action changed: %+v", p)
+	}
+	assertActivityTagLinked(t, db.Pool, id, source, true)
+	if err := r.RecordDeclinedAction(ctx, a.ActionID, user, "declined"); err != nil {
+		t.Fatal(err)
+	}
+	call.ToolCallID = "delete-chat"
 	result, err := r.Execute(ctx, call, sink)
-	if err != nil || result.Outcome != agent.OutcomeSucceeded || len(sink.events) != 1 || sink.events[0].Type != agent.EventToolAutoConfirmed || sink.events[0].ConfirmationSource != agent.ConfirmSourceAutoAll {
+	if err != nil || result.Outcome != agent.OutcomeSucceeded || len(sink.events) != 1 || sink.events[0].Type != agent.EventToolAutoConfirmed || sink.events[0].ConfirmationSource != agent.ConfirmSourceAutoAll || sink.events[0].ConfirmationID == "" {
 		t.Fatalf("result=%+v err=%v events=%v", result, err, sink.events)
 	}
 	assertActivityTagLinked(t, db.Pool, id, source, false)
