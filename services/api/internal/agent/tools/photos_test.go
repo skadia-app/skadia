@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 )
 
 func TestSearchPhotosByContentSchemaValid(t *testing.T) {
@@ -35,7 +36,7 @@ func TestSearchPhotosByContentMissingMLServiceReturnsEmptyPhotos(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), ML: ml.NewClient(server.URL)}, userID, json.RawMessage(`{"query":"lake"}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}
@@ -60,7 +61,7 @@ func TestSearchPhotosByContentNoEmbeddingsReturnsNotIndexed(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userID, json.RawMessage(`{"query":"lake"}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), ML: ml.NewClient(server.URL)}, userID, json.RawMessage(`{"query":"lake"}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestSearchPhotosByContentDB(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), MLBaseURL: server.URL}, userA, json.RawMessage(`{"query":"lake","limit":10}`))
+	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), ML: ml.NewClient(server.URL)}, userA, json.RawMessage(`{"query":"lake","limit":10}`))
 	if err != nil {
 		t.Fatalf("executeSearchPhotosByContent: %v", err)
 	}

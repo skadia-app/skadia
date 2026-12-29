@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var searchPhotosInputSchema = json.RawMessage(`{
@@ -71,13 +72,9 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 		return map[string]any{"query": req.Query, "photos": []map[string]any{}, "count": 0, "reason": "not_indexed"}, nil
 	}
 
-	embedding, err := embedText(ctx, deps.MLBaseURL, req.Query)
+	embedding, err := deps.ML.EmbedText(ctx, req.Query)
 	if err != nil {
 		return map[string]any{"query": req.Query, "photos": []map[string]any{}, "count": 0, "error": err.Error()}, nil
-	}
-	vector, err := pgVectorLiteral(embedding)
-	if err != nil {
-		return nil, err
 	}
 
 	photos := make([]map[string]any, 0, req.Limit)
@@ -89,14 +86,13 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 			       ap.lat,
 			       ap.lng,
 			       ap.taken_at::date,
-			       1 - (ap.clip_embedding <=> $2::vector) AS similarity,
+			       nearest.similarity,
 			       `+activityTitleSQL("a")+`
-			FROM activity_photos ap
+			FROM (`+database.NearestPhotosSQL+`) nearest
+			JOIN activity_photos ap ON ap.id = nearest.id
 			LEFT JOIN activities a ON a.id = ap.activity_id AND a.user_id = ap.user_id
-			WHERE ap.user_id = $1 AND ap.clip_embedding IS NOT NULL
-			ORDER BY ap.clip_embedding <=> $2::vector
-			LIMIT $3
-		`, userID, vector, req.Limit)
+			ORDER BY nearest.similarity DESC, ap.id
+		`, userID, database.VectorLiteral(embedding), req.Limit)
 		if err != nil {
 			return err
 		}

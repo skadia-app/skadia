@@ -118,3 +118,15 @@ func TestLoadS3CredentialsFromDeprecatedGarageFiles(t *testing.T) {
 		t.Fatalf("S3SecretKey = %q, want garage-secret", cfg.S3SecretKey)
 	}
 }
+
+func TestLoadMLServiceURLWithoutTrailingSlash(t *testing.T) {
+	withBaseEnv(t)
+	t.Setenv("ML_SERVICE_URL", "http://ml.example:8000/")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MLServiceURL != "http://ml.example:8000" {
+		t.Fatalf("MLServiceURL = %q", cfg.MLServiceURL)
+	}
+}

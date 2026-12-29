@@ -281,7 +281,7 @@ func Load() (*Config, error) {
 		LLMContextWindow:       parseIntDefault(os.Getenv("LLM_CONTEXT_WINDOW"), 8000),
 		LLMAllowedEndpointsRaw: strings.TrimSpace(os.Getenv("LLM_ALLOWED_ENDPOINTS")),
 
-		MLServiceURL:     getEnvDefault("ML_SERVICE_URL", "http://ml:8000"),
+		MLServiceURL:     strings.TrimRight(getEnvDefault("ML_SERVICE_URL", "http://ml:8000"), "/"),
 		MLCallbackSecret: getSecret("ML_CALLBACK_SECRET", ""),
 		MLLLMBrokerToken: getSecret("ML_LLM_BROKER_TOKEN", ""),
 

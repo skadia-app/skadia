@@ -35,7 +35,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		DB:                 db,
 		Readonly:           db.ReadonlyPool,
 		ActivitySync:       h.ActivitySync,
-		MLBaseURL:          cfg.MLServiceURL,
+		ML:                 h.ML,
 		BRouterURL:         cfg.BRouterURL,
 		BRouterSegmentsDir: cfg.BRouterSegmentsDir,
 		BRouterProfilesDir: cfg.BRouterProfilesDir,

@@ -175,6 +175,29 @@ async def test_embed_image_and_text_with_v5_pooled_output(clip_env, monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["Berghütte", "BERGHÜTTE", "Berghu\u0308tte"])
+async def test_embed_text_uses_the_spelling_the_model_was_trained_on(clip_env, monkeypatch, query):
+    clip, make_tensor = clip_env
+    seen = []
+
+    class _FakeModel:
+        def get_text_features(self, **kwargs):
+            return make_tensor([[3.0, 4.0]])
+
+    def _fake_processor(**kwargs):
+        seen.extend(kwargs["text"])
+        return {"input_ids": "stub"}
+
+    async def _fake_get_clip():
+        return _FakeModel(), _fake_processor
+
+    monkeypatch.setattr(clip, "get_clip", _fake_get_clip)
+    await clip.embed_text(query)
+
+    assert seen == ["berghütte"]
+
+
+@pytest.mark.asyncio
 async def test_embed_video_bytes_with_v5_pooled_output(clip_env, monkeypatch):
     clip, make_tensor = clip_env
     pooled = make_tensor([[3.0, 4.0]])

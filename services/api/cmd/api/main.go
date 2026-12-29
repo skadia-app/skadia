@@ -218,6 +218,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		StartupMaintenanceReady: courseEligibilityProjectionReady,
 		Config:                  handlerCfg,
 		Reencrypt:               reencrypt.New(db.Pool, cfg.Secrets),
+		ML:                      mlpkg.NewClient(cfg.MLServiceURL),
 	}
 	h.ActivitySync = h.NewActivityReconciler()
 	if err := wireMapProxy(h, cfg); err != nil {
@@ -249,8 +250,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 
 	db.GearWebhook = automation.EnqueueGearWebhook
 
-	mlClient := mlpkg.NewClient(cfg.MLServiceURL)
-	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, mlClient)
+	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, h.ML)
 
 	authHandler := wireAuth(ctx, h, cfg, settingsStore, artifactStore)
 	startLocalWorkers(cfg, db, authHandler.Mailer)

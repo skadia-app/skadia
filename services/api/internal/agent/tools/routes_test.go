@@ -428,7 +428,7 @@ func TestExecuteQueryCoverageHTTP(t *testing.T) {
 	routeAPIBaseURL = server.URL
 	t.Cleanup(func() { routeAPIBaseURL = oldBase })
 
-	result, err := executeQueryCoverage(context.Background(), &Deps{MLBaseURL: "http://127.0.0.1:1", InternalSecret: "secret"}, "", json.RawMessage(`{
+	result, err := executeQueryCoverage(context.Background(), &Deps{InternalSecret: "secret"}, "", json.RawMessage(`{
 		"lat": 47.2,
 		"lon": 11.4,
 		"layers": "forest,traffic"

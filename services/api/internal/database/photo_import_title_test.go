@@ -95,7 +95,7 @@ func TestPhotoSurfacesUseGeneratedTitleUnlessManual(t *testing.T) {
 		t.Fatalf("feed manual title = %q, want Manual photo label", titles[manualID])
 	}
 
-	search, err := db.SearchPhotos(ctx, userID, "", "ridge", 10)
+	search, err := db.SearchPhotos(ctx, userID, nil, "ridge", 10)
 	if err != nil {
 		t.Fatalf("SearchPhotos: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestPhotoActivitySummariesNameTheSubSport(t *testing.T) {
 		t.Fatalf("feed sub_type = %q, want road", got)
 	}
 
-	search, err := db.SearchPhotos(ctx, userID, "", "Road loop", 10)
+	search, err := db.SearchPhotos(ctx, userID, nil, "Road loop", 10)
 	if err != nil || len(search) != 1 {
 		t.Fatalf("search = %+v, err = %v", search, err)
 	}

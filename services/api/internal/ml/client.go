@@ -6,30 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
-	"sync"
-	"time"
-
 	"log/slog"
+	"net/http"
+	"time"
 )
 
-// Client communicates with the ML Service.
+// Client communicates with the ML Service. It does not remember failures:
+// whether the service is available is up to the ML probe in capabilities.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
-
-	mu            sync.Mutex
-	failCount     int
-	lastFail      time.Time
-	circuitOpen   bool
-	circuitOpenAt time.Time
 }
 
 const (
-	maxFailures    = 3
-	failWindow     = 60 * time.Second
-	circuitTimeout = 5 * time.Minute
-	requestTimeout = 30 * time.Second
+	requestTimeout  = 30 * time.Second
+	maxResponseSize = 1 << 20
+	maxLoggedError  = 500
 )
 
 func NewClient(baseURL string) *Client {
@@ -41,62 +33,14 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-// Available returns true if the ML service circuit breaker is closed.
-func (c *Client) Available() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.circuitOpen {
-		return true
-	}
-	if time.Since(c.circuitOpenAt) > circuitTimeout {
-		c.circuitOpen = false
-		c.failCount = 0
-		slog.Info("ml circuit breaker reset (half-open)")
-		return true
-	}
-	return false
-}
-
-func (c *Client) recordSuccess() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.failCount = 0
-	c.circuitOpen = false
-}
-
-func (c *Client) recordFailure() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	if time.Since(c.lastFail) > failWindow {
-		c.failCount = 1
-	} else {
-		c.failCount++
-	}
-	c.lastFail = now
-	if c.failCount >= maxFailures {
-		c.circuitOpen = true
-		c.circuitOpenAt = now
-		slog.Warn("ml circuit breaker opened", "failures", c.failCount)
-	}
-}
-
-// Post sends a JSON request to the ML service.
+// Post sends a JSON request to the ML service. An error names only the status
+// of a rejected request; the details go to the log.
 func (c *Client) Post(ctx context.Context, path string, body any) (json.RawMessage, error) {
-	if !c.Available() {
-		return nil, fmt.Errorf("ml service unavailable (circuit open)")
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
 	}
-
-	var reqBody io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, fmt.Errorf("marshal request: %w", err)
-		}
-		reqBody = bytes.NewReader(data)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, reqBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -104,23 +48,18 @@ func (c *Client) Post(ctx context.Context, path string, body any) (json.RawMessa
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		c.recordFailure()
 		return nil, fmt.Errorf("ml service request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
-		c.recordFailure()
 		return nil, fmt.Errorf("read ml response: %w", err)
 	}
-
-	if resp.StatusCode >= 500 {
-		c.recordFailure()
-		return nil, fmt.Errorf("ml service error %d: %s", resp.StatusCode, string(respBody))
+	if resp.StatusCode != http.StatusOK {
+		slog.Warn("ml service rejected a request", "path", path, "status", resp.StatusCode, "body", string(respBody[:min(len(respBody), maxLoggedError)]))
+		return nil, fmt.Errorf("ml service returned %d", resp.StatusCode)
 	}
-
-	c.recordSuccess()
 	return json.RawMessage(respBody), nil
 }
 
@@ -132,10 +71,8 @@ func (c *Client) Health(ctx context.Context) (bool, error) {
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		c.recordFailure()
 		return false, err
 	}
 	defer resp.Body.Close()
-	c.recordSuccess()
-	return resp.StatusCode == 200, nil
+	return resp.StatusCode == http.StatusOK, nil
 }

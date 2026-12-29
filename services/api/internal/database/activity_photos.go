@@ -3,15 +3,12 @@ package database
 import (
 	"context"
 	"fmt"
-	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-// clipVecLiteralRe validates pgvector literal format: '[float,float,...]'
-var clipVecLiteralRe = regexp.MustCompile(`^\[-?[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?(,-?[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?)*\]$`)
 
 func (db *DB) InsertActivityPhoto(ctx context.Context, p model.ActivityPhoto) (model.ActivityPhoto, error) {
 	var out model.ActivityPhoto
@@ -366,36 +363,52 @@ func (db *DB) ListPhotoFeed(ctx context.Context, userID, sort string, limit, off
 	return result, total, nil
 }
 
-// SearchPhotos führt kombinierte CLIP-Vektor- und Titelsuche durch.
-// clipVecLiteral: L2-normierter 1152-dim Vektor als pgvector literal string (z.B. "'[0.1,...]'::vector"), leer = nur Titelsuche.
-// titleQuery: Suchbegriff für ILIKE, leer = nur CLIP.
-func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, titleQuery string, limit int) ([]model.PhotoSearchResult, error) {
-	var results []model.PhotoSearchResult
-	seen := map[string]bool{}
+// NearestPhotosSQL selects id and similarity of the photos of user $1 whose
+// content is closest to the vector $2, at most $3.
+const NearestPhotosSQL = `
+	SELECT id, 1 - (clip_embedding <=> $2::vector) AS similarity
+	FROM activity_photos
+	WHERE user_id = $1 AND clip_embedding IS NOT NULL
+	ORDER BY clip_embedding <=> $2::vector
+	LIMIT $3`
+
+// VectorLiteral writes a vector the way PostgreSQL reads it from a parameter.
+func VectorLiteral(vector []float32) string {
+	out := []byte{'['}
+	for i, v := range vector {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = strconv.AppendFloat(out, float64(v), 'g', -1, 32)
+	}
+	return string(append(out, ']'))
+}
+
+// SearchPhotos finds a user's photos by content and by activity title. Matches
+// by content come first. A nil embedding or an empty titleQuery skips that part.
+func (db *DB) SearchPhotos(ctx context.Context, userID string, embedding []float32, titleQuery string, limit int) ([]model.PhotoSearchResult, error) {
+	results := []model.PhotoSearchResult{}
+	found := []string{}
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 
-	if clipVecLiteral != "" {
-		if !clipVecLiteralRe.MatchString(clipVecLiteral) {
-			return nil, fmt.Errorf("SearchPhotos: invalid clip_embedding literal format")
-		}
+	if embedding != nil {
 		rows, err := db.Pool.Query(ctx, `
 			SELECT
 				ap.id, ap.activity_id, ap.taken_at, ap.created_at,
 				ap.lat, ap.lng, ap.location_source,
 				ap.content_type, ap.is_video, ap.duration_s,
-				1 - (ap.clip_embedding <=> `+clipVecLiteral+`::vector) AS similarity,
+				nearest.similarity,
 				a.id,
 				`+activityTitleSQL+` AS title,
 				a.sport_type, a.sub_type, a.started_at,
 				a.distance_m, a.moving_time_s, a.elevation_gain_m,
 				NULL::text AS act_track_geojson,
 				a.location_lat, a.location_lng, a.timezone
-			FROM activity_photos ap
+			FROM (`+NearestPhotosSQL+`) nearest
+			JOIN activity_photos ap ON ap.id = nearest.id
 			LEFT JOIN activities a ON ap.activity_id = a.id AND a.user_id = ap.user_id
-			WHERE ap.user_id = $1 AND ap.clip_embedding IS NOT NULL
-			ORDER BY ap.clip_embedding <=> `+clipVecLiteral+`::vector
-			LIMIT $2
-		`, userID, limit)
+			ORDER BY nearest.similarity DESC, ap.id
+		`, userID, VectorLiteral(embedding), limit)
 		if err != nil {
 			return nil, err
 		}
@@ -407,7 +420,7 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 			}
 			r.MatchType = "clip"
 			results = append(results, r)
-			seen[r.Photo.ID] = true
+			found = append(found, r.Photo.ID)
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -429,8 +442,10 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 			FROM activity_photos ap
 			JOIN activities a ON ap.activity_id = a.id AND a.user_id = ap.user_id
 			WHERE ap.user_id = $1 AND `+activityTitleSQL+` ILIKE '%' || $2 || '%'
+				AND ap.id <> ALL($4::uuid[])
+			ORDER BY a.started_at DESC, a.id, COALESCE(ap.taken_at, ap.created_at), ap.id
 			LIMIT $3
-		`, userID, titleQuery, limit)
+		`, userID, EscapeLike(titleQuery), limit, found)
 		if err != nil {
 			return nil, err
 		}
@@ -439,9 +454,6 @@ func (db *DB) SearchPhotos(ctx context.Context, userID string, clipVecLiteral, t
 			var r model.PhotoSearchResult
 			if err := scanPhotoSearchResult(rows, &r); err != nil {
 				return nil, err
-			}
-			if seen[r.Photo.ID] {
-				continue
 			}
 			r.MatchType = "title"
 			r.Similarity = 1.0
