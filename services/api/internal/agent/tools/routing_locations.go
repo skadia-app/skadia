@@ -392,6 +392,9 @@ func geocodePlaceCache(deps *Deps) *geosearch.Cache {
 }
 
 func geocodePlaceQuota(deps *Deps) geosearch.QuotaLimiter {
+	if deps != nil && deps.services != nil {
+		return deps.services.places
+	}
 	if deps != nil && deps.GeoSearchQuota != nil {
 		return geosearch.NewLimiterQuotaAdapter(deps.GeoSearchQuota)
 	}

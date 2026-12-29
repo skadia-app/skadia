@@ -728,6 +728,9 @@ func liveWeatherQuotaNotConsumed() map[string]any {
 }
 
 func peekLiveWeatherQuota(ctx context.Context, deps *Deps, userID string, cfg liveWeatherConfig, now time.Time) map[string]any {
+	if deps != nil && deps.services != nil {
+		return deps.services.peekWeather()
+	}
 	resetAt := now.UTC().Truncate(time.Hour).Add(time.Hour)
 	if cfg.LimitPerHour <= 0 {
 		return map[string]any{
@@ -782,6 +785,9 @@ func peekLiveWeatherQuota(ctx context.Context, deps *Deps, userID string, cfg li
 }
 
 func consumeLiveWeatherQuota(ctx context.Context, deps *Deps, userID string, cfg liveWeatherConfig, now time.Time) map[string]any {
+	if deps != nil && deps.services != nil {
+		return deps.services.consumeWeather()
+	}
 	resetAt := now.UTC().Truncate(time.Hour).Add(time.Hour)
 	if cfg.LimitPerHour <= 0 {
 		return map[string]any{

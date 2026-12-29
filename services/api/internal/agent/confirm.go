@@ -745,36 +745,36 @@ func (c *confirmationRow) registration() *PendingConfirm {
 	return &c.PendingConfirm
 }
 
-func (m *ConfirmationManager) PendingAction(ctx context.Context, id string) (*PendingConfirm, bool) {
-	c := m.action(ctx, id)
+func (m *ConfirmationManager) PendingAction(ctx context.Context, id string) (*PendingConfirm, error) {
+	c, err := m.lookupAction(ctx, id)
 	if c == nil || c.status != "pending" {
-		return nil, false
+		return nil, err
 	}
-	return c.registration(), true
+	return c.registration(), nil
 }
 
 func (p *PendingConfirm) Interactive() bool { return p.interactive }
 
-func (m *ConfirmationManager) PendingActionResponse(ctx context.Context, id string) (<-chan ConfirmResponse, bool) {
-	p, ok := m.PendingAction(ctx, id)
-	if !ok || p.interactive {
-		return nil, false
+func (m *ConfirmationManager) PendingActionResponse(ctx context.Context, id string) (<-chan ConfirmResponse, error) {
+	p, err := m.PendingAction(ctx, id)
+	if p == nil || p.interactive {
+		return nil, err
 	}
 	m.mu.Lock()
 	if existing := m.pending[p.ConfirmationID]; existing != nil {
 		m.mu.Unlock()
-		return existing.respCh, true
+		return existing.respCh, nil
 	}
 	if m.pool == nil {
 		m.mu.Unlock()
-		return nil, false
+		return nil, err
 	}
 	p.respCh = make(chan ConfirmResponse, 1)
 	m.pending[p.ConfirmationID] = p
 	m.mu.Unlock()
 	m.startLoops(context.Background())
 	m.syncBatchFromDB(ctx, []*PendingConfirm{p})
-	return p.respCh, true
+	return p.respCh, nil
 }
 
 func (m *ConfirmationManager) CancelAction(ctx context.Context, id string) bool {
@@ -797,28 +797,28 @@ func (m *ConfirmationManager) ResolvedAction(ctx context.Context, id string) (Co
 }
 
 func (m *ConfirmationManager) ConfirmedAction(ctx context.Context, id string) (ConfirmResponse, bool) {
-	resp, _, ok := m.PeekConfirmedAction(ctx, id)
-	return resp, ok
+	resp, _, err := m.PeekConfirmedAction(ctx, id)
+	return resp, err == nil && resp.Confirmed
 }
 
-func (m *ConfirmationManager) PeekConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, bool) {
-	c := m.action(ctx, id)
+func (m *ConfirmationManager) PeekConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, error) {
+	c, err := m.lookupAction(ctx, id)
 	if c == nil || c.interactive || c.status != "confirmed" {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
-	return c.response(), bytes.Clone(c.Args), true
+	return c.response(), bytes.Clone(c.Args), nil
 }
 
-func (m *ConfirmationManager) ConsumeConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, bool) {
-	c := m.action(ctx, id)
+func (m *ConfirmationManager) ConsumeConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, error) {
+	c, err := m.lookupAction(ctx, id)
 	if c == nil || c.interactive {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
 	prev, ok := m.change(ctx, targetFor(&c.PendingConfirm), consume, ConfirmResponse{})
 	if !ok {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
-	return prev.response(), bytes.Clone(prev.Args), true
+	return prev.response(), bytes.Clone(prev.Args), nil
 }
 
 func (m *ConfirmationManager) gcLoop(ctx context.Context) {

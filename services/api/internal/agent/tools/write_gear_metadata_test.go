@@ -556,7 +556,7 @@ func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingl
 		}
 		reg := NewRegistry()
 		reg.Register(&wrapped)
-		deps := actionDeps(fx.db, fx.userID)
+		deps := actionDeps(t, fx.db, fx.userID)
 		deps.Access = grantedAccess("update_gear_metadata")
 		envelope := NewExecutionEnvelope(reg, deps)
 
@@ -688,7 +688,7 @@ func TestUpdateGearMetadataWorkshopUnchangedRetryPreservesConcurrentAppChange(t 
 	}
 	reg := NewRegistry()
 	reg.Register(&wrapped)
-	deps := actionDeps(fx.db, fx.userID)
+	deps := actionDeps(t, fx.db, fx.userID)
 	deps.Access = grantedAccess("update_gear_metadata")
 	envelope := NewExecutionEnvelope(reg, deps)
 
@@ -815,8 +815,11 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatalf("uppercase workshop gear_id PrepareAction: %v", err)
 		}
-		pending, ok := wkEnv.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
-		if !ok {
+		pending, lookupErr := wkEnv.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if pending == nil {
 			t.Fatal("missing pending confirmation for uppercase workshop gear_id")
 		}
 		var bound updateGearMetadataArgs
@@ -948,8 +951,11 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareAction: %v", err)
 		}
-		pending, ok := envelope.Deps.Confirm.PendingAction(t.Context(), prep.ActionID)
-		if !ok {
+		pending, lookupErr := envelope.Deps.Confirm.PendingAction(t.Context(), prep.ActionID)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if pending == nil {
 			t.Fatal("missing pending confirmation for prepared args")
 		}
 		err = validateArgs("update_gear_metadata", reconstructedLegacyUpdateGearSchema, pending.Args)
@@ -1126,7 +1132,7 @@ func TestUpdateGearMetadataWorkshopValidationErrorHidesStoredValuesFromModelAndA
 	}
 	reg := NewRegistry()
 	reg.Register(&wrapped)
-	execDeps := actionDeps(fx.db, fx.userID)
+	execDeps := actionDeps(t, fx.db, fx.userID)
 	execDeps.Access = grantedAccess("update_gear_metadata")
 	execEnv := NewExecutionEnvelope(reg, execDeps)
 

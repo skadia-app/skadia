@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // TrustLevel is how far confirmed write tools may run without a click.
@@ -419,7 +420,7 @@ func (s *PostgresTrustStore) MaxAutoConfirmLevel(ctx context.Context) (TrustLeve
 		raw       string
 		encrypted bool
 	)
-	err := s.DB.Pool.QueryRow(ctx, `
+	err := s.DB.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Settings), `
 		SELECT value, encrypted FROM server_settings WHERE key = $1
 	`, MaxAutoConfirmLevelSettingKey).Scan(&raw, &encrypted)
 	if errors.Is(err, pgx.ErrNoRows) {

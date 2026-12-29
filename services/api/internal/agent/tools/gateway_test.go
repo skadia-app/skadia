@@ -516,7 +516,7 @@ func TestRevokedAreaStopsPreparedWrite(t *testing.T) {
 		t.Run(string(area), func(t *testing.T) {
 			clear(calls)
 			access := &changingAccess{settings: defaultSettings(tool)}
-			deps := actionDeps(db, userID)
+			deps := actionDeps(t, db, userID)
 			deps.Access = access.load
 			gateway := NewGateway(reg, deps)
 			sessionID := uuid.NewString()

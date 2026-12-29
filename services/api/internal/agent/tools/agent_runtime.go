@@ -40,6 +40,10 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	if !ok {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
 	}
+	ctx, err := r.account(ctx, req.UserID)
+	if err != nil {
+		return refusedCall(err), err
+	}
 	result, err := r.executeTool(ctx, req, sink, tool)
 	result.PreviewOnly = tool.isPreview()
 	return result, err
@@ -192,7 +196,7 @@ func (r *AgentToolRuntime) requireExternalReadConsent(ctx context.Context, req a
 	if tool.ExternalRead == nil || tool.ExternalRead.Policy != ExternalReadPolicyManualConfirm {
 		return nil, false, nil
 	}
-	manager := r.externalConsentManager()
+	manager := r.Deps.ExternalConsent
 	consentReq := agentExternalReadConsentRequest{
 		UserID:    req.UserID,
 		SessionID: req.SessionID,
@@ -502,13 +506,6 @@ func (l *ToolQuotaLimiter) AllowContext(ctx context.Context, userID, toolName st
 		Remaining:    limitPerHour - window.count,
 		ResetAt:      window.resetAt,
 	}
-}
-
-func (r *AgentToolRuntime) externalConsentManager() *ExternalReadConsentManager {
-	if r.Deps.ExternalConsent == nil {
-		r.Deps.ExternalConsent = NewExternalReadConsentManager(0)
-	}
-	return r.Deps.ExternalConsent
 }
 
 func withToolQuotaState(result any, quota ToolQuotaState) any {

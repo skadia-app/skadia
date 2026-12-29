@@ -55,7 +55,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 				if _, err := b.RegisterChat(ctx, p); err == nil {
 					t.Fatal("second registration took over")
 				}
-				if _, ok := b.PendingActionResponse(ctx, p.ActionID); ok {
+				if r, lookupErr := b.PendingActionResponse(ctx, p.ActionID); lookupErr != nil || r != nil {
 					t.Fatal("second owner")
 				}
 				if prior != nil {
@@ -91,7 +91,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("missing response")
 				}
-				if _, _, ok := b.ConsumeConfirmedAction(ctx, p.ActionID); ok {
+				if r, _, lookupErr := b.ConsumeConfirmedAction(ctx, p.ActionID); lookupErr != nil || r.Confirmed {
 					t.Fatal("non-owner consumed")
 				}
 				_, args, ok := owner.Consume(ctx)

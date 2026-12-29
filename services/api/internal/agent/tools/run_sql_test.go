@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -112,16 +113,11 @@ func TestRunSQLValidatorFailure(t *testing.T) {
 
 func newRunSQLTestRuntime(t *testing.T) (*AgentToolRuntime, string) {
 	t.Helper()
-	ctx := context.Background()
-	db := openRunSQLTestDB(t)
-	userID := uuid.NewString()
-	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO users (id, username, email, email_verified, registration_source)
-		 VALUES ($1, $2, $3, true, 'test')`,
-		userID, "run-sql-audit-"+userID[:8], "run-sql-audit-"+userID[:8]+"@example.com"); err != nil {
-		t.Fatalf("insert user: %v", err)
+	db, userID := strictEnvelopeDB(t)
+	if err := db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+	t.Cleanup(db.ReadonlyPool.Close)
 	reg := NewRegistry()
 	reg.Register(RunSQLTool())
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
@@ -150,7 +146,7 @@ func TestRunSQLRuntimeRejectsNonJSONRowsBeforeAuditCompletion(t *testing.T) {
 				t.Fatal("result encoding error consumed a SQL retry")
 			}
 			var status, detail string
-			err = runtime.Deps.DB.Pool.QueryRow(t.Context(), `
+			err = runtime.Deps.DB.Pool.QueryRow(dbaccount.As(t.Context(), userID), `
 				SELECT result_status, result_detail::text FROM agent_audit_log
 				WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3
 			`, req.UserID, req.SessionID, req.ToolCallID).Scan(&status, &detail)
@@ -182,7 +178,7 @@ func TestRunSQLRuntimeAuditsSensitiveReadWithoutResultRows(t *testing.T) {
 	}
 
 	var toolName, status, argsText, detailText string
-	err = db.Pool.QueryRow(ctx, `
+	err = db.Pool.QueryRow(dbaccount.As(ctx, userID), `
 		SELECT tool_name, result_status, args::text, COALESCE(result_detail::text, '')
 		FROM agent_audit_log
 		WHERE user_id = $1 AND tool_call_id = $2
@@ -217,7 +213,7 @@ func TestRunSQLStopsAtClosedArea(t *testing.T) {
 		result, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "run_sql", Args: args}, nil)
 		var status string
 		var detail map[string]any
-		if scanErr := runtime.Deps.DB.Pool.QueryRow(t.Context(), `
+		if scanErr := runtime.Deps.DB.Pool.QueryRow(dbaccount.As(t.Context(), userID), `
 			SELECT result_status, result_detail FROM agent_audit_log
 			WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3`, userID, sessionID, callID).Scan(&status, &detail); scanErr != nil {
 			t.Fatal(scanErr)

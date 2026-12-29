@@ -16,6 +16,7 @@ cmd/migrate/main.go main:database.New
 cmd/restore/main.go run:database.New
 cmd/valuecheck_calibrate/main.go run:pgxpool.NewWithConfig
 internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
+internal/agent/tools/actions.go *ExecutionEnvelope.executeConfirmedAuditRow:InAgent
 internal/database/country_boundary_index.go *DB.runCountryIndexRefresh:MapPool
 internal/database/database.go *DB.OpenReadonly:InstallReadonly
 internal/database/database.go *DB.OpenReadonly:dbaccount.FreeSQL

@@ -59,7 +59,7 @@ func TestRecordHealthMetricWeightWriteTool(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE users SET timezone='UTC' WHERE id=$1", userID); err != nil {
 		t.Fatal(err)
 	}
-	envelope := healthWriteEnvelope(t, pool, userID)
+	envelope := healthWriteEnvelope(t)
 	sessionID := uuid.NewString()
 	args := json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4,"body_fat_pct":18.5}`)
 
@@ -91,7 +91,7 @@ func TestRecordHealthMetricRejectsInvalidHRV(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := "00000000-0000-0000-0000-0000000aa202"
 	insertToolTestUser(t, pool, userID, "agent-health-invalid")
-	envelope := healthWriteEnvelope(t, pool, userID)
+	envelope := healthWriteEnvelope(t)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
 		UserID: userID, SessionID: "00000000-0000-0000-0000-0000000bb202", ToolCallID: "call-invalid",
@@ -189,14 +189,14 @@ func TestLegacyHealthAliasesRemoved(t *testing.T) {
 	}
 }
 
-func healthWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string) *ExecutionEnvelope {
+func healthWriteEnvelope(t *testing.T) *ExecutionEnvelope {
 	t.Helper()
-	db := &database.DB{Pool: pool}
+	db := singleToolDB(t)
 	reg := NewRegistry()
 	reg.Register(RecordHealthMetricTool())
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       db,
-		Readonly: testdb.OpenReadonly(t),
+		Readonly: db.ReadonlyPool,
 		Audit:    agent.NewAuditWriter(db),
 		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
 		Access:   grantedAccess("record_health_metric"),
@@ -309,7 +309,7 @@ func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
 		VALUES ($1, '2026-05-12T05:00:00Z', 48, 'garmin_fit')`, userID); err != nil {
 		t.Fatal(err)
 	}
-	e := healthWriteEnvelope(t, pool, userID)
+	e := healthWriteEnvelope(t)
 	for _, tc := range []struct {
 		args string
 		want bool
@@ -486,7 +486,7 @@ func TestRecordHealthMetricFieldConflicts(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			ctx := t.Context()
 			db, uid := executionEnvelopeTestDB(t)
-			e := healthWriteEnvelope(t, db.Pool, uid)
+			e := healthWriteEnvelope(t)
 			req := healthRequest(uid, tc.raw)
 			a, err := e.PrepareAction(ctx, req)
 			if err != nil {
@@ -508,9 +508,10 @@ func TestRecordHealthMetricFieldConflicts(t *testing.T) {
 }
 
 func TestRecordHealthMetricNeedsReader(t *testing.T) {
-	db, uid := executionEnvelopeTestDB(t)
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	_, uid := executionEnvelopeTestDB(t)
+	e := healthWriteEnvelope(t)
 	e.Deps.Readonly = nil
+	e.Deps.DB.ReadonlyPool = nil
 	_, err := e.PrepareAction(t.Context(), healthRequest(uid, `{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70}`))
 	if !errors.Is(err, agent.ReaderUnavailableError{}) {
 		t.Fatalf("no reader: %v", err)
@@ -524,7 +525,7 @@ func healthRequest(uid, raw string) ConfirmableActionRequest {
 func TestRecordHealthMetricChecksNight(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	req := healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420}`)
 	_, err := e.PrepareAction(ctx, req)
 	if _, ok := errors.AsType[agent.ToolInputError](err); !ok {
@@ -565,7 +566,7 @@ func TestRecordHealthMetricChecksNight(t *testing.T) {
 func TestRecordHealthMetricBindsGrams(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	req := healthRequest(uid, `{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.5005}`)
 	a, err := e.PrepareAction(ctx, req)
 	if err != nil {
@@ -609,7 +610,7 @@ func TestRecordHealthMetricSourcePriority(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, uid := executionEnvelopeTestDB(t)
 			ctx := t.Context()
-			e := healthWriteEnvelope(t, db.Pool, uid)
+			e := healthWriteEnvelope(t)
 			req := healthRequest(uid, fmt.Sprintf(`{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04","override":%t}`, tc.override))
 			a, err := e.PrepareAction(ctx, req)
 			if err != nil {
@@ -668,7 +669,7 @@ func checkHealthOutput(t *testing.T, e *ExecutionEnvelope, a *PreparedAction, ui
 func TestRecordHealthMetricRetainsSleepSeconds(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,awake_seconds,source_type)
 			VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',3000,789,'garmin_fit')`, uid); err != nil {
 		t.Fatal(err)
@@ -702,7 +703,7 @@ func TestRecordHealthMetricRetainsSleepSeconds(t *testing.T) {
 func TestRecordHealthMetricHRVTime(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	if _, err := db.Pool.Exec(ctx, `UPDATE users SET timezone='Etc/GMT+5' WHERE id=$1`, uid); err != nil {
 		t.Fatal(err)
 	}
@@ -745,7 +746,7 @@ func TestRecordHealthMetricPersonalOverride(t *testing.T) {
 	env := newWriteTrustRuntimeEnv(t, nil)
 	env.store.SetMaxAutoConfirmSetting("auto_all")
 	env.setLevel(t, agent.TrustAutoAll)
-	e := healthWriteEnvelope(t, env.db.Pool, env.userID)
+	e := healthWriteEnvelope(t)
 	env.runtime = NewAgentToolRuntime(NewGateway(e.Registry, e.Deps))
 	req := env.request("override", false)
 	req.ToolName = "record_health_metric"
@@ -784,7 +785,7 @@ func TestRecordHealthMetricConfirmedValues(t *testing.T) {
 func TestRecordHealthMetricSleepReplay(t *testing.T) {
 	ctx := t.Context()
 	db, uid := executionEnvelopeTestDB(t)
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	start := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
 	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2026-03-04", SleepStartUTC: &start, SleepEndUTC: new(start.Add(8 * time.Hour)), SourceType: "mobile"}); err != nil {
 		t.Fatal(err)
@@ -824,7 +825,7 @@ func TestRecordHealthMetricReplay(t *testing.T) {
 	env := newWriteTrustRuntimeEnv(t, nil)
 	env.store.SetMaxAutoConfirmSetting("auto_all")
 	env.setLevel(t, agent.TrustAutoAll)
-	e := healthWriteEnvelope(t, env.db.Pool, env.userID)
+	e := healthWriteEnvelope(t)
 	env.runtime = NewAgentToolRuntime(NewGateway(e.Registry, e.Deps))
 	if _, err := env.db.Pool.Exec(ctx, `INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type)
 	    VALUES ($1,'2026-03-04 05:00Z',42.98765,'garmin_fit')`, env.userID); err != nil {
@@ -885,7 +886,7 @@ func TestRecordHealthMetricAfterCommit(t *testing.T) {
 			db, uid := executionEnvelopeTestDB(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			e := healthWriteEnvelope(t, db.Pool, uid)
+			e := healthWriteEnvelope(t)
 			if tc.name == "sleep" {
 				if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,source_type)
      VALUES($1,'2026-03-04','2026-03-04 00:00Z','2026-03-04 00:00Z',3601,'mobile')`, uid); err != nil {
@@ -954,7 +955,7 @@ func TestRecordHealthMetricAfterCommit(t *testing.T) {
 func TestRecordHealthMetricNoPublication(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
-	e := healthWriteEnvelope(t, db.Pool, uid)
+	e := healthWriteEnvelope(t)
 	calls := make(chan string, 4)
 	e.Deps.DB.PublishHealthAnalytics = func(user string) error { calls <- user; return nil }
 	for _, reason := range []string{"declined", "cancelled"} {

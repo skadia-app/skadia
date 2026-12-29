@@ -105,7 +105,7 @@ func TestUpdateTagLocationFirstLinkBeforeWrite(t *testing.T) {
 			if err := pool.QueryRow(ctx, "SELECT id FROM agent_audit_log WHERE user_id=$1 AND session_id=$2", user, req.SessionID).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, ok := env.Deps.Confirm.PeekConfirmedAction(t.Context(), formatActionID(id)); ok {
+			if r, _, lookupErr := env.Deps.Confirm.PeekConfirmedAction(t.Context(), formatActionID(id)); lookupErr != nil || r.Confirmed {
 				t.Fatal("confirmation is still available")
 			}
 		})
@@ -143,9 +143,12 @@ func TestUpdateTagLocationPreparation(t *testing.T) {
 	if err != nil || !p.Impact.RequireManualConfirm {
 		t.Fatalf("manual confirmation missing: %v", err)
 	}
-	pending, ok := env.Deps.Confirm.PendingAction(t.Context(), p.ActionID)
+	pending, lookupErr := env.Deps.Confirm.PendingAction(t.Context(), p.ActionID)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	expected := json.RawMessage(`{"tag_id":"` + tag + `","prepared_assignments":2,"fields":{"lat":null,"lng":null,"description":"Changed"}}`)
-	if !ok || !jsonEqualRaw(pending.Args, expected) || !jsonEqualRaw(mustLocationJSON(t, p.Preview), mustLocationJSON(t, actionPreview("update_tag", expected))) {
+	if pending == nil || !jsonEqualRaw(pending.Args, expected) || !jsonEqualRaw(mustLocationJSON(t, p.Preview), mustLocationJSON(t, actionPreview("update_tag", expected))) {
 		t.Fatal("wrong count or proposal")
 	}
 	if _, err := pool.Exec(ctx, "DELETE FROM activity_tags WHERE activity_id=$1 AND tag_id=$2", a, tag); err != nil {

@@ -171,6 +171,7 @@ type PreviewExecutionDeps struct {
 }
 
 type Deps struct {
+	services                 *readServices
 	StartTagLocationBackfill func(ctx context.Context, userID, tagID string)
 
 	DB                 *database.DB

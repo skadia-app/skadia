@@ -92,11 +92,11 @@ func TestConfirmationManagerConsumeResolvedAction(t *testing.T) {
 		t.Fatal("Resolve returned false")
 	}
 	<-ch
-	resp, args, ok := manager.ConsumeConfirmedAction(ctx, "audit:1")
-	if !ok || !resp.Confirmed || string(args) != `{"id":"original"}` {
-		t.Fatalf("ConsumeConfirmedAction = %#v %s %v, want confirmed original args", resp, args, ok)
+	resp, args, lookupErr := manager.ConsumeConfirmedAction(ctx, "audit:1")
+	if lookupErr != nil || !resp.Confirmed || string(args) != `{"id":"original"}` {
+		t.Fatalf("ConsumeConfirmedAction = %#v %s %v, want confirmed original args", resp, args, lookupErr)
 	}
-	if _, _, ok := manager.ConsumeConfirmedAction(ctx, "audit:1"); ok {
+	if r, _, lookupErr := manager.ConsumeConfirmedAction(ctx, "audit:1"); lookupErr != nil || r.Confirmed {
 		t.Fatal("second ConsumeConfirmedAction returned true")
 	}
 }
@@ -329,13 +329,16 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	if _, ok := podB.PendingAction(dbaccount.As(t.Context(), uuid.NewString()), actionID); ok {
+	if r, lookupErr := podB.PendingAction(dbaccount.As(t.Context(), uuid.NewString()), actionID); lookupErr != nil || r != nil {
 		t.Fatal("pending action visible to another account")
 	}
 
-	waitChB, ok := podB.PendingActionResponse(ctx, actionID)
-	if !ok {
-		t.Fatal("podB.PendingActionResponse returned false")
+	waitChB, lookupErr := podB.PendingActionResponse(ctx, actionID)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if waitChB == nil {
+		t.Fatal("podB.PendingActionResponse returned no channel")
 	}
 	time.Sleep(50 * time.Millisecond)
 
@@ -352,11 +355,11 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 	}
 
 	// Consume on podB returns original args and scrubs DB args to {}.
-	resp, args, ok := podB.ConsumeConfirmedAction(ctx, actionID)
-	if !ok || !resp.Confirmed || string(args) != `{"id": "a1", "title": "New"}` && string(args) != `{"id":"a1","title":"New"}` {
-		t.Fatalf("ConsumeConfirmedAction = (%+v, %s, %v)", resp, args, ok)
+	resp, args, lookupErr := podB.ConsumeConfirmedAction(ctx, actionID)
+	if lookupErr != nil || !resp.Confirmed || string(args) != `{"id": "a1", "title": "New"}` && string(args) != `{"id":"a1","title":"New"}` {
+		t.Fatalf("ConsumeConfirmedAction = (%+v, %s, %v)", resp, args, lookupErr)
 	}
-	if _, _, ok := podA.ConsumeConfirmedAction(ctx, actionID); ok {
+	if r, _, lookupErr := podA.ConsumeConfirmedAction(ctx, actionID); lookupErr != nil || r.Confirmed {
 		t.Fatal("second ConsumeConfirmedAction must return false")
 	}
 	var scrubbedArgs string
@@ -388,7 +391,7 @@ func TestConfirmationManagerPGActionLifecycleAndScrubbing(t *testing.T) {
 	if !podB.CancelAction(aborted, cancelActionID) {
 		t.Fatal("podB.CancelAction on confirmed row returned false")
 	}
-	if _, _, ok := podA.ConsumeConfirmedAction(ctx, cancelActionID); ok {
+	if r, _, lookupErr := podA.ConsumeConfirmedAction(ctx, cancelActionID); lookupErr != nil || r.Confirmed {
 		t.Fatal("confirmed action remained consumable after CancelAction")
 	}
 	if err := pool.QueryRow(ctx, `SELECT args::text FROM agent_confirmations WHERE action_id = $1`, cancelActionID).Scan(&scrubbedArgs); err != nil {
@@ -452,15 +455,18 @@ func TestConfirmationManagerPGConsumedPreservesStatusReusedIDAndExpiryRace(t *te
 	}); err != nil {
 		t.Fatalf("Register m3: %v", err)
 	}
-	waitChB, ok := podB.PendingActionResponse(ctx, actID)
-	if !ok {
-		t.Fatal("podB.PendingActionResponse returned false")
+	waitChB, lookupErr := podB.PendingActionResponse(ctx, actID)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if waitChB == nil {
+		t.Fatal("podB.PendingActionResponse returned no channel")
 	}
 	if !podA.ResolveForUser(ctx, userID, sess, "call-m3", ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("podA.ResolveForUser returned false")
 	}
-	if resp, _, ok := podA.ConsumeConfirmedAction(ctx, actID); !ok || !resp.Confirmed {
-		t.Fatalf("podA.ConsumeConfirmedAction = (%+v, %v), want confirmed", resp, ok)
+	if resp, _, lookupErr := podA.ConsumeConfirmedAction(ctx, actID); lookupErr != nil || !resp.Confirmed {
+		t.Fatalf("podA.ConsumeConfirmedAction = (%+v, %v), want confirmed", resp, lookupErr)
 	}
 	// Force sync on Pod B after consumption.
 	podB.syncOneFromDB(ctx, sess, "call-m3")

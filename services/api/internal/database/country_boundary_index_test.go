@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -635,15 +637,16 @@ func TestPickCountryIgnoresRowOrder(t *testing.T) {
 // The test below commits to the shared test database.
 
 func TestCountryIndexUnindexedLookupRefreshesInBackground(t *testing.T) {
-	ctx := context.Background()
-	db := &DB{Pool: testdb.Open(t)}
+	ctx := dbaccount.AsReadOnly(dbaccount.As(t.Context(), uuid.NewString()))
+	setup := testdb.Open(t)
+	db := strictDB(t)
 	defer db.countryIndex.close()
-	commitCountryIndexFixtures(t, db.Pool, false)
+	commitCountryIndexFixtures(t, setup, false)
 
 	waitIndexed := func(step string, want int) {
 		t.Helper()
 		db.countryIndex.wg.Wait()
-		if n := countIndexedFixtures(t, ctx, db.Pool); n != want {
+		if n := countIndexedFixtures(t, t.Context(), setup); n != want {
 			t.Fatalf("%s: %d fixtures indexed, want %d", step, n, want)
 		}
 	}
@@ -654,7 +657,7 @@ func TestCountryIndexUnindexedLookupRefreshesInBackground(t *testing.T) {
 
 	// Within the retry interval a lookup on a changed row does not start
 	// another refresh; a forced request does.
-	if _, err := db.Pool.Exec(ctx, `UPDATE public.osm_boundaries SET name = name WHERE osm_id = 990000003`); err != nil {
+	if _, err := setup.Exec(t.Context(), `UPDATE public.osm_boundaries SET name = name WHERE osm_id = 990000003`); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	if _, err := db.CountryAtPoint(ctx, -40, 179.5); err != nil {

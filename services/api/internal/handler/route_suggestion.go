@@ -262,7 +262,7 @@ func (h *Handler) SuggestRoutes(w http.ResponseWriter, r *http.Request) {
 // SuggestRoutesForUser runs the route suggestion engine without an HTTP request.
 // It is used by the HTTP handler and by internal callers such as agent tools.
 func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req RouteSuggestionRequest) (RouteSuggestionResponse, error) {
-	if reason := h.featureUnavailableReason(capabilities.KeyRouteSuggestion); reason != "" {
+	if reason := h.featureUnavailableReasonWithContext(ctx, capabilities.KeyRouteSuggestion); reason != "" {
 		return RouteSuggestionResponse{}, routeSuggestionUnavailable(reason)
 	}
 	if err := normalizeSuggestionRequest(&req); err != nil {
