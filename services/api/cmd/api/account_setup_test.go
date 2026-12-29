@@ -287,10 +287,7 @@ func backgroundCaller(caller string) bool {
 	allowed := false
 	switch caller {
 	case "internal/agent.(*ConfirmationManager).listenLoop",
-		"internal/database.(*DB).ClaimAbandonedSegmentRecalculation",
-		"internal/database.(*DB).ClaimEmptySegmentRecalculation",
 		"internal/database.(*DB).EnsureCountingRefreshJobs",
-		"internal/database.(*DB).claimLeaseJob",
 		"internal/database.(*DB).usersWithoutRunningJob",
 		"internal/geodata.ReadVersion",
 		// Worker loops begin independently of synchronous registration.

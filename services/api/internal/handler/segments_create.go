@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
@@ -167,8 +168,9 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 	// Backfill uses the same segment visibility predicate as candidate matching:
 	// public, owned, admin, or shared through a live viewer grant.
 	segID := segment.ID
+	parent := r.Context()
 	shutdown.Go("segment-backfill-"+segID, func(ctx context.Context) {
-		h.backfillSegmentEfforts(ctx, userID, segID, sourceActivity)
+		h.backfillSegmentEfforts(dbaccount.InheritWork(ctx, parent), userID, segID, sourceActivity)
 	})
 }
 
@@ -219,7 +221,7 @@ func (h *Handler) backfillSegmentEfforts(ctx context.Context, userID, segmentID 
 				"error", err)
 		}
 	}
-	if err := h.DB.RefreshSegmentResultsFully(ctx, segmentID); err != nil {
+	if err := h.DB.RefreshSegmentResultsFully(segmentComparison(ctx), segmentID); err != nil {
 		slog.Warn("segment backfill: refresh of the segment failed", "segment_id", segmentID, "error", err)
 	}
 	slog.Info("segment backfill: done", "segment_id", segmentID)

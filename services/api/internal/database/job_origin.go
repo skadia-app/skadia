@@ -1,6 +1,13 @@
 package database
 
-import "github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+)
 
 // JobOrigin is shared by direct starts, lease claims and legacy resumes.
 // Scheduled runs carry their origin on the task definition.
@@ -29,4 +36,21 @@ func JobOrigin(kind string) dbaccount.WorkOrigin {
 		return dbaccount.WorkOrigin{Source: dbaccount.Instance, Purpose: dbaccount.Maps}
 	}
 	return dbaccount.WorkOrigin{}
+}
+
+// ActivityWork checks an activity referenced by a queue row or upload event
+// before entering account work. A lost lookup must not become a missing owner.
+func (db *DB) ActivityWork(ctx context.Context, activityID, asserted string) (context.Context, error) {
+	owner := asserted
+	if db.Accounts.Enabled() {
+		if _, err := uuid.Parse(activityID); err != nil {
+			return ctx, db.Accounts.WorkConflict()
+		}
+		var err error
+		owner, err = assignmentOwnerTx(dbaccount.System(ctx, dbaccount.Upkeep), db.Pool, activityID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return ctx, err
+		}
+	}
+	return (dbaccount.WorkOrigin{Source: dbaccount.StoredObject}).Bind(ctx, db.Accounts, owner, asserted)
 }

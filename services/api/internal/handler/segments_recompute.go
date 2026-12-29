@@ -14,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -85,7 +86,7 @@ func (h *Handler) runSegmentToPrivateRecompute(ctx context.Context, jobID, segme
 	if err != nil {
 		slog.Warn("update segment: recompute after public→private failed", "segment_id", segmentID, "error", err)
 	}
-	_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, err != nil || ctx.Err() != nil, legacyJobErrorText(ctx, err))
+	_ = h.DB.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, err != nil || ctx.Err() != nil, legacyJobErrorText(ctx, err))
 }
 
 // recomputeSegmentEffortsForActivity matches an activity against a single
@@ -108,8 +109,12 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 // recalculation run and ends it. New runs of lifts imported from map data are
 // refused, but older ones may still be queued; they end without a change.
 func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, claim database.SegmentRecalculationActivityClaim) error {
+	ctx, err := h.DB.ActivityWork(ctx, claim.ActivityID, claim.UserID)
+	if err != nil {
+		return err
+	}
 	scope := database.SegmentMatchScope{ActivityID: claim.ActivityID, UserID: claim.UserID, SegmentIDs: []string{claim.SegmentID}, IncludeHidden: true}
-	_, err := replaceSegmentEfforts(ctx, h.DB, scope, &claim)
+	_, err = replaceSegmentEfforts(ctx, h.DB, scope, &claim)
 	return err
 }
 

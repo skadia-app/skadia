@@ -10,9 +10,9 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type allUsersBestEffortsDB interface {
@@ -53,7 +53,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	entityName := "Bestleistungen (alle User)"
 	// Use fixed "system" user so the job guard prevents parallel runs regardless of which admin triggers it.
 	systemUser := "00000000-0000-0000-0000-000000000000"
-	jobID, created, err := h.registerJobGuarded(r.Context(), systemUser,
+	jobID, created, err := h.registerJobGuarded(dbaccount.System(r.Context(), dbaccount.Jobs), systemUser,
 		"recalc_best_efforts_all", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", publicerr.Text(err), r.URL.Path)
@@ -68,7 +68,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	}
 
 	svc := h.BestEfforts
-	tasks.GoJob(jobID, func(ctx context.Context) {
+	h.goLegacyJob(context.Background(), jobID, "recalc_best_efforts_all", systemUser, func(ctx context.Context) {
 		runAllUsersBestEffortsRecalc(ctx, h.DB, svc, jobID)
 	})
 
@@ -89,7 +89,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		return nil
 	})
 	totalUsers := len(users)
-	_ = db.UpdateBackgroundJobTotal(ctx, jobID, int64(totalUsers))
+	_ = db.UpdateBackgroundJobTotal(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(totalUsers))
 
 	var doneUsers int
 	var failedUsers int
@@ -135,7 +135,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			}
 		}
 		var lastProgress bestefforts.RecalcProgress
-		if err := svc.RecalcAllFromCheckpoint(ctx, userID, afterActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
+		if err := svc.RecalcAllFromCheckpoint(dbaccount.As(ctx, userID), userID, afterActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			lastProgress = progress
 			updateAllUsersBestEffortsCheckpoint(ctx, db, jobID, allUsersBestEffortsCheckpoint{
 				LastUserID:     userID,
@@ -165,8 +165,8 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			doneUserIDs = append(doneUserIDs, userID)
 			doneUserSet[userID] = true
 		}
-		_ = db.UpdateBackgroundJobProgress(ctx, jobID, int64(doneUsers))
-		updateAllUsersBestEffortsCheckpoint(ctx, db, jobID, allUsersBestEffortsCheckpoint{
+		_ = db.UpdateBackgroundJobProgress(dbaccount.System(ctx, dbaccount.Jobs), jobID, int64(doneUsers))
+		updateAllUsersBestEffortsCheckpoint(dbaccount.System(ctx, dbaccount.Jobs), db, jobID, allUsersBestEffortsCheckpoint{
 			LastUserID:     userID,
 			LastActivityID: lastProgress.LastProcessedActivityID,
 			UserDone:       lastProgress.Done,
@@ -185,12 +185,12 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		return
 	}
 	if code := legacyJobStopCode(ctx); code != "" {
-		_ = db.CompleteBackgroundJob(context.Background(), jobID, true, code)
+		_ = db.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, true, code)
 		return
 	}
 	failed := iterErr != nil || failedUsers > 0
 	errText := allUsersBestEffortsErrorText(failedUsers, firstUserErr, iterErr)
-	_ = db.CompleteBackgroundJob(context.Background(), jobID, failed, errText)
+	_ = db.CompleteBackgroundJob(dbaccount.System(context.Background(), dbaccount.Jobs), jobID, failed, errText)
 }
 
 func updateAllUsersBestEffortsCheckpoint(ctx context.Context, db allUsersBestEffortsDB, jobID string, checkpoint allUsersBestEffortsCheckpoint) {

@@ -13,7 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // GetActivityBestEfforts returns all best effort records for a single activity,
@@ -247,7 +246,7 @@ func (h *Handler) RecalcBestEfforts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	svc := h.BestEfforts
-	tasks.GoJob(jobID, func(ctx context.Context) {
+	h.goLegacyJob(r.Context(), jobID, "recalc_best_efforts", userID, func(ctx context.Context) {
 		err := svc.RecalcAll(ctx, userID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(progress.Done))
 			if progress.Done == 0 && progress.Total > 0 {

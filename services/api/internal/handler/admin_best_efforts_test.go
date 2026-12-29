@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type fakeAdminBestEffortsDB struct {
@@ -177,5 +183,77 @@ func TestRunAllUsersBestEffortsRecalcFromCheckpointDoesNotSkipNewUserBeforeResum
 	}
 	if len(svc.checkpointActivity) != 3 || svc.checkpointActivity[0] != "" || svc.checkpointActivity[1] != "activity-42" || svc.checkpointActivity[2] != "" {
 		t.Fatalf("checkpoint activities = %#v, want [\"\" activity-42 \"\"]", svc.checkpointActivity)
+	}
+}
+
+func TestBestEffortsLockedProgress(t *testing.T) {
+	env := newResumeTestEnv(t)
+	writes := &statementLog{}
+	pool, sw := strict.Open(t, writes)
+	env.h.DB = &database.DB{Pool: pool, Accounts: sw}
+	env.h.BestEfforts = &bestefforts.Service{Store: env.h.DB}
+	now := time.Now()
+	first := insertTestActivityAt(t, env.pool, env.userID, now)
+	ctx := dbaccount.As(withUserAndAdmin(t.Context(), env.userID, false), env.userID)
+	w := httptest.NewRecorder()
+	env.h.RecalcBestEfforts(w, httptest.NewRequestWithContext(ctx, "POST", "/", nil))
+	read := func(id string) database.BackgroundJob {
+		t.Helper()
+		job, err := env.h.DB.GetBackgroundJobByType(ctx, env.userID, "recalc_best_efforts", id)
+		if err != nil || job == nil {
+			t.Fatal(id, err)
+		}
+		return *job
+	}
+	check := func(id string, want int64) allUsersBestEffortsCheckpoint {
+		t.Helper()
+		if status := waitForJobEnd(t, pool, id); status != "completed" {
+			t.Fatal(status)
+		}
+		job := read(id)
+		if job.ProgressCurrent != want || job.ProgressTotal != want {
+			t.Fatal(job.ProgressCurrent, job.ProgressTotal)
+		}
+		return bestEffortsCheckpointFromJob(job)
+	}
+	check(directJobID(t, w), 1)
+	id, _ := env.insertRunningJob(t, "recalc_best_efforts")
+	job := read(id)
+	t.Run("shutdown after batch", func(t *testing.T) {
+		var engine *tasks.Engine
+		interrupted, accounts := strict.Open(t, queryHook{text: "activity_id != ALL", onStart: func() { engine.BeginShutdown(context.Background()) }})
+		worker := newTestWorkerID()
+		engine = startTestEngineAs(t, interrupted, worker, tasks.NewCatalog(), tasks.Hooks{})
+		if _, err := env.pool.Exec(t.Context(), "UPDATE background_jobs SET worker_id=$1 WHERE id=$2", worker, id); err != nil {
+			t.Fatal(err)
+		}
+		db := &database.DB{Pool: interrupted, Accounts: accounts}
+		h := &Handler{DB: db, BestEfforts: &bestefforts.Service{Store: db}}
+		h.resumeBestEffortsRecalc(job)
+		deadline := time.Now().Add(10 * time.Second)
+		for engine.LocalJobCount() != 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("worker did not stop")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	job = read(id)
+	if cp := bestEffortsCheckpointFromJob(job); job.Status != "running" || cp.LastActivityID != first || cp.UserDone != 1 || job.ProgressCurrent != 1 {
+		t.Fatal(job.Status, cp, job.ProgressCurrent)
+	}
+	last := insertTestActivityAt(t, env.pool, env.userID, now.Add(time.Hour))
+	const replace = "DELETE FROM best_efforts WHERE user_id = $1 AND activity_id = ANY"
+	before := len(writes.containing(replace))
+	env.h.resumeBestEffortsRecalc(job)
+	if cp := check(id, 2); cp.LastActivityID != last || cp.UserDone != 2 || cp.UserTotal != 2 {
+		t.Fatal(cp)
+	}
+	batch := writes.containing(replace)[before:]
+	if len(batch) != 1 {
+		t.Fatal(len(batch))
+	}
+	if ids, ok := batch[0].args[1].([]string); !ok || len(ids) != 1 || ids[0] != last {
+		t.Fatal(batch[0].args)
 	}
 }

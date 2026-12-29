@@ -16,6 +16,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -451,7 +452,20 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 func (r *leaseJobRunner) run(ctx context.Context, job *database.LeaseJob, workerID string) {
 	defer r.recoverLeaseJob(ctx, job, workerID)
 	run := r.handlers[job.JobType]
-	err := run(ctx, r.h, job, workerID, leaseJobTTL)
+	var params database.UserLeaseJobParams
+	var asserted []string
+	if r.db.Accounts.Enabled() && json.Unmarshal(job.Params, &params) == nil && params.UserID != "" {
+		asserted = append(asserted, params.UserID)
+	}
+	work, err := database.JobOrigin(job.JobType).Bind(ctx, r.db.Accounts, job.UserID, asserted...)
+	if err == nil && run != nil {
+		err = run(work, r.h, job, workerID, leaseJobTTL)
+	} else if err == nil {
+		err = r.h.failUserLeaseJob(ctx, job, workerID, "unknown lease job type")
+	}
+	if dbaccount.Refused(err) {
+		err = r.h.failUserLeaseJob(ctx, job, workerID, "invalid job identity")
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, database.ErrLeaseLost):

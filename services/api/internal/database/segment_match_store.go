@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -149,7 +150,7 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, err
 	}
 	if claim != nil {
-		skipped, err := checkSegmentMatchClaimTx(ctx, tx, *claim)
+		skipped, err := db.checkMatchClaim(ctx, tx, scope, *claim)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +182,9 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, err
 	}
 	if claim != nil {
-		if err := endSegmentRecalculationActivityTx(ctx, tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result}); err != nil {
+		if err := dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(ctx context.Context) error {
+			return endSegmentRecalculationActivityTx(ctx, tx, *claim, segmentRecalculationOutcome{status: "completed", efforts: result})
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -189,6 +192,19 @@ func (db *DB) StoreSegmentMatch(ctx context.Context, scope SegmentMatchScope, ma
 		return nil, fmt.Errorf("commit segment match: %w", err)
 	}
 	return segmentIDs, nil
+}
+
+func (db *DB) checkMatchClaim(ctx context.Context, tx pgx.Tx, scope SegmentMatchScope, claim SegmentRecalculationActivityClaim) (bool, error) {
+	if db.Accounts.Enabled() && (scope.UserID != claim.UserID || scope.ActivityID != claim.ActivityID || len(scope.SegmentIDs) != 1 || scope.SegmentIDs[0] != claim.SegmentID) {
+		return false, db.Accounts.WorkConflict()
+	}
+	var skipped bool
+	err := dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(ctx context.Context) error {
+		var checkErr error
+		skipped, checkErr = checkSegmentMatchClaimTx(ctx, tx, claim)
+		return checkErr
+	})
+	return skipped, err
 }
 
 // lockSegmentMatchTx takes the locks of StoreSegmentMatch before the run and

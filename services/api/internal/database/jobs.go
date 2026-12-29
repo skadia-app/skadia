@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
@@ -167,30 +168,43 @@ func (db *DB) StartBackgroundJobPhase(ctx context.Context, jobID, phase string, 
 	return err
 }
 
+// A recalc callback keeps the account lock on this connection. Switch
+// only for the job write and restore the account before the next activity.
+func (db *DB) execJobProgress(ctx context.Context, query string, args ...any) error {
+	session := db.bestEffortExecutor(ctx)
+	if session == db.Pool || !db.Accounts.Enabled() {
+		_, err := session.Exec(ctx, query, args...)
+		return err
+	}
+	return pgx.BeginFunc(ctx, session, func(tx pgx.Tx) error {
+		return dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(control context.Context) error {
+			_, err := tx.Exec(control, query, args...)
+			return err
+		})
+	})
+}
+
 // UpdateBackgroundJobProgress updates the progress counter for a job.
 func (db *DB) UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error {
-	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
+	return db.execJobProgress(ctx,
 		`UPDATE background_jobs SET progress_current = $1 WHERE id = $2`,
 		current, jobID,
 	)
-	return err
 }
 
 // UpdateBackgroundJobTotal updates the progress_total for a running job.
 func (db *DB) UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error {
-	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
+	return db.execJobProgress(ctx,
 		`UPDATE background_jobs SET progress_total = $1 WHERE id = $2`,
 		total, jobID,
 	)
-	return err
 }
 
 func (db *DB) UpdateBackgroundJobMetadata(ctx context.Context, jobID string, metadata []byte) error {
-	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
+	return db.execJobProgress(ctx,
 		`UPDATE background_jobs SET metadata = $1, updated_at = NOW() WHERE id = $2`,
 		metadata, jobID,
 	)
-	return err
 }
 
 // UpdateRunningBackgroundJobMetadata updates metadata only while the job is
