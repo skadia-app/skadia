@@ -12,20 +12,22 @@ func TestLocalQueryArgumentsWithLocalityAndReference(t *testing.T) {
 		area: []byte{1, 2, 3},
 		near: &Point{Lat: 1.2, Lng: 3.4}, reference: &Point{Lat: 5.6, Lng: 7.8},
 	}
+	streetArgs := []any{"Example", 7, []byte{1, 2, 3}, 28, 3.4, 1.2}
+	placeArgs := []any{"Example", 7, []byte{1, 2, 3}, 3.4, 1.2, 7.8, 5.6}
+	const (
+		streetDistance = "ST_Distance(w.geom::geography, ST_SetSRID(ST_MakePoint($5::float8, $6::float8), 4326)::geography) AS dist_m"
+		placeDistance  = "ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($6::float8, $7::float8), 4326)::geography) AS ref_dist_m"
+	)
 	for _, tc := range []struct {
 		name         string
 		build        func(queryInput) builtQuery
 		wantArgs     []any
 		wantDistance string
 	}{
-		{"street names", buildStreetNameQuery, []any{"Example", 7, []byte{1, 2, 3}, 28, 3.4, 1.2},
-			"ST_Distance(w.geom::geography, ST_SetSRID(ST_MakePoint($5::float8, $6::float8), 4326)::geography) AS dist_m"},
-		{"similar streets", buildStreetSearchQuery, []any{"Example", 7, []byte{1, 2, 3}, 28, 3.4, 1.2},
-			"ST_Distance(w.geom::geography, ST_SetSRID(ST_MakePoint($5::float8, $6::float8), 4326)::geography) AS dist_m"},
-		{"place names", buildPlaceNameQuery, []any{"Example", 7, []byte{1, 2, 3}, 3.4, 1.2, 7.8, 5.6},
-			"ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($6::float8, $7::float8), 4326)::geography) AS ref_dist_m"},
-		{"similar places", buildPlaceSearchQuery, []any{"Example", 7, []byte{1, 2, 3}, 3.4, 1.2, 7.8, 5.6},
-			"ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($6::float8, $7::float8), 4326)::geography) AS ref_dist_m"},
+		{"street names", buildStreetNameQuery, streetArgs, streetDistance},
+		{"similar streets", buildStreetSearchQuery, streetArgs, streetDistance},
+		{"place names", buildPlaceNameQuery, placeArgs, placeDistance},
+		{"similar places", buildPlaceSearchQuery, placeArgs, placeDistance},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.build(in)

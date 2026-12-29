@@ -1,6 +1,10 @@
 package geosearch
 
-import "math"
+import (
+	"math"
+
+	"github.com/skadia-app/skadia/services/api/internal/geo"
+)
 
 // A street is mapped as many ways (a single village street can be a dozen
 // segments). Segments of one name less than streetSegmentGapM apart belong to
@@ -46,19 +50,16 @@ func (b bbox) overlaps(o bbox) bool {
 
 // expand grows the box by m metres on every side.
 func (b bbox) expand(m float64) bbox {
-	dy := m / mPerDeg
+	dy := m / geo.MetersPerDegreeLat
 	dx := dy / math.Cos((b.minLat+b.maxLat)/2*math.Pi/180)
 	return bbox{b.minLng - dx, b.minLat - dy, b.maxLng + dx, b.maxLat + dy}
 }
 
-// mPerDeg is the length of one degree of latitude in metres.
-const mPerDeg = 111320.0
-
 // diagonalM is the box diagonal in metres, on a sphere; precise enough for
 // the few kilometres of maxStreetExtentM.
 func (b bbox) diagonalM() float64 {
-	dy := (b.maxLat - b.minLat) * mPerDeg
-	dx := (b.maxLng - b.minLng) * mPerDeg * math.Cos((b.minLat+b.maxLat)/2*math.Pi/180)
+	dy := (b.maxLat - b.minLat) * geo.MetersPerDegreeLat
+	dx := (b.maxLng - b.minLng) * geo.MetersPerDegreeLat * math.Cos((b.minLat+b.maxLat)/2*math.Pi/180)
 	return math.Hypot(dx, dy)
 }
 
