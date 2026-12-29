@@ -2,8 +2,10 @@ package handler
 
 import (
 	"math"
+	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -118,4 +120,43 @@ func geodataUserCatalogEntries(regions []osm.Region, areas []geodata.Area) []Geo
 		})
 	}
 	return out
+}
+
+// ListRequestableRegions returns the catalogue regions a user can ask for:
+// those that still exist upstream, marking the ones that are areas already
+// with the features of that area.
+// GET /api/v1/geodata/catalog
+func (g *GeodataHandler) ListRequestableRegions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := httputil.RequireUserID(w, r); !ok || !g.ready(w) {
+		return
+	}
+	areas, err := geodata.ListAreas(r.Context(), g.DB)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, geodataUserCatalogEntries(osm.Regions, areas))
+}
+
+// GetCatalog returns the catalogue regions, marking those that are areas
+// and those that can no longer be added (source_missing). The size is the
+// remembered size of the source file when one is known, else the
+// catalogue's hint (0 = unknown).
+// GET /api/v1/admin/geodata/catalog
+func (g *GeodataHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
+	if !g.ready(w) {
+		return
+	}
+	ctx := r.Context()
+	areas, err := geodata.ListAreas(ctx, g.DB)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	sources, err := geodata.ListSources(ctx, g.DB, nil)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, geodataCatalogEntries(osm.Regions, areas, sources))
 }
