@@ -1,0 +1,109 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
+)
+
+// derivedRefreshJobType is distinct from the bulk recompute type so the per-user running-job
+// index of one does not drop the other.
+const derivedRefreshJobType = "activity_derived_refresh"
+
+// A locked rule selects rule application. Otherwise only the requested
+// derived values are refreshed for the verified activities.
+type activityJob struct {
+	ids   []string
+	rule  *model.AutomationRule
+	scope map[string]bool
+}
+
+func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID string, work activityJob) (any, error) {
+	var jobID string
+	if rule := work.rule; rule != nil {
+		name := fmt.Sprintf("Apply rule '%s'", rule.Name)
+		id, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, database.JobTypeApplyRule, &rule.ID, &name, int64(len(work.ids)))
+		if err != nil {
+			return nil, err
+		}
+		if !created {
+			return nil, fmt.Errorf("rule apply already running: %s", id)
+		}
+		jobID = id
+	} else {
+		if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
+			return nil, err
+		} else if running {
+			return nil, errors.New("an activity refresh is already running; try again after it has finished")
+		}
+
+		jobID = uuid.NewString()
+	}
+	db, sync := deps.DB, deps.ActivitySync
+	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
+		if work.rule != nil {
+			if sync == nil {
+				sync = &activitysync.Reconciler{DB: db}
+			}
+			job := automation.RuleApplication{JobID: jobID, UserID: userID, IDs: work.ids, Rules: []model.AutomationRule{*work.rule}, Reconciler: sync}
+			job.Start()
+			return
+		}
+		work.refreshDerivedActivities(jobCtx, db, jobID, userID)
+	}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(work.ids)}, nil
+}
+
+func (work activityJob) refreshDerivedActivities(jobCtx context.Context, db *database.DB, jobID, userID string) {
+	ids, scope := work.ids, work.scope
+	jobName := "Assistant activity recompute"
+	hasJobRow := true
+	if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, derivedRefreshJobType, nil, &jobName, int64(len(ids))); err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+			// A concurrent refresh took the per-user slot after the pre-check. The refresh is
+			// idempotent, so the work runs without a job row.
+			slog.Info("agent activity refresh: concurrent refresh already running, running without job row", "job_id", jobID)
+			hasJobRow = false
+		} else {
+			slog.Warn("agent activity recompute: insert job failed", "job_id", jobID, "error", err)
+			return
+		}
+	}
+	failed := false
+	errText := ""
+	recordFailure := func(err error) {
+		if err != nil {
+			failed = true
+			if errText == "" {
+				errText = publicerr.Text(err)
+			}
+		}
+	}
+	for i, activityID := range ids {
+		if scope["lift_stats"] {
+			recordFailure(db.RecomputeLiftStats(jobCtx, userID, activityID))
+		}
+		if scope["gear_usage"] {
+			_, err := db.RefreshGearUsageForActivityMetricChange(jobCtx, activityID, userID)
+			recordFailure(err)
+		}
+		if hasJobRow && (i%20 == 0 || i == len(ids)-1) {
+			_ = db.UpdateBackgroundJobProgress(jobCtx, jobID, int64(i+1))
+		}
+	}
+	if hasJobRow {
+		_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
+	}
+
+}

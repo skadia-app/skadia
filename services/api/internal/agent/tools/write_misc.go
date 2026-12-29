@@ -5,18 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type mergeTagsArgs struct {
@@ -34,10 +30,6 @@ type applyAutomationRuleRetroArgs struct {
 	automationRuleIDArgs
 	ruleApplyFilter
 }
-
-// derivedRefreshJobType is distinct from the bulk recompute type so the per-user running-job
-// index of one does not drop the other.
-const derivedRefreshJobType = "activity_derived_refresh"
 
 type startRecomputeActivitiesArgs struct {
 	ActivityIDs []string `json:"activity_ids"`
@@ -327,23 +319,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	jobName := fmt.Sprintf("Apply rule '%s'", rule.Name)
-	jobID, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, database.JobTypeApplyRule, &args.RuleID, &jobName, int64(len(activityIDs)))
-	if err != nil {
-		return nil, err
-	}
-	if !created {
-		return nil, fmt.Errorf("rule apply already running: %s", jobID)
-	}
-	reconciler := deps.ActivitySync
-	if reconciler == nil {
-		reconciler = &activitysync.Reconciler{DB: deps.DB}
-	}
-	job := automation.RuleApplication{JobID: jobID, UserID: userID, IDs: activityIDs, Rules: []model.AutomationRule{*rule}, Reconciler: reconciler}
-	if err := appendAfterCommit(deps, func(context.Context) { job.Start() }); err != nil {
-		return nil, err
-	}
-	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil
+	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule})
 }
 
 func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
@@ -406,59 +382,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 			return nil, err
 		}
 	}
-	if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
-		return nil, err
-	} else if running {
-		return nil, errors.New("an activity refresh is already running; try again after it has finished")
-	}
-	jobName := "Assistant activity recompute"
-	jobID := uuid.NewString()
-	db := deps.DB
-	scope := recomputeScopeSet(args.Scope)
-	ids := append([]string(nil), args.ActivityIDs...)
-	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-		hasJobRow := true
-		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, derivedRefreshJobType, nil, &jobName, int64(len(ids))); err != nil {
-			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
-				// A concurrent refresh took the per-user slot after the pre-check. The refresh is
-				// idempotent, so the work runs without a job row.
-				slog.Info("agent activity refresh: concurrent refresh already running, running without job row", "job_id", jobID)
-				hasJobRow = false
-			} else {
-				slog.Warn("agent activity recompute: insert job failed", "job_id", jobID, "error", err)
-				return
-			}
-		}
-		failed := false
-		errText := ""
-		for i, activityID := range ids {
-			if scope["lift_stats"] {
-				if err := db.RecomputeLiftStats(jobCtx, userID, activityID); err != nil {
-					failed = true
-					if errText == "" {
-						errText = publicerr.Text(err)
-					}
-				}
-			}
-			if scope["gear_usage"] {
-				if _, err := db.RefreshGearUsageForActivityMetricChange(jobCtx, activityID, userID); err != nil {
-					failed = true
-					if errText == "" {
-						errText = publicerr.Text(err)
-					}
-				}
-			}
-			if hasJobRow && (i%20 == 0 || i == len(ids)-1) {
-				_ = db.UpdateBackgroundJobProgress(jobCtx, jobID, int64(i+1))
-			}
-		}
-		if hasJobRow {
-			_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
-		}
-	}); err != nil {
-		return nil, err
-	}
-	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(args.ActivityIDs)}, nil
+	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: args.ActivityIDs, scope: recomputeScopeSet(args.Scope)})
 }
 
 func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
@@ -599,7 +523,9 @@ func recomputeScopeSet(scope []string) map[string]bool {
 		return out
 	}
 	for _, item := range scope {
-		out[item] = true
+		if item == "gear_usage" || item == "lift_stats" {
+			out[item] = true
+		}
 	}
 	return out
 }

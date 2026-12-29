@@ -185,3 +185,37 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 		t.Fatalf("conflict: %v callbacks=%d", err, len(callbacks))
 	}
 }
+
+func TestRefreshReservationFailureStopsWork(t *testing.T) {
+	pool := testdb.Open(t)
+	owner := insertActivityToolUser(t, pool)
+	id := insertActivityToolActivity(t, pool, owner, "Run")
+	db := &database.DB{Pool: testdb.OpenFailing(t, "INSERT INTO background_jobs")}
+	var after []func(context.Context)
+	_, err := executeStartRecomputeActivities(t.Context(), &WriteExecutionDeps{Deps: &Deps{DB: db}, AfterCommit: &after}, owner, startRefreshRaw(t, id))
+	if err != nil || len(after) != 1 {
+		t.Fatalf("prepare: %v, hooks=%d", err, len(after))
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	after[0](t.Context())
+	if !strings.Contains(buf.String(), "insert job failed") || strings.Contains(buf.String(), "running without job row") {
+		t.Fatalf("reservation: %s", buf.String())
+	}
+}
+
+func TestRefreshScopesStayClosed(t *testing.T) {
+	for _, tc := range []struct {
+		input      []string
+		gear, lift bool
+	}{
+		{nil, true, true}, {[]string{"other"}, false, false}, {[]string{"gear_usage", "other"}, true, false}, {[]string{"lift_stats"}, false, true},
+	} {
+		got := recomputeScopeSet(tc.input)
+		if got["gear_usage"] != tc.gear || got["lift_stats"] != tc.lift || got["other"] {
+			t.Errorf("%v: %v", tc.input, got)
+		}
+	}
+}
