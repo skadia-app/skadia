@@ -775,6 +775,7 @@
       "direct": "Distancia en línea recta al objetivo",
       "length": "Tramo",
       "bearing": "Rumbo",
+      "directBearing": "Rumbo en línea recta",
       "perimeter": "Perímetro",
       "area": "Área",
       "noArea": {

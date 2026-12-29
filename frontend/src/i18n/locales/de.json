@@ -775,6 +775,7 @@
       "direct": "Luftlinie zum Ziel",
       "length": "Abschnitt",
       "bearing": "Richtung",
+      "directBearing": "Richtung (Luftlinie)",
       "perimeter": "Umfang",
       "area": "Fläche",
       "noArea": {

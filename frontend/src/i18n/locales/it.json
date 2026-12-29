@@ -775,6 +775,7 @@
       "direct": "Distanza in linea d’aria fino alla destinazione",
       "length": "Tratto",
       "bearing": "Direzione",
+      "directBearing": "Direzione in linea d’aria",
       "perimeter": "Perimetro",
       "area": "Area",
       "noArea": {

@@ -576,6 +576,26 @@ it('keeps planner and ruler keyboard history independent and leaves the measurem
   expect(localStorage.getItem('skadia-planner-panel-visible')).toBe('false')
 })
 
+it('keeps the storage warning with the passive measurement until the user clears it', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getAllByTitle(i18n.t('map.ruler.title'))[0])
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('', 'QuotaExceededError')
+  })
+  try {
+    fireEvent.keyDown(map.getCanvas(), { key: 'Enter' })
+  } finally {
+    write.mockRestore()
+  }
+  const warning = i18n.t('map.ruler.storage')
+  expect(screen.getByText(warning)).toBeTruthy()
+  closeRuler()
+  expect(screen.getByText(warning)).toBeTruthy()
+  fireEvent.click(screen.getByTitle(i18n.t('map.ruler.clear')))
+  expect(screen.queryByText(warning)).toBeNull()
+})
+
 it('routes only confirmed points, including when started from the location menu', async () => {
   const client = await renderPage()
   act(() => {
@@ -596,6 +616,7 @@ it('routes only confirmed points, including when started from the location menu'
   fireEvent.click(screen.getByText(i18n.t('map.ruler.set')))
   await waitFor(() => expect(requests()).toHaveLength(1))
   fireEvent.click(screen.getByText(i18n.t('map.ruler.finish')))
+  expect(screen.getByText(i18n.t('map.ruler.directBearing'))).toBeTruthy()
   map.unproject.mockReturnValue({ lng: 3, lat: 5 })
   map.emit('move')
   expect(screen.queryByText(i18n.t('map.ruler.preview'))).toBeNull()

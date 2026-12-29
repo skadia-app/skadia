@@ -775,6 +775,7 @@
       "direct": "Straight-line distance to target",
       "length": "Leg",
       "bearing": "Bearing",
+      "directBearing": "Straight-line bearing",
       "perimeter": "Perimeter",
       "area": "Area",
       "noArea": {

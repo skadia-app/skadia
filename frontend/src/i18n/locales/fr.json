@@ -775,6 +775,7 @@
       "direct": "Distance à vol d’oiseau jusqu’à la cible",
       "length": "Tronçon",
       "bearing": "Direction",
+      "directBearing": "Direction à vol d’oiseau",
       "perimeter": "Périmètre",
       "area": "Surface",
       "noArea": {

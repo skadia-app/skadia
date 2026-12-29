@@ -181,12 +181,12 @@ function RouteStatus({
   )
 }
 
-function Direction({ angle }: { angle: number | null }) {
+function Direction({ angle, air }: { angle: number | null; air: boolean }) {
   const { t } = useTranslation()
   if (angle === null) return null
   return (
     <span>
-      {t('map.ruler.bearing')}{' '}
+      {t(air ? 'map.ruler.bearing' : 'map.ruler.directBearing')}{' '}
       <strong>
         {String(angle).padStart(3, '0')}° · {t('map.ruler.directions.' + compass[Math.floor((angle + 22.5) / 45) % 8])}
       </strong>
@@ -241,9 +241,10 @@ function RulerReadout({
               {legText} <strong>{distance(length)}</strong>
             </span>
           )}
-          {active && <Direction angle={angle} />}
+          {active && <Direction angle={angle} air={air} />}
           {closed && summary.complete && !provisional && <AreaValue region={summary.region} />}
           <RouteStatus summary={summary} active={active} retry={retry} available={choices.available} />
+          {editor.volatile && value.points.length > 0 && <span role="alert">{t('map.ruler.storage')}</span>}
         </div>
         <RulerActions editor={editor} />
       </div>
@@ -286,7 +287,6 @@ function RulerHints({
         </span>
       )}
       {problem && <span className="text-amber-800 dark:text-amber-300">{t('map.ruler.problem.' + problem)}</span>}
-      {editor.volatile && <span role="alert">{t('map.ruler.storage')}</span>}
       {legs.some(leg => leg.approaches.length > 0) && <span>{t('map.ruler.approach')}</span>}
     </>
   )
