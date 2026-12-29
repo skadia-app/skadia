@@ -29,6 +29,8 @@ def test_status_returns_build_metadata(monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert body["service"] == "ml"
+    assert body["image_model"] == {"state": "idle"}
+    assert body["text_model"] == {"state": "unused"}
     assert body["git_commit"] == "abc123"
     assert body["commit_time"] == "2026-05-17T09:58:00Z"
     assert body["build_time"] == "2026-05-17T10:00:00Z"
@@ -87,3 +89,27 @@ def test_readyz_does_not_leak_exception_details(monkeypatch):
     assert body["llm_broker"]["error"] == "readiness_check_failed"
     assert "secret-db-host" not in resp.text
     assert "secret-broker-token" not in resp.text
+
+
+async def test_model_failures_do_not_fail_service_probes(monkeypatch, concurrent_pool):
+    monkeypatch.setenv("ML_CALLBACK_SECRET", "status-secret")
+    app_main = reload_main_with_env()
+
+    async def ready():
+        return {"status": "ready"}
+
+    async def pool():
+        return concurrent_pool
+
+    monkeypatch.setattr(app_main, "get_pool", pool)
+    monkeypatch.setattr(app_main, "get_llm_broker_readiness", ready)
+    monkeypatch.setattr(app_main, "get_local_shadowfs_readiness", lambda: {"status": "ready"})
+    monkeypatch.setattr(app_main, "get_storage_readiness_async", ready)
+    monkeypatch.setattr(app_main, "storage_readiness_degraded", lambda _: False)
+    monkeypatch.setattr(app_main.image_files, "reason", "space")
+    monkeypatch.setattr(app_main.text_files, "reason", "connection")
+    body = await app_main.status("status-secret")
+    assert body["image_model"] == {"state": "failed", "reason": "space"}
+    assert body["text_model"] == {"state": "failed", "reason": "connection"}
+    assert (await app_main.readyz())["status"] == "ready"
+    assert (await app_main.livez())["status"] == "ok"

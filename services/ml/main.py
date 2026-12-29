@@ -19,6 +19,7 @@ from config import (
     storage_readiness_degraded,
 )
 from db import close_pool, get_pool
+from models.clip import text_status
 from models.image_process import image_model
 from models.model_files import image_files, text_files
 from nats_consumer import start_consumers
@@ -202,6 +203,8 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
         "image_digest": os.getenv("SKADIA_IMAGE_DIGEST", ""),
         "config_version": os.getenv("SKADIA_CONFIG_VERSION", "1") or "1",
         "metrics": get_metrics(),
+        "image_model": image_model.status(),
+        "text_model": text_status(),
         "llm_broker": llm_broker,
     }
 

@@ -174,6 +174,29 @@ function StatusGrid({ items, t }: { items: Array<[string, ComponentStatus | unde
   )
 }
 
+const modelKeys = ['image_model', 'text_model']
+
+function PhotoModelRows({ details, t }: { details?: ComponentStatus['details']; t: TFunction }) {
+  const prefix = 'settings.adminSystemStatus.photoModels'
+  return modelKeys.map(key => {
+    const state = details?.[key] ?? 'unknown'
+    const reason = details?.[key + '_reason'] ?? 'unknown'
+    return (
+      <div key={key} className="flex items-start justify-between gap-3">
+        <dt>{t(`${prefix}.${key}`)}</dt>
+        <dd className="text-right text-neutral-700 dark:text-neutral-300">
+          {translateKnown(t, `${prefix}.states.${state}`, `${prefix}.states.unknown`)}
+          {state === 'failed' && (
+            <span className="block text-amber-700 dark:text-amber-300">
+              {translateKnown(t, `${prefix}.reasons.${reason}`, `${prefix}.reasons.unknown`)}
+            </span>
+          )}
+        </dd>
+      </div>
+    )
+  })
+}
+
 function StatusCard({
   title,
   component,
@@ -187,7 +210,10 @@ function StatusCard({
 }) {
   const state = component?.state ?? 'unknown'
   const reason = component?.reason_code
-  const details = component?.details ? Object.entries(component.details).slice(0, compact ? 2 : 3) : []
+  const showModels = component?.key === 'ml' && state !== 'disabled' && !compact
+  const details = Object.entries(component?.details ?? {})
+    .filter(([key]) => !modelKeys.some(model => key === model || key === model + '_reason'))
+    .slice(0, compact ? 2 : 3)
   return (
     <div
       className={`rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950/40 ${compact ? 'min-h-[7.25rem]' : 'min-h-[8.5rem]'}`}
@@ -201,8 +227,9 @@ function StatusCard({
         </div>
         <StatusBadge state={state} t={t} />
       </div>
-      {details.length > 0 && (
+      {(showModels || details.length > 0) && (
         <dl className="mt-4 grid gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {showModels && <PhotoModelRows details={component.details} t={t} />}
           {details.map(([key, value]) => (
             <div key={key} className="flex min-w-0 justify-between gap-3">
               <dt className="truncate">{detailLabel(key, t)}</dt>

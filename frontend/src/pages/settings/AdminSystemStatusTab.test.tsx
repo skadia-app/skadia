@@ -64,8 +64,16 @@ vi.mock('@/api/systemStatus', () => ({
       ml: {
         key: 'ml',
         label: 'ML service',
-        state: 'disabled',
-        reason_code: 'ml_disabled',
+        state: 'degraded',
+        reason_code: 'ml_photo_model_unavailable',
+        details: {
+          version: 'v1',
+          missing_role_count: '0',
+          metrics_available: 'true',
+          image_model: 'failed',
+          image_model_reason: 'space',
+          text_model: 'ready',
+        },
         checked_at: '2026-05-17T10:00:00Z',
       },
       nats: {
@@ -176,6 +184,9 @@ describe('AdminSystemStatusTab', () => {
     expect(screen.getByText('Datenbank')).toBeInTheDocument()
     expect(screen.getByText('DSGVO-Artefakte')).toBeInTheDocument()
     expect(screen.getByText('ML-Dienst')).toBeInTheDocument()
+    expect(screen.getByText('Zu wenig Speicherplatz')).toBeInTheDocument()
+    expect(screen.getByText('Textmodell').nextElementSibling).toHaveTextContent('Bereit')
+    expect(screen.queryByText('space')).not.toBeInTheDocument()
     expect(screen.getByText('BadRouter-Routinggraph')).toBeInTheDocument()
     expect(screen.getByText('Feature-Matrix')).toBeInTheDocument()
     expect(screen.getByText('Lokales Routing')).toBeInTheDocument()
