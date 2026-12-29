@@ -1004,41 +1004,11 @@ func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
 	t.Run("zone waits for new course", func(t *testing.T) {
 		f.clearZones(t)
 		first := f.firstRoute(t, segmentZoneOutside, "public")
-		segmentID := first.CourseSegmentID
 		nextInput := f.routeVersion(t, first, "public")
-		// Rows that a new course needs halfway hold it up until the zone waits.
-		holder, err := db.Pool.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer holder.Rollback(context.Background()) //nolint:errcheck
-		if _, err := holder.Exec(t.Context(), `SELECT 1 FROM activity_trait_projection FOR UPDATE`); err != nil {
-			t.Fatalf("hold up the new course: %v", err)
-		}
-		changed := make(chan error, 1)
-		go func() {
-			_, err := db.PublishRouteSnapshotAsCourse(t.Context(), nextInput)
-			changed <- err
-		}()
-		change := waitForBlockedBackend(t, db, holder.Conn().PgConn().PID())
-		done := make(chan []model.SegmentRef, 1)
-		go func() {
-			_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
-			if err != nil {
-				t.Errorf("CreatePrivacyZone: %v", err)
-			}
-			done <- hidden.Segments
-		}()
-		waitForBlockedBackend(t, db, change)
-		if err := holder.Rollback(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-changed; err != nil {
-			t.Errorf("new course before the zone: %v", err)
-		}
-		if hidden := segmentRefIDs(<-done); !slices.Equal(hidden, []string{segmentID}) {
-			t.Fatalf("hidden segments = %v, want %s", hidden, segmentID)
-		}
+		zoneWaitsFor(t, func(ctx context.Context, tx pgx.Tx) (string, error) {
+			_, err := db.publishRouteSnapshotAsCourseTx(ctx, tx, nextInput)
+			return first.CourseSegmentID, err
+		})
 	})
 	t.Run("second zone waits for the first", func(t *testing.T) {
 		f.clearZones(t)

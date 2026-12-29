@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func (db *DB) InsertSegmentEffort(ctx context.Context, effort *model.SegmentEffort) error {
@@ -110,8 +111,8 @@ func segmentEffortInLeaderboard(e *model.SegmentEffort) bool {
 		return true
 	}
 	if e.ActivityTraitBucketKey != "" &&
-		e.EligibilityPolicyKey == courseEligibilityPolicyKey &&
-		e.EligibilityPolicyVersion == courseEligibilityPolicyVersion &&
+		e.EligibilityPolicyKey == sport.CourseEligibilityPolicyKey &&
+		e.EligibilityPolicyVersion == sport.CourseEligibilityPolicyVersion &&
 		e.EligibilitySourceHash != "" {
 		return true
 	}
@@ -120,14 +121,14 @@ func segmentEffortInLeaderboard(e *model.SegmentEffort) bool {
 
 func segmentEffortEligibilityPolicyKey(e *model.SegmentEffort) string {
 	if e.EligibilityPolicyKey == "" {
-		return courseEligibilityPolicyKey
+		return sport.CourseEligibilityPolicyKey
 	}
 	return e.EligibilityPolicyKey
 }
 
 func segmentEffortEligibilityPolicyVersion(e *model.SegmentEffort) int {
 	if e.EligibilityPolicyVersion == 0 {
-		return courseEligibilityPolicyVersion
+		return sport.CourseEligibilityPolicyVersion
 	}
 	return e.EligibilityPolicyVersion
 }

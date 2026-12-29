@@ -87,8 +87,6 @@ func TestInsertSegmentEffortTxStoresCourseEligibilityProvenance(t *testing.T) {
 	`, activityID, userID, now, now.Add(30*time.Minute), uuid.New().String()); err != nil {
 		t.Fatalf("insert cycling activity: %v", err)
 	}
-	db := &database.DB{Pool: pool}
-
 	segmentID := uuid.New().String()
 	versionID := uuid.New().String()
 	if _, err := pool.Exec(ctx, `
@@ -103,17 +101,17 @@ func TestInsertSegmentEffortTxStoresCourseEligibilityProvenance(t *testing.T) {
 	`, versionID, segmentID, userID); err != nil {
 		t.Fatalf("insert lift segment version: %v", err)
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection: %v", err)
-	}
-
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
 	defer tx.Rollback(ctx)
 
-	effortID, err := insertSegmentEffortTx(ctx, tx, userID, activityID, lifts.OSMLiftCandidate{
+	eligibility, err := database.LoadLiftEligibilityTx(ctx, tx, userID, activityID, []string{versionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	effortID, err := insertSegmentEffortTx(ctx, tx, userID, activityID, eligibility, lifts.OSMLiftCandidate{
 		SegmentID:        segmentID,
 		SegmentVersionID: versionID,
 		LengthM:          100,
@@ -127,13 +125,29 @@ func TestInsertSegmentEffortTxStoresCourseEligibilityProvenance(t *testing.T) {
 	if err := tx.QueryRow(ctx, `
 		SELECT activity_trait_bucket_key, eligibility_policy_key, eligibility_policy_version, eligibility_source_hash
 		FROM segment_efforts
-		WHERE id = $1
+		WHERE id = $1 AND NOT in_leaderboard
 	`, effortID).Scan(&bucketKey, &policyKey, &policyVersion, &sourceHash); err != nil {
 		t.Fatalf("query segment effort eligibility provenance: %v", err)
 	}
 	if bucketKey == nil || *bucketKey == "" || policyKey == nil || *policyKey == "" || policyVersion == nil || sourceHash == nil || *sourceHash == "" {
 		t.Fatalf("eligibility provenance = bucket:%v policy:%v version:%v source:%v, want all populated", bucketKey, policyKey, policyVersion, sourceHash)
 	}
+	if _, err := tx.Exec(ctx, "UPDATE segment_versions SET eligibility_allowed_predicates_set=true, eligibility_allowed_predicates='[]' WHERE id=$1", versionID); err != nil {
+		t.Fatal(err)
+	}
+	eligibility, err = database.LoadLiftEligibilityTx(ctx, tx, userID, activityID, []string{versionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied, err := insertSegmentEffortTx(ctx, tx, userID, activityID, eligibility, lifts.OSMLiftCandidate{SegmentID: segmentID, SegmentVersionID: versionID, LengthM: 100}, now.Add(4*time.Minute), 120, 100, 10, false, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT activity_trait_bucket_key=$2 AND eligibility_policy_key=$3 AND eligibility_policy_version=$4 AND eligibility_source_hash IS NULL AND NOT in_leaderboard FROM segment_efforts WHERE id=$1`, denied, bucketKey, policyKey, policyVersion).Scan(&ok); err != nil || !ok {
+		t.Fatalf("excluded lift ride: %t, %v", ok, err)
+	}
+
 }
 
 // TestEnrichStreamLifts_NoOSM verifies that enrichStreamLifts returns nil and
@@ -1036,11 +1050,6 @@ func liftBatchFixture(t *testing.T, pool *pgxpool.Pool) (string, string, []lifts
 		if _, err := pool.Exec(ctx, `INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by) VALUES ($1,$2,1,ST_GeomFromText($3,4326),CURRENT_DATE,$4)`, ver, seg, wkt, user); err != nil {
 			t.Fatal(err)
 		}
-		// Match the segment-import path, which builds eligibility projections
-		// before lift detection is allowed to create effort provenance.
-		if err := (&database.DB{Pool: pool}).RebuildSegmentCourseEligibilityProjection(ctx, seg); err != nil {
-			t.Fatal(err)
-		}
 		var length float64
 		if err := pool.QueryRow(ctx, "SELECT ST_Length(geom::geography) FROM osm_lifts WHERE osm_id=$1", osmID).Scan(&length); err != nil {
 			t.Fatal(err)
@@ -1072,7 +1081,11 @@ func seedLiftBatch(t *testing.T, db *database.DB, user, activity string, candida
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, user, activity, candidates, lifts.MethodACoverageGapForAllOSM(candidates)); err != nil || n != 3 {
+	eligibility, err := liftCandidateEligibility(ctx, tx, user, activity, candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, user, activity, eligibility, candidates, lifts.MethodACoverageGapForAllOSM(candidates)); err != nil || n != 3 {
 		t.Fatalf("seed batch = %d, %v", n, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1261,7 +1274,11 @@ func TestStage3BatchPersistsMatchingEffortAuditValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	n, err := insertStage3SegmentEffortsBatched(ctx, &database.DB{Pool: pool}, tx, user, activity, candidates, plans)
+	eligibility, err := liftCandidateEligibility(ctx, tx, user, activity, candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := insertStage3SegmentEffortsBatched(ctx, &database.DB{Pool: pool}, tx, user, activity, eligibility, candidates, plans)
 	if err != nil || n != 2 {
 		t.Fatalf("batch = %d, %v", n, err)
 	}
@@ -1300,7 +1317,9 @@ func assertLiftBatchPairs(t *testing.T, pool *pgxpool.Pool, activity string, can
         alc.started_at,alc.ended_at,alc.duration_s,alc.distance_m,alc.ascent_m,
         alc.confidence,alc.source,alc.confirmed,alc.rejected_by_user,se.is_method_a_only,se.is_lift_segment_match
  FROM segment_efforts se JOIN activity_lift_candidates alc ON alc.segment_effort_id=se.id AND alc.activity_id=se.activity_id
- WHERE se.activity_id=$1 ORDER BY se.started_at`, activity)
+ WHERE se.activity_id=$1 AND NOT se.in_leaderboard AND se.eligibility_policy_key='course_eligibility'
+ AND se.eligibility_policy_version=1 AND se.activity_trait_bucket_key IS NOT NULL AND se.eligibility_source_hash LIKE 'sha256:%'
+ ORDER BY se.started_at`, activity)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -161,53 +161,37 @@ func TestBuildActivityTraitBucketKeyIsStable(t *testing.T) {
 	}
 }
 
-func TestCourseEligibilityPolicyForSegmentPreservesLegacyNullWildcard(t *testing.T) {
-	rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "bike", nil, false))
-	if !courseEligibilityRowsContain(rows, "cycling", "mountain", true) {
-		t.Fatalf("rows missing cycling mountain bucket: %#v", rows)
-	}
-	if courseEligibilityRowsContainGroup(rows, "foot") {
-		t.Fatalf("bike wildcard included foot rows: %#v", rows)
-	}
-}
-
-func TestCourseEligibilityPolicyForSegmentPreservesWinterWaterNullGuard(t *testing.T) {
-	for _, segmentType := range []string{"wintersport", "wassersport"} {
-		rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput(segmentType, "ski", nil, false))
-		if len(rows) != 0 {
-			t.Fatalf("%s null wildcard rows = %#v, want none", segmentType, rows)
+func TestCourseEligibilityWildcardsAndPredicates(t *testing.T) {
+	for _, tc := range []struct {
+		kind, group string
+		predicates  []Predicate
+		sport, sub  string
+		want        bool
+	}{
+		{"standard", "bike", nil, "cycling", "mountain", true},
+		{"standard", "bike", nil, "running", "", false},
+		{"standard", "foot", nil, "cycling", "mountain", false},
+		{"standard", "foot", nil, "running", "", true},
+		{"trail", "swim", nil, "swimming", "open_water", true},
+		{"standard", "bike", []Predicate{}, "cycling", "mountain", false},
+		{"standard", "bike", []Predicate{{Sport: "cycling"}}, "cycling", "mountain", true},
+	} {
+		input := testCourseEligibilityInput(tc.kind, tc.group, tc.predicates, tc.predicates != nil)
+		key, ok := ActivityTraitBucketKeyForActivityLegacyCandidate(tc.sport, tc.sub, ActivityModifierState{})
+		if !ok || CourseEligibilityForBucket(input, key).MatchAllowed != tc.want {
+			t.Errorf("%+v, bucket %s", tc, key)
 		}
 	}
 }
 
-func TestCourseEligibilityPolicyForSegmentTreatsEmptyPredicatesAsNoRows(t *testing.T) {
-	rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "bike", []Predicate{}, true))
-	if len(rows) != 0 {
-		t.Fatalf("empty-predicate rows = %#v, want none", rows)
-	}
-}
-
-func TestCourseEligibilityPolicyForParentPredicateIncludesSubtypeBuckets(t *testing.T) {
-	rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "bike", []Predicate{{Sport: "cycling"}}, true))
-	if !courseEligibilityRowsContain(rows, "cycling", "mountain", true) {
-		t.Fatalf("parent cycling rows missing mountain subtype: %#v", rows)
-	}
-}
-
-func TestCourseEligibilityPolicyForStoredGroupFiltersLegacyWildcard(t *testing.T) {
-	rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "foot", nil, false))
-	if courseEligibilityRowsContain(rows, "cycling", "mountain", true) {
-		t.Fatalf("foot null wildcard included cycling bucket: %#v", rows)
-	}
-	if !courseEligibilityRowsContain(rows, "running", "", true) {
-		t.Fatalf("foot null wildcard missing running bucket: %#v", rows)
-	}
-}
-
-func TestCourseEligibilityPolicyForNullWildcardIsNotPresetLimited(t *testing.T) {
-	rows := CourseEligibilityRowsForSegment(testCourseEligibilityInput("trail", "swim", nil, false))
-	if !courseEligibilityRowsContain(rows, "swimming", "open_water", true) {
-		t.Fatalf("trail swim wildcard missing swimming bucket outside trail preset: %#v", rows)
+func TestCourseEligibilityPolicyForSegmentPreservesWinterWaterNullGuard(t *testing.T) {
+	for _, kind := range []string{"wintersport", "wassersport"} {
+		input := testCourseEligibilityInput(kind, "generic", nil, false)
+		for _, b := range ActivityTraitBuckets() {
+			if CourseEligibilityForBucket(input, b.Key).MatchAllowed {
+				t.Fatalf("%s matched %s", kind, b.Key)
+			}
+		}
 	}
 }
 
@@ -241,16 +225,10 @@ func TestCourseEligibilityPolicyRanksDogPulledEffortsOnlyAmongThemselves(t *test
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			want, _ := ActivityTraitBucketKeyForActivityLegacyCandidate(tt.sportType, tt.subType, ActivityModifierState{})
-			for _, row := range CourseEligibilityRowsForSegment(tt.input) {
-				if row.ActivityTraitBucketKey != want {
-					continue
-				}
-				if !row.MatchAllowed || row.RankAllowed != tt.wantRanked {
-					t.Fatalf("match/rank = %t/%t, want true/%t", row.MatchAllowed, row.RankAllowed, tt.wantRanked)
-				}
-				return
+			row := CourseEligibilityForBucket(tt.input, want)
+			if !row.MatchAllowed || row.RankAllowed != tt.wantRanked {
+				t.Fatalf("match/rank = %t/%t, want true/%t", row.MatchAllowed, row.RankAllowed, tt.wantRanked)
 			}
-			t.Fatalf("no eligibility row for %s/%s", tt.sportType, tt.subType)
 		})
 	}
 }
@@ -280,13 +258,13 @@ func TestActivityTraitBucketKeyForActivityTreatsUnknownAsGenericFallback(t *test
 }
 
 func TestCourseEligibilityPolicySourceHashChangesWhenInputsChange(t *testing.T) {
-	base := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "bike", nil, false))
-	changed := CourseEligibilityRowsForSegment(testCourseEligibilityInput("standard", "foot", nil, false))
-	if len(base) == 0 || len(changed) == 0 {
-		t.Fatalf("unexpected empty rows: base=%#v changed=%#v", base, changed)
-	}
-	if base[0].SourceHash == changed[0].SourceHash {
-		t.Fatalf("source hash did not change for changed sport_group: %q", base[0].SourceHash)
+	key, _ := ActivityTraitBucketKeyForActivityLegacyCandidate("cycling", "mountain", ActivityModifierState{})
+	base := testCourseEligibilityInput("standard", "bike", nil, false)
+	changed := base
+	changed.SportGroup = "generic"
+	first, second := CourseEligibilityForBucket(base, key), CourseEligibilityForBucket(changed, key)
+	if first.SourceHash == "" || second.SourceHash == "" || first.SourceHash == second.SourceHash {
+		t.Fatalf("hashes %q and %q", first.SourceHash, second.SourceHash)
 	}
 }
 
@@ -305,29 +283,6 @@ func testCourseEligibilityInput(segmentType, sportGroup string, preds []Predicat
 		AdapterKey:           "legacy_segment_adapter_v1",
 		AdapterVersion:       1,
 	}
-}
-
-func courseEligibilityRowsContain(rows []CourseEligibilityProjectionRow, sportType, subType string, matchAllowed bool) bool {
-	wantSubType := subType
-	if wantSubType == "" {
-		wantSubType = "_"
-	}
-	prefix := "atb:v1:sport=" + sportType + ":sub=" + wantSubType + ":"
-	for _, row := range rows {
-		if row.MatchAllowed == matchAllowed && len(row.ActivityTraitBucketKey) >= len(prefix) && row.ActivityTraitBucketKey[:len(prefix)] == prefix {
-			return true
-		}
-	}
-	return false
-}
-
-func courseEligibilityRowsContainGroup(rows []CourseEligibilityProjectionRow, group string) bool {
-	for _, row := range rows {
-		if row.ActivityGroup == group {
-			return true
-		}
-	}
-	return false
 }
 
 func projectionGroupByKey(preset ActivityFilterProjectionPreset, key string) *ActivityFilterProjectionGroup {

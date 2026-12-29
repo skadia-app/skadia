@@ -41,9 +41,6 @@ func TestAccountRunAndRanks(t *testing.T) {
 		activity := f.activity(id, "public", effortTestStart)
 		f.effort(activity, effortTestStart, 60+10*i)
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, f.segmentID); err != nil {
-		t.Fatal(err)
-	}
 	scope := SegmentRecalculationScope{SegmentID: f.segmentID, Audience: SegmentViewers, OperationID: uuid.NewString()}
 	var first string
 	for range 2 {

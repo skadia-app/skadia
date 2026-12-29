@@ -200,9 +200,6 @@ func TestEnrichStreamLifts_Stage2CableHoldMerge_Persists(t *testing.T) {
 		t.Fatalf("insert segment_versions: %v", err)
 	}
 	db := &database.DB{Pool: pool}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection: %v", err)
-	}
 
 	// Build EnrichmentStreamPoint slice for enrichStreamLifts.
 	stream := make([]EnrichmentStreamPoint, len(samples))
@@ -266,6 +263,8 @@ func TestEnrichStreamLifts_Stage2CableHoldMerge_Persists(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		SELECT id FROM segment_efforts
 		WHERE activity_id = $1 AND segment_id = $2 AND is_cable_hold_merge = true
+ AND NOT in_leaderboard AND eligibility_policy_key='course_eligibility' AND eligibility_policy_version=1
+ AND activity_trait_bucket_key IS NOT NULL AND eligibility_source_hash LIKE 'sha256:%'
 		LIMIT 1
 	`, activityID, segmentID).Scan(&canonicalEffortID); err != nil {
 		t.Fatalf("fetch canonical effort id: %v", err)

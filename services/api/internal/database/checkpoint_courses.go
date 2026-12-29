@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 type checkpointGeoJSONGeometry struct {
@@ -33,7 +34,6 @@ type CheckpointCourseExportMetadata struct {
 	ValidityBasis            string
 	EligibilityPolicyKey     string
 	EligibilityPolicyVersion int
-	EligibilitySourceHash    string
 }
 
 func (db *DB) CreateCheckpointCourse(ctx context.Context, userID string, input *model.CheckpointCourseCreate) (*model.Segment, error) {
@@ -66,9 +66,6 @@ func (db *DB) CreateCheckpointCourse(ctx context.Context, userID string, input *
 
 	course, err := createCheckpointCourseTx(ctx, tx, userID, input, visibility)
 	if err != nil {
-		return nil, err
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, course.ID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -195,35 +192,12 @@ func (db *DB) GetCheckpointControls(ctx context.Context, segmentVersionID string
 }
 
 func (db *DB) GetCheckpointCourseExportMetadata(ctx context.Context, segmentID string) (*CheckpointCourseExportMetadata, error) {
-	var meta CheckpointCourseExportMetadata
+	meta := CheckpointCourseExportMetadata{EligibilityPolicyKey: sport.CourseEligibilityPolicyKey, EligibilityPolicyVersion: sport.CourseEligibilityPolicyVersion}
 	err := db.Pool.QueryRow(ctx, `
-		SELECT sv.valid_from_at, sv.valid_until_at, COALESCE(sv.validity_basis, 'unknown_start'),
-		       COALESCE(ep.policy_key, 'course_eligibility'),
-		       COALESCE(ep.policy_version, 1),
-		       COALESCE(ep.source_hash, '')
+		SELECT sv.valid_from_at,sv.valid_until_at,sv.validity_basis
 		FROM segments s
-		JOIN LATERAL (
-			SELECT id, valid_from_at, valid_until_at, validity_basis
-			FROM segment_versions
-			WHERE segment_id = s.id
-			  AND matching_contract_key = 'checkpoint_sequence_v1'
-			  AND matching_contract_version = 1
-			  AND COALESCE(validity_basis, 'unknown_start') <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= NOW())
-			  AND (valid_until_at IS NULL OR NOW() < valid_until_at)
-			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-			         version_number DESC
-			LIMIT 1
-		) sv ON true
-		LEFT JOIN target_course_eligibility_projection ep
-		       ON ep.target_id = s.id
-		      AND ep.target_version_id = sv.id
-		WHERE s.id = $1
-		  AND s.course_kind = 'checkpoint_sequence'
-	`, segmentID).Scan(
-		&meta.ValidFromAt, &meta.ValidUntilAt, &meta.ValidityBasis,
-		&meta.EligibilityPolicyKey, &meta.EligibilityPolicyVersion, &meta.EligibilitySourceHash,
-	)
+		`+activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "valid_from_at,valid_until_at,validity_basis")+`
+		WHERE s.id=$1 AND s.course_kind='checkpoint_sequence'`, segmentID).Scan(&meta.ValidFromAt, &meta.ValidUntilAt, &meta.ValidityBasis)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSegmentNotFound
 	}

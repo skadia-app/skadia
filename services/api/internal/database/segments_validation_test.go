@@ -3,8 +3,6 @@ package database
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -159,22 +157,5 @@ func TestSegmentPredicatesForUpdateDerivesSpecializedTypeDefaultsForNullOnly(t *
 	}
 	if shouldSet || preds != nil {
 		t.Fatalf("omitted wintersport predicates = %#v, shouldSet=%v; want no update", preds, shouldSet)
-	}
-}
-
-func TestSpatialCandidateSQLSkipsEmptyAllowedPredicates(t *testing.T) {
-	source, err := os.ReadFile("segments.go")
-	if err != nil {
-		t.Fatalf("read segments.go: %v", err)
-	}
-	sourceText := strings.Join(strings.Fields(string(source)), " ")
-	if !strings.Contains(sourceText, "JOIN target_course_eligibility_projection cep") {
-		t.Fatalf("GetSpatialCandidateSegments must use the course eligibility projection")
-	}
-	if !strings.Contains(sourceText, "cep.match_allowed = true") {
-		t.Fatalf("GetSpatialCandidateSegments must require match_allowed projection rows")
-	}
-	if strings.Contains(sourceText, "jsonb_array_elements(s.allowed_predicates)") {
-		t.Fatalf("GetSpatialCandidateSegments must not expand legacy allowed_predicates after the projection flip")
 	}
 }

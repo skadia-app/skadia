@@ -125,7 +125,7 @@ func TestSpatialCandidateSegmentsRejectsFutureOnlyVersionWithoutFallback(t *test
 	}
 }
 
-func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.T) {
+func TestSpatialCandidateSegmentsUseEligibilityParityCases(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	activityID, activityDate := insertSpatialCandidateActivity(t, db, userID, "cycling")
@@ -204,7 +204,7 @@ func TestSpatialCandidateSegmentsUseEligibilityProjectionParityCases(t *testing.
 	}
 }
 
-func TestSpatialCandidateSegmentsUseEligibilityProjectionVisibility(t *testing.T) {
+func TestSpatialCandidateSegmentsUseEligibilityVisibility(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
 	activityID, activityDate := insertSpatialCandidateActivity(t, db, userID, "cycling")
@@ -263,9 +263,6 @@ func insertCandidateSegment(t *testing.T, db *DB, userID, segmentID, name, sport
 		versionID, segmentID, userID,
 	); err != nil {
 		t.Fatalf("insert segment version %s: %v", name, err)
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild course eligibility projection %s: %v", name, err)
 	}
 }
 

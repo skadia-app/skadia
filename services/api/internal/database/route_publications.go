@@ -376,9 +376,6 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 	if err := applyEquivalenceDecisionTx(ctx, tx, segmentID, versionID, "", input.ActorUserID, input.OperationID, input.EquivalenceDecision, "route_publication", nil); err != nil {
 		return "", "", err
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return "", "", err
-	}
 	return segmentID, versionID, UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
 }
 

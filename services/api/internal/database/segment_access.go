@@ -11,8 +11,6 @@ import (
 // every copy of that decision. All other code goes through it
 // (TestSegmentAccessWriters). The caller has checked the values and holds the
 // row locks, taken in ID order.
-// Eligible sports do not depend on visibility, so the course eligibility
-// projection stays; only its source_hash renews with the next edit.
 func setSegmentAccessTx(ctx context.Context, tx pgx.Tx, segmentIDs []string, visibility string, accessScopeID *string) error {
 	if len(segmentIDs) == 0 {
 		return nil

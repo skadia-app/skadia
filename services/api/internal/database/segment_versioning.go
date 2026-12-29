@@ -421,12 +421,9 @@ type segmentTimelineChangeInput struct {
 }
 
 // finishSegmentTimelineChangeTx runs the shared tail of every segment timeline
-// write: rebuild the course eligibility projection, queue recalculation over
-// the affected interval, capture the after-snapshot and record the revision.
+// write: queue recalculation over the affected interval, capture the
+// after-snapshot and record the revision.
 func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, input segmentTimelineChangeInput) (*string, error) {
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, input.SegmentID); err != nil {
-		return nil, fmt.Errorf("rebuild course eligibility projection: %w", err)
-	}
 	var recalcRunID *string
 	if input.Recalculate {
 		var err error

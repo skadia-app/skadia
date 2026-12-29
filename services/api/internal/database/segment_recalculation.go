@@ -236,7 +236,11 @@ func insertSegmentRun(ctx context.Context, tx pgx.Tx, actorUserID string, scope 
 		return "", 0, fmt.Errorf("insert segment recalculation run: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID, nullableString(scope.ExtraVersionID)); err != nil {
+	pairs, err := eligibleSegmentSports(ctx, tx, scope.SegmentID)
+	if err != nil {
+		return "", 0, err
+	}
+	if _, err := tx.Exec(ctx, seedSegmentRecalculationActivitiesSQL, runID, scope.SegmentID, scope.FromAt, scope.UntilAt, scope.Audience.userID, nullableString(scope.ExtraVersionID), pairs); err != nil {
 		return "", 0, fmt.Errorf("seed segment recalculation activities: %w", err)
 	}
 	var total int
@@ -337,19 +341,13 @@ WITH audience AS MATERIALIZED (
     JOIN segments s ON s.id = $2 AND ` + matchableSegmentSQL("s", "u.id") + `
     WHERE $5::uuid IS NULL
 ),
+eligible_sport AS MATERIALIZED (
+    SELECT * FROM jsonb_to_recordset($7::jsonb) AS pairs(version uuid, sport text, sub text)
+),
 eligible_activity AS (
-    SELECT a.id,
-           a.user_id,
-           a.started_at,
-           atp.activity_trait_bucket_key
+    SELECT a.id, a.user_id, a.started_at, a.sport_type, COALESCE(a.sub_type, '') AS sub_type
     FROM audience
     JOIN activities a ON a.user_id = audience.user_id
-    JOIN activity_trait_projection atp
-      ON atp.sport_type = a.sport_type
-     AND atp.sub_type = COALESCE(NULLIF(a.sub_type, ''), '_')
-     AND atp.is_indoor = COALESCE(a.is_indoor, false)
-     AND atp.is_virtual = COALESCE(a.is_virtual, false)
-     AND atp.is_electric = COALESCE(a.is_electric, false)
     WHERE ($3::timestamptz IS NULL OR a.started_at >= $3)
       AND ($4::timestamptz IS NULL OR a.started_at < $4)
 ),
@@ -357,25 +355,8 @@ candidate_activity AS MATERIALIZED (
     SELECT DISTINCT ea.id, ea.user_id
     FROM eligible_activity ea
     JOIN activity_tracks at ON at.activity_id = ea.id
-    JOIN LATERAL (
-        SELECT id, track
-        FROM segment_versions
-        WHERE segment_id = $2
-          AND matching_contract_key = 'course_gps_v1'
-          AND matching_contract_version = 1
-          AND validity_basis <> 'rollback_retired'
-          AND (valid_from_at IS NULL OR valid_from_at <= ea.started_at)
-          AND (valid_until_at IS NULL OR ea.started_at < valid_until_at)
-        ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-                 version_number DESC
-        LIMIT 1
-    ) sv ON true
-    JOIN target_course_eligibility_projection cep
-      ON cep.target_kind = 'segment'
-     AND cep.target_id = $2
-     AND cep.target_version_id = sv.id
-     AND cep.activity_trait_bucket_key = ea.activity_trait_bucket_key
-     AND cep.match_allowed = true
+    ` + activeCourseGPSV1VersionLateral("JOIN", "$2", "ea.started_at", "id, track") + `
+    JOIN eligible_sport es ON es.version = sv.id AND es.sport = ea.sport_type AND es.sub = ea.sub_type
     WHERE at.track_full IS NOT NULL
       AND sv.track IS NOT NULL
       AND ` + segmentVersionsNearSQL("at.track_full", "$2") + `
@@ -387,25 +368,8 @@ candidate_activity AS MATERIALIZED (
     FROM eligible_activity ea
     JOIN activity_tracks at ON at.activity_id = ea.id
     JOIN segments s ON s.id = $2 AND s.course_kind = 'checkpoint_sequence'
-    JOIN LATERAL (
-        SELECT id
-        FROM segment_versions
-        WHERE segment_id = $2
-          AND matching_contract_key = 'checkpoint_sequence_v1'
-          AND matching_contract_version = 1
-          AND validity_basis <> 'rollback_retired'
-          AND (valid_from_at IS NULL OR valid_from_at <= ea.started_at)
-          AND (valid_until_at IS NULL OR ea.started_at < valid_until_at)
-        ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC,
-                 version_number DESC
-        LIMIT 1
-    ) sv ON true
-    JOIN target_course_eligibility_projection cep
-      ON cep.target_kind = 'segment'
-     AND cep.target_id = $2
-     AND cep.target_version_id = sv.id
-     AND cep.activity_trait_bucket_key = ea.activity_trait_bucket_key
-     AND cep.match_allowed = true
+    ` + activeSegmentVersionLateral("JOIN", "$2", "'checkpoint_sequence_v1'", "ea.started_at", "id") + `
+    JOIN eligible_sport es ON es.version = sv.id AND es.sport = ea.sport_type AND es.sub = ea.sub_type
     WHERE at.track_full IS NOT NULL
       AND NOT EXISTS (
           SELECT 1

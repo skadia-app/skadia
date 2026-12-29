@@ -104,18 +104,13 @@ func LapCourseAcceptsBucket(sportGroup string, allowed []sport.Predicate, bucket
 	if err != nil {
 		return false, err
 	}
-	for _, row := range sport.CourseEligibilityRowsForSegment(sport.CourseEligibilityInput{
+	return sport.CourseMatchesBucket(sport.CourseEligibilityInput{
 		TargetKind:           "segment",
 		SegmentType:          SegmentTypeLap,
 		SportGroup:           group,
 		AllowedPredicates:    predicates,
 		AllowedPredicatesSet: predicates != nil,
-	}) {
-		if row.ActivityTraitBucketKey == bucketKey && row.MatchAllowed {
-			return true, nil
-		}
-	}
-	return false, nil
+	}, bucketKey), nil
 }
 
 // LapCourseSupportsBucket tells whether a lap course for every sport that can be

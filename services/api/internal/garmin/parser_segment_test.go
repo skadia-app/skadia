@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -225,20 +226,55 @@ func TestSegmentImport(t *testing.T) {
 					t.Fatalf("route = %+v, %v", result, err)
 				}
 			}
-			var imported, matchable, queued, private int
+			var ids []string
+			var queued, private int
 			if err := db.Pool.QueryRow(ctx, `
-				SELECT count(*),
-				       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM target_course_eligibility_projection p
-				           WHERE p.target_kind = 'segment' AND p.target_id = s.id AND p.match_allowed)),
+				SELECT array_agg(s.id::text),
 				       count(*) FILTER (WHERE (SELECT count(*) FROM segment_recalculation_runs r WHERE r.segment_id = s.id) = 1),
 				       count(*) FILTER (WHERE s.visibility = 'private')
-				FROM segments s WHERE s.created_by = $1 AND s.route_hash IS NOT NULL`, userID).Scan(&imported, &matchable, &queued, &private); err != nil {
+				FROM segments s WHERE s.created_by = $1 AND s.route_hash IS NOT NULL`, userID).Scan(&ids, &queued, &private); err != nil {
 				t.Fatal(err)
 			}
-			if imported != tc.want || matchable != tc.want || queued != tc.want || private != tc.want {
-				t.Errorf("imported %d, matchable %d, queued once %d, private %d, want %d each", imported, matchable, queued, private, tc.want)
+			if len(ids) != tc.want || queued != tc.want || private != tc.want {
+				t.Errorf("imported %d, queued once %d, private %d, want %d each", len(ids), queued, private, tc.want)
+			}
+			for _, id := range ids {
+				checkImportedSegmentSports(t, db, userID, id)
 			}
 		})
+	}
+}
+
+func checkImportedSegmentSports(t *testing.T, db *database.DB, userID, id string) {
+	t.Helper()
+	ctx := t.Context()
+	var group string
+	if err := db.Pool.QueryRow(ctx, "SELECT sport_group FROM segments WHERE id=$1", id).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	if group != "bike" && group != "foot" {
+		t.Fatalf("unexpected imported sport group %s", group)
+	}
+	for kind, expectedGroup := range map[string]string{"cycling": "bike", "running": "foot"} {
+		var activity string
+		if err := db.Pool.QueryRow(ctx, `
+		WITH ride AS (
+			INSERT INTO activities(user_id, sport_type, started_at, file_hash)
+			VALUES ($1, $2, now(), gen_random_uuid()::text) RETURNING id
+		)
+		INSERT INTO activity_tracks(activity_id, track_full, point_count)
+		SELECT ride.id, v.track, ST_NPoints(v.track) FROM ride, segment_versions v
+		WHERE v.segment_id = $3 RETURNING activity_id`, userID, kind, id).Scan(&activity); err != nil {
+			t.Fatal(err)
+		}
+		basis, err := database.LoadSegmentMatchBasis(ctx, db.Pool, database.SegmentMatchScope{UserID: userID, ActivityID: activity, SegmentIDs: []string{id}})
+		want := 0
+		if group == expectedGroup {
+			want = 1
+		}
+		if err != nil || basis == nil || len(basis.Courses) != want {
+			t.Fatalf("%s on imported %s segment: %+v, %v", kind, group, basis, err)
+		}
 	}
 }
 

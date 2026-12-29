@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
@@ -42,9 +43,6 @@ func TestSeedSegmentRecalculationRunUsesActivityTimeVersion(t *testing.T) {
 	`, segmentID, userID, cutover); err != nil {
 		t.Fatalf("insert v2: %v", err)
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild eligibility projection: %v", err)
-	}
 	activityAt := time.Date(2025, 1, 15, 8, 0, 0, 0, time.UTC)
 	insertSegmentRecalculationActivityTrack(t, db, userID, activityAt)
 
@@ -67,9 +65,6 @@ func TestSegmentRecalculationAudience(t *testing.T) {
 	db, ownerID := segmentPRTestDB(t)
 	guestID, strangerID := insertObjectAccessTestUser(t, db), insertObjectAccessTestUser(t, db)
 	segmentID, versionID := insertVersioningTestSegment(t, db, ownerID, "Audience")
-	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
-		t.Fatalf("rebuild eligibility projection: %v", err)
-	}
 	startedAt := time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC)
 	names := map[string]string{ownerID: "owner", guestID: "guest", strangerID: "stranger"}
 	for userID := range names {
@@ -181,9 +176,6 @@ func TestRunOverActivitiesOfOthersShowsNoNumbers(t *testing.T) {
 	clearPendingSegmentRecalculationRuns(t, db)
 	guestID := insertObjectAccessTestUser(t, db)
 	segmentID, _ := insertVersioningTestSegment(t, db, ownerID, "Numbers")
-	if err := db.RebuildSegmentCourseEligibilityProjection(t.Context(), segmentID); err != nil {
-		t.Fatalf("rebuild eligibility projection: %v", err)
-	}
 	insertVersioningTestActivity(t, db, guestID, time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC))
 	scope, err := db.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
 		OwnerUserID: ownerID,
@@ -337,9 +329,6 @@ func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t 
 	until := from.Add(24 * time.Hour)
 	// A run without activities is finished at once and would not be shared.
 	insertVersioningTestActivity(t, db, userID, from.Add(time.Hour))
-	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
-		t.Fatalf("rebuild eligibility projection: %v", err)
-	}
 
 	firstID, firstTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
 		SegmentID:   segmentID,
@@ -1144,8 +1133,8 @@ func testSegmentRecalculationEffort(segmentID, versionID, activityID, userID str
 		LeaderboardContractKey:         "course_gps_v1",
 		LeaderboardContractVersion:     1,
 		ActivityTraitBucketKey:         "cycling:mountain",
-		EligibilityPolicyKey:           courseEligibilityPolicyKey,
-		EligibilityPolicyVersion:       courseEligibilityPolicyVersion,
+		EligibilityPolicyKey:           sport.CourseEligibilityPolicyKey,
+		EligibilityPolicyVersion:       sport.CourseEligibilityPolicyVersion,
 		EligibilitySourceHash:          "test-segment-recalculation",
 		InLeaderboard:                  true,
 	}

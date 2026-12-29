@@ -194,7 +194,7 @@ func SharedAccountRules() ([]byte, error) {
 			return rule{Read: fmt.Sprintf(c, read), Write: fmt.Sprintf(c, write), Open: fmt.Sprintf(c, publish), Add: "true", Remove: "true"}
 		}
 	}
-	originals := map[string]string{"place": "target_places", "region": "target_regions", "collection": "target_collections", "course": "segments", "segment": "segments", "route_publication": "route_course_publications"}
+	originals := map[string]string{"place": "target_places", "region": "target_regions", "collection": "target_collections", "course": "segments", "route_publication": "route_course_publications"}
 	// Whoever binds a role to an object opens it for the holders of the role, so it must be his to open (userCanManageGovernanceBindingTarget).
 	binding := func(a string) rule {
 		r := via("governance_scopes", "scope_id", scope)(a)
@@ -247,7 +247,6 @@ func SharedAccountRules() ([]byte, error) {
 		"target_collection_members":                      member,
 		"target_object_search_projection":                copyOf("object_kind", "object_id", map[string]object{"place": sharedObject("place"), "region": sharedObject("region")}, originals),
 		"target_collection_summary_projection":           via("target_collections", "collection_id", sharedObject("collection")),
-		"target_course_eligibility_projection":           copyOf("target_kind", "target_id", map[string]object{"segment": segment}, originals),
 		"target_overlay_summary_projection": func(a string) rule { // numbers from the notes of all accounts; only the application's own step for them writes it
 			r := copyOf("overlay_subject_kind", "subject_id", map[string]object{"course": segment, "route_publication": publication, "place": sharedObject("place"), "region": sharedObject("region"), "collection": sharedObject("collection")}, originals)(a)
 			r.Write = "false"
@@ -376,9 +375,6 @@ func SharedAccountRules() ([]byte, error) {
 			r.Write = "false"
 			r.Content = []string{"name", "collection_kind", "owner_member_count", "owner_counts_by_kind", "owner_counts_by_role"}
 			r.Scope = ownedScope("t.access_scope_id", GovernanceTargetOwnerSQL("'collection'", "t.collection_id", false))
-		case "target_course_eligibility_projection":
-			r.Write = "false"
-			r.Content = []string{"compatibility_preset", "activity_group", "leaderboard_partition_template", "deny_reason_code"}
 		case "target_object_search_projection":
 			r.Initial = strings.Fields("object_id object_kind")
 			r.Original = `CASE t.object_kind WHEN 'place' THEN (SELECT to_jsonb(p) FROM target_places p WHERE p.id=t.object_id)

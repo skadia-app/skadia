@@ -14,9 +14,13 @@ import (
 	"github.com/google/uuid"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
 )
@@ -690,5 +694,27 @@ func catalogTestArea(id, label string, sources ...string) geodata.Area {
 		BBox:      geodata.BBox{MinLon: 10, MinLat: 40, MaxLon: 11, MaxLat: 41},
 		Features:  []geodata.Feature{geodata.FeatureOSMData},
 		SourceIDs: sources,
+	}
+}
+
+func TestReadyzAfterMigrations(t *testing.T) {
+	ctx := t.Context()
+	dsn := testdb.EmptyDSN(t)
+	db, err := database.NewSetup(ctx, dsn, "readiness", dbaccount.Strict)
+	if err != nil {
+		t.Fatal("setup pool")
+	}
+	defer db.Close()
+	if err := migrate.Run(dbaccount.Setup(ctx), db.Pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StartRuntime(ctx, dsn); err != nil {
+		t.Fatal("runtime pool")
+	}
+	h := &Handler{DB: db}
+	response := httptest.NewRecorder()
+	h.Readyz(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"ready"`) {
+		t.Fatalf("initial readiness: %d %s", response.Code, response.Body)
 	}
 }

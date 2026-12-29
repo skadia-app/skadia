@@ -48,9 +48,6 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if _, err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID, now); err != nil {
 		return false, "", err
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return false, "", err
-	}
 	importedLift, err := IsImportedLift(ctx, tx, segmentID)
 	if err != nil {
 		return false, "", err
