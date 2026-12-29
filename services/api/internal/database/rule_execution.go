@@ -37,6 +37,31 @@ func (db *DB) SetRuleSourcesUnavailable(ctx context.Context, userID, activityID 
 	return err
 }
 
+// TagAllowedInImportCondition excludes weather tags, which are assigned later.
+func TagAllowedInImportCondition(system bool, category, code string) bool {
+	return !system || (category != "weather" && !strings.HasPrefix(code, "weather_"))
+}
+
+// RuleListWarnings interprets the result of checking a stored rule's targets.
+// A legacy manual rule can still be read even though it cannot send anything.
+func RuleListWarnings(rule model.AutomationRule, err error) ([]model.RuleDiagnostic, error) {
+	if e, ok := errors.AsType[*rules.ValidationError](err); ok {
+		return []model.RuleDiagnostic{{Path: e.Path, Code: e.Code}}, nil
+	}
+	if errors.Is(err, ErrRuleReference) {
+		return []model.RuleDiagnostic{{Path: "conditions", Code: "invalid_reference"}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rule.TriggerEvent == "on_manual_apply" {
+		if e, ok := errors.AsType[*rules.ValidationError](rules.NormalizeRule(&rule, nil)); ok && e.Code == "action_trigger" {
+			return []model.RuleDiagnostic{{Path: e.Path, Code: "external_suppressed"}}, nil
+		}
+	}
+	return nil, nil
+}
+
 // ValidateRuleTargets checks the comparison operands before evaluating any
 // branch. A missing target must never turn a negative condition into a hit.
 // Segments count as long as the activities of the user are matched against
@@ -114,7 +139,7 @@ func validateRuleTargets(ctx context.Context, q Querier, segments SegmentCheck, 
 			if err != nil {
 				return fmt.Errorf("resolve rule reference: %w", err)
 			}
-			if r.TriggerEvent == "on_import" && isSystem && (category == "weather" || strings.HasPrefix(systemCode, "weather_")) {
+			if r.TriggerEvent == "on_import" && !TagAllowedInImportCondition(isSystem, category, systemCode) {
 				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "field_trigger"})
 			}
 			continue
