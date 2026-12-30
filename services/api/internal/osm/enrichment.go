@@ -38,6 +38,10 @@ type SpatialEnrichmentOptions struct {
 	// expanded extent of the regions' ways: the ways intersecting it. A
 	// rectangle area passes its rectangle with a margin.
 	Extent *ExtractBBox
+	// JobID and AreaID, set together by the area worker, name the job that
+	// applies the area. The enrichment then commits only while that job
+	// still owns the area (writeForJob).
+	JobID, AreaID string
 }
 
 // RunSpatialEnrichment enters the route membership of the ways into osm_ways.
@@ -128,7 +132,7 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 		fn   func(context.Context, *pgxpool.Pool) error
 	}{
 		{"route_membership", func(ctx context.Context, p *pgxpool.Pool) error {
-			return EnrichRouteMembership(ctx, p, bboxClause)
+			return enrichRouteMembership(ctx, p, bboxClause, opts.JobID, opts.AreaID)
 		}},
 	}
 	for _, step := range steps {
@@ -137,7 +141,7 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 		}
 		slog.Info("enrichment: step starting", "step", step.name)
 		if err := step.fn(ctx, pool); err != nil {
-			if strings.Contains(err.Error(), "XX001") {
+			if repairsEnrichment(err) {
 				slog.Warn("enrichment: corrupted page detected, attempting auto-repair", "step", step.name, "error", err)
 				if repairErr := repairEnrichmentTables(ctx, pool); repairErr != nil {
 					slog.Error("enrichment: auto-repair failed", "error", repairErr)
@@ -179,26 +183,38 @@ func routeWorkMem(sharedBytes int64) string {
 // on osm_ways by joining through the osm_route_members junction table
 // (populated by the Lua import script) and osm_routes.
 func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause string) error {
+	return enrichRouteMembership(ctx, pool, bboxClause, "", "")
+}
+
+func enrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause, job, area string) error {
 	slog.Info("enrichment: starting route_membership")
 
 	// A timed-out settings query can close its connection. Let the pool
 	// replace it before acquiring the session for the actual updates.
 	tuning := routeWorkMem(readPGSettings(ctx, pool).PGSharedBuffersBytes)
 	previous := "UNION ALL SELECT w.osm_id, '', NULL FROM osm_ways w WHERE " + hasRouteFlags + bboxClause
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, pool, jobTxOptions(job), func(tx pgx.Tx) error {
 		if tuning != "" {
 			if err := dbaccount.SetLocal(ctx, tx, "work_mem", tuning); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, updateRouteFlags(routeFlags("", previous), bboxClause))
-		return err
+		return writeForJob(ctx, tx, job, area, func() error {
+			_, err := tx.Exec(ctx, updateRouteFlags(routeFlags("", previous), bboxClause))
+			return err
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("enrichment route_membership: update: %w", err)
 	}
 	slog.Info("enrichment: route_membership complete")
 	return nil
+}
+
+// repairsEnrichment reports whether a failed step points at a corrupted page
+// of the enrichment's tables. The ownership check reads other tables.
+func repairsEnrichment(err error) bool {
+	return strings.Contains(err.Error(), "XX001") && !errors.Is(err, errJobCheck)
 }
 
 // repairEnrichmentTables attempts auto-repair on tables used by the enrichment.

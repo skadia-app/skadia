@@ -20,8 +20,9 @@ import (
 const swapBudget = 5 * time.Second
 
 var (
-	errImportLost = errors.New("map import cancelled or no longer owned")
-	errSwapBusy   = errors.New("import publication lock busy")
+	errJobLost  = errors.New("map data job cancelled or no longer owned")
+	errJobCheck = errors.New("check map data job")
+	errSwapBusy = errors.New("import publication lock busy")
 )
 
 type jobLock int
@@ -59,9 +60,47 @@ func lockImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode jobL
 		err = tx.QueryRow(ctx, `SELECT true FROM geo_areas WHERE working_job_id=$1::uuid AND id=$2`+clause, job, region).Scan(&ok)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errImportLost
+		return errJobLost
 	}
 	return err
+}
+
+// writeForJob runs a long change to the map tables for the job that applies
+// region. It checks ownership without locking before the change and with
+// locks after it. Until the caller commits, the job cannot end or be
+// cancelled and the area cannot move to another job, so the caller commits
+// without slow work in between. An empty job is a caller outside an area
+// run; it has no owner to lose.
+func writeForJob(ctx context.Context, tx pgx.Tx, job, region string, write func() error) error {
+	if job == "" {
+		return write()
+	}
+	if err := checkImportJob(ctx, tx, job, region, readJob); err != nil {
+		return jobCheckError(err)
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	return jobCheckError(checkImportJob(ctx, tx, job, region, finishMerge))
+}
+
+// jobCheckError marks a failure to read the job or the area, which says
+// nothing about the map tables the change wrote.
+func jobCheckError(err error) error {
+	if err == nil || errors.Is(err, errJobLost) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errJobCheck, err)
+}
+
+// jobTxOptions starts the transaction of a change for job as read
+// committed: the check before the commit must see a job or area change
+// committed meanwhile. A caller without a job keeps the session default.
+func jobTxOptions(job string) pgx.TxOptions {
+	if job == "" {
+		return pgx.TxOptions{}
+	}
+	return pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 }
 
 type recordImport func(context.Context, pgx.Tx) error

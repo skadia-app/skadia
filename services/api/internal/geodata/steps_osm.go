@@ -47,7 +47,8 @@ const (
 type OSMPipeline interface {
 	RunPerRegionErr(ctx context.Context, reg osm.Region, config osm.PipelineConfig, reporter osm.PhaseReporter) error
 	RunEnrichmentAndSplittingErr(ctx context.Context, regionFilter string, opts osm.EnrichmentOptions, reporter osm.PhaseReporter) error
-	ClearRegionData(ctx context.Context, regionID string) error
+	// ClearRegionData removes the region's rows for the job applying it.
+	ClearRegionData(ctx context.Context, regionID, jobID string) error
 	// DropStagingSchema drops the staging schema a killed import of the
 	// region left behind.
 	DropStagingSchema(ctx context.Context, regionID string) error
@@ -898,7 +899,9 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		sourceBytes, _, _ = fileExists(p)
 	}
 	before := s.databaseSize(ctx)
-	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, enrichmentOptions(a), newStepProgress(in.Reporter))
+	opts := enrichmentOptions(a)
+	opts.JobID, opts.AreaID = in.JobID, a.ID
+	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, opts, newStepProgress(in.Reporter))
 	if err != nil {
 		if ctx.Err() != nil {
 			return StepResult{}, stopped(ctx)

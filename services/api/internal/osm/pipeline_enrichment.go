@@ -29,6 +29,9 @@ type EnrichmentOptions struct {
 	// Extent, when set, replaces the expanded extent of the region's ways
 	// (SpatialEnrichmentOptions.Extent).
 	Extent *ExtractBBox
+	// JobID and AreaID name the job that applies the area
+	// (SpatialEnrichmentOptions.JobID).
+	JobID, AreaID string
 }
 
 // RunEnrichmentAndSplittingErr runs the spatial enrichment for regionFilter

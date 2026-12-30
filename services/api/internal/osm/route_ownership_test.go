@@ -134,7 +134,7 @@ func (f routeFixture) load(t *testing.T, region, network string, member, ways in
 
 func (f routeFixture) remove(t *testing.T, region string) {
 	t.Helper()
-	if err := f.ClearRegionData(t.Context(), region); err != nil {
+	if err := f.ClearRegionData(t.Context(), region, ""); err != nil {
 		t.Fatal(err)
 	}
 }

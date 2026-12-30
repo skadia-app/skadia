@@ -58,7 +58,7 @@ r31 v1 t2026-01-01T00:00:00Z Ttype=boundary,boundary=administrative,admin_level=
 			}
 		}
 		if job == "" {
-			if err := f.ClearRegionData(ctx, "sample"); err != nil {
+			if err := f.ClearRegionData(ctx, "sample", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -114,7 +114,7 @@ r30 v1 t2026-01-01T00:00:00Z Ttype=route,route=hiking,network=nwn,name=Walk Mw10
 			f.check(t, `NOT EXISTS(TABLE osm_routes) AND NOT EXISTS(TABLE osm_route_regions)
 				AND NOT EXISTS(TABLE osm_route_members)
 				AND (SELECT count(*)=1 AND bool_and(NOT `+hasRouteFlags+`) FROM osm_ways w)`)
-			if err := f.ClearRegionData(t.Context(), "sample"); err != nil {
+			if err := f.ClearRegionData(t.Context(), "sample", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
