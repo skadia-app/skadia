@@ -194,6 +194,22 @@ func TestRecordingGroupOverviewFusionSourceCount(t *testing.T) {
 	}
 }
 
+func TestCountFusionMembershipsAsSourceStaysInAccount(t *testing.T) {
+	f, other := newRecordingFixture(t), newRecordingFixture(t)
+	source, result := f.activity(1), f.activity(2)
+	// A row of another account must not count.
+	other.exec(`INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id) VALUES ($1, $2, 'gps', $3)`,
+		other.activity(3), source, other.user)
+	for _, want := range []int{0, 1} {
+		if n, err := f.db.CountFusionMembershipsAsSource(t.Context(), source); err != nil || n != want {
+			t.Fatalf("count = %d, %v, want %d", n, err, want)
+		}
+		if want == 0 {
+			f.fuseKeepingMembers(FusionMembership{MergedID: result, SourceID: source, FieldKey: "gps"})
+		}
+	}
+}
+
 func assertRecordingResponseOmits(t *testing.T, data any, forbidden ...string) {
 	t.Helper()
 	raw, err := json.Marshal(data)

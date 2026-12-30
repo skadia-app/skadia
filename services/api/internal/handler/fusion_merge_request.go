@@ -193,12 +193,15 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 
 	// A concurrent merge may have committed between loading the sources
 	// and acquiring the lock.
-	var alreadyFused, hasChild bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE source_id = ANY($1)),
-		        EXISTS(SELECT 1 FROM activities WHERE id = ANY($1) AND user_id = $2 AND parent_id IS NOT NULL)`,
-		req.Sources, userID,
-	).Scan(&alreadyFused, &hasChild); err != nil {
+	alreadyFused, err := database.AnyUsedAsFusionSource(ctx, tx, userID, req.Sources)
+	var hasChild bool
+	if err == nil {
+		err = tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM activities WHERE id = ANY($1) AND user_id = $2 AND parent_id IS NOT NULL)`,
+			req.Sources, userID,
+		).Scan(&hasChild)
+	}
+	if err != nil {
 		slog.Error("fusion-merge: preflight query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
 		return false

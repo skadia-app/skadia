@@ -310,7 +310,8 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 }
 
 // fusionSourceCountSQL counts the merged recordings that the activity `a` went
-// into. A recording with a count above zero cannot be fused again.
+// into, within the account that owns it. A recording with a count above zero
+// cannot be fused again.
 const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = a.user_id)`
 
 func recordingMemberColumns() string {
