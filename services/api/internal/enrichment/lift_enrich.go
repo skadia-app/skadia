@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -234,240 +233,15 @@ func replaceStreamLifts(
 		return liftResult{}, nil
 	}
 
-	// 1. Heuristic detection (in-process) — index-bearing variant so Stage 2
-	//    can correlate ride boundaries against the underlying samples for
-	//    cable-hold signal evaluation.
-	//    When heuristic is disabled, rides stays nil; Stage 1 and Stage 2 are
-	//    nil-safe (they range over the slice) and produce no output.
-	var streamPts []lifts.StreamPoint
-	var rides []lifts.RideWithIndices
-	if opts.Heuristic {
-		streamPts = make([]lifts.StreamPoint, 0, len(stream))
-		for _, sp := range stream {
-			streamPts = append(streamPts, lifts.StreamPoint{
-				Time:      sp.Time,
-				Lat:       sp.Lat,
-				Lng:       sp.Lng,
-				AltitudeM: sp.AltitudeM,
-				SpeedMs:   sp.SpeedMs,
-				DistanceM: sp.DistanceM,
-			})
-		}
-		rides = lifts.DetectHeuristicWithIndices(streamPts, lifts.DefaultDetectorConfig(act.SportType))
-	}
-
-	// 2. Pre-fetch OSM-lift candidates in the activity neighbourhood with
-	//    their resolved segment_id + segment_version_id, length and bearing.
-	//    When osm_lifts is empty (no OSM data globally) the pipeline
-	//    short-circuits to "all rides are heuristic-only".
-	//
-	//    Both reads run BEFORE the destructive cleanup Tx below — they are
-	//    pure reads of pre-existing data (osm_lifts + activity_tracks +
-	//    segments) that the Tx neither modifies nor depends on. Running them
-	//    on db.Pool keeps the Tx window short.
-	//
-	//    When OSM-snap is disabled we skip both OSM candidate loading and all
-	//    snap stages — rides stay as heuristic-only candidates.
-	var osmCandidates []lifts.OSMLiftCandidate
-	var overlaps []lifts.RideOSMOverlap
-	if hasOSM && opts.OSMSnap {
-		osmCandidates, err = loadOSMLiftCandidates(ctx, db, activityID, userID)
-		if err != nil {
-			return liftResult{}, fmt.Errorf("enrichStreamLifts: load osm candidates: %w", err)
-		}
-		overlaps, err = computeRideOSMOverlaps(ctx, db, streamPts, rides, osmCandidates)
-		if err != nil {
-			return liftResult{}, fmt.Errorf("enrichStreamLifts: compute overlaps: %w", err)
-		}
-	}
-
-	// 3. Pipeline. Mode dispatch based on resolved opts:
-	//    - pure-OSM (heuristic=false, OSMSnap=true): MethodACoverageGapForAllOSM
-	//      emits one Stage3PlanEntry per OSM candidate; snap stages are nil-safe
-	//      no-ops with rides=nil.
-	//    - heuristic-only (heuristic=true, OSMSnap=false): stages 1/2/3 are
-	//      skipped; all rides become heuristic-only candidates.
-	//    - both-on: full pipeline (Stage 1 → 2 → Stage 3 coverage gap).
-	//    Pure in-memory; no DB access.
-	var stage2 []lifts.SnapResult
-	var stage3 []lifts.Stage3PlanEntry
-	if opts.OSMSnap {
-		if opts.Heuristic {
-			// Full pipeline: snap rides against OSM, then Stage 3 fills remaining.
-			stage1 := lifts.SnapToOSMLifts(rides, osmCandidates, overlaps, streamPts, nil)
-			stage2 = lifts.MergeMultiRideForOSM(stage1, rides, osmCandidates, overlaps, streamPts)
-			stage3 = lifts.MethodACoverageGap(stage2, osmCandidates)
-		} else {
-			// Pure-OSM: no heuristic rides, probe every OSM candidate via Stage 3.
-			stage3 = lifts.MethodACoverageGapForAllOSM(osmCandidates)
-		}
-	} else {
-		// Heuristic-only (both-off already returned above).
-		// Run Stage 1 with no OSM candidates so every ride gets SnapActionPassthrough,
-		// then Stage 2 (also a no-op with no multi-ride groups). This reuses the
-		// existing write loop (which handles SnapActionPassthrough by calling
-		// insertHeuristicCandidateTx) without duplicating code.
-		stage1 := lifts.SnapToOSMLifts(rides, nil, nil, streamPts, nil)
-		stage2 = lifts.MergeMultiRideForOSM(stage1, rides, nil, nil, streamPts)
-		// stage3 remains nil — no Stage-3 candidates in heuristic-only mode.
-	}
-
-	// 4. Atomic destructive cleanup + rebuild.
-	//
-	// Pre-fix the cleanup (DELETE candidates, NULL-out rejected pointers,
-	// DELETE segment_efforts) and the rebuild (INSERT segment_efforts +
-	// audit candidates) ran on db.Pool as auto-commit statements. If the
-	// rebuild failed mid-way after the cleanup committed, the activity was
-	// left in an empty/inconsistent lift state with no recovery hook — the
-	// advisory lock made the next caller skip silently, so the bad state
-	// could persist indefinitely.
-	//
-	// The fix wraps cleanup + rebuild in a single transaction: on any
-	// failure both phases roll back together and the original rows
-	// (including rejected_by_user audit rows with their original
-	// segment_effort_id pointers) are restored. RecomputeLiftStats stays
-	// outside the Tx — it has its own internal Tx for the activities.lift_*
-	// UPDATE + gear-stats refresh, and a recompute failure leaves the
-	// committed lift candidates / segment_efforts intact (re-running
-	// enrichment recovers stale activities.lift_* values).
-	//
-	// All write helpers here have *Tx variants that route via tx.Exec.
-	// Read helpers that touch only pre-existing rejected rows
-	// (IsRejectedAnySourceInWindow) keep using db.Pool: those rows are
-	// preserved by the Tx's `NOT alc.rejected_by_user` DELETE filter, so a
-	// separate-connection read returns correct results regardless of
-	// READ COMMITTED visibility.
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return liftResult{}, fmt.Errorf("enrichStreamLifts: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
-
-	known, err := knownLiftsTx(ctx, tx, userID, activityID)
+	plan, err := prepareStreamLiftPlan(ctx, db, userID, activityID, stream, act.SportType, opts, hasOSM)
 	if err != nil {
 		return liftResult{}, err
 	}
-	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false, osmCandidates)
+	result, osmMatches, err := persistStreamLiftPlan(ctx, db, userID, activityID, plan)
 	if err != nil {
-		return liftResult{}, err
+		return result, err
 	}
 
-	eligibility, err := liftCandidateEligibility(ctx, tx, userID, activityID, osmCandidates)
-	if err != nil {
-		return liftResult{}, err
-	}
-
-	// 5. Persist Stage-1 + Stage-2 results inside the Tx.
-	//
-	// Preserve soft-rejections. Before each
-	// SnapAction-Snap insert (canonical or suppressed-merge) we ask the DB
-	// whether a soft-rejected audit-row (any source) already covers the
-	// same window (boundary deltas ≤ 5 s). When yes, the entire insert is
-	// skipped — both the segment_effort and the audit-row — so the user's
-	// reject survives re-enrichment instead of being overwritten by a fresh
-	// canonical row.
-	//
-	// This pre-check uses IsRejectedAnySourceInWindow
-	// (symmetric, source-agnostic) rather than IsOSMRejectedInWindow
-	// (source='osm' only). The asymmetric helper would let a heuristic-
-	// rejected window pass this guard, insert a fresh segment_effort, and
-	// then have insertAuditCandidateTx's downstream symmetric guard skip
-	// the audit-row — leaving an orphan segment_effort that
-	// recomputeLiftStats counts via the segment_efforts arm (NOT EXISTS a
-	// rejected audit row pointing at it → it gets counted), bypassing the
-	// user's reject. The symmetric guard at the early-exit shuts that gap.
-	osmMatches := 0
-	for _, res := range stage2 {
-		ride := rides[res.RideIdx]
-		switch res.Action {
-		case lifts.SnapActionSnap:
-			osm := osmCandidates[res.OSMCandidateIdx]
-			// Pre-check the per-ride window — the audit-row writes
-			// ride.Ride.StartedAt/EndedAt, so that is the window the
-			// rejected-window predicate is evaluated against.
-			suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, ride.Ride.StartedAt, ride.Ride.EndedAt)
-			if err != nil {
-				return liftResult{}, fmt.Errorf("enrichStreamLifts: check rejected window: %w", err)
-			}
-			if suppressed {
-				continue
-			}
-			if res.SuppressedByMerge {
-				// Audit-only candidate referencing the canonical merge's
-				// segment_effort_id. The canonical row creates the
-				// segment_effort itself; we look it up by the merged
-				// (activity, started_at) key. The lookup runs inside the
-				// Tx so the just-inserted canonical row is visible.
-				canonicalEffortID, err := lookupCanonicalSegmentEffortIDTx(ctx, tx, activityID, rides[res.MergedRideIndices[0]].Ride.StartedAt)
-				if err != nil {
-					return liftResult{}, fmt.Errorf("enrichStreamLifts: lookup canonical merge id: %w", err)
-				}
-				if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, canonicalEffortID); err != nil {
-					return liftResult{}, fmt.Errorf("enrichStreamLifts: insert suppressed audit candidate: %w", err)
-				}
-				continue
-			}
-			// Canonical Stage-1 snap or canonical Stage-2 merge.
-			startedAt, durationS, ascentM, distanceM := canonicalRideMetrics(rides, res, osm)
-			effortID, err := insertSegmentEffortTx(ctx, tx, userID, activityID, eligibility, osm,
-				startedAt, durationS, distanceM, ascentM, res.IsReverse,
-				true /*isLiftSegmentMatch*/, false /*isMethodAOnly*/, res.IsCableHoldMerge)
-			if err != nil {
-				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert segment_effort: %w", err)
-			}
-			if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, effortID); err != nil {
-				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert audit candidate: %w", err)
-			}
-			osmMatches++
-
-		case lifts.SnapActionPassthrough:
-			if err := insertHeuristicCandidateTx(ctx, tx, userID, activityID, ride.Ride); err != nil {
-				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert heuristic candidate: %w", err)
-			}
-
-		case lifts.SnapActionMultiRideGroup:
-			// Stage 2 should have rewritten this; if anything slips through
-			// treat as heuristic-only (defensive).
-			if err := insertHeuristicCandidateTx(ctx, tx, userID, activityID, ride.Ride); err != nil {
-				return liftResult{}, fmt.Errorf("enrichStreamLifts: insert heuristic candidate (defensive): %w", err)
-			}
-		}
-	}
-
-	// 6. Stage 3 — for OSM lifts no Stage-1/2 ride covered (or, in pure-OSM
-	//    mode, for every OSM lift), run the time-window SQL with the same
-	//    shape cap used by Stage 1/2 and emit one segment_efforts row plus
-	//    one review-required candidate (source='osm', confirmed=false).
-	//    Uses UNNEST batch inserts to reduce roundtrips to ≤2 INSERTs for
-	//    any number of plan entries.
-	if len(stage3) > 0 {
-		n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, userID, activityID, eligibility, osmCandidates, stage3)
-		if err != nil {
-			return liftResult{}, fmt.Errorf("enrichStreamLifts: stage 3 batch insert: %w", err)
-		}
-		osmMatches += n
-	}
-
-	if err := keepLiftReviewTx(ctx, tx, activityID, known); err != nil {
-		return liftResult{}, err
-	}
-	liftsAfter, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
-	if err != nil {
-		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
-	}
-
-	// Commit the cleanup + rebuild atomically. RecomputeLiftStats runs on
-	// db.Pool (its own internal Tx) afterwards: a recompute failure here
-	// leaves the candidates / segment_efforts in their correct rebuilt
-	// state and only activities.lift_* are stale, recoverable by re-running
-	// enrichment.
-	if err := tx.Commit(ctx); err != nil {
-		return liftResult{}, fmt.Errorf("enrichStreamLifts: commit tx: %w", err)
-	}
-
-	segmentIDs := slices.Concat(liftsBefore, liftsAfter)
-	slices.Sort(segmentIDs)
-	result := liftResult{segmentIDs: slices.Compact(segmentIDs)}
 	var recomputeOpts []database.RecomputeOpt
 	if run.skipGearRefresh {
 		recomputeOpts = append(recomputeOpts, database.WithSkipGearRefresh())
@@ -479,7 +253,7 @@ func replaceStreamLifts(
 	slog.Debug("enrichStreamLifts: done",
 		"activity_id", activityID,
 		"osm_matches", osmMatches,
-		"heuristic_rides", len(rides),
+		"heuristic_rides", len(plan.rides),
 	)
 	result.detected = opts.Heuristic || (opts.OSMSnap && hasOSM)
 	return result, nil
