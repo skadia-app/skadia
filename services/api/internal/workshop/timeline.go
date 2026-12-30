@@ -27,6 +27,7 @@ type Change struct {
 // PositionReason is empty for moves recorded before this distinction.
 // Stated has no meaning any more. Recorded entries may still carry it.
 type Move struct {
+	CrankExchange  string            `json:"crankExchange,omitempty"`
 	CrankStorage   bool              `json:"crankStorage,omitempty"`
 	PartID         string            `json:"partId"`
 	GearID         string            `json:"gearId,omitempty"`

@@ -98,6 +98,9 @@ func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, reque
 	if err != nil {
 		return none, err
 	}
+	if err := validateCrankArchive(history); err != nil {
+		return none, err
+	}
 	if projection.Assembly.Blocked() {
 		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
 	}

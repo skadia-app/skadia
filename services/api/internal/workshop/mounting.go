@@ -44,6 +44,8 @@ const (
 	// MountingWithWork: the entry records more than mounts, such as assembly
 	// work, and has to be corrected itself.
 	MountingWithWork = "mountWithWork"
+	// A crank exchange can only move together with its other entries.
+	MountingCrankGroup = "bikeCrankGroup"
 	// MountingRetired and MountingConsumed: the part itself or the assembly
 	// it would sit in was out of use during [Start, End).
 	MountingRetired  = "mountRetired"
@@ -660,7 +662,7 @@ func stateAt(spans []mountSpan, at time.Time) (before, after mountPlace) {
 // that still exist under their own name.
 func (x *mountingPlan) correctable(id string) bool {
 	op, ok := x.entries[id]
-	return ok && op.Kind == "move" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{}) && !x.containsSide(id)
+	return ok && op.Kind == "move" && x.p.RecordedCrankExchange(id) == "" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{}) && !x.containsSide(id)
 }
 
 // vacated names the entry by which another part leaves the place at that
@@ -811,6 +813,14 @@ type mountingDifference struct {
 	added   []plannedMove
 }
 
+func (x *mountingPlan) blockedMounting(e mountEvent, part string) {
+	code := MountingWithWork
+	if x.p.RecordedCrankExchange(e.change) != "" {
+		code = MountingCrankGroup
+	}
+	x.findings = append(x.findings, MountingFinding{Code: code, PartID: part, Other: part, Start: e.at, OperationID: e.change})
+}
+
 // compare lists what differs between the recorded and the desired history
 // when the given entries are written again.
 func (x *mountingPlan) compare(order []string) mountingDifference {
@@ -886,7 +896,7 @@ func (x *mountingPlan) compare(order []string) mountingDifference {
 					}
 					removed[e.change] = append(removed[e.change], part)
 				case x.entries[e.change].ID != "" && (e.place != want || late):
-					x.findings = append(x.findings, MountingFinding{Code: MountingWithWork, PartID: part, Other: part, Start: at, OperationID: e.change})
+					x.blockedMounting(e, part)
 				default:
 					fixed, answered = e.place, false
 				}

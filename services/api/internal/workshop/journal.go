@@ -233,7 +233,7 @@ func openJournal(history []Operation) (decodedJournal, error) {
 		j.index[op.ID] = i
 		if !live[op.ID] {
 			switch op.Kind {
-			case "service", "cost", "rotation", "opening", "cancel", "move", "work":
+			case "service", "cost", "rotation", "opening", "cancel", "move", "work", "status":
 			default:
 				continue
 			}
@@ -244,6 +244,9 @@ func openJournal(history []Operation) (decodedJournal, error) {
 		}
 		e.measureByMovingTime()
 		j.effects[op.ID] = e
+	}
+	if err := j.checkCrankVersions(); err != nil {
+		return j, err
 	}
 	if len(j.recorded) > 0 {
 		j.orderImports(j.effects[j.recorded[0].ID].Legacy)
@@ -272,6 +275,9 @@ func (op Operation) followsMerge() bool {
 	switch op.Kind {
 	case "service", "cost", "opening", "share":
 		return true
+	case "move", "status":
+		e, err := DecodeEffects(op)
+		return err == nil && e.hasCrankLabel()
 	}
 	return false
 }

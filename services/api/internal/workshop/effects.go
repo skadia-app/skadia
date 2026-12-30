@@ -38,6 +38,7 @@ type Effects struct {
 	Anchor           *ActivityAnchor       `json:"anchor,omitempty"`
 	Legacy           *Takeover             `json:"legacy,omitempty"`
 	Moves            []Move                `json:"moves,omitempty"`
+	CrankExchange    string                `json:"crankExchange,omitempty"`
 	State            string                `json:"state,omitempty"`
 	Zone             string                `json:"zone,omitempty"`
 	Reason           string                `json:"reason,omitempty"`
@@ -61,6 +62,9 @@ func DecodeEffects(op Operation) (Effects, error) {
 	var e Effects
 	if DecodeStrict(op.Data, &e) != nil || op.Version != 1 {
 		return e, fmt.Errorf("invalid payload for operation %q", op.ID)
+	}
+	if e.CrankExchange != "" && (op.Kind != "status" || op.Target.Kind != PartTarget || e.State != StatusRetired) {
+		return e, fmt.Errorf("unexpected crank exchange")
 	}
 	if e.MergedEdit && !op.supportsMergedEdit() {
 		return e, fmt.Errorf("unexpected merged edit")
