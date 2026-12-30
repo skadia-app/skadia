@@ -187,17 +187,17 @@ func (p *metricPlan) resolveValues(row valueRow, file fileMetric, mr *valuecheck
 			p.Fallback, p.Effective = true, valuecheck.SourceFile
 		}
 	default:
-		// Not checked: the decision keeps its stored applied value; a
-		// decision without one (or a new one) keeps the columns.
-		if row.Decision.equal(p.Decision) && row.AppliedValue != nil {
-			p.Value, p.Loss = row.AppliedValue, row.AppliedLossValue
-		} else {
-			p.KeepColumns = true
-		}
-		if isValueFallbackReason(row.ReasonCode) && row.Decision.equal(p.Decision) {
-			// The stored fallback stands until the next check.
+		// The stored fallback stands until the next check; otherwise
+		// an unchanged decision keeps its applied value if known.
+		sameDecision := row.Decision.equal(p.Decision)
+		switch {
+		case sameDecision && isValueFallbackReason(row.ReasonCode):
 			p.Fallback, p.Effective, p.Value, p.Loss, p.KeepColumns = true, valuecheck.SourceFile, nil, nil, false
 			p.ReasonCode = row.ReasonCode
+		case sameDecision && row.AppliedValue != nil:
+			p.Value, p.Loss = row.AppliedValue, row.AppliedLossValue
+		default:
+			p.KeepColumns = true
 		}
 	}
 	if p.Effective == valuecheck.SourceFile {

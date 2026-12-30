@@ -61,8 +61,13 @@ func TestMetricPlanStages(t *testing.T) {
 		},
 		{
 			name: "unchecked fallback keeps acknowledgement", existing: user,
-			row:  valueRow{Exists: true, Decision: user, AppliedValue: new(1000.0), ReasonCode: valueReasonSourceUnavailable, ReviewState: valueReviewAcknowledged},
+			row:  valueRow{Exists: true, Decision: user, AppliedValue: new(900.0), ReasonCode: valueReasonSourceUnavailable, ReviewState: valueReviewAcknowledged},
 			want: metricPlan{Decision: user, Effective: valuecheck.SourceFile, Value: new(1000.0), Fallback: true, ReasonCode: valueReasonSourceUnavailable, Hint: valuecheck.HintNone, Review: valueReviewAcknowledged},
+		},
+		{
+			name: "unchecked fallback without applied value still uses file", existing: user,
+			row:  valueRow{Exists: true, Decision: user, ReasonCode: valueReasonSourceUnavailable, ReviewState: valueReviewOpen},
+			want: metricPlan{Decision: user, Effective: valuecheck.SourceFile, Value: new(1000.0), Fallback: true, ReasonCode: valueReasonSourceUnavailable, Hint: valuecheck.HintNone, Review: valueReviewOpen},
 		},
 		{
 			name: "unknown file retains columns", unknownFile: true,
