@@ -32,136 +32,90 @@ func ValidateProfileConfig(p ProfileConfig) error {
 		}
 	}
 
-	// Elevation
-	if p.UphillCost != nil {
-		if *p.UphillCost < 0 || *p.UphillCost > 200 {
-			return fmt.Errorf("uphill_cost %.2f out of range [0, 200]", *p.UphillCost)
-		}
+	if err := validateProfileElevation(p); err != nil {
+		return err
 	}
-	if p.DownhillCost != nil {
-		if *p.DownhillCost < 0 || *p.DownhillCost > 200 {
-			return fmt.Errorf("downhill_cost %.2f out of range [0, 200]", *p.DownhillCost)
-		}
+	if err := validateProfileDifficulty(p); err != nil {
+		return err
 	}
-	if p.UphillCutoffPct != nil {
-		if *p.UphillCutoffPct < 0 || *p.UphillCutoffPct > 30 {
-			return fmt.Errorf("uphill_cutoff_pct %.2f out of range [0, 30]", *p.UphillCutoffPct)
-		}
+	if err := validateProfilePreferences(p); err != nil {
+		return err
 	}
-	if p.DownhillCutoffPct != nil {
-		if *p.DownhillCutoffPct < 0 || *p.DownhillCutoffPct > 30 {
-			return fmt.Errorf("downhill_cutoff_pct %.2f out of range [0, 30]", *p.DownhillCutoffPct)
-		}
-	}
-	if p.ElevPenaltyBuffer != nil {
-		if *p.ElevPenaltyBuffer < 0 || *p.ElevPenaltyBuffer > 50 {
-			return fmt.Errorf("elev_penalty_buffer_m %.2f out of range [0, 50]", *p.ElevPenaltyBuffer)
-		}
-	}
-	if p.ElevMaxBuffer != nil {
-		if *p.ElevMaxBuffer < 0 || *p.ElevMaxBuffer > 100 {
-			return fmt.Errorf("elev_max_buffer_m %.2f out of range [0, 100]", *p.ElevMaxBuffer)
-		}
-	}
-	if p.ElevBufferReduce != nil {
-		if *p.ElevBufferReduce < 0 || *p.ElevBufferReduce > 1 {
-			return fmt.Errorf("elev_buffer_reduce %.4f out of range [0, 1]", *p.ElevBufferReduce)
-		}
-	}
+	return validateProfileHighwayCosts(p)
+}
 
-	// Difficulty
-	if p.MaxSacScale != nil {
-		if *p.MaxSacScale < 0 || *p.MaxSacScale > 6 {
-			return fmt.Errorf("max_sac_scale %d out of range [0, 6]", *p.MaxSacScale)
-		}
-	}
-	if p.SacPreferred != nil {
-		if *p.SacPreferred < 0 || *p.SacPreferred > 6 {
-			return fmt.Errorf("sac_preferred %d out of range [0, 6]", *p.SacPreferred)
-		}
-	}
-	if p.MaxMtbScale != nil {
-		if *p.MaxMtbScale < 0 || *p.MaxMtbScale > 5 {
-			return fmt.Errorf("max_mtb_scale %d out of range [0, 5]", *p.MaxMtbScale)
-		}
-	}
-	if p.MaxViaFerrata != nil {
-		if *p.MaxViaFerrata < 0 || *p.MaxViaFerrata > 6 {
-			return fmt.Errorf("max_via_ferrata %d out of range [0, 6]", *p.MaxViaFerrata)
-		}
-	}
+type profileFloatBound struct {
+	value    *float32
+	min, max float32
+	message  string
+}
 
-	// Enrichment weights
-	if p.ForestBonus != nil {
-		if *p.ForestBonus < 0 || *p.ForestBonus > 1 {
-			return fmt.Errorf("forest_bonus %.4f out of range [0, 1]", *p.ForestBonus)
+func validateProfileFloatBounds(bounds []profileFloatBound) error {
+	for _, b := range bounds {
+		if b.value != nil && (*b.value < b.min || *b.value > b.max) {
+			return fmt.Errorf(b.message, *b.value)
 		}
 	}
-	if p.NoisePenalty != nil {
-		if *p.NoisePenalty < 0 || *p.NoisePenalty > 1 {
-			return fmt.Errorf("noise_penalty %.4f out of range [0, 1]", *p.NoisePenalty)
-		}
-	}
-	if p.TrafficPenalty != nil {
-		if *p.TrafficPenalty < 0 || *p.TrafficPenalty > 1 {
-			return fmt.Errorf("traffic_penalty %.4f out of range [0, 1]", *p.TrafficPenalty)
-		}
-	}
-	if p.ProtectedBonus != nil {
-		if *p.ProtectedBonus < 0 || *p.ProtectedBonus > 1 {
-			return fmt.Errorf("protected_bonus %.4f out of range [0, 1]", *p.ProtectedBonus)
-		}
-	}
+	return nil
+}
 
-	// Route adherence
-	if p.CyclerouteBoost != nil {
-		if *p.CyclerouteBoost < 0 || *p.CyclerouteBoost > 1 {
-			return fmt.Errorf("cycleroute_boost %.4f out of range [0, 1]", *p.CyclerouteBoost)
-		}
-	}
-	if p.HikerouteBoost != nil {
-		if *p.HikerouteBoost < 0 || *p.HikerouteBoost > 1 {
-			return fmt.Errorf("hikeroute_boost %.4f out of range [0, 1]", *p.HikerouteBoost)
-		}
-	}
+type profileIntBound struct {
+	value    *int
+	min, max int
+	message  string
+}
 
-	// Behavior
-	if p.PathPreference != nil {
-		if *p.PathPreference < 0 || *p.PathPreference > 30 {
-			return fmt.Errorf("path_preference %.2f out of range [0, 30]", *p.PathPreference)
+func validateProfileIntBounds(bounds []profileIntBound) error {
+	for _, b := range bounds {
+		if b.value != nil && (*b.value < b.min || *b.value > b.max) {
+			return fmt.Errorf(b.message, *b.value)
 		}
 	}
-	if p.TurnCost != nil {
-		if *p.TurnCost < 0 || *p.TurnCost > 150 {
-			return fmt.Errorf("turn_cost %.2f out of range [0, 150]", *p.TurnCost)
-		}
-	}
-	if p.InitialCostRoad != nil {
-		if *p.InitialCostRoad < 0 || *p.InitialCostRoad > 50000 {
-			return fmt.Errorf("initial_cost_road %.2f out of range [0, 50000]", *p.InitialCostRoad)
-		}
-	}
+	return nil
+}
 
-	// A*
-	if p.Pass0Coefficient != nil {
-		if *p.Pass0Coefficient < 1.0 || *p.Pass0Coefficient > 5.0 {
-			return fmt.Errorf("pass0_coefficient %.4f out of range [1.0, 5.0]", *p.Pass0Coefficient)
-		}
-	}
+func validateProfileElevation(p ProfileConfig) error {
+	return validateProfileFloatBounds([]profileFloatBound{
+		{p.UphillCost, 0, 200, "uphill_cost %.2f out of range [0, 200]"},
+		{p.DownhillCost, 0, 200, "downhill_cost %.2f out of range [0, 200]"},
+		{p.UphillCutoffPct, 0, 30, "uphill_cutoff_pct %.2f out of range [0, 30]"},
+		{p.DownhillCutoffPct, 0, 30, "downhill_cutoff_pct %.2f out of range [0, 30]"},
+		{p.ElevPenaltyBuffer, 0, 50, "elev_penalty_buffer_m %.2f out of range [0, 50]"},
+		{p.ElevMaxBuffer, 0, 100, "elev_max_buffer_m %.2f out of range [0, 100]"},
+		{p.ElevBufferReduce, 0, 1, "elev_buffer_reduce %.4f out of range [0, 1]"},
+	})
+}
 
-	// Snap
-	if p.SnapThresholdM != nil {
-		if *p.SnapThresholdM < 10 || *p.SnapThresholdM > 500 {
-			return fmt.Errorf("snap_threshold_m %.2f out of range [10, 500]", *p.SnapThresholdM)
-		}
-	}
+func validateProfileDifficulty(p ProfileConfig) error {
+	return validateProfileIntBounds([]profileIntBound{
+		{p.MaxSacScale, 0, 6, "max_sac_scale %d out of range [0, 6]"},
+		{p.SacPreferred, 0, 6, "sac_preferred %d out of range [0, 6]"},
+		{p.MaxMtbScale, 0, 5, "max_mtb_scale %d out of range [0, 5]"},
+		{p.MaxViaFerrata, 0, 6, "max_via_ferrata %d out of range [0, 6]"},
+	})
+}
 
-	// Highway costs
-	type hwField struct {
-		name string
-		val  *float32
-	}
-	hwFields := []hwField{
+func validateProfilePreferences(p ProfileConfig) error {
+	return validateProfileFloatBounds([]profileFloatBound{
+		{p.ForestBonus, 0, 1, "forest_bonus %.4f out of range [0, 1]"},
+		{p.NoisePenalty, 0, 1, "noise_penalty %.4f out of range [0, 1]"},
+		{p.TrafficPenalty, 0, 1, "traffic_penalty %.4f out of range [0, 1]"},
+		{p.ProtectedBonus, 0, 1, "protected_bonus %.4f out of range [0, 1]"},
+		{p.CyclerouteBoost, 0, 1, "cycleroute_boost %.4f out of range [0, 1]"},
+		{p.HikerouteBoost, 0, 1, "hikeroute_boost %.4f out of range [0, 1]"},
+		{p.PathPreference, 0, 30, "path_preference %.2f out of range [0, 30]"},
+		{p.TurnCost, 0, 150, "turn_cost %.2f out of range [0, 150]"},
+		{p.InitialCostRoad, 0, 50000, "initial_cost_road %.2f out of range [0, 50000]"},
+		{p.Pass0Coefficient, 1.0, 5.0, "pass0_coefficient %.4f out of range [1.0, 5.0]"},
+		{p.SnapThresholdM, 10, 500, "snap_threshold_m %.2f out of range [10, 500]"},
+	})
+}
+
+func validateProfileHighwayCosts(p ProfileConfig) error {
+	fields := [...]struct {
+		name  string
+		value *float32
+	}{
 		{"path_cost", p.PathCost},
 		{"track_cost", p.TrackCost},
 		{"track_grade1_cost", p.TrackGrade1Cost},
@@ -180,14 +134,11 @@ func ValidateProfileConfig(p ProfileConfig) error {
 		{"secondary_cost", p.SecondaryCost},
 		{"primary_cost", p.PrimaryCost},
 	}
-	for _, f := range hwFields {
-		if f.val != nil {
-			if *f.val < 0.5 || *f.val > 50 {
-				return fmt.Errorf("%s %.4f out of range [0.5, 50]", f.name, *f.val)
-			}
+	for _, field := range fields {
+		if field.value != nil && (*field.value < 0.5 || *field.value > 50) {
+			return fmt.Errorf("%s %.4f out of range [0.5, 50]", field.name, *field.value)
 		}
 	}
-
 	return nil
 }
 
