@@ -1156,6 +1156,7 @@
       "offline": "Offline"
     },
     "tourSearch": {
+      "unsupportedMap": "Die Tourensuche benötigt eine flache Karte (Mercator) ohne 3D-Gelände. Wähle dafür eine andere Basiskarte.",
       "title": "Touren finden",
       "close": "Tourensuche schließen",
       "viewport": "Ausschnitt",

@@ -63,3 +63,4 @@
 - Compare — compare maps = Compare maps, compare periods = Compare periods, map divider = Map divider, custom range = Custom range.
 - Release remaining recordings — only recordings that are neither a result nor a source of a fusion within the group leave it.
 - Trip search — outing = trip, match, moving time, elapsed time. find trips = Find trips, map view = Map view, circle = Circle, rectangle = Rectangle, show search area = Show search area.
+- Area-search map requirements — flat map (Mercator), 3D terrain.

@@ -1156,6 +1156,7 @@
       "offline": "Offline"
     },
     "tourSearch": {
+      "unsupportedMap": "Trip search needs a flat map (Mercator) without 3D terrain. Choose another base map to search.",
       "title": "Find trips",
       "close": "Close trip search",
       "viewport": "Map view",

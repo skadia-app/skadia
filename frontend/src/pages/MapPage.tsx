@@ -511,6 +511,7 @@ function LoadedMapPage() {
                     key: 'tourSearch',
                     trigger: search.button,
                     label: t('map.tourSearch.title'),
+                    title: search.unavailableReason,
                     icon: <MapPinSearch size={16} aria-hidden />,
                     run: openSearch,
                     disabled: !canOpenSearch,

@@ -1156,6 +1156,7 @@
       "offline": "Offline"
     },
     "tourSearch": {
+      "unsupportedMap": "La búsqueda de salidas necesita un mapa plano (Mercator) sin terreno 3D. Elige otro mapa base para buscar.",
       "title": "Buscar salidas",
       "close": "Cerrar la búsqueda de salidas",
       "viewport": "Vista",

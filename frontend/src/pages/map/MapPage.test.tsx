@@ -108,6 +108,8 @@ function makeMap() {
     fitBounds: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
     unproject: vi.fn(() => ({ lng: 3, lat: 4 })),
+    getProjection: vi.fn((): { type: 'mercator' | 'globe' } | undefined => undefined),
+    getTerrain: vi.fn((): { source: string } | null => null),
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
     setStyle: vi.fn(() => {
       sources.clear()
@@ -1826,4 +1828,86 @@ it('discards the unfinished calendar selection before closing the filters and ke
   expect(screen.queryByRole('grid')).toBeNull()
   expect(listings().at(-1)!.body.filters).toEqual({ teleport_threshold_m: '350' })
   await screen.findByText('first trip')
+})
+
+it.each([
+  { projection: undefined, terrain: null, supported: true },
+  { projection: { type: 'mercator' as const }, terrain: null, supported: true },
+  { projection: { type: 'globe' as const }, terrain: null, supported: false },
+  { projection: { type: 'mercator' as const }, terrain: { source: 'elevation' }, supported: false },
+])('limits area search to a flat map: $projection / $terrain', async ({ projection, terrain, supported }) => {
+  await renderPage({ withSearch: true })
+  map.getProjection.mockReturnValue(projection)
+  map.getTerrain.mockReturnValue(terrain)
+  map.emit('style.load')
+  if (supported) {
+    expect(searchButton()).toBeEnabled()
+    fireEvent.click(searchButton())
+    await screen.findByText('first trip')
+  } else {
+    expect(searchButton()).toBeDisabled()
+    expect(searchButton()).toHaveAttribute('title', i18n.t('map.tourSearch.unsupportedMap'))
+    fireEvent.click(searchButton())
+    expect(listings()).toHaveLength(0)
+    expect(screen.getByTitle(i18n.t('map.ruler.title'))).toBeEnabled()
+  }
+})
+
+it.each(['style.load', 'styledata', 'projectiontransition', 'terrain'])(
+  'closes area search and cancels pending results on an incompatible %s change',
+  async event => {
+    await renderPage({ withSearch: true })
+    map.emit('style.load')
+    const original = vi.mocked(apiClient).getMockImplementation()!
+    vi.mocked(apiClient).mockImplementation((path, options) =>
+      path === '/activities/map-search' ? new Promise(() => {}) : original(path, options),
+    )
+    fireEvent.click(searchButton())
+    await waitFor(() => expect(listings().length).toBeGreaterThan(0))
+    const request = listings().at(-1)!
+    if (event === 'terrain') map.getTerrain.mockReturnValue({ source: 'elevation' })
+    else map.getProjection.mockReturnValue({ type: 'globe' })
+    map.emit(event)
+    expect(request.signal.aborted).toBe(true)
+    expect(map.getCanvas()).toHaveFocus()
+    expect(screen.queryByRole('button', { name: i18n.t('map.tourSearch.close') })).toBeNull()
+    expect(searchButton()).toBeVisible()
+    expect(searchButton()).toBeDisabled()
+    expect(searchButton()).toHaveAttribute('title', i18n.t('map.tourSearch.unsupportedMap'))
+    expect(screen.getByTitle(i18n.t('map.ruler.title'))).toBeEnabled()
+    map.getTerrain.mockReturnValue(null)
+    map.getProjection.mockReturnValue({ type: 'mercator' })
+    map.emit(event)
+    vi.mocked(apiClient).mockImplementation(original)
+    expect(searchButton()).toBeEnabled()
+    fireEvent.click(searchButton())
+    await screen.findByText('first trip')
+  },
+)
+
+it('keeps area search and its request through compatible style and terrain-source changes', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  const request = listings().at(-1)!
+  map.getProjection.mockReturnValue({ type: 'mercator' })
+  map.addSource('elevation', {})
+  map.addLayer({ id: 'hillshade' })
+  map.emit('style.load')
+  map.emit('styledata')
+  map.emit('terrain')
+  expect(exitSearch()).toBeVisible()
+  expect(request.signal.aborted).toBe(false)
+  expect(listings().at(-1)).toEqual(request)
+})
+
+it('rechecks the map projection when opening area search before a style event arrives', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  expect(searchButton()).toBeEnabled()
+  map.getProjection.mockReturnValue({ type: 'globe' })
+  fireEvent.click(searchButton())
+  expect(listings()).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: i18n.t('map.tourSearch.close') })).toBeNull()
 })
