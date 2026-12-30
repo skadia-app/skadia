@@ -5,6 +5,7 @@ import type { MapSearch, MapSearchItem, MapSearchPage } from '@/api/mapSearch'
 import { TrackPreviewRow } from '@/components/map/TrackPreviewRow'
 import { Spinner } from '@/components/ui/Spinner'
 import { defaultSportColor } from '@/lib/sportColors'
+import { isKeyboardActivation } from '../activation'
 import { ResultPreview } from './ResultPreview'
 import { EmptyResults, Incomplete, MatchSport, ResultProgress, ResultSummary } from './ResultSummary'
 import type { ResultView } from './TourSearchResults'
@@ -79,7 +80,7 @@ const ResultRow = memo(function ResultRow({
       onPointerLeave={actions.leave}
       onFocus={() => actions.focus(item)}
       onBlur={event => actions.blur(event.relatedTarget)}
-      onClick={event => actions.pin(item, event.detail === 0)}
+      onClick={event => actions.pin(item, isKeyboardActivation(event))}
     />
   )
 })

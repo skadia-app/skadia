@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { Map as MapLibreMap } from '@/lib/maplibre'
+import { drawingFixture } from './passages/drawingFixture'
 import { formatDistanceCompact } from '@/lib/units'
 import { TourSearchDrawing, type DrawingLabels } from './TourSearchDrawing'
 import type { DrawingControls } from './drawing'
@@ -22,45 +22,8 @@ afterEach(() => {
 })
 
 function setup(initial?: Selection) {
-  const listeners = new Map<string, Set<(e: object) => void>>()
-  const container = document.createElement('div')
-  const canvas = document.createElement('canvas')
-  canvas.tabIndex = 0
-  canvas.style.cursor = 'help'
-  canvas.getBoundingClientRect = () => new DOMRect(30, 40, 800, 600)
-  container.append(canvas)
-  document.body.append(container)
-  const camera = { lng: 179.9, lat: 10, zoom: 8, pitch: 0, bearing: 0, width: 800 }
-  const fitBounds = vi.fn()
-  const map = {
-    getCenter: () => camera,
-    getZoom: () => camera.zoom,
-    getPitch: () => camera.pitch,
-    getRoll: () => 0,
-    getBearing: () => camera.bearing,
-    getVerticalFieldOfView: () => 36.87,
-    getCanvas: () => canvas,
-    getCanvasContainer: () => container,
-    getContainer: () => ({ clientWidth: camera.width, clientHeight: 600 }),
-    project: () => ({ x: camera.width / 2, y: 300 }),
-    fitBounds,
-    on(name: string, handler: (e: object) => void) {
-      if (!listeners.has(name)) listeners.set(name, new Set())
-      listeners.get(name)!.add(handler)
-    },
-    off(name: string, handler: (e: object) => void) {
-      listeners.get(name)?.delete(handler)
-    },
-  } as unknown as MapLibreMap
-  const emit = (name: string, x = 0, y = 0, originalEvent: object = {}) => {
-    const e = {
-      point: { x, y },
-      originalEvent: { target: canvas, button: 0, ...originalEvent },
-      preventDefault: vi.fn(),
-    }
-    act(() => listeners.get(name)?.forEach(fn => fn(e)))
-    return e.preventDefault
-  }
+  const fixture = drawingFixture()
+  const { map } = fixture
   const committed = vi.fn<(s: Selection) => void>(),
     invalid = vi.fn(),
     status = vi.fn()
@@ -85,43 +48,8 @@ function setup(initial?: Selection) {
     </StrictMode>
   )
   const root = render(element())
-  const down = (x: number, y: number) => emit('mousedown', x, y)
-  const move = (x: number, y: number) => fireEvent.mouseMove(window, { buttons: 1, clientX: x + 30, clientY: y + 40 })
-  const up = (x: number, y: number) => fireEvent.mouseUp(window, { clientX: x + 30, clientY: y + 40 })
-  const tap = (x: number, y: number) => {
-    down(x, y)
-    up(x, y)
-  }
-  const finger = (x: number, y: number, identifier = 1) => ({ identifier, clientX: x + 30, clientY: y + 40 })
-  const touch = (...touches: object[]) => emit('touchstart', 0, 0, { touches })
-  const lift = (f: object) => fireEvent.touchEnd(canvas, { touches: [], changedTouches: [f] })
-  const key = (key: string, repeat = false) => fireEvent.keyDown(canvas, { key, repeat })
   const start = (mode: 'circle' | 'rectangle') => act(() => ref.current!.start(mode))
-  return {
-    container,
-    canvas,
-    root,
-    ref,
-    initialSelection,
-    element,
-    emit,
-    map,
-    camera,
-    fitBounds,
-    listeners,
-    committed,
-    invalid,
-    status,
-    down,
-    move,
-    up,
-    tap,
-    finger,
-    touch,
-    lift,
-    key,
-    start,
-  }
+  return { ...fixture, root, ref, initialSelection, element, committed, invalid, status, start }
 }
 
 it('commits only at release, using its actual position, then gives the rest of the map back', () => {

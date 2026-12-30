@@ -1,8 +1,6 @@
 import type { Map as MapLibreMap, PaddingOptions } from '@/lib/maplibre'
-import { TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
-import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 import { visibleHandles } from './outline'
-import { bindPointers, blocked } from './pointers'
+import { bindDrawingCanvas, bindPointers, blocked, nearestHandle } from './pointers'
 import { drawingView, fitSearchBounds, project, unproject, type XY, type View } from './projection'
 import {
   adjust,
@@ -42,22 +40,12 @@ export interface DrawingEvents {
 }
 
 function hitAt(view: View, selection: Selection | null, pixel: XY, touch: boolean) {
-  let nearest = touch ? TOUCH_RADIUS_PX : 10
-  let hit = null
-  if (selection)
-    for (const handle of visibleHandles(view, selection)) {
-      const d = Math.hypot(pixel.x - handle.pixel.x, pixel.y - handle.pixel.y)
-      if (d > nearest) continue
-      hit = handle
-      nearest = d
-    }
-  return hit
+  return selection && nearestHandle(visibleHandles(view, selection), pixel, touch)
 }
 
 export function attachDrawing(map: MapLibreMap, initial: Selection | null, events: DrawingEvents) {
   const canvas = map.getCanvas()
   const previousCursor = canvas.style.cursor
-  const controller = new AbortController()
   let selection = initial
   let view = drawingView(map)
   let draft: Draft | null = null
@@ -221,32 +209,16 @@ export function attachDrawing(map: MapLibreMap, initial: Selection | null, event
     view = next
     render()
   }
-  const { signal } = controller
-  canvas.classList.add('tour-search-active')
-  canvas.addEventListener(
-    'keydown',
-    e => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || blocked() || press || !draft) return
-      if (e.key.startsWith('Arrow')) {
-        crosshair = true
-        render()
-      } else if (e.key === 'Enter') {
-        e.preventDefault()
-        if (!e.repeat) confirmCenter()
-      }
+  const detachCanvas = bindDrawingCanvas(map, {
+    cameraMove,
+    cancel,
+    aiming: () => !press && !!draft,
+    showCenter() {
+      crosshair = true
+      render()
     },
-    { signal },
-  )
-  document.addEventListener(
-    'keydown',
-    e => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || hasOwnUndo(e.target) || blocked()) return
-      if (cancel()) e.preventDefault()
-    },
-    { signal, capture: true },
-  )
-  map.on('move', cameraMove)
-  map.on('resize', cameraMove)
+    confirmCenter,
+  })
   render()
 
   const controls: DrawingControls = {
@@ -272,12 +244,8 @@ export function attachDrawing(map: MapLibreMap, initial: Selection | null, event
   return {
     controls,
     detach() {
-      controller.abort()
       pointers.detach()
-      map.off('move', cameraMove)
-      map.off('resize', cameraMove)
-      canvas.classList.remove('tour-search-active')
-      canvas.style.cursor = previousCursor
+      detachCanvas()
     },
   }
 }

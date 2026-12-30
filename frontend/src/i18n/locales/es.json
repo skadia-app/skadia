@@ -1182,6 +1182,23 @@
       "only": "Solo {{value}}",
       "without": "Sin {{value}}",
       "invalidFilters": "Revisa estos filtros antes de buscar. {{values}}",
+      "controls": {
+        "place": "Coloca {{point}} en el mapa.",
+        "points": "Puntos {{number}}/{{max}}",
+        "add": "Añadir punto intermedio",
+        "clear": "Borrar todos los puntos",
+        "move": "Mover {{point}}",
+        "resize": "Cambiar el radio de {{point}} en el mapa",
+        "radius": "Radio de {{point}} en metros",
+        "apply": "Aplicar radio",
+        "up": "Subir el punto {{point}}",
+        "down": "Bajar el punto {{point}}",
+        "remove": "Eliminar el punto intermedio {{point}}",
+        "range": "Elige un radio de entre {{min}} y {{max}} m.",
+        "outside": "Coloca el punto en el mapa por debajo del horizonte.",
+        "overlap": "Los círculos de {{points}} se tocan o se solapan. Mueve los puntos o reduce los radios.",
+        "meters": "m"
+      },
       "results": {
         "title": "Salidas encontradas",
         "count_one": "{{number}} salida",

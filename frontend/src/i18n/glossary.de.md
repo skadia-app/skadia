@@ -64,3 +64,4 @@
 - Übrige Aufnahmen herauslösen — nur die Aufnahmen verlassen die Gruppe, die dort weder Ergebnis noch Quelle einer gemeinsamen Fusion sind.
 - Tourensuche — outing = Tour, match = Treffer, moving time = Bewegungszeit, elapsed time = verstrichene Zeit. find trips = Touren finden, map view = Ausschnitt, circle = Kreis, rectangle = Rechteck, show search area = Zum Suchgebiet.
 - Area-search map requirements — flache Karte (Mercator), 3D-Gelände.
+- Tourensuche — intermediate point = Zwischenpunkt, radius = Radius, control circle = Kontrollkreis.

@@ -1182,6 +1182,23 @@
       "only": "Nur {{value}}",
       "without": "Ohne {{value}}",
       "invalidFilters": "Prüfe diese Filter vor der Suche. {{values}}",
+      "controls": {
+        "place": "Setze {{point}} auf der Karte.",
+        "points": "Punkte {{number}}/{{max}}",
+        "add": "Zwischenpunkt hinzufügen",
+        "clear": "Alle Punkte entfernen",
+        "move": "{{point}} verschieben",
+        "resize": "Radius von {{point}} auf der Karte ändern",
+        "radius": "Radius von {{point}} in Metern",
+        "apply": "Radius übernehmen",
+        "up": "Punkt {{point}} nach oben verschieben",
+        "down": "Punkt {{point}} nach unten verschieben",
+        "remove": "Zwischenpunkt {{point}} entfernen",
+        "range": "Wähle einen Radius zwischen {{min}} und {{max}} m.",
+        "outside": "Setze den Punkt auf der Karte unterhalb des Horizonts.",
+        "overlap": "Die Kreise um {{points}} berühren oder überschneiden sich. Verschiebe die Punkte oder verkleinere die Radien.",
+        "meters": "m"
+      },
       "results": {
         "title": "Gefundene Touren",
         "count_one": "{{number}} Tour",

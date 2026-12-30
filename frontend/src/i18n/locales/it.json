@@ -1182,6 +1182,23 @@
       "only": "Solo {{value}}",
       "without": "Senza {{value}}",
       "invalidFilters": "Controlla questi filtri prima della ricerca. {{values}}",
+      "controls": {
+        "place": "Posiziona {{point}} sulla mappa.",
+        "points": "Punti {{number}}/{{max}}",
+        "add": "Aggiungi punto intermedio",
+        "clear": "Rimuovi tutti i punti",
+        "move": "Sposta {{point}}",
+        "resize": "Modifica il raggio di {{point}} sulla mappa",
+        "radius": "Raggio di {{point}} in metri",
+        "apply": "Applica raggio",
+        "up": "Sposta il punto {{point}} in alto",
+        "down": "Sposta il punto {{point}} in basso",
+        "remove": "Rimuovi il punto intermedio {{point}}",
+        "range": "Scegli un raggio tra {{min}} e {{max}} m.",
+        "outside": "Posiziona il punto sulla mappa sotto l’orizzonte.",
+        "overlap": "I cerchi attorno a {{points}} si toccano o si sovrappongono. Sposta i punti o riduci i raggi.",
+        "meters": "m"
+      },
       "results": {
         "title": "Uscite trovate",
         "count_one": "{{number}} uscita",

@@ -1182,6 +1182,23 @@
       "only": "Seulement {{value}}",
       "without": "Sans {{value}}",
       "invalidFilters": "Vérifie ces filtres avant la recherche. {{values}}",
+      "controls": {
+        "place": "Place {{point}} sur la carte.",
+        "points": "Points {{number}}/{{max}}",
+        "add": "Ajouter un point intermédiaire",
+        "clear": "Effacer tous les points",
+        "move": "Déplacer {{point}}",
+        "resize": "Modifier le rayon de {{point}} sur la carte",
+        "radius": "Rayon de {{point}} en mètres",
+        "apply": "Appliquer le rayon",
+        "up": "Monter le point {{point}}",
+        "down": "Descendre le point {{point}}",
+        "remove": "Supprimer le point intermédiaire {{point}}",
+        "range": "Choisis un rayon entre {{min}} et {{max}} m.",
+        "outside": "Place le point sur la carte sous l’horizon.",
+        "overlap": "Les cercles autour de {{points}} se touchent ou se chevauchent. Déplace les points ou réduis les rayons.",
+        "meters": "m"
+      },
       "results": {
         "title": "Sorties trouvées",
         "count_one": "{{number}} sortie",
