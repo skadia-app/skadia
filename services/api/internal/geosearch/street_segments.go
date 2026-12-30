@@ -24,8 +24,7 @@ type streetSegment struct {
 	result  Result
 	osmID   int64
 	lengthM float64
-	// box is the segment's bounding box in degrees.
-	box bbox
+	box     bbox
 	// near lists the returned segments of the same name and a lower osm_id
 	// within streetSegmentGapM.
 	near []int64
@@ -116,16 +115,9 @@ func streetGaps(segments []streetSegment, names map[string]bool) []streetGap {
 	return gaps
 }
 
-// collapseStreetSegments merges the segments of one street into one result.
-// A street is mapped as several ways; segments of the same name belong to one
-// street when they are connected by a chain of segments less than
-// streetSegmentGapM apart, so the same name in another town stays a separate
-// result. A chain stops growing where it would span more than
-// maxStreetExtentM, so one long chain of same-named streets through
-// neighbouring villages does not swallow all of them. The streets keep the
-// order of their first segment. A street takes position (the middle of its
-// longest segment, where the map shows its pin) and road type from its
-// longest segment, and the distance of its nearest segment to the reference
+// collapseStreetSegments produces one result per street in first-seen order.
+// The pin (the middle of the longest segment) and road type come from the
+// longest segment, but distance comes from the nearest segment to the reference
 // point; the pin can therefore lie farther away than the listed distance.
 func collapseStreetSegments(segments []streetSegment) []Result {
 	groups := groupStreetSegments(segments)
@@ -169,8 +161,9 @@ type streetGroups struct {
 	box []bbox
 }
 
-// groupStreetSegments joins the segments of each street by the rules of
-// collapseStreetSegments.
+// groupStreetSegments joins same-named segments connected by gaps below
+// streetSegmentGapM, keeping each group's bounding-box diagonal within
+// maxStreetExtentM.
 func groupStreetSegments(segments []streetSegment) streetGroups {
 	index := make(map[int64]int, len(segments))
 	for i, seg := range segments {
