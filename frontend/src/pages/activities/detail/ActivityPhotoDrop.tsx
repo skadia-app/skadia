@@ -18,7 +18,8 @@ export function useActivityPhotoDrop(activeActivityId: string) {
     if (dragCounter.current === 1) setIsDraggingPhotos(true)
   }, [])
 
-  const handleDragLeave = useCallback((_e: DragEvent) => {
+  const handleDragLeave = useCallback(() => {
+    if (dragCounter.current === 0) return
     dragCounter.current -= 1
     if (dragCounter.current === 0) setIsDraggingPhotos(false)
   }, [])

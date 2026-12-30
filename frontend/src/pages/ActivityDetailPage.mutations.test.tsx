@@ -615,6 +615,27 @@ describe('ActivityDetailPage', () => {
     expect(localStorage.getItem('skadia-hidden-modules-act-1')).toBeNull()
   })
 
+  it('shows the photo overlay after a non-file drag and keeps it visible across nested file drags', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], makeActivity())
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    const label = i18n.t('activityDetail.dropPhotos')
+    const linkDrag = { types: ['text/plain', 'text/uri-list'] }
+    fireEvent.dragEnter(window, { dataTransfer: linkDrag })
+    fireEvent.dragLeave(window, { dataTransfer: linkDrag })
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+
+    const fileDrag = { types: ['Files'], files: [new File(['image'], 'example.jpg', { type: 'image/jpeg' })] }
+    const child = screen.getByRole('button', { name: 'toggle lift exclusion' })
+    fireEvent.dragEnter(window, { dataTransfer: fileDrag })
+    expect(screen.getByText(label)).toBeInTheDocument()
+    fireEvent.dragEnter(child, { dataTransfer: fileDrag })
+    fireEvent.dragLeave(child)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    fireEvent.dragLeave(window)
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+  })
+
   it('uploads dropped photos once and clears the drop overlay after a nested handled drop', async () => {
     vi.mocked(uploadActivityPhoto).mockResolvedValue({ status: 'duplicate' })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
