@@ -15,7 +15,9 @@ import type {
   UserTaskSchedule,
 } from '@/api/tasks'
 import { getTaskLabel } from '@/lib/taskLabels'
-import AdminTasksSubTab, { dbJobRunStatus, isListedUserSchedule } from './AdminTasksSubTab'
+import AdminTasksSubTab from './AdminTasksSubTab'
+import { dbJobRunStatus } from './adminTasks/DbJobsSection'
+import { isListedUserSchedule } from './adminTasks/UserTasksPanel'
 
 const mocks = vi.hoisted(() => ({
   tasks: [] as unknown[],
@@ -879,6 +881,119 @@ describe('AdminTasksSubTab', () => {
     expect(
       screen.getByText(/Nur zur Ansicht: Diese Aufgaben plant und startet die Datenbank selbst/),
     ).toBeInTheDocument()
+  })
+
+  it('polls only the visible task lists while keeping the worker warning current', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      render(<AdminTasksSubTab />, { wrapper })
+      await screen.findByText('1 Instanz führt Aufgaben aus')
+      mocks.fetchTaskSchedules.mockClear()
+      mocks.fetchTaskRuns.mockClear()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('system')
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'system' }))
+
+      await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+      await screen.findByText('Keine Nutzer haben Aufgaben geplant.')
+      mocks.fetchTaskSchedules.mockClear()
+      mocks.fetchTaskRuns.mockClear()
+      mocks.workers = []
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('user')
+      expect(mocks.fetchTaskSchedules).not.toHaveBeenCalledWith('system')
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'user' }))
+      expect(mocks.fetchTaskRuns).not.toHaveBeenCalledWith(expect.objectContaining({ scope: 'system' }))
+      expect(await screen.findByText('Keine Instanz führt Aufgaben aus')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps system list controls and a requested run across tab switches', async () => {
+    mocks.runTaskScheduleNow.mockResolvedValueOnce({ status: 'requested' })
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: /Systemwartung \(2\)/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Systemwartung einblenden' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    expect(await screen.findByText('Lauf angefordert')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    expect(await screen.findByText('Keine Nutzer haben Aufgaben geplant.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'System-Aufgaben' }))
+
+    expect(screen.getByRole('checkbox', { name: 'Systemwartung einblenden' })).toBeChecked()
+    expect(screen.getByRole('button', { name: /Systemwartung \(2\)/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Lauf angefordert')).toBeInTheDocument()
+  })
+
+  it('keeps a requested user-run cancel across tab switches until the server catches up', async () => {
+    mocks.userRuns = [run({ id: 'user-run', task_key: 'activities.recompute', owner: userSched({}).owner })]
+    mocks.cancelTaskRun.mockResolvedValueOnce(undefined)
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Lauf abbrechen: Aktivitäten/ }))
+    expect(await screen.findByText('Abbruch angefordert')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'System-Aufgaben' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    expect(await screen.findByText('Abbruch angefordert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Lauf abbrechen: Aktivitäten/ })).toBeDisabled()
+  })
+
+  it('loads the next user history page without inheriting the system maintenance filter', async () => {
+    const page = Array.from({ length: 50 }, (_, i) =>
+      run({ id: `user-${i}`, task_key: 'activities.recompute', status: 'completed', owner: userSched({}).owner }),
+    )
+    mocks.fetchTaskRuns.mockImplementation(async (q: { scope: string; before?: string }) =>
+      q.scope === 'user' && !q.before ? page : [],
+    )
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Systemwartung einblenden' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Mehr laden' }))
+    await waitFor(() =>
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith({
+        scope: 'user',
+        limit: 50,
+        before: '2026-12-08T10:00:00Z,user-49',
+      }),
+    )
+    expect(screen.getAllByRole('rowheader', { name: 'Aktivitäten neu verarbeiten' })).toHaveLength(50)
+    expect(screen.queryByRole('button', { name: 'Mehr laden' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      status: 'skipped',
+      error: 'import_running',
+      code: null,
+      label: 'Übersprungen',
+      detail: 'Gerade läuft ein Import von Kartendaten.',
+    },
+    { status: 'failed', error: 'cancelled', code: 'cancelled', label: 'Abgebrochen', detail: null },
+    {
+      status: 'failed',
+      error: 'ordinary failure',
+      code: 'timeout',
+      label: 'Fehlgeschlagen',
+      detail: 'Zeitlimit überschritten',
+    },
+  ])('shows the same $label schedule outcome in both task lists', async ({ status, error, code, label, detail }) => {
+    const outcome = { last_status: status, last_error: error, last_message_code: code }
+    mocks.schedules = [sched(outcome)]
+    mocks.userSchedules = [userSched(outcome)]
+    render(<AdminTasksSubTab />, { wrapper })
+    const systemRow = (await screen.findByRole('rowheader', { name: /Kartendaten aktualisieren/ })).closest('tr')!
+    expect(within(systemRow).getByText(label)).toBeInTheDocument()
+    if (detail) expect(within(systemRow).getByText(detail)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    const userRow = (await screen.findByRole('rowheader', { name: 'Aktivitäten neu verarbeiten' })).closest('tr')!
+    expect(within(userRow).getByText(label)).toBeInTheDocument()
+    if (detail) expect(within(userRow).getByText(detail)).toBeInTheDocument()
   })
 
   it('explains an empty list of database jobs', async () => {
