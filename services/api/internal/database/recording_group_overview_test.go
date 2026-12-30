@@ -3,6 +3,8 @@ package database
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +125,7 @@ func TestRecordingGroupOverviewAccountAndTracks(t *testing.T) {
 		t.Fatalf("group order or count = %+v", page)
 	}
 	got := page.Groups[1]
-	if got.PrimaryActivityID != nil || len(got.Recordings) != 2 || got.Overlap != (RecordingGroupOverlap{PossiblePairs: 1}) {
+	if got.Separation.Action != "blocked" || got.PrimaryActivityID != nil || len(got.Recordings) != 2 || got.Overlap != (RecordingGroupOverlap{PossiblePairs: 1}) {
 		t.Fatalf("invalid member affected the group: %+v", got)
 	}
 	noGPS, parent := got.Recordings[0], got.Recordings[1]
@@ -241,4 +243,98 @@ func TestRecordingGroupOverviewShortTrack(t *testing.T) {
 	if err := json.Unmarshal([]byte(*track), &line); err != nil || len(line.Coordinates) != 3 || line.Coordinates[1][1] != 0.000043 {
 		t.Fatalf("short track lost detail: %s, %v", *track, err)
 	}
+}
+
+func TestRecordingSeparationBlocked(t *testing.T) {
+	for _, kind := range []string{"foreign", "cycle", "self", "outside cycle"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newRecordingFixture(t)
+			a, b, c := f.activity(1), f.activity(2), f.activity(3)
+			other := newRecordingFixture(t)
+			foreign := other.activity(4)
+			group := f.group(a, b, c)
+			link := func(result, source string) {
+				f.fuseKeepingMembers(FusionMembership{MergedID: result, SourceID: source, FieldKey: "gps"})
+			}
+			link(a, b)
+			switch kind {
+			case "foreign":
+				f.exec("INSERT INTO recording_group_members(group_id,activity_id) VALUES ($1,$2)", group, foreign)
+			case "cycle":
+				link(b, a)
+			case "self":
+				link(c, c)
+			case "outside cycle":
+				d := f.activity(5)
+				link(d, a)
+				link(d, d)
+			}
+			detail, err := f.db.GetRecordingGroupDetails(t.Context(), f.user, group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := f.overview(10, 0)
+			assertRecordingResponseOmits(t, detail, foreign, other.user)
+			assertRecordingResponseOmits(t, page, foreign, other.user)
+			for _, s := range []*RecordingSeparation{detail.Separation, page.Groups[0].Separation} {
+				if s == nil || s.Action != "blocked" || len(s.ReleaseIDs)+len(s.ConnectedIDs)+len(s.RevertResults) != 0 {
+					t.Fatalf("unsafe action: %+v", s)
+				}
+			}
+		})
+	}
+}
+
+func TestRecordingSeparation(t *testing.T) {
+	f, foreign := newRecordingFixture(t), newRecordingFixture(t)
+	source, inner, second, spare, external := f.activity(1), f.activity(2), f.activity(3), f.activity(4), f.activity(5)
+	g := f.group(inner, source, second, spare)
+	other := foreign.activity(6)
+	f.exec("UPDATE recording_group_members SET is_fused=true WHERE activity_id=$1", spare)
+	f.exec("UPDATE activities SET source='fusion' WHERE id=$1", spare)
+	f.exec("UPDATE activities SET title='Outer', title_is_manual=true,distance_m=3200 WHERE id=$1", external)
+	f.fuseKeepingMembers(FusionMembership{MergedID: other, SourceID: inner, FieldKey: "gps"}, FusionMembership{MergedID: spare, SourceID: other, FieldKey: "hr"})
+	foreign.fuseKeepingMembers(FusionMembership{MergedID: inner, SourceID: spare, FieldKey: "gps"})
+	check := func(action string, released, results []string) {
+		t.Helper()
+		detail, err := f.db.GetRecordingGroupDetails(t.Context(), f.user, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := f.db.GetRecordingGroupsForUser(t.Context(), f.user, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := f.overview(10, 0).Groups[0]
+		assertRecordingResponseOmits(t, detail, other, foreign.user)
+		assertRecordingResponseOmits(t, page, other, foreign.user)
+		if !reflect.DeepEqual(detail.Separation, page.Separation) || !reflect.DeepEqual(detail.Separation, list[0].Separation) {
+			t.Fatal("different group actions")
+		}
+		s := detail.Separation
+		slices.Sort(released)
+		var got []string
+		for _, result := range s.RevertResults {
+			got = append(got, result.ID)
+			if result.ID == external && (result.DisplayTitle == nil || *result.DisplayTitle != "Outer" || result.DistanceM == nil || *result.DistanceM != 3200) {
+				t.Errorf("outer result: %+v", result)
+			}
+		}
+		if s.Action != action || !slices.Equal(s.ReleaseIDs, released) || !slices.Equal(got, results) || len(s.ConnectedIDs) != len(detail.Members)-len(released) {
+			t.Fatalf("separation=%+v, want %s %v %v", s, action, released, results)
+		}
+	}
+	// A split part with an inherited flag and sources without their result are free.
+	f.fuseKeepingMembers(FusionMembership{MergedID: external, SourceID: source, FieldKey: "hr"}, FusionMembership{MergedID: external, SourceID: spare, FieldKey: "gps"})
+	check("dissolve", []string{source, inner, second, spare}, nil)
+	f.fuseKeepingMembers(FusionMembership{MergedID: inner, SourceID: source, FieldKey: "gps"}, FusionMembership{MergedID: inner, SourceID: source, FieldKey: "hr"})
+	check("release", []string{second, spare}, []string{inner})
+	f.fuseKeepingMembers(FusionMembership{MergedID: second, SourceID: source, FieldKey: "gps"})
+	check("release", []string{spare}, []string{inner, second})
+	f.fuseKeepingMembers(FusionMembership{MergedID: second, SourceID: inner, FieldKey: "hr"})
+	check("release", []string{spare}, []string{second})
+	f.fuseKeepingMembers(FusionMembership{MergedID: external, SourceID: second, FieldKey: "gps"})
+	check("release", []string{spare}, []string{external})
+	f.fuseKeepingMembers(FusionMembership{MergedID: second, SourceID: spare, FieldKey: "hr"})
+	check("revert", nil, []string{external})
 }

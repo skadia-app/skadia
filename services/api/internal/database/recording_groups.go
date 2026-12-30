@@ -54,7 +54,8 @@ type RecordingGroup struct {
 	Confirmed         bool      `json:"confirmed"`
 	// PrimaryChoice is the origin of PrimaryActivityID: PrimaryChoiceAuto,
 	// PrimaryChoiceUser or PrimaryChoiceLegacy.
-	PrimaryChoice string `json:"primary_choice"`
+	PrimaryChoice string               `json:"primary_choice"`
+	Separation    *RecordingSeparation `json:"separation,omitempty"`
 }
 
 type RecordingGroupSportTuple struct {
@@ -312,7 +313,7 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 // fusionSourceCountSQL counts the merged recordings that the activity `a` went
 // into, within the account that owns it. A recording with a count above zero
 // cannot be fused again.
-const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = a.user_id)`
+const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT fm.merged_id) FROM activity_fusion_memberships fm JOIN activities result ON result.id = fm.merged_id AND result.user_id = fm.user_id WHERE fm.source_id = a.id AND fm.user_id = a.user_id)`
 
 func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
@@ -388,6 +389,7 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 	// Collect into map keyed by group ID to merge member rows.
 	groupOrder := []string{}
 	groupMap := map[string]*RecordingGroupWithMembers{}
+	members := make(map[string][]string)
 
 	for rows.Next() {
 		var (
@@ -406,6 +408,7 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 				Members:        []RecordingGroupMemberDetail{},
 			}
 		}
+		members[g.ID] = append(members[g.ID], member.ActivityID)
 		groupMap[g.ID].Members = append(groupMap[g.ID].Members, member)
 	}
 	if err := rows.Err(); err != nil {
@@ -416,9 +419,18 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 	if err != nil {
 		return nil, err
 	}
+	separations, err := recordingSeparations(ctx, tx, userID, members)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]RecordingGroupWithMembers, 0, len(groupOrder))
 	for _, id := range groupOrder {
-		groupMap[id].SportQuestion = sports[id].question()
+		g := groupMap[id]
+		if g.PrimaryActivityID != nil && !slices.Contains(members[id], *g.PrimaryActivityID) {
+			g.PrimaryActivityID = nil
+		}
+		g.Separation = separations[id]
+		g.SportQuestion = sports[id].question()
 		result = append(result, *groupMap[id])
 	}
 	return result, nil

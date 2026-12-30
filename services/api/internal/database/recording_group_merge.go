@@ -102,6 +102,11 @@ func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, sour
 	if !visible {
 		return nil, ErrRecordingPrimaryHidden
 	}
+	fusions, err := loadRecordingFusions(ctx, tx, userID, members.ids)
+	if err != nil {
+		return nil, err
+	}
+	saved.Separation = fusions.separation(members.ids)
 	// A restore can start without the fusion lock while we are working.
 	return saved, CheckGroupRestoreTx(ctx, tx, userID)
 }
