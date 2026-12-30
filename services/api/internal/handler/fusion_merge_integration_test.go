@@ -169,7 +169,7 @@ func TestFusionMerge_WorkshopUsesEarliestStart(t *testing.T) {
 	setFusionTestWindows(t, db, at, late)
 	insertStreams(t, db, early, []model.StreamPoint{{Time: start, HeartRate: new(int16(115))}, {Time: at, HeartRate: new(int16(116))}})
 	insertStreams(t, db, late, []model.StreamPoint{{Time: at, PowerW: new(int16(135))}, {Time: at.Add(time.Second), PowerW: new(int16(140))}})
-	body, _ := json.Marshal(FusionMergeRequest{Sources: []string{early, late}, FieldMap: map[string]string{"hr": early, "power": late}, GearSource: &late})
+	body, _ := json.Marshal(FusionMergeRequest{GroupID: mergeTestGroup(t, db, owner, []string{early, late}), Sources: []string{early, late}, FieldMap: map[string]string{"hr": early, "power": late}, GearSource: &late})
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	r = r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, owner))

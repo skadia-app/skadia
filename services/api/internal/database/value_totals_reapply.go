@@ -253,9 +253,8 @@ func enqueueGroupValueRecheckTx(ctx context.Context, tx pgx.Tx, groupID string) 
 // EnqueueGroupPeersValueRecheckTx queues a re-check of the members of every
 // recording group that holds one of activityIDs, as tx sees them, and
 // returns their owners (for StartQueuedRecompute). Call it before a change
-// in tx takes activityIDs out of their groups (an ad-hoc fusion of group
-// members): the members that stay lose those siblings as group candidates,
-// and the ones that leave lose theirs.
+// in tx takes activityIDs out of their groups: the members that stay lose
+// those siblings as group candidates, and the ones that leave lose theirs.
 func EnqueueGroupPeersValueRecheckTx(ctx context.Context, tx pgx.Tx, activityIDs []string) ([]string, error) {
 	if len(activityIDs) == 0 {
 		return nil, nil

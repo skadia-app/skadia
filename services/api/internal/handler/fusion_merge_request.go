@@ -13,7 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 // Only verified recordings may supply metadata or stream fields. Keep their
@@ -24,15 +23,6 @@ type fusionMergeInput struct {
 	activities     map[string]*model.Activity
 	metadataSource *model.Activity
 	inheritedSport *database.FusionGroupSport
-}
-
-func (req FusionMergeRequest) hasGroup() bool {
-	return req.GroupID != nil && *req.GroupID != ""
-}
-
-// A group always supplies a sport, either explicitly or via its primary.
-func (req FusionMergeRequest) appliesSport() bool {
-	return req.Sport != nil || req.hasGroup()
 }
 
 func (req FusionMergeRequest) validateShape() error {
@@ -84,6 +74,10 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 	if !ok {
 		return nil, false
 	}
+	if req.GroupID == "" {
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "group_id is required: recordings are fused within a recording group", fusionCodeGroupRequired, r.URL.Path)
+		return nil, false
+	}
 	if err := req.validateShape(); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return nil, false
@@ -97,23 +91,16 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 		return nil, false
 	}
 
-	// Validate group_id if provided.
-	if req.hasGroup() {
-		group, err := h.DB.GetRecordingGroup(r.Context(), *req.GroupID)
-		if err != nil || group == nil {
-			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "recording group not found", fusionCodeSourceMissing, r.URL.Path)
-			return nil, false
-		}
-		if group.UserID != userID {
-			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not your recording group", r.URL.Path)
-			return nil, false
-		}
-		req.GroupID = &group.ID
-		if req.Sport != nil {
-			// A legacy client can still send this. It is not part of the choice or audit.
-			req.Sport.IsVirtual = nil
-		}
+	group, err := h.DB.GetRecordingGroup(r.Context(), req.GroupID)
+	if err != nil || group == nil {
+		httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "recording group not found", fusionCodeSourceMissing, r.URL.Path)
+		return nil, false
 	}
+	if group.UserID != userID {
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not your recording group", r.URL.Path)
+		return nil, false
+	}
+	req.GroupID = group.ID
 
 	return selectFusionSources(w, r, userID, req, activities)
 }
@@ -165,27 +152,15 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 	ctx := r.Context()
 	req, userID := m.req, m.userID
 
-	// Lock activities before touching gear, and lock any recording groups
+	// Lock activities before touching gear, and lock the recording group
 	// first because membership changes update their activity flags.
-	missing := "one or more source activities no longer exist"
-	busy := "a source recording group or activity is being updated; retry fusion"
-	var lockErr error
-	if req.hasGroup() {
-		missing = "recording group not found"
-		busy = "a recording group member is being updated; retry fusion"
-		lockErr = database.LockRecordingGroupForFusionTx(ctx, tx, userID, *req.GroupID)
-	} else {
-		lockErr = database.LockAdHocFusionSourcesTx(ctx, tx, userID, req.Sources, len(m.activities))
-	}
-	if lockErr != nil {
-		if errors.Is(lockErr, database.ErrNotFound) {
-			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", missing, fusionCodeSourceMissing, r.URL.Path)
-		} else if errors.Is(lockErr, database.ErrFusionSourceGroupChanged) {
-			writeFusionConflict(w, r, fusionCodeSourcesChanged, publicerr.Text(lockErr))
-		} else if dbErr, ok := errors.AsType[*pgconn.PgError](lockErr); ok && dbErr.Code == "55P03" {
-			writeFusionConflict(w, r, fusionCodeBusy, busy)
+	if err := database.LockRecordingGroupForFusionTx(ctx, tx, userID, req.GroupID); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "recording group not found", fusionCodeSourceMissing, r.URL.Path)
+		} else if dbErr, ok := errors.AsType[*pgconn.PgError](err); ok && dbErr.Code == "55P03" {
+			writeFusionConflict(w, r, fusionCodeBusy, "a recording group member is being updated; retry fusion")
 		} else {
-			slog.Error("fusion-merge: lock source activities failed", "error", lockErr)
+			slog.Error("fusion-merge: lock source activities failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
 		}
 		return false
@@ -231,26 +206,24 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// Group mode: every source must be a member of the given group. The group
-	// primary moves to the merged activity, and the post-commit group refresh
-	// relies on the sources belonging to that group.
-	if req.hasGroup() {
-		var allMembers bool
-		if err := tx.QueryRow(ctx,
-			`SELECT bool_and(rgm.activity_id IS NOT NULL)
-			   FROM unnest($2::uuid[]) AS src(id)
-			   LEFT JOIN recording_group_members rgm
-			     ON rgm.group_id = $1 AND rgm.activity_id = src.id`,
-			*req.GroupID, req.Sources,
-		).Scan(&allMembers); err != nil {
-			slog.Error("fusion-merge: group membership check failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "group membership check failed", r.URL.Path)
-			return false
-		}
-		if !allMembers {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "all sources must be members of the recording group", r.URL.Path)
-			return false
-		}
+	// Every source must be a member of the given group. The group primary
+	// moves to the merged activity, and the post-commit group refresh relies
+	// on the sources belonging to that group.
+	var allMembers bool
+	if err := tx.QueryRow(ctx,
+		`SELECT bool_and(rgm.activity_id IS NOT NULL)
+		   FROM unnest($2::uuid[]) AS src(id)
+		   LEFT JOIN recording_group_members rgm
+		     ON rgm.group_id = $1 AND rgm.activity_id = src.id`,
+		req.GroupID, req.Sources,
+	).Scan(&allMembers); err != nil {
+		slog.Error("fusion-merge: group membership check failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "group membership check failed", r.URL.Path)
+		return false
+	}
+	if !allMembers {
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "all sources must be members of the recording group", fusionCodeSourceNotMember, r.URL.Path)
+		return false
 	}
 
 	return true

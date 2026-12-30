@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,14 +35,21 @@ func TestFusionGroupPrimarySport(t *testing.T) {
 			e.exec(`UPDATE activities SET description='Timing source',avg_heart_rate=145,max_heart_rate=170,
                 moving_time_s=35,timer_time_s=50,sport_type=$2,is_virtual=$3,exclude_from_heatmap=$3 OR $4 WHERE id=$1`,
 				req.Sources[1], tc.sourceSport, tc.metadataVirtual, tc.excludeReal)
-			req.GroupID = new(mergeTestGroup(t, e.h.DB, e.userID, members))
+			req.GroupID = mergeTestGroup(t, e.h.DB, e.userID, members)
+			var id string
 			if tc.choose {
-				req.Sport = &FusionSportSelection{SportType: "running", IsIndoor: new(true), IsVirtual: new(!tc.metadataVirtual)}
+				req.Sport = &FusionSportSelection{SportType: "running", IsIndoor: new(true)}
 				req.TagsSource = &req.Sources[0]
+				// Older clients also send a virtual status with the choice.
+				body := strings.Replace(mustJSON(req), `"sport":{`, fmt.Sprintf(`"sport":{"is_virtual":%t,`, !tc.metadataVirtual), 1)
+				if !strings.Contains(body, "is_virtual") {
+					t.Fatal("request lacks the field of an older client")
+				}
+				id = e.interrupted(func() string { return e.startMergeBody(body, false) })
 			} else {
 				req.TagsMerge = true
+				id = e.merge(req)
 			}
-			id := e.merge(req)
 			if e.srCount(`SELECT count(*) FROM activities WHERE id=$1 AND sport_type='running' AND is_indoor AND
                 is_virtual=$2 AND exclude_from_heatmap=$3 AND description='Timing source' AND sport_type_is_manual
 				AND EXISTS (SELECT FROM recording_group_members WHERE activity_id=$1 AND sport_from_rule=$4
@@ -85,7 +93,7 @@ func TestFusionGroupQuestionAndRevert(t *testing.T) {
 		e.exec(`UPDATE activities SET sport_type='cycling',sub_type=CASE WHEN id=$1 THEN 'mountain' END
             WHERE id IN ($1,$2)`, req.Sources[0], primary)
 		group := mergeTestGroup(t, e.h.DB, e.userID, members)
-		req.GroupID = &group
+		req.GroupID = group
 		reconcile := func() {
 			t.Helper()
 			if err := e.h.DB.ReconcileRecordingSports(e.ctx, e.userID, group); err != nil {
@@ -135,7 +143,7 @@ func TestFusionGroupRereadsComparablePrimary(t *testing.T) {
 	req := e.request()
 	container, other := e.source(nil), e.source(nil)
 	e.exec(`UPDATE activities SET sport_type='multisport' WHERE id=$1`, container)
-	req.GroupID = new(mergeTestGroup(t, e.h.DB, e.userID, append([]string{container, other}, req.Sources...)))
+	req.GroupID = mergeTestGroup(t, e.h.DB, e.userID, append([]string{container, other}, req.Sources...))
 	rr := httptest.NewRecorder()
 	r := httptest.NewRequestWithContext(e.ctx, http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(mustJSON(req)))
 	input, ok := e.h.prepareFusionMerge(rr, r, e.userID)
@@ -162,7 +170,7 @@ func TestFusionGroupOnlyMultisportSources(t *testing.T) {
 	e := newFUEnv(t)
 	req := e.request()
 	e.exec(`UPDATE activities SET sport_type='multisport' WHERE id=ANY($1)`, req.Sources)
-	req.GroupID = new(mergeTestGroup(t, e.h.DB, e.userID, append([]string{e.source(nil)}, req.Sources...)))
+	req.GroupID = mergeTestGroup(t, e.h.DB, e.userID, append([]string{e.source(nil)}, req.Sources...))
 	rr := requestRecordingGroup(t, e.h.FusionMerge, e.userID, "", req)
 	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "choose a sport") {
 		t.Fatalf("missing choice: %d %s", rr.Code, rr.Body)
@@ -175,7 +183,7 @@ func TestFusionGroupKeepsArrivalQuestion(t *testing.T) {
 	e := newFUEnv(t)
 	req := e.request()
 	group := mergeTestGroup(t, e.h.DB, e.userID, req.Sources)
-	req.GroupID = &group
+	req.GroupID = group
 	if err := e.h.DB.ReconcileRecordingSports(e.ctx, e.userID, group); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +227,7 @@ func TestFusionGroupPrimaryProtection(t *testing.T) {
 			e.exec(`UPDATE activities SET sport_type='cycling',sport_type_is_manual=(id=$2 AND $3) WHERE id=ANY($1)`,
 				req.Sources, req.Sources[0], tc.manual)
 			group := mergeTestGroup(t, e.h.DB, e.userID, req.Sources)
-			req.GroupID = &group
+			req.GroupID = group
 			reconcile := func() {
 				t.Helper()
 				if err := e.h.DB.ReconcileRecordingSports(e.ctx, e.userID, group); err != nil {
@@ -263,7 +271,7 @@ func TestFusionGroupInheritsComparisonBeforeEdit(t *testing.T) {
 			primary := req.Sources[0]
 			e.exec(`UPDATE activities SET sport_type='cycling',is_electric=(id<>$2) WHERE id=ANY($1)`, req.Sources, primary)
 			group := mergeTestGroup(t, e.h.DB, e.userID, req.Sources)
-			req.GroupID = &group
+			req.GroupID = group
 			if err := e.h.DB.ReconcileRecordingSports(e.ctx, e.userID, group); err != nil {
 				t.Fatal(err)
 			}

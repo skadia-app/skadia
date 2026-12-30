@@ -166,7 +166,7 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 	return reverted, true
 }
 
-// Legacy sources use parent_id. A recording in group mode can have only
+// Legacy sources use parent_id. A source of a fusion within a group has only
 // memberships, with one entry per field. Restore each source just once.
 func fusionSourceIDsTx(ctx context.Context, tx pgx.Tx, userID, id string, memberships []database.FusionMembership) ([]string, error) {
 	rows, err := tx.Query(ctx,
@@ -199,7 +199,7 @@ func fusionSourceIDsTx(ctx context.Context, tx pgx.Tx, userID, id string, member
 
 // Log the underlying database errors here and return only the public detail.
 func restoreFusionLinksTx(ctx context.Context, tx pgx.Tx, userID, id string, sourceIDs []string) error {
-	// Older group-mode sources can still have a multisport parent. Only
+	// Older sources within a group can still have a multisport parent. Only
 	// clear links that point at the result being reverted.
 	if len(sourceIDs) > 0 {
 		if _, err := tx.Exec(ctx,

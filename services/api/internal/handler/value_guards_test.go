@@ -64,7 +64,7 @@ func TestSplitPending_RefusesWindowAndStreamEdits(t *testing.T) {
 	e.exec(`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'hiking', $3)`,
 		other, e.userID, rvtStart)
 	fuse := e.vgPost("/api/v1/fusion-merge", "/api/v1/fusion-merge", e.h.FusionMerge, map[string]any{
-		"sources": []string{id, other}, "field_map": map[string]string{"hr": other},
+		"group_id": mergeTestGroup(t, e.h.DB, e.userID, []string{id, other}), "sources": []string{id, other}, "field_map": map[string]string{"hr": other},
 	})
 	e.stsInProgress("fusion merge", fuse, at, acc.NewActivityID)
 	if n := e.vtrCount(`SELECT count(*) FROM activity_fusion_memberships WHERE source_id = ANY($1::uuid[])`, []string{id, other}); n != 0 {

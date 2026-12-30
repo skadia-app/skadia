@@ -71,7 +71,7 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 			t.Fatalf("stored load = %.0f, want %.0f", got, want)
 		}
 	}
-	body := fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{first, second}, FieldMap: map[string]string{"hr": first}})
+	body := fusionGearUsageJSON(t, FusionMergeRequest{GroupID: mergeTestGroup(t, db, user, []string{first, second}), Sources: []string{first, second}, FieldMap: map[string]string{"hr": first}})
 	interrupt := interruptFusionCleanup(t)
 	rr := request(h.FusionMerge, "/fusion-merge", "/fusion-merge", body, http.StatusCreated)
 	var merged fusionMergeResponse
@@ -117,6 +117,24 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 	}
 
 	request(h.RevertFusion, "/activities/{id}/revert-fusion", "/activities/"+merged.ID+"/revert-fusion", "", http.StatusNoContent)
+	var primaryLoad float64
+	if err := pool.QueryRow(ctx, `SELECT a.computed_tss FROM activities a JOIN recording_groups rg ON rg.primary_activity_id=a.id WHERE rg.user_id=$1`, user).Scan(&primaryLoad); err != nil || (primaryLoad != 40 && primaryLoad != 60) {
+		t.Fatalf("remaining primary load %v: %v", primaryLoad, err)
+	}
+	refreshed(primaryLoad)
+	// Older results without a group restore both recordings to the totals.
+	group, err := db.GetRecordingGroupForActivity(ctx, first)
+	if err != nil || group == nil {
+		t.Fatalf("missing recording group: %v", err)
+	}
+	if err := db.DissolveRecordingGroup(ctx, user, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	refreshed(100)
+	legacy := insertFusionGearUsageActivity(t, db, user)
+	seedLegacyFusion(t, db, user, legacy, first, second)
+	refreshed(0)
+	request(h.RevertFusion, "/activities/{id}/revert-fusion", "/activities/"+legacy+"/revert-fusion", "", http.StatusNoContent)
 	refreshed(100)
 	if len(invalidator.CallsCopy()) == 0 {
 		t.Error("dependent analytics were not invalidated")

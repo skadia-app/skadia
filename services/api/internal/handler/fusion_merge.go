@@ -45,7 +45,7 @@ type FusionMergeRequest struct {
 	TagsSource      *string               `json:"tags_source,omitempty"`
 	GearSource      *string               `json:"gear_source,omitempty"`
 	FitLevel        bool                  `json:"fit_level"`
-	GroupID         *string               `json:"group_id,omitempty"` // if fusing from a recording group
+	GroupID         string                `json:"group_id"` // recording group of all sources, required
 }
 
 type FusionSportSelection struct {
@@ -53,7 +53,6 @@ type FusionSportSelection struct {
 	SubType    string `json:"sub_type,omitempty"`
 	IsElectric *bool  `json:"is_electric,omitempty"`
 	IsIndoor   *bool  `json:"is_indoor,omitempty"`
-	IsVirtual  *bool  `json:"is_virtual,omitempty"`
 }
 
 // FusionMerge implements the unified-timeline merge without a target activity.
@@ -120,7 +119,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// After the sport selection: it may lift an exclusion.
-	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.appliesSport()); err != nil {
+	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids); err != nil {
 		writeFusionTxError(w, r, err, "failed to apply display settings")
 		return
 	}
@@ -144,12 +143,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	mergeWarnings = append(earlyWarnings, mergeWarnings...)
 
-	if err := input.hideFusionSourcesTx(ctx, tx, merged.ID); err != nil {
-		writeFusionTxError(w, r, err, "hide sources failed: "+publicerr.Text(err))
-		return
-	}
-	startRecompute, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
-	if err != nil {
+	if err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID); err != nil {
 		writeFusionTxError(w, r, err, publicerr.Text(err))
 		return
 	}
@@ -159,7 +153,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	unlock()
-	mergeWarnings = h.finishCommittedFusion(ctx, fp, totalsChange, startRecompute, mergeWarnings)
+	mergeWarnings = h.finishCommittedFusion(ctx, fp, totalsChange, mergeWarnings)
 
 	slog.Info("fusion-merge: completed", "new_id", merged.ID, "sources", req.Sources)
 	httputil.WriteJSON(w, http.StatusCreated, fusionMergeResponse{
@@ -180,14 +174,12 @@ func writeFusionTxError(w http.ResponseWriter, r *http.Request, err error, messa
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", message, r.URL.Path)
 }
 
-// Pin sport tags before the fusion lock for a group or an explicit choice.
+// Pin sport tags before the fusion lock: the result takes a sport either way.
 func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Request, tx pgx.Tx, ids []string) (*fusionMergeInput, bool) {
 	ctx, req, userID := r.Context(), input.req, input.userID
-	if req.appliesSport() {
-		if err := database.LockSportChoiceTx(ctx, tx, userID); err != nil {
-			writeFusionTxError(w, r, err, "failed to lock sport choice")
-			return nil, false
-		}
+	if err := database.LockSportChoiceTx(ctx, tx, userID); err != nil {
+		writeFusionTxError(w, r, err, "failed to lock sport choice")
+		return nil, false
 	}
 	lockAcquired, err := database.TryFusionLockTx(ctx, tx, userID)
 	if err != nil {
@@ -225,10 +217,10 @@ func (input *fusionMergeInput) lockSourcesTx(w http.ResponseWriter, r *http.Requ
 		return nil, false
 	}
 	locked, ok := selectFusionSources(w, r, userID, req, acts)
-	if !ok || !req.hasGroup() || req.Sport != nil {
+	if !ok || req.Sport != nil {
 		return locked, ok
 	}
-	locked.inheritedSport, err = database.PrimaryRecordingSportTx(ctx, tx, userID, *req.GroupID)
+	locked.inheritedSport, err = database.PrimaryRecordingSportTx(ctx, tx, userID, req.GroupID)
 	if err != nil {
 		writeFusionTxError(w, r, err, "failed to read the primary recording sport")
 		return nil, false
@@ -246,15 +238,13 @@ func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx 
 	if gpsSourceID == "fuse" {
 		gpsSourceID = ""
 	}
-	if req.appliesSport() {
-		queued, err := database.ApplyFusionSportTx(ctx, tx, input.metadataSource, merged.ID, mergedTotals)
-		if err != nil {
-			writeFusionTxError(w, r, err, "failed to apply sport to merged recording")
-			return database.TotalsChange{}, false
-		}
-		if queued {
-			fp.sportChanged = append(fp.sportChanged, merged.ID)
-		}
+	queued, err := database.ApplyFusionSportTx(ctx, tx, input.metadataSource, merged.ID, mergedTotals)
+	if err != nil {
+		writeFusionTxError(w, r, err, "failed to apply sport to merged recording")
+		return database.TotalsChange{}, false
+	}
+	if queued {
+		fp.sportChanged = append(fp.sportChanged, merged.ID)
 	}
 	totalsChange, err := h.applyFusionTotals(ctx, tx, merged.ID, gpsSourceID, mergedTotals)
 	if err != nil {
@@ -267,12 +257,7 @@ func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx 
 		writeFusionTxError(w, r, err, "failed to queue the recompute")
 		return database.TotalsChange{}, false
 	}
-	if req.hasGroup() {
-		err = database.FinishGroupSportTx(ctx, tx, userID)
-	} else if req.Sport != nil {
-		err = database.CheckGroupRestoreTx(ctx, tx, userID)
-	}
-	if err != nil {
+	if err := database.FinishGroupSportTx(ctx, tx, userID); err != nil {
 		writeFusionTxError(w, r, err, "failed to check restore before sport choice")
 		return database.TotalsChange{}, false
 	}
@@ -283,7 +268,7 @@ func (h *Handler) commitFusionResult(w http.ResponseWriter, r *http.Request, tx 
 	return totalsChange, true
 }
 
-func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizeParams, totalsChange database.TotalsChange, startRecompute bool, mergeWarnings []fusionWarning) []fusionWarning {
+func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizeParams, totalsChange database.TotalsChange, mergeWarnings []fusionWarning) []fusionWarning {
 	userID, merged := fp.userID, fp.merged
 	if fp.fitLevel {
 		// Keep attachment independent of HTTP cancellation after commit, but
@@ -310,9 +295,7 @@ func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizePa
 	}
 	cancelGearRefresh()
 
-	if startRecompute {
-		h.DB.StartQueuedRecompute(ctx, userID)
-	}
+	h.DB.StartQueuedRecompute(ctx, userID)
 
 	// After commit, the supervisor owns cleanup independently of the request.
 	shutdown.Go(fusionCleanupTask(merged.ID), func(bgCtx context.Context) {

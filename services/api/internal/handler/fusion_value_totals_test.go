@@ -44,6 +44,7 @@ func (e *wtEnv) fvHRSource() string {
 func (e *wtEnv) fuse(gpsSource, hrSource string) string {
 	e.t.Helper()
 	body := mustJSON(FusionMergeRequest{
+		GroupID:  e.fvGroup(gpsSource, hrSource),
 		Sources:  []string{gpsSource, hrSource},
 		FieldMap: map[string]string{"gps": gpsSource, "hr": hrSource},
 	})
@@ -247,7 +248,7 @@ func (e *wtEnv) fvWaitSourceUnavailable(id string) {
 	}
 }
 
-func TestFusionMerge_GroupModeRechecksOtherMembers(t *testing.T) {
+func TestFusionMerge_RechecksOtherMembers(t *testing.T) {
 	e := newWTEnv(t)
 	gpsSrc := e.activity()
 	hrSrc := e.fvHRSource()
@@ -265,7 +266,7 @@ func TestFusionMerge_GroupModeRechecksOtherMembers(t *testing.T) {
 	body := mustJSON(FusionMergeRequest{
 		Sources:  []string{gpsSrc, hrSrc},
 		FieldMap: map[string]string{"gps": gpsSrc, "hr": hrSrc},
-		GroupID:  &gid,
+		GroupID:  gid,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/fusion-merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -396,25 +397,27 @@ func TestFusionMergeMultisportRoundTrip(t *testing.T) {
 				}
 			}
 			checkLegs()
+			var groupID string
 			if mode == "direct" {
 				var second string
 				if err := e.pool.QueryRow(e.ctx, `INSERT INTO activities (user_id, sport_type, started_at)
 					VALUES ($1, 'multisport', $2) RETURNING id`, e.user, wtStart.Add(time.Second)).Scan(&second); err != nil {
 					t.Fatal(err)
 				}
-				containers := FusionMergeRequest{Sources: []string{parent, second}, FieldMap: map[string]string{"gps": parent}}
+				groupID = mergeTestGroup(t, e.db, e.user, []string{hr, parent, second})
+				containers := FusionMergeRequest{GroupID: groupID, Sources: []string{parent, second}, FieldMap: map[string]string{"gps": parent}}
 				call(http.MethodPost, "/merge", mustJSON(containers), http.StatusBadRequest)
 				containers.Sport = &FusionSportSelection{SportType: "multisport"}
 				call(http.MethodPost, "/merge", mustJSON(containers), http.StatusBadRequest)
 			}
-			req := FusionMergeRequest{Sources: []string{hr, parent}, FieldMap: map[string]string{"gps": parent, "hr": hr}}
+			req := FusionMergeRequest{GroupID: groupID, Sources: []string{hr, parent}, FieldMap: map[string]string{"gps": parent, "hr": hr}}
 			child := multi.Children[0].ActivityID
 			if mode == "stitched-group" {
 				// A competing GPS sample on the second leg must not displace
 				// the preferred recording when its first leg ends.
 				other := e.activityWith(wtPoints()[60:62])
 				req.Sources = []string{other, hr, parent}
-				req.GroupID = new(e.fvGroup(parent, hr, other))
+				req.GroupID = e.fvGroup(parent, hr, other)
 				req.FieldMap["gps"] = "fuse"
 				req.GPSFusionConfig = &GPSFusionConfig{PrimarySource: parent, ExtendTrack: true}
 				req.Sport = &FusionSportSelection{SportType: "running"}

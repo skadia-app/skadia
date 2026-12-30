@@ -147,8 +147,8 @@ func TestFusionMerge_EditingMergedActivityPreservesSourceSidecar(t *testing.T) {
 
 	// Merge srcA and srcB through the HTTP endpoint.
 	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":"fuse","hr":%q,"power":%q},"tags_merge":false}`,
-		srcA, srcB, srcA, srcB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"gps":"fuse","hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, f.h.DB, f.userID, []string{srcA, srcB}), srcA, srcB, srcA, srcB,
 	)
 	mergeReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(reqBody))
 	mergeReq.Header.Set("Content-Type", "application/json")

@@ -181,7 +181,7 @@ func TestRunCliqueIntegration_JoinKeepsUserAndLegacyPrimary(t *testing.T) {
 
 // A fusion into a group with an automatic primary makes the fused recording
 // the primary as a user choice.
-func TestFusionMerge_GroupMode_PrimaryIsUserChoice(t *testing.T) {
+func TestFusionMerge_PrimaryIsUserChoice(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}

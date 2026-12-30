@@ -1,7 +1,7 @@
 package handler
 
 // recording_groups_test.go — Integration tests for AddGroupMember and
-// group-mode FusionMerge.
+// FusionMerge within a group.
 //
 // Requires TEST_DATABASE_URL to be set; the whole suite is skipped otherwise.
 //
@@ -9,7 +9,7 @@ package handler
 //   - TestAddGroupMember_HappyPath           — POST with valid group + activity → 200 OK, member added
 //   - TestAddGroupMember_OwnershipDenied      — group belongs to different user → 403
 //   - TestAddGroupMember_Idempotent           — adding same activity twice → 200 OK both times
-//   - TestFusionMerge_GroupMode_Preserves2MemberGroup — group-mode fusion must not dissolve the group (R3-2)
+//   - TestFusionMerge_Preserves2MemberGroup — a fusion must not dissolve the group (R3-2)
 //   - TestAddGroupMember_RejectsFusionSource  — fusion-source activities must be rejected 400 (R3-3)
 
 import (
@@ -308,9 +308,9 @@ func TestAddGroupMember_Idempotent(t *testing.T) {
 	}
 }
 
-// ─── R3-2: group-mode fusion must not dissolve the recording_group ──────────
+// ─── R3-2: a fusion must not dissolve the recording_group ──────────
 
-// TestFusionMerge_GroupMode_Preserves2MemberGroup verifies the R3-2 fix:
+// TestFusionMerge_Preserves2MemberGroup verifies the R3-2 fix:
 //   - A 2-member group {A, B} exists.
 //   - FusionMerge is called with group_id = G, sources = [A, B].
 //   - After the merge: 201, the merged activity C exists, and group G still
@@ -321,7 +321,7 @@ func TestAddGroupMember_Idempotent(t *testing.T) {
 // during the TX, causing the deferred sync to dissolve the group at commit.
 // The post-commit AddRecordingGroupMemberFused then hit an FK violation
 // (non-fatal), leaving the merge without group context.
-func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
+func TestFusionMerge_Preserves2MemberGroup(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -337,7 +337,7 @@ func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
 	}
 	groupID := group.ID
 
-	// Perform the group-mode FusionMerge: sources=[A,B], group_id=G.
+	// Perform the FusionMerge: sources=[A,B], group_id=G.
 	reqBody := fmt.Sprintf(
 		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false,"group_id":%q}`,
 		actA, actB, actA, groupID,
@@ -374,7 +374,7 @@ func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
 		t.Fatalf("GetRecordingGroup after fusion: %v", err)
 	}
 	if reloadedGroup == nil {
-		t.Fatal("R3-2: recording_group was dissolved by group-mode fusion — expected it to survive")
+		t.Fatal("R3-2: recording_group was dissolved by the fusion — expected it to survive")
 	}
 
 	// ── Assert: primary_activity_id = C (merged) ─────────────────────────────
@@ -462,15 +462,15 @@ func TestAddGroupMember_RejectsFusionSource(t *testing.T) {
 
 // ─── R4-6: 3-member-group coverage ──────────────────────────────────────────
 
-// TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset verifies that
-// group-mode fusion with a 3-member group {A, B, C} and a subset merge {A, B}
+// TestFusionMerge_Preserves3MemberGroup_MergeSubset verifies that
+// a fusion within a 3-member group {A, B, C} and a subset merge {A, B}
 // correctly extends the group rather than dissolving it.
 //
 //   - Group G = {A (primary), B, C}
 //   - FusionMerge sources=[A, B], group_id=G → creates D
 //   - After commit: G = {A, B, C, D(is_fused=true)}, primary=D
 //   - A, B, C must have is_group_secondary=TRUE (set by trg_group_primary_sync)
-func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
+func TestFusionMerge_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -519,7 +519,7 @@ func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 		t.Fatalf("GetRecordingGroup after fusion: %v", err)
 	}
 	if reloadedGroup == nil {
-		t.Fatal("R4-6: 3-member group was dissolved by group-mode fusion — expected it to survive")
+		t.Fatal("R4-6: 3-member group was dissolved by the fusion — expected it to survive")
 	}
 
 	// primary_activity_id must be the merged activity D.
@@ -562,7 +562,7 @@ func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 			t.Fatalf("R4-6: scan is_group_secondary for %s: %v", id, err)
 		}
 		if !isSecondary {
-			t.Errorf("R4-6: activity %s should have is_group_secondary=TRUE after group-mode merge", id)
+			t.Errorf("R4-6: activity %s should have is_group_secondary=TRUE after the merge", id)
 		}
 	}
 

@@ -199,7 +199,7 @@ func TestRunCliqueIntegration_RefreshesGearAndHeatmapOfSecondaries(t *testing.T)
 	}
 }
 
-func TestFusionMerge_GroupMode_RefreshesDemotedPrimaryGear(t *testing.T) {
+func TestFusionMerge_RefreshesDemotedPrimaryGear(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -366,7 +366,7 @@ func TestLegacyFusion_RestoresRemainingGroupMember(t *testing.T) {
 	}
 }
 
-func TestFusionMerge_GroupMode_RejectsNonMemberSource(t *testing.T) {
+func TestFusionMerge_RejectsNonMemberSource(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -388,12 +388,12 @@ func TestFusionMerge_GroupMode_RejectsNonMemberSource(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h := &Handler{DB: db}
 	h.FusionMerge(rr, httpReq)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("FusionMerge with non-member source: expected 400, got %d — body: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusBadRequest || problemCode(t, rr) != "fusion_source_not_member" {
+		t.Fatalf("FusionMerge with non-member source: expected 400 fusion_source_not_member, got %d — body: %s", rr.Code, rr.Body.String())
 	}
 }
 
-func TestRevertFusion_GroupMode_RestoresNewPrimary(t *testing.T) {
+func TestRevertFusion_RestoresNewPrimary(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}

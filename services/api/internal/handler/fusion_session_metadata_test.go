@@ -202,7 +202,7 @@ func TestFusionFITSessionMetadataSurvivesMetricsReplay(t *testing.T) {
 					}
 				}
 			}
-			req := FusionMergeRequest{Sources: []string{a, b}, FieldMap: map[string]string{"hr": a, "power": b, "altitude": a}, FitLevel: true}
+			req := FusionMergeRequest{GroupID: mergeTestGroup(t, f.h.DB, f.userID, []string{a, b}), Sources: []string{a, b}, FieldMap: map[string]string{"hr": a, "power": b, "altitude": a}, FitLevel: true}
 			r := httptest.NewRequestWithContext(withUserAndAdmin(ctx, f.userID, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(mustJSON(req)))
 			r.Header.Set("Content-Type", "application/json")
 			rr := httptest.NewRecorder()

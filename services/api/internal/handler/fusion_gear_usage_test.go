@@ -174,7 +174,7 @@ func TestFusionMergeKeepsSecondaryGear(t *testing.T) {
 			}
 			rr := httptest.NewRecorder()
 			h.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false), http.MethodPost, "/api/v1/fusion-merge",
-				strings.NewReader(fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{first, second, third}, FieldMap: map[string]string{"hr": second}, GearSource: &first}))))
+				strings.NewReader(fusionGearUsageJSON(t, FusionMergeRequest{GroupID: mergeTestGroup(t, h.DB, user, []string{first, second, third}), Sources: []string{first, second, third}, FieldMap: map[string]string{"hr": second}, GearSource: &first}))))
 			var response fusionMergeResponse
 			if rr.Code != http.StatusCreated || json.Unmarshal(rr.Body.Bytes(), &response) != nil {
 				t.Fatalf("merge: %d %s", rr.Code, rr.Body)
@@ -334,7 +334,7 @@ func TestFusionGearUsageAndRevert(t *testing.T) {
 			rr := httptest.NewRecorder()
 			if choice == "canceled_after_commit" {
 				group := mergeTestGroup(t, h.DB, user, sources)
-				body := fusionGearUsageJSON(t, FusionMergeRequest{GroupID: &group, Sources: sources, FieldMap: map[string]string{"hr": meta}})
+				body := fusionGearUsageJSON(t, FusionMergeRequest{GroupID: group, Sources: sources, FieldMap: map[string]string{"hr": meta}})
 				mergeCtx, cancel := context.WithCancel(ctx)
 				defer cancel()
 				mergeHandler := &Handler{DB: h.DB}
@@ -617,7 +617,7 @@ func TestDeleteLegacyFusionSourceParentRefreshesRetainedLegGear(t *testing.T) {
 }
 
 // Metadata gear must be counted once, not once for each retained recording.
-func TestFusionMerge_AdHocMetadataGearCount(t *testing.T) {
+func TestFusionMerge_MetadataGearCount(t *testing.T) {
 	pool := fusionGearUsageTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}
 	for _, explicit := range []bool{false, true} {
@@ -640,7 +640,7 @@ func TestFusionMerge_AdHocMetadataGearCount(t *testing.T) {
 			if explicit {
 				source = &meta
 			}
-			body := fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{meta, other}, FieldMap: map[string]string{"hr": meta}, GearSource: source})
+			body := fusionGearUsageJSON(t, FusionMergeRequest{GroupID: mergeTestGroup(t, h.DB, user, []string{meta, other}), Sources: []string{meta, other}, FieldMap: map[string]string{"hr": meta}, GearSource: source})
 			rr := httptest.NewRecorder()
 			h.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body)))
 			if rr.Code != http.StatusCreated {

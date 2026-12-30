@@ -127,6 +127,7 @@ func TestFusionMerge_ElevationFromStreams_UpDown100m(t *testing.T) {
 	// Fusion via HTTP-Handler; altitude field mapped to actA.
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA},
 	})
@@ -188,6 +189,7 @@ func TestFusionMerge_ElevationConstantAltitude(t *testing.T) {
 
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA},
 	})
@@ -250,6 +252,7 @@ func TestFusionMerge_ElevationSparseAltitude(t *testing.T) {
 
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"hr": actA},
 	})
@@ -313,6 +316,7 @@ func TestFusionMerge_ElevationSkipsNullGapsAndComputesOverNonNull(t *testing.T) 
 
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA},
 	})
@@ -440,6 +444,7 @@ func TestFusionMerge_ElevationTimeGapExcluded(t *testing.T) {
 
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA},
 	})
@@ -510,6 +515,7 @@ func TestFusionMerge_ElevationTimeGap60sIncluded(t *testing.T) {
 
 	h := &Handler{DB: db}
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA},
 	})
@@ -600,6 +606,7 @@ func TestFusionMerge_AggregateFailureSkipsElevation(t *testing.T) {
 	}
 
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"altitude": actA, "hr": actB},
 	})

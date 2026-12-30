@@ -28,11 +28,12 @@ func fusionWarningMessages(warnings []fusionWarning) []string {
 // workshop_busy and one that waits for a split split_in_progress, as every
 // other write does.
 const (
-	fusionCodeBusy           = "fusion_busy"
-	fusionCodeSourcesChanged = "fusion_sources_changed"
-	fusionCodeSourceMissing  = "fusion_source_missing"
-	fusionCodeAlreadyMerged  = "fusion_already_merged"
-	fusionCodeSourceIsLeg    = "fusion_source_is_leg"
+	fusionCodeBusy            = "fusion_busy"
+	fusionCodeGroupRequired   = "fusion_group_required"
+	fusionCodeSourceMissing   = "fusion_source_missing"
+	fusionCodeSourceNotMember = "fusion_source_not_member"
+	fusionCodeAlreadyMerged   = "fusion_already_merged"
+	fusionCodeSourceIsLeg     = "fusion_source_is_leg"
 )
 
 func writeFusionConflict(w http.ResponseWriter, r *http.Request, code, detail string) {

@@ -104,8 +104,8 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 	// Fuse A + B → merged M via FusionMerge.
 	h := &Handler{DB: db}
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB}), actA, actB, actA, actB,
 	)
 	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
 		strings.NewReader(reqBodyStr))

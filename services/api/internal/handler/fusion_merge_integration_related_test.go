@@ -160,7 +160,6 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 	}
 
 	// Photos are reassigned (UPDATE activity_id) from sources to merged.
-	// Sources lose their direct photo link — they are hidden after merge anyway (parent_id set).
 	if got := countRows(t, "activity_photos", actA); got != 0 {
 		t.Errorf("source A photos after merge: want 0 (reassigned to merged), got %d", got)
 	}
@@ -291,8 +290,8 @@ func TestCopyRelatedTablesUnionPartialFailureRollsBack(t *testing.T) {
 
 	// Build the request body used for both the failing and the clean attempt.
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB}), actA, actB, actA, actB,
 	)
 	doFusion := func(h *Handler) *httptest.ResponseRecorder {
 		t.Helper()

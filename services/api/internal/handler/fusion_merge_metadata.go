@@ -460,9 +460,10 @@ func (m *fusionMergeInput) applySport(ctx context.Context, tx pgx.Tx, db *databa
 	return applyFusionSportSelection(ctx, tx, db, mergedID, m.req.Sport, m.req.GroupID)
 }
 
-// applyFusionSportSelection applies an explicit choice to the result and,
-// in group mode, its peers. It returns the IDs queued for refresh.
-func applyFusionSportSelection(ctx context.Context, q database.Querier, db *database.DB, mergedID string, selection *FusionSportSelection, groupID *string) ([]string, error) {
+// applyFusionSportSelection applies an explicit choice to the result and the
+// recordings of its group. It returns the IDs queued for refresh. The choice
+// does not include the virtual status, which belongs to each recording.
+func applyFusionSportSelection(ctx context.Context, tx pgx.Tx, db *database.DB, mergedID string, selection *FusionSportSelection, groupID string) ([]string, error) {
 	if selection == nil {
 		return nil, nil
 	}
@@ -481,37 +482,27 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 	if tuple.SubType != "" {
 		chosen.SubType = &tuple.SubType
 	}
-	group := groupID != nil && *groupID != ""
-	if !group {
-		chosen.IsVirtual = new(boolFromSelection(selection.IsVirtual, nil, false))
-	}
-	if err := writeFusionSport(ctx, q, mergedID, chosen); err != nil || !group {
+	if err := writeFusionSport(ctx, tx, mergedID, chosen); err != nil {
 		return nil, err
 	}
-	tx, ok := q.(pgx.Tx)
-	if !ok {
-		return nil, fmt.Errorf("recording group sport sync requires transaction")
-	}
-	return db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, chosen)
+	return db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, chosen)
 }
 
-// Keep the merged sport on reprocessing. In group mode the membership
-// records whether it is still open to refinement. A nil virtual flag
-// retains the metadata source's status and exclusion.
-func writeFusionSport(ctx context.Context, q database.Querier, mergedID string, s database.RecordingGroupSportTuple) error {
-	_, err := q.Exec(ctx, `
+// Keep the merged sport on reprocessing. The group membership records whether
+// it is still open to refinement. The virtual status and its exclusion stay as
+// copied from the metadata source.
+func writeFusionSport(ctx context.Context, tx pgx.Tx, mergedID string, s database.RecordingGroupSportTuple) error {
+	_, err := tx.Exec(ctx, `
 		UPDATE activities
 		SET sport_type = $2,
 		    sub_type = $3,
 		    is_electric = $4,
 		    is_indoor = $5,
-		    is_virtual = COALESCE($6, is_virtual),
-		    exclude_from_heatmap = `+database.HeatmapExclusionSQL("", "$6::boolean")+`,
 		    sport_type_is_manual = TRUE,
 		    sport_conflict_pending = FALSE,
 		    has_edits = TRUE
 		WHERE id = $1`,
-		mergedID, s.SportType, s.SubType, s.IsElectric, s.IsIndoor, s.IsVirtual)
+		mergedID, s.SportType, s.SubType, s.IsElectric, s.IsIndoor)
 	return err
 }
 
@@ -519,9 +510,9 @@ func writeFusionSport(ctx context.Context, q database.Querier, mergedID string, 
 // of the recordings with the given ids (the sources and the legs of multisport
 // sources): it contains data of all of them, so it must not show more than any
 // single one. A virtual recording is excluded from the heatmap by its flag;
-// a group or explicit selection determines the result's virtual status
-// separately. Explicit exclusions on real recordings always count.
-func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string, independentVirtualStatus bool) error {
+// the result takes its virtual status from the metadata source. Explicit
+// exclusions on real recordings always count.
+func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string, ids []string) error {
 	rows, err := tx.Query(ctx, `
 		SELECT COALESCE(visibility, ''), COALESCE(hide_map, false), data_visibility, is_virtual,
 		       ARRAY[`+database.CountingColumnsSQL("")+`]
@@ -542,7 +533,7 @@ func applyFusionDisplaySettings(ctx context.Context, tx pgx.Tx, mergedID string,
 		hideMap = hideMap || hide
 		for i, excluded := range exclusions {
 			area := model.CountingAreas[i]
-			if excluded && (area != "heatmap" || !virtual || !independentVirtualStatus) {
+			if excluded && (area != "heatmap" || !virtual) {
 				counts[area] = false
 			}
 		}

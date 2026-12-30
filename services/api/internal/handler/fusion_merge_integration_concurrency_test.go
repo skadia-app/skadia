@@ -56,8 +56,8 @@ func TestFusionMergeConcurrentSameUser(t *testing.T) {
 
 	// Build the request body: FusionMerge with sources=[A, B].
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB}), actA, actB, actA, actB,
 	)
 
 	type result struct {
@@ -187,8 +187,8 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 
 	// Request body: all sources are equal (no target URL param).
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actC, actA, actC,
+		`{"group_id":%q,"sources":[%q,%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB, actC}), actA, actB, actC, actA, actC,
 	)
 
 	type result struct {

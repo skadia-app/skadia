@@ -120,9 +120,7 @@ func (e *gearProposals) merge(name, gearSource, group string, sources ...string)
 	if gearSource != "" {
 		request.GearSource = new(e.ids[gearSource])
 	}
-	if group != "" {
-		request.GroupID = &group
-	}
+	request.GroupID = group
 	rr := httptest.NewRecorder()
 	e.h.FusionMerge(rr, httptest.NewRequestWithContext(fusionGearUsageContext(e.t.Context(), e.user, false), http.MethodPost, "/api/v1/fusion-merge",
 		strings.NewReader(fusionGearUsageJSON(e.t, request))))
@@ -205,13 +203,14 @@ func TestFusionMergeCarriesProposals(t *testing.T) {
 	before := []string{"first Bike primary", "second Bike primary", "second Helmet worn"}
 	e.expect("before", before...)
 
-	e.merge("merged", "first", "", "first", "second")
+	group := mergeTestGroup(t, e.h.DB, e.user, []string{e.ids["first"], e.ids["second"]})
+	e.merge("merged", "first", group, "first", "second")
 	e.expect("merged", "merged Bike primary", "merged Helmet worn")
 	e.expectWarnings("gear_unavailable")
 	e.revert("merged")
 	e.expect("undone", before...)
 
-	e.merge("merged", "", "", "first", "second")
+	e.merge("merged", "", group, "first", "second")
 	e.status("Bike", "active")
 	e.status("Helmet", "active")
 	e.decide("merged", "Bike", "approve")
@@ -313,7 +312,8 @@ func TestFusionMergeProposesPrimaryGear(t *testing.T) {
 			e.gear("bike", "Bike", "Other")
 			e.gear("shoes", "Shoes")
 			tc.prepare(e)
-			e.merge("merged", tc.gearSource, "", "first", "second")
+			group := mergeTestGroup(t, e.h.DB, e.user, []string{e.ids["first"], e.ids["second"]})
+			e.merge("merged", tc.gearSource, group, "first", "second")
 			e.expect("merged", tc.want...)
 			e.expectGear("merged", tc.gear...)
 			e.expectWarnings(tc.warnings...)
@@ -329,8 +329,9 @@ func TestFusionMergeRepeatedKeepsProposalsOnce(t *testing.T) {
 		for _, recording := range []string{"first", "second", "third"} {
 			e.offer(recording, "Bike")
 		}
-		e.merge("merged", "", "", "first", "second")
-		e.merge("all", "", "", "merged", "third")
+		group := mergeTestGroup(t, e.h.DB, e.user, []string{e.ids["first"], e.ids["second"], e.ids["third"]})
+		e.merge("merged", "", group, "first", "second")
+		e.merge("all", "", group, "merged", "third")
 		e.expect("merged twice", "all Bike primary")
 		e.revert("all")
 		e.expect("second merge undone", "merged Bike primary", "third Bike primary")
