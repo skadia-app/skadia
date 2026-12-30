@@ -1,8 +1,10 @@
 .git/
 .github/
+.githooks/
 .worktrees/
 **/AGENTS.[mM][dD]
 **/CLAUDE.[mM][dD]
+**/CLAUDE.local.[mM][dD]
 **/GEMINI.[mM][dD]
 AGENTS_MODELS.[mM][dD]
 .agents/
@@ -18,15 +20,19 @@ AGENTS_MODELS.[mM][dD]
 t3.json
 .superpowers/
 
-.env
+**/.env
+**/.env.local
+**/.env.*.local
 .env.setup.*
 .envrc
 docker-compose.override.yml
+garage/garage.toml
+traefik/dynamic/redirect.yml
 
 data/
 temp/
 tmp/
-.private/
+**/.private
 
 frontend/node_modules/
 frontend/dist/
