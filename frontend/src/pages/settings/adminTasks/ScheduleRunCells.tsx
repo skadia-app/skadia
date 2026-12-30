@@ -12,18 +12,7 @@ import {
 } from '@/lib/taskLabels'
 import { FailureNote, tdClass } from './TaskDisplay'
 
-/** Timing and outcome cells shared by system and user schedules. */
-export function ScheduleRunCells({
-  schedule,
-  lastRun,
-  children,
-}: {
-  schedule: TaskSchedule<object>
-  lastRun: TaskRun | undefined
-  children?: ReactNode
-}) {
-  const { t } = useTranslation()
-  const running = Boolean(schedule.running_job_id)
+function scheduleOutcome(schedule: TaskSchedule<object>, lastRun: TaskRun | undefined) {
   const lastStatus = scheduleDisplayStatus(schedule)
   // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
   const offReason = getScheduleOffReason(schedule)
@@ -37,6 +26,22 @@ export function ScheduleRunCells({
           params: schedule.last_params ?? null,
         })
       : null
+  return { lastStatus, offReason, failure, skipNote, note }
+}
+
+/** Timing and outcome cells shared by system and user schedules. */
+export function ScheduleRunCells({
+  schedule,
+  lastRun,
+  children,
+}: {
+  schedule: TaskSchedule<object>
+  lastRun: TaskRun | undefined
+  children?: ReactNode
+}) {
+  const { t } = useTranslation()
+  const running = Boolean(schedule.running_job_id)
+  const { lastStatus, offReason, failure, skipNote, note } = scheduleOutcome(schedule, lastRun)
   return (
     <>
       <td className={`${tdClass} whitespace-nowrap`}>

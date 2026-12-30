@@ -15,7 +15,9 @@ import type {
   UserTaskSchedule,
 } from '@/api/tasks'
 import { getTaskLabel } from '@/lib/taskLabels'
-import AdminTasksSubTab, { dbJobRunStatus, isListedUserSchedule } from './AdminTasksSubTab'
+import AdminTasksSubTab from './AdminTasksSubTab'
+import { dbJobRunStatus } from './adminTasks/DbJobsSection'
+import { isListedUserSchedule } from './adminTasks/UserTasksPanel'
 
 const mocks = vi.hoisted(() => ({
   tasks: [] as unknown[],
@@ -879,6 +881,37 @@ describe('AdminTasksSubTab', () => {
     expect(
       screen.getByText(/Nur zur Ansicht: Diese Aufgaben plant und startet die Datenbank selbst/),
     ).toBeInTheDocument()
+  })
+
+  it('polls only the visible task lists while keeping the worker warning current', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      render(<AdminTasksSubTab />, { wrapper })
+      await screen.findByText('1 Instanz führt Aufgaben aus')
+      mocks.fetchTaskSchedules.mockClear()
+      mocks.fetchTaskRuns.mockClear()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('system')
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'system' }))
+
+      await userEvent.click(screen.getByRole('tab', { name: 'Nutzer-Aufgaben' }))
+      await screen.findByText('Keine Nutzer haben Aufgaben geplant.')
+      mocks.fetchTaskSchedules.mockClear()
+      mocks.fetchTaskRuns.mockClear()
+      mocks.workers = []
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('user')
+      expect(mocks.fetchTaskSchedules).not.toHaveBeenCalledWith('system')
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'user' }))
+      expect(mocks.fetchTaskRuns).not.toHaveBeenCalledWith(expect.objectContaining({ scope: 'system' }))
+      expect(await screen.findByText('Keine Instanz führt Aufgaben aus')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps system list controls and a requested run across tab switches', async () => {
