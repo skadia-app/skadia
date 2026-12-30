@@ -12,7 +12,31 @@ import {
   typeAncestry,
   typesByKey,
   holdsParts,
+  validUnitNumber,
 } from './gearSchemaHelpers'
+
+describe('technical numbers', () => {
+  it('accepts only finite numeric values with an offered unit', () => {
+    const field = { allowedUnits: ['mm', 'cm'] }
+    expect(validUnitNumber(field, { value: 0, unit: 'mm' })).toBe(true)
+    expect(validUnitNumber(field, { value: 12.5, unit: 'cm' })).toBe(true)
+    for (const value of [
+      null,
+      undefined,
+      12,
+      { value: '12', unit: 'mm' },
+      { value: Number.NaN, unit: 'mm' },
+      { value: Number.POSITIVE_INFINITY, unit: 'mm' },
+      { value: 12, unit: 'kg' },
+      { value: 12, unit: 1 },
+      { value: 12 },
+      { unit: 'mm' },
+    ]) {
+      expect(validUnitNumber(field, value)).toBe(false)
+    }
+    expect(validUnitNumber({}, { value: 12, unit: 'mm' })).toBe(false)
+  })
+})
 
 describe('gearSchemaLabel', () => {
   it('uses localized labels before falling back to labelDe', () => {

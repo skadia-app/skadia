@@ -27,6 +27,60 @@ describe('Catalog draft', () => {
     })
     expect(gearSchema.templates).not.toContain(t)
   })
+  it('reports distinct catalog, field and slot problems in their original order', () => {
+    const draft: PersonalCatalog = {
+      attributes: [
+        {
+          key: 'personal.invalid',
+          labelDe: '',
+          valueType: 'unit_number',
+          unitGroup: 'unknown',
+          showWhen: { field: 'personal.absent', value: 'x' },
+        },
+      ],
+      optionValues: { 'personal.absentOptions': [] },
+      gearOverrides: { bike: { attributeKeys: ['personal.absent'], attributeDefaults: { 'personal.absent': 'x' } } },
+      componentOverrides: {
+        'bike.spoke': { attributeKeys: ['personal.absent'], attributeDefaults: { quantity: 'wrong' } },
+      },
+      templates: [
+        {
+          key: 'personal.layout',
+          labels: { de: 'Vorlage' },
+          gearType: 'bike',
+          slots: [
+            {
+              key: 'shared',
+              componentType: 'bike.tire',
+              alternative: 'single',
+              when: [{ ref: 'personal.absent', values: ['x'] }],
+              speedAttribute: 'personal.absent',
+              requiresClosed: ['missing'],
+              projects: { foo: 'bar' },
+            },
+          ],
+        },
+      ],
+    }
+    const original = structuredClone(draft)
+    const problems = validate(gearSchema, draft)
+    expect(problems.map(p => [p.code, p.key, p.ref])).toEqual([
+      ['name', 'personal.invalid', undefined],
+      ['reference', 'personal.absentOptions', undefined],
+      ['reference', 'personal.invalid', 'personal.absent'],
+      ['unit', 'personal.invalid', undefined],
+      ['reference', 'bike', 'personal.absent'],
+      ['defaults', 'bike', 'personal.absent'],
+      ['reference', 'bike.spoke', 'personal.absent'],
+      ['defaults', 'bike.spoke', 'quantity'],
+      ['condition', 'shared', 'personal.absent'],
+      ['closure', 'shared', undefined],
+      ['nesting', 'shared', undefined],
+      ['alternative', 'personal.layout', undefined],
+    ])
+    expect(validate(gearSchema, draft)).toEqual(problems)
+    expect(draft).toEqual(original)
+  })
   it('rejects broken references after removal and self-referencing parent chains', () => {
     const schema = { ...mergeDraft(gearSchema, own), personal: own }
     const removed = removeEntry(own, 'attributes', 'personal.note')
