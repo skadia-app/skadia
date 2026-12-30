@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -172,26 +171,7 @@ func (p *Pipeline) importEnvironment(config PipelineConfig, pg pgTuningInput) []
 
 func (p *Pipeline) importAttempt(ctx context.Context, stagingSchema, importPBF, luaPath string,
 	envVars []string, plan importMemory, reporter PhaseReporter, ended func()) importResult {
-	var flatNodesPath string
-	if plan.dataLimit == 0 && plan.cacheMB == 0 {
-		// Each invocation owns its scratch, even when regions share DataDir.
-		// Clean it after Wait on all normal returns, including failed imports.
-		// A hard-killed API may leave its directory behind; other jobs must not
-		// guess whether it is stale and delete files they do not own.
-		flatDir, err := os.MkdirTemp(p.DataDir, ".osm-import-*")
-		if err != nil {
-			return importResult{err: err, startFailed: true}
-		}
-		defer func() {
-			// After a pipe deadline a surviving descendant can still hold an
-			// unlinked file open; its disk space is released when it closes it.
-			if err := os.RemoveAll(flatDir); err != nil {
-				slog.Warn("osm import: removing flat-node workspace failed", "path", flatDir, "error", err)
-			}
-		}()
-		flatNodesPath = filepath.Join(flatDir, "flat-nodes.bin")
-	}
-	args := osm2pgsqlArgs(p.DBURL, luaPath, stagingSchema, importPBF, flatNodesPath, plan)
+	args := osm2pgsqlArgs(p.DBURL, luaPath, stagingSchema, importPBF, plan)
 	tool := "osm2pgsql"
 	if plan.dataLimit > 0 {
 		tool = "prlimit"
@@ -260,7 +240,7 @@ func runImporter(cmd *extproc.Cmd, reporter PhaseReporter, ended func()) importR
 }
 
 // osm2pgsqlArgs builds the ordered arguments for one staging import.
-func osm2pgsqlArgs(dbURL, luaPath, stagingSchema, importPBF, flatNodesPath string, plan importMemory) []string {
+func osm2pgsqlArgs(dbURL, luaPath, stagingSchema, importPBF string, plan importMemory) []string {
 	args := []string{
 		"--database", dbURL,
 		"--output=flex",
@@ -270,14 +250,6 @@ func osm2pgsqlArgs(dbURL, luaPath, stagingSchema, importPBF, flatNodesPath strin
 	if plan.dataLimit > 0 {
 		return append(args, importPBF)
 	}
-	args = append(args, "--middle-schema="+stagingSchema, "--slim", "--drop")
-	if plan.cacheMB > 0 {
-		args = append(args, "--cache", strconv.Itoa(plan.cacheMB))
-	} else {
-		args = append(args, "--flat-nodes", flatNodesPath, "--cache", "0")
-	}
-
-	args = append(args, importPBF)
-
-	return args
+	return append(args, "--middle-schema="+stagingSchema, "--slim", "--drop",
+		"--cache", strconv.Itoa(plan.cacheMB), importPBF)
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -96,6 +97,55 @@ sys.exit(2)'
 	var clean bool
 	if err := p.Pool.QueryRow(ctx, `SELECT to_regnamespace('staging_retry') IS NOT NULL AND to_regclass('staging_retry.partial') IS NULL`).Scan(&clean); err != nil || !clean {
 		t.Fatalf("clean staging=%v err=%v", clean, err)
+	}
+}
+
+// The retry plans again from the memory available by then. With less than
+// 1 GiB it reads through the database with the smallest cache, whatever the
+// first attempt was planned with and whether or not the container limit is
+// known.
+func TestImportRetryUnderLowMemory(t *testing.T) {
+	for name, cgroup := range map[string]string{"known limit": "", "unknown limit": "1:memory:/pod/api"} {
+		t.Run(name, func(t *testing.T) {
+			dir := limitedImporter(t, `echo "$*" >>"$ATTEMPTS"
+case " $* " in *" --slim "*) exit 0 ;; esac
+echo 'std::bad_alloc' >&2
+exit 1`)
+			// A sparse file: by its size alone the cache would be 2048 MiB.
+			source := filepath.Join(dir, "raw.pbf")
+			if err := os.WriteFile(source, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(source, gib); err != nil {
+				t.Fatal(err)
+			}
+			dataDir, unchanged := foreignData(t)
+			p := Pipeline{Pool: testdb.Open(t), DataDir: dataDir, memoryRoot: fstest.MapFS{
+				"proc/meminfo":     {Data: []byte("MemAvailable: 524288 kB\n")},
+				"proc/self/cgroup": {Data: []byte(cgroup)},
+			}}
+			t.Cleanup(func() { _ = p.DropStagingSchema(context.Background(), "retry") })
+			var reads []string
+			cfg := PipelineConfig{RecordRead: func(read ImportRead, _ bool) error {
+				reads = append(reads, read.Reason)
+				return nil
+			}}
+			r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
+			plan := importMemory{dataLimit: 64 * mib, cacheMB: 512, read: ImportRead{Reason: ReadMemory}}
+			if _, ok := p.runStagingPlan(t.Context(), "retry", cfg, "staging_retry", source, "import.lua", plan, r); !ok {
+				t.Fatalf("import failed: %+v", r)
+			}
+			if !slices.Equal(reads, []string{ReadMemory, ReadMemory, ReadMemoryRetry}) {
+				t.Fatalf("read transitions: %v", reads)
+			}
+			data, err := os.ReadFile(os.Getenv("ATTEMPTS"))
+			attempts := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if err != nil || len(attempts) != 2 || strings.Contains(attempts[0], "--slim") ||
+				!strings.HasSuffix(attempts[1], " --slim --drop --cache 256 "+source) {
+				t.Fatalf("attempts=%q err=%v", attempts, err)
+			}
+			unchanged()
+		})
 	}
 }
 

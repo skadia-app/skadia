@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"time"
@@ -23,6 +24,9 @@ type Pipeline struct {
 	DBURL   string
 	// CheckSchema verifies migration compatibility inside the caller's transaction.
 	CheckSchema func(context.Context, pgx.Tx) error
+	// memoryRoot holds the proc and cgroup files the import plan reads.
+	// Nil means the host's own; tests set a fixed reading.
+	memoryRoot fs.FS
 }
 
 // PipelineConfig holds per-run import settings.

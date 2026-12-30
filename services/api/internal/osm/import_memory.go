@@ -35,7 +35,8 @@ const (
 )
 
 // A positive dataLimit selects an in-memory middle. cacheMB is for the
-// database-backed middle only, including the single retry. Zero means flat nodes.
+// database-backed middle only, including the single retry; planImport never
+// sets it below 256.
 type importMemory struct {
 	dataLimit int64
 	cacheMB   int
@@ -45,10 +46,6 @@ type importMemory struct {
 
 func planImport(size, host, shared, group int64) importMemory {
 	plan := importMemory{cacheMB: 256}
-	// Only a known low host reading justifies the large flat-node file.
-	if host >= 0 && host < gib {
-		plan.cacheMB = 0
-	}
 	switch {
 	case group < 0:
 		plan.read.Reason = ReadLimitUnknown
@@ -58,10 +55,8 @@ func planImport(size, host, shared, group int64) importMemory {
 		plan.read.Reason = ReadSizeUnknown
 	default:
 		budget := max(0, min(host-shared, group)-2*gib)
-		if plan.cacheMB != 0 {
-			cache := min(host/mib*40/100, size/(mib/2), budget/mib)
-			plan.cacheMB = int(max(256, cache))
-		}
+		cache := min(host/mib*40/100, size/(mib/2), budget/mib)
+		plan.cacheMB = int(max(256, cache))
 		// 1.25 GiB plus 1.75 times the file size, rounded up. The full
 		// estimate fits uint64 even when the file is near MaxInt64.
 		need := uint64(size) + uint64(size-size/4) + 1280*mib
@@ -80,7 +75,11 @@ func (p *Pipeline) importSettings(ctx context.Context, file string) importMemory
 	if p.Pool != nil {
 		pg = readPGSettings(ctx, p.Pool)
 	}
-	return planImportFile(os.DirFS("/"), file, pg)
+	root := p.memoryRoot
+	if root == nil {
+		root = os.DirFS("/")
+	}
+	return planImportFile(root, file, pg)
 }
 
 func planImportFile(root fs.FS, file string, pg pgTuningInput) importMemory {
