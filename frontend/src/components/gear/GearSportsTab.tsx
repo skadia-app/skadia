@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Gear, GearDefaultSportPredicate, GearDefaultModifiers } from '@/api/types'
+import type { Gear, GearDefaultSportPredicate } from '@/api/types'
 import { GearApplicableModifierKeys } from '@/lib/generatedGearApplicableModifiers'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { selectableSportTupleOptions, sportDetailLabel } from '@/lib/sportTaxonomy'
@@ -11,7 +11,13 @@ import type { SupportedLanguage } from '@/i18n/languages'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type ModifierChoice = 'any' | 'true' | 'false'
+import {
+  predicateFromRow,
+  predicateRowFromPredicate,
+  sportTupleKey,
+  type GearPredicateRow as PredicateRow,
+  type ModifierChoice,
+} from './sportPredicateRows'
 
 // Lookup map: modifier key → { recommendedFor, notRecommendedFor } lists.
 // Built once from the generated modifier data so the hot render path is O(1).
@@ -42,12 +48,6 @@ function modifierHint(modifierKey: string, choice: ModifierChoice, gearType: str
   return null
 }
 
-interface PredicateRow {
-  id: string
-  sportKey: string
-  modifiers: Partial<Record<SportModifierKey, ModifierChoice>>
-}
-
 interface GearSportsTabProps {
   item: Gear
   /** Without it the sports are only shown. */
@@ -59,56 +59,6 @@ interface GearSportsTabProps {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function sportTupleKey(sportType: string, subType?: string | null): string {
-  return subType ? `${sportType}:${subType}` : sportType
-}
-
-function splitSportTupleKey(key: string): { sportType: string; subType?: string } {
-  const sep = key.indexOf(':')
-  if (sep < 0) return { sportType: key }
-  const sportType = key.slice(0, sep)
-  const subType = key.slice(sep + 1)
-  return subType ? { sportType, subType } : { sportType }
-}
-
-function rowFromPredicate(predicate: GearDefaultSportPredicate, index: number): PredicateRow {
-  const modifiers = predicate.modifiers ?? {}
-  const modifierChoices: Partial<Record<SportModifierKey, ModifierChoice>> = {}
-  for (const key of GearApplicableModifierKeys) {
-    const raw = (modifiers as Record<string, unknown>)[key]
-    if (raw === true) modifierChoices[key] = 'true'
-    else if (raw === false) modifierChoices[key] = 'false'
-    else modifierChoices[key] = 'any'
-  }
-  return {
-    id: `row-${index}`,
-    sportKey: sportTupleKey(predicate.sport_type, predicate.sub_type),
-    modifiers: modifierChoices,
-  }
-}
-
-function predicateFromRow(row: PredicateRow): GearDefaultSportPredicate | null {
-  const { sportType, subType } = splitSportTupleKey(row.sportKey)
-  if (!sportType) return null
-  const modifiersOut: GearDefaultModifiers = {}
-  let hasModifier = false
-  for (const key of GearApplicableModifierKeys) {
-    const choice = row.modifiers[key]
-    if (choice === 'true') {
-      ;(modifiersOut as Record<string, boolean>)[key] = true
-      hasModifier = true
-    } else if (choice === 'false') {
-      ;(modifiersOut as Record<string, boolean>)[key] = false
-      hasModifier = true
-    }
-  }
-  return {
-    sport_type: sportType,
-    sub_type: subType ?? null,
-    modifiers: hasModifier ? modifiersOut : null,
-  }
-}
 
 // Returns the subcategory attribute key for the item's type, or null if the
 // type does not carry a subcategory attribute.
@@ -122,7 +72,7 @@ function subcategoryAttributeKey(typeKey: string): string | null {
 function rowsFromGear(gear: Gear): PredicateRow[] {
   const stored = gear.applicable_sport_predicates ?? []
   if (stored.length > 0) {
-    return stored.map((p, i) => rowFromPredicate(p, i))
+    return stored.map((p, i) => predicateRowFromPredicate(p, `row-${i}`))
   }
 
   // No user-set predicates yet — derive defaults from the subcategory attribute.
@@ -131,7 +81,7 @@ function rowsFromGear(gear: Gear): PredicateRow[] {
     ? String((gear.attributes as Record<string, unknown> | null | undefined)?.[attrKey] ?? '')
     : ''
   const defaults = defaultSportsForSubcategory(gear.type ?? '', subcategoryValue || undefined)
-  return defaults.map((p, i) => rowFromPredicate(p, i))
+  return defaults.map((p, i) => predicateRowFromPredicate(p, `row-${i}`))
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -187,7 +137,13 @@ export default function GearSportsTab({ item, onSave, submitLabel, gearType }: G
 
   function handleSave() {
     const predicates = rows.map(r => predicateFromRow(r)).filter((p): p is GearDefaultSportPredicate => p !== null)
-    onSave?.(predicates)
+    onSave?.(
+      predicates.map(predicate => ({
+        ...predicate,
+        sub_type: predicate.sub_type ?? null,
+        modifiers: predicate.modifiers ?? null,
+      })),
+    )
   }
 
   return (

@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useImperativeHandle, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Gear, GearDefaultModifiers, GearDefaultSportPredicate, GearComponent } from '@/api/types'
+import type { Gear, GearComponent } from '@/api/types'
 import { selectableSportTupleOptions, sportDetailLabel } from '@/lib/sportTaxonomy'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { GearApplicableModifierKeys } from '@/lib/generatedGearApplicableModifiers'
@@ -41,6 +41,15 @@ import {
   secondaryClass,
 } from '@/components/gear/workshop/controls'
 import { isIdentityCodeKey } from '@/components/gear/workshop/identityCodes'
+
+import {
+  analyzePredicateRows,
+  predicateRowFromPredicate,
+  sportTupleKey,
+  splitSportTupleKey,
+  type GearPredicateRow,
+  type ModifierChoice,
+} from './gear/sportPredicateRows'
 
 // ── Scope-aware placeholders ──────────────────────────────────────────────────
 
@@ -90,18 +99,11 @@ export interface GearFormDraft {
 
 // ── Sport-predicate types (Plan-1-Konsum: GearApplicableModifierKeys) ─────────
 
-type ModifierChoice = 'any' | 'true' | 'false'
 type GearModifierValues = Partial<Record<SportModifierKey, boolean>>
 const GEAR_DEFAULT_MODIFIER_KEYS = [...GearApplicableModifierKeys] as SportModifierKey[]
 const GEAR_DEFAULT_HIDDEN_DUPLICATE_SPORTS = new Set(['hang_gliding', 'sky_diving'])
 const GEAR_MODIFIER_ATTRIBUTE_KEY = 'bike.modifier'
 const LOCAL_ID_PREFIX = 'local-'
-
-interface GearPredicateRow {
-  id: string
-  sportKey: string
-  modifiers: Partial<Record<SportModifierKey, ModifierChoice>>
-}
 
 interface GearPredicateOption {
   value: string
@@ -238,7 +240,10 @@ export default function GearForm({
     () => optionsIncludingCurrentRows(baseSportOptions, defaultPredicateRows, language),
     [baseSportOptions, defaultPredicateRows, language],
   )
-  const duplicateDefaultRowIds = useMemo(() => duplicatePredicateRowIds(defaultPredicateRows), [defaultPredicateRows])
+  const { predicates: defaultSportPredicates, duplicates: duplicateDefaultRowIds } = useMemo(
+    () => analyzePredicateRows(defaultPredicateRows),
+    [defaultPredicateRows],
+  )
   const hasDuplicateDefaultPredicates = duplicateDefaultRowIds.size > 0
 
   function setAttribute(key: string, value: unknown) {
@@ -337,7 +342,6 @@ export default function GearForm({
     const payloadType = chosenType || (customType ? 'other' : '')
     if (!name.trim() || !payloadType) return
     if (hasDuplicateDefaultPredicates) return
-    const defaultSportPredicates = predicatesFromRows(defaultPredicateRows)
     const payloadSubType = chosenType
       ? showCustomSubType || sameType
         ? subType.trim() || null
@@ -1134,7 +1138,7 @@ function ModifierSelect({
 
 function predicateRowsFromGear(gear: Gear | null | undefined): GearPredicateRow[] {
   const predicates = gear?.applicable_sport_predicates ?? []
-  return predicates.map((predicate, index) => predicateRowFromPredicate(predicate, index))
+  return predicates.map((predicate, index) => predicateRowFromPredicate(predicate, `default-${index}`))
 }
 
 function modifierValuesFromGear(gear: Gear | null | undefined): GearModifierValues {
@@ -1153,108 +1157,8 @@ function modifierValuesFromGear(gear: Gear | null | undefined): GearModifierValu
   return out
 }
 
-function predicateRowFromPredicate(predicate: GearDefaultSportPredicate, index: number): GearPredicateRow {
-  const modifiers = predicate.modifiers ?? {}
-  return {
-    id: `default-${index}`,
-    sportKey: sportTupleKey(predicate.sport_type, predicate.sub_type ?? undefined),
-    modifiers: Object.fromEntries(
-      GEAR_DEFAULT_MODIFIER_KEYS.map(key => [key, modifierChoice(modifiers[key as keyof GearDefaultModifiers])]),
-    ),
-  }
-}
-
 function newPredicateRow(index: number, sportKey: string): GearPredicateRow {
-  return {
-    id: `default-${Date.now()}-${index}`,
-    sportKey,
-    modifiers: Object.fromEntries(GEAR_DEFAULT_MODIFIER_KEYS.map(key => [key, 'any'])),
-  }
-}
-
-function modifierChoice(value: boolean | undefined): ModifierChoice {
-  if (value === true) return 'true'
-  if (value === false) return 'false'
-  return 'any'
-}
-
-function sportTupleKey(sportType: string, subType?: string | null): string {
-  return subType ? `${sportType}:${subType}` : sportType
-}
-
-function splitSportTupleKey(key: string): { sportType: string; subType?: string } {
-  const separator = key.indexOf(':')
-  if (separator < 0) return { sportType: key }
-  const sportType = key.slice(0, separator)
-  const subType = key.slice(separator + 1)
-  return subType ? { sportType, subType } : { sportType }
-}
-
-function predicatesFromRows(rows: GearPredicateRow[]): GearDefaultSportPredicate[] {
-  const predicates: GearDefaultSportPredicate[] = []
-  const seen = new Set<string>()
-  for (const row of rows) {
-    const predicate = predicateFromRow(row)
-    if (!predicate) continue
-    const key = stablePredicateKey(predicate)
-    if (seen.has(key)) continue
-    seen.add(key)
-    predicates.push(predicate)
-  }
-  return predicates
-}
-
-function duplicatePredicateRowIds(rows: GearPredicateRow[]): Set<string> {
-  const firstByKey = new Map<string, string>()
-  const duplicates = new Set<string>()
-  for (const row of rows) {
-    const predicate = predicateFromRow(row)
-    if (!predicate) continue
-    const key = stablePredicateKey(predicate)
-    const first = firstByKey.get(key)
-    if (first) {
-      duplicates.add(first)
-      duplicates.add(row.id)
-    } else {
-      firstByKey.set(key, row.id)
-    }
-  }
-  return duplicates
-}
-
-function predicateFromRow(row: GearPredicateRow): GearDefaultSportPredicate | null {
-  const tuple = splitSportTupleKey(row.sportKey)
-  if (!tuple.sportType) return null
-  const predicate: GearDefaultSportPredicate = { sport_type: tuple.sportType }
-  if (tuple.subType) predicate.sub_type = tuple.subType
-  const modifiers = modifiersFromRow(row)
-  if (modifiers) predicate.modifiers = modifiers
-  return predicate
-}
-
-function modifiersFromRow(row: GearPredicateRow): GearDefaultModifiers | null {
-  const modifiers: GearDefaultModifiers = {}
-  for (const key of GEAR_DEFAULT_MODIFIER_KEYS) {
-    assignModifier(modifiers, key as keyof GearDefaultModifiers, row.modifiers[key] ?? 'any')
-  }
-  return Object.keys(modifiers).length > 0 ? modifiers : null
-}
-
-function assignModifier(modifiers: GearDefaultModifiers, key: keyof GearDefaultModifiers, value: ModifierChoice) {
-  if (value === 'true') modifiers[key] = true
-  if (value === 'false') modifiers[key] = false
-}
-
-function stablePredicateKey(predicate: GearDefaultSportPredicate): string {
-  const modifiers = predicate.modifiers ?? {}
-  const keyParts = GEAR_DEFAULT_MODIFIER_KEYS.map(key =>
-    modifierKeyPart(key, modifiers[key as keyof GearDefaultModifiers]),
-  )
-  return [predicate.sport_type, predicate.sub_type ?? '', ...keyParts].join(':')
-}
-
-function modifierKeyPart(key: string, value: boolean | undefined): string {
-  return value === undefined ? '' : `${key}=${value}`
+  return { ...predicateRowFromPredicate({ sport_type: '' }, `default-${Date.now()}-${index}`), sportKey }
 }
 
 function optionsIncludingCurrentRows(

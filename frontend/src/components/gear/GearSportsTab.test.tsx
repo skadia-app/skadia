@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,26 @@ function makeGear(overrides: Partial<Gear> = {}): Gear {
 }
 
 describe('GearSportsTab', () => {
+  it('saves explicit nulls for broad defaults and preserves false modifier choices', () => {
+    const onSave = vi.fn()
+    render(
+      <GearSportsTab
+        item={makeGear({
+          applicable_sport_predicates: [
+            { sport_type: 'cycling' },
+            { sport_type: 'diving', sub_type: 'ccr_diving', modifiers: { is_indoor: false } },
+          ],
+        })}
+        onSave={onSave}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Speichern/i }))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { sport_type: 'cycling', sub_type: null, modifiers: null },
+      { sport_type: 'diving', sub_type: 'ccr_diving', modifiers: { is_indoor: false } },
+    ])
+  })
+
   it('TestRendersApplicableSportPredicatesAndModifiers', () => {
     const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling', sub_type: 'mountain' }]
     const onSave = vi.fn()
