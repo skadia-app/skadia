@@ -18,6 +18,9 @@ import (
 //go:embed map_search.sql
 var mapSearchTemplate string
 
+//go:embed map_search_allowed.sql
+var mapAllowedTemplate string
+
 // Only detail requests enumerate the selected outing's devices before
 // looking up lines. Both paths verify membership and geometry below.
 var mapSearchSQL = mapQuery("")
@@ -31,9 +34,18 @@ var mapSelectedSQL = mapQuery(`AND h.activity_id = ANY(ARRAY(
 func mapQuery(selection string) string {
 	return strings.NewReplacer(
 		"{{selection}}", selection,
+		"{{allowed}}", mapAllowedSQL("$8", "$9", ""),
+	).Replace(mapSearchTemplate)
+}
+
+func mapAllowedSQL(outing, transition, currentSport string) string {
+	return strings.NewReplacer(
+		"{{outing}}", outing,
+		"{{currentSport}}", currentSport,
+		"{{transition}}", transition,
 		"{{parent}}", multisportParentIDSQL,
 		"{{windowEdited}}", WindowEditedSQL("l.id"),
-	).Replace(mapSearchTemplate)
+	).Replace(mapAllowedTemplate)
 }
 
 // ErrMapSearchChanged means the next page no longer belongs to the same result.
