@@ -264,6 +264,7 @@ function ScopedParts({
   const completeList =
     filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
+  const failed = page.isError || (matchingTypes.size > 0 && aliasPages.isError)
   // The first page may already contain the complete historical mounting list.
   const snapshot = selection.historical && effectiveMount === 'asOf' && !serverFilters && !page.isError
   const mountedSnapshot =
@@ -720,10 +721,8 @@ function ScopedParts({
               // Drawing a long list follows a moment after its parts are there.
               (!!rows.length && !list) ||
               (matchingTypes.size > 0 && aliasPages.isPending) ||
-              (completeList && !fullyPaged && !page.isError && !aliasPages.isError)) && (
-              <Loading rows={list ? undefined : 6} />
-            )}
-          {enabled && !rows.length && fullyPaged && !page.isPending && !page.isError && !aliasPages.isError && (
+              (completeList && !fullyPaged && !failed)) && <Loading rows={list ? undefined : 6} />}
+          {enabled && !rows.length && fullyPaged && !page.isPending && !failed && (
             <div className="space-y-2 rounded-lg border border-neutral-200 px-4 py-4 text-sm dark:border-neutral-800">
               <p>
                 {emptyPlace
@@ -749,7 +748,7 @@ function ScopedParts({
             </div>
           )}
           {list}
-          {page.isError || aliasPages.isError ? (
+          {failed ? (
             <LoadFailed
               onRetry={() => {
                 void page.refetch()
