@@ -218,9 +218,11 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 			shouldRun = ShouldEnrichSurfaces(act)
 		}
 		if shouldRun {
-			trackSettings := settings
-			if trackSettings == nil {
-				trackSettings = defaultSurfaceTrackAnalysisSettings()
+			trackSettings := defaultSurfaceTrackAnalysisSettings()
+			if settings != nil {
+				// A copy: the workers of a batch share settings.
+				own := *settings
+				trackSettings = &own
 			}
 			// User explicitly requested surfaces reprocess — force both gates
 			// regardless of stored preference. Mirrors handler/recompute_enrichment.go for
