@@ -705,6 +705,39 @@ func TestParseViaFerrataScale(t *testing.T) {
 		{"2,5", 3},  // 2,5 → 2.5 → ceil → 3
 		{"3,0", 3},  // 3,0 → 3.0 → ceil → 3
 		{"K1,5", 0}, // "K1,5" → "K1.5" → kein direkter Map-Treffer, kein numerischer Parse → 0
+
+		// Numbers above the range must not wrap into a grade.
+		{"257", 0}, {"262", 0}, {"256", 0}, {"6.5", 0}, {"1e300", 0},
+		{"NaN", 0}, {"Inf", 0},
+
+		// A range with an invalid start or end is unknown.
+		{"broken/3", 0}, {"foo-2", 0}, {"7-3", 0}, {"K7-K2", 0}, {"-1/2", 0},
+		{"1-7", 0}, {"2/foo", 0}, {"II/III", 0},
+		// More than two parts.
+		{"1/2-3", 0}, {"1-2/3", 0}, {"B-C/D", 0}, {"1-2-3", 0},
+		// An exponent is no range.
+		{"1e-3", 0}, {"1e-1", 0},
+
+		// A range in reverse order is unknown.
+		{"6-1", 0}, {"3/1", 0}, {"K4-K2", 0}, {"2-0", 0},
+		{"D/B", 0}, {"C/B", 0}, {"ED/TD", 0}, {"E/D", 0}, {"E/F", 0},
+		{"3.5-3", 0}, // the start rounds up to 4
+
+		// Valid ranges keep their upper bound.
+		{"2/3", 3}, {"3-3", 3}, {"k2-k4", 4}, {"TD/ED", 5}, {"K2/C", 3},
+		{"1.5-2", 2}, {"1,5-2", 2}, {"2+/3", 3}, {"2-/3", 3}, {"1+-2", 2},
+		{"A-B", 2}, {"A/C", 3}, {"E/6", 6}, {"C-D", 3},
+		{"A+/B", 2}, {"A-/B", 2}, {"E+/6", 6},
+		// Other whitespace than a space after the start.
+		{"1\t-2", 2}, {"K1\u00a0/K2", 2},
+		// Both parts map to the same grade.
+		{"D/C", 3}, {"PD/F", 1}, {"1-0", 1},
+
+		// Unchanged single values next to the new checks.
+		{"A", 0}, {"E", 0}, {"7-", 0}, {"3/", 0}, {"/3", 0}, {"6.0", 6},
+		{"+3", 3}, {"1e0", 1}, {".5", 1}, {"-0", 1}, {"K\t3", 0},
+		// The end of a range takes no modifier and no decimal.
+		{"1-2+", 0}, {"1-2.5", 0}, {"D-E", 0},
 	}
 	for _, c := range cases {
 		got := ParseViaFerrataScale(c.in)

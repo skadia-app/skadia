@@ -581,87 +581,122 @@ var vfScaleRangeMap = map[string]uint8{
 	"A/B": 2, "B/C": 3, "C/D": 4, "D/E": 5,
 }
 
-// ParseViaFerrataScale konvertiert einen OSM via_ferrata_scale-String in uint8 (0..6).
+// vfScaleRangeStartOnly lists letter grades that are accepted as the start of
+// a range although they are no grade on their own ("A" and "E" alone stay
+// unknown), with or without a trailing modifier. The values only serve the
+// order check of the range.
+var vfScaleRangeStartOnly = map[string]uint8{"A": 1, "E": 5}
+
+// ParseViaFerrataScale converts an OSM via_ferrata_scale string into a grade
+// 1..6, or 0 for unknown. It is the only place that interprets the tag.
 //
-// Mapping-Tabelle (Spec v5 §4.1.1, DB-Analyse 2026-04-20):
+// Examples (Spec v5 §4.1.1, DB analysis 2026-04-20):
 //
-//	""              → 0  (kein Tag, unbekannt)
-//	"1".."6"        → 1..6 (häufigster DB-Wert, ~90 % der VF-Ways)
-//	"K1".."K6"      → 1..6 (Legacy; case-insensitive)
-//	"1+", "3-"      → 1, 3 (Modifier werden gedroppt — I8)
-//	"1.5", "2.5"    → 2, 3 (Dezimal → round UP; Outdoor-Safety)
-//	"1-2", "2-3"    → 2, 3 (Range → obere Grenze; Outdoor-Safety)
-//	"F"             → 1  (Hüsler-Äquivalent, facile ≈ K1)
-//	"PD"            → 1  (peu difficile)
-//	"B", "AD"       → 2  (assez difficile)
-//	"B/C", "C", "D" → 3  (difficile-Range, round UP)
-//	"MD", "TD"      → 4  (moyennement / très difficile)
-//	"ED"            → 5  (extrêmement difficile)
-//	"0"             → 1  (K1-Fallback: explizit gescalede 0 ist mindestens K1)
-//	alles andere    → 0
+//	""              → 0  (no tag)
+//	"1".."6"        → 1..6
+//	"K1".."K6"      → 1..6 (case-insensitive)
+//	"1+", "3-"      → 1, 3 (trailing modifier is dropped)
+//	"1.5", "2,5"    → 2, 3 (decimal, point or comma → rounded up)
+//	"1-2", "2/3"    → 2, 3 (range → upper bound)
+//	"F", "PD"       → 1
+//	"B", "AD"       → 2
+//	"C", "D"        → 3
+//	"MD", "TD"      → 4
+//	"ED"            → 5
+//	"A/B".."D/E"    → 2..5 (see vfScaleRangeMap)
+//	"0"             → 1  (an explicitly tagged 0 is at least K1)
+//	"A", "E", "II"  → 0  (no grade on their own)
 //
-// Whitespace-tolerant. Unbekannte Werte → 0 (verhalten sich wie fehlender Tag,
-// d.h. Router behandelt sie via AllowUnscaledViaFerrata-Opt-In in Task 16a).
+// A number is anything strconv.ParseFloat reads, so "+3" and "1e0" count too;
+// numbers above 6 and negative numbers are unknown. A range needs a valid
+// start and a valid end, and the start must not map to a higher grade than the
+// end: "broken/3", "7-3", "6-1" and "1-2/3" are unknown. The two ends are not
+// read alike, see vfScaleRange.
+//
+// Whitespace around the value and spaces inside it are ignored. The router
+// treats unknown values like a missing tag (AllowUnscaledViaFerrata opt-in).
 func ParseViaFerrataScale(s string) uint8 {
-	s = strings.TrimSpace(s)
+	// Decimal comma ("1,5") and whitespace inside the value ("1 - 2", "K 3")
+	// are common spellings.
+	s = strings.ReplaceAll(strings.TrimSpace(s), ",", ".")
+	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
 	if s == "" {
 		return 0
 	}
-	// Europäisches Dezimalkomma → Punkt (AT/DE OSM-Mapper schreiben "1,5" statt "1.5",
-	// ca. 5-10 % der via_ferrata_scale-Werte in der DB). Reihenfolge zum Whitespace-
-	// Strip ist semantisch egal: "1 , 5" -> "1 . 5" -> "1.5" (ReplaceAll nacheinander).
-	s = strings.ReplaceAll(s, ",", ".")
-	// Whitespace innerhalb von Ranges ("1 - 2") entfernen — OSM-Mapper schreiben uneinheitlich.
-	s = strings.ReplaceAll(s, " ", "")
-	// Direkte Map (schnellster Pfad): deckt K1..K6 + Alpin-Skala ab.
-	if v, ok := vfScaleDirectMap[strings.ToUpper(s)]; ok {
+	if v, ok := vfScaleSingle(s); ok {
 		return v
 	}
-	// Modifier droppen: "1+", "3-", "K2+", "k4-".
-	if n := len(s); n >= 2 {
-		last := s[n-1]
-		if last == '+' || last == '-' {
-			if v, ok := vfScaleDirectMap[strings.ToUpper(s[:n-1])]; ok {
-				return v
-			}
-		}
+	if v, ok := vfScaleRangeMap[s]; ok {
+		return v
 	}
-	// Range "a-b" → obere Grenze (round UP).
-	if i := strings.IndexByte(s, '-'); i > 0 && i < len(s)-1 {
-		if v, ok := vfScaleDirectMap[strings.ToUpper(s[i+1:])]; ok {
-			return v
-		}
+	// "/" separates before "-", so the start of "2-/3" keeps its modifier. A
+	// separator at the first or last position is no range: "-3.5" is a negative
+	// number, "7-" a modifier on an unknown grade.
+	i := strings.IndexByte(s, '/')
+	if i < 0 {
+		i = strings.IndexByte(s, '-')
 	}
-	// Range "a/b" (z.B. "B/C") → explizite Alpin-Safety-Map (siehe vfScaleRangeMap).
-	// Fallback: Right-Side-Lookup für nicht-alpine Ranges.
-	if strings.IndexByte(s, '/') > 0 {
-		up := strings.ToUpper(s)
-		if v, ok := vfScaleRangeMap[up]; ok {
-			return v
-		}
-		if i := strings.IndexByte(up, '/'); i > 0 && i < len(up)-1 {
-			if v, ok := vfScaleDirectMap[up[i+1:]]; ok {
-				return v
-			}
-		}
+	if i > 0 && i < len(s)-1 {
+		return vfScaleRange(s[:i], s[i+1:])
 	}
-	// Dezimal → round UP, clamp 0..6.
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		// Negativ → Garbage, nicht K1. Wichtige Reihenfolge: negativ-Check vor 0-Check.
-		if f < 0 {
-			return 0
-		}
-		// "0" → K1 (Outdoor-Safety-Fallback: explizit-getaggte 0 ist mindestens K1).
-		if f == 0 {
-			return 1
-		}
-		n := uint8(math.Ceil(f))
-		if n > 6 {
-			return 0
-		}
-		return n
+	v, _ := vfScaleDecimal(s)
+	return v
+}
+
+// vfScaleSingle reads one grade name, with an optional trailing "+" or "-".
+// s is upper case without whitespace.
+func vfScaleSingle(s string) (uint8, bool) {
+	if v, ok := vfScaleDirectMap[s]; ok {
+		return v, true
 	}
-	return 0
+	v, ok := vfScaleDirectMap[vfScaleDropModifier(s)]
+	return v, ok
+}
+
+// vfScaleDropModifier removes one trailing "+" or "-" from a grade name.
+func vfScaleDropModifier(s string) string {
+	if n := len(s); n >= 2 && (s[n-1] == '+' || s[n-1] == '-') {
+		return s[:n-1]
+	}
+	return s
+}
+
+// vfScaleDecimal reads a number in 0..6 and rounds it up to the next grade.
+func vfScaleDecimal(s string) (uint8, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	// The bounds are checked on the float: converting an out-of-range value to
+	// uint8 first would wrap it into a valid grade. NaN fails both comparisons.
+	if err != nil || !(f >= 0 && f <= 6) {
+		return 0, false
+	}
+	if f == 0 {
+		return 1, true // same rule as the name "0"
+	}
+	return uint8(math.Ceil(f)), true
+}
+
+// vfScaleRange returns the upper bound of the range start..end, or 0 when a
+// part is invalid or the start maps to a higher grade than the end. The end
+// must be a plain grade name; the start may also carry a modifier, be a
+// number or one of vfScaleRangeStartOnly, and other whitespace than a space
+// may follow it ("1\t-2").
+func vfScaleRange(start, end string) uint8 {
+	hi, ok := vfScaleDirectMap[end]
+	if !ok {
+		return 0
+	}
+	start = strings.TrimSpace(start)
+	lo, ok := vfScaleSingle(start)
+	if !ok {
+		lo, ok = vfScaleDecimal(start)
+	}
+	if !ok {
+		lo, ok = vfScaleRangeStartOnly[vfScaleDropModifier(start)]
+	}
+	if !ok || lo > hi {
+		return 0
+	}
+	return hi
 }
 
 // NegateInclineStr reverses the sign of an OSM incline string.
