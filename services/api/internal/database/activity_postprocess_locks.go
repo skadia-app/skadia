@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -9,13 +10,17 @@ import (
 	"time"
 )
 
+// ErrActivityLockTimeout reports a deadline that passed while another operation
+// held one of the requested activity locks.
+var ErrActivityLockTimeout = errors.New("timed out waiting for an activity lock")
+
 // AcquireActivityPostProcessLocks takes the same advisory locks as the singular
 // method, using one dedicated connection for the entire sorted set. Holding a
 // pooled connection per ID (or even per concurrent batch) can starve the pool
 // needed by the protected operations. Contended attempts release the whole set
 // and close their connection before retrying; no local gates are held while
 // waiting for a replica or the multisport import gate.
-func (db *DB) AcquireActivityPostProcessLocks(ctx context.Context, ids []string) (func(), error) {
+func (db *DB) AcquireActivityPostProcessLocks(ctx context.Context, ids []string) (_ func(), err error) {
 	keys := slices.Clone(ids)
 	slices.Sort(keys)
 	keys = slices.Compact(slices.DeleteFunc(keys, func(id string) bool { return id == "" }))
@@ -23,6 +28,12 @@ func (db *DB) AcquireActivityPostProcessLocks(ctx context.Context, ids []string)
 		return func() {}, nil
 	}
 	cfg := db.Pool.Config().ConnConfig
+	waited := false
+	defer func() {
+		if err != nil && waited && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrActivityLockTimeout, err)
+		}
+	}()
 	for {
 		conn, err := db.Accounts.Connect(ctx, cfg)
 		if err != nil {
@@ -42,7 +53,7 @@ func (db *DB) AcquireActivityPostProcessLocks(ctx context.Context, ids []string)
 				return nil, fmt.Errorf("lock activity postprocess batch: %w", err)
 			}
 			if !locked {
-				acquired = false
+				acquired, waited = false, true
 				break
 			}
 		}

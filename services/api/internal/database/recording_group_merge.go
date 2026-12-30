@@ -67,20 +67,8 @@ func mergeRecordingGroupsTx(ctx context.Context, tx pgx.Tx, userID, target, sour
 	if _, err := tx.Exec(ctx, `DELETE FROM recording_groups WHERE id = $1 AND user_id = $2`, source, userID); err != nil {
 		return nil, fmt.Errorf("delete merged recording group: %w", err)
 	}
-	// The upsert below otherwise waits for a worker holding a pending recheck.
-	if _, err := tx.Exec(ctx, `SELECT activity_id FROM activity_derived_recompute_queue
-		WHERE user_id = $1 AND activity_id = ANY($2::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`,
-		userID, members.ids); err != nil {
-		return nil, fmt.Errorf("lock pending recording checks: %w", err)
-	}
-	if _, err := enqueueValueRecheckIDsTx(ctx, tx, members.ids, false); err != nil {
+	if err := queueGroupRechecksTx(ctx, tx, userID, members.ids); err != nil {
 		return nil, err
-	}
-	// Changing secondary flags queues workshop_flush_revisions. Claim its
-	// revision row last, before flushing deferred triggers, so a busy
-	// workshop cannot make the merge wait with all recordings locked.
-	if _, err := tx.Exec(ctx, `SELECT FROM workshop_accounts WHERE user_id = $1 FOR NO KEY UPDATE NOWAIT`, userID); err != nil {
-		return nil, fmt.Errorf("lock workshop revision for merged recordings: %w", err)
 	}
 	// Check the counting view only after all changes, including deferred
 	// constraints. A source may be visible with its result in the same group.

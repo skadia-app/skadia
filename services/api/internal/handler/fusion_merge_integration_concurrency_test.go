@@ -670,20 +670,28 @@ func TestDeleteActivitySourcesDeleteLocksAllBeforeMutating(t *testing.T) {
 	}
 	defer unlockChild2()
 
-	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	reqCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/activities/"+parentID+"?sources=delete", nil)
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", parentID)
-	req = req.WithContext(context.WithValue(
-		context.WithValue(reqCtx, chi.RouteCtxKey, rctx),
-		middleware.UserIDKey, userID,
-	))
-	rr := httptest.NewRecorder()
-	h.DeleteActivity(rr, req)
+	remove := func(h *Handler) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/activities/"+parentID+"?sources=delete", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", parentID)
+		req = req.WithContext(context.WithValue(
+			context.WithValue(reqCtx, chi.RouteCtxKey, rctx),
+			middleware.UserIDKey, userID,
+		))
+		rr := httptest.NewRecorder()
+		h.DeleteActivity(rr, req)
+		return rr
+	}
+	assertRecordingConflict(t, remove(h), fusionCodeBusy)
 
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("DeleteActivity(?sources=delete) with locked child = %d, want 500", rr.Code)
+	// A slow query is no conflict, even though it meets the same deadline.
+	reqCtx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	slow := hookedTestPool(t, queryHook{text: "SELECT a.id::text FROM activities a", onStart: func() { <-reqCtx.Done() }})
+	if rr := remove(&Handler{DB: &database.DB{Pool: slow}}); rr.Code != http.StatusInternalServerError {
+		t.Fatalf("DeleteActivity with a slow query = %d, want 500", rr.Code)
 	}
 
 	// All three activities must still exist (no partial delete of parent or child1).

@@ -2,6 +2,7 @@ package database
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -337,4 +338,130 @@ func TestRecordingSeparation(t *testing.T) {
 	check("release", []string{spare}, []string{external})
 	f.fuseKeepingMembers(FusionMembership{MergedID: second, SourceID: spare, FieldKey: "hr"})
 	check("revert", nil, []string{external})
+}
+
+func TestRecordingSeparationPrimary(t *testing.T) {
+	for _, action := range []string{"dissolve", "release", "revert"} {
+		for _, choice := range []string{PrimaryChoiceUser, PrimaryChoiceAuto} {
+			for i, role := range []string{"result", "source", "other"} {
+				if action == "revert" && role == "other" {
+					continue
+				}
+				t.Run(action+"/"+choice+"/"+role, func(t *testing.T) {
+					f := newRecordingFixture(t)
+					result, source, other := f.activity(1), f.activity(2), f.activity(3)
+					ids := []string{result, source, other}
+					if action == "revert" {
+						ids = ids[:2]
+					}
+					g := f.group(ids[0], ids[1:]...)
+					if action == "dissolve" {
+						f.fuseKeepingMembers(FusionMembership{MergedID: result, SourceID: f.activity(4), FieldKey: "gps"}, FusionMembership{MergedID: f.activity(5), SourceID: source, FieldKey: "gps"})
+					} else {
+						f.fuseKeepingMembers(FusionMembership{MergedID: result, SourceID: source, FieldKey: "gps"})
+					}
+					// Automatic groups may have an older primary if the links changed
+					// since membership last changed. Force each possible starting role.
+					f.exec("UPDATE recording_groups SET primary_activity_id=$2, primary_choice=$3 WHERE id=$1", g, ids[i], choice)
+					assertGroupFlags(t, f.db, ids[i], ids...)
+					if got := f.overview(1, 0).Groups[0].Separation.Action; got != action {
+						t.Fatalf("action = %s", got)
+					}
+					err := f.db.DissolveRecordingGroup(t.Context(), f.user, g)
+					if action == "dissolve" {
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, id := range ids {
+							if activitySecondaryFlag(t, f.db, id) {
+								t.Fatal("secondary after dissolution")
+							}
+						}
+						f.checkSport("SELECT NOT EXISTS(SELECT FROM recording_groups WHERE id=$1)", g)
+						return
+					}
+					if !errors.Is(err, ErrRecordingGroupConnected) {
+						t.Fatalf("dissolve: %v", err)
+					}
+					assertGroupFlags(t, f.db, ids[i], ids...)
+					if action == "revert" {
+						return
+					}
+					got, err := f.db.ReleaseRecordings(t.Context(), f.user, g, ids, []string{other})
+					if err != nil {
+						t.Fatal(err)
+					}
+					want, origin := ids[i], choice
+					if choice == PrimaryChoiceAuto || want == other {
+						want, origin = pickPrimary(t, f.db, ids[:2]), PrimaryChoiceAuto
+					}
+					if got.PrimaryActivityID == nil || *got.PrimaryActivityID != want || got.PrimaryChoice != origin || len(got.Members) != 2 || got.Separation.Action != "revert" || activitySecondaryFlag(t, f.db, other) {
+						t.Fatalf("after release: %+v", got)
+					}
+					assertGroupFlags(t, f.db, want, result, source)
+				})
+			}
+		}
+	}
+}
+
+func TestReleaseRecordingsCountingSportsAndPairs(t *testing.T) {
+	f := newRecordingFixture(t)
+	a, b, c := f.recording("cycling", "", 1), f.recording("cycling", "mountain", 0), f.recording("cycling", "road", 0)
+	extra, external := f.activity(1), f.activity(2)
+	normal, partial := f.recording("cycling", "", 0), f.recording("cycling", "", 0)
+	g := f.group(c, a, b, extra, normal, partial)
+	f.fuseKeepingMembers(FusionMembership{MergedID: a, SourceID: b, FieldKey: "gps"}, FusionMembership{MergedID: external, SourceID: extra, FieldKey: "gps"})
+	f.pair(a, b, 95)
+	f.pair(c, b, 90)
+	f.pair(c, extra, 97)
+	f.pair(extra, external, 98)
+	f.exec(`UPDATE activities SET exclude_from_totals=true,exclude_from_load=true,exclude_from_records=true,
+		exclude_from_segments=true,exclude_from_places=true,exclude_from_heatmap=true,exclude_from_gear=true WHERE id=$1`, c)
+	f.exec("UPDATE activities SET exclude_from_load=true,exclude_from_heatmap=true WHERE id=$1", partial)
+	f.exec("UPDATE activities SET exclude_from_records=true WHERE id=$1", a)
+	f.exec("DELETE FROM activity_derived_recompute_queue WHERE user_id=$1", f.user)
+	if len(f.syncSports(g).compare().Choices) == 0 {
+		t.Fatal("missing initial sport question")
+	}
+	check := func(released bool) {
+		t.Helper()
+		for i, area := range countingAreaColumns {
+			rows, err := f.db.Pool.Query(t.Context(), "SELECT a.id::text FROM activities a WHERE a.user_id=$1 AND "+CountedActivitySQL(CountingArea(i))+" ORDER BY a.id", f.user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			want := []string{external}
+			if released {
+				want = append(want, normal)
+				if CountingArea(i) != CountingRecords {
+					want = append(want, a)
+				}
+				if CountingArea(i) != CountingLoad && CountingArea(i) != CountingHeatmap {
+					want = append(want, partial)
+				}
+			}
+			slices.Sort(want)
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("%s after release=%t: %v, %v want %v", area, released, got, err, want)
+			}
+		}
+	}
+	check(false)
+	group, err := f.db.ReleaseRecordings(t.Context(), f.user, g, []string{a, b, c, extra, normal, partial}, []string{c, extra, normal, partial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.SportQuestion != nil || *group.PrimaryActivityID != a {
+		t.Fatalf("unexpected group: %+v", group)
+	}
+	check(true)
+	f.checkSport("SELECT count(*)=6 FROM activity_derived_recompute_queue WHERE user_id=$1", f.user)
+	f.checkSport(`SELECT count(*)=4 AND bool_and((dismissed_at IS NOT NULL)=
+		(activity_id_a=ANY($2::uuid[]) OR activity_id_b=ANY($2::uuid[]))) FROM fusion_candidates WHERE user_id=$1`, f.user, []string{c, extra})
+	f.syncSports(g)
+	f.checkSport("SELECT sub_type='mountain' FROM activities WHERE id=$1", a)
+	f.checkSport("SELECT sub_type='road' AND NOT is_group_secondary FROM activities WHERE id=$1", c)
+	f.checkSport("SELECT NOT is_group_secondary FROM activities WHERE id=$1", extra)
 }

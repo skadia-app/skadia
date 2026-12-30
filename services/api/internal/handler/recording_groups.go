@@ -155,6 +155,47 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+type releaseRecordingsRequest struct {
+	ActivityIDs []string `json:"activity_ids"`
+	ReleaseIDs  []string `json:"release_ids"`
+}
+
+// ReleaseRecordings removes exactly the remaining recordings shown in the confirmation.
+// POST /api/v1/recording-groups/{id}/release
+func (h *Handler) ReleaseRecordings(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httputil.DecodeJSON[releaseRecordingsRequest](w, r)
+	if !ok {
+		return
+	}
+	groupID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || len(body.ActivityIDs) == 0 || len(body.ReleaseIDs) == 0 {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "group ID, activity_ids and release_ids are required", r.URL.Path)
+		return
+	}
+	ids, ok := recordingActivityIDs(w, r, body.ActivityIDs)
+	if !ok {
+		return
+	}
+	release, ok := recordingActivityIDs(w, r, body.ReleaseIDs)
+	if !ok {
+		return
+	}
+	if len(ids) != len(body.ActivityIDs) || len(release) != len(body.ReleaseIDs) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "recording lists must not contain duplicates", r.URL.Path)
+		return
+	}
+	group, err := h.DB.ReleaseRecordings(r.Context(), userID, groupID.String(), ids, release)
+	if err != nil {
+		writeRecordingGroupError(w, r, "release recordings", err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"group": group, "released_ids": release})
+}
+
 type setRecordingGroupPrimaryRequest struct {
 	ActivityID string `json:"activity_id"`
 	Automatic  bool   `json:"automatic"`
@@ -482,6 +523,8 @@ func writeRecordingGroupError(w http.ResponseWriter, r *http.Request, action str
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
 	case errors.Is(err, database.ErrActivityNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	case errors.Is(err, database.ErrRecordingGroupConnected):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrRecordingGroupConnected.Error(), "group_contains_fusion", r.URL.Path)
 	case errors.Is(err, database.ErrRecordingGroupsChanged):
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrRecordingGroupsChanged.Error(), "groups_changed", r.URL.Path)
 	case errors.Is(err, database.ErrRecordingPrimaryHidden):

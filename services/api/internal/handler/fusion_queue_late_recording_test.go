@@ -101,6 +101,18 @@ func TestFusionQueue_LateRecordingJoinsFusedTrip(t *testing.T) {
 				if err != nil || len(memberships) != 2 {
 					t.Errorf("fusion memberships = %v, %v, want the two sources", memberships, err)
 				}
+				if grouped && !partial {
+					if _, err := db.ReleaseRecordings(ctx, userID, group.ID, got, []string{late}); err != nil {
+						t.Fatal(err)
+					}
+					runFusionJob(t, h, userID)
+					if again, err := db.GetRecordingGroupForActivity(ctx, late); err != nil || again != nil {
+						t.Fatalf("released recording regrouped: %v %v", again, err)
+					}
+					if !storedFusionCandidates(t, db, userID)[fusionPairKey(merged, late)].Dismissed {
+						t.Fatal("released pair reopened")
+					}
+				}
 			})
 		}
 	}
