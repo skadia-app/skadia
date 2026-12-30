@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -88,6 +89,23 @@ func TestWorkshopCrankStorageAndRetirement(t *testing.T) {
 	}
 }
 
+func TestWorkshopCrankHistoryInStorage(t *testing.T) {
+	start, at := workshopViewDay(1, 1), workshopViewDay(3, 1)
+	attach := func(part, slot string) workshop.Move {
+		return workshop.Move{PartID: part, ParentID: "wheel", Slot: slot, BikePosition: workshop.BikeArmLeft, PositionReason: "mount"}
+	}
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: start, Moves: []workshop.Move{attach("p", "first")}},
+		{At: at, Moves: []workshop.Move{{PartID: "p"}}},
+		{At: at, Moves: []workshop.Move{attach("r", "second")}},
+	}, nil)
+	view := workshopViewRead(t, s, WorkshopQuery{Section: "operations", From: "2025-03-01", Through: "2025-03-31"})
+	got := view.Exchanges["1"]
+	if len(got) != 1 || got[0].ParentID != "wheel" || got[0].Position != workshop.BikeArmLeft || got[0].RemovedPartID != "p" || got[0].MountedPartID != "r" || len(view.Exchanges["2"]) != 0 {
+		t.Fatalf("storage exchange: %+v", view.Exchanges)
+	}
+}
+
 func TestWorkshopCrankMeterChangesSide(t *testing.T) {
 	x := newWorkshopSwapTest(t)
 	set := x.part("bike.crank_arms", "Set")
@@ -135,5 +153,20 @@ func TestWorkshopCrankMeterImmediateReinstallation(t *testing.T) {
 	x.saveBike(x.request(change))
 	if m := x.bikeRow(meter).At; m.ParentID != set || !m.Since.Equal(x.day(7)) {
 		t.Fatalf("stale storage: %+v", m)
+	}
+}
+
+func TestWorkshopCrankPairedSlotLabel(t *testing.T) {
+	x := workshopSelection{workshopSnapshot: &workshopSnapshot{}}
+	slot := catalog.WorkshopSlot{Key: workshop.BikeArmRight, ComponentType: "bike.power_meter", Labels: catalog.Labels{"en": "Spider"}}
+	x.projection.Definitions = map[workshop.Target]workshop.AssemblyDefinition{
+		workshopPart("set"):   {TypeKey: "bike.crank_arms", Template: &catalog.WorkshopTemplate{Slots: []catalog.WorkshopSlot{slot}}},
+		workshopPart("meter"): {TypeKey: "bike.power_meter"},
+	}
+	got := x.pairExchanges(workshop.Operation{At: workshopViewDay(3, 1), Order: 1},
+		[]workshop.DirectSpan{{PartID: "pedals", ParentID: "set"}},
+		[]workshop.DirectSpan{{PartID: "meter", ParentID: "set", Slot: slot.Key}})
+	if len(got) != 1 || got[0].SlotLabels["en"] != "Spider" {
+		t.Fatalf("lost local slot name: %+v", got)
 	}
 }

@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next'
 import type { WorkshopActivityRef, WorkshopExchange } from '@/api/workshop'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 import { mutedClass } from '../controls'
 import { partDate } from '../dates'
 import { formatWorkshopTotal } from '../format'
-import { partStatusLabels } from '../partPresentation'
+import { bikePositionLabel, partStatusLabels } from '../partPresentation'
 import { ActivityLink, Arrow, historyTargetName, TargetLink, type FactProps } from './HistoryFacts'
 import { leadingMetric, type PlaceChange } from './historyEvents'
 
@@ -18,13 +19,19 @@ export function ExchangeList({ exchanges, ...props }: FactProps & { exchanges: r
       exchanges.flatMap(item => (item.to ? [item, item.to] : [item])).map(item => [item.gearId ?? '', item]),
     ).values(),
   ]
-  const place = ({ gearId, parentId, position, slot }: WorkshopExchange) => {
+  const language = supportedLanguageFrom(i18n.language)
+  const place = ({ gearId, parentId, position, slot, slotLabels }: WorkshopExchange) => {
     const key = position ?? slot
     return (
       <>
         {gearId && <TargetLink target={{ kind: 'gear', id: gearId }} {...props} />}
         {parentId && <span>{t('workshop.history.event.inPart', { name: name('part', parentId) })}</span>}
-        {key && <span>{props.positionLabel?.(key) ?? key}</span>}
+        {key && (
+          <span>
+            {localizeString(slotLabels, language) ||
+              (bikePositionLabel(position, language) ?? props.positionLabel?.(key) ?? key)}
+          </span>
+        )}
       </>
     )
   }
@@ -35,7 +42,18 @@ export function ExchangeList({ exchanges, ...props }: FactProps & { exchanges: r
           const { removedPartId, mountedPartId, removedSince, removedTotals, to } = item
           const metric = leadingMetric(removedTotals)
           return (
-            <li key={`${removedPartId}:${mountedPartId}:${item.slot}`} className="space-y-0.5 wrap-anywhere">
+            <li
+              key={JSON.stringify([
+                removedPartId,
+                mountedPartId,
+                item.gearId,
+                item.parentId,
+                item.position,
+                item.slot,
+                item.removedSince,
+              ])}
+              className="space-y-0.5 wrap-anywhere"
+            >
               <p className="flex flex-wrap items-baseline gap-x-2">
                 {removedPartId && <TargetLink target={{ kind: 'part', id: removedPartId }} {...props} />}
                 {removedPartId && mountedPartId ? (

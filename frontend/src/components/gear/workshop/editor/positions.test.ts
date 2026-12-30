@@ -4,6 +4,7 @@ import { crankArmSides, gearSchema, remoteSides, shifterSides, type WorkshopTemp
 import { planApplication } from '../apply/plan'
 import { fromInventory, sources } from '../catalog/capture'
 import { validate } from '../catalog/validate'
+import { historyEvents } from '../history/historyEvents'
 import { hasReviewPosition, reviewPosition } from '../review/reviewPosition'
 import { allowsTemplatePart, targets } from './catalog'
 import { attachable } from './AttachPart'
@@ -214,6 +215,23 @@ describe('Cranksets, arms and meters', () => {
       { parentId: 'templateRoot', slot: left, bikePosition: right },
       { parentId: 'templateRoot', slot: left, bikePosition: left },
     ])
+  })
+  it('shows a stored replacement only once across pages and retains the actual crankset and side', () => {
+    const swap = { parentId: 'set', position: left, removedPartId: 'old', mountedPartId: 'spare' }
+    const ops = [old, spare].map(({ target }, index) => ({
+      at,
+      id: target.id,
+      target,
+      kind: 'move',
+      version: 1,
+      sequence: index,
+      order: index,
+      source: 'manual',
+      requestId: 'swap',
+      data: { moves: [{ partId: target.id, ...(index ? mounted : {}) }] },
+    }))
+    const [event] = historyEvents(ops, { exchanges: { old: [swap], spare: [{ ...swap }] } })
+    expect(event.exchanges).toEqual([swap])
   })
   it('keeps the nested meter positions of both arms when capturing a shared arm slot', () => {
     const holder = row('set', crank.typeKey, stored)

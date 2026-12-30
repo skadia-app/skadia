@@ -71,9 +71,9 @@ function uniqueExchanges(items: WorkshopExchange[]) {
   const replacements = new Set<string>()
   const installed = new Set<string>()
   const exchanges = items.filter(item => {
-    const { gearId, position, removedPartId, mountedPartId, removedSince } = item
-    if (!gearId || !removedPartId || !mountedPartId) return true
-    const key = JSON.stringify([gearId, position, removedPartId, mountedPartId, removedSince])
+    const { gearId, parentId, position, removedPartId, mountedPartId, removedSince } = item
+    if ((!gearId && !parentId) || !removedPartId || !mountedPartId) return true
+    const key = JSON.stringify([gearId, parentId, position, removedPartId, mountedPartId, removedSince])
     if (replacements.has(key)) return false
     replacements.add(key)
     installed.add(mountedPartId)
