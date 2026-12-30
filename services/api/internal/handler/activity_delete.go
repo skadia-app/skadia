@@ -14,6 +14,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
+// Deletion can wait for an in-flight change to a recording group. Only a proven
+// lock conflict is retryable. Any other timeout stays a logged error.
+func writeDeleteError(w http.ResponseWriter, r *http.Request, err error, id, detail string) {
+	if database.IsRecordingGroupBusy(err) || errors.Is(err, database.ErrActivityLockTimeout) {
+		writeFusionConflict(w, r, fusionCodeBusy, "recordings are being updated")
+		return
+	}
+	slog.Error("delete activity: "+detail, "id", id, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
+}
+
 func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -24,8 +35,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	// Verify ownership before deleting.
 	activity, err := h.DB.GetActivity(r.Context(), id)
 	if err != nil {
-		slog.Error("delete activity: get activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		writeDeleteError(w, r, err, id, "failed to load activity")
 		return
 	}
 	if activity == nil || activity.UserID != userID {
@@ -46,8 +56,7 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	defer cancelLock()
 	ids, err := h.DB.ActivityDeleteIDs(lockCtx, userID, []string{id})
 	if err != nil {
-		slog.Error("delete activity: list sources failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity sources", r.URL.Path)
+		writeDeleteError(w, r, err, id, "failed to list activity sources")
 		return
 	}
 	if !slices.Contains(ids, id) {
@@ -64,16 +73,14 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	cancelFusionCleanup(deletedIDs...)
 	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append([]string{"!multisport:" + userID}, deletedIDs...))
 	if err != nil {
-		slog.Error("delete activity: acquire postprocess locks failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		writeDeleteError(w, r, err, id, "failed to lock activity")
 		return
 	}
 	defer unlock()
 
 	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, deletedIDs)
 	if err != nil {
-		slog.Error("delete activity: collect files failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
+		writeDeleteError(w, r, err, id, "failed to list activity files")
 		return
 	}
 	// Finish the row transaction independently of a disconnected client.
@@ -85,8 +92,7 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 			httputil.WriteError(w, http.StatusConflict, "Conflict", "activity selection changed; retry deletion", r.URL.Path)
 			return
 		}
-		slog.Error("delete activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete activity", r.URL.Path)
+		writeDeleteError(w, r, err, id, "failed to delete activity")
 		return
 	}
 	if h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs) {

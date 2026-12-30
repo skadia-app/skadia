@@ -143,27 +143,40 @@ func (h *Handler) GroupActivities(w http.ResponseWriter, r *http.Request) {
 		SportType: "multisport",
 		Title:     &title,
 	}
+	// Use canonical IDs when matching the selection to locked memberships.
+	for i, activity := range activities {
+		req.ActivityIDs[i] = activity.ID
+	}
 	if err := h.DB.CreateMultisportGroup(ctx, parent, req.ActivityIDs); err != nil {
-		if errors.Is(err, database.ErrActivityAlreadyGrouped) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", database.ErrActivityAlreadyGrouped.Error(), r.URL.Path)
+		switch {
+		case database.IsRecordingGroupBusy(err):
+			writeFusionConflict(w, r, fusionCodeBusy, "recordings are being updated")
 			return
-		}
-		if errors.Is(err, database.ErrActivityInRecordingGroup) {
+		case errors.Is(err, database.ErrFusionSource):
+			writeFusionConflict(w, r, "fusion_source", "a fusion source cannot be a multisport leg")
+			return
+		case errors.Is(err, database.ErrUnmergedRecordings):
+			writeFusionConflict(w, r, "release_recordings", err.Error())
+			return
+		case errors.Is(err, database.ErrSeparateFusions):
+			writeFusionConflict(w, r, "independent_fusions", err.Error())
+			return
+		case errors.Is(err, database.ErrNotFound), errors.Is(err, database.ErrRecordingGroupsChanged):
+			writeRecordingGroupError(w, r, "group activities", err)
+		case errors.Is(err, database.ErrActivityAlreadyGrouped):
+			httputil.WriteError(w, http.StatusConflict, "Conflict", database.ErrActivityAlreadyGrouped.Error(), r.URL.Path)
+		case errors.Is(err, database.ErrActivityInRecordingGroup):
 			httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrActivityInRecordingGroup.Error(),
 				"activity_in_recording_group", r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrActivityHasLegs) {
+		case errors.Is(err, database.ErrActivityHasLegs):
 			httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrActivityHasLegs.Error(),
 				"activity_has_legs", r.URL.Path)
-			return
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
+		case errors.Is(err, pgx.ErrNoRows):
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "one or more activities not found", r.URL.Path)
-			return
+		default:
+			slog.Error("group activities: create group failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create multisport group", r.URL.Path)
 		}
-		slog.Error("group activities: create group failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create multisport group", r.URL.Path)
 		return
 	}
 

@@ -7,7 +7,7 @@ export interface FusionInvalidationScope {
   /** Activities whose data changed: the sources and the result of a fusion. */
   activityIds?: string[]
   /** Activities that joined or left a group. Only their detail shows that. */
-  regroupedIds?: string[]
+  regroupedIds?: string[] | 'all'
 }
 
 /**
@@ -30,6 +30,9 @@ export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidation
   // others.
   invalidateAfterCountingChange(qc, scope.regroupedIds)
 
+  // A revert returns the photos to its sources, which may all be unknown here.
+  if (scope.regroupedIds === 'all') qc.invalidateQueries({ queryKey: ['activity-photos'] })
+
   const { recordingGroupId } = scope
   if (recordingGroupId) {
     qc.invalidateQueries({
@@ -48,6 +51,7 @@ export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidation
     'activity',
     'activity-streams',
     'activity-track',
+    'activity-photos',
     'activity-sensors',
     'activity-climbs',
     'activity-stops',

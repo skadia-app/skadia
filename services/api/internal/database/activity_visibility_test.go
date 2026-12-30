@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -393,8 +394,8 @@ func TestSportTypeStatsCountVisibleActivitiesInRange(t *testing.T) {
 	}
 }
 
-// Dissolving a group changes which recordings count. Stored gear totals follow.
-func TestDissolvedFusionGroupRefreshesSourceGear(t *testing.T) {
+// A request from an older client cannot hide a primary source and its gear.
+func TestDissolveRecordingGroupProtectsPrimarySourceGear(t *testing.T) {
 	f := newVisibilityFixture(t)
 	gearID := insertGearForUsageTest(t, f.db, f.userID, "Tour Bike")
 	source := insertActivityForUsageTest(t, f.db, f.userID, gearID, 25000, 3000, 3600, 200, 300)
@@ -414,12 +415,22 @@ func TestDissolvedFusionGroupRefreshesSourceGear(t *testing.T) {
 	if got := usage(); got != 1 {
 		t.Fatalf("usage with the source as group primary = %d, want 1", got)
 	}
-	if err := f.db.DissolveRecordingGroup(t.Context(), f.userID, groupID); err != nil {
+	if err := f.db.DissolveRecordingGroup(t.Context(), f.userID, groupID); !errors.Is(err, ErrRecordingGroupConnected) {
+		t.Fatalf("dissolve = %v", err)
+	}
+	applyCountingChanges(t, f.db, f.userID)
+	if got := usage(); got != 1 {
+		t.Errorf("usage after refused dissolution = %d, want 1", got)
+	}
+	// The allowed dissolution makes the merged result a leg. Its former
+	// primary source no longer contributes to the stored gear totals.
+	parent := &model.Activity{ID: uuid.NewString(), UserID: f.userID, SportType: "multisport"}
+	if err := f.db.CreateMultisportGroup(t.Context(), parent, []string{merged, f.activity(t, 15000)}); err != nil {
 		t.Fatal(err)
 	}
 	applyCountingChanges(t, f.db, f.userID)
 	if got := usage(); got != 0 {
-		t.Errorf("usage after dissolving the group = %d, want 0: the result counts instead", got)
+		t.Errorf("usage after creating multisport = %d, want 0", got)
 	}
 }
 

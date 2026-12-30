@@ -61,3 +61,4 @@
 - GPX — Enregistrer comme itinéraire · Ce parcours existe déjà · Enregistrer quand même une copie.
 - Menu de la carte — Outils.
 - Comparer — compare maps = Comparer les cartes, compare periods = Comparer les périodes, map divider = Séparateur de cartes, custom range = Période personnalisée.
+- Détacher les autres enregistrements — seuls les enregistrements qui ne sont ni résultat ni source d’une fusion au sein du groupe le quittent.

@@ -54,7 +54,8 @@ type RecordingGroup struct {
 	Confirmed         bool      `json:"confirmed"`
 	// PrimaryChoice is the origin of PrimaryActivityID: PrimaryChoiceAuto,
 	// PrimaryChoiceUser or PrimaryChoiceLegacy.
-	PrimaryChoice string `json:"primary_choice"`
+	PrimaryChoice string               `json:"primary_choice"`
+	Separation    *RecordingSeparation `json:"separation,omitempty"`
 }
 
 type RecordingGroupSportTuple struct {
@@ -312,13 +313,13 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 // fusionSourceCountSQL counts the merged recordings that the activity `a` went
 // into, within the account that owns it. A recording with a count above zero
 // cannot be fused again.
-const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = a.user_id)`
+const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT fm.merged_id) FROM activity_fusion_memberships fm JOIN activities result ON result.id = fm.merged_id AND result.user_id = fm.user_id WHERE fm.source_id = a.id AND fm.user_id = a.user_id)`
 
 func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	return `rgm.activity_id, rgm.is_fused,
 		` + fusionSourceCountSQL + ` AS fusion_source_count,
-		(rg.primary_activity_id = rgm.activity_id) AS is_primary,
+		rgm.activity_id IS NOT DISTINCT FROM rg.primary_activity_id AS is_primary,
 		a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
 		a.timezone, a.sport_type, a.sub_type,
 		a.is_electric, a.is_indoor, a.is_virtual,
@@ -388,6 +389,7 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 	// Collect into map keyed by group ID to merge member rows.
 	groupOrder := []string{}
 	groupMap := map[string]*RecordingGroupWithMembers{}
+	members := make(map[string][]string)
 
 	for rows.Next() {
 		var (
@@ -406,6 +408,7 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 				Members:        []RecordingGroupMemberDetail{},
 			}
 		}
+		members[g.ID] = append(members[g.ID], member.ActivityID)
 		groupMap[g.ID].Members = append(groupMap[g.ID].Members, member)
 	}
 	if err := rows.Err(); err != nil {
@@ -416,9 +419,18 @@ func recordingGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groupID *s
 	if err != nil {
 		return nil, err
 	}
+	separations, err := recordingSeparations(ctx, tx, userID, members)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]RecordingGroupWithMembers, 0, len(groupOrder))
 	for _, id := range groupOrder {
-		groupMap[id].SportQuestion = sports[id].question()
+		g := groupMap[id]
+		if g.PrimaryActivityID != nil && !slices.Contains(members[id], *g.PrimaryActivityID) {
+			g.PrimaryActivityID = nil
+		}
+		g.Separation = separations[id]
+		g.SportQuestion = sports[id].question()
 		result = append(result, *groupMap[id])
 	}
 	return result, nil
@@ -762,84 +774,6 @@ func lockRecordingGroupActivitiesTx(ctx context.Context, tx pgx.Tx, userID strin
 	if owned != len(joining) {
 		return ErrActivityNotFound
 	}
-	return nil
-}
-
-// DissolveRecordingGroup dissolves a recording group owned by userID by first
-// clearing the is_group_secondary flag on all members, then deleting the group.
-// Must be done in a transaction: CASCADE delete removes members before the
-// trigger can find their IDs to reset the flag.
-//
-// Fusion candidate pairs between two members of the group are dismissed in the
-// same transaction. Otherwise the next fusion queue compute would rebuild the
-// group from those pairs; an explicit AddGroupMember still works.
-//
-// Former secondaries count again; the counting refresh updates the stored
-// results after the commit.
-//
-// Returns ErrNotFound when the group does not exist or belongs to another user
-// and ErrFusionOperationInProgress when another fusion operation of the user
-// holds the per-user fusion lock.
-func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	if err := lockRecordingGroupForUpdate(ctx, tx, userID, groupID); err != nil {
-		return err
-	}
-
-	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
-	if err != nil {
-		return err
-	}
-
-	// Step 1: Clear is_group_secondary for all current members. Their rows are
-	// already locked in id order.
-	if _, err := tx.Exec(ctx,
-		`UPDATE activities a
-		    SET is_group_secondary = FALSE
-		   FROM recording_group_members rgm
-		  WHERE rgm.group_id = $1
-		    AND a.id = rgm.activity_id
-		    AND a.user_id = $2
-		    AND a.is_group_secondary`,
-		groupID, userID,
-	); err != nil {
-		return fmt.Errorf("clear group secondary flags: %w", err)
-	}
-
-	// Step 2: Dismiss candidate pairs whose two activities were both members,
-	// so clique integration does not recreate the group.
-	if err := DismissFusionCandidates(ctx, tx, userID, formerMembers); err != nil {
-		return err
-	}
-
-	// Step 3: Delete the group (CASCADE removes members, trigger won't find IDs anymore).
-	tag, err := tx.Exec(ctx,
-		`DELETE FROM recording_groups WHERE id = $1 AND user_id = $2`,
-		groupID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete recording group: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-
-	// Step 4: Re-check the former members' totals; group membership is a
-	// check input.
-	if _, err := enqueueValueRecheckIDsTx(ctx, tx, formerMembers, false); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit dissolve recording group: %w", err)
-	}
-
-	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 

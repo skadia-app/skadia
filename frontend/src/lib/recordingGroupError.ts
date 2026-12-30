@@ -14,6 +14,7 @@ interface ErrorText {
 export function recordingGroupErrorText(err: unknown, t: TFunction, fallback: ErrorText, busy?: ErrorText): ErrorText {
   if (!(err instanceof ApiError)) return fallback
   switch (err.json?.code) {
+    case 'group_contains_fusion':
     case 'groups_changed':
       return { title: t('recordingCards.changed') }
     case 'fusion_busy':
@@ -34,12 +35,9 @@ export function recordingGroupErrorText(err: unknown, t: TFunction, fallback: Er
         message: t('fusionGroupContext.toasts.fusionSourceMessage'),
       }
   }
-  // The only conflict without a code.
-  if (err.status === 409) {
-    return {
-      title: t('fusionGroupContext.toasts.alreadyInOtherGroupTitle'),
-      message: t('fusionGroupContext.toasts.alreadyInOtherGroupMessage'),
-    }
-  }
   return fallback
+}
+
+export function isStaleRevert(err: unknown) {
+  return err instanceof ApiError && err.status === 409 && !err.json?.code
 }

@@ -70,7 +70,12 @@ export function useGroupRecordings() {
       const text = recordingGroupErrorText(
         err,
         t,
-        { title: t('fusionGroupContext.toasts.groupFailedTitle') },
+        err instanceof ApiError && err.status === 409 && !err.json?.code
+          ? {
+              title: t('fusionGroupContext.toasts.alreadyInOtherGroupTitle'),
+              message: t('fusionGroupContext.toasts.alreadyInOtherGroupMessage'),
+            }
+          : { title: t('fusionGroupContext.toasts.groupFailedTitle') },
         { title: t('groupMerge.busy') },
       )
       addToast({ type: 'error', ...text, duration: 0 })

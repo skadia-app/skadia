@@ -41,7 +41,12 @@ export default function ConfirmModal({
   const resolvedCancelLabel = cancelLabel ?? t('common.cancel')
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-sm" ariaLabelledBy={titleId}>
+    <ModalShell
+      onClose={onClose}
+      maxWidth="max-w-sm"
+      className="w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto wrap-anywhere"
+      ariaLabelledBy={titleId}
+    >
       <div className="space-y-4">
         <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {title}
@@ -56,7 +61,7 @@ export default function ConfirmModal({
           </div>
         )}
         {children}
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex flex-wrap justify-end gap-2 pt-2">
           <button
             type="button"
             onClick={onClose}

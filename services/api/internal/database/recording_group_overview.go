@@ -115,8 +115,19 @@ func (page *RecordingGroupPage) populateGroups(ctx context.Context, tx pgx.Tx, u
 		}
 		questions = recordingQuestions(sports)
 	}
+	members := make(map[string][]string)
+	for side, recordings := range previews {
+		for _, r := range recordings {
+			members[side.id] = append(members[side.id], r.ID)
+		}
+	}
+	separations, err := recordingSeparations(ctx, tx, userID, members)
+	if err != nil {
+		return err
+	}
 	for i := range page.Groups {
 		g := &page.Groups[i]
+		g.Separation = separations[g.ID]
 		g.SportQuestion = questions[g.ID]
 		g.Recordings = previews[recordingSide{id: g.ID, group: true}]
 		n := len(g.Recordings)

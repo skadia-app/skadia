@@ -1,20 +1,23 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import { dissolveRecordingGroup } from '@/api/recordingGroups'
+import { revertFusion } from '@/api/fusion'
+import { dissolveRecordingGroup, releaseRecordings } from '@/api/recordingGroups'
 import type { GroupOverview } from '@/api/recordingGroups'
 import { group, recording } from '@/pages/fusionQueue.test-support'
+import { fmtDateTime } from '@/lib/format'
 import { i18n } from '@/i18n/i18n'
 import DuplicateReviewPanel from './DuplicateReviewPanel'
 
 const addToast = vi.fn()
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
-vi.mock('@/api/recordingGroups', () => ({ dissolveRecordingGroup: vi.fn() }))
+vi.mock('@/api/fusion', () => ({ revertFusion: vi.fn() }))
+vi.mock('@/api/recordingGroups', () => ({ dissolveRecordingGroup: vi.fn(), releaseRecordings: vi.fn() }))
 const member = (id: string, isFused = false) => recording(id, { is_fused: isFused })
 
 const text = (key: string) => i18n.t(`workshopOperations.${key}`)
@@ -81,6 +84,159 @@ describe('cards of the recording groups', () => {
 })
 
 describe('dissolving a group in the overview', () => {
+  it('confirms exactly the recordings shown before a refresh and reloads a stale group', async () => {
+    const mixed = group('g1', member('a'), member('b'), member('c'), member('d'))
+    mixed.separation = { action: 'release', connected_ids: ['a', 'b'], release_ids: ['c', 'd'], revert_results: [] }
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce([mixed])
+      .mockResolvedValue([group('g1', member('a'), member('b'))])
+    const Overview = () => {
+      const { data } = useQuery<GroupOverview[]>({ queryKey: ['recording-groups'], queryFn: load })
+      return data && <DuplicateReviewPanel groups={data} />
+    }
+    vi.mocked(releaseRecordings).mockRejectedValueOnce(new ApiError(409, '', { code: 'groups_changed', status: 409 }))
+    const client = renderWithClient(<Overview />)
+    fireEvent.click(await screen.findByRole('button', { name: text('recordingGroup.release') }))
+    expect(screen.getByRole('article')).not.toContainElement(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('list', { name: text('recordingGroup.release') })).toHaveFocus()
+    expect(dialog.getByText(text('recordingGroup.releaseEffect'))).toBeVisible()
+    expect(dialog.getAllByRole('listitem')).toHaveLength(2)
+    expect(dialog.getByText('Recording c')).toBeInTheDocument()
+    expect(dialog.getByText('Recording d')).toBeInTheDocument()
+    expect(dialog.queryByText('Recording a')).not.toBeInTheDocument()
+    await act(() => client.invalidateQueries({ queryKey: ['recording-groups'] }))
+    await screen.findByRole('button', { name: text('recordingGroup.dissolveGroup') })
+    fireEvent.click(button('recordingGroup.confirmRelease'))
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') })),
+    )
+    expect(releaseRecordings).toHaveBeenCalledExactlyOnceWith('g1', ['a', 'b', 'c', 'd'], ['c', 'd'])
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(load).toHaveBeenCalledTimes(3)
+  })
+
+  it('offers the outer results from the server, including one outside the group', async () => {
+    const connected = group('g1', member('a'), member('b'), member('c'), member('d'))
+    const started_at = connected.recordings[0].started_at
+    connected.separation = {
+      action: 'revert',
+      connected_ids: ['a', 'b', 'c', 'd'],
+      release_ids: [],
+      revert_results: [
+        { id: 'b', display_title: 'First result', started_at },
+        { id: 'outside', display_title: 'Outer result', started_at },
+      ],
+    }
+    const client = renderPanel(connected)
+    client.setQueryData(['activity', 'outside'], {})
+    client.setQueryData(['activity', 'outside-source'], {})
+    expect(screen.queryByRole('button', { name: text('recordingGroup.dissolveGroup') })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /First result/ })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: /Outer result/ }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      i18n.t('activityActions.revertFusionWarning', { title: 'Outer result' }),
+    )
+    expect(revertFusion).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: i18n.t('activityActions.revertFusion') }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(revertFusion).toHaveBeenCalledExactlyOnceWith('outside')
+    expect(client.getQueryState(['activity', 'outside'])?.isInvalidated).toBe(true)
+    expect(client.getQueryState(['activity', 'outside-source'])?.isInvalidated).toBe(true)
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+  })
+
+  it.each(['release', 'revert', 'blocked'] as const)('closes a stale undo question on refresh to %s', async action => {
+    const original = group('g1', member('a'), member('b'))
+    const started_at = original.recordings[0].started_at
+    const result = { id: 'b', display_title: 'Original result', started_at }
+    original.separation = { action: 'revert', connected_ids: ['a', 'b'], release_ids: [], revert_results: [result] }
+    const next = {
+      ...original,
+      separation: {
+        action,
+        connected_ids: [],
+        release_ids: [],
+        revert_results: action === 'blocked' ? [] : [{ ...result, id: action === 'release' ? 'b' : 'c' }],
+      },
+    }
+    const load = vi.fn().mockResolvedValueOnce([original]).mockResolvedValue([next])
+    const Overview = () => {
+      const { data } = useQuery<GroupOverview[]>({ queryKey: ['recording-groups'], queryFn: load })
+      return data && <DuplicateReviewPanel groups={data} />
+    }
+    const client = renderWithClient(<Overview />)
+    fireEvent.click(await screen.findByRole('button', { name: /Original result/ }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await act(() => client.invalidateQueries({ queryKey: ['recording-groups'] }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') }))
+    expect(revertFusion).not.toHaveBeenCalled()
+    if (action === 'blocked') {
+      expect(screen.getByText(text('recordingGroup.separationBlocked'))).toBeVisible()
+      expect(screen.queryByRole('button', { name: text('recordingGroup.dissolveGroup') })).toBeNull()
+    }
+  })
+
+  it('distinguishes identical titles and treats a plain undo conflict as stale', async () => {
+    const connected = group('g1', member('a'), member('b'))
+    const result = { display_title: 'Same title', started_at: connected.recordings[0].started_at }
+    connected.separation = {
+      action: 'revert',
+      connected_ids: ['a', 'b'],
+      release_ids: [],
+      revert_results: [
+        { ...result, id: 'a', distance_m: 250 },
+        { ...result, id: 'b', distance_m: 400 },
+        { ...result, id: 'c', distance_m: 400 },
+      ],
+    }
+    vi.mocked(revertFusion).mockRejectedValueOnce(new ApiError(409, '', { status: 409 }))
+    const client = renderPanel(connected)
+    client.setQueryData(['recording-groups'], [connected])
+    expect(screen.getByRole('button', { name: /250 m/ })).toHaveTextContent(fmtDateTime(result.started_at))
+    const label = 'Same title · ' + fmtDateTime(result.started_at) + ' · 400 m · #2'
+    fireEvent.click(screen.getByRole('button', { name: /400 m · #2/ }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent(label)
+    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('activityActions.revertFusion') }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(revertFusion).toHaveBeenCalledExactlyOnceWith('b')
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') }))
+    expect(client.getQueryState(['recording-groups'])?.isInvalidated).toBe(true)
+  })
+
+  it.each(['de', 'en', 'fr', 'it', 'es'])('distinguishes cancel and undo in %s', async language => {
+    await i18n.changeLanguage(language)
+    const connected = group('g1', member('a'), member('b'))
+    connected.separation = {
+      action: 'revert',
+      connected_ids: ['a', 'b'],
+      release_ids: [],
+      revert_results: [{ id: 'a', display_title: 'Result', started_at: connected.recordings[0].started_at }],
+    }
+    renderPanel(connected)
+    fireEvent.click(screen.getByRole('button', { name: /Result/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: i18n.t('activityActions.revertFusion') })).not.toBe(
+      dialog.getByRole('button', { name: i18n.t('common.cancel') }),
+    )
+  })
+
+  it.each([0, 1])('qualifies the counting explanation for %i external sources', count => {
+    const free = group('g1', member('a'), recording('b', { fusion_source_count: count }))
+    free.separation = { action: 'dissolve', connected_ids: [], release_ids: ['a', 'b'], revert_results: [] }
+    renderPanel(free)
+    fireEvent.click(button('recordingGroup.dissolveGroup'))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(text('recordingGroup.dissolveWithoutFusion'))).toBeVisible()
+    expect(dialog.queryAllByText(text('recordingGroup.externalSource'))).toHaveLength(count)
+  })
+
   it('asks first, then removes the card without a success message', async () => {
     vi.mocked(dissolveRecordingGroup).mockResolvedValue(undefined)
     const client = renderPanel(group('g1', member('a'), member('b')))

@@ -571,6 +571,19 @@ describe('recording decisions', () => {
     expect(button('groupOnly')).toBeEnabled()
   })
 
+  it('explains that a recording joined another group before a new group was created', async () => {
+    cases.mockResolvedValue(queueOf(queueEntry))
+    post.mockRejectedValueOnce(new ApiError(409, '', { status: 409 }))
+    show()
+    await screen.findByText('Morning Ride')
+    fireEvent.click(button('groupOnly'))
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: i18n.t('fusionGroupContext.toasts.alreadyInOtherGroupMessage') }),
+      ),
+    )
+  })
+
   it('keeps focus on a busy join and avoids assuming another fusion is running', async () => {
     cases.mockResolvedValue(queueOf(decision(side(null, recording('single')), one)))
     post.mockRejectedValueOnce(conflict('fusion_busy'))

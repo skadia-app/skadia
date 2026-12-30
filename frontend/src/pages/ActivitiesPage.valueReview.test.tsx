@@ -130,7 +130,7 @@ function renderPage(search: string, strict = false) {
     </QueryClientProvider>
   )
   const view = render(page(), { reactStrictMode: strict })
-  return { ...view, rerenderPage: () => view.rerender(page()) }
+  return { ...view, qc, rerenderPage: () => view.rerender(page()) }
 }
 
 const selectRow = (title: string) =>
@@ -147,6 +147,33 @@ beforeEach(async () => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it.each([true, false])(
+  'explains only selected fusions (%s) and refreshes details outside the selection',
+  async selected => {
+    const merged = {
+      ...activity('merged', 'Combined trip'),
+      fusion_memberships: [{ field_key: 'gps', source_id: 'source' }],
+    }
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?'))
+        return Promise.resolve({ activities: [...ACTIVITIES, merged], next_cursor: null, total: 3 })
+      if (path === '/activities/group') return Promise.resolve({ id: 'parent' })
+      return route(path)
+    })
+    const { qc } = renderPage('')
+    qc.setQueryData(['activity', 'source'], { id: 'source' })
+    await screen.findByText('Synthetic ride one')
+    selectRow('Synthetic ride one')
+    selectRow(selected ? 'Combined trip' : 'Synthetic ride two')
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.selectionBar.group') }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.queryAllByText(i18n.t('activities.groupModal.fusion'))).toHaveLength(selected ? 1 : 0)
+    fireEvent.click(dialog.getByRole('button', { name: i18n.t('activities.groupModal.create') }))
+    await waitFor(() => expect(screen.getByTestId('activity-list-location')).toHaveTextContent('/activities/parent'))
+    expect(qc.getQueryState(['activity', 'source'])?.isInvalidated).toBe(true)
+  },
+)
 
 describe('ActivitiesPage value review bulk bar', () => {
   it('shows no bulk bar without the open-review filter', async () => {

@@ -61,3 +61,4 @@
 - GPX — Als Route speichern · Strecke bereits vorhanden · Trotzdem als Kopie speichern.
 - Kartenmenü — Werkzeuge.
 - Vergleichen — compare maps = Karten vergleichen, compare periods = Zeiträume vergleichen, map divider = Kartentrenner, custom range = Eigener Zeitraum.
+- Übrige Aufnahmen herauslösen — nur die Aufnahmen verlassen die Gruppe, die dort weder Ergebnis noch Quelle einer gemeinsamen Fusion sind.

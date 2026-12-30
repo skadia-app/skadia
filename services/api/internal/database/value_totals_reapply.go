@@ -447,3 +447,23 @@ func (db *DB) resumeRecordingRecheck(ctx context.Context, id string, at time.Tim
 		slog.Warn("could not resume recording check; the sweep will retry")
 	}
 }
+
+// queueGroupRechecksTx queues every original member of locked groups, even those that have left.
+func queueGroupRechecksTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) error {
+	// The upsert below otherwise waits for a worker holding a pending recheck.
+	if _, err := tx.Exec(ctx, `SELECT activity_id FROM activity_derived_recompute_queue
+		WHERE user_id = $1 AND activity_id = ANY($2::uuid[]) ORDER BY activity_id FOR UPDATE NOWAIT`,
+		userID, ids); err != nil {
+		return fmt.Errorf("lock pending recording checks: %w", err)
+	}
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, ids, false); err != nil {
+		return err
+	}
+	// Changing secondary flags queues workshop_flush_revisions. Claim its
+	// revision row last, before flushing deferred triggers, so a busy
+	// workshop cannot make a change wait with all recordings locked.
+	if _, err := tx.Exec(ctx, `SELECT FROM workshop_accounts WHERE user_id = $1 FOR NO KEY UPDATE NOWAIT`, userID); err != nil {
+		return fmt.Errorf("lock workshop revision for changed recordings: %w", err)
+	}
+	return nil
+}

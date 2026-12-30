@@ -199,7 +199,11 @@ func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []
 	db.StartQueuedRecompute(ctx, userID)
 	// The group is committed: a client that has left must not turn it into an
 	// error, which would keep the caller from what follows the change.
-	return db.settledRecordingGroup(context.WithoutCancel(ctx), groupID)
+	group, err := db.GetRecordingGroupDetails(context.WithoutCancel(ctx), userID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return &group.RecordingGroup, nil
 }
 
 // JoinRecordingGroup adds an activity of the user to one of the user's

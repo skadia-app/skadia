@@ -115,7 +115,7 @@ var countingRuleReaders = map[string]string{
 	"internal/database/fusion.go:fusionRefSQL":                                "partner search: results of merges do not look for partners",
 	"internal/database/recorded_gear.go:notMergedSQL":                         "relation between two activities, not whether one counts",
 	"internal/database/recording_group_join.go:JoinGroupOfSecondaryTx":        "asks for the group role, to hand it on to the second part of a split",
-	"internal/database/recording_groups.go:DissolveRecordingGroup":            "writes the group role",
+	"internal/database/recording_group_release.go:removeRecordingsTx":         "writes the group role",
 	"internal/database/recording_groups.go:ReleaseMultisportLegsFromGroupsTx": "writes the group role",
 	"internal/database/recording_groups.go:RemoveRecordingGroupMember":        "writes the group role",
 	"internal/database/rule_changes.go:applyRuleActivityChangeTx":             "writes the exclusion for a rule",

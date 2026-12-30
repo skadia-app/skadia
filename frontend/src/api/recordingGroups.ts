@@ -32,11 +32,28 @@ export interface RecordingSportQuestion {
   suggested: RecordingSport
 }
 
+export interface RecordingFusionResult {
+  id: string
+  display_title?: string | null
+  started_at: string
+  distance_m?: number | null
+}
+
+/** Absent on older servers. Only the server determines the action and its targets. */
+interface RecordingSeparation {
+  action: 'dissolve' | 'release' | 'revert' | 'blocked'
+  connected_ids: string[]
+  release_ids: string[]
+  revert_results: RecordingFusionResult[]
+}
+
 export interface RecordingGroupDetail extends RecordingGroup {
+  separation?: RecordingSeparation
   sport_question: RecordingSportQuestion | null
 }
 
 export interface GroupOverview {
+  separation?: RecordingSeparation
   sport_question?: RecordingSportQuestion | null
   id: string
   recordings: RecordingPreview[]
@@ -67,6 +84,13 @@ export async function fetchRecordingGroupMembers(id: string): Promise<RecordingG
 
 export async function dissolveRecordingGroup(id: string): Promise<void> {
   return apiClient<void>(`/recording-groups/${id}/dissolve`, { method: 'POST' })
+}
+
+export function releaseRecordings(id: string, activityIds: string[], releaseIds: string[]) {
+  return apiClient<{ group: RecordingGroupDetail; released_ids: string[] }>(`/recording-groups/${id}/release`, {
+    method: 'POST',
+    body: { activity_ids: activityIds, release_ids: releaseIds },
+  })
 }
 
 export async function setGroupPrimary(groupId: string, activityId: string): Promise<void> {

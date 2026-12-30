@@ -7,6 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity } from '@/api/types'
 import { getRouteDraftFromActivity, type PlannedRoute } from '@/api/routes'
 import { reprocessActivity } from '@/api/activities'
+import { ApiError } from '@/api/client'
+import { revertFusion } from '@/api/fusion'
+import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { i18n } from '@/i18n/i18n'
 import ActivityActionBar from './ActivityActionBar'
 
@@ -36,7 +39,8 @@ vi.mock('@/lib/useActiveJobs', () => ({
   useActiveJobs: () => ({ isJobActiveForEntity: () => false }),
 }))
 
-vi.mock('@/api/client', () => ({
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
   apiDownload: vi.fn(),
 }))
 
@@ -48,8 +52,9 @@ vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: capabilities }),
 }))
 
+const addToast = vi.fn()
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => ({ addToast }),
 }))
 
 vi.mock('@/components/activity/ActivityQuickEditModal', () => ({ default: () => null }))
@@ -254,6 +259,23 @@ describe('ActivityActionBar', () => {
     expect(invalidate).not.toHaveBeenCalled()
   })
 
+  it('reloads stale details on a plain revert conflict', async () => {
+    vi.mocked(revertFusion).mockRejectedValueOnce(new ApiError(409, '', { status: 409 }))
+    const merged = {
+      ...activity(),
+      fusion_memberships: [{ field_key: 'distance_m', source_id: 'source-1' }],
+    } as Activity
+    render(<ActivityActionBar activity={merged} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activityActions.revertFusion') }))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activityActions.revertFusion') }))
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: i18n.t('recordingCards.changed') })),
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(invalidateAfterFusion).toHaveBeenCalledWith(expect.anything(), { regroupedIds: 'all' })
+  })
+
   it('keeps fusion revert and multisport ungroup actions in the overflow menu', () => {
     const fusionActivity = {
       ...activity(),
@@ -263,8 +285,11 @@ describe('ActivityActionBar', () => {
     const { rerender } = render(<ActivityActionBar activity={fusionActivity} />, { wrapper })
 
     fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Fusion rückgängig' }))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activityActions.revertFusion') }))
     expect(screen.getByText('Fusion rückgängig machen?')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      i18n.t('activityActions.revertFusionWarning', { title: 'Action test' }),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
 
     rerender(<ActivityActionBar activity={{ ...activity(), sport_type: 'multisport', has_gps: false } as Activity} />)
