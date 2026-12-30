@@ -124,16 +124,19 @@ func (x *workshopSelection) recordExchanges(id string, at time.Time, list []Work
 
 // A bike position belongs to the bike regardless of which carrier brings
 // it. Keep journal order and discard occupants that both arrived and left
-// inside this request. Local places, including stored parts, stay per move.
+// inside this request. A stored remote keeps its local place on its own handlebar.
 type bikeExchange struct {
 	WorkshopExchange
 	opID string
 }
 
-type bikeExchangePlace struct{ gear, position string }
+type bikeExchangePlace struct{ gear, position, parent, slot string }
 
 func (e bikeExchange) place() bikeExchangePlace {
-	return bikeExchangePlace{e.GearID, e.Position}
+	if e.GearID == "" {
+		return bikeExchangePlace{position: e.Position, parent: e.ParentID, slot: e.Slot}
+	}
+	return bikeExchangePlace{gear: e.GearID, position: e.Position}
 }
 
 type bikeExchanges struct {
@@ -147,7 +150,7 @@ func (b *bikeExchanges) collect(x *workshopSelection, op workshop.Operation, spa
 			return false
 		}
 		e := x.place(d, op, ends)
-		if e.GearID == "" {
+		if e.GearID == "" && !workshop.IsBikeRemotePosition(e.Position) {
 			return false
 		}
 		if ends {
@@ -176,11 +179,59 @@ func (b *bikeExchanges) remove(out bikeExchange) {
 	b.left = append(b.left, out)
 }
 
+// A shared side alone cannot identify a replacement. Keep transfers as
+// separate departures and arrivals for the same part, then pair only a
+// single remaining departure with a single arrival at that place.
+func (b bikeExchanges) remoteReplacements() map[string]string {
+	// Only departures and arrivals without a counterpart can be a swap.
+	parts := map[string]bikeExchange{}
+	for _, e := range b.left {
+		if workshop.IsBikeRemotePosition(e.Position) {
+			parts[e.RemovedPartID] = e
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	for _, e := range b.came {
+		if !workshop.IsBikeRemotePosition(e.Position) {
+			continue
+		}
+		if _, moved := parts[e.MountedPartID]; moved {
+			delete(parts, e.MountedPartID)
+		} else {
+			parts[e.MountedPartID] = e
+		}
+	}
+	type occupants struct{ removed, mounted []string }
+	byPlace := map[bikeExchangePlace]occupants{}
+	for id, e := range parts {
+		at := byPlace[e.place()]
+		if e.RemovedPartID != "" {
+			at.removed = append(at.removed, id)
+		} else {
+			at.mounted = append(at.mounted, id)
+		}
+		byPlace[e.place()] = at
+	}
+	pairs := map[string]string{}
+	for _, at := range byPlace {
+		if len(at.removed) == 1 && len(at.mounted) == 1 {
+			pairs[at.removed[0]] = at.mounted[0]
+		}
+	}
+	return pairs
+}
+
 // Prefer the departure's entry. A page showing only the arrival still
 // needs the whole replacement, including the outgoing mounting's readings.
 func (b bikeExchanges) appendTo(changes map[string][]WorkshopExchange, shown map[string]bool) {
+	remotes := b.remoteReplacements()
 	for _, out := range b.left {
 		i := slices.IndexFunc(b.came, func(in bikeExchange) bool {
+			if workshop.IsBikeRemotePosition(out.Position) {
+				return remotes[out.RemovedPartID] == in.MountedPartID
+			}
 			return out.place() == in.place() && out.RemovedPartID != in.MountedPartID
 		})
 		if i >= 0 {

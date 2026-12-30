@@ -1,10 +1,11 @@
 import { deepEqual } from '@/lib/deepEqual'
-import { withoutEmptyValues } from '@/lib/emptyValue'
+import { withExplicitRemoteFunctions } from '../editor/remoteValues'
 import { useState, useRef } from 'react'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import type {
   WorkshopChange,
+  WorkshopMove,
   WorkshopAssemblyAction,
   WorkshopIdentityInput,
   WorkshopOperation,
@@ -53,8 +54,16 @@ function amend(changes: WorkshopChange[], result: TransferResult): WorkshopChang
       change.target.id === target.id &&
       change.target.localRef === target.localRef,
   )
-  const amended = changes.slice()
-  if (existing && deepEqual(attributes, withoutEmptyValues(metadata(existing).attributes ?? {}))) {
+  const amended = changes.map(change => {
+    if (!result.remoteFunctions || change.kind !== 'move' || !Array.isArray(change.data.moves)) return change
+    const moves = change.data.moves.map((move: WorkshopMove) =>
+      move.partId === target.id && (move.parentId || move.gearId) && move.remoteFunctions === undefined
+        ? { ...move, remoteFunctions: result.remoteFunctions }
+        : move,
+    )
+    return { ...change, data: { ...change.data, moves } }
+  })
+  if (existing && deepEqual(attributes, withExplicitRemoteFunctions(metadata(existing).attributes ?? {}))) {
     // The part editor may already have scheduled an edit for checked fields.
     // A final decision to keep the target must not rewrite its snapshot.
     if (index >= 0 && changes[index].kind === 'edit') amended.splice(index, 1)
@@ -143,6 +152,7 @@ export function usePartDefaults({ equipment, inventory, zone, operations }: Defa
         schema,
         target,
         existing,
+        mounting: intent === 'swap',
         identity: incoming,
         source,
         slot,

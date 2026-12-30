@@ -7213,10 +7213,10 @@
   },
   "workshop": {
     "bike": {
-      "mountSide": "Côté de la commande de vitesses",
+      "mountSide": "Côté de montage",
       "mountLeft": "Gauche",
       "mountRight": "Droite",
-      "chooseSide": "Choisis le côté de la commande de vitesses.",
+      "chooseSide": "Choisis le côté de montage.",
       "previewOld": "Lors de la vérification, choisis ce que devient la pièce précédente.",
       "preciseSide": "Préciser le côté",
       "precisionChooseSide": "Choisis un côté.",
@@ -7230,6 +7230,8 @@
       "positions": {
         "shift_lever_left": "Commande gauche",
         "shift_lever_right": "Commande droite",
+        "handlebar_remote_left": "Télécommande gauche",
+        "handlebar_remote_right": "Télécommande droite",
         "crank_arms": "Pédalier",
         "bottom_bracket": "Boîtier de pédalier"
       },
@@ -7785,6 +7787,7 @@
       "constraints": "Compatibilité et rotation",
       "copy": "Copier comme modèle personnel",
       "copyHelp": "Le modèle reprend les pièces montées actuellement avec leurs positions. Choisis les données et règles à y ajouter. Chaque ensemble avec des pièces aura son propre modèle. Les achats, les numéros de série et l’historique restent liés à l’original.",
+      "conflictingPositionDefaults": "Le modèle conserve un seul ensemble de valeurs et de règles par emplacement partagé. Sélectionne les mêmes valeurs et règles pour les pièces, ou désélectionne celles qui diffèrent.",
       "createTemplate": "Créer un modèle à partir de la sélection",
       "decreasing": "À la limite ou en dessous",
       "defaults": "Valeurs par défaut",

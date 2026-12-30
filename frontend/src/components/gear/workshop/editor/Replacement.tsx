@@ -106,8 +106,12 @@ export function Replacement({
             value={plan.slotKey ?? ''}
             onChange={swapSlot => update({ swapSlot })}
           />
-          {plan.bike?.chooseSide && (
-            <BikeSide value={plan.bike.bikePosition} onChange={bikePosition => update({ bikePosition })} />
+          {plan.bike?.sides && (
+            <BikeSide
+              sides={plan.bike.sides}
+              value={plan.bike.bikePosition}
+              onChange={bikePosition => update({ bikePosition })}
+            />
           )}
         </div>
       )}
@@ -190,8 +194,9 @@ function DepartureFields({ schema, plan, draft, update, rows }: FieldsProps & { 
               onChange={slot => update({ slot })}
             />
           )}
-          {plan.departure.bike?.chooseSide && (
+          {plan.departure.bike?.sides && (
             <BikeSide
+              sides={plan.departure.bike.sides}
               value={plan.departure.bike.bikePosition}
               onChange={departurePosition => update({ departurePosition })}
             />

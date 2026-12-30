@@ -10,7 +10,6 @@ import type {
   WorkshopRow,
 } from '@/api/workshop'
 import { parseDecimal } from '@/lib/decimalInput'
-import { withoutEmptyValues } from '@/lib/emptyValue'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { metricInput } from '@/lib/gearUsageMetrics'
 import type { UnitSystem } from '@/lib/units'
@@ -40,7 +39,8 @@ import { identityCodeKeys, identityCodeProblem, partNumberKey } from '../identit
 import { cleanLinks, linksProblem } from '../identityLinks'
 import { setSizeOf, workProblem, type WorkProblem } from './workRules'
 import { misfittingShare } from '../openingShare'
-import { targetKey } from '../rows'
+import { lookup, targetKey } from '../rows'
+import { handlebarRemoteType, remoteFunctionsKey, remoteFunctionsOf, withExplicitRemoteFunctions } from './remoteValues'
 
 type Place = Pick<WorkshopLocation, 'state' | 'gearId' | 'parentId' | 'free'>
 /** A retired or used-up part has left service: it takes no work and no change of place. */
@@ -103,6 +103,8 @@ export interface EditorInput {
   inventory: readonly WorkshopRow[]
   equipment: readonly WorkshopRow[]
   at: string
+  /** The chosen instant in the past, none for now; `at` moves on with the clock then. */
+  pastAt?: string
 }
 export interface PartEditorContext {
   parent?: WorkshopRow
@@ -129,6 +131,8 @@ export interface FillDraft {
 export interface Draft {
   origin?: string
   identity: WorkshopIdentityInput
+  remoteFunctionsManuallySet?: boolean
+  mountingRemoteFunctions?: { origin: string; values: string[] }
   parent: string
   slot: string
   /** The position a replacement takes when the replaced part had none and several fit. */
@@ -151,10 +155,13 @@ export interface Draft {
   shares: Partial<Record<WorkshopMetric, string>>
   setupConfirmed: boolean
 }
-export function initialDraft(
-  schema: EffectiveGearSchema,
-  { row, intent, gearId, initialTypeKey, initialSlot, initialParent, initialReplacement }: EditorInput,
-): Draft {
+function datedRemoteSource(schema: EffectiveGearSchema, { row, inventory, pastAt }: EditorInput) {
+  return pastAt && row && isType(schema, row, handlebarRemoteType) ? (lookup(inventory, row.target) ?? row) : row
+}
+
+export function initialDraft(schema: EffectiveGearSchema, input: EditorInput): Draft {
+  const { intent, gearId, initialTypeKey, initialSlot, initialParent, initialReplacement } = input
+  const row = intent === 'create' ? input.row : datedRemoteSource(schema, input)
   const typeKey = row && intent === 'swap' ? (initialTypeKey ?? row.typeKey) : (initialTypeKey ?? '')
   const renewed = row && intent === 'swap' && typeKey === row.typeKey && defaultsFor(schema, row).behavior === 'fill'
   return {
@@ -239,7 +246,7 @@ function balances(input: Draft['balances'], units: UnitSystem) {
 
 export function serializeIdentity(draft: WorkshopIdentityInput) {
   const input = withSerial(draft)
-  const attributes = withoutEmptyValues(input.attributes ?? {})
+  const attributes = withExplicitRemoteFunctions(input.attributes ?? {})
   if (typeof attributes[partNumberKey] === 'string') attributes[partNumberKey] = attributes[partNumberKey].trim()
   const links = cleanLinks(input.links ?? [])
   return { ...input, name: input.name.trim(), attributes, links: links.length ? links : undefined }
@@ -268,6 +275,20 @@ type Problem =
   | 'codes'
   | 'links'
   | 'history'
+// The historical view may borrow today's details for a part before it was recorded.
+function missingRemoteHistory(
+  schema: EffectiveGearSchema,
+  input: EditorInput,
+  { primary, remoteFunctions }: Selection,
+) {
+  if (!primary || !(remoteFunctions || (input.intent === 'edit' && isType(schema, primary, handlebarRemoteType))))
+    return false
+  return (
+    !primary.identity ||
+    (input.pastAt && (!input.inventory.includes(primary) || (primary.at.state === 'unknown' && !primary.at.source)))
+  )
+}
+
 export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Draft, units: UnitSystem = 'metric') {
   const selection = selectParts(schema, input, d)
   const { inventory, equipment, at, intent } = input
@@ -288,6 +309,7 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
     creatingOrEditing,
     copyIntervals,
     identity,
+    remoteFunctions,
   } = selection
   const { parent, slotKey } = placement
   const actions: WorkshopAssemblyAction[] = []
@@ -315,6 +337,7 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
     problem ??= issue
   }
   if (intent === 'edit' && d.origin !== JSON.stringify(source?.identity)) fail('history')
+  if (missingRemoteHistory(schema, input, selection)) fail('history')
   if (intent === 'edit' && fill !== sourceFill) fail('unavailable')
   if (!at || !Number.isFinite(Date.parse(at))) fail('time')
   if (intent !== 'create' && !source) fail('source')
@@ -399,13 +422,14 @@ export function planPart(schema: EffectiveGearSchema, input: EditorInput, d: Dra
     copyable: selection.copyable,
     departure,
     existing,
+    remoteFunctions,
   }
 }
 export type Plan = ReturnType<typeof planPart>
 
 function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) {
   const { inventory, equipment, intent } = input
-  const source = intent === 'create' ? undefined : input.row
+  const source = intent === 'create' ? undefined : datedRemoteSource(schema, input)
   const sourceDefs = source && defaultsFor(schema, source)
   const sourceFill = sourceDefs?.behavior === 'fill'
   const discardOnly = intent === 'swap' && sourceFill && d.replacement === 'discard'
@@ -428,12 +452,16 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
   const attributes = { ...incoming.attributes }
   const copyable = swap
     ? technicalFields(withRecorded(schema, existing, incoming), incoming).filter(
-        f => source?.attributes?.[f.key] != null,
+        f => f.key !== remoteFunctionsKey && source?.attributes?.[f.key] != null,
       )
     : []
   const copied = copyable.filter(f => d.copy.includes(f.key))
   for (const field of copied) attributes[field.key] = source?.attributes?.[field.key]
   const identity = creatingOrEditing || copied.length ? serializeIdentity({ ...incoming, attributes }) : undefined
+  const remoteFunctions =
+    primary && (swap || intent === 'transfer') && isType(schema, primary, handlebarRemoteType)
+      ? mountingRemoteFunctions(primary, input.pastAt, d.mountingRemoteFunctions)
+      : undefined
   const placement = placePart(schema, input, d, {
     source,
     swap,
@@ -458,6 +486,7 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
     source,
     swap,
     existing,
+    remoteFunctions,
     isNew,
     primary,
     typeKey,
@@ -477,6 +506,17 @@ function selectParts(schema: EffectiveGearSchema, input: EditorInput, d: Draft) 
     copyable,
     identity,
   }
+}
+
+/** Use the dated inventory while leaving a manual selection attached to the part and time it was made for. */
+function mountingRemoteFunctions(
+  part: WorkshopRow,
+  pastAt: string | undefined,
+  draft: Draft['mountingRemoteFunctions'],
+) {
+  const recorded = remoteFunctionsOf(part.identity)
+  const origin = JSON.stringify([targetKey(part.target), pastAt, recorded])
+  return draft?.origin === origin ? draft : { origin, values: recorded }
 }
 
 type Selection = ReturnType<typeof selectParts>
@@ -548,7 +588,16 @@ function planMoves(schema: EffectiveGearSchema, selection: Selection, d: Draft, 
     moves.push(
       attach(source.target.id, departure?.destination, departure?.slotKey?.trim(), departure?.bike?.bikePosition),
     )
-  if (mounting && parent) moves.push(attach(id, parent, slotKey?.trim(), placement.bike?.bikePosition))
+  if (mounting && parent) {
+    moves.push({
+      ...attach(id, parent, slotKey?.trim(), placement.bike?.bikePosition),
+      // Only override the dated default when the user chose it. A refreshed preview
+      // can then pick up a newer selection without replaying a stale suggestion.
+      ...(selection.remoteFunctions && selection.remoteFunctions.origin === d.mountingRemoteFunctions?.origin
+        ? { remoteFunctions: selection.remoteFunctions.values }
+        : {}),
+    })
+  }
   // The preview binds the decision for each handlebar child to the outgoing assembly.
   const handlebarSwap = swap && source && isType(schema, source, 'bike.handlebar')
   const children =

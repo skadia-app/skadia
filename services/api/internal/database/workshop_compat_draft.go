@@ -210,7 +210,7 @@ func (d *workshopDraft) settled(m workshop.Move, part workshop.AssemblyDefinitio
 	}
 	parent := d.s.projection.DefinitionAt(target, at)
 	m.Slot = workshop.SettlePosition(d.s.catalog.WorkshopCatalog(), parent, part, m.Slot)
-	if m.Slot == "" || workshop.TakesSeveral(parent, m.Slot) {
+	if m.Slot == "" || workshop.TakesSeveral(parent, part, m.Slot) {
 		return m, nil
 	}
 	for _, s := range d.s.projection.Timeline.Direct {

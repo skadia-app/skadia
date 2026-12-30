@@ -2,7 +2,7 @@ import { useState } from 'react'
 import ConfirmModal from '@/components/ConfirmModal'
 import { componentTypeAttributes, offered, holdsParts, optionSetOptions } from '@/lib/gearSchemaHelpers'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
-import { partTypeOptions } from '../editor/catalog'
+import { allowsTemplatePart, partTypeOptions } from '../editor/catalog'
 import { grid, Section, SelectField, Choice } from '../editor/fields'
 import { mutedClass } from '../controls'
 import { fieldOptions, gearTypeOptions } from '../editor/options'
@@ -222,7 +222,9 @@ function Position({ schema, template, slot, patch, remove }: PositionProps & { r
         <Picker
           label={t('gearPages.form.type')}
           value={slot.componentType}
-          options={partTypeOptions(schema, language, t, slot.componentType)}
+          options={partTypeOptions(schema, language, t, slot.componentType).filter(
+            type => type.key === slot.componentType || allowsTemplatePart(schema, template, type.key),
+          )}
           onChange={changeType}
         />
         <Name

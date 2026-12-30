@@ -82,7 +82,7 @@ it('does not backfill an unknown side from the current part attributes on a date
   const recorded = { partId: 'lever', gearId: 'custom', start, slot: 'controls' }
   const row = { ...lever, attributes: { 'position.left_right': 'left' } }
   render(<MountingEditor {...props} row={row} recorded={recorded} />)
-  expect(screen.getByLabelText('Shifter side')).toHaveValue('')
+  expect(screen.getByLabelText('Mounting side')).toHaveValue('')
   field('Start', '2026-02-01')
   fireEvent.click(submit())
   expect(changes()[0].data.mounting).toEqual({ start, gearId: 'custom', slot: 'controls' })
@@ -92,7 +92,7 @@ it('allows changing just the side on the same personal slot', () => {
   const recorded = { partId: 'lever', gearId: 'custom', start, slot: 'controls', bikePosition: left }
   render(<MountingEditor {...props} row={lever} recorded={recorded} />)
   expect(submit()).toBeDisabled()
-  field('Shifter side', right)
+  field('Mounting side', right)
   fireEvent.click(submit())
   expect(changes()[0].data.mounting).toEqual({ start, gearId: 'custom', slot: 'controls', bikePosition: right })
 })
@@ -104,7 +104,7 @@ it('requires a new side at a neutral slot and keeps it separate from its local n
   field('Equipment', 'gear:custom')
   expect(screen.getByLabelText('Position')).toHaveValue('controls')
   expect(submit()).toBeDisabled()
-  field('Shifter side', right)
+  field('Mounting side', right)
   fireEvent.click(submit())
   expect(changes()[0].data.mounting).toEqual({ gearId: 'custom', slot: 'controls', bikePosition: right })
 })
@@ -152,7 +152,7 @@ it('keeps the selected side in a conversion move and leaves removal unpositioned
   fireEvent.click(screen.getByLabelText('Specify an end'))
   field('End', '2026-02-02')
   expect(submit()).toBeDisabled()
-  field('Shifter side', left)
+  field('Mounting side', left)
   fireEvent.click(submit())
   expect(changes()[1].data.moves).toEqual([
     { partId: 'converted-part', gearId: 'custom', slot: 'controls', bikePosition: left },
@@ -167,7 +167,7 @@ it('requires a side for presumed parts at the common start', () => {
   field('Start', '2026-02-01')
   fireEvent.click(screen.getByRole('checkbox', { name: /Lever/ }))
   expect(submit()).toBeDisabled()
-  field('Shifter side', left)
+  field('Mounting side', left)
   fireEvent.click(submit())
   expect(changes()[1].data.mounting).toEqual({ gearId: 'custom', slot: 'controls', bikePosition: left })
 })
@@ -197,4 +197,49 @@ it('drops the original side confirmation when a correction changes the side or h
   ])
   field('Mount on', 'gear:custom')
   expect(onChange.mock.lastCall?.[0][0]).not.toHaveProperty('correctSide')
+})
+
+it('records remote sides separately from a personal slot and from shifter sides', () => {
+  const remote = workshopRow('part', 'remote', 'Remote', { typeKey: 'bike.handlebar_remote' })
+  const slot = 'handlebar_remote_left'
+  const bike = {
+    ...custom,
+    definition: {
+      ...custom.definition!,
+      template: {
+        ...custom.definition!.template!,
+        slots: [{ key: slot, componentType: remote.typeKey, multiple: true }],
+      },
+    },
+  }
+  render(<MountingEditor {...props} inventory={[bike, remote]} row={remote} gearId="custom" initialAt={start} />)
+  expect(screen.getByLabelText('Position')).toHaveValue(slot)
+  expect(submit()).toBeDisabled()
+  field('Mounting side', 'handlebar_remote_right')
+  fireEvent.click(submit())
+  expect(changes()[0].data.mounting).toEqual({ gearId: 'custom', slot, bikePosition: 'handlebar_remote_right' })
+})
+
+it('corrects one of two same-side remotes without moving the other', () => {
+  const typeKey = 'bike.handlebar_remote'
+  const devices = ['first', 'second'].map(id => workshopRow('part', id, id, { typeKey }))
+  const slots = ['handlebar_remote_left', 'handlebar_remote_right']
+  const holder = { ...bike, bikeSlots: slots.map(key => ({ key, componentType: typeKey, multiple: true })) }
+  const moves = devices.map(({ target }) => ({
+    partId: target.id,
+    gearId: 'bike',
+    slot: slots[0],
+    bikePosition: slots[0],
+  }))
+  const op = { ...operation('move', 'move', start), target: devices[0].target, data: { moves } }
+  const onChange = vi.fn()
+  const items = [holder, ...devices]
+  hooks.records.mockReturnValue(records({ items }))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MoveCorrections operation={op} moves={moves} at={start} rows={items} onChange={onChange} onProblems={vi.fn()} />
+    </QueryClientProvider>,
+  )
+  fireEvent.change(screen.getAllByLabelText('Position')[1], { target: { value: slots[1] } })
+  expect(onChange.mock.lastCall?.[0]).toEqual([moves[0], { ...moves[1], slot: slots[1], bikePosition: slots[1] }])
 })

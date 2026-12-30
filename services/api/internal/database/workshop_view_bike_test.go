@@ -30,7 +30,7 @@ func TestWorkshopBikePositionClarifiesNamedMount(t *testing.T) {
 	}
 	q := WorkshopQuery{Part: "p", Gear: "a", Section: "intervals", AsOf: "2025-02-28", Mount: "asOf"}
 	v := workshopViewRead(t, s, q)
-	if len(v.Gear.BikeSlots) != 4 || !v.Part.At.NeedsPosition || v.Part.At.Position != "custom" || v.Part.Group.Position != "custom" {
+	if len(v.Gear.BikeSlots) != 6 || !v.Part.At.NeedsPosition || v.Part.At.Position != "custom" || v.Part.Group.Position != "custom" {
 		t.Fatalf("historic place: %+v, %+v", v.Part.At, v.Part.Group)
 	}
 	today := v.Part.Today
@@ -265,5 +265,41 @@ func TestWorkshopBikePositionExchangeBatch(t *testing.T) {
 		len(view.Exchanges["6"]) != 1 || view.Exchanges["6"][0].RemovedPartID != "" ||
 		len(view.Exchanges["1"][0].IntermediateOperationIDs) != 0 || len(view.Exchanges["6"][0].IntermediateOperationIDs) != 0 {
 		t.Fatalf("combined separate requests: %+v", view.Exchanges)
+	}
+}
+
+func TestWorkshopBikeRemoteExchangeOnlyPairsUnambiguousReplacements(t *testing.T) {
+	for _, gear := range []string{"bike", ""} {
+		change := func(parent, removed, mounted string) bikeExchange {
+			entry := WorkshopExchange{
+				GearID: gear, ParentID: parent, Slot: workshop.BikeRemoteLeft, Position: workshop.BikeRemoteLeft,
+				RemovedPartID: removed, MountedPartID: mounted,
+			}
+			return bikeExchange{entry, "swap"}
+		}
+		for _, transfer := range []bool{true, false} {
+			b := bikeExchanges{
+				left: []bikeExchange{change("original", "first", ""), change("original", "second", "")},
+				came: []bikeExchange{change("original", "", "replacement")},
+			}
+			if transfer {
+				b.came = append(b.came, change("next", "", "second"))
+			}
+			changes := map[string][]WorkshopExchange{}
+			b.appendTo(changes, map[string]bool{"swap": true})
+			exchanges := changes["swap"]
+			var pairs int
+			for _, e := range exchanges {
+				if e.RemovedPartID != "" && e.MountedPartID != "" {
+					if !transfer || e.RemovedPartID != "first" || e.MountedPartID != "replacement" {
+						t.Fatalf("unexpected replacement: %+v", e)
+					}
+					pairs++
+				}
+			}
+			if len(exchanges) != 3 || transfer && pairs != 1 {
+				t.Fatalf("gear %q, transfer %t: %+v", gear, transfer, exchanges)
+			}
+		}
 	}
 }

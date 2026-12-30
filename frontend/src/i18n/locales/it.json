@@ -7213,10 +7213,10 @@
   },
   "workshop": {
     "bike": {
-      "mountSide": "Lato del comando del cambio",
+      "mountSide": "Lato di montaggio",
       "mountLeft": "Sinistra",
       "mountRight": "Destra",
-      "chooseSide": "Scegli il lato del comando del cambio.",
+      "chooseSide": "Scegli il lato di montaggio.",
       "previewOld": "Durante la verifica, decidi cosa fare del componente precedente.",
       "preciseSide": "Specifica il lato",
       "precisionChooseSide": "Scegli un lato.",
@@ -7230,6 +7230,8 @@
       "positions": {
         "shift_lever_left": "Comando sinistro",
         "shift_lever_right": "Comando destro",
+        "handlebar_remote_left": "Comando remoto sinistro",
+        "handlebar_remote_right": "Comando remoto destro",
         "crank_arms": "Guarnitura",
         "bottom_bracket": "Movimento centrale"
       },
@@ -7785,6 +7787,7 @@
       "constraints": "Compatibilità e rotazione",
       "copy": "Copia come modello personale",
       "copyHelp": "Il modello riprende i componenti montati ora con le loro posizioni. Scegli quali dati e regole aggiungere. Ogni gruppo con sottocomponenti avrà il suo modello. Acquisti, numeri di serie e cronologia restano associati all’originale.",
+      "conflictingPositionDefaults": "Il modello conserva un solo insieme di valori e regole predefiniti per ogni posizione condivisa. Seleziona gli stessi valori e le stesse regole per i componenti, oppure deseleziona quelli diversi.",
       "createTemplate": "Crea modello dalla selezione",
       "decreasing": "Al limite o al di sotto",
       "defaults": "Valori predefiniti",

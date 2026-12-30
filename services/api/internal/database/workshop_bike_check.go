@@ -54,14 +54,15 @@ func (b *bikePlan) checkRecordedPositions() {
 		b.ask(issue)
 	}
 	for _, d := range b.after.Timeline.Direct {
-		if d.BikePosition == "" {
-			continue
-		}
 		if (d.PositionReason == "precision" || d.PositionReason == "pair") && !d.ContinuesMount() {
 			b.ask(bikeQuestion("bikePlace", d.Start, d, "", ""))
 		}
 		b.checkPosition(d, d.Start)
-		for _, at := range slices.Concat(edits[workshopPart(d.PartID)], edits[directParent(d)]) {
+		changes := edits[workshopPart(d.PartID)]
+		if d.BikePosition != "" {
+			changes = slices.Concat(changes, edits[directParent(d)])
+		}
+		for _, at := range changes {
 			if at.After(d.Start) && d.Window().Contains(at) {
 				b.checkPosition(d, at)
 			}
@@ -72,6 +73,14 @@ func (b *bikePlan) checkRecordedPositions() {
 func (b *bikePlan) checkPosition(d workshop.DirectSpan, at time.Time) {
 	def := b.after.DefinitionAt(workshopPart(d.PartID), at)
 	family := workshop.BikePart(b.registry, def)
+	// A remote has no pre-position history. A retype or restore must
+	// not introduce an attachment with an unspecified side.
+	if d.BikePosition == "" {
+		if family == workshop.BikeRemote {
+			b.ask(bikeQuestion("bikePlace", at, d, "", ""))
+		}
+		return
+	}
 	if !d.ContinuesMount() {
 		parent := b.after.DefinitionAt(directParent(d), at)
 		if _, ok := workshop.BikePlace(b.registry, parent, def, d.Slot, d.BikePosition); !ok {
@@ -80,7 +89,7 @@ func (b *bikePlan) checkPosition(d workshop.DirectSpan, at time.Time) {
 		}
 	}
 	side := workshop.BikeSide(d.BikePosition)
-	if family == "" || family == workshop.BikeShifter && side == "" || family != workshop.BikeShifter && family != d.BikePosition {
+	if family == "" || family != workshop.BikePositionFamily(d.BikePosition) {
 		b.ask(bikeQuestion("bikePlace", at, d, "", ""))
 	} else if side != "" {
 		if v := def.Options["position.left_right"]; v != "" && v != side {

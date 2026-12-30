@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
-import { gearSchema, type WorkshopTemplate } from '@/lib/generatedGearSchema'
+import { gearSchema, remoteSides, shifterSides, type WorkshopTemplate } from '@/lib/generatedGearSchema'
+import { initialDraft, planPart, type EditorInput } from './plan'
 import { occupancy } from './positions'
 
 function row(id: string, typeKey: string, place: Partial<WorkshopLocation>, layout = true): WorkshopRow {
@@ -53,5 +54,111 @@ describe('occupancy', () => {
     expect(occupancy([plain, chain])(plain, 'chain')?.name).toBe('chain')
     expect(occupancy([plain, chain])(plain, 'spare')).toBeUndefined()
     expect(occupancy([plain, chain])(plain, '')).toBeUndefined()
+  })
+})
+
+describe('Handlebar remote positions', () => {
+  const { left, right } = remoteSides
+  const typeKey = 'bike.handlebar_remote'
+  const bikeSlots = [
+    ...Object.values(remoteSides).map(key => ({ key, componentType: typeKey, multiple: true })),
+    ...Object.values(shifterSides).map(key => ({ key, componentType: 'bike.shift_lever' })),
+  ]
+  const bike = { ...row('bike', 'bike', { state: 'active' }), bikeSlots }
+  const bar = { ...row('bar', 'bike.handlebar', { state: 'stored', free: true }, false), bikeSlots }
+  const mounted = { gearId: 'bike', slot: left, bikePosition: left }
+  const first = row('first', typeKey, mounted)
+  const second = row('second', typeKey, mounted)
+  const shifter = row('shift', 'bike.trigger', {
+    gearId: 'bike',
+    slot: shifterSides.left,
+    bikePosition: shifterSides.left,
+  })
+  const incoming = row('spare', typeKey, { state: 'stored', free: true })
+  const base: EditorInput = {
+    at: '2026-03-01T10:00:00Z',
+    inventory: [bar, first, second, shifter, incoming],
+    equipment: [bike],
+    row: incoming,
+    intent: 'transfer',
+    gearId: 'bike',
+  }
+  function place(input: EditorInput, choice: Partial<ReturnType<typeof initialDraft>>) {
+    return planPart(gearSchema, input, { ...initialDraft(gearSchema, input), ...choice })
+  }
+
+  it('shares each side without occupying a shifter position or guessing a side', () => {
+    expect(place(base, {}).problem).toBe('slot')
+    expect(place(base, { slot: shifterSides.left }).problem).toBe('slot')
+    const plan = place(base, { slot: left })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.positions.map(p => [p.slot.key, p.occupant])).toEqual([
+      [left, undefined],
+      [right, undefined],
+    ])
+    expect(plan.changes.at(-1)?.data.moves).toMatchObject([{ partId: 'spare', ...mounted }])
+    const shift = place(
+      { ...base, row: undefined, intent: 'create' },
+      { identity: { typeKey: 'bike.trigger', name: 'New' } },
+    )
+    expect(shift.positions.map(p => p.occupant)).toEqual([shifter, undefined])
+  })
+
+  it('distinguishes a conflicting free name from a documented shared position', () => {
+    const old = row('old', 'bike.brake_lever', { gearId: 'bike', slot: left })
+    const plan = place({ ...base, inventory: [...base.inventory, old] }, { slot: left })
+    expect(plan.positions[0].occupant).toBe(old)
+    expect(plan.changes.at(-1)?.data.moves).toMatchObject([{ partId: 'spare', ...mounted }])
+  })
+
+  it('swaps just the selected device and keeps its side', () => {
+    const plan = place({ ...base, row: second, intent: 'swap' }, { replacement: 'spare' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toMatchObject([{ partId: 'second' }, { partId: 'spare', ...mounted }])
+  })
+
+  it('adds another device to a stored bar and defers every device on a replaced bar to preview', () => {
+    const children = ['one', 'two'].map(id => row(id, typeKey, { parentId: 'bar', slot: left, bikePosition: left }))
+    const inventory = [...base.inventory, ...children]
+    const plan = place({ ...base, inventory }, { parent: 'part:bar', slot: left })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes.at(-1)?.data.moves).toMatchObject([
+      { partId: 'spare', parentId: 'bar', slot: left, bikePosition: left },
+    ])
+    const old = { ...bar, at: { ...bar.at, free: false, state: 'mounted' as const, gearId: 'bike', slot: 'handlebar' } }
+    const swap = place(
+      { ...base, intent: 'swap', row: old, inventory: [old, ...children, first, second] },
+      {
+        identity: { typeKey: bar.typeKey, name: 'Replacement bar' },
+      },
+    )
+    expect(swap.problem).toBeUndefined()
+    expect(swap.children).toEqual([])
+    expect(swap.changes.at(-1)?.data.moves).toMatchObject([
+      { partId: 'bar' },
+      { partId: 'newPart', gearId: 'bike', slot: 'handlebar' },
+    ])
+  })
+
+  it.each([false, true])('honors local capacity (multiple %s), independent of the slot name and side', multiple => {
+    const holder = row('custom', 'bike.handlebar', { state: 'stored', free: true })
+    holder.identity!.definition.template = {
+      key: 'personal.bar',
+      labels: { de: 'Lenker' },
+      componentType: holder.typeKey,
+      slots: [{ key: left, componentType: typeKey, multiple }],
+    }
+    const block = row('mounted', typeKey, { parentId: 'custom', slot: left, bikePosition: right })
+    const wheel = row('wrong', 'bike.wheel', { free: true })
+    wheel.identity!.definition.template = { ...holder.identity!.definition.template, componentType: wheel.typeKey }
+    const input = { ...base, initialParent: 'part:custom', inventory: [holder, block, incoming, wheel] }
+    expect(place(input, { slot: left }).problem).toBe('slot')
+    expect(place(input, { bikePosition: shifterSides.left }).problem).toBe('slot')
+    const plan = place(input, { bikePosition: right })
+    expect(plan.parents).toEqual([bike, holder])
+    expect(plan.positions[0].occupant).toBe(multiple ? undefined : block)
+    expect(plan.changes.at(-1)?.data.moves).toMatchObject([
+      { partId: 'spare', parentId: 'custom', slot: left, bikePosition: right },
+    ])
   })
 })

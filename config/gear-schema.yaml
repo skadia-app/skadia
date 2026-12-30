@@ -928,6 +928,12 @@ option_sets:
       - {key: bluetooth, label_de: Bluetooth, labels: {de: Bluetooth, en: Bluetooth, fr: Bluetooth, it: Bluetooth, es: Bluetooth}}
       - {key: ant_plus, label_de: ANT+, labels: {de: "ANT+", en: "ANT+", fr: "ANT+", it: "ANT+", es: "ANT+"}}
       - {key: proprietary, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
+  - key: bike.remote_functions
+    options:
+      - {key: seatpost, label_de: Sattelstütze, labels: {de: Sattelstütze, en: Seatpost, fr: Tige de selle, it: Reggisella, es: Tija}}
+      - {key: fork, label_de: Federgabel, labels: {de: Federgabel, en: Suspension fork, fr: Fourche suspendue, it: Forcella ammortizzata, es: Horquilla de suspensión}}
+      - {key: shock, label_de: Dämpfer, labels: {de: Dämpfer, en: Rear shock, fr: Amortisseur, it: Ammortizzatore, es: Amortiguador}}
+      - {key: other, label_de: Sonstiges, labels: {de: Sonstiges, en: Other, fr: Autre, it: Altro, es: Otro}}
   - key: ebike.remote_position
     options:
       - {key: left, label_de: Links, labels: {de: "Links", en: "Left", fr: "Gauche", it: "Sinistra", es: "Izquierda"}}
@@ -1864,6 +1870,11 @@ attributes:
     labels: {de: "Display-Verbindung", en: "Display connection", fr: "Connexion de l’écran", it: "Connessione display", es: "Conexión de pantalla"}
     value_type: search_enum
     option_set_key: ebike.display_connection
+  - key: bike.remote_functions
+    label_de: Funktionen
+    labels: {de: Funktionen, en: Functions, fr: Fonctions, it: Funzioni, es: Funciones}
+    value_type: multi_enum
+    option_set_key: bike.remote_functions
   - key: ebike.remote_position
     label_de: Position der Bedieneinheit
     labels: {de: Position der Bedieneinheit, en: Control unit position, fr: Position de la commande, it: Posizione comando, es: Posición del mando}
@@ -3007,6 +3018,17 @@ component_types:
     attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions, bike.cable_length_mm]
     hidden_attribute_keys: [bike.axle_length_mm]
   # ---- Bike: cockpit ----
+  - key: bike.handlebar_remote
+    group: cockpit
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Dropper-Hebel, en: Dropper lever, fr: Levier de tige de selle télescopique, it: Leva del reggisella telescopico, es: Mando de tija telescópica}
+        - {de: Lockout-Hebel, en: Lockout lever, fr: Levier de blocage, it: Leva di blocco, es: Mando de bloqueo}
+    label_de: Lenkerfernbedienung
+    labels: {de: Lenkerfernbedienung, en: Handlebar remote, fr: Télécommande au guidon, it: Comando remoto al manubrio, es: Mando remoto del manillar}
+    attribute_keys: [bike.remote_functions]
   - key: bike.handlebar
     group: cockpit
     workshop:

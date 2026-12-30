@@ -10,30 +10,46 @@ import (
 )
 
 const (
+	remoteFunctions = "bike.remote_functions"
 	shifterSide     = "position.left_right"
 	shifterQuantity = "quantity"
 )
 
 type bikeFields struct {
-	side, quantity bool
+	side, quantity, functions bool
 }
 
 type bikeValues struct {
 	side        string
 	quantity    float64
 	hasQuantity bool
+	functions   []any
 	fromMove    bikeFields
 }
 
-func shifterSnapshot(i *Identity) bikeValues {
+// RemoteSelection returns an explicit selection even for a part whose
+// functions have never been entered. The next mount fixes this boundary.
+func (i *Identity) RemoteSelection() []any {
+	if i != nil {
+		if values, ok := i.Attributes[remoteFunctions].([]any); ok {
+			return slices.Clone(values)
+		}
+	}
+	return []any{}
+}
+
+func bikeSnapshot(i *Identity) bikeValues {
 	if i == nil {
 		return bikeValues{}
 	}
 	q, ok := i.Definition.Numbers[shifterQuantity]
-	return bikeValues{side: i.Definition.Options[shifterSide], quantity: q, hasQuantity: ok}
+	return bikeValues{side: i.Definition.Options[shifterSide], quantity: q, hasQuantity: ok, functions: i.RemoteSelection()}
 }
 
-func shifterMove(m Move) bikeValues {
+func bikeMoveValues(m Move) bikeValues {
+	if m.RemoteFunctions != nil {
+		return bikeValues{functions: m.RemoteFunctions, fromMove: bikeFields{functions: true}}
+	}
 	pair := m.PositionReason == "pair"
 	if !pair && !m.CorrectSide {
 		return bikeValues{}
@@ -45,22 +61,37 @@ func shifterMove(m Move) bikeValues {
 // A movement may state new details for the part itself. Never write those
 // details into the declaration, the takeover or the recorded edit.
 func moveIdentity(previous *Identity, m Move) *Identity {
-	v := shifterMove(m)
-	if !v.fromMove.side || previous == nil || !IsBikeShifter(sharedCatalog(), previous.Definition) {
+	v := bikeMoveValues(m)
+	if previous == nil || !v.fromMove.functions && (!v.fromMove.side || !IsBikeShifter(sharedCatalog(), previous.Definition)) {
 		return nil
 	}
 	return v.fromMove.apply(previous, v)
 }
 
 func (f bikeFields) inherit(item, previous *Identity) *Identity {
-	if previous == nil || !IsBikeShifter(sharedCatalog(), previous.Definition) || !IsBikeShifter(sharedCatalog(), item.Definition) {
+	if previous == nil {
 		return item
 	}
-	return f.apply(item, shifterSnapshot(previous))
+	family := BikePart(sharedCatalog(), item.Definition)
+	if family != BikePart(sharedCatalog(), previous.Definition) {
+		return item
+	}
+	switch family {
+	case BikeRemote:
+		f = bikeFields{functions: f.functions}
+	case BikeShifter:
+		f.functions = false
+	default:
+		return item
+	}
+	if f == (bikeFields{}) {
+		return item
+	}
+	return f.apply(item, bikeSnapshot(previous))
 }
 
 // Copy just the maps whose keys change, retaining the catalog descriptions
-// of existing fields. The two built-in fields may be absent from older data.
+// of existing fields. Built-in fields may be absent from older data.
 func (f bikeFields) apply(item *Identity, values bikeValues) *Identity {
 	i := *item
 	set := func(key string, value any) {
@@ -71,6 +102,13 @@ func (f bikeFields) apply(item *Identity, values bikeValues) *Identity {
 		} else if value != nil && !recorded {
 			field, _ := gear.LookupAttribute(key)
 			i.Fields = withBikeValue(i.Fields, key, field, true)
+		}
+	}
+	if f.functions {
+		set(remoteFunctions, slices.Clone(values.functions))
+		if _, ok := i.OptionSets[remoteFunctions]; !ok {
+			options, _ := gear.LookupOptionSet(remoteFunctions)
+			i.OptionSets = withBikeValue(i.OptionSets, remoteFunctions, options, true)
 		}
 	}
 	if f.side {
@@ -115,14 +153,19 @@ func withBikeValue[V any](values map[string]V, key string, value V, present bool
 func (p Projection) bikeIdentityMoves() (map[Target]*bikeHistory, map[string][]Move) {
 	histories := map[Target]*bikeHistory{}
 	moves := map[string][]Move{}
+	for t, item := range p.Identities {
+		if BikePart(sharedCatalog(), item.Definition) == BikeRemote {
+			histories[t] = &bikeHistory{initial: bikeSnapshot(item)}
+		}
+	}
 	for _, op := range p.journal.recorded {
 		if op.Kind != "move" {
 			continue
 		}
 		for _, m := range p.bikeEffects(op).Moves {
-			if shifterMove(m).fromMove.side {
+			if bikeMoveValues(m).fromMove != (bikeFields{}) {
 				t := Target{PartTarget, m.PartID}
-				histories[t] = &bikeHistory{initial: shifterSnapshot(p.Identities[t])}
+				histories[t] = &bikeHistory{initial: bikeSnapshot(p.Identities[t])}
 				moves[op.ID] = append(moves[op.ID], m)
 			}
 		}
@@ -149,8 +192,8 @@ func (p Projection) bikeIdentityCopies() map[string]bikeFields {
 		for _, m := range moves[op.ID] {
 			h := histories[Target{PartTarget, m.PartID}]
 			i := p.bikeStatementIndex(h.entries, op)
-			v := shifterMove(m)
-			h.insert(i, bikeStatement{id: op.ID, at: op.At, inherits: bikeFields{quantity: !v.fromMove.quantity}, after: v})
+			v := bikeMoveValues(m)
+			h.insert(i, bikeStatement{id: op.ID, at: op.At, inherits: bikeFields{side: !v.fromMove.side, quantity: !v.fromMove.quantity, functions: !v.fromMove.functions}, after: v})
 		}
 		if h := histories[op.Target]; h != nil && op.Kind == "edit" {
 			if item := p.bikeEffects(op).Identity; item != nil {
@@ -165,11 +208,12 @@ func inheritedBikeFields(histories map[Target]*bikeHistory) map[string]bikeField
 	copies := map[string]bikeFields{}
 	for _, h := range histories {
 		for _, s := range h.entries {
-			// Only follow a copy if a move supplied it then or supplies it
-			// now. Otherwise the normal full-snapshot semantics still apply.
+			// Shifter metadata follows a move only. A remote's dated selection
+			// can also come from a standalone edit before a later rename.
 			copies[s.id] = bikeFields{
-				side:     s.inherits.side && (s.original.side || s.after.fromMove.side),
-				quantity: s.inherits.quantity && (s.original.quantity || s.after.fromMove.quantity),
+				functions: s.inherits.functions,
+				side:      s.inherits.side && (s.original.side || s.after.fromMove.side),
+				quantity:  s.inherits.quantity && (s.original.quantity || s.after.fromMove.quantity),
 			}
 		}
 	}
@@ -197,12 +241,13 @@ func (h *bikeHistory) before(i int) bikeValues {
 }
 
 func (h *bikeHistory) edit(i int, op Operation, item *Identity) {
-	prev, next := h.before(i), shifterSnapshot(item)
+	prev, next := h.before(i), bikeSnapshot(item)
 	h.insert(i, bikeStatement{
 		id: op.ID, at: op.At, original: prev.fromMove, after: next,
 		inherits: bikeFields{
-			side:     next.side == prev.side,
-			quantity: next.quantity == prev.quantity && next.hasQuantity == prev.hasQuantity,
+			functions: BikePart(sharedCatalog(), item.Definition) == BikeRemote && slices.Equal(next.functions, prev.functions),
+			side:      next.side == prev.side,
+			quantity:  next.quantity == prev.quantity && next.hasQuantity == prev.hasQuantity,
 		},
 	})
 }
@@ -228,6 +273,9 @@ func (h *bikeHistory) update(i int) {
 	prev := h.before(i)
 	for ; i < len(h.entries); i++ {
 		s := &h.entries[i]
+		if s.inherits.functions {
+			s.after.functions, s.after.fromMove.functions = prev.functions, prev.fromMove.functions
+		}
 		if s.inherits.side {
 			s.after.side, s.after.fromMove.side = prev.side, prev.fromMove.side
 		}

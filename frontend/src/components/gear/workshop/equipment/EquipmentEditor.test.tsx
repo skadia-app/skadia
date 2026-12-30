@@ -461,3 +461,16 @@ describe('creating equipment by type', () => {
     expect(onReview.mock.lastCall?.[1]).toMatchObject({ followUp: { kind: 'template', key: 'bike' } })
   })
 })
+
+it('keeps an initial remote in storage until its side is chosen even when a personal slot looks like a side', () => {
+  const componentType = 'bike.handlebar_remote'
+  const key = 'handlebar_remote_left'
+  const template = { key: 'personal.bike', labels: { de: 'Rad' }, gearType: 'bike', slots: [{ key, componentType }] }
+  const part = { name: 'Hebel', type: componentType, slot_key: key } as GearComponent
+  const { changes, context } = equipmentCreateChanges({ name: 'Rad', type: 'bike', components: [part] }, [], time, {
+    ...schema,
+    templates: [template],
+  })
+  expect(changes.map(item => item.kind)).toEqual(['create', 'create'])
+  expect(context.storedParts).toEqual(['Hebel'])
+})

@@ -65,3 +65,11 @@ it('preserves both replacements when the two loaded carriers also change bikes',
   })
   expect(joinTransfers(event.exchanges)).toEqual([first, second])
 })
+
+it('retains the selection of an exchanged remote even when explicitly empty', () => {
+  for (const remoteFunctions of [[], ['fork', 'shock']]) {
+    const move = { ...entry('remote', 2), data: { moves: [{ partId: 'remote', gearId: 'bike', remoteFunctions }] } }
+    const [event] = historyEvents([move], { exchanges: { remote: [{ gearId: 'bike', mountedPartId: 'remote' }] } })
+    expect(eventFacts(event)).toEqual([move])
+  }
+})

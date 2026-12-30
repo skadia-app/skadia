@@ -91,6 +91,10 @@ export function documentsSide(move: WorkshopMove) {
   return move.positionReason === 'precision' || move.positionReason === 'pair'
 }
 
+export function hasMoveDetails(move: WorkshopMove) {
+  return documentsSide(move) || move.remoteFunctions !== undefined
+}
+
 /** The entries that add to the old and new part: neither the bare move nor the creation of a moved part does. */
 export function eventFacts({ operations, exchanges, moved }: HistoryEvent) {
   const parts = new Set(exchanges.flatMap(item => [item.removedPartId, item.mountedPartId]))
@@ -99,7 +103,7 @@ export function eventFacts({ operations, exchanges, moved }: HistoryEvent) {
       origin ||
       evidenceOnly ||
       (moved.has(id)
-        ? data?.reason || data?.anchor || data?.actions?.length || data?.moves?.some(documentsSide)
+        ? data?.reason || data?.anchor || data?.actions?.length || data?.moves?.some(hasMoveDetails)
         : !((kind === 'create' || kind === 'edit') && parts.has(target.id))),
   )
 }

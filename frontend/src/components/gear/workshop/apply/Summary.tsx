@@ -21,7 +21,7 @@ function summarize(nodes: readonly Node[]) {
     // Bike conflicts are decided during review. A second side can share a local slot.
     created: added.filter(node => !node.occupant || node.bike),
     replaced: added.filter(node => node.occupant && !node.bike),
-    kept: slots.filter(node => node.mode === 'keep' && node.occupant),
+    kept: slots.flatMap(node => (node.mode === 'keep' && node.occupant ? [node.occupant] : node.sharing)),
     removed: slots.filter(node => node.mode === 'store'),
     fromStock: added.filter(node => node.mode === 'existing' && node.existing),
     undecided: [...undecided.values()],

@@ -54,6 +54,35 @@ type WorkshopReceipt struct {
 	Count      int       `json:"operation_count"`
 }
 
+// Check all archived versions, including superseded moves. A recorded
+// installation must be self-contained even when the request omitted its defaults.
+func validateWorkshopArchive(requests []WorkshopReceipt, history []workshop.Operation) error {
+	expected := map[string]int{}
+	for _, r := range requests {
+		if r.Count <= 0 || r.RecordedAt.IsZero() || expected[r.ID] != 0 {
+			return fmt.Errorf("invalid workshop receipt %s", r.ID)
+		}
+		expected[r.ID] = r.Count
+	}
+	for _, op := range history {
+		expected[op.RequestID]--
+		if op.Kind == "move" {
+			e, err := workshop.DecodeEffects(op)
+			if err != nil || slices.ContainsFunc(e.Moves, func(m workshop.Move) bool {
+				return workshop.IsBikeRemotePosition(m.BikePosition) && m.RemoteFunctions == nil
+			}) {
+				return invalidWorkshop(WorkshopInvalidHistory, nil)
+			}
+		}
+	}
+	for id, n := range expected {
+		if n != 0 {
+			return fmt.Errorf("incomplete workshop request %s", id)
+		}
+	}
+	return nil
+}
+
 // RestoreWorkshopJournal gives userID, who has no history yet, the entire
 // journal of an archive or none of it. Never splice unrelated timelines or
 // revive an old confirmation on import. A journal that switches the account
@@ -61,22 +90,10 @@ type WorkshopReceipt struct {
 // restore was running. The caller holds LockWorkshopRestoreTx.
 func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, requests []WorkshopReceipt, history []workshop.Operation) (WorkshopAlignment, error) {
 	var none WorkshopAlignment
-	expected := map[string]int{}
-	for _, r := range requests {
-		if r.Count <= 0 || r.RecordedAt.IsZero() || expected[r.ID] != 0 {
-			return none, fmt.Errorf("invalid workshop receipt %s", r.ID)
-		}
-		expected[r.ID] = r.Count
+	if err := validateWorkshopArchive(requests, history); err != nil {
+		return none, err
 	}
 	slices.SortFunc(history, func(a, b workshop.Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	for _, op := range history {
-		expected[op.RequestID]--
-	}
-	for id, n := range expected {
-		if n != 0 {
-			return none, fmt.Errorf("incomplete workshop request %s", id)
-		}
-	}
 	projection, err := workshop.Replay(history)
 	if err != nil {
 		return none, err

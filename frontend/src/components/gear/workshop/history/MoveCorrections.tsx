@@ -92,6 +92,7 @@ function correctedMove(
   const [kind, id] = key.split(':')
   const next = {
     ...original,
+    ...(!key && original.remoteFunctions && { remoteFunctions: undefined }),
     gearId: kind === 'gear' ? id : undefined,
     parentId: kind === 'part' ? id : undefined,
     slot: (key && slot) || undefined,

@@ -322,6 +322,7 @@ func (p Projection) CheckShares(before Projection, added []Operation, usage Usag
 }
 
 type identityVersion struct {
+	order    int64
 	at       time.Time
 	identity *Identity
 	// change is the operation that stated it, empty for legacy metadata.
@@ -369,6 +370,9 @@ func (p *Projection) indexIdentityChanges(effects map[string]Effects) (map[strin
 		e := effects[op.ID]
 		for _, m := range e.Moves {
 			t := Target{PartTarget, m.PartID}
+			if m.RemoteFunctions != nil && (p.Identities[t] == nil || BikePart(sharedCatalog(), p.Identities[t].Definition) != BikeRemote) {
+				return nil, contradiction(fmt.Errorf("remote functions require a handlebar remote"), op.entry())
+			}
 			if item := moveIdentity(p.Identities[t], m); item != nil {
 				p.recordIdentity(t, op, item)
 				projected[op.ID] = append(projected[op.ID], item.Definition)
@@ -392,14 +396,20 @@ func (p *Projection) indexIdentityChanges(effects map[string]Effects) (map[strin
 }
 
 func (p *Projection) recordIdentity(t Target, op Operation, item *Identity) {
-	p.versions[t] = append(p.versions[t], identityVersion{op.At, item, op.ID})
+	p.versions[t] = append(p.versions[t], identityVersion{op.Order, op.At, item, op.ID})
 	p.Identities[t] = item
 }
 
 func (p Projection) IdentityAt(t Target, at time.Time) *Identity {
+	return p.IdentityAtOrder(t, at, math.MaxInt64)
+}
+
+// IdentityAtOrder includes only the changes effective through the given
+// operation, even when a later edit has the same timestamp.
+func (p Projection) IdentityAtOrder(t Target, at time.Time, order int64) *Identity {
 	versions := p.versions[t]
 	for _, version := range slices.Backward(versions) {
-		if !version.at.After(at) {
+		if compareBoundary(version.at, version.order, at, order) <= 0 {
 			return version.identity
 		}
 	}

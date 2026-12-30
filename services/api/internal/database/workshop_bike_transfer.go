@@ -36,7 +36,7 @@ func (b *bikePlan) transferChoices(q *bikeTransfer, next workshop.Span, part wor
 		case family == workshop.BikeShifter && q.source.BikePosition == "":
 			add("transferLeft", workshop.BikeLeft, slot)
 			add("transferRight", workshop.BikeRight, slot)
-		case family == workshop.BikeShifter:
+		case family == workshop.BikeShifter || family == workshop.BikeRemote:
 			add("transfer", q.source.BikePosition, slot)
 		default:
 			add("transfer", family, slot)
@@ -140,8 +140,9 @@ func (b *bikePlan) filterTransfers(q *bikeTransfer, occupied map[string]workshop
 
 func (b *bikePlan) transferCapacity(m workshop.Move, occupied map[string]workshop.Move, deciding map[string]bool, at time.Time) (available, replacement bool) {
 	parent := b.after.DefinitionAt(workshopPart(m.ParentID), at)
+	part := b.after.DefinitionAt(workshopPart(m.PartID), at)
 	for _, other := range occupied {
-		if !transferCollision(parent, m, other) {
+		if !b.transferCollision(parent, part, m, other, at) {
 			continue
 		}
 		if deciding[other.PartID] || m.BikePosition == "" || m.BikePosition != other.BikePosition {
@@ -155,12 +156,13 @@ func (b *bikePlan) transferCapacity(m workshop.Move, occupied map[string]worksho
 	return !replacement, replacement
 }
 
-func transferCollision(parent workshop.AssemblyDefinition, m, other workshop.Move) bool {
+func (b *bikePlan) transferCollision(parent, part workshop.AssemblyDefinition, m, other workshop.Move, at time.Time) bool {
 	if m.PartID == other.PartID || m.ParentID == "" || m.ParentID != other.ParentID || m.Slot == "" {
 		return false
 	}
 	if m.Slot == other.Slot {
-		return !workshop.TakesSeveral(parent, m.Slot)
+		occupant := b.after.DefinitionAt(workshopPart(other.PartID), at)
+		return !workshop.TakesSeveral(parent, part, m.Slot) || !workshop.TakesSeveral(parent, occupant, m.Slot)
 	}
 	if parent.Template == nil {
 		return false

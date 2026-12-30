@@ -21,6 +21,7 @@ import { refusalMessages, type Refusal } from './refusal'
 import { lookup, nameOf } from './rows'
 import { usePartActionLabel } from './usePartActionLabel'
 import { CopyChoices, CopyIntervals, Replacement } from './editor/Replacement'
+import { RemoteFunctionField } from './editor/remoteFunctions'
 
 export type { PartEditorContext, PartEditorIntent } from './editor/plan'
 export interface PartEditorProps extends EditorInput {
@@ -36,8 +37,6 @@ export interface PartEditorProps extends EditorInput {
   /** Goes on with the swap of the part that holds the position in question. */
   onSwap?: SwapOther
   pending?: boolean
-  /** The chosen instant in the past, none for now; `at` moves on with the clock then. */
-  pastAt?: string
   /** What was recorded at the chosen time is still being read; the form stays open for further entries. */
   waiting?: boolean
   /** The workshop zone; it decides the day ages are counted to. */
@@ -70,7 +69,7 @@ function EditorProblem({ plan }: { plan: Plan }) {
   return (
     <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
       {sideMissing
-        ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the shifter side.' })
+        ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the mounting side.' })
         : t('workshop.editor.errors.' + problem, {
             name: source && nameOf(source),
             other:
@@ -115,7 +114,7 @@ function EditorForm(props: PartEditorProps) {
   const form = useRef<HTMLFormElement>(null)
 
   const plan = planPart(schema, { ...props, intent }, draft, units)
-  const { problem, source } = plan
+  const { problem, source, remoteFunctions } = plan
   const update = (patch: Partial<Draft>) => setDraft(prev => ({ ...prev, ...patch }))
   const fields = { schema, plan, draft, update }
   const sourceType = source && defaultsFor(schema, source)
@@ -135,6 +134,7 @@ function EditorForm(props: PartEditorProps) {
   }
   const { context } = plan
   function review() {
+    if (props.waiting) return
     if (reportInvalidField(form.current)) return
     if (problem) {
       setAttempted(true)
@@ -246,6 +246,14 @@ function EditorForm(props: PartEditorProps) {
           </>
         )}
         {!registering && time}
+        {remoteFunctions && (
+          <RemoteFunctionField
+            schema={schema}
+            value={remoteFunctions.values}
+            disabled={props.waiting || problem === 'history'}
+            onChange={values => update({ mountingRemoteFunctions: { origin: remoteFunctions.origin, values } })}
+          />
+        )}
         {(editing || plan.isNew) && (
           <IdentityFields {...fields} onCatalog={props.onCatalog}>
             {/* What the part is decides where it fits, so its type comes before the place. */}

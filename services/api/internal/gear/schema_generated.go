@@ -1058,6 +1058,12 @@ var Schema = GearSchema{
 			{Key: "ant_plus", LabelDE: "ANT+", Labels: localizedLabels("ANT+", map[string]string{"de": "ANT+", "en": "ANT+", "es": "ANT+", "fr": "ANT+", "it": "ANT+"})},
 			{Key: "proprietary", LabelDE: "Herstellerspezifisch", Labels: localizedLabels("Herstellerspezifisch", map[string]string{"de": "Herstellerspezifisch", "en": "Manufacturer-specific", "es": "Específico del fabricante", "fr": "Spécifique au fabricant", "it": "Specifico del produttore"})},
 		}},
+		{Key: "bike.remote_functions", Options: []OptionValue{
+			{Key: "seatpost", LabelDE: "Sattelstütze", Labels: localizedLabels("Sattelstütze", map[string]string{"de": "Sattelstütze", "en": "Seatpost", "es": "Tija", "fr": "Tige de selle", "it": "Reggisella"})},
+			{Key: "fork", LabelDE: "Federgabel", Labels: localizedLabels("Federgabel", map[string]string{"de": "Federgabel", "en": "Suspension fork", "es": "Horquilla de suspensión", "fr": "Fourche suspendue", "it": "Forcella ammortizzata"})},
+			{Key: "shock", LabelDE: "Dämpfer", Labels: localizedLabels("Dämpfer", map[string]string{"de": "Dämpfer", "en": "Rear shock", "es": "Amortiguador", "fr": "Amortisseur", "it": "Ammortizzatore"})},
+			{Key: "other", LabelDE: "Sonstiges", Labels: localizedLabels("Sonstiges", map[string]string{"de": "Sonstiges", "en": "Other", "es": "Otro", "fr": "Autre", "it": "Altro"})},
+		}},
 		{Key: "ebike.remote_position", Options: []OptionValue{
 			{Key: "left", LabelDE: "Links", Labels: localizedLabels("Links", map[string]string{"de": "Links", "en": "Left", "es": "Izquierda", "fr": "Gauche", "it": "Sinistra"})},
 			{Key: "right", LabelDE: "Rechts", Labels: localizedLabels("Rechts", map[string]string{"de": "Rechts", "en": "Right", "es": "Derecha", "fr": "Droite", "it": "Destra"})},
@@ -1924,6 +1930,11 @@ var Schema = GearSchema{
 			Key: "ebike.display_connection", LabelDE: "Display-Verbindung", ValueType: "search_enum",
 			Labels:       localizedLabels("Display-Verbindung", map[string]string{"de": "Display-Verbindung", "en": "Display connection", "es": "Conexión de pantalla", "fr": "Connexion de l’écran", "it": "Connessione display"}),
 			OptionSetKey: "ebike.display_connection",
+		},
+		{
+			Key: "bike.remote_functions", LabelDE: "Funktionen", ValueType: "multi_enum",
+			Labels:       localizedLabels("Funktionen", map[string]string{"de": "Funktionen", "en": "Functions", "es": "Funciones", "fr": "Fonctions", "it": "Funzioni"}),
+			OptionSetKey: "bike.remote_functions",
 		},
 		{
 			Key: "ebike.remote_position", LabelDE: "Position der Bedieneinheit", ValueType: "search_enum",
@@ -4773,6 +4784,21 @@ var Schema = GearSchema{
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Bremsleitungen", "en": "Brake hoses", "es": "Latiguillos de freno", "fr": "Durites de frein", "it": "Tubi freno"},
 					catalog.Labels{"de": "Bremsschlauch", "en": "Brake line", "es": "Tubo hidráulico de freno", "fr": "Durite hydraulique", "it": "Tubo idraulico del freno"},
+				},
+			},
+		},
+		{
+			Key:           "bike.handlebar_remote",
+			LabelDE:       "Lenkerfernbedienung",
+			Labels:        localizedLabels("Lenkerfernbedienung", map[string]string{"de": "Lenkerfernbedienung", "en": "Handlebar remote", "es": "Mando remoto del manillar", "fr": "Télécommande au guidon", "it": "Comando remoto al manubrio"}),
+			AttributeKeys: []string{"bike.remote_functions"},
+			Group:         "cockpit",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Scopes:   []string{"bike"},
+				Synonyms: []catalog.Labels{
+					catalog.Labels{"de": "Dropper-Hebel", "en": "Dropper lever", "es": "Mando de tija telescópica", "fr": "Levier de tige de selle télescopique", "it": "Leva del reggisella telescopico"},
+					catalog.Labels{"de": "Lockout-Hebel", "en": "Lockout lever", "es": "Mando de bloqueo", "fr": "Levier de blocage", "it": "Leva di blocco"},
 				},
 			},
 		},

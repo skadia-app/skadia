@@ -14,6 +14,7 @@ import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useUser } from '@/providers/UserProvider'
 import type { ReactNode } from 'react'
+import { RemoteSelection } from '../RemoteSelection'
 import { identityChanges } from '../identityChanges'
 import { legacyPointLabel } from '../review/legacyPoints'
 import type { RotationMutation } from '../rotation/types'
@@ -37,7 +38,7 @@ import {
   targetKindLabel,
 } from '../partPresentation'
 import { layoutOf } from '../editor/catalog'
-import { documentsSide } from './historyEvents'
+import { hasMoveDetails } from './historyEvents'
 import { Link } from 'react-router-dom'
 import { fmtNumber } from '@/lib/format'
 
@@ -322,11 +323,19 @@ function MoveFacts({
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
-  const moves = exchanged ? data?.moves?.filter(documentsSide) : data?.moves
+  const moves = exchanged ? data?.moves?.filter(hasMoveDetails) : data?.moves
   if (!moves?.length) return null
   return (
     <ul className="space-y-1">
       {moves.map(move => {
+        if (exchanged && move.remoteFunctions) {
+          return (
+            <li key={move.partId} className="flex flex-wrap gap-x-2">
+              <TargetLink target={{ kind: 'part', id: move.partId }} {...props} />
+              <RemoteSelection values={move.remoteFunctions} />
+            </li>
+          )
+        }
         const holder = holderOf(move)
         const row = lookup(props.rows, holder)
         const position = move.bikePosition
@@ -342,6 +351,7 @@ function MoveFacts({
                 <MoveLabel move={move} exchanged={exchanged} />
                 <TargetLink target={holder} {...props} />
                 {position && <span>{position}</span>}
+                {move.remoteFunctions && <RemoteSelection values={move.remoteFunctions} />}
               </>
             ) : (
               <span>{t('workshop.history.event.detached')}</span>

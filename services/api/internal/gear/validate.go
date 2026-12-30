@@ -257,6 +257,16 @@ func resolveAttributeKeys(typeKey string) map[string]bool {
 	return result
 }
 
+// ValidateBuiltinValue checks a single journal value against the standard
+// catalog, independently of the attributes offered by a personal layout.
+func ValidateBuiltinValue(key string, value any) *ValidationError {
+	field, ok := LookupAttribute(key)
+	if !ok {
+		return &ValidationError{Field: key, Code: "gear.schema_validation_failed", Message: "unknown attribute", SafeReason: "is unknown", UnknownField: true}
+	}
+	return Schema.validateAttributeValue(field, value)
+}
+
 func (s GearSchema) validateAttributeValue(attr Attribute, val any) *ValidationError {
 	if err := validateCatalogAttribute(attr.Key, val, time.Now()); err != nil {
 		return err

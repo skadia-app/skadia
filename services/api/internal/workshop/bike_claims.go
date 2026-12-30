@@ -163,7 +163,9 @@ func (p Projection) originalBikeMounts(before Projection) map[bikeAttachment]Win
 
 func (p Projection) addBikeClaim(r catalog.Registry, out map[bikeSeat][]bikeClaim, byPart map[string][]Span, origins bikeOrigins, d DirectSpan, w Window) {
 	family := BikePart(r, p.DefinitionAt(Target{PartTarget, d.PartID}, w.Start))
-	if family == "" {
+	// Remotes share a side. Only the local template can limit their
+	// number, and replay checks that slot independently.
+	if family == "" || family == BikeRemote {
 		return
 	}
 	c := bikeClaim{d, origins.attachment(d), cmp.Or(d.BikePosition, family), w}

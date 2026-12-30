@@ -32,6 +32,14 @@ func (x *mountingPlan) physicalEventsAt(part string, at time.Time) []mountEvent 
 
 func (x *mountingPlan) moveAt(part string, place mountPlace, at time.Time) Move {
 	move := place.move(part)
+	if IsBikeRemotePosition(place.position) {
+		for _, s := range x.spans(part) {
+			if s.window().Contains(at) && s.place == place {
+				move.RemoteFunctions = s.functions
+				break
+			}
+		}
+	}
 	if place.free() && slices.ContainsFunc(x.spans(part), func(s mountSpan) bool {
 		return s.end.Equal(at) && (s.storage || s.place.position != "" || len(s.sides) > 0)
 	}) {
@@ -111,7 +119,7 @@ func (s mountSpan) corrected(m Mounting, place mountPlace) (mountSpan, error) {
 	if place.position != "" && place.reason == "" && place != s.place {
 		place.reason = "mount"
 	}
-	return mountSpan{place: place, start: m.From, end: m.Until, exclusive: same && s.exclusive, sides: s.sides, storage: s.storage}, nil
+	return mountSpan{place: place, start: m.From, end: m.Until, exclusive: same && s.exclusive, sides: s.sides, storage: s.storage, functions: s.functions}, nil
 }
 
 // checkSides runs after all statements, including changes to neighbours.

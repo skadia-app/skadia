@@ -97,3 +97,17 @@ describe('Personal defaults', () => {
     expect(validate(gearSchema, bad).map(e => e.code)).toEqual(expect.arrayContaining(['reference', 'unit']))
   })
 })
+
+it('accepts a personal remote position only on a bike or handlebar, including subtypes', () => {
+  const slot = { key: 'clamp', componentType: 'bike.handlebar_remote', multiple: true }
+  const template = { key: 'personal.clamp', labels: { de: 'Halterung' }, slots: [slot] }
+  const check = (target: Pick<Template, 'gearType' | 'componentType'>) =>
+    validate(gearSchema, {
+      templates: [{ ...template, ...target }],
+      componentTypes: [{ key: 'personal.bar', parentKey: 'bike.handlebar', labelDe: 'Lenker' }],
+    })
+  expect(check({ gearType: 'bike.road' })).toEqual([])
+  expect(check({ componentType: 'personal.bar' })).toEqual([])
+  expect(check({ componentType: 'bike.frame' })).toContainEqual(expect.objectContaining({ code: 'target' }))
+  expect(check({ gearType: 'shoes' })).toContainEqual(expect.objectContaining({ code: 'target' }))
+})

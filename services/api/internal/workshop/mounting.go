@@ -95,6 +95,7 @@ type mountEvent struct {
 type mountSpan struct {
 	place      mountPlace
 	start, end time.Time
+	functions  []any
 	exclusive  bool
 	// Dated sides are separate journal entries within the physical mount.
 	sides   []mountedSide
@@ -376,11 +377,12 @@ func newMountingPlan(p Projection) *mountingPlan {
 // Capacity and explicit storage removals belong to the moves at the
 // boundaries of a physical attachment.
 func (x *mountingPlan) indexMounts() {
-	exclusive := map[partInstant]bool{}
+	placements := map[partInstant]*Move{}
 	storage := map[partInstant]bool{}
 	for _, c := range x.p.Changes {
-		for _, m := range c.Moves {
-			exclusive[partInstant{m.PartID, c.At}] = m.Exclusive
+		for j := range c.Moves {
+			m := &c.Moves[j]
+			placements[partInstant{m.PartID, c.At}] = m
 			if m.PositionReason == "storage" {
 				storage[partInstant{m.PartID, c.At}] = true
 			}
@@ -390,7 +392,10 @@ func (x *mountingPlan) indexMounts() {
 	x.recorded = joinedSpans(x.p.Timeline.Direct)
 	for part, spans := range x.recorded {
 		for i := range spans {
-			spans[i].exclusive = exclusive[partInstant{part, spans[i].start}]
+			if placement := placements[partInstant{part, spans[i].start}]; placement != nil {
+				spans[i].exclusive = placement.Exclusive
+				spans[i].functions = placement.RemoteFunctions
+			}
 			spans[i].storage = storage[partInstant{part, spans[i].end}]
 		}
 	}
@@ -582,6 +587,11 @@ func (x *mountingPlan) settle(p Projection, m Mounting, next mountSpan) {
 			if e.PartID == m.PartID || e.GearID != next.place.gear || e.Position != next.place.slot || !x.exclusive[e.PartID] || slices.Contains(parts, e.PartID) {
 				continue
 			}
+			// A single clamp on a handlebar never reserves the whole side
+			// of the bike. Local slots were checked above.
+			if IsBikeRemotePosition(e.Position) && BikePart(sharedCatalog(), p.DefinitionAt(Target{PartTarget, e.PartID}, e.Start)) == BikeRemote {
+				continue
+			}
 			s := mountSpan{start: e.Start, end: e.End}
 			if s.window().Contains(next.start) {
 				x.findings = append(x.findings, MountingFinding{Code: MountingCovered, PartID: m.PartID, Other: e.PartID, Start: e.Start, End: e.End})
@@ -613,6 +623,9 @@ func (x *mountingPlan) settle(p Projection, m Mounting, next mountSpan) {
 			spans[i].end, spans[i].released = next.start, false
 			if !stated.IsZero() && next.end.Equal(stated) && (s.end.IsZero() || next.end.Before(s.end)) {
 				s.start = next.end
+				// Resuming after a temporary installation is a new attachment.
+				// Resolve its selection at the return, not at the original start.
+				s.functions = nil
 				spans = append(spans, s)
 				break
 			}
@@ -890,7 +903,7 @@ func (x *mountingPlan) compare(order []string) mountingDifference {
 					vacated = next
 				} else {
 					added = append(added, plannedMove{at: at, before: x.head(at), move: Move{PartID: part}},
-						plannedMove{at: at, last: true, move: want.move(part)})
+						plannedMove{at: at, last: true, move: x.moveAt(part, want, at)})
 					continue
 				}
 			}

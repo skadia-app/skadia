@@ -7213,10 +7213,10 @@
   },
   "workshop": {
     "bike": {
-      "mountSide": "Lado del mando de cambio",
+      "mountSide": "Lado de montaje",
       "mountLeft": "Izquierda",
       "mountRight": "Derecha",
-      "chooseSide": "Elige el lado del mando de cambio.",
+      "chooseSide": "Elige el lado de montaje.",
       "previewOld": "Al revisar los cambios, decide qué hacer con la pieza anterior.",
       "preciseSide": "Añadir lado",
       "precisionChooseSide": "Elige un lado.",
@@ -7230,6 +7230,8 @@
       "positions": {
         "shift_lever_left": "Mando izquierdo",
         "shift_lever_right": "Mando derecho",
+        "handlebar_remote_left": "Mando remoto izquierdo",
+        "handlebar_remote_right": "Mando remoto derecho",
         "crank_arms": "Juego de bielas",
         "bottom_bracket": "Pedalier"
       },
@@ -7785,6 +7787,7 @@
       "constraints": "Compatibilidad y rotación",
       "copy": "Copiar como plantilla personal",
       "copyHelp": "La plantilla toma las piezas montadas ahora con sus posiciones. Elige qué datos y reglas añade además. Cada conjunto con piezas tendrá su propia plantilla. Las compras, los números de serie y el historial se quedan en el original.",
+      "conflictingPositionDefaults": "La plantilla guarda un solo conjunto de valores y reglas predeterminados por posición compartida. Selecciona los mismos valores y reglas para sus piezas, o desmarca los que difieran.",
       "createTemplate": "Crear plantilla con la selección",
       "decreasing": "Igual o inferior al límite",
       "defaults": "Valores predeterminados",

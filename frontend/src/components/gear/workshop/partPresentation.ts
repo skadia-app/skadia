@@ -14,7 +14,7 @@ import {
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type { LocalizedString, WorkshopSlot, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { position as catalogPosition } from './catalog/model'
-import { left, right } from './editor/bikePositions'
+import { isBikeSide } from './editor/bikePositions'
 import { gearTemplate } from './editor/catalog'
 import type { PartEditorIntent } from './editor/plan'
 
@@ -156,17 +156,12 @@ function projectedPosition(schema: EffectiveGearSchema, assemblyPosition: string
 
 /** The name of a bike position independent of the immediate carrier's layout. */
 export function bikePositionLabel(position: string | undefined, language: SupportedLanguage): string | undefined {
-  switch (position) {
-    case left:
-    case right:
-    case 'crank_arms':
-    case 'bottom_bracket':
-      return i18n.t(`workshop.bike.positions.${position}`, { lng: language })
-  }
+  if (isBikeSide(position) || position === 'crank_arms' || position === 'bottom_bracket')
+    return i18n.t(`workshop.bike.positions.${position}`, { lng: language })
 }
 
 function bikeSideLabel(position: string, language: SupportedLanguage) {
-  return position === left || position === right ? bikePositionLabel(position, language) : undefined
+  return isBikeSide(position) ? bikePositionLabel(position, language) : undefined
 }
 
 /** Prefer applied layouts, then catalog layouts, then names for stored free positions. */

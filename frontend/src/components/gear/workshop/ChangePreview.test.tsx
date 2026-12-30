@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18n from 'i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -754,4 +754,39 @@ describe('a refused change', () => {
       '/gear?tab=history&component=chain',
     )
   })
+})
+
+it('confirms two remotes on one side independently when changing the handlebar', async () => {
+  const issues = ['Dropper', 'Lockout'].map(id => ({
+    key: 'bike:change:handlebar:' + id,
+    code: 'bikeHandlebar',
+    severity: 'blocking',
+    target: { kind: 'part', id },
+    parameters: { parentId: 'Alt', nextParentId: 'Neu', gearId: 'Rad', position: 'handlebar_remote_left' },
+    choices: ['stay', 'transfer'],
+  }))
+  apiClient
+    .mockResolvedValueOnce({ ...preview, issues })
+    .mockResolvedValueOnce({ ...preview, issues: [issues[1]] })
+    .mockResolvedValueOnce({ ...preview, digest: 'answered' })
+    .mockResolvedValueOnce({ revision: '2', operationIds: ['move'] })
+  const { request, onCommitted } = await setup(undefined, false, item => item.id)
+  expect(screen.getAllByText('Betroffener Platz · Fernbedienung links')).toHaveLength(2)
+  const first = within(screen.getByRole('group', { name: /Dropper/ }))
+  const second = within(screen.getByRole('group', { name: /Lockout/ }))
+  fireEvent.click(first.getByRole('radio', { name: 'Auf Neu übernehmen' }))
+  expect(second.getByRole('radio', { name: /An Alt belassen/ })).toBeChecked()
+  fireEvent.click(first.getByRole('button', { name: 'Bestätigen' }))
+  await waitFor(() => expect(screen.queryByRole('group', { name: /Dropper/ })).toBeNull())
+  const remaining = within(await screen.findByRole('group', { name: /Lockout/ }))
+  fireEvent.click(remaining.getByRole('button', { name: 'Bestätigen' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeEnabled())
+  confirm()
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+  expect(apiClient).toHaveBeenLastCalledWith(
+    '/gear/workshop/commit',
+    expect.objectContaining({
+      body: { ...request, decisions: { [issues[0].key]: 'transfer', [issues[1].key]: 'stay' }, digest: 'answered' },
+    }),
+  )
 })
