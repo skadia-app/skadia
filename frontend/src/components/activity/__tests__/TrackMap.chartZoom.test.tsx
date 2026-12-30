@@ -645,9 +645,9 @@ describe('TrackMap photo download lifetime', () => {
     vi.unstubAllGlobals()
   })
 
-  function photoView() {
+  function photoView(firstPhoto = photo) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(['activity-photos', 'activity-test'], [photo])
+    client.setQueryData(['activity-photos', 'activity-test'], [firstPhoto])
     client.setQueryData(
       ['activity-photos', 'activity-next'],
       [{ ...photo, id: 'photo-next', activity_id: 'activity-next' }],
@@ -667,6 +667,18 @@ describe('TrackMap photo download lifetime', () => {
       </QueryClientProvider>
     )
   }
+
+  it('keeps the detail thumbnail styling and existing empty thumbnail request', async () => {
+    vi.mocked(apiDownload).mockResolvedValue({ blob: new Blob(['image']), headers: new Headers() })
+    render(photoView({ ...photo, thumb_url: '' })())
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => map.trigger('load'))
+    expect(apiDownload).toHaveBeenCalledExactlyOnceWith('')
+    const marker = mapMocks.markerElements.at(-1)!
+    expect(marker.style.filter).toContain('drop-shadow')
+    expect(marker.querySelector('img')).not.toBeNull()
+    expect(marker.querySelector('img')?.style.display).toBe('')
+  })
 
   it.each(['unmount', 'hide', 'track removal'])('discards a thumbnail finishing after %s', async action => {
     let finish!: (value: Awaited<ReturnType<typeof apiDownload>>) => void
@@ -746,6 +758,61 @@ describe('TrackMap photo download lifetime', () => {
 })
 
 describe('TrackMap range resampling', () => {
+  it('unions the selected overflow groups independently of the rainbow scale overlay', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    mapMocks.baseStyleState.styleKey = 'osm'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const track: StreamPoint[] = Array.from({ length: 5 }, (_, i) => ({
+      time: `2026-01-01T00:00:0${i}Z`,
+      lng: 12,
+      lat: 30 + i * 0.0002,
+    }))
+    const ranges = { from: 0, to: 999 }
+    const view = (kind: 'surface' | 'highway', scale: 'vf' | null) => (
+      <QueryClientProvider client={client}>
+        <TrackMap
+          streams={track}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          surfaceHighlight={{
+            kind,
+            key: '__other__',
+            overflowRawTypes: kind === 'surface' ? ['natural', 'coarseGravel'] : ['track', 'path'],
+          }}
+          surfaceRanges={{ dirt: [ranges], asphalt: [ranges], gravel: [ranges], ground: [ranges] }}
+          highwayRanges={{ track: [{ from: 2, to: 3 }], residential: [ranges], path: [{ from: 0, to: 1 }] }}
+          scaleHighlight={scale}
+          scaleRanges={{ K1: [ranges], unknown: [ranges] }}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view('surface', 'vf'))
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => map.trigger('load'))
+    const features = (id: string) => {
+      const data = map.sourceData.get(id)?.data
+      if (!data) throw new Error(`Missing map source ${id}`)
+      return (data as GeoJSON.FeatureCollection<GeoJSON.LineString>).features
+    }
+    const surface = () => features('activity-track-summary-surface-highlight-source')
+    const rainbow = () => features('activity-scale-highlight-source')
+    expect(surface().map(feature => feature.properties)).toEqual(Array(3).fill({ kind: 'surface', key: '__other__' }))
+    expect(rainbow().map(feature => feature.properties)).toEqual([
+      { level: 'K1', color: '#eab308' },
+      { level: 'unknown', color: '#7f1d1d' },
+    ])
+
+    rerender(view('highway', null))
+    expect(surface().map(feature => feature.properties)).toEqual(Array(2).fill({ kind: 'highway', key: '__other__' }))
+    expect(surface()[0].geometry.coordinates[0][1]).toBeGreaterThan(surface()[1].geometry.coordinates[0][1])
+    expect(rainbow()).toEqual([])
+  })
+
   it.each([undefined, null, 25])('keeps API range indices aligned at spacing %s', async spacing => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     mapMocks.baseStyleState.styleKey = 'osm'
