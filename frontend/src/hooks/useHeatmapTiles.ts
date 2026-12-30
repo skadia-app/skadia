@@ -21,14 +21,22 @@ export const heatmapSettingsQuery = queryOptions({
   retryDelay: 250,
 })
 
-export function useHeatmapTiles(userId: string, enabled: boolean, filters?: MapFilterState) {
+export function useHeatmapTiles(userId: string, enabled: boolean, filters?: MapFilterState, searching = false) {
   const active = enabled && !!userId && filters?.sportTypes?.size !== 0
-  const { data, isFetched } = useQuery({ ...heatmapSettingsQuery, enabled: active })
+  // The area reader needs the same split distance and revision even when
+  // no line source is being displayed. Never enable tiles just for a search.
+  const reading = active || (searching && !!userId)
+  const { data, isFetched, isError, fetchStatus, refetch } = useQuery({ ...heatmapSettingsQuery, enabled: reading })
   // isFetched stays true during later attempts, including after the first error.
   const teleportThresholdM = data?.teleport_filter_map ? (data.teleport_threshold_m ?? HEATMAP_MAX_GAP_M) : 0
-  const revision = useHeatmapRevision(active ? userId : '')
+  const revision = useHeatmapRevision(reading ? userId : '')
   const tileUrl = active && isFetched ? buildHeatmapTileUrl(userId, teleportThresholdM, filters, revision) : null
-  return { tileUrl, teleportThresholdM, waiting: active && !isFetched }
+  return {
+    tileUrl,
+    teleportThresholdM,
+    waiting: active && !isFetched,
+    searchSettings: { revision, data, pending: !isFetched || fetchStatus !== 'idle', failed: isError, refetch },
+  }
 }
 
 interface HeatmapOverlayOptions {
