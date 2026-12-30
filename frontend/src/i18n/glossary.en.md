@@ -57,3 +57,4 @@
 - GPX preview — course, track, GPX route, standalone waypoint.
 - GPX — Save as route · Course already exists · Save a copy anyway.
 - Map menu — Tools.
+- Compare — compare maps = Compare maps, compare periods = Compare periods, map divider = Map divider, custom range = Custom range.

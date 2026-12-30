@@ -206,7 +206,7 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
   // Update segment bbox on map move
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !showSegments) return
+    if (!map || !showSegments || !styleVersion) return
 
     function updateBbox() {
       const bounds = map!.getBounds()
@@ -219,5 +219,5 @@ export function useSegmentLayer(mapRef: MapRef, styleVersion: number, showSegmen
     return () => {
       map.off('moveend', updateBbox)
     }
-  }, [showSegments])
+  }, [showSegments, styleVersion])
 }

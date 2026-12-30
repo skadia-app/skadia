@@ -747,6 +747,31 @@
     }
   },
   "map": {
+    "compare": {
+      "title": "Compare",
+      "maps": "Compare maps",
+      "periods": "Compare periods",
+      "left": "Left",
+      "right": "Right",
+      "base": "Base map",
+      "sharedBase": "Base map for both sides",
+      "sharedData": "View and filters for both sides",
+      "choose": "Choose map",
+      "mode": "View",
+      "time": "Period",
+      "year": "Year",
+      "custom": "Custom range",
+      "from": "From",
+      "to": "To",
+      "invalid": "Choose a valid period",
+      "done": "Done",
+      "close": "Close comparison",
+      "divider": "Map divider",
+      "share": "Left {{percent}}%",
+      "error": "Map unavailable",
+      "incomplete": "Map incomplete",
+      "loading": "Loading"
+    },
     "ruler": {
       "title": "Ruler",
       "start": "Measure from here",

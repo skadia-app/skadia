@@ -402,7 +402,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       canvas.removeEventListener('dragleave', onCanvasDragLeave)
       canvas.removeEventListener('drop', onCanvasDrop)
     }
-  }, [])
+  }, [styleVersion])
 
   function cancelMerge() {
     if (!tagMergeDialog) return

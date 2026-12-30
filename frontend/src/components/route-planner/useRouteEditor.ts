@@ -741,16 +741,23 @@ export function useRouteEditor(
     sourcesReadyRef.current = false
   }, [])
 
-  // ── Style-switch recovery: re-add layers after setStyle() wipes everything ──
-  // map.setStyle() removes all custom sources/layers. The style.load handler in
-  // MapPage increments styleVersion, which triggers this effect to call addLayers
-  // again. addLayers is idempotent (guarded by getSource/getLayer checks) and
-  // pushes the current planner data immediately from plannerRef.
+  // The layers belong to the draft, even while another tool handles gestures.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !active || styleVersion === 0) return
-    addLayers(map)
-  }, [active, styleVersion, mapRef, addLayers])
+    if (!map || !active) return
+
+    // Add layers — wait until map style is loaded
+    const setupLayers = () => addLayers(map)
+    if (styleVersion || map.isStyleLoaded()) {
+      setupLayers()
+    } else {
+      map.once('style.load', setupLayers)
+    }
+    return () => {
+      map.off('style.load', setupLayers)
+      if (mapRef.current === map) removeLayers(map)
+    }
+  }, [active, mapRef, styleVersion, addLayers, removeLayers])
 
   // ── Sync GeoJSON data whenever planner state changes ──────────────────────
   // Perf (Wave 3, Fix 2): Source-Sync in 4 schmalere Effects gesplittet, damit
@@ -883,24 +890,6 @@ export function useRouteEditor(
 
   /** Puts a pressed point back to its place. Tells whether there was one; releasing it then does nothing. */
   const cancelDrag = useCallback(() => dragRef.current?.cancel() ?? false, [])
-
-  // The layers belong to the draft, even while another tool handles gestures.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !active) return
-
-    // Add layers — wait until map style is loaded
-    const setupLayers = () => addLayers(map)
-    if (map.isStyleLoaded()) {
-      setupLayers()
-    } else {
-      map.once('style.load', setupLayers)
-    }
-    return () => {
-      map.off('style.load', setupLayers)
-      removeLayers(map)
-    }
-  }, [active, mapRef, addLayers, removeLayers])
 
   // ── Map interactions (click, drag, context menu) ──────────────────────────
   const interactive = active && !options.paused

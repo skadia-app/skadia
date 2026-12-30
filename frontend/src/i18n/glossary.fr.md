@@ -57,3 +57,4 @@
 - Aperçu GPX — course = parcours, track = trace, GPX route = itinéraire GPX, standalone waypoint = point de passage indépendant.
 - GPX — Enregistrer comme itinéraire · Ce parcours existe déjà · Enregistrer quand même une copie.
 - Menu de la carte — Outils.
+- Comparer — compare maps = Comparer les cartes, compare periods = Comparer les périodes, map divider = Séparateur de cartes, custom range = Période personnalisée.

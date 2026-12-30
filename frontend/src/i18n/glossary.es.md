@@ -57,3 +57,4 @@
 - Vista previa GPX — course = recorrido, track = track, GPX route = ruta GPX, standalone waypoint = punto de paso independiente.
 - GPX — Guardar como ruta · El recorrido ya existe · Guardar una copia de todos modos.
 - Menú del mapa — Herramientas.
+- Comparar — compare maps = Comparar mapas, compare periods = Comparar periodos, map divider = Separador de mapas, custom range = Periodo personalizado.

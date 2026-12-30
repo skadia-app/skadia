@@ -1,0 +1,40 @@
+.comparison-surface.maplibregl-map, .comparison-surface, .comparison-curtain {
+  position: absolute;
+  inset: 0;
+}
+.comparison-curtain {
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  background: var(--color-neutral-200);
+  color: var(--color-neutral-900);
+}
+.comparison-curtain.right {
+  left: var(--split);
+  overflow: hidden;
+}
+.comparison-surface.right {
+  background: linear-gradient(to right, transparent var(--split), var(--color-neutral-200) var(--split));
+  pointer-events: none;
+}
+.comparison-surface.right canvas {
+  clip-path: inset(0 0 0 var(--split));
+}
+.comparison-surface .maplibregl-ctrl-attrib {
+  max-width: min(45vw, 26rem);
+  max-height: 28dvh;
+  overflow: auto;
+  pointer-events: auto;
+}
+.comparison-surface .maplibregl-ctrl-top-left {
+  top: 5rem;
+}
+@media (max-height: 540px) {
+  .comparison-surface .maplibregl-ctrl-top-left {
+    top: auto;
+    bottom: 2.5rem;
+  }
+  .comparison-surface .maplibregl-ctrl-group {
+    display: flex;
+  }
+}

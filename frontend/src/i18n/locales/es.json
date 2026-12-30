@@ -747,6 +747,31 @@
     }
   },
   "map": {
+    "compare": {
+      "title": "Comparar",
+      "maps": "Comparar mapas",
+      "periods": "Comparar periodos",
+      "left": "Izquierda",
+      "right": "Derecha",
+      "base": "Mapa base",
+      "sharedBase": "Mapa base para ambos lados",
+      "sharedData": "Vista y filtros para ambos lados",
+      "choose": "Elegir mapa",
+      "mode": "Vista",
+      "time": "Periodo",
+      "year": "Año",
+      "custom": "Periodo personalizado",
+      "from": "Desde",
+      "to": "Hasta",
+      "invalid": "Elige un periodo válido",
+      "done": "Listo",
+      "close": "Cerrar comparación",
+      "divider": "Separador de mapas",
+      "share": "Izquierda {{percent}} %",
+      "error": "Mapa no disponible",
+      "incomplete": "Mapa incompleto",
+      "loading": "Cargando"
+    },
     "ruler": {
       "title": "Regla",
       "start": "Medir desde aquí",
