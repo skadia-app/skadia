@@ -14,7 +14,8 @@ import { MapLayerButtons } from '@/components/MapLayerGroups'
 import { MapCloseButton, MapToolbar } from '@/components/MapToolbar'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { getSourceLineStyle, type SourceLineStyle } from '@/lib/comparisonColors'
-import { useSources } from './SourcesContext'
+import { mapStyleReady } from '@/components/activity/trackSummitLayer'
+import { useSources, type SourceInfo } from './SourcesContext'
 import { useComparisonStore } from './useComparisonStore'
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -42,6 +43,7 @@ export default function MultiTrackMap({
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const hoverMarkersRef = useRef<maplibregl.Marker[]>([])
+  const drawnTracksRef = useRef(new Set<string>())
   const pendingCameraRestoreRef = useRef<{ center: LngLatLike; zoom: number } | null>(null)
   const visibleSourcesRef = useRef(visibleSources)
 
@@ -86,7 +88,7 @@ export default function MultiTrackMap({
 
     map.on('load', () => {
       fitBounds(map, visibleSourcesRef.current)
-      visibleSourcesRef.current.forEach((src, idx) => addTrackLayer(map, src.id, src.color, buildCoords(src), idx))
+      syncTracks(map, visibleSourcesRef.current, drawnTracksRef.current)
     })
 
     map.on('style.load', () => {
@@ -94,7 +96,7 @@ export default function MultiTrackMap({
         map.jumpTo(pendingCameraRestoreRef.current)
         pendingCameraRestoreRef.current = null
       }
-      visibleSourcesRef.current.forEach((src, idx) => addTrackLayer(map, src.id, src.color, buildCoords(src), idx))
+      syncTracks(map, visibleSourcesRef.current, drawnTracksRef.current)
     })
 
     return () => {
@@ -122,31 +124,10 @@ export default function MultiTrackMap({
   // ── Track updates ───────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !map.loaded()) return
+    // Not map.loaded(): that is false while tiles load, and the change would be lost.
+    if (!map || !mapStyleReady(map)) return
 
-    // Render in reverse order so primary (index 0) is drawn LAST = top layer
-    const reversed = [...visibleSources].reverse()
-    reversed.forEach(src => {
-      const idx = visibleSources.indexOf(src)
-      const coords = buildCoords(src)
-      const sourceId = `track-${src.id}`
-      const existing = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
-
-      if (coords.length < 2) return
-
-      const geojson: GeoJSON.Feature<GeoJSON.LineString> = {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates: coords },
-      }
-
-      if (existing) {
-        existing.setData(geojson)
-      } else {
-        addTrackLayer(map, src.id, src.color, coords, idx)
-      }
-    })
-
+    syncTracks(map, visibleSources, drawnTracksRef.current)
     fitBounds(map, visibleSources, { animate: true })
   }, [visibleSources])
 
@@ -258,18 +239,59 @@ function buildCoords(src: { streams?: import('@/api/types').StreamPoint[] }): [n
   return src.streams.filter(p => p.lat != null && p.lng != null).map(p => [p.lng!, p.lat!])
 }
 
+/**
+ * Brings the track layers in line with the sources: tracks of sources that are
+ * gone are removed, colors, widths and stacking follow the order of the sources.
+ * `drawn` holds the IDs of the tracks on the map.
+ */
+function syncTracks(map: maplibregl.Map, sources: SourceInfo[], drawn: Set<string>): void {
+  const tracks = sources
+    .map((src, idx) => ({ src, idx, coords: buildCoords(src) }))
+    .filter(track => track.coords.length >= 2)
+
+  const wanted = new Set(tracks.map(track => track.src.id))
+  for (const id of drawn) {
+    if (wanted.has(id)) continue
+    if (map.getLayer(`track-line-${id}`)) map.removeLayer(`track-line-${id}`)
+    if (map.getSource(`track-${id}`)) map.removeSource(`track-${id}`)
+    drawn.delete(id)
+  }
+
+  // Render in reverse order so primary (index 0) is drawn LAST = top layer
+  for (const { src, idx, coords } of tracks.reverse()) {
+    const existing = map.getSource(`track-${src.id}`) as maplibregl.GeoJSONSource | undefined
+    if (existing) {
+      existing.setData(lineFeature(coords))
+      const layerId = `track-line-${src.id}`
+      map.setPaintProperty(layerId, 'line-color', src.color)
+      map.setPaintProperty(layerId, 'line-width', trackWidth(idx))
+      map.setPaintProperty(layerId, 'line-dasharray', trackDasharray(idx))
+      map.moveLayer(layerId)
+    } else {
+      addTrackLayer(map, src.id, src.color, coords, idx)
+    }
+    drawn.add(src.id)
+  }
+}
+
+function lineFeature(coords: [number, number][]): GeoJSON.Feature<GeoJSON.LineString> {
+  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } }
+}
+
+function trackDasharray(idx: number): number[] | undefined {
+  return idx % 3 === 0 ? undefined : idx % 3 === 1 ? [4, 2] : [2, 2]
+}
+
+function trackWidth(idx: number): number {
+  return idx === 0 ? 4 : idx === 1 ? 3 : 2.5
+}
+
 function addTrackLayer(map: maplibregl.Map, id: string, color: string, coords: [number, number][], idx: number): void {
   const sourceId = `track-${id}`
   const layerId = `track-line-${id}`
-  if (map.getSource(sourceId) || coords.length < 2) return
+  const dasharray = trackDasharray(idx)
 
-  const dasharray = idx % 3 === 0 ? undefined : idx % 3 === 1 ? [4, 2] : [2, 2]
-  const lineWidth = idx === 0 ? 4 : idx === 1 ? 3 : 2.5
-
-  map.addSource(sourceId, {
-    type: 'geojson',
-    data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } },
-  })
+  map.addSource(sourceId, { type: 'geojson', data: lineFeature(coords) })
   map.addLayer({
     id: layerId,
     type: 'line',
@@ -277,7 +299,7 @@ function addTrackLayer(map: maplibregl.Map, id: string, color: string, coords: [
     layout: { 'line-join': 'round', 'line-cap': 'round' },
     paint: {
       'line-color': color,
-      'line-width': lineWidth,
+      'line-width': trackWidth(idx),
       'line-opacity': 0.88,
       ...(dasharray ? { 'line-dasharray': dasharray } : {}),
     },

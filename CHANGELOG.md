@@ -263,6 +263,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Maps that compare recordings now drop the track of a recording you remove or replace, and the track colors keep matching the list.
 - When you search by date in chat, each recording now appears on its local start day. Records use the start day of the whole outing and also show the leg’s own date if it started after midnight.
 
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.
