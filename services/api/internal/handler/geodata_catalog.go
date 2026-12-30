@@ -50,21 +50,18 @@ func catalogStrings(values []string) []string {
 	return values
 }
 
-// GeodataUserCatalogEntry is a catalogue region as signed-in users see it
-// when they pick one to request: no download size and no source state.
+// GeodataUserCatalogEntry is a region as signed-in users see it when requesting one.
+// Its shared region fields have the meanings documented by GeodataCatalogEntry.
+// It omits download size and source state.
 type GeodataUserCatalogEntry struct {
-	ID string `json:"id"`
-	// Label is the default label of an area of this region.
-	Label string `json:"label"`
-	// Name is the upstream name.
-	Name string `json:"name"`
-	// Continent is the id of the top-level ancestor.
-	Continent string `json:"continent"`
-	// Parent is the id of the parent ("" at the top level).
-	Parent string          `json:"parent"`
-	Class  osm.RegionClass `json:"class"`
-	ISO    []string        `json:"iso"`
-	BBox   geodata.BBox    `json:"bbox"`
+	ID        string          `json:"id"`
+	Label     string          `json:"label"`
+	Name      string          `json:"name"`
+	Continent string          `json:"continent"`
+	Parent    string          `json:"parent"`
+	Class     osm.RegionClass `json:"class"`
+	ISO       []string        `json:"iso"`
+	BBox      geodata.BBox    `json:"bbox"`
 	// Installed marks a region that is an area already; users see this in
 	// GET /geodata/areas as well.
 	Installed bool `json:"installed"`
