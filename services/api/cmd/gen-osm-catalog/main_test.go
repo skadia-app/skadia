@@ -520,4 +520,18 @@ func TestReadPreviousCommittedCatalogue(t *testing.T) {
 	if prev[0].ID != legacyRegions[0].ID {
 		t.Fatalf("first entry %q, want %q", prev[0].ID, legacyRegions[0].ID)
 	}
+	// The size hints of the committed catalogue are those of the legacy list.
+	sizes := map[string]int{}
+	for _, l := range legacyRegions {
+		sizes[l.ID] = l.SizeMB
+	}
+	for _, c := range prev {
+		if c.SizeMB != sizes[c.ID] {
+			t.Errorf("%s: committed size %d, legacy list has %d", c.ID, c.SizeMB, sizes[c.ID])
+		}
+		delete(sizes, c.ID)
+	}
+	if len(sizes) != 0 {
+		t.Errorf("legacy entries not in the committed catalogue: %v", sizes)
+	}
 }

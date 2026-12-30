@@ -246,7 +246,9 @@ func TestAdopt_Fixture(t *testing.T) {
 				t.Errorf("urls = %q %v", s.PBFURL, s.ReplicationURL)
 			}
 		case "luxembourg":
-			if s.State != SourceKnown || s.SizeBytes == nil || *s.SizeBytes != 30<<20 {
+			// An adopted area without its file takes the size hint of the catalogue.
+			cat, _ := osm.RegionByID("luxembourg")
+			if s.State != SourceKnown || cat.SizeMB <= 0 || s.SizeBytes == nil || *s.SizeBytes != int64(cat.SizeMB)<<20 {
 				t.Errorf("luxembourg source = %+v", s)
 			}
 		}
