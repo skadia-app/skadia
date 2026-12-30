@@ -5,25 +5,33 @@ import type { WorkshopSlot } from '@/lib/generatedGearSchema'
 import { secondaryClass } from '../controls'
 import { nameOf } from '../rows'
 import { SelectField, useSlotTitle } from './fields'
-import { left, right } from './bikePositions'
+import type { BikeSides } from './bikePositions'
 import { canReplace } from './placement'
 import { allowsIntent } from './plan'
 import type { Position } from './positions'
 
-/** A personal position retains its local name. Its shifter side is a separate choice. */
-export function BikeSide({ value, onChange }: { value?: string; onChange: (side: string) => void }) {
+/** A personal position retains its local name. Its mounting side is a separate choice. */
+export function BikeSide({
+  sides,
+  value,
+  onChange,
+}: {
+  sides: BikeSides
+  value?: string
+  onChange: (side: string) => void
+}) {
   const { t } = useTranslation()
   return (
     <SelectField
-      label={t('workshop.bike.mountSide', { defaultValue: 'Shifter side' })}
+      label={t('workshop.bike.mountSide', { defaultValue: 'Mounting side' })}
       value={value ?? ''}
       onChange={onChange}
     >
       <option disabled value="">
         {t('workshop.editor.choose')}
       </option>
-      <option value={left}>{t('workshop.bike.mountLeft', { defaultValue: 'Left' })}</option>
-      <option value={right}>{t('workshop.bike.mountRight', { defaultValue: 'Right' })}</option>
+      <option value={sides.left}>{t('workshop.bike.mountLeft', { defaultValue: 'Left' })}</option>
+      <option value={sides.right}>{t('workshop.bike.mountRight', { defaultValue: 'Right' })}</option>
     </SelectField>
   )
 }

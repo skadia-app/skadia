@@ -2,7 +2,7 @@ import type { WorkshopChange, ServiceTask } from '@/api/workshop'
 import type { Attribute, MeasurementDefault, TaskDefault, TaskCondition } from '@/lib/generatedGearSchema'
 import { gearSchemaLabel, optionSetOptions } from '@/lib/gearSchemaHelpers'
 import { deepEqual } from '@/lib/deepEqual'
-import { withoutEmptyValues } from '@/lib/emptyValue'
+import { remoteFunctionsOf, remoteFunctionsKey, withExplicitRemoteFunctions } from '../editor/remoteValues'
 import { localizeString } from '@/i18n/localizedString'
 import { parseLegacyId } from '../legacyReference'
 import { defaultsForType } from '../catalog/defaults'
@@ -128,6 +128,19 @@ function validTechnical(field: Attribute, value: unknown, input: TransferInput):
     )
   return typeof value === 'string'
 }
+/** A selection made for an installation belongs to its move, so undoing that
+ * move also undoes the selection. Other technical edits keep their own date. */
+function installationFields(input: TransferInput, fields: Record<string, unknown>) {
+  const attributes = withExplicitRemoteFunctions(fields)
+  const prior = input.existing?.identity?.attributes?.[remoteFunctionsKey]
+  const selected = attributes[remoteFunctionsKey]
+  if (!input.mounting || !input.existing || !Array.isArray(selected) || deepEqual(selected, prior))
+    return { attributes }
+  if (prior === undefined) delete attributes[remoteFunctionsKey]
+  else attributes[remoteFunctionsKey] = prior
+  return { attributes, remoteFunctions: remoteFunctionsOf({ attributes: fields }) }
+}
+
 export function transfer(input: TransferInput, state: Decisions = {}) {
   const { schema, existing, source, target, identity, language, slot, template } = input
   const isPart = target.kind === 'part'
@@ -161,7 +174,7 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
       }
       options.push({ origin, value, enabled })
     }
-    add('prior', priorFields[key], selectedFields.has(key))
+    if (key !== remoteFunctionsKey) add('prior', priorFields[key], selectedFields.has(key))
     add('template', slot?.attributeDefaults?.[key], templateFields)
     if (!field || !options.length) continue
     if (attributes[key] != null) options.push({ origin: 'current', value: attributes[key], enabled: true })
@@ -317,7 +330,7 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
     series,
     changes,
     // A field cleared in the form is left out, which removes its value.
-    attributes: withoutEmptyValues(attributes),
+    ...installationFields(input, attributes),
     blocked,
     omitted: [...omitted],
     priorTasks,

@@ -27,6 +27,7 @@ export interface TransferInput extends Context {
   identity: WorkshopIdentityInput
   target: WorkshopRef
   existing?: WorkshopRow
+  mounting?: boolean
   source?: WorkshopRow
   slot?: Slot
   slotTemplate?: Template

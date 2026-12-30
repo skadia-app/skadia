@@ -120,7 +120,7 @@ func (b *bikePlan) swapChildren(kind string, old, next workshop.Span) []bikeTran
 		}
 		part := b.after.DefinitionAt(workshopPart(d.PartID), at)
 		family := workshop.BikePart(b.registry, part)
-		if kind == "frame" && family != workshop.BikeCrank && family != workshop.BikeBracket || direct && kind == "handlebar" && family != workshop.BikeShifter {
+		if kind == "frame" && family != workshop.BikeCrank && family != workshop.BikeBracket || direct && kind == "handlebar" && family != workshop.BikeShifter && family != workshop.BikeRemote {
 			continue
 		}
 		code := "bikeHandlebar"

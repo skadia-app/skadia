@@ -7,11 +7,14 @@ import (
 )
 
 const (
-	BikeLeft    = catalog.BikeLeft
-	BikeRight   = catalog.BikeRight
-	BikeCrank   = catalog.BikeCrank
-	BikeBracket = catalog.BikeBracket
-	BikeShifter = catalog.BikeShifter
+	BikeLeft        = catalog.BikeLeft
+	BikeRight       = catalog.BikeRight
+	BikeCrank       = catalog.BikeCrank
+	BikeBracket     = catalog.BikeBracket
+	BikeShifter     = catalog.BikeShifter
+	BikeRemote      = catalog.BikeRemote
+	BikeRemoteLeft  = catalog.BikeRemoteLeft
+	BikeRemoteRight = catalog.BikeRemoteRight
 )
 
 var bikeFamilies = catalog.BikeFamilies()
@@ -23,14 +26,35 @@ var bikeSlots = []catalog.WorkshopSlot{
 	{Key: BikeBracket, ComponentType: "bike.bottom_bracket", Labels: catalog.Labels{"de": "Tretlager", "en": "Bottom bracket", "fr": "Boîtier de pédalier", "it": "Movimento centrale", "es": "Pedalier"}},
 	{Key: BikeLeft, ComponentType: "bike.shift_lever", Labels: catalog.Labels{"de": "Schaltung links", "en": "Left shifter", "fr": "Commande gauche", "it": "Comando sinistro", "es": "Mando izquierdo"}},
 	{Key: BikeRight, ComponentType: "bike.shift_lever", Labels: catalog.Labels{"de": "Schaltung rechts", "en": "Right shifter", "fr": "Commande droite", "it": "Comando destro", "es": "Mando derecho"}},
+	{Key: BikeRemoteLeft, ComponentType: "bike.handlebar_remote", Multiple: true, Labels: catalog.Labels{"de": "Fernbedienung links", "en": "Left remote", "fr": "Télécommande gauche", "it": "Comando remoto sinistro", "es": "Mando remoto izquierdo"}},
+	{Key: BikeRemoteRight, ComponentType: "bike.handlebar_remote", Multiple: true, Labels: catalog.Labels{"de": "Fernbedienung rechts", "en": "Right remote", "fr": "Télécommande droite", "it": "Comando remoto destro", "es": "Mando remoto derecho"}},
 }
 
+// BikeSide identifies shifter sides only. Only those support pair splits
+// and corrections to the part's own side attribute.
 func BikeSide(position string) string {
 	switch position {
 	case BikeLeft:
 		return "left"
 	case BikeRight:
 		return "right"
+	}
+	return ""
+}
+
+func IsBikeRemotePosition(position string) bool {
+	return position == BikeRemoteLeft || position == BikeRemoteRight
+}
+
+// BikePositionFamily maps a confirmed position back to its part family.
+func BikePositionFamily(position string) string {
+	switch {
+	case BikeSide(position) != "":
+		return BikeShifter
+	case IsBikeRemotePosition(position):
+		return BikeRemote
+	case position == BikeCrank || position == BikeBracket:
+		return position
 	}
 	return ""
 }
@@ -75,6 +99,10 @@ func BikeSlots(r catalog.Registry, parent AssemblyDefinition) []catalog.Workshop
 	if parent.Template != nil && catalog.IsPersonal(parent.Template.Key) {
 		return nil
 	}
+	return standardBikeSlots(r, parent)
+}
+
+func standardBikeSlots(r catalog.Registry, parent AssemblyDefinition) []catalog.WorkshopSlot {
 	if parent.Target.Kind == GearTarget && parent.matches(r, "bike") && !parent.holdsNoParts() && parent.resolve(r).Scope == "bike" {
 		return bikeSlots
 	}
@@ -99,7 +127,12 @@ func BikePlace(r catalog.Registry, parent, part AssemblyDefinition, slot, positi
 		if _, ok := parent.slot(slot); !ok || slices.ContainsFunc(CheckCompatibility(r, parent, part, slot), func(i AssemblyIssue) bool { return i.Blocking }) {
 			return "", false
 		}
-		if family != BikeShifter && position == "" {
+		// A personal layout can rename a clamp, but cannot turn another
+		// kind of part into a handlebar.
+		if family == BikeRemote && !slices.ContainsFunc(standardBikeSlots(r, parent), func(s catalog.WorkshopSlot) bool { return s.Key == position }) {
+			return "", false
+		}
+		if position == "" && (family == BikeCrank || family == BikeBracket) {
 			position = family
 		}
 	} else {
@@ -108,7 +141,7 @@ func BikePlace(r catalog.Registry, parent, part AssemblyDefinition, slot, positi
 		}
 		position = slot
 	}
-	return position, family == BikeShifter && BikeSide(position) != "" || family != BikeShifter && position == family
+	return position, BikePositionFamily(position) == family
 }
 
 // Replay has only the frozen definition. A standard extension is known
@@ -144,7 +177,7 @@ func (m Move) validBikePosition() bool {
 	case "precision", "pair":
 		return side
 	case "mount", "transfer", "":
-		return side || m.BikePosition == BikeBracket || m.BikePosition == BikeCrank || m.BikePosition == "" && m.PositionReason == ""
+		return BikePositionFamily(m.BikePosition) != "" || m.BikePosition == "" && m.PositionReason == ""
 	}
 	return false
 }

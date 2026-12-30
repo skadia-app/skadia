@@ -278,7 +278,7 @@ describe('Bike mounting review', () => {
     })
     submit()
     expect(review).not.toHaveBeenCalled()
-    change('Shifter side', 'shift_lever_right')
+    change('Mounting side', 'shift_lever_right')
     submit()
     expect(review.mock.calls[0][0][0].data.moves).toEqual([
       { partId: 'incoming', gearId: 'bike', slot: 'control', bikePosition: 'shift_lever_right' },

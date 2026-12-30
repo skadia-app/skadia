@@ -34,12 +34,14 @@ export function occupancy(rows: readonly WorkshopRow[], leaving: readonly (strin
   const byKey = new Map(all.map(row => [targetKey(row.target), row]))
   const gone = new Set(leaving)
 
-  function claims(holder: WorkshopRow, name: string): Claim[] {
+  function claims(holder: WorkshopRow, name: string, part?: WorkshopRow): Claim[] {
     const layoutSlot = (row: WorkshopRow, key: string | undefined) =>
       definitionOf(row)?.template?.slots?.find(slot => slot.key === key)
     const key = targetKey(holder.target)
     const slot = layoutSlot(holder, name)
-    const exclusive = !slot?.multiple
+    // A free-text name on an older part still claims its own place.
+    const extra = part?.at.bikePosition === name ? holder.bikeSlots?.find(item => item.key === name) : undefined
+    const exclusive = !(slot ?? extra)?.multiple
     const own: Claim[] = [{ key: `${key}/${name}`, slot: name, exclusive }]
     if (slot?.alternative) own.push({ key: `${key}//${slot.alternative}`, slot: name, exclusive: false })
     const outer = gone.has(holder.target.id) ? undefined : byKey.get(parentKey(holder))
@@ -64,23 +66,27 @@ export function occupancy(rows: readonly WorkshopRow[], leaving: readonly (strin
     if (!holder) continue
     recordBikePosition(holder, row)
     if (!row.at.slot) continue
-    for (const claim of claims(holder, row.at.slot)) {
+    for (const claim of claims(holder, row.at.slot, row)) {
       const list = held.get(claim.key) ?? []
       list.push({ ...claim, row })
       held.set(claim.key, list)
     }
   }
 
+  function bikeOccupant(holder: WorkshopRow, name: string) {
+    if (holder.bikeSlots?.some(slot => slot.key === name && slot.multiple))
+      return held.get(targetKey(holder.target) + '/' + name)?.find(other => other.exclusive)?.row
+    const local = bikeHeld.get(targetKey(holder.target) + '/' + name)
+    return (
+      local ??
+      (holder.at.gearId ? bikeHeld.get(targetKey({ kind: 'gear', id: holder.at.gearId }) + '/' + name) : undefined)
+    )
+  }
+
   return (holder, slotKey, standardBikeSlot) => {
     const name = slotKey?.trim()
     if (!holder || !name) return undefined
-    if (standardBikeSlot) {
-      const local = bikeHeld.get(targetKey(holder.target) + '/' + name)
-      return (
-        local ??
-        (holder.at.gearId ? bikeHeld.get(targetKey({ kind: 'gear', id: holder.at.gearId }) + '/' + name) : undefined)
-      )
-    }
+    if (standardBikeSlot) return bikeOccupant(holder, name)
     for (const claim of claims(holder, name)) {
       // Alternatives exclude each other, not the parts at the same one.
       const rival = held

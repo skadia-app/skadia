@@ -9,7 +9,7 @@ import { resetAuthSession } from '@/lib/authSession'
 import { fakeRow } from '@/test/workshopFakeServer'
 import { pick } from '@/test/picker'
 import { CatalogManager } from './CatalogManager'
-import { mergeDraft } from './model'
+import { mergeDraft, type Template } from './model'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ units: 'metric' }) }))
 vi.mock('@/lib/auth', () => ({ apiFetch: vi.fn(), isAuthenticated: () => true }))
@@ -269,6 +269,65 @@ describe('Explanations before editing', () => {
     await show(rows)
     click('Fields')
     expect(screen.getByText('Finish').closest('li')).toHaveTextContent('Text · for example nickel')
+  })
+  it.each([
+    ['fork', 'seatpost'],
+    ['fork', 'fork'],
+  ])('keeps one shared position when capturing remote defaults %s and %s', async (first, second) => {
+    const root = fakeRow('gear', 'bike', 'Trail bike', 'bike')
+    const layout: Template = {
+      key: 'personal.controls',
+      labels: { de: 'Bedienelemente', en: 'Controls' },
+      gearType: 'bike',
+      groups: { controls: { de: 'Lenker', en: 'Handlebar' } },
+      slots: [
+        {
+          key: 'personal.clamp',
+          labels: { de: 'Schelle', en: 'Clamp' },
+          componentType: 'bike.handlebar_remote',
+          multiple: true,
+          group: 'controls',
+        },
+      ],
+    }
+    root.identity!.definition.template = layout
+    const inventory = [first, second].map((value, index) => {
+      const at = { ...root.at, state: 'mounted' as const, gearId: 'bike', slot: 'personal.clamp' }
+      return fakeRow('part', `remote-${index}`, `Remote ${index + 1}`, 'bike.handlebar_remote', {
+        at,
+        today: at,
+        attributes: { 'bike.remote_functions': [value] },
+      })
+    })
+    const { review } = await show({ equipment: [root], inventory })
+    click('Create a template from existing equipment')
+    set('Equipment or assembly', 'gear:bike')
+    const create = screen.getByRole('button', { name: 'Create template from selection' })
+    const functions = screen.getAllByRole('checkbox', { name: /^Functions ·/ })
+    expect(functions).toHaveLength(2)
+    for (const field of functions) fireEvent.click(field)
+    if (first !== second) {
+      expect(create).toBeDisabled()
+      expect(screen.getByText(/one set of defaults for each shared position/)).toBeInTheDocument()
+      fireEvent.click(create)
+      expect(review).not.toHaveBeenCalled()
+      for (const field of functions) fireEvent.click(field)
+    }
+    expect(create).toBeEnabled()
+    fireEvent.click(create)
+    click('Review changes')
+    expect(review).toHaveBeenCalledOnce()
+    const templates: Template[] = review.mock.calls[0][0][0].data.catalog.templates
+    expect(templates).toHaveLength(1)
+    expect(templates[0].slots).toEqual([
+      {
+        ...layout.slots[0],
+        template: undefined,
+        attributeDefaults: first === second ? { 'bike.remote_functions': [first] } : {},
+        measurements: [],
+        tasks: [],
+      },
+    ])
   })
   it('keeps the choice of the equipment a template is built from across views', async () => {
     const { unmount } = await show(rows)

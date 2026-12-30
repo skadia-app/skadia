@@ -4,14 +4,16 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { gearSchemaLabel, offered } from '@/lib/gearSchemaHelpers'
 import { compareChangeInstants, isPastInstant, resolveLocalInstant } from '../changeTimeValue'
+import { layoutOf } from '../editor/catalog'
+import type { BikeSides } from '../editor/bikePositions'
 import { BikeSide } from '../editor/PositionFields'
 import { hasReviewPosition, reviewPosition, type ReviewPlace } from './reviewPosition'
-import { partTypeLabel, slotLabel } from '../partPresentation'
+import { bikeMountPositionLabel, partTypeLabel, slotLabel } from '../partPresentation'
 import { inputClass, CareForm } from '../controls'
 import { partInstant, changeLocalFields } from '../dates'
 import { usePlaceLabel } from '../usePlaceLabel'
 import { useRecords } from '../useRecords'
-import { confirmed, nameOf } from '../rows'
+import { confirmed, nameOf, holderOf, lookup } from '../rows'
 import { awaitsType } from './ProposalEditor'
 import { ReviewTimeInput } from './ReviewInputs'
 import { mountingChange, retypeChange, reviewChange } from './reviewModel'
@@ -59,7 +61,7 @@ interface Candidate {
   row: WorkshopRow
   slots: { key: string; label: string }[]
   selection: Pick<ReviewPlace, 'slot' | 'bikePosition'>
-  chooseSide: boolean
+  sides?: BikeSides
   /** Start of the recorded mounting that would begin earlier. */
   since?: string
 }
@@ -71,11 +73,11 @@ function candidates(
   inventory: readonly WorkshopRow[],
   choices: Readonly<Record<string, Candidate['selection']>>,
 ): Candidate[] {
-  return inventory.flatMap(row => {
+  return inventory.flatMap<Candidate>(row => {
     if (row.target.kind !== 'part' || !confirmed(row)) return []
     if (row.today.presumedGearId === gear.target.id) {
       const choice = choices[row.target.id]
-      const { slots, chooseSide, selection } = reviewPosition(
+      const { slots, sides, selection } = reviewPosition(
         schema,
         gear,
         row,
@@ -86,7 +88,7 @@ function candidates(
       return [
         {
           row,
-          chooseSide,
+          sides,
           selection,
           slots: slots.map(slot => ({ key: slot.key, label: slotLabel(schema, slot, language) })),
         },
@@ -94,7 +96,7 @@ function candidates(
     }
     const { gearId, directSince, slot = '', bikePosition } = row.today
     return gearId === gear.target.id && directSince
-      ? [{ row, slots: [], since: directSince, chooseSide: false, selection: { slot, bikePosition } }]
+      ? [{ row, slots: [], since: directSince, selection: { slot, bikePosition } }]
       : []
   })
 }
@@ -112,6 +114,11 @@ function StartForm({
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
   const placeLabel = usePlaceLabel(inventory)
+  function recordedPlace(row: WorkshopRow) {
+    if (!row.today.bikePosition) return placeLabel(row.today.slot, nameOf(row))
+    const holder = lookup(inventory, holderOf(row.today))
+    return bikeMountPositionLabel(row.today, holder && layoutOf(schema, holder), language, schema)
+  }
   const [at, setAt] = useState(suggestion ?? '')
   const [typeKey, setTypeKey] = useState(gear.typeKey)
   const [active, setActive] = useState(true)
@@ -229,7 +236,7 @@ function StartForm({
           )}
           <ul className="mt-1 divide-y divide-neutral-200 dark:divide-neutral-800">
             {parts.map(part => {
-              const { row, since, selection, chooseSide } = part
+              const { row, since, selection, sides } = part
               const id = row.target.id
               const name = nameOf(row)
               return (
@@ -255,9 +262,7 @@ function StartForm({
                     </span>
                   </label>
                   {since ? (
-                    <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                      {placeLabel(row.today.slot, name)}
-                    </span>
+                    <span className="text-xs text-neutral-600 dark:text-neutral-400">{recordedPlace(row)}</span>
                   ) : part.slots.length ? (
                     <div className="grid gap-2">
                       <select
@@ -269,7 +274,7 @@ function StartForm({
                             ...choices,
                             [id]: {
                               slot: event.target.value,
-                              bikePosition: chooseSide ? selection.bikePosition : undefined,
+                              bikePosition: sides ? selection.bikePosition : undefined,
                             },
                           })
                         }
@@ -281,8 +286,9 @@ function StartForm({
                           </option>
                         ))}
                       </select>
-                      {chooseSide && (
+                      {sides && (
                         <BikeSide
+                          sides={sides}
                           value={selection.bikePosition}
                           onChange={bikePosition => setChoices({ ...choices, [id]: { ...selection, bikePosition } })}
                         />

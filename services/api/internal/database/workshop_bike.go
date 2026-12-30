@@ -111,6 +111,9 @@ func (b *bikePlan) normalize(i int, m *workshop.Move, r *WorkshopRequest) {
 	family := workshop.BikePart(b.registry, part)
 	invalid := func() { b.ask(bikeQuestion("bikePlace", at, bikeSpan(*m, at), "", "")) }
 	old, corrected := b.corrected(op, *m)
+	if family == workshop.BikeRemote {
+		b.snapshotRemote(op, m)
+	}
 	if !b.sameClarifiedMount(op, *m) {
 		invalid()
 		return
@@ -202,7 +205,18 @@ func (b *bikePlan) at(at time.Time, part string) (int, int) {
 	return index, -1
 }
 
+func (b *bikePlan) snapshotRemote(op workshop.Operation, m *workshop.Move) {
+	if m.RemoteFunctions != nil || m.ParentID == "" && m.GearID == "" {
+		return
+	}
+	b.changed = true
+	m.RemoteFunctions = b.after.IdentityAtOrder(workshopPart(m.PartID), op.At, op.Order).RemoteSelection()
+}
+
 func (b *bikePlan) write(i int, m workshop.Move) {
+	if workshop.IsBikeRemotePosition(m.BikePosition) {
+		b.snapshotRemote(b.ops[i], &m)
+	}
 	b.changed = true
 	e := &b.effects[i]
 	for j, v := range e.Moves {
@@ -240,14 +254,16 @@ func (s *workshopSnapshot) prepareBikeMoves(r *WorkshopRequest, preview *Worksho
 }
 
 func (b *bikePlan) prepare(r *WorkshopRequest, history []workshop.Operation) error {
+	if err := b.decodeMoves(history); err != nil {
+		return err
+	}
 	provisional, err := workshop.PreviewAttachments(history)
 	if err != nil {
 		return err
 	}
 	b.after = provisional
-	if err := b.normalizeMoves(r); err != nil {
-		return err
-	}
+	applyEffectiveOrder(b.ops, provisional)
+	b.normalizeMoves(r)
 	if err := b.swaps(history); err != nil {
 		return err
 	}
@@ -264,7 +280,10 @@ func (b *bikePlan) prepare(r *WorkshopRequest, history []workshop.Operation) err
 	}
 }
 
-func (b *bikePlan) normalizeMoves(r *WorkshopRequest) error {
+// Carry corrected selections before projecting the request. A later
+// installation in the same request already depends on the corrected value.
+func (b *bikePlan) decodeMoves(history []workshop.Operation) error {
+	carried := false
 	b.effects = make([]workshop.Effects, len(b.ops))
 	for i, op := range b.ops {
 		if op.Kind != "move" {
@@ -275,6 +294,35 @@ func (b *bikePlan) normalizeMoves(r *WorkshopRequest) error {
 			return err
 		}
 		b.effects[i] = e
+		if op.Supersedes != "" && carryRemoteSelections(e.Moves, b.before.RecordedMoves(op.Supersedes)) {
+			carried = true
+		}
+	}
+	if carried {
+		return b.encode(history)
+	}
+	return nil
+}
+
+func carryRemoteSelections(moves, previous []workshop.Move) bool {
+	carried := false
+	for i, m := range moves {
+		if m.RemoteFunctions != nil || m.ParentID == "" && m.GearID == "" {
+			continue
+		}
+		for _, was := range previous {
+			if was.PartID == m.PartID && was.RemoteFunctions != nil {
+				moves[i].RemoteFunctions = was.RemoteFunctions
+				carried = true
+				break
+			}
+		}
+	}
+	return carried
+}
+
+func (b *bikePlan) normalizeMoves(r *WorkshopRequest) {
+	for i, e := range b.effects {
 		for j := range e.Moves {
 			was := e.Moves[j]
 			b.normalize(i, &e.Moves[j], r)
@@ -282,7 +330,6 @@ func (b *bikePlan) normalizeMoves(r *WorkshopRequest) error {
 			b.changed = b.changed || now.BikePosition != was.BikePosition || now.PositionReason != was.PositionReason || now.CorrectSide != was.CorrectSide
 		}
 	}
-	return nil
 }
 
 func (b *bikePlan) refresh(history []workshop.Operation) error {

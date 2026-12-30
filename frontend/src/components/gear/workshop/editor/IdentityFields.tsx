@@ -31,6 +31,8 @@ import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { NumberField } from '../NumberField'
 import { identityCodeLabels, identityCodesFor, isIdentityCodeKey } from '../identityCodes'
 import { usePartActionLabel } from '../usePartActionLabel'
+import { remoteFunctionsKey, remoteFunctionsOf } from './remoteValues'
+import { RemoteFunctionField, withRemoteSearchAliases } from './remoteFunctions'
 
 type FreeField = NonNullable<WorkshopIdentityInput['freeFields']>[number]
 function ExtraField({
@@ -130,14 +132,30 @@ export function IdentityFields({
   const [pendingFields, setPendingFields] = useState<Map<string, string>>()
   const catalogEditable = !!onCatalog && plan.isNew
   const types = partTypeOptions(schema, language, t, identity.typeKey)
+  const searchTypes = withRemoteSearchAliases(types, language)
+  const hasRemoteFunctions = fields.some(field => field.key === remoteFunctionsKey)
+  const setRemoteFunctions = (values: string[]) =>
+    update({
+      identity: { ...identity, attributes: { ...attributes, [remoteFunctionsKey]: values } },
+      remoteFunctionsManuallySet: true,
+    })
   function choose(key: string) {
-    if (key === identity.typeKey) return
-    const next = withType(schema, key)
+    const option = searchTypes.find(type => type.key === key)
+    const typeKey = option?.aliasFor ?? key
+    const proposed = option?.suggestedFunctions
+    if (typeKey === identity.typeKey) {
+      if (proposed && plan.isNew && !draft.remoteFunctionsManuallySet) {
+        patch({ attributes: { ...attributes, [remoteFunctionsKey]: proposed } })
+      }
+      return
+    }
+    const next = withType(schema, typeKey)
     request({
       ...identity,
       ...next,
+      attributes: proposed ? { ...next.attributes, [remoteFunctionsKey]: proposed } : next.attributes,
       name: identity.name,
-      condition: partDefaults(schema, key).behavior === 'fill' ? 'new' : identity.condition,
+      condition: partDefaults(schema, typeKey).behavior === 'fill' ? 'new' : identity.condition,
       scope: undefined,
       presetGearTypeKey: undefined,
     })
@@ -153,6 +171,7 @@ export function IdentityFields({
   function apply(next: WorkshopIdentityInput) {
     update({
       identity: next,
+      remoteFunctionsManuallySet: next.typeKey === identity.typeKey && draft.remoteFunctionsManuallySet,
       children: {},
       slot: '',
       swapSlot: '',
@@ -227,7 +246,9 @@ export function IdentityFields({
     identity.brand,
     identity.model,
     ...codes.filter(key => !isEmptyValue(attributes[key])).map(key => t(identityCodeLabels[key])),
-    ...fields.filter(a => !isEmptyValue(attributes[a.key])).map(a => gearSchemaLabel(a, language)),
+    ...fields
+      .filter(a => a.key !== remoteFunctionsKey && !isEmptyValue(attributes[a.key]))
+      .map(a => gearSchemaLabel(a, language)),
     ...extras.map(f => f.label),
     identity.presetGearTypeKey && t('gearZones.componentDetail.presetGearType'),
   ]
@@ -256,7 +277,7 @@ export function IdentityFields({
           <label htmlFor={uid}>{t('gearPages.form.type')}</label>
           <SearchableEnumInput
             id={uid}
-            options={types}
+            options={searchTypes}
             value={identity.typeKey}
             placeholder={t('gearPages.form.searchType')}
             onChange={choose}
@@ -280,6 +301,9 @@ export function IdentityFields({
         </label>
       </div>
       {ownForm && <OwnTypeForm schema={schema} onCreate={createType} onCancel={() => setOwnForm(false)} />}
+      {hasRemoteFunctions && (
+        <RemoteFunctionField schema={catalog} value={remoteFunctionsOf(identity)} onChange={setRemoteFunctions} />
+      )}
       {children}
       <div>
         <Section title={t('workshop.editor.technical')} summary={summary}>
@@ -336,7 +360,7 @@ export function IdentityFields({
             data-error="field"
           >
             <RecursiveSubfieldRenderer
-              subfields={fields}
+              subfields={fields.filter(field => field.key !== remoteFunctionsKey)}
               values={attributes}
               prefix={uid}
               depth={0}

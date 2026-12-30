@@ -357,6 +357,34 @@ export function bikeFamilyOf(schema: EffectiveGearSchema, part: TypedPart) {
   return bikeFamily([part.typeKey, ...(definitionOf(part)?.typePath ?? path(schema.componentTypes, part.typeKey))])
 }
 
+/** A personal slot can name a remote clamp, but its carrier must still be a bike or a handlebar. */
+export function allowsTemplatePart(
+  schema: EffectiveGearSchema,
+  template: Pick<WorkshopTemplate, 'gearType' | 'componentType'>,
+  typeKey: string,
+  holder?: WorkshopRow,
+) {
+  if (bikeFamilyOf(schema, { typeKey }) !== 'handlebar_remote') return true
+  return remoteCarrier(schema, template, holder)
+}
+
+function remoteCarrier(
+  schema: EffectiveGearSchema,
+  template: Pick<WorkshopTemplate, 'gearType' | 'componentType'>,
+  holder?: WorkshopRow,
+) {
+  if (holder ? holder.target.kind === 'part' : !template.gearType)
+    return isType(schema, holder ?? { typeKey: template.componentType ?? '' }, 'bike.handlebar')
+  const typeKey = holder?.typeKey ?? template.gearType ?? ''
+  const recorded = holder && definitionOf(holder)
+  const gear = schema.gearTypes.find(type => type.key === typeKey)
+  return (
+    (typeKey === 'bike' || (recorded?.typePath ?? path(schema.gearTypes, typeKey)).includes('bike')) &&
+    (recorded?.scope ?? holder?.scope ?? gear?.scope) === 'bike' &&
+    holdsParts(recorded?.role ?? gear?.defaultAssignmentRoleKey)
+  )
+}
+
 export function fitsAdditionalSlot(family: BikeFamily | undefined, slot: WorkshopSlot) {
   return !!family && slot.componentType === 'bike.' + family
 }
@@ -372,6 +400,7 @@ export function slotsFor(schema: EffectiveGearSchema, parent: WorkshopRow | unde
   const family = bikeFamilyOf(schema, part)
   if (family && !(layout && isPersonalKey(layout.key)))
     return additionalSlots(parent, layout?.key).filter(slot => fitsAdditionalSlot(family, slot))
+  if (family === 'handlebar_remote' && layout && !remoteCarrier(schema, layout, parent)) return []
   return fittingSlots(schema, layout, part)
 }
 

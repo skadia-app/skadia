@@ -4,6 +4,7 @@ import type { WorkshopOperation, WorkshopRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUser } from '@/providers/UserProvider'
+import { RemoteSelection } from './RemoteSelection'
 import { identityChanges, identityValues } from './identityChanges'
 import { lookup, nameOf } from './rows'
 
@@ -43,10 +44,24 @@ export function IdentityImpact({
     const fields = identityValues(schema, row, data.identity, t, language, units).filter(({ key }) => key !== 'name')
     return fields.length ? [{ id, name, fields }] : []
   })
-  if (!edits.length && !created.length) return null
+  const remotes = (operations ?? []).flatMap(({ id, data }) =>
+    (data?.moves ?? []).flatMap(({ partId, remoteFunctions }) => {
+      if (!remoteFunctions) return []
+      const row = lookup(rows, { kind: 'part', id: partId })
+      // Newly created devices already show their values above.
+      return row ? [{ key: id + '/' + partId, name: nameOf(row), values: remoteFunctions }] : []
+    }),
+  )
+  if (!edits.length && !created.length && !remotes.length) return null
   return (
     <section className="space-y-2 text-sm">
       <h3 className="font-medium">{t('workshop.detail.tabs.data')}</h3>
+      {remotes.map(({ key, name, values }) => (
+        <div key={key} className="flex flex-wrap gap-x-2">
+          <span>{name}</span>
+          <RemoteSelection values={values} />
+        </div>
+      ))}
       {edits.map(({ id, name, fields }) => (
         <table key={id} className="w-full table-fixed">
           <caption className={edits.length > 1 ? 'text-start font-medium' : 'sr-only'}>{name}</caption>

@@ -36,6 +36,15 @@ const task = (limit: number, key?: string): ServiceTask => ({
   conditions: [{ metric: 'elapsed_days', limit }],
 })
 describe('Template application', () => {
+  it('keeps an explicit empty remote selection when applying defaults', () => {
+    const attributes = { 'bike.remote_functions': [] }
+    const result = transfer({
+      ...common,
+      target: { kind: 'part', localRef: 'r' },
+      identity: { typeKey: 'bike.handlebar_remote', name: 'R', attributes },
+    })
+    expect(result.attributes).toEqual(attributes)
+  })
   it('declares new parts before one nested move, skipping empty positions', () => {
     const plan = planApplication(base, { wheel_front: { mode: 'new' }, 'wheel_front/tire': { mode: 'new' } })
     expect(plan.errors).toEqual([])
@@ -439,5 +448,62 @@ describe('Bike positions during template application', () => {
     expect(plan.changes.find(c => c.kind === 'move')?.data.moves).toEqual([
       { partId: expect.any(String), gearId: 'bike', slot: left, bikePosition: 'shift_lever_right' },
     ])
+  })
+})
+
+describe('Remote slots during template application', () => {
+  const left = 'handlebar_remote_left'
+  const right = 'handlebar_remote_right'
+  const componentType = 'bike.handlebar_remote'
+  const slot = { key: left, componentType, multiple: true, labels: { de: 'Fernbedienung links', en: 'Left remote' } }
+  const target = { ...root, bikeSlots: [slot] }
+  const inventory = ['one', 'two'].map(id => {
+    const device = row(id, componentType, 'bike')
+    device.at = { ...device.at, slot: left, bikePosition: left }
+    device.care = { definitions: [task(7, 'inspect')] } as WorkshopRow['care']
+    return device
+  })
+  it('records a changed or cleared selection with the installation alone', () => {
+    const spare = row('spare', componentType)
+    spare.identity!.attributes = { 'bike.remote_functions': ['seatpost'] }
+    const input = { ...base, target, inventory: [spare] }
+    for (const values of [[], ['fork']]) {
+      const plan = planApplication(input, {
+        [left]: { mode: 'existing', id: 'spare', attributes: { 'bike.remote_functions': values } },
+      })
+      expect(plan.errors).toEqual([])
+      expect(plan.changes.some(c => c.kind === 'edit' && c.target.id === 'spare')).toBe(false)
+      expect(plan.changes.find(c => c.kind === 'move')?.data.moves).toMatchObject([
+        { partId: 'spare', remoteFunctions: values },
+      ])
+    }
+  })
+  it('keeps every remote and adds another without borrowing the first device’s maintenance', () => {
+    const input = { ...base, target, inventory }
+    const kept = planApplication(input, {}).nodes.find(node => node.id === left)!
+    expect(kept.sharing).toEqual(inventory)
+    expect(staysEmpty(kept)).toBe(false)
+    expect(kept.occupant).toBeUndefined()
+    const plan = planApplication(input, { [left]: { mode: 'new' } })
+    expect(plan.errors).toEqual([])
+    expect(plan.changes.filter(change => change.kind === 'service')).toEqual([])
+    expect(plan.changes.find(change => change.kind === 'move')?.data.moves).toEqual([
+      { partId: expect.any(String), gearId: 'bike', slot: left, bikePosition: left },
+    ])
+  })
+  it('uses the explicitly chosen side on a personal bike slot and skips a remote slot on a wheel', () => {
+    const template = { ...bike, key: 'personal.bike', slots: [slot] }
+    const input = { ...base, template, target, inventory }
+    expect(planApplication(input, { [left]: { mode: 'new' } }).errors).toContain('chooseSide')
+    const plan = planApplication(input, { [left]: { mode: 'new', bikePosition: right } })
+    expect(plan.errors).toEqual([])
+    expect(plan.changes.find(change => change.kind === 'move')?.data.moves).toEqual([
+      { partId: expect.any(String), gearId: 'bike', slot: left, bikePosition: right },
+    ])
+    const wheel = row('wheel', 'bike.wheel')
+    const wrong = { ...template, gearType: undefined, componentType: wheel.typeKey }
+    expect(planApplication({ ...input, target: wheel, template: wrong }, {}).nodes.some(node => node.id === left)).toBe(
+      false,
+    )
   })
 })

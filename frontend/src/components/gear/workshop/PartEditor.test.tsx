@@ -4,11 +4,12 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
-import { gearSchema } from '@/lib/generatedGearSchema'
+import { gearSchema, remoteSides } from '@/lib/generatedGearSchema'
 import { PartEditor, type PartEditorProps } from './PartEditor'
 import type { WorkshopRow } from '@/api/workshop'
 import { initialDraft, planPart } from './editor/plan'
 import { Replacement } from './editor/Replacement'
+import { handlebarRemoteType, remoteFunctionsKey } from './editor/remoteValues'
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -205,6 +206,199 @@ describe('PartEditor', () => {
       typeKey: 'bike.spoke',
       attributes: { quantity: 32 },
     })
+  })
+})
+
+describe('Handlebar remote functions', () => {
+  const remote = (id: string, values: string[], location: WorkshopRow['at'] = at): WorkshopRow => {
+    const target = { kind: 'part', id }
+    const attributes = { [remoteFunctionsKey]: values }
+    return {
+      name: id,
+      typeKey: handlebarRemoteType,
+      attributes,
+      review: 'none',
+      target,
+      at: location,
+      today: location,
+      totals: {},
+      lifetime: {},
+      identity: {
+        name: id,
+        typeKey: handlebarRemoteType,
+        attributes,
+        definition: { typeKey: handlebarRemoteType, target },
+      },
+    }
+  }
+  const bike: WorkshopRow = {
+    name: 'Bike',
+    typeKey: 'bike',
+    review: 'none',
+    target: { kind: 'gear', id: 'bike' },
+    at: { ...at, state: 'active', free: false },
+    today: { ...at, state: 'active', free: false },
+    totals: {},
+    lifetime: {},
+    bikeSlots: Object.values(remoteSides).map(key => ({ key, componentType: handlebarRemoteType, multiple: true })),
+  }
+  const seatpost = () => screen.getByRole('checkbox', { name: 'Seatpost' })
+  const fork = () => screen.getByRole('checkbox', { name: 'Suspension fork' })
+  const shock = () => screen.getByRole('checkbox', { name: 'Rear shock' })
+  function chooseAlias(alias: 'Dropper lever' | 'Lockout lever') {
+    const input = screen.getByRole('combobox', { name: 'Type' })
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: alias } })
+    fireEvent.click(screen.getByRole('option', { name: new RegExp(`^${alias}`) }))
+  }
+
+  it('finds both aliases and keeps manual functions, including an explicit empty selection', () => {
+    const { review } = show()
+    chooseAlias('Dropper lever')
+    expect(seatpost()).toBeChecked()
+    expect(fork()).not.toBeChecked()
+    expect(screen.getByRole('group', { name: 'Functions' }).closest('details')).toBeNull()
+    chooseAlias('Lockout lever')
+    expect(seatpost()).not.toBeChecked()
+    expect(fork()).not.toBeChecked()
+    expect(shock()).not.toBeChecked()
+    fireEvent.click(fork())
+    fireEvent.click(shock())
+    chooseAlias('Dropper lever')
+    expect(seatpost()).not.toBeChecked()
+    set('Name', 'Twin lever')
+    submit()
+    expect(review.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'create',
+        data: { identity: { typeKey: handlebarRemoteType, attributes: { [remoteFunctionsKey]: ['fork', 'shock'] } } },
+      },
+    ])
+    fireEvent.click(fork())
+    fireEvent.click(shock())
+    chooseAlias('Dropper lever')
+    submit()
+    expect(review.mock.lastCall?.[0][0].data.identity.attributes).toEqual({ [remoteFunctionsKey]: [] })
+  })
+
+  it('finds personal aliases without using their order for a function suggestion', () => {
+    const componentTypes = gearSchema.componentTypes?.map(item =>
+      item.key === handlebarRemoteType && item.workshop
+        ? { ...item, workshop: { ...item.workshop, synonyms: [{ de: 'Kombihebel', en: 'Twin lever' }] } }
+        : item,
+    )
+    const { review } = show(
+      {},
+      {
+        ...gearSchema,
+        componentTypes,
+        componentAttributeDefaults: { [handlebarRemoteType]: { [remoteFunctionsKey]: ['fork'] } },
+      },
+    )
+    const input = screen.getByRole('combobox', { name: 'Type' })
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: 'Twin lever' } })
+    expect(screen.getByRole('option', { name: /^Handlebar remote/ })).toBeVisible()
+    chooseAlias('Lockout lever')
+    expect(fork()).not.toBeChecked()
+    expect(seatpost()).not.toBeChecked()
+    set('Name', 'Twin lever')
+    submit()
+    expect(review.mock.lastCall?.[0][0].data.identity.attributes).toEqual({ [remoteFunctionsKey]: [] })
+    chooseAlias('Dropper lever')
+    expect(seatpost()).toBeChecked()
+  })
+
+  it('reloads the dated identity for editing and records functions without a move', () => {
+    const today = remote('Twin lever', ['fork'])
+    const earlier = remote('Twin lever', ['fork', 'shock'])
+    const { review, view, rerender } = show({ intent: 'edit', row: today, inventory: [today] })
+    const pastAt = '2026-03-10T12:00:00Z'
+    rerender(view(false, { row: earlier, inventory: [earlier], at: pastAt, pastAt }))
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard edits and load details for this time' }))
+    expect(shock()).toBeChecked()
+    fireEvent.click(shock())
+    submit()
+    expect(review.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'edit',
+        at: pastAt,
+        target: earlier.target,
+        data: { identity: { attributes: { [remoteFunctionsKey]: ['fork'] } } },
+      },
+    ])
+  })
+
+  it('uses the dated incoming part on installation and allows clearing all functions with the move', () => {
+    const today = remote('Twin lever', ['fork'])
+    const earlier = remote('Twin lever', ['shock'])
+    const { review, view, rerender } = show({
+      intent: 'transfer',
+      row: today,
+      inventory: [today],
+      equipment: [bike],
+      initialParent: 'gear:bike',
+      initialSlot: remoteSides.left,
+    })
+    expect(fork()).toBeChecked()
+    fireEvent.click(seatpost())
+    const pastAt = '2026-03-10T12:00:00Z'
+    rerender(view(false, { inventory: [earlier], at: pastAt, pastAt }))
+    expect(seatpost()).not.toBeChecked()
+    expect(shock()).toBeChecked()
+    submit()
+    expect(review.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'move',
+        at: pastAt,
+        target: today.target,
+        data: { moves: [{ partId: today.target.id }] },
+      },
+    ])
+    expect(review.mock.lastCall?.[0][0].data.moves[0]).not.toHaveProperty('remoteFunctions')
+    fireEvent.click(shock())
+    submit()
+    expect(review.mock.lastCall?.[0][0].data.moves[0].remoteFunctions).toEqual([])
+  })
+
+  it('uses the selected replacement and sends the functions on its movement only', () => {
+    const old = remote('Old lever', ['seatpost'], {
+      ...at,
+      state: 'mounted',
+      active: true,
+      free: false,
+      gearId: 'bike',
+      slot: remoteSides.left,
+      bikePosition: remoteSides.left,
+    })
+    const first = remote('First spare', ['fork', 'shock'])
+    const second = remote('Second spare', ['other'])
+    const { review } = show({
+      intent: 'swap',
+      row: old,
+      inventory: [old, first, second],
+      equipment: [bike],
+      initialReplacement: first.target.id,
+    })
+    expect(fork()).toBeChecked()
+    expect(shock()).toBeChecked()
+    expect(seatpost()).not.toBeChecked()
+    fireEvent.click(shock())
+    set('Replacement part', second.target.id)
+    expect(fork()).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Other' })).toBeChecked()
+    fireEvent.click(fork())
+    submit()
+    expect(review.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'move',
+        target: second.target,
+        data: { moves: [{ partId: old.target.id }, { partId: second.target.id, remoteFunctions: ['other', 'fork'] }] },
+      },
+    ])
+    expect(review.mock.lastCall?.[0][0].data.moves[0]).not.toHaveProperty('remoteFunctions')
   })
 })
 

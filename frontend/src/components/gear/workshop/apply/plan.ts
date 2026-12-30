@@ -8,11 +8,12 @@ import type {
 } from '@/api/workshop'
 import { parseDecimal } from '@/lib/decimalInput'
 import { deepEqual } from '@/lib/deepEqual'
-import { withoutEmptyValues } from '@/lib/emptyValue'
+import { withExplicitRemoteFunctions } from '../editor/remoteValues'
 import { schemaAttributeDefaults, holdsParts } from '@/lib/gearSchemaHelpers'
 import { defaultsForType } from '../catalog/defaults'
 import { position, type Slot, type Template } from '../catalog/model'
 import {
+  allowsTemplatePart,
   awaitsSetting,
   bikeFamilyOf,
   defaultsFor,
@@ -71,6 +72,8 @@ export interface Node {
   /** A setting the position depends on is still open, so nothing says yet that a part belongs here. */
   awaitsSetting: boolean
   occupant?: WorkshopRow
+  /** A shared remote position keeps all its devices when another one is added. */
+  sharing: WorkshopRow[]
   /**
    * Parts mounted on the same owner without a position whose type fits this empty position: one of them may
    * already be here, so the position is not shown as empty. It stays open until the part is placed.
@@ -123,6 +126,7 @@ export function staysEmpty(node: Node) {
     node.mode === 'skip' &&
     node.available !== 'excluded' &&
     !node.occupant &&
+    !node.sharing.length &&
     !node.unplaced.length &&
     !node.nested.length
   )
@@ -201,6 +205,17 @@ export function planApplication(input: Application, picks: Picks) {
     if (fill) actions.push({ kind: 'renewFill', partId: occupant.target.id, parentId, replacementPartId: partId })
   }
 
+  // A shared position lists its devices without choosing any of them for replacement.
+  function slotOccupants(parent: Node | undefined, slot: Slot | undefined, occupants: WorkshopRow[]) {
+    const projection = slot && parent?.slot?.projects?.[slot.key]
+    const direct = projection && parent?.parent?.existing
+    const projected = direct ? (byParent.get(targetKey(direct.target)) ?? []).filter(r => r.at.slot === projection) : []
+    const shared = slot?.multiple && bikeFamilyOf(schema, { typeKey: slot.componentType }) === 'handlebar_remote'
+    const sharing = shared ? occupants : []
+    const occupant = shared ? undefined : occupants[0]
+    return { projection, projected, shared, sharing, occupant }
+  }
+
   function visit(
     id: string,
     depth: number,
@@ -220,10 +235,7 @@ export function planApplication(input: Application, picks: Picks) {
     const holds = (r: WorkshopRow) =>
       additional ? fits(r) && r.at.bikePosition === slot?.key : r.at.slot === slot?.key
     const occupants = slot ? mounted.filter(r => holds(r) && !taken.has(r.target.id)) : []
-    const projection = slot && parent?.slot?.projects?.[slot.key]
-    const direct = projection && parent?.parent?.existing
-    const projected = direct ? (byParent.get(targetKey(direct.target)) ?? []).filter(r => r.at.slot === projection) : []
-    const occupant = occupants[0]
+    const { projection, projected, shared, sharing, occupant } = slotOccupants(parent, slot, occupants)
     const below = slot && !occupant && owner ? nestedOn(owner) : []
     const nested = below.filter(r =>
       additional ? holds(r) : r.at.position === slot?.key && !!parts.get(r.at.parentId ?? '')?.at.slot,
@@ -268,7 +280,11 @@ export function planApplication(input: Application, picks: Picks) {
       ? (pick.mode ??
         (occupant
           ? 'keep'
-          : !additional && starts && !cover && (inherits || required(slot, depth, available, fill, definition))
+          : !additional &&
+              !sharing.length &&
+              starts &&
+              !cover &&
+              (inherits || required(slot, depth, available, fill, definition))
             ? 'new'
             : 'skip'))
       : root
@@ -307,6 +323,7 @@ export function planApplication(input: Application, picks: Picks) {
       available,
       awaitsSetting: !!slot && awaitsSetting(slot, settings),
       occupant,
+      sharing,
       unplaced,
       nested,
       candidates,
@@ -317,6 +334,7 @@ export function planApplication(input: Application, picks: Picks) {
       within:
         mode === 'skip' &&
         !occupant &&
+        !sharing.length &&
         !unplaced.length &&
         !Object.keys(picks).some(key => key.startsWith(id + '/') && picks[key].mode !== 'skip')
           ? cover
@@ -376,13 +394,14 @@ export function planApplication(input: Application, picks: Picks) {
       attributes: { ...base, ...pick.attributes },
     }
     if (!initial.name) fail('name', id)
-    const source = occupant ?? prior.find(holds)
+    const source = shared ? undefined : (occupant ?? prior.find(holds))
     const result = transfer(
       {
         ...input,
         target,
         identity: initial,
         existing,
+        mounting: mode === 'existing',
         slot,
         template: definition,
         slotTemplate: parent?.template,
@@ -401,7 +420,7 @@ export function planApplication(input: Application, picks: Picks) {
       changes.push({ kind: 'create', target, at, data: { identity, skipAttributeDefaults: true } })
     } else if (
       identity.templateKey !== current?.templateKey ||
-      !deepEqual(withoutEmptyValues(base), identity.attributes) ||
+      !deepEqual(withExplicitRemoteFunctions(base), identity.attributes) ||
       (applyDefinition && definition && !deepEqual(existing.identity?.definition.template, definition))
     ) {
       const edit = { kind: 'edit', target, at, data: { identity } }
@@ -443,6 +462,7 @@ export function planApplication(input: Application, picks: Picks) {
           partId,
           ...(parent.target?.kind === 'gear' ? { gearId: parentId } : { parentId }),
           slot: slot.key,
+          ...(result.remoteFunctions && { remoteFunctions: result.remoteFunctions }),
           ...(node.bike?.bikePosition ? { bikePosition: node.bike.bikePosition } : {}),
         })
         if (fill) {
@@ -469,7 +489,9 @@ export function planApplication(input: Application, picks: Picks) {
     }
     const held = new Set((existing ? (byParent.get(targetKey(existing.target)) ?? []) : []).map(row => row.at.slot))
     // Assemblies come first: whether a direct position is needed depends on them. The order of the template stays.
-    const recorded = definition.slots ?? []
+    const recorded = (definition.slots ?? []).filter(child =>
+      allowsTemplatePart(schema, definition, child.componentType, existing),
+    )
     const extras = additionalSlots(existing, definition.key).filter(extra => !recorded.some(s => s.key === extra.key))
     const slots = [...recorded, ...extras]
     const begin = nodes.length

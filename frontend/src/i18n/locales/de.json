@@ -7213,10 +7213,10 @@
   },
   "workshop": {
     "bike": {
-      "mountSide": "Seite des Schalthebels",
+      "mountSide": "Montageseite",
       "mountLeft": "Links",
       "mountRight": "Rechts",
-      "chooseSide": "Wähle die Seite des Schalthebels.",
+      "chooseSide": "Wähle die Montageseite.",
       "previewOld": "Bei der Prüfung entscheidest du, was mit dem bisherigen Teil geschieht.",
       "preciseSide": "Seite ergänzen",
       "precisionChooseSide": "Wähle eine Seite.",
@@ -7230,6 +7230,8 @@
       "positions": {
         "shift_lever_left": "Schaltung links",
         "shift_lever_right": "Schaltung rechts",
+        "handlebar_remote_left": "Fernbedienung links",
+        "handlebar_remote_right": "Fernbedienung rechts",
         "crank_arms": "Kurbelgarnitur",
         "bottom_bracket": "Tretlager"
       },
@@ -7785,6 +7787,7 @@
       "constraints": "Kompatibilität und Rotation",
       "copy": "Als eigene Vorlage kopieren",
       "copyHelp": "Die Vorlage übernimmt die jetzt montierten Teile mit ihren Positionen. Wähle, welche Angaben und Regeln sie zusätzlich mitbringt. Jede Baugruppe mit Unterteilen erhält eine eigene Vorlage. Käufe, Seriennummern und Historie bleiben am Original.",
+      "conflictingPositionDefaults": "Die Vorlage kennt pro gemeinsamem Platz nur einen Satz Vorgaben. Wähle für die Teile übereinstimmende Werte und Regeln oder wähle die abweichenden Vorgaben ab.",
       "createTemplate": "Vorlage aus Auswahl erstellen",
       "decreasing": "An oder unter der Grenze",
       "defaults": "Vorgabewerte",

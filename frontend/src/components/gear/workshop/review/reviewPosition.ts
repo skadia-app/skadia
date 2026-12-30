@@ -34,10 +34,10 @@ export function reviewPosition(
     const bike = chooseBikePlace(family, slots, standard, requested, side, part.attributes ?? part.identity?.attributes)
     return {
       slots,
-      chooseSide: bike.chooseSide && slots.length > 0,
+      sides: slots.length ? bike.sides : undefined,
       selection: { slot: bike.slot?.key ?? '', bikePosition: bike.bikePosition },
     }
   }
   const slot = slots.find(item => item.key === requested) ?? (slots.length === 1 ? slots[0] : undefined)
-  return { slots, chooseSide: false, selection: { slot: slot?.key ?? '', bikePosition: undefined } }
+  return { slots, sides: undefined, selection: { slot: slot?.key ?? '', bikePosition: undefined } }
 }

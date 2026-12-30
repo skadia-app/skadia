@@ -15,6 +15,7 @@ import {
   type Definitions,
   type FreeField,
   fromInventory,
+  hasConflictingDefaults,
   type ImportOptions,
   type Source,
   sources,
@@ -61,6 +62,11 @@ export function Capture({
       : schema.gearTypes.find(t => t.key === root?.typeKey)
   const entries = root ? sources(schema, root, inventory, definitions) : []
   const layout = root ? capturedLayout(schema, root, entries) : []
+  const problem = !root
+    ? t('workshop.costs.problems.subject')
+    : hasConflictingDefaults(schema, layout, entries, choices)
+      ? t('workshop.catalog.conflictingPositionDefaults')
+      : undefined
   const units = useUnitFormatters()
   const context: FactContext = { schema, language, t, units }
   const rules = root ? (definitions?.(root) ?? defaultsFor(schema, root)).tasks : undefined
@@ -147,9 +153,9 @@ export function Capture({
           {t('common.cancel')}
         </button>
         <PrimaryAction
-          problem={root ? undefined : t('workshop.costs.problems.subject')}
+          problem={problem}
           label={t('workshop.catalog.createTemplate')}
-          onAction={() => root && onCreate(fromInventory(schema, root, entries, choices, rules))}
+          onAction={() => root && !problem && onCreate(fromInventory(schema, root, entries, choices, rules))}
         />
       </div>
     </div>

@@ -1,8 +1,9 @@
 import type { PartDefaults } from '@/lib/generatedGearSchema'
 import type { WorkshopIdentity, WorkshopRow } from '@/api/workshop'
 import type { EffectiveGearSchema, PersonalCatalog } from '@/lib/gearSchema'
+import { deepEqual } from '@/lib/deepEqual'
 import { componentTypeAttributes, typeForNew } from '@/lib/gearSchemaHelpers'
-import { defaultsFor, fittingSlots, isType, layoutOf, parentKey } from '../editor/catalog'
+import { defaultsFor, fittingSlots, isType, layoutOf, parentKey, slotsFor } from '../editor/catalog'
 import { key, overridesOf, patchOverride, type Slot, type Template } from './model'
 import { targetKey } from '../rows'
 
@@ -112,18 +113,24 @@ export function capturedLayout(
       origin,
       positions: [
         ...positions,
-        ...free.map(part => ({
-          slot: {
-            key:
-              part.at.slot && !free.some(other => other !== part && other.at.slot === part.at.slot)
-                ? part.at.slot
-                : key(),
-            componentType: part.typeKey,
-            // The recorded name of the position, else the name of the part, keeps equal parts apart.
-            labels: { de: part.at.position || part.name },
-          },
-          rows: [part],
-        })),
+        ...free.map(part => {
+          // A documented supplemental position may hold several distinct devices. Keep a template
+          // entry per device so each can supply its own defaults, without exposing the technical key.
+          const { slot, bikePosition, position } = part.at
+          const shared =
+            bikePosition &&
+            slotsFor(schema, row, part).find(item => item.multiple && item.key === slot && item.key === bikePosition)
+          const unique = slot && !free.some(other => other !== part && other.at.slot === slot)
+          return {
+            slot: {
+              key: unique ? slot : key(),
+              componentType: part.typeKey,
+              ...(shared && { multiple: true }),
+              labels: shared ? (unique && shared.labels) || { de: part.name } : { de: position || part.name },
+            },
+            rows: [part],
+          }
+        }),
       ],
     })
   }
@@ -155,6 +162,81 @@ export function chosenRules(kind: 'tasks' | 'measurements', slot: Slot | undefin
   return choice?.[kind] ?? (slot?.[kind] ?? []).map(item => item.key)
 }
 
+function capturedType(
+  schema: EffectiveGearSchema,
+  slot: Slot,
+  rows: WorkshopRow[],
+  nested: boolean,
+  projected: boolean,
+) {
+  const row = rows[0]
+  const type = schema.componentTypes?.find(item => item.key === row.typeKey)
+  const same = rows.every(item => item.typeKey === row.typeKey)
+  // Projected, mixed and hidden types keep the general type of the physical position.
+  const general = projected || !same || type?.hidden || (!nested && slot.template)
+  return general && slot.componentType !== row.typeKey
+    ? slot.componentType
+    : type?.hidden
+      ? typeForNew(schema.componentTypes, type.parentKey ?? row.typeKey)
+      : row.typeKey
+}
+
+function selectedDefaults(
+  slot: Slot,
+  source: Source | undefined,
+  choice: ImportOptions | undefined,
+  valid: ReturnType<typeof componentTypeAttributes>,
+) {
+  const pick = <T extends { key: string }>(kind: 'tasks' | 'measurements', rules: readonly T[]) => {
+    const keys = chosenRules(kind, slot, choice)
+    return rules.filter((rule, i) => keys.includes(rule.key) && rules.findIndex(r => r.key === rule.key) === i)
+  }
+  return {
+    attributeDefaults: Object.fromEntries(
+      (source?.fields ?? [])
+        .filter(a => choice?.fields?.includes(a.key) && valid.some(field => field.key === a.key))
+        .map(a => [a.key, source?.row.attributes?.[a.key]]),
+    ),
+    measurements: pick('measurements', [...(slot.measurements ?? []), ...(source?.defaults.measurements ?? [])]),
+    tasks: pick('tasks', [...(slot.tasks ?? []), ...(source?.defaults.tasks ?? [])]),
+  }
+}
+
+/** A shared physical position can keep only one set of template defaults. */
+export function hasConflictingDefaults(
+  schema: EffectiveGearSchema,
+  holders: readonly CapturedHolder[],
+  items: readonly Source[],
+  choices: Choices,
+) {
+  return holders.some(({ positions }) => {
+    const projected = new Set(positions.flatMap(({ slot }) => Object.values(slot.projects ?? {})))
+    return positions.some(({ slot, rows }) => {
+      if (rows.length < 2) return false
+      const nested = holders.some(holder => holder.row === rows[0])
+      const valid = componentTypeAttributes(
+        schema,
+        capturedType(schema, slot, rows, nested, projected.has(slot.key)),
+        'all',
+      )
+      const defaults = rows.map(row => {
+        const source = items.find(item => item.row === row)
+        const values = selectedDefaults(slot, source, choices[targetKey(row.target)], valid)
+        // Multi-choice values and selected rules are sets; their presentation order is not a conflict.
+        for (const field of valid) {
+          const value = values.attributeDefaults[field.key]
+          if (field.valueType === 'multi_enum' && Array.isArray(value))
+            values.attributeDefaults[field.key] = [...value].sort()
+        }
+        values.measurements.sort((a, b) => a.key.localeCompare(b.key))
+        values.tasks.sort((a, b) => a.key.localeCompare(b.key))
+        return values
+      })
+      return defaults.some(value => !deepEqual(value, defaults[0]))
+    })
+  })
+}
+
 export function fromInventory(
   schema: EffectiveGearSchema,
   root: WorkshopRow,
@@ -163,6 +245,8 @@ export function fromInventory(
   rootTasks?: PartDefaults['tasks'],
 ) {
   const holders = capturedLayout(schema, root, items)
+  if (hasConflictingDefaults(schema, holders, items, choices))
+    throw new Error('Shared positions require matching template defaults')
   const templates = new Map<string, Template>()
   for (const { row, origin } of holders)
     templates.set(targetKey(row.target), {
@@ -188,35 +272,15 @@ export function fromInventory(
         continue
       }
       const source = items.find(item => item.row === row)
-      const type = schema.componentTypes?.find(item => item.key === row.typeKey)
-      const same = rows.every(item => item.typeKey === row.typeKey)
-      // A type that is no longer offered, such as a front tire, gives way to the general type of the position.
       const nested = templates.get(targetKey(row.target))
-      const general = projected.has(slot.key) || !same || type?.hidden || (!nested && slot.template)
-      const componentType =
-        general && slot.componentType !== row.typeKey
-          ? slot.componentType
-          : type?.hidden
-            ? typeForNew(schema.componentTypes, type.parentKey ?? row.typeKey)
-            : row.typeKey
+      const componentType = capturedType(schema, slot, rows, !!nested, projected.has(slot.key))
       const valid = componentTypeAttributes(schema, componentType, 'all')
-      const settings = choices[targetKey(row.target)]
       if (nested) nested.componentType = componentType
-      const pick = <T extends { key: string }>(kind: 'tasks' | 'measurements', rules: readonly T[]) => {
-        const keys = chosenRules(kind, slot, settings)
-        return rules.filter((rule, i) => keys.includes(rule.key) && rules.findIndex(r => r.key === rule.key) === i)
-      }
       template.slots.push({
         ...structuredClone(slot),
         componentType,
         template: nested?.key ?? slot.template,
-        attributeDefaults: Object.fromEntries(
-          (source?.fields ?? [])
-            .filter(a => settings?.fields?.includes(a.key) && valid.some(field => field.key === a.key))
-            .map(a => [a.key, row.attributes?.[a.key]]),
-        ),
-        measurements: pick('measurements', [...(slot.measurements ?? []), ...(source?.defaults.measurements ?? [])]),
-        tasks: pick('tasks', [...(slot.tasks ?? []), ...(source?.defaults.tasks ?? [])]),
+        ...selectedDefaults(slot, source, choices[targetKey(row.target)], valid),
       })
     }
   }

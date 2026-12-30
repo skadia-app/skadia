@@ -149,7 +149,7 @@ func (r *assemblyReplay) collisions(stated []Move, named map[string]bool) ([]col
 // gear if an assembly brings it to a position there.
 func (r *assemblyReplay) claims(id string, named map[string]bool, locations map[string]assemblyPosition) ([]claim, error) {
 	m := r.mounts[id]
-	exclusive := r.definition(directParent(m.ParentID, m.GearID)).holdsOne(m.Slot)
+	exclusive := r.definition(directParent(m.ParentID, m.GearID)).holdsOne(r.definition(Target{PartTarget, id}), m.Slot)
 	var out []claim
 	add := func(slot mountSlot, mounts []string) {
 		c := claim{part: id, slot: slot, exclusive: exclusive, mounts: mounts}

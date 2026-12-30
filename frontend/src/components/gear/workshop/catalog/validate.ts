@@ -1,6 +1,7 @@
 import type { EffectiveGearSchema, PersonalCatalog } from '@/lib/gearSchema'
 import { componentTypeAttributes, gearTypeAttributes, holdsParts, optionSetOptions } from '@/lib/gearSchemaHelpers'
 import type { Attribute, LocalizedString, MeasurementDefault, TaskDefault } from '@/lib/generatedGearSchema'
+import { allowsTemplatePart } from '../editor/catalog'
 import { validCareCondition } from '../maintenance/condition'
 import { defaultsForType } from './defaults'
 import { kinds, mergeDraft, system, type Template } from './model'
@@ -151,6 +152,7 @@ function template(schema: EffectiveGearSchema, t: Template, error: Report) {
     if (s.alternative) alternatives.set(s.alternative, (alternatives.get(s.alternative) ?? 0) + 1)
     const part = schema.componentTypes?.find(c => c.key === s.componentType)
     if (!part) error('reference', s.key, s.componentType)
+    else if (!allowsTemplatePart(schema, t, s.componentType)) error('target', t.key, s.componentType)
     const behavior = defaultsForType(schema, s.componentType)
     const fields = componentTypeAttributes(schema, s.componentType, 'all')
     defaults(schema, fields, s.attributeDefaults, s.key, error)

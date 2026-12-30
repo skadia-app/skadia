@@ -64,7 +64,7 @@ func TestWorkshopBikeSwap(t *testing.T) {
 		workshop.Move{PartID: left, ParentID: bar, Slot: workshop.BikeLeft},
 		workshop.Move{PartID: right, GearID: x.bike, Slot: workshop.BikeRight},
 		workshop.Move{PartID: replacement, ParentID: next, Slot: workshop.BikeRight}))
-	if row := x.bikeRow(next); len(row.BikeSlots) != 2 {
+	if row := x.bikeRow(next); len(row.BikeSlots) != 4 {
 		t.Fatalf("stored handlebar %+v", row.BikeSlots)
 	}
 	if row := x.bikeRow(replacement); row.At.GearID != "" || row.At.BikePosition != workshop.BikeRight {

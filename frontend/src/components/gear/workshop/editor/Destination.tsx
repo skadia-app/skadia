@@ -152,7 +152,9 @@ export function Destination({
             />
           )
         ))}
-      {parent && bike?.chooseSide && onBikePosition && <BikeSide value={bike.bikePosition} onChange={onBikePosition} />}
+      {parent && bike?.sides && onBikePosition && (
+        <BikeSide sides={bike.sides} value={bike.bikePosition} onChange={onBikePosition} />
+      )}
     </div>
   )
 }

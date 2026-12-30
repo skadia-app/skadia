@@ -7213,10 +7213,10 @@
   },
   "workshop": {
     "bike": {
-      "mountSide": "Shifter side",
+      "mountSide": "Mounting side",
       "mountLeft": "Left",
       "mountRight": "Right",
-      "chooseSide": "Choose the shifter side.",
+      "chooseSide": "Choose the mounting side.",
       "previewOld": "Choose what happens to the previous part during review.",
       "preciseSide": "Add side",
       "precisionChooseSide": "Choose a side.",
@@ -7230,6 +7230,8 @@
       "positions": {
         "shift_lever_left": "Left shifter",
         "shift_lever_right": "Right shifter",
+        "handlebar_remote_left": "Left remote",
+        "handlebar_remote_right": "Right remote",
         "crank_arms": "Crankset",
         "bottom_bracket": "Bottom bracket"
       },
@@ -7785,6 +7787,7 @@
       "constraints": "Compatibility and rotation",
       "copy": "Copy as personal template",
       "copyHelp": "The template takes the parts mounted now with their positions. Choose which details and rules it brings along as well. Each assembly with parts gets its own template. Purchases, serial numbers and history stay with the original.",
+      "conflictingPositionDefaults": "The template keeps one set of defaults for each shared position. Select matching values and rules for its parts, or deselect the differing defaults.",
       "createTemplate": "Create template from selection",
       "decreasing": "At or below the limit",
       "defaults": "Default values",

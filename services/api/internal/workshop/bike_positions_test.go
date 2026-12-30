@@ -17,7 +17,7 @@ func TestBikePositionsRespectAppliedLayouts(t *testing.T) {
 	layout := r.Templates["bike"]
 	old := bike
 	old.Template = &layout
-	if len(BikeSlots(r, bike)) != 4 || len(BikeSlots(r, old)) != 4 || len(BikeSlots(r, bar)) != 2 || len(BikeSlots(r, frame)) != 2 {
+	if len(BikeSlots(r, bike)) != 6 || len(BikeSlots(r, old)) != 6 || len(BikeSlots(r, bar)) != 4 || len(BikeSlots(r, frame)) != 2 {
 		t.Fatal("missing supplemental seats")
 	}
 	for _, key := range []string{"bike.shift_lever", "bike.trigger", "bike.shift_brake_lever", "personal.special"} {
@@ -161,5 +161,102 @@ func TestBikeNamedSlotCannotBackdateUsage(t *testing.T) {
 	}, map[Target]AssemblyDefinition{bike: baseDefinition(r, bike, "bike.road", "bike"), brake: baseDefinition(r, brake, "bike.brake_lever", "")}, nil, nil)
 	if err != nil || len(h.Timeline.Effective) != 2 || h.Timeline.Effective[0].Position != BikeRight || h.Timeline.Effective[1].Position != BikeLeft {
 		t.Fatalf("unrelated local positions: %+v: %v", h.Timeline, err)
+	}
+}
+
+func TestBikeRemotePlaces(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	bike := baseDefinition(r, Target{GearTarget, "bike"}, "bike.road", "bike")
+	old := bike
+	layout := r.Templates["bike"]
+	old.Template = &layout
+	bar := baseDefinition(r, Target{PartTarget, "bar"}, "bike.handlebar", "")
+	frame := baseDefinition(r, Target{PartTarget, "frame"}, "bike.frame", "")
+	remote := baseDefinition(r, Target{PartTarget, "remote"}, "bike.handlebar_remote", "")
+	lever := baseDefinition(r, Target{PartTarget, "lever"}, "bike.trigger", "")
+	for _, parent := range []AssemblyDefinition{bike, old, bar} {
+		for _, position := range []string{BikeRemoteLeft, BikeRemoteRight} {
+			p, ok := BikePlace(r, parent, remote, position, "")
+			if !ok || p != position || !TakesSeveral(parent, remote, position) || TakesSeveral(parent, lever, position) {
+				t.Fatalf("capacity at %s on %s", position, parent.TypeKey)
+			}
+			if _, ok := BikePlace(r, parent, lever, position, ""); ok {
+				t.Fatal("shifter on a remote clamp")
+			}
+		}
+		for _, slot := range []string{"", BikeRemote, BikeLeft, BikeRight} {
+			if _, ok := BikePlace(r, parent, remote, slot, ""); ok {
+				t.Fatalf("remote accepted at %q", slot)
+			}
+		}
+	}
+	for _, m := range []Move{
+		{BikePosition: BikeRemoteLeft, PositionReason: "precision"},
+		{BikePosition: BikeRemoteRight, PositionReason: "pair"},
+		{BikePosition: BikeRemoteLeft, CorrectSide: true},
+	} {
+		if m.validBikePosition() {
+			t.Fatalf("shifter semantics on remote: %+v", m)
+		}
+	}
+	bar.Template = &catalog.WorkshopTemplate{Key: "personal.clamps", ComponentType: bar.TypeKey, Slots: []catalog.WorkshopSlot{
+		{Key: BikeRemoteLeft, ComponentType: remote.TypeKey},
+		{Key: "many", ComponentType: remote.TypeKey, Multiple: true},
+		{Key: "other", ComponentType: lever.TypeKey},
+	}}
+	if len(BikeSlots(r, bar)) != 0 || TakesSeveral(bar, remote, BikeRemoteLeft) || !TakesSeveral(bar, remote, "many") {
+		t.Fatal("personal layout lost its capacity")
+	}
+	if p, ok := BikePlace(r, bar, remote, BikeRemoteLeft, BikeRemoteRight); !ok || p != BikeRemoteRight {
+		t.Fatal("custom name overrode explicit side")
+	}
+	frame.Template = &catalog.WorkshopTemplate{Key: "personal.frame", ComponentType: frame.TypeKey, Slots: bar.Template.Slots}
+	for _, tc := range []struct {
+		parent         AssemblyDefinition
+		slot, position string
+	}{
+		{bar, BikeRemoteLeft, ""}, {bar, BikeRemoteRight, BikeRemoteRight}, {bar, "other", BikeRemoteRight},
+		{bar, "many", BikeRight}, {frame, "many", BikeRemoteLeft}, {bike, BikeRemoteLeft, BikeRemoteRight},
+	} {
+		if _, ok := BikePlace(r, tc.parent, remote, tc.slot, tc.position); ok {
+			t.Errorf("accepted %s at %q / %q", tc.parent.TypeKey, tc.slot, tc.position)
+		}
+	}
+}
+
+func TestBikeRemoteFunctionValues(t *testing.T) {
+	c := gear.NewAccountCatalog(gear.Schema)
+	for _, values := range []any{[]any{"fork", "fork"}, []any{"unknown"}, "shock"} {
+		if _, err := ResolveIdentity(c, Target{PartTarget, "remote"}, IdentityInput{
+			TypeKey: "bike.handlebar_remote", Name: "Remote", Attributes: map[string]any{"bike.remote_functions": values},
+		}); err == nil {
+			t.Fatalf("accepted functions %v", values)
+		}
+	}
+}
+
+func TestBikeRemoteMoveValues(t *testing.T) {
+	part := Target{PartTarget, "lever"}
+	move := func(m Move) Operation {
+		m.PartID = part.ID
+		return shifterOperation(t, 2, "mount", 20, "move", part, Effects{Moves: []Move{m}})
+	}
+	for _, m := range []Move{
+		{GearID: "bike", RemoteFunctions: []any{"fork", "fork"}},
+		{GearID: "bike", RemoteFunctions: []any{"unknown"}},
+		{RemoteFunctions: []any{}},
+	} {
+		if _, err := DecodeEffects(move(m)); err == nil {
+			t.Errorf("accepted invalid remote move: %+v", m)
+		}
+	}
+	create := shifterOperation(t, 1, "create", 10, "create", part, shifterIdentity(t, part, "Lever", "left", 1))
+	m := Move{GearID: "bike", BikePosition: BikeLeft, PositionReason: "mount"}
+	if _, err := Replay([]Operation{create, move(m)}); err != nil {
+		t.Fatal(err)
+	}
+	m.RemoteFunctions = []any{"fork"}
+	if _, err := Replay([]Operation{create, move(m)}); err == nil {
+		t.Fatal("accepted remote functions on a shifter")
 	}
 }

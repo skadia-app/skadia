@@ -1,5 +1,5 @@
 import type { WorkshopRow } from '@/api/workshop'
-import { bikeFamilies, shifterSides, type WorkshopSlot } from '@/lib/generatedGearSchema'
+import { bikeFamilies, remoteSides, shifterSides, type WorkshopSlot } from '@/lib/generatedGearSchema'
 import { isPersonalKey } from '@/lib/gearSchemaHelpers'
 
 export type BikeFamily = (typeof bikeFamilies)[keyof typeof bikeFamilies]
@@ -18,18 +18,30 @@ export function additionalSlots(holder: WorkshopRow | undefined, templateKey?: s
   return templateKey && isPersonalKey(templateKey) ? [] : (holder?.bikeSlots ?? [])
 }
 
-export const { left, right } = shifterSides
+export type BikeSides = typeof shifterSides | typeof remoteSides
+
+const sidesByFamily: Partial<Record<BikeFamily, BikeSides>> = {
+  shift_lever: shifterSides,
+  handlebar_remote: remoteSides,
+}
+const sideKeys = new Set<string>(Object.values(sidesByFamily).flatMap(sides => Object.values(sides)))
+
+export function isBikeSide(position: string | undefined) {
+  return !!position && sideKeys.has(position)
+}
 
 function bikePosition(family: BikeFamily, requested?: string, attributes?: Record<string, unknown>) {
-  if (family !== 'shift_lever') return family
-  if (requested === left || requested === right) return requested
+  const sides = sidesByFamily[family]
+  if (!sides) return family
+  if (requested === sides.left || requested === sides.right) return requested
+  if (family !== 'shift_lever') return
   const side = attributes?.['position.left_right']
-  return side === 'left' ? left : side === 'right' ? right : undefined
+  return side === 'left' || side === 'right' ? sides[side] : undefined
 }
 
 export interface BikeChoice {
   bikePosition?: string
-  chooseSide: boolean
+  sides?: BikeSides
   slot?: WorkshopSlot
 }
 
@@ -42,9 +54,9 @@ export function chooseBikePlace(
   side?: string,
   attributes?: Record<string, unknown>,
 ): BikeChoice {
-  const chooseSide = family === 'shift_lever' && !standard
+  const sides = standard ? undefined : sidesByFamily[family]
   const position = bikePosition(family, standard && requested ? requested : side, attributes)
   const key = standard ? position : requested
   const slot = slots.find(s => s.key === key) ?? (!standard && slots.length === 1 ? slots[0] : undefined)
-  return { slot, chooseSide, bikePosition: position }
+  return { slot, sides, bikePosition: position }
 }

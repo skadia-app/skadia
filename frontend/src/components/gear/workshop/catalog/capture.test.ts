@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopRow } from '@/api/workshop'
 import { gearSchema } from '@/lib/generatedGearSchema'
-import { capturedLayout, sources, fromInventory, promote } from './capture'
+import { capturedLayout, sources, fromInventory, hasConflictingDefaults, promote, type Choices } from './capture'
 import type { Template } from './model'
 import { validate } from './validate'
 
@@ -114,5 +114,138 @@ describe('Saving inventory definitions', () => {
     })
     expect(validate(gearSchema, draft)).toEqual([])
     expect(own.componentOverrides['bike.spoke'].attributeDefaults).toEqual({ quantity: 32 })
+  })
+})
+
+it('captures each device on a shared remote side with its own defaults and the actual capacity', () => {
+  const bike = item('bike', 'bike')
+  const key = 'handlebar_remote_left'
+  const componentType = 'bike.handlebar_remote'
+  bike.bikeSlots = [{ key, componentType, multiple: true, labels: { de: 'Fernbedienung links' } }]
+  const devices = ['one', 'two'].map(name => ({
+    ...item(name, componentType, 'bike'),
+    name,
+    attributes: { 'bike.remote_functions': [name === 'one' ? 'fork' : 'seatpost'] },
+  }))
+  const entries = sources(
+    gearSchema,
+    bike,
+    devices.map(row => ({ ...row, today: { ...row.today, slot: key, bikePosition: key, position: key } })),
+  )
+  const templates = fromInventory(gearSchema, bike, entries, {
+    'part:one': { fields: ['bike.remote_functions'] },
+    'part:two': { fields: ['bike.remote_functions'] },
+  })
+  const slots = templates[0].slots.filter(slot => slot.componentType === componentType)
+  expect(slots.map(slot => [slot.labels?.de, slot.multiple, slot.attributeDefaults])).toEqual([
+    ['one', true, { 'bike.remote_functions': ['fork'] }],
+    ['two', true, { 'bike.remote_functions': ['seatpost'] }],
+  ])
+  expect(validate(gearSchema, { templates })).toEqual([])
+})
+
+describe('Defaults on one shared personal position', () => {
+  function capture(values = [['fork'], ['seatpost']]) {
+    const bike = item('bike', 'bike')
+    const layout: Template = {
+      key: 'personal.controls',
+      labels: { de: 'Bedienelemente', en: 'Controls' },
+      gearType: 'bike',
+      groups: { controls: { de: 'Lenker', en: 'Handlebar' } },
+      slots: [
+        {
+          key: 'personal.clamp',
+          labels: { de: 'Schelle', en: 'Clamp' },
+          componentType: 'bike.handlebar_remote',
+          multiple: true,
+          group: 'controls',
+          alternative: 'controls',
+          requiresClosed: ['personal.other'],
+          measurements: [
+            {
+              key: 'reach',
+              labels: { de: 'Abstand', en: 'Reach' },
+              unitGroup: 'length',
+              unit: 'mm',
+              direction: 'increasing',
+            },
+          ],
+        },
+        { key: 'personal.other', componentType: 'bike.handlebar_remote', alternative: 'controls' },
+      ],
+    }
+    bike.identity!.definition.template = layout
+    const parts = values.map((value, index) => {
+      const row = item(String(index), 'bike.handlebar_remote', 'bike')
+      return { ...row, today: { ...row.today, slot: 'personal.clamp' }, attributes: { 'bike.remote_functions': value } }
+    })
+    const items = sources(gearSchema, bike, parts)
+    const holders = capturedLayout(gearSchema, bike, items)
+    return { bike, layout, items, holders }
+  }
+  const fields = { fields: ['bike.remote_functions'] }
+  it.each<Choices>([{ 'part:0': fields, 'part:1': fields }, { 'part:0': fields }, { 'part:1': fields }])(
+    'rejects differing selected defaults instead of keeping only the first part',
+    choices => {
+      const { bike, items, holders } = capture()
+      expect(hasConflictingDefaults(gearSchema, holders, items, choices)).toBe(true)
+      expect(() => fromInventory(gearSchema, bike, items, choices)).toThrow(
+        'Shared positions require matching template defaults',
+      )
+    },
+  )
+  it.each([false, true])('preserves one physical slot and its rules with matching defaults selected=%s', selected => {
+    const { bike, layout, items, holders } = capture(selected ? [['fork'], ['fork']] : undefined)
+    const choices: Choices = selected ? { 'part:0': fields, 'part:1': fields } : {}
+    const original = structuredClone({ bike, items, choices })
+    const run = () => fromInventory(gearSchema, bike, items, choices)[0]
+    expect(hasConflictingDefaults(gearSchema, holders, items, choices)).toBe(false)
+    const first = run()
+    expect(first.slots).toEqual([
+      {
+        ...layout.slots[0],
+        template: undefined,
+        attributeDefaults: selected ? { 'bike.remote_functions': ['fork'] } : {},
+        tasks: [],
+      },
+      layout.slots[1],
+    ])
+    expect(first.groups).toEqual(layout.groups)
+    expect(run()).toEqual({ ...first, key: expect.any(String) })
+    expect({ bike, items, choices }).toEqual(original)
+  })
+  it('treats multi-choice values as sets without reordering installed values', () => {
+    const { bike, items, holders } = capture([
+      ['seatpost', 'fork'],
+      ['fork', 'seatpost'],
+    ])
+    const choices = { 'part:0': fields, 'part:1': fields }
+    expect(hasConflictingDefaults(gearSchema, holders, items, choices)).toBe(false)
+    expect(fromInventory(gearSchema, bike, items, choices)[0].slots[0].attributeDefaults).toEqual({
+      'bike.remote_functions': ['seatpost', 'fork'],
+    })
+    expect(items[0].row.attributes).toEqual({ 'bike.remote_functions': ['seatpost', 'fork'] })
+  })
+  it('compares selected rule definitions, not only their keys', () => {
+    const { bike, items, holders } = capture()
+    for (const [index, source] of items.entries())
+      source.defaults = {
+        ...source.defaults,
+        tasks: [
+          {
+            key: 'inspect',
+            labels: { de: 'Prüfen', en: 'Inspect' },
+            conditions: [{ metric: 'elapsed_days', limit: index + 7 }],
+          },
+        ],
+      }
+    const choices = { 'part:0': { tasks: ['inspect'] }, 'part:1': { tasks: ['inspect'] } }
+    expect(hasConflictingDefaults(gearSchema, holders, items, choices)).toBe(true)
+    expect(() => fromInventory(gearSchema, bike, items, choices)).toThrow(
+      'Shared positions require matching template defaults',
+    )
+    expect(
+      hasConflictingDefaults(gearSchema, holders, items, { 'part:0': { tasks: [] }, 'part:1': { tasks: [] } }),
+    ).toBe(false)
   })
 })

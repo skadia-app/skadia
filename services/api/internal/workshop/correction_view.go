@@ -132,6 +132,14 @@ func (c Corrections) activeShareMetrics(op Operation, e Effects) []Metric {
 
 func (c Corrections) editData(op Operation, e Effects) (Operation, error) {
 	switch {
+	case op.Kind == "edit":
+		// Copied fields can follow a corrected predecessor. Keep the
+		// evidence in Data and use the projected value for the comparison.
+		item := c.p.IdentityAtOrder(op.Target, op.At, op.Order)
+		if item == nil || item == e.Identity {
+			return op, nil
+		}
+		e.Identity = item
 	case len(e.Actions) > 0:
 		e.Actions = slices.Clone(e.Actions)
 		for i, action := range e.Actions {

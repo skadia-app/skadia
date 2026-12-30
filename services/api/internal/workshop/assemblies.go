@@ -270,7 +270,7 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, 
 		// Exclusivity is never taken from the request.
 		normalized := m
 		normalized.shifter = IsBikeShifter(r.registry, part)
-		normalized.Exclusive = parent.holdsOne(m.Slot)
+		normalized.Exclusive = parent.holdsOne(part, m.Slot)
 		normalized.Positions, normalized.names = pos.positions, pos.names
 		if i, ok := moved[id]; ok {
 			c.Moves[i] = normalized

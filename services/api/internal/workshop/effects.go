@@ -129,12 +129,8 @@ func DecodeEffects(op Operation) (Effects, error) {
 			return e, fmt.Errorf("missing work target")
 		}
 	case "create", "approve", "edit":
-		i := e.Identity
-		if i.Name == "" || i.TypeKey == "" || i.Definition.Target != op.Target || i.Definition.TypeKey != i.TypeKey ||
-			!op.Target.valid() || (i.Condition != "new" && i.Condition != "used") ||
-			i.PresumedGearID != "" && (op.Kind != "approve" || op.Target.Kind != PartTarget) ||
-			i.ApproveProposal != (op.Kind == "approve") || (op.Kind != "edit" && op.Supersedes != "") {
-			return e, fmt.Errorf("invalid inventory declaration")
+		if err := e.validateDeclaration(op); err != nil {
+			return e, err
 		}
 	case "assignmentReview":
 		if op.Target.Kind != GearTarget || e.Review.ActivityID == "" || (e.Review.Decision != "approve" && e.Review.Decision != "reject") || op.Supersedes != "" || e.Anchor != nil {
@@ -145,15 +141,8 @@ func DecodeEffects(op Operation) (Effects, error) {
 			return e, fmt.Errorf("invalid catalog target")
 		}
 	case "move":
-		if len(e.Moves) == 0 || op.Target.Kind != PartTarget {
-			return e, fmt.Errorf("missing mount target")
-		}
-		found := false
-		for _, m := range e.Moves {
-			found = found || m.PartID == op.Target.ID
-		}
-		if !found {
-			return e, fmt.Errorf("unrelated mount target")
+		if err := e.validateMoves(op); err != nil {
+			return e, err
 		}
 	case "status":
 		if e.State == "" || !op.Target.valid() {
@@ -242,4 +231,35 @@ func RemapOperation(op Operation, resolve ReferenceMapper) (Operation, error) {
 	}
 	op.Data, err = json.Marshal(e)
 	return op, err
+}
+
+func (e Effects) validateDeclaration(op Operation) error {
+	i := e.Identity
+	if v, ok := i.Attributes[remoteFunctions]; ok && gear.ValidateBuiltinValue(remoteFunctions, v) != nil {
+		return fmt.Errorf("invalid remote functions")
+	}
+	if i.Name == "" || i.TypeKey == "" || i.Definition.Target != op.Target || i.Definition.TypeKey != i.TypeKey ||
+		!op.Target.valid() || (i.Condition != "new" && i.Condition != "used") ||
+		i.PresumedGearID != "" && (op.Kind != "approve" || op.Target.Kind != PartTarget) ||
+		i.ApproveProposal != (op.Kind == "approve") || (op.Kind != "edit" && op.Supersedes != "") {
+		return fmt.Errorf("invalid inventory declaration")
+	}
+	return nil
+}
+
+func (e Effects) validateMoves(op Operation) error {
+	if len(e.Moves) == 0 || op.Target.Kind != PartTarget {
+		return fmt.Errorf("missing mount target")
+	}
+	found := false
+	for _, m := range e.Moves {
+		if m.RemoteFunctions != nil && (m.ParentID == "" && m.GearID == "" || gear.ValidateBuiltinValue(remoteFunctions, m.RemoteFunctions) != nil) {
+			return fmt.Errorf("invalid remote functions on move")
+		}
+		found = found || m.PartID == op.Target.ID
+	}
+	if !found {
+		return fmt.Errorf("unrelated mount target")
+	}
+	return nil
 }

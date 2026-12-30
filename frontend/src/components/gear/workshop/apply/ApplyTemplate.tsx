@@ -18,6 +18,9 @@ import { Choice, grid, Section, SelectField, rowTitle, useRowTitles, VolumeField
 import { reportInvalidField, revealField } from '../../formValidity'
 import { fieldClass, FormActions, inputClass, linkButtonClass, mutedClass, secondaryClass } from '../controls'
 import { path } from '../editor/catalog'
+import { bikePositionLabel } from '../partPresentation'
+import { RemoteFunctionField } from '../editor/remoteFunctions'
+import { remoteFunctionsKey, remoteFunctionsOf } from '../editor/remoteValues'
 import { BikeSide } from '../editor/PositionFields'
 import { type Icon, type Template, title } from '../catalog/model'
 import { useLabels } from '../catalog/controls'
@@ -74,17 +77,25 @@ function Inputs({ node, schema, update }: Options) {
   const prefix = useId()
   const { t } = useLabels()
   const { values, extras, technical } = inputFields(node, schema)
+  const change = (key: string, value: unknown) => update({ attributes: { ...node.pick.attributes, [key]: value } })
   function render(fields: typeof extras) {
     return (
       <div className={grid}>
         <RecursiveSubfieldRenderer
-          subfields={fields}
+          subfields={fields.filter(field => field.key !== remoteFunctionsKey)}
           prefix={prefix}
           depth={0}
           values={values}
           resolveOptions={key => optionSetOptions(schema, key)}
-          onChange={(key, value) => update({ attributes: { ...node.pick.attributes, [key]: value } })}
+          onChange={change}
         />
+        {fields.some(field => field.key === remoteFunctionsKey) && (
+          <RemoteFunctionField
+            schema={schema}
+            value={remoteFunctionsOf({ attributes: values })}
+            onChange={next => change(remoteFunctionsKey, next)}
+          />
+        )}
       </div>
     )
   }
@@ -227,6 +238,13 @@ function SlotEditor({
             {name}
           </h4>
           {occupant && <p className={mutedClass}>{item}</p>}
+          {node.sharing.map(row => (
+            <p className={mutedClass} key={row.target.id}>
+              {[rowTitle(row), !node.additional && bikePositionLabel(row.at.bikePosition, language)]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          ))}
           {!occupant && node.nested.length > 0 && (
             <p className={mutedClass}>{t('workshop.apply.nested', { names: named(node.nested) })}</p>
           )}
@@ -313,8 +331,12 @@ function SlotEditor({
           ))}
         </SelectField>
       )}
-      {node.bike?.chooseSide && (
-        <BikeSide value={node.bike.bikePosition} onChange={bikePosition => update({ bikePosition })} />
+      {node.bike?.sides && (
+        <BikeSide
+          sides={node.bike.sides}
+          value={node.bike.bikePosition}
+          onChange={bikePosition => update({ bikePosition })}
+        />
       )}
       {occupant && active && mode !== 'keep' && !node.bike && (
         <Choice checked={!!pick.store} onChange={store => update({ store })}>
@@ -493,7 +515,7 @@ function Form({
                 </button>
               ))}
               {problem.code === 'chooseSide'
-                ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the shifter side.' })
+                ? t('workshop.bike.chooseSide', { defaultValue: 'Choose the mounting side.' })
                 : t('workshop.apply.errors.' + problem.code)}
             </li>
           ))}

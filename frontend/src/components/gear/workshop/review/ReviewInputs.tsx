@@ -4,7 +4,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { isPastInstant, resolveLocalInstant, withSeconds } from '../changeTimeValue'
 import { formatChangeInstant, atLocalMidnight, changeLocalFields } from '../dates'
-import { openSlots } from '../editor/catalog'
+import { bikeFamilyOf, openSlots } from '../editor/catalog'
 import { BikeSide } from '../editor/PositionFields'
 import { reviewPosition, type ReviewPlace, type ReviewPart } from './reviewPosition'
 import { positionLabels } from '../positionLabels'
@@ -134,7 +134,14 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
-  const equipment = inventory.filter(row => row.target.kind === 'gear' && row.target.id !== sourceId && usable(row))
+  const remote = bikeFamilyOf(schema, part) === 'handlebar_remote'
+  const equipment = inventory.filter(
+    row =>
+      row.target.kind === 'gear' &&
+      row.target.id !== sourceId &&
+      usable(row) &&
+      (!remote || row.target.id === place.gearId || openSlots(schema, row, part, inventory).length > 0),
+  )
   const holders = assemblies
     ? inventory.filter(
         row =>
@@ -146,7 +153,7 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
     : []
   const holder = holderOf(place)
   const row = lookup(inventory, holder)
-  const { slots, chooseSide } = reviewPosition(schema, row, part, inventory)
+  const { slots, sides } = reviewPosition(schema, row, part, inventory)
   // A recorded position the layout does not list stays selectable.
   const positions = [
     ...slots.map(slot => ({ key: slot.key, label: slotLabel(schema, slot, language) })),
@@ -206,7 +213,7 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
               part,
               inventory,
               event.target.value,
-              chooseSide ? place.bikePosition : undefined,
+              sides ? place.bikePosition : undefined,
             )
             onChange({ ...place, ...selection })
           }}
@@ -224,8 +231,12 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
           </span>
         )}
       </label>
-      {chooseSide && (
-        <BikeSide value={place.bikePosition} onChange={bikePosition => onChange({ ...place, bikePosition })} />
+      {sides && (
+        <BikeSide
+          sides={sides}
+          value={place.bikePosition}
+          onChange={bikePosition => onChange({ ...place, bikePosition })}
+        />
       )}
     </div>
   )

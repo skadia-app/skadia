@@ -124,14 +124,8 @@ func (d AssemblyDefinition) projects(assembly, slot string) string {
 	return s.Projects[slot]
 }
 
-// holdsOne reports whether a slot takes a single part at a time. Only a layout
-// can declare one as multiple; any other named position holds one part, as the
-// takeover baseline already assumes.
-func (d AssemblyDefinition) holdsOne(slot string) bool {
-	if s, ok := d.slot(slot); ok {
-		return !s.Multiple
-	}
-	return slot != ""
+func (d AssemblyDefinition) holdsOne(part AssemblyDefinition, slot string) bool {
+	return slot != "" && !TakesSeveral(d, part, slot)
 }
 
 func (d AssemblyDefinition) allowsScope(scope string) bool {
@@ -213,11 +207,14 @@ func SettlePosition(r catalog.Registry, parent, part AssemblyDefinition, stated 
 	return stated
 }
 
-// TakesSeveral reports whether the parent's layout declares the position as
-// multiple. Any other named position holds one part at a time.
-func TakesSeveral(parent AssemblyDefinition, slot string) bool {
-	_, known := parent.slot(slot)
-	return known && !parent.holdsOne(slot)
+// TakesSeveral uses the recorded local capacity first. Supplemental slots
+// apply only to matching parts, so a free name in an old journal keeps its
+// original exclusivity even if it happens to spell a remote position.
+func TakesSeveral(parent, part AssemblyDefinition, slot string) bool {
+	if s, ok := parent.slot(slot); ok {
+		return s.Multiple
+	}
+	return IsBikeRemotePosition(slot) && supplementalBikeSlot(parent, part, slot)
 }
 
 // KnowsPosition reports whether the parent's layout, or the catalog's for a

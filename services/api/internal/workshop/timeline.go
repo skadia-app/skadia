@@ -37,6 +37,9 @@ type Move struct {
 	Exclusive      bool              `json:"exclusive,omitempty"`
 	Stated         bool              `json:"stated,omitempty"`
 	Positions      map[string]string `json:"positions,omitempty"`
+
+	// A confirmed empty selection is distinct from an unspecified one.
+	RemoteFunctions []any `json:"remoteFunctions,omitzero"`
 	// names translates parent positions like Positions, for gear without a
 	// recorded layout. They are derived in every replay and claim no slot.
 	names map[string]string

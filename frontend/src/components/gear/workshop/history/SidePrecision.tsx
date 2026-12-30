@@ -4,7 +4,7 @@ import type { WorkshopDirectSpan, WorkshopInterval, WorkshopTarget } from '@/api
 import { useGearSchema, type EffectiveGearSchema } from '@/lib/gearSchema'
 import { compareChangeInstants, isPastInstant } from '../changeTimeValue'
 import { CareForm, linkClass, mutedClass } from '../controls'
-import { left, right } from '../editor/bikePositions'
+import { shifterSides } from '@/lib/generatedGearSchema'
 import { bikeFamilyOf } from '../editor/catalog'
 import { BikeSide } from '../editor/PositionFields'
 import { mountedSpan } from '../mountedSpan'
@@ -19,7 +19,7 @@ export function isShifter(schema: EffectiveGearSchema, part?: HistoryRow) {
 }
 
 export function hasShifterSide(position?: string) {
-  return position === left || position === right
+  return position === shifterSides.left || position === shifterSides.right
 }
 
 export function IntervalSidePrecision({
@@ -163,7 +163,7 @@ function SidePrecisionDialog({
           <p className="text-sm font-medium">{[name, holderName].filter(Boolean).join(' · ')}</p>
           <p className={mutedClass}>{mountedSpan(span, { t, zone, locale: i18n.language, takenOverAt })}</p>
         </div>
-        <BikeSide value={bikePosition} onChange={setBikePosition} />
+        <BikeSide sides={shifterSides} value={bikePosition} onChange={setBikePosition} />
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

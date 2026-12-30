@@ -1,3 +1,4 @@
+import { workshopRow } from '@/test/workshopDetailFixtures'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { WorkshopOperation, WorkshopRow } from '@/api/workshop'
@@ -112,4 +113,28 @@ it('keeps the entries of several new parts apart by name', () => {
     const entry = screen.getByText(new RegExp(name)).closest('details')!
     expect(within(entry).getByText(`Marke ${index}`)).toBeTruthy()
   }
+})
+
+it('previews the confirmed remote functions for each device, including a cleared selection', () => {
+  const rows = ['A', 'B'].map(id =>
+    workshopRow('part', id, id, {
+      typeKey: 'bike.handlebar_remote',
+      attributes: { 'bike.remote_functions': ['seatpost'] },
+    }),
+  )
+  const move = {
+    id: 'mount',
+    kind: 'move',
+    target: rows[0].target,
+    data: {
+      moves: [
+        { partId: 'A', remoteFunctions: ['fork', 'shock'] },
+        { partId: 'B', remoteFunctions: [] },
+      ],
+    },
+  } as WorkshopOperation
+  render(<IdentityImpact operations={[move]} rows={rows} />)
+  expect(screen.getByText('Federgabel, Dämpfer')).toBeTruthy()
+  expect(screen.getByText('—')).toBeTruthy()
+  expect(screen.queryByText('Sattelstütze')).toBeNull()
 })

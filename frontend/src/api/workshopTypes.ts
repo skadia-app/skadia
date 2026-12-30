@@ -425,6 +425,7 @@ export interface WorkshopCommitRequest extends WorkshopRequest {
 
 export interface WorkshopMove {
   partId: string
+  remoteFunctions?: string[]
   gearId?: string
   parentId?: string
   slot?: string

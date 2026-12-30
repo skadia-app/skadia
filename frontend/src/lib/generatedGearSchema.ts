@@ -266,12 +266,15 @@ export const usageMetrics = [
 export const bikeFamilies = {
   "bike.bottom_bracket": "bottom_bracket",
   "bike.crank_arms": "crank_arms",
+  "bike.handlebar_remote": "handlebar_remote",
   "bike.shift_brake_lever": "shift_lever",
   "bike.shift_lever": "shift_lever",
   "bike.trigger": "shift_lever"
 } as const;
 
 export const shifterSides = { left: "shift_lever_left", right: "shift_lever_right" } as const;
+
+export const remoteSides = { left: "handlebar_remote_left", right: "handlebar_remote_right" } as const;
 
 export const gearSchema: GearSchema = {
   "templates": [
@@ -8995,6 +8998,55 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "key": "bike.remote_functions",
+      "options": [
+        {
+          "key": "seatpost",
+          "labelDe": "Sattelstütze",
+          "labels": {
+            "de": "Sattelstütze",
+            "en": "Seatpost",
+            "es": "Tija",
+            "fr": "Tige de selle",
+            "it": "Reggisella"
+          }
+        },
+        {
+          "key": "fork",
+          "labelDe": "Federgabel",
+          "labels": {
+            "de": "Federgabel",
+            "en": "Suspension fork",
+            "es": "Horquilla de suspensión",
+            "fr": "Fourche suspendue",
+            "it": "Forcella ammortizzata"
+          }
+        },
+        {
+          "key": "shock",
+          "labelDe": "Dämpfer",
+          "labels": {
+            "de": "Dämpfer",
+            "en": "Rear shock",
+            "es": "Amortiguador",
+            "fr": "Amortisseur",
+            "it": "Ammortizzatore"
+          }
+        },
+        {
+          "key": "other",
+          "labelDe": "Sonstiges",
+          "labels": {
+            "de": "Sonstiges",
+            "en": "Other",
+            "es": "Otro",
+            "fr": "Autre",
+            "it": "Altro"
+          }
+        }
+      ]
+    },
+    {
       "key": "ebike.remote_position",
       "options": [
         {
@@ -12428,6 +12480,19 @@ export const gearSchema: GearSchema = {
       },
       "valueType": "search_enum",
       "optionSetKey": "ebike.display_connection"
+    },
+    {
+      "key": "bike.remote_functions",
+      "labelDe": "Funktionen",
+      "labels": {
+        "de": "Funktionen",
+        "en": "Functions",
+        "es": "Funciones",
+        "fr": "Fonctions",
+        "it": "Funzioni"
+      },
+      "valueType": "multi_enum",
+      "optionSetKey": "bike.remote_functions"
     },
     {
       "key": "ebike.remote_position",
@@ -19432,6 +19497,43 @@ export const gearSchema: GearSchema = {
         "bike.axle_length_mm"
       ],
       "group": "brakes"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Dropper-Hebel",
+            "en": "Dropper lever",
+            "es": "Mando de tija telescópica",
+            "fr": "Levier de tige de selle télescopique",
+            "it": "Leva del reggisella telescopico"
+          },
+          {
+            "de": "Lockout-Hebel",
+            "en": "Lockout lever",
+            "es": "Mando de bloqueo",
+            "fr": "Levier de blocage",
+            "it": "Leva di blocco"
+          }
+        ]
+      },
+      "key": "bike.handlebar_remote",
+      "labelDe": "Lenkerfernbedienung",
+      "labels": {
+        "de": "Lenkerfernbedienung",
+        "en": "Handlebar remote",
+        "es": "Mando remoto del manillar",
+        "fr": "Télécommande au guidon",
+        "it": "Comando remoto al manubrio"
+      },
+      "attributeKeys": [
+        "bike.remote_functions"
+      ],
+      "group": "cockpit"
     },
     {
       "workshop": {
