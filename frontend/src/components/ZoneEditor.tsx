@@ -15,12 +15,24 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
-import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { applyMapStyle } from '@/lib/applyMapStyle'
 import { setMapEditorCursor } from '@/lib/mapEditorCursor'
-import 'maplibre-gl/dist/maplibre-gl.css'
-import { circlePolygon, clampToCircle, pointInPolygon, centroid } from '@/lib/geoUtils'
+import { clampToCircle, pointInPolygon, centroid } from '@/lib/geoUtils'
+import { useZoneEditorMap } from '@/hooks/useZoneEditorMap'
+import { useCommittedRef } from '@/hooks/useCommittedRef'
+import {
+  addZoneShapeLayers,
+  addHolePreviewDrawing,
+  closeDrawingRing,
+  createZonePinMarker,
+  fitDrawingBounds,
+  nearFirstVertex,
+  replaceVertexMarkers,
+  restoreZoneDrawing,
+  setCircleDrawing,
+  setRingDrawing,
+  setZoneDrawingMode,
+} from '@/lib/zoneMapDrawing'
 import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -118,44 +130,15 @@ export default function ZoneEditor({
 
   // These refs let MapLibre event handlers (registered once on mount) read
   // the latest React state without re-registering.
-  const modeRef = useRef(initialMode)
-  const centerRef = useRef(initialCenter)
-  const radiusRef = useRef(initialRadius)
-  const polygonClosedRef = useRef(initialPolygonClosed)
-  const polygonPointsRef = useRef(initialPolygonPoints)
-  const pinPosRef = useRef<[number, number] | undefined>(value.pinPosition)
-  const drawingModeRef = useRef<DrawingMode>('idle')
-  const currentHolePointsRef = useRef<[number, number][]>([])
-  const holesRef = useRef<[number, number][][]>(initialHoles)
-
-  // Keep refs in sync with state
-  useEffect(() => {
-    modeRef.current = mode
-  }, [mode])
-  useEffect(() => {
-    centerRef.current = center
-  }, [center])
-  useEffect(() => {
-    radiusRef.current = radiusM
-  }, [radiusM])
-  useEffect(() => {
-    polygonClosedRef.current = polygonClosed
-  }, [polygonClosed])
-  useEffect(() => {
-    polygonPointsRef.current = polygonPoints
-  }, [polygonPoints])
-  useEffect(() => {
-    pinPosRef.current = pinPos
-  }, [pinPos])
-  useEffect(() => {
-    drawingModeRef.current = drawingMode
-  }, [drawingMode])
-  useEffect(() => {
-    currentHolePointsRef.current = currentHolePoints
-  }, [currentHolePoints])
-  useEffect(() => {
-    holesRef.current = holes
-  }, [holes])
+  const modeRef = useCommittedRef(mode, initialMode)
+  const centerRef = useCommittedRef(center, initialCenter)
+  const radiusRef = useCommittedRef(radiusM, initialRadius)
+  const polygonClosedRef = useCommittedRef(polygonClosed, initialPolygonClosed)
+  const polygonPointsRef = useCommittedRef(polygonPoints, initialPolygonPoints)
+  const pinPosRef = useCommittedRef(pinPos, value.pinPosition)
+  const drawingModeRef = useCommittedRef<DrawingMode>(drawingMode, 'idle')
+  const currentHolePointsRef = useCommittedRef(currentHolePoints, [])
+  const holesRef = useCommittedRef(holes, initialHoles)
 
   useEffect(() => {
     setRadiusInput(String(radiusToInputValue(radiusM, unitOptions.units)))
@@ -163,9 +146,7 @@ export default function ZoneEditor({
 
   // ── Build full polygon coordinates (outer ring + holes) ────────────────────
   function buildFullCoords(outerPts: [number, number][], holeList: [number, number][][]): number[][][] {
-    const outer = [...outerPts, outerPts[0]] as [number, number][]
-    const holeRings = holeList.map(h => [...h, h[0]] as [number, number][])
-    return [outer, ...holeRings]
+    return [closeDrawingRing(outerPts), ...holeList.map(closeDrawingRing)]
   }
 
   // ── Emit onChange whenever the zone data changes ───────────────────────────
@@ -198,139 +179,65 @@ export default function ZoneEditor({
   // ── Map layer helpers ──────────────────────────────────────────────────────
 
   const updateCircleLayer = useCallback((map: maplibregl.Map, c: [number, number], r: number) => {
-    const src = map.getSource('ze-circle') as maplibregl.GeoJSONSource | undefined
-    src?.setData(circlePolygon(c, r))
+    setCircleDrawing(map, 'ze-circle', c, r)
   }, [])
 
-  /** Update the main polygon layer with outer ring + holes (evenodd fill-rule) */
   const updatePolygonLayer = useCallback(
     (map: maplibregl.Map, points: [number, number][], closed: boolean, holeList: [number, number][][]) => {
-      const src = map.getSource('ze-polygon') as maplibregl.GeoJSONSource | undefined
-      if (!src) return
-
-      if (points.length === 0) {
-        src.setData({ type: 'FeatureCollection', features: [] })
-        return
-      }
-      if (closed && points.length >= 3) {
-        const coords = buildFullCoords(points, holeList)
-        src.setData({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'Polygon', coordinates: coords },
-            },
-          ],
-        })
-      } else {
-        // Still drawing — show a LineString
-        src.setData({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: points },
-            },
-          ],
-        })
-      }
+      setRingDrawing(map, 'ze-polygon', points, closed && points.length >= 3, holeList)
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
 
-  /** Update the current-hole-in-progress preview layer */
-  const updateHolePreviewLayer = useCallback((map: maplibregl.Map, pts: [number, number][], closed: boolean) => {
-    const src = map.getSource('ze-hole-preview') as maplibregl.GeoJSONSource | undefined
-    if (!src) return
-    if (pts.length === 0) {
-      src.setData({ type: 'FeatureCollection', features: [] })
-      return
-    }
-    const coords = closed && pts.length >= 3 ? [...pts, pts[0]] : pts
-    src.setData({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          properties: {},
-          geometry:
-            closed && pts.length >= 3
-              ? { type: 'Polygon', coordinates: [coords] }
-              : { type: 'LineString', coordinates: coords },
-        },
-      ],
-    })
+  const updateHolePreviewLayer = useCallback((map: maplibregl.Map, points: [number, number][], closed: boolean) => {
+    setRingDrawing(map, 'ze-hole-preview', points, closed && points.length >= 3)
   }, [])
 
   const updateVertexMarkers = useCallback((map: maplibregl.Map, points: [number, number][]) => {
-    polyMarkersRef.current.forEach(m => m.remove())
-    polyMarkersRef.current = []
-    points.forEach((pt, idx) => {
-      const el = document.createElement('div')
-      el.style.cssText = `
-          width:10px;height:10px;border-radius:50%;
-          background:#F97316;border:2px solid white;
-          box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:grab;
-        `
-      const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(pt).addTo(map)
-      marker.on('dragstart', () => {
+    polyMarkersRef.current = replaceVertexMarkers(map, polyMarkersRef.current, points, {
+      color: '#F97316',
+      size: 10,
+      cursor: 'grab',
+      onDragStart: () => {
         isDraggingVertexRef.current = true
-      })
-      marker.on('drag', () => {
-        const pos = marker.getLngLat()
+      },
+      onDrag: (idx, position) => {
         const updated = [...polygonPointsRef.current]
-        updated[idx] = [pos.lng, pos.lat]
+        updated[idx] = position
         polygonPointsRef.current = updated
         if (map.isStyleLoaded()) updatePolygonLayer(map, updated, polygonClosedRef.current, holesRef.current)
-      })
-      marker.on('dragend', () => {
+      },
+      onDragEnd: () => {
         isDraggingVertexRef.current = false
         setPolygonPoints([...polygonPointsRef.current])
-      })
-      polyMarkersRef.current.push(marker)
+      },
     })
   }, [])
 
-  /** Re-render vertex markers for all holes */
   const updateAllHoleMarkers = useCallback(
     (map: maplibregl.Map, holeList: [number, number][][]) => {
-      // Remove all existing hole markers
-      holeMarkersRef.current.forEach(group => group.forEach(m => m.remove()))
-      holeMarkersRef.current = []
-
-      holeList.forEach((holePts, holeIdx) => {
-        const group: maplibregl.Marker[] = []
-        holePts.forEach((pt, vtxIdx) => {
-          const el = document.createElement('div')
-          el.style.cssText = `
-            width:8px;height:8px;border-radius:50%;
-            background:#60A5FA;border:2px solid white;
-            box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:grab;
-          `
-          const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(pt).addTo(map)
-          marker.on('dragstart', () => {
+      holeMarkersRef.current.forEach(group => group.forEach(marker => marker.remove()))
+      holeMarkersRef.current = holeList.map((points, holeIdx) =>
+        replaceVertexMarkers(map, [], points, {
+          color: '#60A5FA',
+          size: 8,
+          cursor: 'grab',
+          onDragStart: () => {
             isDraggingHoleRef.current = true
-          })
-          marker.on('drag', () => {
-            const pos = marker.getLngLat()
+          },
+          onDrag: (vtxIdx, position) => {
             const updated = holesRef.current.map(h => [...h]) as [number, number][][]
-            updated[holeIdx][vtxIdx] = [pos.lng, pos.lat]
+            updated[holeIdx][vtxIdx] = position
             holesRef.current = updated
             if (map.isStyleLoaded())
               updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, updated)
-          })
-          marker.on('dragend', () => {
+          },
+          onDragEnd: () => {
             isDraggingHoleRef.current = false
             setHoles([...holesRef.current])
-          })
-          group.push(marker)
-        })
-        holeMarkersRef.current.push(group)
-      })
+          },
+        }),
+      )
     },
     [updatePolygonLayer],
   )
@@ -367,13 +274,7 @@ export default function ZoneEditor({
     if (pinMarkerRef.current) {
       pinMarkerRef.current.setLngLat(lngLat)
     } else {
-      const el = document.createElement('div')
-      el.style.cssText = `
-          width:14px;height:14px;border-radius:50%;
-          background:#3B82F6;border:2px solid white;
-          box-shadow:0 1px 4px rgba(0,0,0,.5);cursor:grab;
-        `
-      const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(lngLat).addTo(map)
+      const marker = createZonePinMarker(map, lngLat)
       marker.on('dragend', () => {
         const pos = marker.getLngLat()
         let newPin: [number, number] = [pos.lng, pos.lat]
@@ -392,199 +293,80 @@ export default function ZoneEditor({
     }
   }, [])
 
-  // ── Visibility helpers ─────────────────────────────────────────────────────
-
-  function applyModeVisibility(map: maplibregl.Map, m: 'circle' | 'polygon') {
-    const circleVis = m === 'circle' ? 'visible' : 'none'
-    const polyVis = m === 'polygon' ? 'visible' : 'none'
-    if (map.getLayer('ze-circle-fill')) map.setLayoutProperty('ze-circle-fill', 'visibility', circleVis)
-    if (map.getLayer('ze-circle-border')) map.setLayoutProperty('ze-circle-border', 'visibility', circleVis)
-    if (map.getLayer('ze-polygon-fill')) map.setLayoutProperty('ze-polygon-fill', 'visibility', polyVis)
-    if (map.getLayer('ze-polygon-line')) map.setLayoutProperty('ze-polygon-line', 'visibility', polyVis)
-    if (map.getLayer('ze-hole-preview-fill')) map.setLayoutProperty('ze-hole-preview-fill', 'visibility', polyVis)
-    if (map.getLayer('ze-hole-preview-line')) map.setLayoutProperty('ze-hole-preview-line', 'visibility', polyVis)
-  }
-
   // ── Map initialisation ────────────────────────────────────────────────────
 
   const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
   const effectiveStyle = mapStyle ?? resolvedStyle
   const effectiveStyleKey = mapStyle ? '__prop_style__' : resolvedStyleKey
-  const effectiveStyleRef = useRef(effectiveStyle)
-  const effectiveStyleKeyRef = useRef(effectiveStyleKey)
-  effectiveStyleRef.current = effectiveStyle
-  effectiveStyleKeyRef.current = effectiveStyleKey
-  const hasStyle = effectiveStyle !== null
-  const appliedStyleKeyRef = useRef<string | null>(null)
+  useZoneEditorMap({
+    containerRef: mapContainerRef,
+    mapRef,
+    style: effectiveStyle,
+    styleKey: effectiveStyleKey,
+    center: initialCenter,
+    zoom: initialPolygonClosed || value.center ? 13 : 6,
+    cursorScope: 'ze',
+    isDrawing: () => modeRef.current === 'polygon' && (drawingModeRef.current === 'hole' || !polygonClosedRef.current),
+    attach: map => {
+      restoreZoneDrawing(map, first => {
+        addZoneShapeLayers(map, 'ze', modeRef.current, centerRef.current, radiusRef.current, '#F97316', 0.7, true)
+        addHolePreviewDrawing(map, modeRef.current)
 
-  useEffect(() => {
-    const initStyle = effectiveStyleRef.current
-    if (!mapContainerRef.current || !initStyle) return
-    appliedStyleKeyRef.current = effectiveStyleKeyRef.current
-
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      style: initStyle,
-      center: initialCenter,
-      zoom: initialPolygonClosed || value.center ? 13 : 6,
-      attributionControl: {},
-      transformRequest: mapRequestTransform,
-    })
-
-    map.addControl(new maplibregl.NavigationControl(), 'top-right')
-
-    let initialSetupDone = false
-    const addZoneOverlays = () => {
-      // ── Circle source + layers ───────────────────────────────────────────
-      if (!map.getSource('ze-circle')) {
-        map.addSource('ze-circle', {
-          type: 'geojson',
-          data: circlePolygon(centerRef.current, radiusRef.current),
-        })
-      }
-      if (!map.getLayer('ze-circle-fill')) {
-        map.addLayer({
-          id: 'ze-circle-fill',
-          type: 'fill',
-          source: 'ze-circle',
-          paint: { 'fill-color': '#F97316', 'fill-opacity': 0.15 },
-          layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
-        })
-      }
-      if (!map.getLayer('ze-circle-border')) {
-        map.addLayer({
-          id: 'ze-circle-border',
-          type: 'line',
-          source: 'ze-circle',
-          paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7 },
-          layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
-        })
-      }
-
-      // ── Polygon source + layers (evenodd for holes) ──────────────────────
-      if (!map.getSource('ze-polygon')) {
-        map.addSource('ze-polygon', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: [] },
-        })
-      }
-      if (!map.getLayer('ze-polygon-fill')) {
-        map.addLayer({
-          id: 'ze-polygon-fill',
-          type: 'fill',
-          source: 'ze-polygon',
-          paint: {
-            'fill-color': '#F97316',
-            'fill-opacity': 0.15,
-            'fill-antialias': true,
-          },
-          filter: ['==', '$type', 'Polygon'],
-          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-        } as any)
-      }
-      if (!map.getLayer('ze-polygon-line')) {
-        map.addLayer({
-          id: 'ze-polygon-line',
-          type: 'line',
-          source: 'ze-polygon',
-          paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] },
-          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-        })
-      }
-
-      // ── Hole-in-progress preview layer ───────────────────────────────────
-      if (!map.getSource('ze-hole-preview')) {
-        map.addSource('ze-hole-preview', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: [] },
-        })
-      }
-      if (!map.getLayer('ze-hole-preview-fill')) {
-        map.addLayer({
-          id: 'ze-hole-preview-fill',
-          type: 'fill',
-          source: 'ze-hole-preview',
-          paint: { 'fill-color': '#60A5FA', 'fill-opacity': 0.15 },
-          filter: ['==', '$type', 'Polygon'],
-          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-        })
-      }
-      if (!map.getLayer('ze-hole-preview-line')) {
-        map.addLayer({
-          id: 'ze-hole-preview-line',
-          type: 'line',
-          source: 'ze-hole-preview',
-          paint: { 'line-color': '#60A5FA', 'line-width': 2, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
-          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-        })
-      }
-
-      // ── Restore current editing state ────────────────────────────────────
-      if (modeRef.current === 'circle') {
-        if (!initialSetupDone && value.center) {
-          syncCenterMarker(map, value.center)
-        }
-        updateCircleLayer(map, centerRef.current, radiusRef.current)
-      }
-
-      if (modeRef.current === 'polygon' && polygonPointsRef.current.length > 0) {
-        updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, holesRef.current)
-        if (currentHolePointsRef.current.length > 0) {
-          updateHolePreviewLayer(map, currentHolePointsRef.current, false)
-        }
-        if (!initialSetupDone && polygonPointsRef.current.length >= 3) {
-          updateVertexMarkers(map, polygonPointsRef.current)
-          updateAllHoleMarkers(map, holesRef.current)
-          const bounds = new maplibregl.LngLatBounds()
-          polygonPointsRef.current.forEach(p => bounds.extend(p))
-          map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 600 })
-        }
-      }
-
-      if (!initialSetupDone && showPin && value.pinPosition) {
-        syncPinMarker(map, value.pinPosition)
-      }
-      initialSetupDone = true
-    }
-
-    map.on('style.load', addZoneOverlays)
-    map.on('load', addZoneOverlays)
-
-    // ── Click handler ──────────────────────────────────────────────────────
-    map.on('click', e => {
-      const lngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat]
-
-      if (modeRef.current === 'circle') {
-        setCenter(lngLat)
-        centerRef.current = lngLat
-        syncCenterMarker(map, lngLat)
-        updateCircleLayer(map, lngLat, radiusRef.current)
-        if (showPin && !pinPosRef.current) {
-          setPinPos(lngLat)
-          pinPosRef.current = lngLat
-          syncPinMarker(map, lngLat)
-        }
-      } else if (drawingModeRef.current === 'hole') {
-        // Hole drawing mode
-        setCurrentHolePoints(prev => {
-          const updated = [...prev, lngLat]
-          currentHolePointsRef.current = updated
-          if (map.isStyleLoaded()) {
-            updateHolePreviewLayer(map, updated, false)
+        // ── Restore current editing state ────────────────────────────────────
+        if (modeRef.current === 'circle') {
+          if (first && value.center) {
+            syncCenterMarker(map, value.center)
           }
-          return updated
-        })
-      } else {
-        // Polygon outer ring mode — only add vertices if not yet closed
-        if (polygonClosedRef.current) return
-        const pts = polygonPointsRef.current
-        // Click near the first point with at least three points to close the polygon.
-        if (pts.length >= 3) {
-          const firstPx = map.project(pts[0])
-          const clickPx = map.project(lngLat)
-          const dx = firstPx.x - clickPx.x
-          const dy = firstPx.y - clickPx.y
-          if (dx * dx + dy * dy <= 15 * 15) {
+          updateCircleLayer(map, centerRef.current, radiusRef.current)
+        }
+
+        if (modeRef.current === 'polygon' && polygonPointsRef.current.length > 0) {
+          updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, holesRef.current)
+          if (currentHolePointsRef.current.length > 0) {
+            updateHolePreviewLayer(map, currentHolePointsRef.current, false)
+          }
+          if (first && polygonPointsRef.current.length >= 3) {
+            updateVertexMarkers(map, polygonPointsRef.current)
+            updateAllHoleMarkers(map, holesRef.current)
+            fitDrawingBounds(map, polygonPointsRef.current)
+          }
+        }
+
+        if (first && showPin && value.pinPosition) {
+          syncPinMarker(map, value.pinPosition)
+        }
+      })
+
+      // ── Click handler ──────────────────────────────────────────────────────
+      map.on('click', e => {
+        const lngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat]
+
+        if (modeRef.current === 'circle') {
+          setCenter(lngLat)
+          centerRef.current = lngLat
+          syncCenterMarker(map, lngLat)
+          updateCircleLayer(map, lngLat, radiusRef.current)
+          if (showPin && !pinPosRef.current) {
+            setPinPos(lngLat)
+            pinPosRef.current = lngLat
+            syncPinMarker(map, lngLat)
+          }
+        } else if (drawingModeRef.current === 'hole') {
+          // Hole drawing mode
+          setCurrentHolePoints(prev => {
+            const updated = [...prev, lngLat]
+            currentHolePointsRef.current = updated
+            if (map.isStyleLoaded()) {
+              updateHolePreviewLayer(map, updated, false)
+            }
+            return updated
+          })
+        } else {
+          // Polygon outer ring mode — only add vertices if not yet closed
+          if (polygonClosedRef.current) return
+          const pts = polygonPointsRef.current
+          // Click near the first point with at least three points to close the polygon.
+          if (nearFirstVertex(map, pts, lngLat)) {
             polygonClosedRef.current = true
             setPolygonClosed(true)
             if (map.isStyleLoaded()) {
@@ -599,109 +381,70 @@ export default function ZoneEditor({
             }
             return
           }
+          setPolygonPoints(prev => {
+            const updated = [...prev, lngLat]
+            polygonPointsRef.current = updated
+            if (map.isStyleLoaded()) {
+              updatePolygonLayer(map, updated, false, holesRef.current)
+              updateVertexMarkers(map, updated)
+            }
+            return updated
+          })
         }
-        setPolygonPoints(prev => {
-          const updated = [...prev, lngLat]
-          polygonPointsRef.current = updated
-          if (map.isStyleLoaded()) {
-            updatePolygonLayer(map, updated, false, holesRef.current)
-            updateVertexMarkers(map, updated)
-          }
-          return updated
-        })
-      }
-    })
-
-    // ── Double-click closes polygon or hole ────────────────────────────────
-    map.on('dblclick', e => {
-      e.preventDefault()
-      if (modeRef.current !== 'polygon') return
-
-      if (drawingModeRef.current === 'hole') {
-        // Close hole
-        const pts = currentHolePointsRef.current
-        if (pts.length < 3) return
-        const newHoles = [...holesRef.current, pts]
-        setHoles(newHoles)
-        holesRef.current = newHoles
-        setCurrentHolePoints([])
-        currentHolePointsRef.current = []
-        setDrawingMode('idle')
-        drawingModeRef.current = 'idle'
-        if (map.isStyleLoaded()) {
-          updateHolePreviewLayer(map, [], false)
-          updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, newHoles)
-          updateAllHoleMarkers(map, newHoles)
-        }
-        setMapEditorCursor(mapContainerRef.current!, 'ze', '')
-        return
-      }
-
-      if (polygonClosedRef.current) return
-      setPolygonPoints(prev => {
-        if (prev.length < 3) return prev
-        polygonClosedRef.current = true
-        setPolygonClosed(true)
-        if (map.isStyleLoaded()) {
-          updatePolygonLayer(map, prev, true, holesRef.current)
-          updateVertexMarkers(map, prev)
-        }
-        if (showPin && !pinPosRef.current) {
-          const c = centroid(prev)
-          setPinPos(c)
-          pinPosRef.current = c
-          syncPinMarker(map, c)
-        }
-        return prev
       })
-    })
 
-    mapRef.current = map
+      // ── Double-click closes polygon or hole ────────────────────────────────
+      map.on('dblclick', e => {
+        e.preventDefault()
+        if (modeRef.current !== 'polygon') return
 
-    // Cursor management uses CSS classes on the container to override
-    // MapLibre's inline cursor updates reliably.
-    const container = mapContainerRef.current!
-    let isMouseDown = false
-    const applyCursor = () => {
-      if (isMouseDown) return
-      if (modeRef.current === 'polygon' && (drawingModeRef.current === 'hole' || !polygonClosedRef.current)) {
-        setMapEditorCursor(container, 'ze', 'crosshair')
-      } else {
-        setMapEditorCursor(container, 'ze', '')
+        if (drawingModeRef.current === 'hole') {
+          // Close hole
+          const pts = currentHolePointsRef.current
+          if (pts.length < 3) return
+          const newHoles = [...holesRef.current, pts]
+          setHoles(newHoles)
+          holesRef.current = newHoles
+          setCurrentHolePoints([])
+          currentHolePointsRef.current = []
+          setDrawingMode('idle')
+          drawingModeRef.current = 'idle'
+          if (map.isStyleLoaded()) {
+            updateHolePreviewLayer(map, [], false)
+            updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, newHoles)
+            updateAllHoleMarkers(map, newHoles)
+          }
+          setMapEditorCursor(mapContainerRef.current!, 'ze', '')
+          return
+        }
+
+        if (polygonClosedRef.current) return
+        setPolygonPoints(prev => {
+          if (prev.length < 3) return prev
+          polygonClosedRef.current = true
+          setPolygonClosed(true)
+          if (map.isStyleLoaded()) {
+            updatePolygonLayer(map, prev, true, holesRef.current)
+            updateVertexMarkers(map, prev)
+          }
+          if (showPin && !pinPosRef.current) {
+            const c = centroid(prev)
+            setPinPos(c)
+            pinPosRef.current = c
+            syncPinMarker(map, c)
+          }
+          return prev
+        })
+      })
+
+      return () => {
+        centerMarkerRef.current = null
+        pinMarkerRef.current = null
+        polyMarkersRef.current = []
+        holeMarkersRef.current = []
       }
-    }
-    const onMousemove = () => applyCursor()
-    const onMousedown = () => {
-      isMouseDown = true
-      setMapEditorCursor(container, 'ze', 'grabbing')
-    }
-    const onMouseup = () => {
-      isMouseDown = false
-      applyCursor()
-    }
-    const canvas = map.getCanvas()
-    canvas.addEventListener('mousemove', onMousemove)
-    canvas.addEventListener('mousedown', onMousedown)
-    canvas.addEventListener('mouseup', onMouseup)
-
-    return () => {
-      canvas.removeEventListener('mousemove', onMousemove)
-      canvas.removeEventListener('mousedown', onMousedown)
-      canvas.removeEventListener('mouseup', onMouseup)
-      setMapEditorCursor(container, 'ze', '')
-      map.remove()
-      mapRef.current = null
-      centerMarkerRef.current = null
-      pinMarkerRef.current = null
-      polyMarkersRef.current = []
-      holeMarkersRef.current = []
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasStyle])
-
-  useEffect(() => {
-    applyMapStyle(mapRef.current, effectiveStyle, effectiveStyleKey, appliedStyleKeyRef)
-  }, [effectiveStyle, effectiveStyleKey])
+    },
+  })
 
   // ── Mode switch effect ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -709,7 +452,7 @@ export default function ZoneEditor({
     if (!map) return
 
     const apply = () => {
-      applyModeVisibility(map, mode)
+      setZoneDrawingMode(map, 'ze', mode, ['ze-hole-preview-fill', 'ze-hole-preview-line'])
 
       if (mode === 'circle') {
         // Remove vertex markers, restore circle state
