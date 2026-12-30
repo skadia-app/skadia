@@ -1,7 +1,7 @@
 import type { MapLayer } from '@/api/mapLayers'
 import { presetToRange, yearOf } from '@/lib/accountDay'
 import { isCalendarDay } from '@/lib/dateUtils'
-import { defaultMapFilters, type MapFilterState, type ViewMode } from '@/lib/mapFilterState'
+import { defaultMapFilters, validMapDates, type MapFilterState, type ViewMode } from '@/lib/mapFilterState'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
 
 export function cameraOf(map: MapLibreMap) {
@@ -52,13 +52,7 @@ export function effectiveFilters({ filters, year, custom }: Selection): MapFilte
     return { ...filters, dateFrom: range.from, dateTo: range.to }
   }
   const { dateFrom: from, dateTo: to } = filters
-  if (
-    (custom && (!from || !to)) ||
-    (from && !isCalendarDay(from)) ||
-    (to && !isCalendarDay(to)) ||
-    (from && to && from > to)
-  )
-    return null
+  if ((custom && (!from || !to)) || !validMapDates(filters)) return null
   return filters
 }
 

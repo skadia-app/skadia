@@ -49,6 +49,7 @@ interface Props {
   onChange: (filters: MapFilterState) => void
   forceDark?: boolean
   viewMode?: ViewMode
+  areaSearch?: boolean
   /** When true, renders as a flex column child (no absolute positioning). */
   docked?: boolean
   showSegmentsOverlay?: boolean
@@ -63,8 +64,10 @@ function DateControls({
   filters,
   onChange,
   picker,
+  calendar,
 }: Pick<Props, 'filters' | 'onChange'> & {
   picker: ReturnType<typeof useDateRangeCalendar>
+  calendar: React.ReactNode
 }) {
   const { t } = useTranslation()
   function edit(field: 'dateFrom' | 'dateTo', value: string) {
@@ -120,18 +123,20 @@ function DateControls({
           </button>
         )}
       </div>
+      {calendar && picker.open && <div className="overflow-auto">{calendar}</div>}
     </div>
   )
 }
 
 function MapFilters({
   filters,
-  panelVisible = true,
+  panelVisible: visible = true,
   previewColors,
   onColorPreview,
   onChange,
   forceDark,
   viewMode = 'tracks',
+  areaSearch = false,
   docked = false,
   showSegmentsOverlay,
   segmentFilters,
@@ -141,6 +146,7 @@ function MapFilters({
   mouseCoordinates,
 }: Props) {
   const { t, i18n } = useTranslation()
+  const panelVisible = areaSearch || visible
   const language = supportedLanguageFrom(i18n.language)
   const mapFilterOptions = useMemo(() => sportFilterOptionsForPreset('MAP_PANEL_GPS', language), [language])
   const allSportKeys = useMemo(() => getAllSportKeys(mapFilterOptions), [mapFilterOptions])
@@ -168,10 +174,11 @@ function MapFilters({
   const calendar = (
     <DayPicker
       {...picker.selection}
-      numberOfMonths={2}
+      numberOfMonths={areaSearch ? 1 : 2}
+      hideNavigation={areaSearch}
       locale={dateFnsLocaleForLanguage(language)}
       components={{ MonthCaption: MonthYearCaption }}
-      className="p-3 text-sm"
+      className={areaSearch ? 'py-2 text-sm [--rdp-day-width:2.5rem]' : 'p-3 text-sm'}
     />
   )
   return (
@@ -183,8 +190,7 @@ function MapFilters({
       }
       ref={picker.ref}
     >
-      {/* DayPicker popup: left of the panel, outside overflow-hidden. */}
-      {picker.open && (
+      {!areaSearch && picker.open && (
         <div className="absolute top-0 right-full mr-2 z-50 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl overflow-hidden">
           {calendar}
         </div>
@@ -220,12 +226,17 @@ function MapFilters({
 
         {!collapsed && (
           <div className="overflow-y-auto flex-1 px-4 pb-4 space-y-4 border-t border-neutral-100 dark:border-neutral-800">
-            {/* Activity filters: not relevant in Terra Incognita. */}
+            {/* An area search also uses activity filters over Terra Incognita. */}
             {
-              viewMode !== 'terra_incognita' && (
+              (areaSearch || viewMode !== 'terra_incognita') && (
                 <>
                   <ActivityFilters filters={filters} onChange={onChange}>
-                    <DateControls filters={filters} onChange={onChange} picker={picker} />
+                    <DateControls
+                      filters={filters}
+                      onChange={onChange}
+                      picker={picker}
+                      calendar={areaSearch ? calendar : null}
+                    />
                   </ActivityFilters>
                   {/* Track colors / Heatmap color */}
                   <div>

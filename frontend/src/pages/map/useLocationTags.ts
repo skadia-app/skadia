@@ -205,6 +205,12 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         .setLngLat([tag.lng, tag.lat])
         .addTo(map)
 
+      locationTagMarkersRef.current.push(marker)
+      if (paused) {
+        el.style.pointerEvents = 'none'
+        return
+      }
+
       // By dragstart the marker already reports the first moved position.
       const originalLngLat = { lng: tag.lng, lat: tag.lat }
 
@@ -261,8 +267,6 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         const ids = readActivityIds(e)
         if (ids) await assignToMarker(tag.id, ids, inner)
       })
-
-      locationTagMarkersRef.current.push(marker)
     })
 
     return () => {
@@ -316,7 +320,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
   // locationTagsRef always holds the current state (no stale closure issue).
   useEffect(() => {
     const map = mapRef.current
-    if (!map) return
+    if (!map || paused) return
 
     const canvas = map.getCanvas()
 
@@ -402,7 +406,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       canvas.removeEventListener('dragleave', onCanvasDragLeave)
       canvas.removeEventListener('drop', onCanvasDrop)
     }
-  }, [styleVersion])
+  }, [styleVersion, paused])
 
   function cancelMerge() {
     if (!tagMergeDialog) return

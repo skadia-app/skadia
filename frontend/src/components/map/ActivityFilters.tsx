@@ -68,6 +68,7 @@ export function ActivityFilters({ filters, onChange, children }: Props) {
           {t('map.filters.countries')}
         </label>
         <input
+          aria-label={t('map.filters.countries')}
           value={countryInput}
           onChange={e => {
             const value = e.target.value

@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import userEvent from '@testing-library/user-event'
+import { Fragment, StrictMode } from 'react'
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
 import { getMe } from '@/api/auth'
@@ -26,6 +28,11 @@ import { localGpxReader, mixed, previewFile } from '@/test/gpxPreview'
 import { GpxFileBoundary } from '@/components/GpxFileBoundary'
 import { loadViewport, type StoredViewport } from '@/lib/mapViewport'
 import { UserProvider } from '@/providers/UserProvider'
+import { refreshHeatmapTiles } from '@/lib/heatmapRevision'
+import ActivityDetailPage from '../ActivityDetailPage'
+import { MapActivityRoutes } from './tourSearch/MapActivityRoutes'
+import { page, detail } from '@/test/mapSearch'
+import type { MapSearch } from '@/api/mapSearch'
 import MapPage from '../MapPage'
 
 // jsdom provides no chart canvas. Keep the profile calculations and labels.
@@ -85,8 +92,12 @@ function makeMap() {
     setMissingStyleImageResolver: vi.fn(),
     isStyleLoaded: () => true,
     resize: vi.fn(),
-    remove: vi.fn(),
+    remove: vi.fn(() => canvas.remove()),
+    getContainer: () => ({ clientWidth: 600, clientHeight: 400 }),
+    getPadding: () => ({ top: 20, left: 10, bottom: 0, right: 0 }),
+    getVerticalFieldOfView: () => 37,
     getCanvas: () => canvas,
+    getCanvasContainer: () => canvas.parentElement!,
     getCenter: () => ({ lng: 1, lat: 2 }),
     getZoom: vi.fn(() => 8),
     getBearing: () => 23,
@@ -171,7 +182,24 @@ vi.mock('@/lib/maplibre', async () => ({
 
 const profile = { user_id: 'example', locale: 'de', units: 'metric' }
 const pin = { id: 'place', name: 'Place', lat: 2, lng: 1, color: '#ff0000', activity_count: 0 }
-async function renderPage({ retryProfile = false, withPin = false, routing = true, showSegmentsOverlay = false } = {}) {
+const searchButton = () => screen.getByText(i18n.t('map.tourSearch.title'), { selector: 'button' })
+const exitSearch = () => screen.getByRole('button', { name: i18n.t('map.tourSearch.close') })
+const listings = () =>
+  vi.mocked(apiClient).mock.calls.flatMap(([path, options]) => {
+    if (path !== '/activities/map-search') return []
+    const body = options!.body as MapSearch & { anchor_id?: string; outing_id?: string }
+    return body.outing_id ? [] : [{ body, signal: options!.signal! }]
+  })
+
+async function renderPage({
+  withSearch = false,
+  initialEntry = '/map',
+  initialState = null as object | null,
+  retryProfile = false,
+  withPin = false,
+  routing = true,
+  showSegmentsOverlay = false,
+} = {}) {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -208,6 +236,11 @@ async function renderPage({ retryProfile = false, withPin = false, routing = tru
   client.setQueryData(['sport-type-stats'], [])
   client.setQueryData(['tags'], withPin ? [pin] : [])
   vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string; body?: unknown }) => {
+    if (path === '/settings/heatmap') return { teleport_filter_map: true, teleport_threshold_m: 350 } as T
+    if (path === '/activities/map-search') {
+      const { outing_id } = options!.body as { outing_id?: string }
+      return (outing_id ? detail(outing_id) : page(['first trip', 'missing'])) as T
+    }
     if (path === '/settings/map-viewport') {
       if (options?.method === 'PUT') serverViewport = options.body as StoredViewport
       return serverViewport as T
@@ -223,34 +256,44 @@ async function renderPage({ retryProfile = false, withPin = false, routing = tru
       return { segments: [{ id: 'one', name: 'Course', track_geojson }], has_more: false } as T
     }
     if (path === '/routing/profiles') return { profiles: [] } as T
+    if (path === '/routes/example') return { ...sampleRoute().draft, id: 'example' } as T
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
     if (path === '/tags' && withPin) return [pin] as T
+    if (path === '/activities/missing/value-check') return { value_check: null } as T
     if (path === '/activities/four') return { tags: ['existing'] } as T
     return [] as T
   })
   if (retryProfile) vi.mocked(getMe).mockRejectedValueOnce(new Error('temporary error'))
+  if (withSearch) history.replaceState({ idx: 0, usr: initialState }, '', initialEntry)
+  const Router = withSearch ? BrowserRouter : MemoryRouter
+  const Wrapper = withSearch ? StrictMode : Fragment
   render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/map']}>
-        <ToastProvider>
-          <ToastContainer />
-          <ModalProvider>
-            <UserProvider>
-              <GlobalSportSettingsProvider>
-                <GpxFileBoundary onUnavailable={vi.fn()}>
-                  <Routes>
-                    <Route path="/map" element={<MapPage />} />
-                    <Route path="/segments/:id" element={<div data-testid="segment-page" />} />
-                    <Route path="/routes" element={<div data-testid="routes-return">routes</div>} />
-                  </Routes>
-                </GpxFileBoundary>
-              </GlobalSportSettingsProvider>
-            </UserProvider>
-          </ModalProvider>
-        </ToastProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <Wrapper>
+      <QueryClientProvider client={client}>
+        <Router initialEntries={[initialEntry]}>
+          <ToastProvider>
+            <ToastContainer />
+            <ModalProvider>
+              <UserProvider>
+                <GlobalSportSettingsProvider>
+                  <GpxFileBoundary onUnavailable={vi.fn()}>
+                    <Routes>
+                      <Route element={<MapActivityRoutes />}>
+                        <Route path="/map" element={<MapPage />} />
+                        <Route path="/activities/:id" element={<ActivityDetailPage />} />
+                      </Route>
+                      <Route path="/segments/:id" element={<div data-testid="segment-page" />} />
+                      <Route path="/routes" element={<div data-testid="routes-return">routes</div>} />
+                    </Routes>
+                  </GpxFileBoundary>
+                </GlobalSportSettingsProvider>
+              </UserProvider>
+            </ModalProvider>
+          </ToastProvider>
+        </Router>
+      </QueryClientProvider>
+    </Wrapper>,
   )
   // The first page of a run also compiles its code. On a busy machine that alone can take longer than a second.
   await waitFor(() => expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8 }), { timeout: 4000 })
@@ -260,6 +303,7 @@ async function renderPage({ retryProfile = false, withPin = false, routing = tru
 afterEach(() => {
   vi.useRealTimers()
   cleanup()
+  history.replaceState(null, '', '/')
   clearGpxHandoff()
   resetAuthSession()
   updateMeasurementAccount(null, true)
@@ -997,7 +1041,7 @@ it('places Open GPX directly to the right of Planner and adopts a course into th
   expect(waypointsOnMap()).toHaveLength(2)
 })
 
-it('consumes a staged handoff from RoutesPage once, and returns with the selection when routing is unavailable', async () => {
+function sampleRoute() {
   const coords: [number, number][] = [
     [11, 47],
     [11.01, 47.01],
@@ -1024,6 +1068,12 @@ it('consumes a staged handoff from RoutesPage once, and returns with the selecti
   if ('error' in built) throw new Error(built.error)
   const sel = initialSelection({ metadataName: '', lines: [line], waypoints: [], notices: [] })
 
+  return { ...built, sel }
+}
+
+it('consumes a staged handoff from RoutesPage once, and returns with the selection when routing is unavailable', async () => {
+  const built = sampleRoute()
+  const { sel } = built
   // 1. Routing unavailable -> returns to /routes with selection staged for restoration.
   stageGpxPlannerHandoff({ userId: 'example', draft: built.draft, selection: sel })
   await renderPage({ routing: false })
@@ -1191,42 +1241,589 @@ it('keeps an unsaved custom map name through comparison', async () => {
   expect(name().value).toBe('Draft')
 })
 
+async function pinTripInScrolledList() {
+  const row = (await screen.findByText('missing')).closest('button')!
+  const list = row.parentElement!.parentElement!
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 300, 120)
+  row.previousElementSibling!.getBoundingClientRect = () => new DOMRect(0, 88, 300, 60)
+  row.getBoundingClientRect = () => new DOMRect(0, 148, 300, 60)
+  fireEvent.click(row)
+  await screen.findByTestId('track-preview-card')
+}
+
+async function visitActivity() {
+  const before = map
+  await pinTripInScrolledList()
+  const open = screen.getByText(i18n.t('map.trackInspector.openActivity'))
+  expect(before.getLayer('tour-search-track')).toBe(true)
+  fireEvent.click(open)
+  await screen.findByText(i18n.t('activityDetail.notFound'))
+  expect(location.pathname + location.search + location.hash).toBe('/activities/missing')
+  expect(history.state.usr).toBeNull()
+  expect(before.remove).toHaveBeenCalledOnce()
+  expect(screen.queryByText('first trip')).toBeNull()
+  return async () => {
+    history.back()
+    await waitFor(() => expect(map).not.toBe(before))
+    expect(location.pathname + location.search).toBe('/map')
+    expect(history.state.usr).toBeFalsy()
+    map.emit('style.load')
+  }
+}
+
+// An unrelated consumer started a first read before the search opened.
+// Resolve it even if the cache stops listening to it.
+function startOlderRead(client: QueryClient, key: string, value: unknown) {
+  const queryKey = [key]
+  client.removeQueries({ queryKey, exact: true })
+  let finish!: () => void
+  const older = new Promise(resolve => {
+    finish = () => resolve(value)
+  })
+  void client.prefetchQuery({ queryKey, queryFn: () => older })
+  expect(client.getQueryState(queryKey)).toMatchObject({ status: 'pending', fetchStatus: 'fetching' })
+  return finish
+}
+
+it('supersedes a pending initial settings read when first opening the search', async () => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  const finishOlder = startOlderRead(client, 'heatmap-settings', {
+    teleport_filter_map: true,
+    teleport_threshold_m: 125,
+  })
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  await act(async () => finishOlder())
+  expect(listings().filter(read => !read.signal.aborted)).toHaveLength(1)
+  for (const { body } of listings()) expect(body.filters.teleport_threshold_m).toBe('350')
+})
+
+it.each([350, 125])('checks the returning bookmark against a delayed %i m limit after cache eviction', async limit => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  const back = await visitActivity()
+  const count = listings().length
+  expect(listings().at(-1)!.body.filters.teleport_threshold_m).toBe('350')
+  const finishOlder = startOlderRead(client, 'heatmap-settings', {
+    teleport_filter_map: true,
+    teleport_threshold_m: 350,
+  })
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  let finish!: () => void
+  const settings = new Promise(resolve => {
+    finish = () => resolve({ teleport_filter_map: true, teleport_threshold_m: limit })
+  })
+  vi.mocked(apiClient).mockImplementation((path, options) =>
+    path === '/settings/heatmap' ? settings : original(path, options),
+  )
+  await back()
+  await act(async () => finishOlder())
+  expect(client.getQueryState(['heatmap-settings'])?.fetchStatus).toBe('fetching')
+  expect(listings()).toHaveLength(count)
+  expect(screen.queryByText('first trip')).toBeNull()
+  expect(map.getLayer('tour-search-track')).toBe(false)
+  await act(async () => finish())
+  await screen.findByText('first trip')
+  const resumed = listings().slice(count)
+  expect(resumed.length).toBeGreaterThan(0)
+  for (const { body } of resumed) {
+    expect(body.filters.teleport_threshold_m).toBe(String(limit))
+    expect(body.anchor_id).toBe(limit === 350 ? 'first trip' : undefined)
+  }
+  if (limit === 350) await screen.findByTestId('track-preview-card')
+  else expect(screen.queryByTestId('track-preview-card')).toBeNull()
+  expect(map.getLayer('tour-search-track')).toBe(limit === 350)
+})
+
+it('returns from an activity to a paused unsaved planner with its camera, filters and list bookmark', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
+  const point = { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } }
+  map.emit('click', point)
+  expect(waypointsOnMap()).toHaveLength(1)
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  const original = listings().at(-1)!
+  expect(original.body.area).toMatchObject({ polygon: expect.any(Array) })
+  fireEvent.click(screen.getByText(i18n.t('map.tourSearch.circle')))
+  map.emit('mousedown', {
+    point: { x: 140, y: 150 },
+    preventDefault: vi.fn(),
+    originalEvent: { button: 0, target: map.getCanvas() },
+  })
+  fireEvent.mouseMove(window, { buttons: 1, clientX: 240, clientY: 180 })
+  expect(original.signal.aborted).toBe(false)
+  fireEvent.mouseUp(window, { clientX: 240, clientY: 180 })
+  expect(original.signal.aborted).toBe(true)
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  fireEvent.change(screen.getByPlaceholderText('CH, IT'), { target: { value: 'IT' } })
+  fireEvent.click(screen.getByText(i18n.t('map.compare.done')))
+  const read = listings().at(-1)!
+  expect(read.body.filters).toEqual({ country_codes: 'IT', teleport_threshold_m: '350' })
+  expect(read.body.area).toMatchObject({ radius_m: expect.any(Number) })
+  fireEvent.click(screen.getByText(i18n.t('map.viewModes.heatmap')))
+  expect(read.signal.aborted).toBe(false)
+  map.emit('click', point)
+  const undo = () => fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  undo()
+  expect(waypointsOnMap()).toHaveLength(1)
+  const back = await visitActivity()
+  expect(read.signal.aborted).toBe(true)
+  const previous = listings().length
+  await back()
+  await screen.findByTestId('track-preview-card')
+  const requests = listings().slice(previous)
+  expect(requests.length).toBeGreaterThan(0)
+  for (const request of requests) expect(request.body).toEqual({ ...read.body, anchor_id: 'first trip' })
+  expect(map.getLayer('tour-search-track')).toBe(true)
+  expect(map.jumpTo).toHaveBeenCalledWith({
+    center: [1, 2],
+    zoom: 8,
+    pitch: 18,
+    bearing: 23,
+    roll: 0,
+    padding: map.getPadding(),
+  })
+  expect(map.getLayer('heatmap-hot')).toBe(true)
+  undo()
+  expect(waypointsOnMap()).toHaveLength(1)
+  fireEvent.click(exitSearch())
+  expect(listings().at(-1)!.signal.aborted).toBe(true)
+  expect(searchButton()).toHaveFocus()
+  expect(screen.getByTitle(i18n.t('map.showRoutePlanner'))).toBeVisible()
+  expect(map.fitBounds).not.toHaveBeenCalled()
+  undo()
+  expect(waypointsOnMap()).toHaveLength(0)
+  // A second round trip with only redo history must keep that history too.
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  expect(listings().at(-1)!.body.anchor_id).toBeUndefined()
+  const again = await visitActivity()
+  await again()
+  fireEvent.click(exitSearch())
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true })
+  expect(waypointsOnMap()).toHaveLength(1)
+})
+
+it.each(['address', 'state'])(
+  'consumes a saved route from %s once across strict effects, cleanup and a detail visit',
+  async source => {
+    await renderPage({
+      withSearch: true,
+      ...(source === 'address'
+        ? { initialEntry: '/map?planner=1&edit_route_id=example' }
+        : { initialState: { editRouteId: 'example', activateSegmentsOverlay: true } }),
+    })
+    map.emit('style.load')
+    await waitFor(() => expect(waypointsOnMap()).toHaveLength(2))
+    fireEvent.click(searchButton())
+    const back = await visitActivity()
+    await back()
+    fireEvent.click(exitSearch())
+    expect(waypointsOnMap()).toHaveLength(2)
+    expect(screen.getByTitle('Handoff Track')).toBeVisible()
+    expect(map.getLayer('segments-overlay-lines')).toBe(source === 'state')
+    expect(map.fitBounds).not.toHaveBeenCalled()
+    expect(vi.mocked(apiClient).mock.calls.filter(([url]) => url === '/routes/example')).toHaveLength(1)
+  },
+)
+
+it('removes results immediately on tab suspension and invalidation, and forgets bookmarks after filter changes', async () => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  fireEvent.click(await screen.findByText('missing'))
+  await screen.findByTestId('track-preview-card')
+  const first = listings().at(-1)!
+  const hidden = vi.spyOn(document, 'hidden', 'get')
+  try {
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(first.signal.aborted).toBe(true)
+    expect(screen.queryByText('first trip')).toBeNull()
+    expect(map.getLayer('tour-search-track')).toBe(false)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    await screen.findByTestId('track-preview-card')
+    const second = listings().at(-1)!
+    act(() => refreshHeatmapTiles(client))
+    expect(second.signal.aborted).toBe(true)
+    expect(map.getLayer('tour-search-track')).toBe(false)
+    await screen.findByTestId('track-preview-card')
+    fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+    fireEvent.change(screen.getByPlaceholderText('CH, IT'), { target: { value: 'IT' } })
+    expect(map.getLayer('tour-search-track')).toBe(false)
+    await screen.findByText('first trip')
+    expect(screen.queryByTestId('track-preview-card')).toBeNull()
+  } finally {
+    hidden.mockRestore()
+  }
+})
+
+it.each(['account', 'session'])('discards the trip on %s change', async kind => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  const back = await visitActivity()
+  if (kind === 'account') client.setQueryData(['me'], { ...profile, user_id: 'another' })
+  else act(() => resetAuthSession())
+  await waitFor(() => expect(screen.queryByLabelText(i18n.t('map.tourSearch.close'))).toBeNull())
+  await back()
+  expect(screen.queryByText('first trip')).toBeNull()
+  expect(searchButton()).toBeVisible()
+})
+
+it('excludes the ruler, GPX import and inspection while the search owns map gestures', async () => {
+  await renderPage({ withSearch: true })
+  const button = searchButton()
+  expect(button).toBeDisabled()
+  map.emit('style.load')
+  const started = localGpxReader()
+  fireEvent.click(screen.getByTitle(i18n.t('map.ruler.title')))
+  expect(button).toBeDisabled()
+  closeRuler()
+  const track = { point: { x: 20, y: 25 }, originalEvent: { button: 0 } }
+  const inspect = () => {
+    map.queryRenderedFeatures.mockReturnValueOnce([{ properties: { activity_id: 'track' } }])
+    map.emit('mousedown', track)
+    map.emit('click', track)
+  }
+  vi.mocked(fetchTrackPreviews).mockImplementation(() => new Promise(() => {}))
+  inspect()
+  expect([...map.highlighted]).toEqual(['track'])
+  fireEvent.click(button)
+  expect([...map.highlighted]).toEqual([])
+  inspect()
+  expect(fetchTrackPreviews).toHaveBeenCalledOnce()
+  expect(screen.getByTitle(i18n.t('map.ruler.title'))).toBeDisabled()
+  expect(screen.queryByRole('button', { name: i18n.t('map.compare.title') })).toBeNull()
+  dropPreview(map.getCanvas())
+  expect(started).not.toHaveBeenCalled()
+  fireEvent.click(exitSearch())
+  dropPreview(map.getCanvas())
+  expect(button).toBeDisabled()
+  await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+  expect(button).toBeDisabled()
+})
+
+it('holds the viewport through camera and appearance changes and dismisses a draft before a pin', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  const original = listings().at(-1)!
+  for (const mode of ['off', 'terraIncognitaShort', 'heatmap']) {
+    fireEvent.click(screen.getByText(i18n.t('map.viewModes.' + mode)))
+  }
+  map.getZoom.mockReturnValue(10)
+  map.emit('move')
+  fireEvent.click(screen.getByText(i18n.t('map.tourSearch.showArea')))
+  expect(map.fitBounds).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ padding: expect.anything() }))
+  expect(original.signal.aborted).toBe(false)
+  fireEvent.click(screen.getByText(i18n.t('map.tourSearch.refresh')))
+  expect(listings().at(-1)!.body.area).not.toEqual(original.body.area)
+  fireEvent.click(await screen.findByText('missing'))
+  await screen.findByTestId('track-preview-card')
+  fireEvent.click(screen.getByText(i18n.t('map.tourSearch.rectangle')))
+  const canvas = map.getCanvas()
+  expect(canvas).toHaveFocus()
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  const read = listings().at(-1)!
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  fireEvent.change(screen.getByLabelText(i18n.t('map.layers.opacity')), { target: { value: '12' } })
+  fireEvent.click(screen.getByText(i18n.t('map.compare.done')))
+  expect(read.signal.aborted).toBe(false)
+  expect(screen.getByText(i18n.t('map.tourSearch.confirm'))).toBeVisible()
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  expect(screen.queryByText(i18n.t('map.tourSearch.confirm'))).toBeNull()
+  expect(screen.getByTestId('track-preview-card')).toBeVisible()
+  fireEvent.pointerEnter(screen.getByText('first trip').closest('button')!, { pointerType: 'mouse' })
+  await screen.findByTestId('track-preview-card')
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  await screen.findByTestId('track-preview-card')
+  expect(screen.getByText('missing', { selector: 'button span' }).closest('button')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  expect(screen.queryByTestId('track-preview-card')).toBeNull()
+  expect(read.signal.aborted).toBe(false)
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  expect(read.signal.aborted).toBe(true)
+  expect(searchButton()).toHaveFocus()
+})
+
+it.each(['tags', 'gear'])(
+  'validates a saved exclusion against current %s before reading returning trips',
+  async key => {
+    const client = await renderPage({ withSearch: true, withPin: true })
+    const bike = { id: 'bike', name: 'Road bike', type: 'bike' }
+    const item = key === 'tags' ? pin : bike
+    const field = key === 'tags' ? 'tagFilter.placeholder' : 'gearPages.filter.placeholder'
+    const filter = key === 'tags' ? 'exclude_tags' : 'exclude_gear'
+    client.setQueryData(['gear'], [bike])
+    const original = vi.mocked(apiClient).getMockImplementation()!
+    vi.mocked(apiClient).mockImplementation((path, options) =>
+      path === '/gear' ? Promise.resolve([bike]) : original(path, options),
+    )
+    map.emit('style.load')
+    fireEvent.click(searchButton())
+    await screen.findByText('first trip')
+    fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+    fireEvent.focus(screen.getByPlaceholderText(i18n.t(field)))
+    const option = within(screen.getByRole('dialog')).getByText(item.name).closest('button')!
+    fireEvent.click(option)
+    fireEvent.click(option)
+    fireEvent.click(screen.getByText(i18n.t('map.compare.done')))
+    await waitFor(() => expect(listings().at(-1)!.body.filters[filter]).toBe(item.id))
+    const back = await visitActivity()
+    const count = listings().length
+    const finishOlder = startOlderRead(client, key, [item])
+    let confirmDeletion!: () => void
+    const catalog = new Promise<never[]>(resolve => {
+      confirmDeletion = () => resolve([])
+    })
+    vi.mocked(apiClient).mockImplementation((path, options) => (path === `/${key}` ? catalog : original(path, options)))
+    await back()
+    await act(async () => finishOlder())
+    expect(client.getQueryState([key])?.fetchStatus).toBe('fetching')
+    expect(listings()).toHaveLength(count)
+    await act(async () => confirmDeletion())
+    expect(await screen.findByText(i18n.t('map.tourSearch.invalidFilters', { values: item.name }))).toBeVisible()
+    expect(listings()).toHaveLength(count)
+    expect(map.getLayer('tour-search-track')).toBe(false)
+    fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+    fireEvent.click(within(screen.getByRole('dialog')).getByText(item.name))
+    await screen.findByText('first trip')
+    expect(listings().at(-1)!.body.anchor_id).toBeUndefined()
+    expect(listings().at(-1)!.body.filters[filter]).toBeUndefined()
+  },
+)
+
+it.each(['resume', 'revision'])('confirms fresh exclusions and jump settings before any read on %s', async reason => {
+  const client = await renderPage({ withSearch: true, withPin: true })
+  const bike = { id: 'bike', name: 'Road bike', type: 'bike' }
+  client.setQueryData(['gear'], [bike])
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  vi.mocked(apiClient).mockImplementation((path, options) =>
+    path === '/gear' ? Promise.resolve([bike]) : original(path, options),
+  )
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  for (const [field, name] of [
+    ['tagFilter.placeholder', pin.name],
+    ['gearPages.filter.placeholder', bike.name],
+  ]) {
+    fireEvent.focus(screen.getByPlaceholderText(i18n.t(field)))
+    const option = within(screen.getByRole('dialog')).getByText(name).closest('button')!
+    fireEvent.click(option)
+    fireEvent.click(option)
+  }
+  fireEvent.click(screen.getByText(i18n.t('map.compare.done')))
+  fireEvent.click(await screen.findByText('missing'))
+  await screen.findByTestId('track-preview-card')
+  const count = listings().length
+  expect(listings().at(-1)!.body.filters).toMatchObject({ exclude_tags: pin.id, exclude_gear: bike.id })
+  const replies = new Map<string, (data: unknown) => void>()
+  vi.mocked(apiClient).mockImplementation((path, options) => {
+    if (['/tags', '/gear', '/settings/heatmap'].includes(path))
+      return new Promise(resolve => replies.set(path, resolve))
+    return original(path, options)
+  })
+  if (reason === 'resume') {
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    try {
+      hidden.mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      hidden.mockReturnValue(false)
+      fireEvent(document, new Event('visibilitychange'))
+    } finally {
+      hidden.mockRestore()
+    }
+  } else act(() => refreshHeatmapTiles(client))
+  expect(screen.queryByText('first trip')).toBeNull()
+  expect(map.getLayer('tour-search-track')).toBe(false)
+  await act(async () => replies.get('/settings/heatmap')!({ teleport_filter_map: true, teleport_threshold_m: 150 }))
+  expect(listings()).toHaveLength(count)
+  await act(async () => replies.get('/tags')!(reason === 'resume' ? [] : [pin]))
+  expect(listings()).toHaveLength(count)
+  await act(async () => replies.get('/gear')!(reason === 'revision' ? [] : [bike]))
+  const removed = reason === 'resume' ? pin : bike
+  expect(await screen.findByText(i18n.t('map.tourSearch.invalidFilters', { values: removed.name }))).toBeVisible()
+  expect(listings()).toHaveLength(count)
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  fireEvent.click(within(screen.getByRole('dialog')).getByText(removed.name))
+  await screen.findByText('first trip')
+  expect(listings().at(-1)!.body.filters.teleport_threshold_m).toBe('150')
+  expect(screen.queryByTestId('track-preview-card')).toBeNull()
+})
+
+it.each(['failure', 'cancellation'])('requires a new confirmation after settings %s', async reason => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await pinTripInScrolledList()
+  const count = listings().length
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  let reject!: () => void
+  const request = new Promise<never>((_, fail) => {
+    reject = () => fail(new Error('unavailable'))
+  })
+  vi.mocked(apiClient).mockImplementation((path, options) =>
+    path === '/settings/heatmap' ? request : original(path, options),
+  )
+  act(() => refreshHeatmapTiles(client))
+  if (reason === 'cancellation') await act(() => client.cancelQueries({ queryKey: ['heatmap-settings'] }))
+  await act(async () => reject())
+  const retry = await screen.findByText(i18n.t('map.trackInspector.retry'))
+  expect(listings()).toHaveLength(count)
+  expect(map.getLayer('tour-search-track')).toBe(false)
+  vi.mocked(apiClient).mockImplementation(original)
+  fireEvent.click(retry)
+  await screen.findByTestId('track-preview-card')
+  expect(listings().at(-1)!.body.anchor_id).toBe('first trip')
+})
+
+it('waits for the newest jump limit and discards a bookmark only after the search changes', async () => {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await pinTripInScrolledList()
+  const count = listings().length
+  const replies: ((data: unknown) => void)[] = []
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  vi.mocked(apiClient).mockImplementation((path, options) =>
+    path === '/settings/heatmap' ? new Promise(resolve => replies.push(resolve)) : original(path, options),
+  )
+  act(() => refreshHeatmapTiles(client))
+  act(() => refreshHeatmapTiles(client))
+  expect(replies).toHaveLength(2)
+  await act(async () => replies[0]({ teleport_filter_map: true, teleport_threshold_m: 100 }))
+  expect(listings()).toHaveLength(count)
+  await act(async () => replies[1]({ teleport_filter_map: true, teleport_threshold_m: 350 }))
+  await screen.findByTestId('track-preview-card')
+  const resumed = listings().slice(count)
+  expect(resumed.filter(request => !request.signal.aborted)).toHaveLength(1)
+  for (const { body } of resumed) {
+    expect(body.anchor_id).toBe('first trip')
+    expect(body.filters.teleport_threshold_m).toBe('350')
+  }
+  act(() => refreshHeatmapTiles(client))
+  await act(async () => replies[2]({ teleport_filter_map: true, teleport_threshold_m: 125 }))
+  await screen.findByText('first trip')
+  const changed = listings().slice(count + resumed.length)
+  expect(changed.filter(request => !request.signal.aborted)).toHaveLength(1)
+  for (const { body } of changed) {
+    expect(body.filters.teleport_threshold_m).toBe('125')
+    expect(body.anchor_id).toBeUndefined()
+  }
+  expect(screen.queryByTestId('track-preview-card')).toBeNull()
+})
+
+it('clears both date limits from the keyboard and returns focus to the calendar button', async () => {
+  const user = userEvent.setup()
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  const from = screen.getByLabelText(i18n.t('map.compare.from'))
+  const to = screen.getByLabelText(i18n.t('map.compare.to'))
+  fireEvent.change(from, { target: { value: '2025-01-01' } })
+  fireEvent.change(to, { target: { value: '2026-03-15' } })
+  const choose = screen.getByRole('button', { name: i18n.t('map.filters.chooseDateRange') })
+  choose.focus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: i18n.t('map.filters.clearDateRange') })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(from).toHaveValue('')
+  expect(to).toHaveValue('')
+  expect(choose).toHaveFocus()
+  expect(choose).toHaveAttribute('aria-expanded', 'false')
+  expect(listings().at(-1)!.body.filters).toEqual({ teleport_threshold_m: '350' })
+})
+
 function calendarDay(day: number) {
   const grid = screen.getAllByRole('grid')[0]
   return within(grid).getByText(String(day), { selector: 'button' })
 }
 
-it('applies only the completed calendar range and discards an unfinished selection', async () => {
-  await renderPage()
+it.each([false, true])('applies only the completed calendar range (area search: %s)', async searching => {
+  await renderPage({ withSearch: true })
   map.emit('style.load')
+  if (searching) {
+    fireEvent.click(searchButton())
+    await screen.findByText('first trip')
+    fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  }
   const choose = screen.getByRole('button', { name: i18n.t('map.filters.chooseDateRange') })
   const from = screen.getByLabelText<HTMLInputElement>(i18n.t('map.compare.from'))
   const to = screen.getByLabelText<HTMLInputElement>(i18n.t('map.compare.to'))
+  const count = listings().length
   fireEvent.click(choose)
-  expect(screen.getAllByRole('grid')).toHaveLength(2)
+  expect(screen.getAllByRole('grid')).toHaveLength(searching ? 1 : 2)
   fireEvent.click(calendarDay(20))
   expect(choose).toHaveAttribute('aria-expanded', 'true')
   expect(from).toHaveValue('')
   expect(to).toHaveValue('')
+  expect(listings()).toHaveLength(count)
   fireEvent.click(calendarDay(15))
   expect(from.value).toMatch(/-15$/)
   expect(to.value).toMatch(/-20$/)
   expect(choose).toHaveFocus()
   expect(screen.queryByRole('grid')).toBeNull()
+  if (searching) {
+    expect(listings().at(-1)!.body.filters).toMatchObject({ date_from: from.value, date_to: to.value })
+  }
 
+  fireEvent.click(choose)
+  fireEvent.click(calendarDay(5))
+  expect(from.value).toMatch(/-15$/)
+  expect(to.value).toMatch(/-20$/)
+  fireEvent.click(calendarDay(5))
+  expect(from.value).toMatch(/-05$/)
+  expect(to.value).toBe(from.value)
+  expect(choose).toHaveFocus()
+  if (searching) await screen.findByText('first trip')
+})
+
+it('discards the unfinished calendar selection before closing the filters and keeps open date limits', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  const choose = screen.getByRole('button', { name: i18n.t('map.filters.chooseDateRange') })
+  const from = screen.getByLabelText(i18n.t('map.compare.from'))
+  const to = screen.getByLabelText(i18n.t('map.compare.to'))
+  fireEvent.change(from, { target: { value: '2025-01-01' } })
+  expect(listings().at(-1)!.body.filters).toEqual({ date_from: '2025-01-01', teleport_threshold_m: '350' })
+  const count = listings().length
   fireEvent.click(choose)
   fireEvent.click(calendarDay(8))
   fireEvent.keyDown(calendarDay(8), { key: 'Escape' })
   expect(screen.queryByRole('grid')).toBeNull()
+  expect(screen.getByRole('dialog')).toBeVisible()
   expect(choose).toHaveFocus()
-  expect(from.value).toMatch(/-15$/)
-  expect(to.value).toMatch(/-20$/)
-
+  expect(listings()).toHaveLength(count)
+  fireEvent.click(choose)
+  fireEvent.click(calendarDay(12))
+  expect(choose).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.change(from, { target: { value: '' } })
+  fireEvent.change(to, { target: { value: '2026-03-15' } })
+  expect(screen.queryByRole('grid')).toBeNull()
+  expect(listings().at(-1)!.body.filters).toEqual({ date_to: '2026-03-15', teleport_threshold_m: '350' })
   fireEvent.click(choose)
   fireEvent.click(calendarDay(10))
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.filters.clearDateRange') }))
   expect(choose).toHaveFocus()
   expect(screen.queryByRole('grid')).toBeNull()
-  expect(from).toHaveValue('')
-  expect(to).toHaveValue('')
+  expect(listings().at(-1)!.body.filters).toEqual({ teleport_threshold_m: '350' })
+  await screen.findByText('first trip')
 })

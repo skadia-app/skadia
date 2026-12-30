@@ -199,7 +199,7 @@ export function useGpxLayout({
   const gpxButton = usePreviewFocus(map, open)
   const wide = useMediaQuery('(min-width: 64rem)')
   const sidebarsFit = useMediaQuery('(min-width: 40rem)', true)
-  const hideFilters = open ? !wide : !sidebarsFit && plannerActive
+  const hideFilters = open ? !wide : !sidebarsFit && plannerActive && !paused
   const showUndo = !paused && plannerActive
   const panels = open
     ? 'hidden'

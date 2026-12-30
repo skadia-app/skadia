@@ -40,10 +40,12 @@ import { useMapViewport, useMapStyle } from './map/useMapViewport'
 import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
 import { GpxInput } from '@/components/GpxPreview'
-import { useGpxPreview } from '@/hooks/useGpxPreview'
+import { otherDialogOpen, useGpxPreview } from '@/hooks/useGpxPreview'
+import { useTourSearch } from './map/tourSearch/useTourSearch'
+import { TourSearch } from './map/tourSearch/TourSearch'
 import { MapComparison } from './map/compare/MapComparison'
 import { cameraOf, type Camera } from './map/compare/comparison'
-import { FileUp, Ruler, Columns2 } from 'lucide-react'
+import { FileUp, Ruler, Columns2, MapPinSearch } from 'lucide-react'
 import { MapToolPicker } from './map/MapToolPicker'
 import { GpxMapPanel } from './map/GpxMapPanel'
 import { useGpxMap, useGpxLayout } from './map/useGpxMap'
@@ -78,19 +80,52 @@ export default function MapPage() {
   return ready ? <LoadedMapPage key={[revision, userId].join('/')} /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
 }
 
+// Both temporary views keep the original map owner and return camera.
+// A comparison hides the map entirely. Area search only pauses editors.
+function useMapTools(mapInstance: maplibregl.Map | null, userId: string, measuring: boolean, previewing: boolean) {
+  const [comparison, setComparison] = useState<Camera | null>(null)
+  const [returnCamera, setReturnCamera] = useState<(Camera & { padding?: maplibregl.PaddingOptions }) | null>(null)
+  const closeComparison = useCallback(() => setComparison(null), [])
+  const [styleVersion, setStyleVersion] = useState(0)
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
+  const currentUserId = me?.user_id ?? ''
+  const search = useTourSearch(
+    mapInstance,
+    !!styleVersion && userId !== ANONYMOUS_USER_ID && currentUserId === userId,
+    map => {
+      setReturnCamera({ ...cameraOf(map), padding: map.getPadding() })
+      setStyleVersion(0)
+    },
+  )
+  const searching = search.active
+  const fullCanvas = measuring || searching
+  const pauseTags = previewing || !!comparison || searching
+  const paused = measuring || pauseTags
+  return {
+    comparison,
+    setComparison,
+    closeComparison,
+    returnCamera,
+    setReturnCamera,
+    styleVersion,
+    setStyleVersion,
+    currentUserId,
+    search,
+    searching,
+    fullCanvas,
+    paused,
+    pauseTags,
+  }
+}
+
 function LoadedMapPage() {
   const { t } = useTranslation()
   const userId = useCurrentUserId()
-
   const { modals, prompts } = useModal()
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   // Cleanup of the shared summit marker images (missing-image resolver).
   const summitImagesCleanupRef = useRef<(() => void) | null>(null)
-  const [comparison, setComparison] = useState<Camera | null>(null)
-  const [returnCamera, setReturnCamera] = useState<Camera | null>(null)
-  const closeComparison = useCallback(() => setComparison(null), [])
-  const [styleVersion, setStyleVersion] = useState(0)
   const [isMapTilesLoading, setIsMapTilesLoading] = useState(false)
   const { catalog, baseStyle, setBaseStyle, viewMode, setViewMode, getViewportSnapshot, savedViewport } =
     useMapViewport()
@@ -109,7 +144,21 @@ function LoadedMapPage() {
   const ruler = useRulerEditor(userId, modalOpen)
   const measuring = ruler.active
   const gpx = useGpxPreview(canStartMapTool)
-  const paused = measuring || gpx.open || !!comparison
+  const {
+    comparison,
+    setComparison,
+    closeComparison,
+    returnCamera,
+    setReturnCamera,
+    styleVersion,
+    setStyleVersion,
+    currentUserId,
+    search,
+    searching,
+    fullCanvas,
+    paused,
+    pauseTags,
+  } = useMapTools(mapInstance, userId, measuring, gpx.open)
   const route = useMapPlanner(mapRef, styleVersion, catalog, paused, gpx.selection?.selected)
   const draggingInsidePage = useRef(false)
   const mouseCoordinates = useMouseCoordinatesPreference()
@@ -167,8 +216,6 @@ function LoadedMapPage() {
   const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
 
-  const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
-  const currentUserId = me?.user_id ?? ''
   const onStyleReady = useCallback(() => setStyleVersion(v => v + 1), [])
   const { initialMapStyle, handleMapStyleLoad, awaitingCamera, markStyleApplied } = useMapStyle(
     mapRef,
@@ -177,18 +224,20 @@ function LoadedMapPage() {
   )
 
   const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
-  const { teleportThresholdM, waitingForTiles, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
-    mapRef,
-    styleVersion,
-    applyOrderRef,
-    currentUserId,
-    filters,
-    viewMode,
-    highlightedTrackIds,
-    globalSportColors: trackColors,
-  })
-  const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
-  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, gpx.open || !!comparison)
+  const { teleportThresholdM, searchSettings, waitingForTiles, terraIncognitaData, terraIncognitaFetching } =
+    useActivityLayers({
+      mapRef,
+      styleVersion,
+      applyOrderRef,
+      currentUserId,
+      filters,
+      viewMode,
+      highlightedTrackIds,
+      searching,
+      globalSportColors: trackColors,
+    })
+  const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos, searching)
+  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, pauseTags)
   const { showIndoorAssign, setShowIndoorAssign } = tags
   const { markerDrag, addMarkerModeMapID, setAddMarkerModeMapID, mapFree, canMeasure, openRuler, location, busy } =
     useMapInteractions({
@@ -201,6 +250,7 @@ function LoadedMapPage() {
       route,
       gpx,
       ruler,
+      searching,
       photoOpen: Boolean(selectedPhoto),
       styleKey: catalog.styleKey,
       viewMode,
@@ -218,11 +268,13 @@ function LoadedMapPage() {
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
   const gpxMap = useGpxMap(mapInstance, styleVersion, gpx.selection, gpx.open, routePlannerMapRef)
   function canStartMapTool(): boolean {
+    return !busy && mapReadyForTool()
+  }
+  function mapReadyForTool(): boolean {
     return Boolean(
       !comparison &&
         mapInstance &&
         styleVersion &&
-        !busy &&
         !awaitingCamera() &&
         !draggingInsidePage.current &&
         !markerDrag.current?.isPressed() &&
@@ -250,6 +302,34 @@ function LoadedMapPage() {
     setComparison(camera)
     setStyleVersion(0)
   }
+  const canOpenSearch = search.available && canMeasure && !paused
+  function openSearch() {
+    if (!canOpenSearch || !mapReadyForTool() || mapInstance?.isMoving() || otherDialogOpen()) return
+    if (search.open()) {
+      location.close()
+      location.setSearchPoint(null)
+      inspector?.onClose()
+    }
+  }
+  const filterPanel = (
+    <MapFilters
+      mouseCoordinates={mouseCoordinates}
+      filters={filters}
+      onChange={handleFilterChange}
+      panelVisible={filterPanelVisible}
+      previewColors={previewColors}
+      onColorPreview={setPreviewColors}
+      forceDark={(selectedBaseLayer?.key ?? baseStyle) === 'dark'}
+      viewMode={viewMode}
+      areaSearch={searching}
+      docked
+      showSegmentsOverlay={overlayState.showSegmentsOverlay}
+      segmentFilters={segmentFilters}
+      onSegmentFiltersChange={setSegmentFilters}
+      segmentColors={segmentColors}
+      onSegmentColorsChange={setSegmentColors}
+    />
+  )
   const normalMap = (
     <div
       className="fixed inset-0 z-40 flex flex-col"
@@ -278,7 +358,7 @@ function LoadedMapPage() {
         <div hidden={paused}>
           {plannerAvailable && <PlannerSidebar {...route.sidebar} viewMode={viewMode} setViewMode={setViewMode} />}
         </div>
-        <div className="flex flex-col flex-1 min-h-0 min-w-0" style={measuring ? undefined : padding}>
+        <div className="flex flex-col flex-1 min-h-0 min-w-0" style={fullCanvas ? undefined : padding}>
           {/* --map-controls-left: room for the zoom and undo buttons. In a low window they are side by side. */}
           <div
             ref={mapRelativeRef}
@@ -293,6 +373,7 @@ function LoadedMapPage() {
               onMapReady={map => {
                 if (returnCamera) {
                   map.jumpTo(returnCamera)
+                  setReturnCamera(null)
                   map.getCanvas().focus({ preventScroll: true })
                 }
                 markStyleApplied()
@@ -313,6 +394,18 @@ function LoadedMapPage() {
               getViewportSnapshot={getViewportSnapshot}
             />
 
+            {search.overlay && (
+              <TourSearch
+                {...search.overlay}
+                filters={filters}
+                filterPanel={filterPanel}
+                userId={userId}
+                styleVersion={styleVersion}
+                settings={searchSettings}
+                teleportThresholdM={teleportThresholdM}
+                getSportColor={getSportColor}
+              />
+            )}
             {/* Below the zoom buttons, or beside them in a low window. Where the open panel leaves little of the map, it has the buttons. */}
             {showUndo && (
               <UndoRedoButtons
@@ -336,7 +429,7 @@ function LoadedMapPage() {
               showMapScale={showMapScale}
               showMouseCoordinates={showMouseCoordinates}
             />
-            <div hidden={measuring}>
+            <div hidden={measuring} data-tour-search={searching}>
               <MapLayerPicker
                 catalog={catalog}
                 setBaseStyle={setBaseStyle}
@@ -369,14 +462,15 @@ function LoadedMapPage() {
                   style={{ transform: `translateX(-${searchShiftPx}px)` }}
                   className="min-w-0 pointer-events-auto"
                 >
-                  <GeoSearch mapRef={mapRef} embedded settingsLink onCoordinateChange={location.setSearchPoint} />
+                  {!searching && (
+                    <GeoSearch mapRef={mapRef} embedded settingsLink onCoordinateChange={location.setSearchPoint} />
+                  )}
                 </div>
               </div>
 
               <MapToolPicker
                 containerRef={topButtonsRef}
                 rowRef={toolRowRef}
-                returnFocus={gpxButton}
                 hidden={paused}
                 collapsed={toolsCollapsed}
                 inHeader={!topButtonsFit}
@@ -400,6 +494,7 @@ function LoadedMapPage() {
                   },
                   {
                     key: 'gpx',
+                    trigger: gpxButton,
                     label: t('gpx.open'),
                     icon: <FileUp size={15} aria-hidden />,
                     run: gpx.selection ? gpx.reopen : gpx.choose,
@@ -411,6 +506,14 @@ function LoadedMapPage() {
                     icon: <Ruler size={16} aria-hidden />,
                     run: openRuler,
                     disabled: !canMeasure,
+                  },
+                  {
+                    key: 'tourSearch',
+                    trigger: search.button,
+                    label: t('map.tourSearch.title'),
+                    icon: <MapPinSearch size={16} aria-hidden />,
+                    run: openSearch,
+                    disabled: !canOpenSearch,
                   },
                   {
                     key: 'compare',
@@ -455,7 +558,7 @@ function LoadedMapPage() {
             {/* Panels of the toggle buttons: below them, above the pickers at the bottom, each scrolling on its own.
                 Side by side, or one below the other where the map is narrow. */}
             <div
-              hidden={measuring}
+              hidden={paused}
               className={`@container pointer-events-none bottom-[calc(var(--map-controls-bottom,1rem)+var(--map-picker-height,2rem)+8px)] ${panels}`}
               style={{ top: topButtonsFit ? panelsTopPx : '6.25rem' }}
             >
@@ -517,28 +620,15 @@ function LoadedMapPage() {
             />
           )}
         </div>
-        <FilterDrawer
-          hidden={measuring || hideFilters}
-          filterPanelVisible={filterPanelVisible}
-          toggleFilters={toggleFilters}
-        >
-          <MapFilters
-            mouseCoordinates={mouseCoordinates}
-            filters={filters}
-            onChange={handleFilterChange}
-            panelVisible={filterPanelVisible}
-            previewColors={previewColors}
-            onColorPreview={setPreviewColors}
-            forceDark={selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')}
-            viewMode={viewMode}
-            docked
-            showSegmentsOverlay={overlayState.showSegmentsOverlay}
-            segmentFilters={segmentFilters}
-            onSegmentFiltersChange={setSegmentFilters}
-            segmentColors={segmentColors}
-            onSegmentColorsChange={setSegmentColors}
-          />
-        </FilterDrawer>
+        {!searching && (
+          <FilterDrawer
+            hidden={measuring || hideFilters}
+            filterPanelVisible={filterPanelVisible}
+            toggleFilters={toggleFilters}
+          >
+            {filterPanel}
+          </FilterDrawer>
+        )}
       </div>
     </div>
   )
@@ -687,6 +777,7 @@ function useMapInteractions({
   route,
   gpx,
   ruler,
+  searching,
   photoOpen,
   styleKey,
   viewMode,
@@ -700,6 +791,7 @@ function useMapInteractions({
   route: ReturnType<typeof useMapPlanner>
   gpx: ReturnType<typeof useGpxPreview>
   ruler: ReturnType<typeof useRulerEditor>
+  searching: boolean
   photoOpen: boolean
   styleKey: ReturnType<typeof useMapViewport>['catalog']['styleKey']
   viewMode: ReturnType<typeof useMapViewport>['viewMode']
@@ -711,7 +803,7 @@ function useMapInteractions({
     wasMeasuring.current = measuring
   }, [measuring])
   const { showIndoorAssign } = tags
-  const toolsIdle = !measuring && !gpx.open && !route.plannerActive && !showIndoorAssign && !tags.picking
+  const toolsIdle = !searching && !measuring && !gpx.open && !route.plannerActive && !showIndoorAssign && !tags.picking
   const { addMarkerModeMapID, setAddMarkerModeMapID, markerDrag } = useCustomMapMarkers(
     mapRef,
     styleVersion,
@@ -720,7 +812,8 @@ function useMapInteractions({
   )
   const mapFree = toolsIdle && !addMarkerModeMapID
   const toolBusy = Boolean(
-    !route.canPause ||
+    searching ||
+      !route.canPause ||
       tags.picking ||
       tags.dragging ||
       tags.dialogOpen ||
