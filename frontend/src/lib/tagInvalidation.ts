@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { ACTIVITY_LIST_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
+import { ACTIVITY_LIST_QUERY_KEYS, invalidateSegmentTagResults } from '@/lib/valueCheckInvalidation'
 
 /**
  * Everything that shows or depends on which activities carry a tag. The number at a tag is
@@ -10,10 +10,6 @@ const TAG_ASSIGNMENT_KEYS: readonly string[] = [
   'tags',
   'tag-delete-impact',
   'tag-merge-preview',
-  // The e-bike tag stands for a property of the activity that these filter by.
-  'segment-leaderboard',
-  'segment-versions',
-  'segment-performances',
 ]
 
 /**
@@ -27,6 +23,7 @@ export function invalidateAfterTagAssignment(qc: QueryClient, writtenActivityId?
   for (const key of TAG_ASSIGNMENT_KEYS) {
     qc.invalidateQueries({ queryKey: [key] })
   }
+  invalidateSegmentTagResults(qc)
   qc.invalidateQueries({
     queryKey: ['activity'],
     predicate: query => writtenActivityId === undefined || query.queryKey[1] !== writtenActivityId,
