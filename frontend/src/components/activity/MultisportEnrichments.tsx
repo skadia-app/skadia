@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import StopPoiIcon from './StopPoiIcon'
 import { useTranslation } from 'react-i18next'
 import { useQueries } from '@tanstack/react-query'
 import { fetchGeoTags, fetchStops } from '@/api/enrichment'
@@ -132,97 +133,6 @@ function getConfig(groupKey: string): CategoryConfig {
         </svg>
       ),
     }
-  )
-}
-
-// ── Stops rendering helpers ───────────────────────────────────────────────────
-
-function PoiIcon({ poiType }: { poiType?: string }) {
-  const cls = 'w-4 h-4 shrink-0 text-neutral-500 dark:text-neutral-400'
-  if (!poiType) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
-        />
-        <circle cx="12" cy="9" r="2.5" />
-      </svg>
-    )
-  }
-  if (['restaurant', 'fast_food', 'food_court'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 2l4 4-4 4" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M5 6h16" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M21 2l-7 7" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M14 9l-7 7 7 7 7-7" />
-      </svg>
-    )
-  }
-  if (['cafe', 'biergarten'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M17 8h1a4 4 0 0 1 0 8h-1" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z" />
-        <line x1="6" y1="2" x2="6" y2="4" />
-        <line x1="10" y1="2" x2="10" y2="4" />
-        <line x1="14" y1="2" x2="14" y2="4" />
-      </svg>
-    )
-  }
-  if (['bar', 'pub'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M8 22h8M12 11v11M5 2h14l-2 7a5 5 0 0 1-10 0L5 2z" />
-      </svg>
-    )
-  }
-  if (poiType === 'ice_cream') {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 22l4-8H8l4 8z" />
-        <circle cx="12" cy="10" r="4" />
-      </svg>
-    )
-  }
-  if (['alpine_hut', 'wilderness_hut'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
-      </svg>
-    )
-  }
-  if (['guest_house', 'hostel', 'hotel'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          d="M3 7v11M3 11h18M21 7v11M7 11V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"
-        />
-      </svg>
-    )
-  }
-  if (['kiosk', 'bakery', 'butcher'].includes(poiType)) {
-    return (
-      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
-        <line x1="3" y1="6" x2="21" y2="6" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M16 10a4 4 0 0 1-8 0" />
-      </svg>
-    )
-  }
-  return (
-    <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
-      />
-      <circle cx="12" cy="9" r="2.5" />
-    </svg>
   )
 }
 
@@ -480,7 +390,7 @@ function StopsDisplay({ stops, timezone }: { stops: ActivityStop[]; timezone?: s
               <span className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
                 {fmtTime(stop.started_at, timezone)}
               </span>
-              <PoiIcon poiType={stop.poi_type} />
+              <StopPoiIcon poiType={stop.poi_type} variant="multisport" />
               <span
                 className={
                   isFallback
