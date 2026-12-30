@@ -1,1 +1,21 @@
-services/api/.cache/
+/vendor/
+
+# Binaries that `go build ./cmd/<name>` leaves in this folder
+/api
+/applicablemodifiersgen
+/geargen
+/gen-osm-catalog
+/landmark_admissibility_check
+/lift_detect_db_scan
+/lift_detect_debug
+/lift_detect_eval
+/lift_detect_viz
+/lift_fixture_promote
+/lift_recompute_all
+/migrate
+/restore
+/rulecataloggen
+/sporttaxgen
+/tagsgen
+/valuecheck_calibrate
+/cmd/*/main

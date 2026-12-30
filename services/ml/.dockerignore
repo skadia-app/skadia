@@ -9,6 +9,11 @@
 **/opencode.json
 **/opencode.jsonc
 **/.opencode-copy-*.tmp
-**/AGENTS.md
-**/CLAUDE.md
-**/GEMINI.md
+**/AGENTS.[mM][dD]
+**/CLAUDE.[mM][dD]
+**/CLAUDE.local.[mM][dD]
+**/GEMINI.[mM][dD]
+**/.env
+**/.env.local
+**/.env.*.local
+**/.private

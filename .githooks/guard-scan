@@ -1663,7 +1663,12 @@ GUARD_FIXTURE_PATH_RE='^(\.githooks/(commit-msg|public-content-guard)|scripts/(c
 LOCAL_ONLY_PATH_ALLOWED_RE='(^|/)\.[[:alnum:]]*ignore$|^\.githooks/(public-content-guard|commit-msg|pre-commit)$'
 TEST_OR_FIXTURE_PATH_RE='(^|/)(testdata|fixtures?)/|_test\.(go|ts|tsx|js|jsx)$|(\.spec|\.test)\.(ts|tsx|js|jsx)$'
 DOCS_DOCUMENTATION_PATH_RE='^docs/documentation/.*\.(md|mdx)$'
-PRIVATE_PATH_ADD_RE='^([.]private/|\.superpowers/|\.claude/|memory/|ideas/)|(^|/)[.]private/'
+# Local-only files and folders, the counterpart of the entries in .gitignore:
+# they stay out even when they are added by force or an entry there is lost.
+# scripts/public_content_guard_internal/test.sh checks both against one list.
+PRIVATE_PATH_ADD_RE='^(memory|ideas)/|(^|/)[.](private|agents|claire|claude|clone|codex|obsidian|opencode|playwright-mcp|superpowers|t3|worktrees)(/|$)'
+PRIVATE_PATH_ADD_RE+='|(^|/)(AGENTS|AGENTS_MODELS|CLAUDE|CLAUDE[.]local|GEMINI|TASKS)[.][mM][dD]$|(^|/)opencode[.]jsonc?$|(^|/)[.]opencode-copy-[^/]*[.]tmp$|^t3[.]json$'
+PRIVATE_PATH_ADD_RE+='|(^|/)[.]env[.]setup[.][^/]*/|(^|/)docker-compose[.]override[.]yml$|^garage/garage[.]toml$|^traefik/dynamic/redirect[.]yml$'
 # Local-only kit files: never tracked, no override.
 DENIED_PATH_RE='(^|/)private-patterns[.]local[.]re$|(^|/)[.]githooks/config[.]local[.]sh$'
 # Lock files carry long integrity hashes by design.
@@ -4486,7 +4491,7 @@ scan_changes() {
                 [ "$n" -le 5 ] || break
                 sample="${sample}${p},"
             done
-            finding "$c" 100 0 0 private-path-add privacy "PRIVATE-PATH-ADD: new or renamed local-only/private tracked path(s): $sample. Keep local scratch and generated memory out of the public repo, or set SKADIA_ALLOW_PRIVATE_PATH_ADDS=1 only for an explicitly requested exception."
+            finding "$c" 100 0 0 private-path-add privacy "PRIVATE-PATH-ADD: new or renamed local-only/private tracked path(s): $sample. Keep local instruction files, tool settings, generated configuration and scratch files out of the public repo, or set SKADIA_ALLOW_PRIVATE_PATH_ADDS=1 only for an explicitly requested exception."
         else
             # The final notice counts all paths, including in redacted runs.
             printf '%s\n' "${PRIVATE_ADDS[@]}" >> "$W/private-adds.let" \
