@@ -1,0 +1,7 @@
+/* Route markers share the canvas container. Presses must reach the map,
+   including the second finger of a pinch started over a grip. */
+.tour-search-active ~ .maplibregl-marker,
+.tour-search-active ~ .maplibregl-marker * {
+  pointer-events: none !important;
+  interactivity: inert;
+}
