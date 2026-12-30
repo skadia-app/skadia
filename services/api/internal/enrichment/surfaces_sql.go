@@ -45,13 +45,11 @@ type SurfaceBreakdown struct {
 	Ranges     []edgetags.CoordRange `json:"-"` // not serialised; used internally for persistence
 }
 
-// matchTrackPointsSQLTx returns the points the SQL fallback evaluates: the
-// stored track, simplified and cut into pieces of at most surfaceResampleM,
-// each point with its position, the way nearest to it in the plane and the
-// distance to that way. The points are classified but not smoothed.
-func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([]matchedPoint, error) {
-	rows, err := tx.Query(ctx, `
-		WITH route_pts AS (
+// fallbackRoutePointsCTE is the common table expression route_pts of the SQL
+// fallback: the points of the stored track of activity $1, simplified and cut
+// into pieces of at most $2 metres. Every query of the fallback reads its
+// points from here, so that they all evaluate the same ones.
+const fallbackRoutePointsCTE = `route_pts AS (
 		    SELECT (dp).path[1] AS idx, (dp).geom AS pt
 		    FROM (
 		        SELECT ST_DumpPoints(
@@ -59,7 +57,15 @@ func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([
 		        ) AS dp
 		        FROM activity_tracks WHERE activity_id = $1
 		    ) sub
-		),
+		)`
+
+// matchTrackPointsSQLTx returns the points the SQL fallback evaluates: the
+// stored track, simplified and cut into pieces of at most surfaceResampleM,
+// each point with its position, the way nearest to it in the plane and the
+// distance to that way. The points are classified but not smoothed.
+func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([]matchedPoint, error) {
+	rows, err := tx.Query(ctx, `
+		WITH `+fallbackRoutePointsCTE+`,
 		matched AS (
 		    SELECT rp.idx, ST_Y(rp.pt) AS lat, ST_X(rp.pt) AS lon, w.surface, w.highway, w.osm_id,
 		           ST_Distance(rp.pt::geography, w.geom::geography) AS dist_m

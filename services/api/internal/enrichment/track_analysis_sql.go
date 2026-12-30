@@ -112,15 +112,7 @@ func enrichTrackAnalysisSQL(
 // track, each as a share of all resampled points.
 func computeScalePercentagesSQLTx(ctx context.Context, tx pgx.Tx, activityID string) (scalePercentages, error) {
 	rows, err := tx.Query(ctx, `
-		WITH route_pts AS (
-		    SELECT (dp).path[1] AS idx, (dp).geom AS pt
-		    FROM (
-		        SELECT ST_DumpPoints(
-		            ST_Segmentize(ST_Simplify(track_full, 0.00005)::geography, $2)::geometry
-		        ) AS dp
-		        FROM activity_tracks WHERE activity_id = $1
-		    ) sub
-		),
+		WITH `+fallbackRoutePointsCTE+`,
 		matched AS (
 		    SELECT rp.idx, w.highway, w.surface, w.sac_scale, w.mtb_scale,
 		           w.via_ferrata_scale,
