@@ -152,23 +152,31 @@ func groupTags(ctx context.Context, q Querier, userID, activityID string) ([]mod
 // The view tells which recordings belong to the outing. It would have to read
 // the whole account to find them, so the query looks up those that can: legs of
 // the outing, and the groups of which it or one of its legs is the primary.
-const otherTagsSQL = `
-		WITH own AS MATERIALIZED (
-			SELECT c.outing_id FROM skadia_activity_contributions c
-			WHERE c.activity_id = $1 AND c.top_id = $1 AND c.user_id IS NOT DISTINCT FROM $2::uuid
-		), outing AS MATERIALIZED (
-			SELECT outing_id AS id FROM own
-			UNION SELECT leg.id FROM own JOIN activities leg ON leg.parent_id = own.outing_id
+// The caller supplies own(outing_id, user_id), then verifies the candidates
+// against the view before using them.
+const outingRecordingCandidatesSQL = `
+		outing AS MATERIALIZED (
+			SELECT outing_id AS id, user_id FROM own
+			UNION SELECT leg.id, leg.user_id FROM own JOIN activities leg
+				ON leg.parent_id = own.outing_id AND leg.user_id = own.user_id
 		), devices AS MATERIALIZED (
-			SELECT id FROM outing
-			UNION SELECT member.activity_id
+			SELECT id, user_id FROM outing
+			UNION SELECT device.id, device.user_id
 			FROM outing
 			JOIN recording_groups grp ON grp.primary_activity_id = outing.id
 			JOIN recording_group_members member ON member.group_id = grp.id
+			JOIN activities device ON device.id = member.activity_id AND device.user_id = outing.user_id
 		), candidates AS MATERIALIZED (
 			SELECT id FROM devices
-			UNION SELECT leg.id FROM devices JOIN activities leg ON leg.parent_id = devices.id
-		)
+			UNION SELECT leg.id FROM devices JOIN activities leg
+				ON leg.parent_id = devices.id AND leg.user_id = devices.user_id
+		)`
+
+const otherTagsSQL = `
+		WITH own AS MATERIALIZED (
+			SELECT c.outing_id, c.user_id FROM skadia_activity_contributions c
+			WHERE c.activity_id = $1 AND c.top_id = $1 AND c.user_id IS NOT DISTINCT FROM $2::uuid
+		), ` + outingRecordingCandidatesSQL + `
 		SELECT tag_id, name, activity_id, source, is_system, assigned_by FROM (
 			SELECT DISTINCT ON (t.id) t.id::text AS tag_id, t.name, recording.id::text AS activity_id,
 			       CASE WHEN c.top_id = $1 THEN 'part' ELSE 'recording' END AS source, t.is_system, at.assigned_by

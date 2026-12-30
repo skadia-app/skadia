@@ -279,6 +279,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		add(http.MethodGet, path, userScope(ScopeActivitiesRead))
 	}
 	add(http.MethodPost, "/api/v1/activities/track-previews", userScope(ScopeActivitiesRead))
+	add(http.MethodPost, "/api/v1/activities/map-search", userScope(ScopeActivitiesRead))
 	add(http.MethodPost, "/api/v1/activities/export-zip", userScope(ScopeActivitiesRead))
 	add(http.MethodGet, "/api/v1/activities/recompute-status", userScope(ScopeActivitiesRead))
 
