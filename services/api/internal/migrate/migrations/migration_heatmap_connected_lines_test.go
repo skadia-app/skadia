@@ -2192,6 +2192,8 @@ func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing
 		{"is_electric_false", map[string]any{"is_electric": "false"}, []int{0, 2, 3, 5}},
 		{"is_commute_true", map[string]any{"is_commute": "true"}, []int{0, 4, 5}},
 		{"is_commute_false", map[string]any{"is_commute": "false"}, []int{1, 2, 3}},
+		{"combined", map[string]any{"is_electric": "true", "include_gear": gear2, "is_commute": "true", "sport_type": "cycling:gravel_cycling"}, []int{4}},
+		{"overlap", map[string]any{"include_tags": tagA + "," + tagB, "exclude_tags": tagB}, []int{0}},
 	}
 
 	queryIDs := func(extra map[string]any) []string {
@@ -2213,6 +2215,14 @@ func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing
 	for _, fc := range filterCases {
 		got := queryIDs(fc.params)
 		newResults[fc.name] = got
+		var lines []string
+		if err := tx.QueryRow(ctx, `SELECT array_agg(activity_id::text ORDER BY activity_id)
+            FROM skadia_filtered_map_lines($1) WHERE user_id = $2`, heatmapConnectedJSON(t, fc.params), userID).Scan(&lines); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, lines) {
+			t.Errorf("filter %s: tile=%v, lines=%v", fc.name, got, lines)
+		}
 		var want []string
 		for _, idx := range fc.want {
 			want = append(want, actIDs[idx])
@@ -2220,6 +2230,18 @@ func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("new function filter %s = %d ids, want %d ids", fc.name, len(got), len(want))
+		}
+	}
+
+	upFilters, downFilters := migrationSQLFilesByTopic(t, "shared_map_line_filters")
+	for _, migration := range []string{downFilters, upFilters} {
+		if _, err := tx.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
+		for _, fc := range filterCases {
+			if ids := queryIDs(fc.params); !slices.Equal(ids, newResults[fc.name]) {
+				t.Errorf("shared filter migration changed %s: %v", fc.name, ids)
+			}
 		}
 	}
 
