@@ -16,12 +16,36 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 export interface TrackPreviewCardProps {
   item: TrackPreviewItem
+  onOpenActivity?: () => void
+  subtitle?: React.ReactNode
+  measurements?: string[]
   getSportColor?: (sport: SportRef) => string
   standalone?: boolean
   onDragStart?: (e: React.PointerEvent<HTMLElement>) => void
   onClose?: () => void
   onZoomToTrack?: (bbox: [number, number, number, number]) => void
   onBackToList?: () => void
+}
+
+function ActivityLink({
+  item,
+  onOpenActivity,
+  children,
+  className,
+}: Pick<TrackPreviewCardProps, 'item' | 'onOpenActivity'> & { children: React.ReactNode; className: string }) {
+  return onOpenActivity ? (
+    <button
+      type="button"
+      className={`text-left cursor-pointer focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${className}`}
+      onClick={onOpenActivity}
+    >
+      {children}
+    </button>
+  ) : (
+    <Link to={`/activities/${item.id}`} className={className}>
+      {children}
+    </Link>
+  )
 }
 
 const MAX_VISIBLE_TAGS = 5
@@ -33,6 +57,9 @@ const MAX_VISIBLE_TAGS = 5
  */
 export function TrackPreviewCard({
   item,
+  onOpenActivity,
+  subtitle,
+  measurements,
   getSportColor = defaultSportColor,
   standalone = false,
   onDragStart,
@@ -151,15 +178,17 @@ export function TrackPreviewCard({
             />
           </span>
           <div className="min-w-0 flex-1">
-            <Link
-              to={`/activities/${item.id}`}
+            <ActivityLink
+              item={item}
+              onOpenActivity={onOpenActivity}
               className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100 hover:text-accent-DEFAULT dark:hover:text-accent-400 leading-snug line-clamp-2 transition-colors"
             >
               {title}
-            </Link>
+            </ActivityLink>
             <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400 truncate">
               {sportLabel} · {dateTimeLabel}
             </p>
+            {subtitle}
           </div>
         </div>
 
@@ -172,8 +201,8 @@ export function TrackPreviewCard({
 
         <div className="pt-1.5 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-            {facts.main.map(fact => (
-              <span key={fact}>{fact}</span>
+            {(measurements ?? facts.main).map((fact, index) => (
+              <span key={`${index}-${fact}`}>{fact}</span>
             ))}
           </div>
 
@@ -221,13 +250,14 @@ export function TrackPreviewCard({
           ) : (
             <span />
           )}
-          <Link
-            to={`/activities/${item.id}`}
+          <ActivityLink
+            item={item}
+            onOpenActivity={onOpenActivity}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-accent-DEFAULT hover:bg-accent-DEFAULT/10 transition-colors"
           >
             <span>{t('map.trackInspector.openActivity')}</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
+          </ActivityLink>
         </div>
       </div>
     </div>
