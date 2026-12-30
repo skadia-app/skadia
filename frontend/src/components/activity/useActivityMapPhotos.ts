@@ -20,8 +20,8 @@ export function usePositionedActivityPhotos(activityId: string | undefined) {
 function photoElement(view: PhotoView) {
   // MapLibre owns the absolute positioning of the outer element.
   const element = document.createElement('div')
-  element.style.cssText =
-    view === 'detail' ? 'cursor:pointer;filter:drop-shadow(0 1px 4px rgba(0,0,0,0.5));' : 'cursor:pointer;'
+  element.style.cursor = 'pointer'
+  if (view === 'detail') element.style.filter = 'drop-shadow(0 1px 4px rgba(0,0,0,0.5))'
   const box = document.createElement('div')
   box.style.cssText = 'width:40px;height:30px;border-radius:3px;border:2px solid white;overflow:hidden;background:#444;'
   if (view === 'fullscreen') box.style.boxShadow = '0 1px 4px rgba(0,0,0,0.4)'
