@@ -13,6 +13,7 @@ export function recording(id: string, changes: Partial<RecordingPreview> = {}): 
     has_gps: false,
     is_primary: false,
     is_fused: false,
+    fusion_source_count: 0,
     distance_m: 1609.344,
     source_device: 'Device ' + id,
     ...changes,

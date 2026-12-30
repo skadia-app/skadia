@@ -42,11 +42,19 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 			second: source{visibility: "bekannte", hideMap: true, data: map[string]any{"heart_rate": true, "power": false}},
 			want:   `["bekannte", true, {"power": false, "heart_rate": false}, false, false]`,
 		},
-		"unknown visibility": {first: open, second: source{visibility: "other"}, want: `["private", false, {}, false, false]`},
-		"virtual source":     {first: open, second: source{visibility: "public", virtual: true}, want: `["public", false, {}, true, false]`},
-		"virtual source, sport chosen": {
+		"unknown visibility":    {first: open, second: source{visibility: "other"}, want: `["private", false, {}, false, false]`},
+		"virtual second source": {first: open, second: source{visibility: "public", virtual: true}, want: `["public", false, {}, false, false]`},
+		"virtual metadata source": {
 			first: source{visibility: "public", virtual: true}, second: open,
-			sport: &FusionSportSelection{SportType: "cycling"}, want: `["public", false, {}, false, false]`,
+			want: `["public", false, {}, true, false]`,
+		},
+		"virtual metadata source, sport chosen": {
+			first: source{visibility: "public", virtual: true}, second: open,
+			sport: &FusionSportSelection{SportType: "cycling"}, want: `["public", false, {}, true, false]`,
+		},
+		"excluded real source": {
+			first: open, second: source{visibility: "public", excludeHeatmap: true},
+			want: `["public", false, {}, true, false]`,
 		},
 		"excluded real source, sport chosen": {
 			first: source{visibility: "public", virtual: true}, second: source{visibility: "public", excludeHeatmap: true},
@@ -72,6 +80,7 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			group := mergeTestGroup(t, db, userID, []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)})
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -81,10 +90,10 @@ func TestApplyFusionDisplaySettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := applyFusionSportSelection(ctx, tx, db, merged.ID, tt.sport, nil); err != nil {
+			if _, err := applyFusionSportSelection(ctx, tx, db, merged.ID, tt.sport, group); err != nil {
 				t.Fatal(err)
 			}
-			if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, tt.sport != nil); err != nil {
+			if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids); err != nil {
 				t.Fatal(err)
 			}
 			var got string
@@ -136,7 +145,7 @@ func testFusionMergeStrictest(t *testing.T, multisport bool) {
 		b = container
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(fmt.Sprintf(`{"sources":[%q,%q],"field_map":{"gps":%q}}`, a, b, a)))
+		strings.NewReader(fmt.Sprintf(`{"group_id":%q,"sources":[%q,%q],"field_map":{"gps":%q}}`, mergeTestGroup(t, db, userID, []string{a, b}), a, b, a)))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
 	rr := httptest.NewRecorder()
 	(&Handler{DB: db}).FusionMerge(rr, req)

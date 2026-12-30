@@ -105,6 +105,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Activities are now fused within a recording group only. Group separate recordings first. A group offers fusing while at least two of its recordings are not yet part of a fusion. The fusion page ignores `?ids=` and explains how to fuse within a group. Earlier fusions without a group stay as they are and can still be undone. API clients must send `group_id` to `POST /api/v1/fusion-merge`; a request without it gets `400` with the code `fusion_group_required`, a source outside that group `400` with `fusion_source_not_member`, and a recording named twice `400`. Recordings in `GET /api/v1/recording-groups/overview` and `GET /api/v1/fusion-queue/cases` now report `fusion_source_count`.
 - Recording groups explain when one track follows only part of another and show how much of that track it covers. Small positive values that round to zero now read “less than 1%”.
 - Photo search now runs faster on the CPU. Existing photos need no reindexing. ONNX Runtime product telemetry is disabled before model initialization. Administrators can check the image and text models separately in System status. The ML service downloads about 3.2 GB of model files once and resumes interrupted downloads. After all ML containers have switched, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory (default `data/ml`) if you no longer need the previous version. The ML service needs more RAM than before: in a test, up to 5.9 GB with both models loaded instead of 4.4 GB, and up to 6.6 GB while indexing a 4K video. Raise a memory limit you set for its container. Old `ML_TORCH_*` settings have no effect.
 - Startup no longer rebuilds segment eligibility data. Lift imports are faster and the database needs substantially less space for segments.
@@ -262,6 +263,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The fusion page preselects heart rate, power and the other data fields also when it opens before the data has loaded. Before, only the GPS track was selected then.
+- On narrow screens, the field table of a fusion scrolls sideways within its card instead of widening the whole page. The field names stay in view.
+- Maps that compare recordings now drop the track of a recording you remove or replace, and the track colors keep matching the list.
 - When you search by date in chat, each recording now appears on its local start day. Records use the start day of the whole outing and also show the leg’s own date if it started after midnight.
 
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.

@@ -26,10 +26,11 @@ func TestFusionMergeAnswersCarryCodes(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE gear SET review_status = 'converted' WHERE id = $1`, gear); err != nil {
 		t.Fatal(err)
 	}
+	group := mergeTestGroup(t, h.DB, user, []string{meta, other})
 	merge := func() *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
 		h.FusionMerge(rr, httptest.NewRequestWithContext(withUserAndAdmin(ctx, user, false), http.MethodPost, "/api/v1/fusion-merge",
-			strings.NewReader(mustJSON(FusionMergeRequest{Sources: []string{meta, other}, FieldMap: map[string]string{"hr": meta}, GearSource: &meta}))))
+			strings.NewReader(mustJSON(FusionMergeRequest{GroupID: group, Sources: []string{meta, other}, FieldMap: map[string]string{"hr": meta}, GearSource: &meta}))))
 		return rr
 	}
 	refused := func(want string) {
@@ -69,5 +70,6 @@ func TestFusionMergeAnswersCarryCodes(t *testing.T) {
 		t.Fatalf("warning = %+v, want gear_unavailable for %s", w, gear)
 	}
 
+	shutdown.Reset() // the work after the commit holds a member of the group
 	refused(fusionCodeAlreadyMerged)
 }

@@ -309,10 +309,15 @@ func recordingMemberDest(m *RecordingGroupMemberDetail) []any {
 	}
 }
 
+// fusionSourceCountSQL counts the merged recordings that the activity `a` went
+// into, within the account that owns it. A recording with a count above zero
+// cannot be fused again.
+const fusionSourceCountSQL = `(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = a.user_id)`
+
 func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	return `rgm.activity_id, rgm.is_fused,
-		(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id AND user_id = rg.user_id) AS fusion_source_count,
+		` + fusionSourceCountSQL + ` AS fusion_source_count,
 		(rg.primary_activity_id = rgm.activity_id) AS is_primary,
 		a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
 		a.timezone, a.sport_type, a.sub_type,
@@ -713,65 +718,6 @@ func LockRecordingGroupForFusionTx(ctx context.Context, tx pgx.Tx, userID, group
 	}
 	_, err := lockCurrentMembersTx(ctx, tx, userID, groups, nil)
 	return err
-}
-
-// LockAdHocFusionSourcesTx takes every affected group lock before any source
-// or peer activity lock. Ad-hoc fusion detaches sources, which can dissolve
-// their groups. Lock the group rows strongly enough to delete them without
-// upgrading against a concurrent join's FK lock. The caller must already hold
-// the per-user fusion lock, and roll back on any error.
-func LockAdHocFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sourceIDs []string, sourceCount int) error {
-	rows, err := tx.Query(ctx, `SELECT g.id::text FROM recording_groups g
-		WHERE g.user_id = $1 AND EXISTS (
-			SELECT 1 FROM recording_group_members m WHERE m.group_id = g.id AND m.activity_id = ANY($2::uuid[])
-		) ORDER BY g.id FOR UPDATE OF g NOWAIT`, userID, sourceIDs)
-	if err != nil {
-		return fmt.Errorf("lock source recording groups: %w", err)
-	}
-	groupIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return fmt.Errorf("lock source recording groups: %w", err)
-	}
-
-	// Group cleanup can update unselected peers as well as requested sources.
-	// Do not wait on any activity while holding its group. FOR UPDATE also
-	// fences new membership rows' FK locks until the visibility change commits.
-	rows, err = tx.Query(ctx, `SELECT a.id = ANY($2::uuid[]) FROM activities a
-		WHERE a.user_id = $1 AND (a.id = ANY($2::uuid[]) OR EXISTS (
-			SELECT 1 FROM recording_group_members m WHERE m.activity_id = a.id AND m.group_id = ANY($3::uuid[])
-		)) ORDER BY a.id FOR UPDATE OF a NOWAIT`, userID, sourceIDs, groupIDs)
-	if err != nil {
-		return fmt.Errorf("lock ad-hoc fusion activities: %w", err)
-	}
-	locked, err := pgx.CollectRows(rows, pgx.RowTo[bool])
-	if err != nil {
-		return fmt.Errorf("lock ad-hoc fusion activities: %w", err)
-	}
-	lockedSources := 0
-	for _, source := range locked {
-		if source {
-			lockedSources++
-		}
-	}
-	if lockedSources != sourceCount {
-		return ErrNotFound
-	}
-
-	// At READ COMMITTED, a membership may have committed between the group
-	// discovery and the activity locks. Start over rather than take a group
-	// lock after taking the activity locks.
-	var changed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM recording_group_members m JOIN activities a ON a.id = m.activity_id
-		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
-		AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) AS locked(id) WHERE locked.id = m.group_id)
-	)`, userID, sourceIDs, groupIDs).Scan(&changed); err != nil {
-		return fmt.Errorf("recheck source recording groups: %w", err)
-	}
-	if changed {
-		return ErrFusionSourceGroupChanged
-	}
-	return nil
 }
 
 func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, joining ...string) error {

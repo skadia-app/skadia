@@ -1,7 +1,7 @@
 package handler
 
 // recording_groups_test.go — Integration tests for AddGroupMember and
-// group-mode FusionMerge.
+// FusionMerge within a group.
 //
 // Requires TEST_DATABASE_URL to be set; the whole suite is skipped otherwise.
 //
@@ -9,7 +9,7 @@ package handler
 //   - TestAddGroupMember_HappyPath           — POST with valid group + activity → 200 OK, member added
 //   - TestAddGroupMember_OwnershipDenied      — group belongs to different user → 403
 //   - TestAddGroupMember_Idempotent           — adding same activity twice → 200 OK both times
-//   - TestFusionMerge_GroupMode_Preserves2MemberGroup — group-mode fusion must not dissolve the group (R3-2)
+//   - TestFusionMerge_Preserves2MemberGroup — a fusion must not dissolve the group (R3-2)
 //   - TestAddGroupMember_RejectsFusionSource  — fusion-source activities must be rejected 400 (R3-3)
 
 import (
@@ -308,9 +308,9 @@ func TestAddGroupMember_Idempotent(t *testing.T) {
 	}
 }
 
-// ─── R3-2: group-mode fusion must not dissolve the recording_group ──────────
+// ─── R3-2: a fusion must not dissolve the recording_group ──────────
 
-// TestFusionMerge_GroupMode_Preserves2MemberGroup verifies the R3-2 fix:
+// TestFusionMerge_Preserves2MemberGroup verifies the R3-2 fix:
 //   - A 2-member group {A, B} exists.
 //   - FusionMerge is called with group_id = G, sources = [A, B].
 //   - After the merge: 201, the merged activity C exists, and group G still
@@ -321,7 +321,7 @@ func TestAddGroupMember_Idempotent(t *testing.T) {
 // during the TX, causing the deferred sync to dissolve the group at commit.
 // The post-commit AddRecordingGroupMemberFused then hit an FK violation
 // (non-fatal), leaving the merge without group context.
-func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
+func TestFusionMerge_Preserves2MemberGroup(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -337,7 +337,7 @@ func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
 	}
 	groupID := group.ID
 
-	// Perform the group-mode FusionMerge: sources=[A,B], group_id=G.
+	// Perform the FusionMerge: sources=[A,B], group_id=G.
 	reqBody := fmt.Sprintf(
 		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false,"group_id":%q}`,
 		actA, actB, actA, groupID,
@@ -374,7 +374,7 @@ func TestFusionMerge_GroupMode_Preserves2MemberGroup(t *testing.T) {
 		t.Fatalf("GetRecordingGroup after fusion: %v", err)
 	}
 	if reloadedGroup == nil {
-		t.Fatal("R3-2: recording_group was dissolved by group-mode fusion — expected it to survive")
+		t.Fatal("R3-2: recording_group was dissolved by the fusion — expected it to survive")
 	}
 
 	// ── Assert: primary_activity_id = C (merged) ─────────────────────────────
@@ -427,23 +427,8 @@ func TestAddGroupMember_RejectsFusionSource(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userID)
 	actB := insertMinimalActivity(t, db, userID)
 
-	// Fuse A + B → C (ad-hoc mode, no group_id).
-	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`,
-		actA, actB, actA,
-	)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBody))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(
-		context.WithValue(httpReq.Context(), middleware.UserIDKey, userID),
-	)
-	rrFuse := httptest.NewRecorder()
+	seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), actA, actB)
 	h := &Handler{DB: db}
-	h.FusionMerge(rrFuse, httpReq)
-	if rrFuse.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge setup: expected 201, got %d — body: %s", rrFuse.Code, rrFuse.Body.String())
-	}
 
 	// Create a fresh group with two unrelated activities to hold the group.
 	actX := insertMinimalActivity(t, db, userID)
@@ -477,15 +462,15 @@ func TestAddGroupMember_RejectsFusionSource(t *testing.T) {
 
 // ─── R4-6: 3-member-group coverage ──────────────────────────────────────────
 
-// TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset verifies that
-// group-mode fusion with a 3-member group {A, B, C} and a subset merge {A, B}
+// TestFusionMerge_Preserves3MemberGroup_MergeSubset verifies that
+// a fusion within a 3-member group {A, B, C} and a subset merge {A, B}
 // correctly extends the group rather than dissolving it.
 //
 //   - Group G = {A (primary), B, C}
 //   - FusionMerge sources=[A, B], group_id=G → creates D
 //   - After commit: G = {A, B, C, D(is_fused=true)}, primary=D
 //   - A, B, C must have is_group_secondary=TRUE (set by trg_group_primary_sync)
-func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
+func TestFusionMerge_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -534,7 +519,7 @@ func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 		t.Fatalf("GetRecordingGroup after fusion: %v", err)
 	}
 	if reloadedGroup == nil {
-		t.Fatal("R4-6: 3-member group was dissolved by group-mode fusion — expected it to survive")
+		t.Fatal("R4-6: 3-member group was dissolved by the fusion — expected it to survive")
 	}
 
 	// primary_activity_id must be the merged activity D.
@@ -577,22 +562,22 @@ func TestFusionMerge_GroupMode_Preserves3MemberGroup_MergeSubset(t *testing.T) {
 			t.Fatalf("R4-6: scan is_group_secondary for %s: %v", id, err)
 		}
 		if !isSecondary {
-			t.Errorf("R4-6: activity %s should have is_group_secondary=TRUE after group-mode merge", id)
+			t.Errorf("R4-6: activity %s should have is_group_secondary=TRUE after the merge", id)
 		}
 	}
 
 	t.Logf("R4-6: 3-member group %s preserved, primary=%s, members=%d — OK", groupID, mergedID, len(members))
 }
 
-// TestFusionMerge_AdHocMode_RemovesSourcesFromGroup verifies that ad-hoc fusion
-// (no group_id) removes merged sources from their recording group via trigger
+// TestLegacyFusion_RemovesSourcesFromGroup verifies that a fusion stored without
+// a group removes its sources from their recording group via trigger
 // 000313, and that a group dissolves when too few members remain.
 //
 //   - Group G = {A (primary), B, C}
-//   - FusionMerge sources=[A, B], NO group_id → creates D (ad-hoc)
+//   - Legacy result D has sources A and B
 //   - Trigger 000313 removes A and B from recording_group_members
 //   - Only C remains → group dissolves (trg_group_members_sync, <2 members)
-func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
+func TestLegacyFusion_RemovesSourcesFromGroup(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -608,33 +593,16 @@ func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
 	}
 	groupID := group.ID
 
-	// Fuse {A, B} ad-hoc (no group_id).
-	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":%q},"tags_merge":false}`,
-		actA, actB, actA,
-	)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBody))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(
-		context.WithValue(httpReq.Context(), middleware.UserIDKey, userID),
-	)
-	rr := httptest.NewRecorder()
-	h := &Handler{DB: db}
-	h.FusionMerge(rr, httpReq)
-
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge ad-hoc: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
-	}
+	seedLegacyFusion(t, db, userID, insertMinimalActivity(t, db, userID), actA, actB)
 
 	// Group must be dissolved: trigger 000313 removes A+B (2 sources),
 	// leaving only C (1 member) → trg_group_members_sync dissolves the group.
 	dissolvedGroup, err := db.GetRecordingGroup(ctx, groupID)
 	if err != nil {
-		t.Fatalf("GetRecordingGroup after ad-hoc fusion: %v", err)
+		t.Fatalf("GetRecordingGroup after legacy fusion: %v", err)
 	}
 	if dissolvedGroup != nil {
-		t.Errorf("R4-6: ad-hoc merge of {A,B} from 3-member group should dissolve the group (only C remains), but it still exists")
+		t.Errorf("R4-6: legacy fusion of {A,B} from 3-member group should dissolve the group (only C remains), but it still exists")
 	}
 
 	// A and B must no longer be in recording_group_members (trigger removed them).
@@ -650,7 +618,7 @@ func TestFusionMerge_AdHocMode_RemovesSourcesFromGroup(t *testing.T) {
 		}
 	}
 
-	t.Logf("R4-6: ad-hoc fusion of {A,B} correctly dissolved 3-member group G after sources removed — OK")
+	t.Logf("R4-6: legacy fusion of {A,B} correctly dissolved 3-member group G after sources removed — OK")
 }
 
 // ─── 409 Conflict: activity already in a different group ─────────────────────

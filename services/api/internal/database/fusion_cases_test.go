@@ -2,6 +2,7 @@ package database
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +51,25 @@ func TestFusionCasesJoin(t *testing.T) {
 	}
 	if after := f.cases(100); after.Total != 0 || len(after.Cases) != 0 || after.Cases == nil {
 		t.Fatalf("grouped pair still shown: %+v", after)
+	}
+}
+
+func TestFusionCasesReportFusionSources(t *testing.T) {
+	f := newRecordingFixture(t)
+	source, other, single := f.activity(1), f.activity(2), f.activity(3)
+	f.group(source, other)
+	result := f.activity(4)
+	insertPrimaryRuleFusion(t, f.db, f.user, result, single)
+	f.fuseKeepingMembers(FusionMembership{MergedID: result, SourceID: source, FieldKey: "gps"})
+	f.pair(single, other, 95)
+	got := map[string]int{}
+	for _, side := range f.cases(1).Cases[0].Sides {
+		for _, r := range side.Recordings {
+			got[r.ID] = r.FusionSourceCount
+		}
+	}
+	if want := map[string]int{source: 1, other: 0, single: 1}; !maps.Equal(got, want) {
+		t.Fatalf("counts = %v, want %v", got, want)
 	}
 }
 

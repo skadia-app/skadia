@@ -188,6 +188,7 @@ func TestFusionMerge_MetadataOverrideWarnings_SurfaceInResponse(t *testing.T) {
 	}
 
 	reqBody := mustJSON(FusionMergeRequest{
+		GroupID:  mergeTestGroup(t, db, userID, []string{actA, actB}),
 		Sources:  []string{actA, actB},
 		FieldMap: map[string]string{"hr": actA, "power": actB},
 	})

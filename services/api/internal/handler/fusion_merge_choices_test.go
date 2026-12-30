@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -370,6 +371,7 @@ func TestFusionMerge_GearSourceHTTP(t *testing.T) {
 				gearSource = &other
 			}
 			body := mustJSON(FusionMergeRequest{
+				GroupID:    mergeTestGroup(t, h.DB, user, []string{meta, other}),
 				Sources:    []string{meta, other},
 				FieldMap:   map[string]string{"hr": meta},
 				GearSource: gearSource,
@@ -476,9 +478,6 @@ func (tx *fusionGearEditBarrierTx) releaseEditAtMemberLock(ctx context.Context, 
 }
 
 func (tx *fusionGearEditBarrierTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.HasSuffix(sql, "FOR UPDATE OF g NOWAIT") {
-		tx.groupLockIssued = true
-	}
 	if err := tx.releaseEditAtMemberLock(ctx, sql); err != nil {
 		return nil, err
 	}
@@ -487,11 +486,8 @@ func (tx *fusionGearEditBarrierTx) Query(ctx context.Context, sql string, args .
 
 func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 	pool := fusionTestPool(t)
-	for _, tc := range []struct {
-		name                    string
-		grouped, adHocWithGroup bool
-	}{{"ad_hoc", false, false}, {"grouped", true, false}, {"ad_hoc_with_source_group", false, true}} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, withPeer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unselected peer %t", withPeer), func(t *testing.T) {
 			h := newTestHandler(t, pool)
 			user := insertTestUser(t, pool)
 			t.Cleanup(shutdown.Reset)
@@ -504,14 +500,11 @@ func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 			newGear := insertTestGearForFusion(t, h, user, "Gravel Bike")
 			assignTestPrimaryGear(t, h, user, meta, oldGear)
 			input := FusionMergeRequest{Sources: []string{meta, other}, FieldMap: map[string]string{"hr": meta}}
-			var peerID, oldGroupID string
-			if tc.grouped {
-				groupID := insertTestFusionGearGroup(t, h, user, meta, other)
-				input.GroupID = &groupID
-			} else if tc.adHocWithGroup {
-				peerID = insertMinimalActivity(t, h.DB, user)
-				oldGroupID = insertTestFusionGearGroup(t, h, user, meta, peerID)
+			members := slices.Clone(input.Sources)
+			if withPeer {
+				members = append(members, insertMinimalActivity(t, h.DB, user))
 			}
+			input.GroupID = mergeTestGroup(t, h.DB, user, members)
 			merge := func() *httptest.ResponseRecorder {
 				req := httptest.NewRequestWithContext(withUserAndAdmin(ctx, user, false),
 					http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(mustJSON(input)))
@@ -531,18 +524,16 @@ func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 					t.Fatalf("busy Fusion left unexpected activities: got %d, want %d; err=%v", count, activityCount, err)
 				}
 			}
-			if tc.adHocWithGroup {
-				// Group cleanup touches this unselected peer. It must not be
-				// omitted from the early activity lock fence.
+			if withPeer {
 				peerEdit, err := pool.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer peerEdit.Rollback(ctx) //nolint:errcheck
-				if _, err := peerEdit.Exec(ctx, `SELECT id FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`, peerID, user); err != nil {
+				if _, err := peerEdit.Exec(ctx, `SELECT id FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`, members[2], user); err != nil {
 					t.Fatal(err)
 				}
-				assertBusy("group or activity is being updated", 3)
+				assertBusy("member is being updated", 3)
 				if err := peerEdit.Rollback(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -558,9 +549,7 @@ func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 			if _, err := database.SetUserPrimaryGearTx(ctx, edit, user, newGear, []string{meta}); err != nil {
 				t.Fatalf("edit primary gear: %v", err)
 			}
-			if tc.grouped {
-				assertBusy("member is being updated", 2)
-			}
+			assertBusy("member is being updated", len(members))
 
 			var barrier *fusionGearEditBarrierTx
 			h.TxFactory = func(ctx context.Context) (pgx.Tx, error) {
@@ -592,38 +581,8 @@ func TestFusionMerge_CopiesCommittedConcurrentPrimaryGearEdit(t *testing.T) {
 					t.Fatalf("primary assignment for %s: got (%s, %s), want (%s, %s)", want.activity, gear, source, newGear, want.source)
 				}
 			}
-			if tc.adHocWithGroup {
-				var dissolved bool
-				if err := pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM recording_groups WHERE id = $1 AND user_id = $2)`, oldGroupID, user).Scan(&dissolved); err != nil || !dissolved {
-					t.Fatalf("ad-hoc Fusion did not dissolve the old two-member group: dissolved=%t err=%v", dissolved, err)
-				}
-			}
 		})
 	}
-}
-
-func insertTestFusionGearGroup(t *testing.T, h *Handler, user, meta, other string) string {
-	t.Helper()
-	var groupID string
-	if err := h.DB.Pool.QueryRow(t.Context(), `
-		INSERT INTO recording_groups (user_id, primary_activity_id)
-		VALUES ($1, $2) RETURNING id::text`,
-		user, meta,
-	).Scan(&groupID); err != nil {
-		t.Fatalf("insert recording group: %v", err)
-	}
-	if _, err := h.DB.Pool.Exec(t.Context(), `
-		INSERT INTO recording_group_members (group_id, activity_id)
-		VALUES ($1, $2), ($1, $3)`,
-		groupID, meta, other,
-	); err != nil {
-		t.Fatalf("insert group members: %v", err)
-	}
-	// Mark secondary as group secondary (matching steady-state group invariant).
-	if _, err := h.DB.Pool.Exec(t.Context(), `UPDATE activities SET is_group_secondary = true WHERE id = $1`, other); err != nil {
-		t.Fatalf("mark secondary: %v", err)
-	}
-	return groupID
 }
 
 func TestFusionMerge_GearSourceGroupRefreshesGearUsage(t *testing.T) {
@@ -651,13 +610,13 @@ func TestFusionMerge_GearSourceGroupRefreshesGearUsage(t *testing.T) {
 	assignTestPrimaryGear(t, h, user, meta, gearA)
 	assignTestPrimaryGear(t, h, user, other, gearB)
 
-	groupID := insertTestFusionGearGroup(t, h, user, meta, other)
+	groupID := mergeTestGroup(t, h.DB, user, []string{meta, other})
 
 	body := mustJSON(FusionMergeRequest{
 		Sources:    []string{meta, other},
 		FieldMap:   map[string]string{"hr": meta},
 		GearSource: &other,
-		GroupID:    &groupID,
+		GroupID:    groupID,
 	})
 	req := httptest.NewRequestWithContext(withUserAndAdmin(ctx, user, false),
 		http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body))

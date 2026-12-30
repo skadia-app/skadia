@@ -133,13 +133,24 @@ func (db *DB) GetFusionMembershipsAsSource(ctx context.Context, activityID strin
 }
 
 // CountFusionMembershipsAsSource returns how many distinct merged activities
-// reference activityID as a source. Drives the Cross-Fusion badge.
+// of the owner reference activityID as a source (fusionSourceCountSQL). Drives
+// the Cross-Fusion badge.
 func (db *DB) CountFusionMembershipsAsSource(ctx context.Context, activityID string) (int, error) {
 	var n int
 	err := db.Pool.QueryRow(ctx,
-		`SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = $1`,
+		`SELECT `+fusionSourceCountSQL+` FROM activities a WHERE a.id = $1`,
 		activityID).Scan(&n)
 	return n, err
+}
+
+// AnyUsedAsFusionSource reports whether one of these activities of the account
+// already went into a merged recording (fusionSourceCountSQL).
+func AnyUsedAsFusionSource(ctx context.Context, q Querier, userID string, activityIDs []string) (bool, error) {
+	var used bool
+	err := q.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM activities a WHERE a.id = ANY($1) AND a.user_id = $2 AND `+fusionSourceCountSQL+` > 0)`,
+		activityIDs, userID).Scan(&used)
+	return used, err
 }
 
 // GetFusionMembershipsForActivities returns every membership row whose merged_id is in

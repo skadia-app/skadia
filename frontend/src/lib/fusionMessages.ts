@@ -21,8 +21,9 @@ const WARNING_CODES = new Set([
 
 const FAILURE_CODES = new Set([
   'fusion_busy',
-  'fusion_sources_changed',
+  'fusion_group_required',
   'fusion_source_missing',
+  'fusion_source_not_member',
   'fusion_already_merged',
   'fusion_source_is_leg',
   'split_in_progress',
@@ -37,9 +38,22 @@ export function fusionWarningTexts(result: FusionMergeResponse, t: TFunction): s
   ]
 }
 
+// The group's recordings are no longer as the page shows them.
+const OUTDATED_SOURCES_CODES = new Set(['fusion_already_merged', 'fusion_source_missing', 'fusion_source_not_member'])
+
+function failureCode(error: unknown): string {
+  const code = error instanceof ApiError ? error.json?.code : undefined
+  return typeof code === 'string' ? code : ''
+}
+
+/** Whether a refused fusion shows that the sources must be loaded again. */
+export function fusionSourcesOutdated(error: unknown): boolean {
+  return OUTDATED_SOURCES_CODES.has(failureCode(error))
+}
+
 /** Why a fusion failed and what helps. */
 export function fusionFailureText(error: unknown, t: TFunction): string {
   if (workshopWriteProblem(error)?.kind === 'busy') return t('workshop.problems.busy')
-  const code = error instanceof ApiError ? error.json?.code : undefined
-  return t(`workshopOperations.fusion.failures.${typeof code === 'string' && FAILURE_CODES.has(code) ? code : 'other'}`)
+  const code = failureCode(error)
+  return t(`workshopOperations.fusion.failures.${FAILURE_CODES.has(code) ? code : 'other'}`)
 }

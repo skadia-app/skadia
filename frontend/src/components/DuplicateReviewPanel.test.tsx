@@ -55,6 +55,16 @@ describe('cards of the recording groups', () => {
     }
   })
 
+  it('offers fusing only with two recordings that are not yet part of a fusion', () => {
+    renderPanel(group('g1', member('a'), { ...member('b'), fusion_source_count: 1 }, member('result', true)))
+    expect(button('fusionQueue.merge')).toBeEnabled()
+    expect(screen.queryByText(text('fusion.tooFewSources'))).not.toBeInTheDocument()
+
+    renderPanel(group('g2', { ...member('c'), fusion_source_count: 1 }, member('d', true)))
+    expect(screen.getAllByRole('button', { name: text('fusionQueue.merge') })).toHaveLength(1)
+    expect(screen.getByText(text('fusion.tooFewSources'))).toBeInTheDocument()
+  })
+
   it('names the number of recordings once, next to the time difference', () => {
     renderPanel(group('g1', member('a'), { ...member('b'), started_at: '2026-05-31T08:05:00Z' }))
     const count = i18n.t('workshopOperations.duplicateReview.recordingCount', { count: 2 })

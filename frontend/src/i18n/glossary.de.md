@@ -43,6 +43,7 @@
 - Rundkurs (Segment-Editor): lap course = Rundkurs (Segment vom Typ „Rundkurs“), lap = Runde (einmal um den Kurs), finish = Ziel, create lap = Runde anlegen, preview of the laps = erkannte Runden.
 - Aufnahmegruppen (offene Paare): keep separate = getrennt lassen, kept separate = Getrennt gelassen, undo (eine Entscheidung) = Rückgängig (Knopf), zurücknehmen (Fließtext). merge groups = Gruppen zusammenlegen, primary recording = primäre Aufnahme. open case = offener Fall (eine Entscheidung, auch bei mehreren Paaren). overlap = Überlappung, start time difference = Zeitdifferenz, fused = fusioniert.
 - Partial overlap — Eine Strecke deckt einen Teil der anderen ab.
+- Fusionsquelle — eine Aufnahme, die in eine Fusion eingeflossen ist. Sie lässt sich nicht erneut fusionieren, das Ergebnis schon.
 - Blocked recordings — Multisport-Aktivität, zusammengeführte Aufnahme.
 - Compare recordings = Aufnahmen vergleichen, matches = Treffer, the same trip = dieselbe Tour.
 - Welche Sportart war es? — review sports = Sportart klären, keep as is = So lassen, change sport = Sportart ändern.

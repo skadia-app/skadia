@@ -9,6 +9,8 @@ export interface RecordingPreview extends ActivityPreview {
   original_file_format?: string
   is_primary: boolean
   is_fused: boolean
+  /** Missing from an API process of the previous version. */
+  fusion_source_count?: number
 }
 
 export interface RecordingOverlap {

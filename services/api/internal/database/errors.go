@@ -34,9 +34,6 @@ var (
 	// group operation of the same user holds the per-user fusion lock.
 	ErrFusionOperationInProgress = errors.New("another fusion operation is in progress for this user")
 
-	// ErrFusionSourceGroupChanged is retryable: a source joined a group before its row was locked.
-	ErrFusionSourceGroupChanged = errors.New("a source changed recording group; retry fusion")
-
 	// ErrParentComponentNotFound reports a parent component that does not exist
 	// among the components of the gear's owner.
 	ErrParentComponentNotFound = errors.New("parent component not found")

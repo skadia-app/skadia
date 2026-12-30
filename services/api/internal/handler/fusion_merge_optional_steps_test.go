@@ -23,6 +23,7 @@ type optionalStepsFixture struct {
 	h           *Handler
 	user        string
 	meta, other string
+	group       string
 }
 
 func newOptionalStepsFixture(t *testing.T) optionalStepsFixture {
@@ -32,7 +33,8 @@ func newOptionalStepsFixture(t *testing.T) optionalStepsFixture {
 	h := newTestHandler(t, pool)
 	user := insertTestUser(t, pool)
 	t.Cleanup(shutdown.Reset)
-	f := optionalStepsFixture{pool, h, user, insertMinimalActivity(t, h.DB, user), insertMinimalActivity(t, h.DB, user)}
+	f := optionalStepsFixture{pool, h, user, insertMinimalActivity(t, h.DB, user), insertMinimalActivity(t, h.DB, user), ""}
+	f.group = mergeTestGroup(t, h.DB, user, []string{f.meta, f.other})
 
 	base := time.Date(2025, 3, 4, 9, 0, 0, 0, time.UTC)
 	setFusionTestWindows(t, h.DB, base, f.meta, f.other)
@@ -71,7 +73,7 @@ func (f optionalStepsFixture) merge(ctx context.Context, tx *mockTx, change func
 		tx.Tx, err = f.pool.Begin(ctx)
 		return tx, err
 	}
-	body := FusionMergeRequest{Sources: []string{f.meta, f.other}, FieldMap: map[string]string{"hr": f.other, "gps": f.meta}}
+	body := FusionMergeRequest{GroupID: f.group, Sources: []string{f.meta, f.other}, FieldMap: map[string]string{"hr": f.other, "gps": f.meta}}
 	if change != nil {
 		change(&body)
 	}
@@ -106,7 +108,7 @@ func TestFusionMerge_OptionalStepFailureCommitsWithWarning(t *testing.T) {
 		{"session_fields", "coalesce(t.training_load_peak", 0, nil, "session fields", []string{alpha}},
 		{"gear", "insert into activity_gear_assignments", 0, nil, "gear could not be copied", []string{alpha}},
 		{"default_tags", "insert into activity_tags", 0, nil, "tags could not be copied", nil},
-		{"selected_tag_names", "set tags = s.tags", 0, tagsSource, "tags could not be copied", nil},
+		{"selected_tag_names", "set tags = coalesce", 0, tagsSource, "tags could not be copied", nil},
 		{"selected_tag_links", "insert into activity_tags", 0, tagsSource, "tags could not be copied", nil},
 		{"union_first_links", "insert into activity_tags", 0, union, "tags merge failed for 1 source(s)", []string{beta}},
 		{"union_last_links", "insert into activity_tags", 1, union, "tags merge failed for 1 source(s)", []string{alpha}},
@@ -152,7 +154,8 @@ func TestFusionMerge_OptionalStepFailureCommitsWithWarning(t *testing.T) {
 			var hidden, audits int
 			var names, links []string
 			if err := f.pool.QueryRow(ctx, `SELECT
-				(SELECT count(*) FROM activities WHERE parent_id = $1),
+				(SELECT count(DISTINCT a.id) FROM activity_fusion_memberships m JOIN activities a ON a.id=m.source_id
+ WHERE m.merged_id=$1 AND a.is_group_secondary AND a.parent_id IS NULL),
 				(SELECT count(*) FROM activity_edits WHERE activity_id = $1 AND edit_type = 'fusion_merge'),
 				(SELECT COALESCE(array_agg(n ORDER BY n), '{}') FROM activities a, unnest(a.tags) n WHERE a.id = $1),
 				(SELECT COALESCE(array_agg(t.name ORDER BY t.name), '{}') FROM activity_tags l JOIN tags t ON t.id = l.tag_id WHERE l.activity_id = $1)`,

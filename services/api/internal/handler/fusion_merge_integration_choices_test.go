@@ -45,6 +45,7 @@ func TestFusionMerge_TitleSourceFailureRollsBackTX(t *testing.T) {
 		h := &Handler{DB: db}
 		titleSrc := actB
 		reqBody := mustJSON(FusionMergeRequest{
+			GroupID:     mergeTestGroup(t, db, userID, []string{actA, actB}),
 			Sources:     []string{actA, actB},
 			FieldMap:    map[string]string{"hr": actA},
 			TitleSource: &titleSrc,

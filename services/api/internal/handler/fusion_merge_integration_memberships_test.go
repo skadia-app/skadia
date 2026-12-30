@@ -59,8 +59,8 @@ func TestFusionMembershipsAfterFuse(t *testing.T) {
 
 	// Build request: Sources=[A,B,C], FieldMap={"gps":"fuse","hr":B,"power":C}
 	reqBody := fmt.Sprintf(
-		`{"sources":[%q,%q,%q],"field_map":{"gps":"fuse","hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actC, actB, actC,
+		`{"group_id":%q,"sources":[%q,%q,%q],"field_map":{"gps":"fuse","hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB, actC}), actA, actB, actC, actB, actC,
 	)
 
 	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
@@ -241,9 +241,10 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 
 	// ── Step 1: Fuse A + B → M1 (fuse-mode GPS: both A and B contribute) ────
 
+	group := mergeTestGroup(t, db, userID, []string{actA, actB, actC})
 	reqBodyM1 := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":"fuse"},"tags_merge":false}`,
-		actA, actB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"gps":"fuse"},"tags_merge":false}`,
+		group, actA, actB,
 	)
 	httpReqM1 := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
 		strings.NewReader(reqBodyM1))
@@ -299,8 +300,8 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 	// ── Step 2: Fuse M1 + C → M2 ─────────────────────────────────────────────
 
 	reqBodyM2 := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"gps":%q,"power":%q},"tags_merge":false}`,
-		M1, actC, M1, actC,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"gps":%q,"power":%q},"tags_merge":false}`,
+		group, M1, actC, M1, actC,
 	)
 	// The background work of the first merge can still hold M1. The conflict
 	// asks the client to retry.

@@ -43,6 +43,7 @@
 - Circuito (editor dei segmenti): lap course = circuito (segmento di tipo «Giro»), lap = giro, finish = arrivo, create lap = crea giro, laps detected = giri rilevati.
 - Gruppi di registrazioni (coppie da decidere): keep separate = tieni separate, kept separate = tenute separate, undo (una decisione) = annulla. merge groups = unire i gruppi, primary recording = registrazione primaria. open case = caso aperto (una decisione, anche per più coppie). overlap = sovrapposizione, start time difference = differenza alla partenza, fused = fusa.
 - Partial overlap — Una traccia copre parte dell’altra.
+- Fusion source = registrazione già usata in una fusione. Non può essere fusa di nuovo; il risultato sì.
 - Blocked recordings — attività multisport, registrazione fusa.
 - Compare recordings = Confronta le registrazioni, matches = corrispondenze, the same trip = la stessa uscita.
 - Quale sport hai praticato? — review sports = Verifica gli sport, keep as is = Lascia così, change sport = Cambia sport.

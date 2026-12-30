@@ -8,9 +8,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
+
+// applyTestFusionSport applies a choice as a merge does: to a result that is
+// not yet a member of the recording group it was fused in.
+func applyTestFusionSport(t *testing.T, db *database.DB, userID, activityID string, selection FusionSportSelection) {
+	t.Helper()
+	group := mergeTestGroup(t, db, userID, []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)})
+	if err := pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+		_, err := applyFusionSportSelection(t.Context(), tx, db, activityID, &selection, group)
+		return err
+	}); err != nil {
+		t.Fatalf("applyFusionSportSelection: %v", err)
+	}
+}
 
 func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 	pool := fusionTestPool(t)
@@ -23,14 +38,10 @@ func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 	}
 
 	isElectric := true
-	isVirtual := true
-	if _, err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
+	applyTestFusionSport(t, db, userID, activityID, FusionSportSelection{
 		SportType:  "mountain_biking",
 		IsElectric: &isElectric,
-		IsVirtual:  &isVirtual,
-	}, nil); err != nil {
-		t.Fatalf("applyFusionSportSelection: %v", err)
-	}
+	})
 
 	var sportType string
 	var subType *string
@@ -47,12 +58,14 @@ func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 	if sportType != "cycling" || subType == nil || *subType != "mountain" {
 		t.Fatalf("tuple = %s/%v, want cycling/mountain", sportType, subType)
 	}
-	if !gotElectric || !gotVirtual || !gotHeatmap {
-		t.Fatalf("modifiers = electric %v virtual %v heatmap %v, want true/true/true", gotElectric, gotVirtual, gotHeatmap)
+	if !gotElectric || gotVirtual || gotHeatmap {
+		t.Fatalf("modifiers = electric %v virtual %v heatmap %v, want true/false/false", gotElectric, gotVirtual, gotHeatmap)
 	}
 }
 
-func TestApplyFusionSportSelectionKeepsParsedSnapshotAndClearsVirtualHeatmap(t *testing.T) {
+// The choice does not include the virtual status, so a virtual recording stays
+// virtual and off the heatmap.
+func TestApplyFusionSportSelectionKeepsParsedSnapshotAndVirtualStatus(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -68,14 +81,10 @@ func TestApplyFusionSportSelectionKeepsParsedSnapshotAndClearsVirtualHeatmap(t *
 		t.Fatalf("seed activity: %v", err)
 	}
 
-	isVirtual := false
-	if _, err := applyFusionSportSelection(ctx, db.Pool, db, activityID, &FusionSportSelection{
+	applyTestFusionSport(t, db, userID, activityID, FusionSportSelection{
 		SportType: "cycling",
 		SubType:   "mountain",
-		IsVirtual: &isVirtual,
-	}, nil); err != nil {
-		t.Fatalf("applyFusionSportSelection: %v", err)
-	}
+	})
 
 	var parsedSport string
 	var parsedSub *string
@@ -89,8 +98,8 @@ func TestApplyFusionSportSelectionKeepsParsedSnapshotAndClearsVirtualHeatmap(t *
 	if parsedSport != "cycling" || parsedSub == nil || *parsedSub != "road" {
 		t.Fatalf("parsed tuple = %s/%v, want unchanged cycling/road", parsedSport, parsedSub)
 	}
-	if gotVirtual || gotHeatmap {
-		t.Fatalf("virtual=%v heatmap=%v, want false/false", gotVirtual, gotHeatmap)
+	if !gotVirtual || !gotHeatmap {
+		t.Fatalf("virtual=%v heatmap=%v, want true/true", gotVirtual, gotHeatmap)
 	}
 }
 
@@ -98,13 +107,12 @@ func TestApplyFusionSportSelectionKeepsHeatmapExclusion(t *testing.T) {
 	pool := fusionTestPool(t)
 	ctx := t.Context()
 	db := &database.DB{Pool: pool}
-	activityID := insertMinimalActivity(t, db, insertTestUser(t, pool))
+	userID := insertTestUser(t, pool)
+	activityID := insertMinimalActivity(t, db, userID)
 	if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, activityID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyFusionSportSelection(ctx, pool, db, activityID, &FusionSportSelection{SportType: "cycling"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	applyTestFusionSport(t, db, userID, activityID, FusionSportSelection{SportType: "cycling"})
 	var virtual, excluded bool
 	if err := pool.QueryRow(ctx, `SELECT is_virtual, exclude_from_heatmap FROM activities WHERE id = $1`, activityID).Scan(&virtual, &excluded); err != nil {
 		t.Fatal(err)

@@ -87,7 +87,7 @@ func TestFusionMergedRecordingReplay(t *testing.T) {
 				}
 				return f.pool.Begin(ctx)
 			}
-			req := FusionMergeRequest{Sources: []string{a, b, c}, FieldMap: map[string]string{"gps": "fuse", "hr": a, "power": c}, FitLevel: true}
+			req := FusionMergeRequest{GroupID: mergeTestGroup(t, f.h.DB, f.userID, []string{a, b, c}), Sources: []string{a, b, c}, FieldMap: map[string]string{"gps": "fuse", "hr": a, "power": c}, FitLevel: true}
 			rr := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(withUserAndAdmin(ctx, f.userID, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(mustJSON(req)))
 			r.Header.Set("Content-Type", "application/json")

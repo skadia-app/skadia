@@ -193,7 +193,7 @@ func applyFusionTags(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) ([]
 		failed := 0
 		for _, sourceID := range p.allSourceIDs {
 			ok, err := optionalFusionStep(ctx, tx, "fusion_merge_tags_union_nonfatal", func(sp pgx.Tx) error {
-				return addFusionSourceTags(ctx, sp, p.merged.ID, sourceID, p.groupMode)
+				return addFusionSourceTags(ctx, sp, p.merged.ID, sourceID)
 			}, "merged_id", p.merged.ID, "source", sourceID)
 			if err != nil {
 				return nil, err
@@ -219,7 +219,7 @@ func applyFusionTags(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) ([]
 			return nil, nil
 		}
 		ok, err := optionalFusionStep(ctx, tx, "fusion_merge_tags_copy_nonfatal", func(sp pgx.Tx) error {
-			return copyFusionSourceTags(ctx, sp, p.merged.ID, sourceID, replaceNames, p.groupMode)
+			return copyFusionSourceTags(ctx, sp, p.merged.ID, sourceID, replaceNames)
 		}, "merged_id", p.merged.ID, "source", sourceID)
 		if err != nil {
 			return nil, err
@@ -238,55 +238,39 @@ func applyFusionTags(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) ([]
 	return warnings, nil
 }
 
-func copyFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string, replaceNames, groupMode bool) error {
-	if groupMode && replaceNames {
+func copyFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string, replaceNames bool) error {
+	if replaceNames {
 		// At this point only the system tags of the new result are linked.
 		// Rebuild the names from those links and the selected source.
-		return addFusionSourceTags(ctx, tx, mergedID, sourceID, true)
+		return addFusionSourceTags(ctx, tx, mergedID, sourceID)
 	}
-	if replaceNames {
-		if _, err := tx.Exec(ctx,
-			`UPDATE activities t SET tags = s.tags, has_edits = true
-			 FROM activities s WHERE t.id = $1 AND s.id = $2`,
-			mergedID, sourceID,
-		); err != nil {
-			return fmt.Errorf("copy tag names: %w", err)
-		}
-	}
-	_, err := linkFusionSourceTags(ctx, tx, mergedID, sourceID, groupMode)
-	return err
+	return linkFusionSourceTags(ctx, tx, mergedID, sourceID)
 }
 
-// addFusionSourceTags adds the tags of one source to those already linked. A
-// source without linked tags leaves the names as they are.
-func addFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string, groupMode bool) error {
-	hasTags, err := linkFusionSourceTags(ctx, tx, mergedID, sourceID, groupMode)
-	if err != nil || !hasTags && !groupMode {
+// addFusionSourceTags adds the tags of one source to those already linked and
+// rebuilds the names on the result.
+func addFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string) error {
+	if err := linkFusionSourceTags(ctx, tx, mergedID, sourceID); err != nil {
 		return err
 	}
 	return syncFusionTagNames(ctx, tx, mergedID)
 }
 
-// Group sport flags already have their system tags. Copying these links
-// again can change the flags when the tag names are synchronized.
-func linkFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string, groupMode bool) (hasTags bool, err error) {
+// The result already has the system tags of its sport flags. Copying those
+// links again can change the flags when the tag names are synchronized.
+func linkFusionSourceTags(ctx context.Context, tx pgx.Tx, mergedID, sourceID string) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
 		 SELECT $1, tag_id, 'merge' FROM activity_tags atg WHERE activity_id = $2
-		   AND (NOT $3 OR NOT EXISTS (SELECT FROM tags t WHERE t.id=atg.tag_id AND t.is_system
-		       AND t.system_code IN ('is_virtual','is_indoor','is_electric')))
+		   AND NOT EXISTS (SELECT FROM tags t WHERE t.id=atg.tag_id AND t.is_system
+		       AND t.system_code IN ('is_virtual','is_indoor','is_electric'))
 		 ORDER BY tag_id
 		 ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-		mergedID, sourceID, groupMode,
+		mergedID, sourceID,
 	); err != nil {
-		return false, fmt.Errorf("link tags: %w", err)
+		return fmt.Errorf("link tags: %w", err)
 	}
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM activity_tags WHERE activity_id = $1)`, sourceID,
-	).Scan(&hasTags); err != nil {
-		return false, fmt.Errorf("check source tags: %w", err)
-	}
-	return hasTags, nil
+	return nil
 }
 
 // syncFusionTagNames rebuilds the names on the activity row from its links.

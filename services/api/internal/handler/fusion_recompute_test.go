@@ -193,20 +193,35 @@ func interruptFusionCleanup(t *testing.T) func(mergedID string) {
 // anything. The queue row and what the merge itself stored are left.
 func (e *fuEnv) merge(req FusionMergeRequest) string {
 	e.t.Helper()
+	return e.interrupted(func() string { return e.startMerge(req) })
+}
+
+func (e *fuEnv) interrupted(merge func() string) string {
+	e.t.Helper()
 	interrupt := interruptFusionCleanup(e.t)
-	id := e.startMerge(req)
+	id := merge()
 	interrupt(id)
 	return id
 }
 
 func (e *fuEnv) startMerge(req FusionMergeRequest) string {
 	e.t.Helper()
+	if req.GroupID == "" {
+		req.GroupID = mergeTestGroup(e.t, e.h.DB, e.userID, req.Sources)
+	}
+	return e.startMergeBody(mustJSON(req), req.FitLevel)
+}
+
+// startMergeBody sends a request as it stands, also with fields that the
+// request type does not have. Only a merge with a file may warn.
+func (e *fuEnv) startMergeBody(body string, fitLevel bool) string {
+	e.t.Helper()
 	rr := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(withUserAndAdmin(e.ctx, e.userID, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(mustJSON(req)))
+	r := httptest.NewRequestWithContext(withUserAndAdmin(e.ctx, e.userID, false), http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	e.h.FusionMerge(rr, r)
 	var resp fusionMergeResponse
-	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || rr.Code != http.StatusCreated || len(resp.Warnings) > 0 && !req.FitLevel {
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || rr.Code != http.StatusCreated || len(resp.Warnings) > 0 && !fitLevel {
 		e.t.Fatalf("merge: %d %s", rr.Code, rr.Body)
 	}
 	return resp.ID
@@ -272,6 +287,31 @@ func (e *fuEnv) state(id string) fuState {
 // not take that for a detection without a result ("lift" stays unavailable).
 func (e *fuEnv) settled(id string) fuState {
 	e.t.Helper()
+	got := e.computed(id)
+	if n := e.srQueued(); n != 0 {
+		e.t.Errorf("%d queue rows left", n)
+	}
+	return got
+}
+
+// onlySourceChecksLeft expects no queue rows but the checks of the sources,
+// which stay members of the group, and a queue that the jobs then empty.
+func (e *fuEnv) onlySourceChecksLeft(id string) {
+	e.t.Helper()
+	if n := e.srCount(`SELECT count(*) FROM activity_derived_recompute_queue q WHERE q.user_id = $1 AND NOT (q.recheck_totals
+		AND EXISTS (SELECT FROM activity_fusion_memberships m WHERE m.merged_id = $2 AND m.source_id = q.activity_id))`, e.userID, id); n != 0 {
+		e.t.Errorf("queue rows besides the checks of the sources: %v",
+			e.srRows(`SELECT activity_id::text, attempts, last_error FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID))
+	}
+	e.due()
+	if n := e.srQueued(); n != 0 {
+		e.t.Errorf("%d queue rows left", n)
+	}
+}
+
+// computed expects every derived value of the merged activity to be there.
+func (e *fuEnv) computed(id string) fuState {
+	e.t.Helper()
 	got := e.state(id)
 	if len(got.Laps) < 4 || len(got.BestEfforts) == 0 || len(got.Efforts) < 4 || !slices.Equal(got.Places, []string{"summit|Synthetic Peak"}) {
 		e.t.Errorf("%d laps, %d best efforts, %d segment efforts, places %v", len(got.Laps), len(got.BestEfforts), len(got.Efforts), got.Places)
@@ -282,9 +322,6 @@ func (e *fuEnv) settled(id string) fuState {
 	}
 	if want := e.srRows(`SELECT '2024-05-07', round(computed_tss::numeric, 2)::float8 FROM activities WHERE id = $1`, id); !slices.Equal(got.Load, want) {
 		e.t.Errorf("load curve %v, want %v", got.Load, want)
-	}
-	if n := e.srQueued(); n != 0 {
-		e.t.Errorf("%d queue rows left", n)
 	}
 	e.repeats(id, got)
 	return got
@@ -356,7 +393,8 @@ func TestFusionRecompute_InTheMergingProcess(t *testing.T) {
 		AND rule_unavailable_sources = '{lift}'`, id); n != 1 || e.weather.calls != 1 {
 		t.Errorf("weather calls %d, %v", e.weather.calls, e.srRows(`SELECT title, time_of_day::text, intensity, rule_unavailable_sources::text FROM activities WHERE id = $1`, id))
 	}
-	e.settled(id)
+	e.computed(id)
+	e.onlySourceChecksLeft(id)
 }
 
 func (e *fuEnv) fuRule(condition, action string) {
@@ -580,9 +618,7 @@ func TestFusionRecompute_WithoutGPS(t *testing.T) {
 			if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND abs(variability_index - normalized_power_w::float8 / avg_power_w) < 0.001 AND variability_index > 1.05`, id); points == nil && n != 1 {
 				t.Errorf("power ratios of another recording: %v", e.srRows(`SELECT avg_power_w, normalized_power_w, variability_index, efficiency_factor FROM activities WHERE id = $1`, id))
 			}
-			if n := e.srQueued(); n != 0 {
-				t.Errorf("queue row left: %v", e.srRows(`SELECT attempts, last_error FROM activity_derived_recompute_queue WHERE activity_id = $1`, id))
-			}
+			e.onlySourceChecksLeft(id)
 			if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND NOT has_gps AND start_city = 'Synthetic City' AND timezone = 'Africa/Ndjamena'
 				AND rule_unavailable_sources = '{}'`, id); n != 1 {
 				t.Errorf("place, time zone or sources: %v", e.srRows(`SELECT start_city, timezone, rule_unavailable_sources::text FROM activities WHERE id = $1`, id))
@@ -606,7 +642,7 @@ func TestFusionRecompute_GroupJobDoesNotStartIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID)
-	req.GroupID, req.FitLevel = &group.ID, true
+	req.GroupID, req.FitLevel = group.ID, true
 	id := e.merge(req)
 	if n := e.srCount(`SELECT count(*) FROM activity_derived_recompute_queue WHERE activity_id = $1 AND recheck_totals AND retry_at IS NULL`, member); n != 1 {
 		t.Error("the member of the group is not checked")
@@ -759,9 +795,11 @@ func TestFusionRecompute_TrimmedMeanwhile(t *testing.T) {
 // A merged activity is merged again before it is computed. It counts nowhere.
 func TestFusionRecompute_MergedAgain(t *testing.T) {
 	e := newFUEnv(t)
-	inner := e.merge(e.request())
+	req := e.request()
 	other := e.source(fuBody())
-	outer := e.merge(FusionMergeRequest{Sources: []string{inner, other}, FieldMap: map[string]string{"gps": inner, "power": inner, "cadence": inner, "gct": inner, "hr": other}})
+	req.GroupID = mergeTestGroup(t, e.h.DB, e.userID, append(slices.Clone(req.Sources), other))
+	inner := e.merge(req)
+	outer := e.merge(FusionMergeRequest{GroupID: req.GroupID, Sources: []string{inner, other}, FieldMap: map[string]string{"gps": inner, "power": inner, "cadence": inner, "gct": inner, "hr": other}})
 	e.due()
 	if n := e.srCount(`SELECT count(*) FROM heatmap_lines WHERE user_id = $1 AND activity_id <> $2`, e.userID, outer); n != 0 {
 		t.Errorf("%d activities below the merged one in the heatmap", n)
@@ -825,6 +863,20 @@ func TestFusionRecompute_VirtualKeepsTimeZone(t *testing.T) {
 	}
 }
 
+// The sport of a new result counts as chosen: a rule that sets a sport leaves it
+// alone, one that only sets an add-on still applies.
+func TestFusionRecompute_RulesOnTheChosenSport(t *testing.T) {
+	e := newFUEnv(t)
+	running := `{"field":"sport_type","op":"eq","value":"running"}`
+	e.fuRule(running, `{"action":"set_sport_type","params":{"sport_type":"hiking"}}`)
+	e.fuRule(running, `{"action":"set_indoor","params":{"indoor":true}}`)
+	id := e.merge(e.request())
+	e.finish(id)
+	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND sport_type = 'running' AND sport_type_is_manual AND is_indoor`, id); n != 1 {
+		t.Errorf("sport of the result: %v", e.srRows(`SELECT sport_type, sub_type, sport_type_is_manual, is_indoor FROM activities WHERE id = $1`, id))
+	}
+}
+
 // A rule of the merge changes what the recompute depends on. The new request is
 // not ended with the one the process has computed.
 func TestFusionRecompute_RuleChangesInputs(t *testing.T) {
@@ -838,6 +890,12 @@ func TestFusionRecompute_RuleChangesInputs(t *testing.T) {
 				e := newFUEnv(t)
 				e.fuRule(`{"field":"sport_type","op":"eq","value":"running"}`, tc.action)
 				id := e.merge(e.request())
+				// A result of an older merge without a recording group could
+				// have a sport that was not stored as chosen, which a rule may
+				// replace. Set this result up as one of those.
+				if name == "sport" {
+					e.exec(`UPDATE activities SET sport_type_is_manual = false WHERE id = $1`, id)
+				}
 				if failed {
 					e.finishFailing(id, "INSERT INTO activity_detected_laps")
 				} else {

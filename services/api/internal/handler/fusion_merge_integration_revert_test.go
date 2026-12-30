@@ -2,11 +2,9 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -89,27 +87,10 @@ func TestFusionMerge_RevertFusion_DeletesStreams(t *testing.T) {
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
 
-	// Mark sources as fusion children (V1: hide via parent_id).
-	for _, id := range []string{targetID, sourceID} {
-		if _, err := tx.Exec(ctx,
-			`UPDATE activities SET parent_id = $2 WHERE id = $1`,
-			id, mergedAct.ID,
-		); err != nil {
-			tx.Rollback(ctx) //nolint:errcheck
-			t.Fatalf("mark source as fusion child: %v", err)
-		}
-	}
-
-	// Seed memberships so RevertFusion recognises the activity as a fusion result.
-	memberships := []database.FusionMembership{
-		{MergedID: mergedAct.ID, SourceID: targetID, FieldKey: "hr", UserID: userID},
-		{MergedID: mergedAct.ID, SourceID: sourceID, FieldKey: "power", UserID: userID},
-	}
-	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
+	if err := legacyFusionLinks(t, tx, userID, mergedAct.ID, hrAndPowerFields([]string{targetID, sourceID}), []string{targetID, sourceID}); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
-		t.Fatalf("InsertFusionMemberships: %v", err)
+		t.Fatal(err)
 	}
-
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit merged activity: %v", err)
 	}
@@ -172,6 +153,8 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	targetID := insertMinimalActivity(t, db, userID)
 	sourceID := insertMinimalActivity(t, db, userID)
+	// No field comes from this recording, like one that only extends the track.
+	extraID := insertMinimalActivity(t, db, userID)
 
 	base := time.Now().UTC().Truncate(time.Second)
 	insertStreams(t, db, targetID, []model.StreamPoint{
@@ -219,27 +202,11 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
 
-	// Mark sources as fusion children (V1-style: hide via parent_id).
-	for _, sid := range []string{targetID, sourceID} {
-		if _, err := tx.Exec(ctx,
-			`UPDATE activities SET parent_id = $2 WHERE id = $1`,
-			sid, mergedAct.ID,
-		); err != nil {
-			tx.Rollback(ctx) //nolint:errcheck
-			t.Fatalf("mark source as fusion child (%s): %v", sid, err)
-		}
-	}
-
-	// Write memberships — sole source-of-truth after dual-write removal.
-	memberships := []database.FusionMembership{
-		{MergedID: mergedAct.ID, SourceID: targetID, FieldKey: "hr", UserID: userID},
-		{MergedID: mergedAct.ID, SourceID: sourceID, FieldKey: "power", UserID: userID},
-	}
-	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
+	sources := []string{targetID, sourceID, extraID}
+	if err := legacyFusionLinks(t, tx, userID, mergedAct.ID, hrAndPowerFields(sources), sources); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
-		t.Fatalf("InsertFusionMemberships: %v", err)
+		t.Fatal(err)
 	}
-
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit seed tx: %v", err)
 	}
@@ -255,9 +222,15 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 		t.Fatalf("expected ≥2 memberships before revert, got %d — seed broken", beforeCount)
 	}
 	t.Logf("Memberships before RevertFusion: %d", beforeCount)
+	var unnamed string
+	if err := pool.QueryRow(ctx,
+		`SELECT field_key FROM activity_fusion_memberships WHERE merged_id = $1 AND source_id = $2`, mergedAct.ID, extraID,
+	).Scan(&unnamed); err != nil || unnamed != "_" {
+		t.Fatalf("entry of the source without a field = %q, %v, want _", unnamed, err)
+	}
 
 	// Pre-condition: sources are hidden via parent_id.
-	for _, sid := range []string{targetID, sourceID} {
+	for _, sid := range sources {
 		var parentID *string
 		if err := pool.QueryRow(ctx,
 			`SELECT parent_id FROM activities WHERE id = $1`, sid,
@@ -312,7 +285,7 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 	}
 
 	// Post-condition: source activities still exist with parent_id = NULL (restored).
-	for _, sid := range []string{targetID, sourceID} {
+	for _, sid := range sources {
 		var parentID *string
 		if err := pool.QueryRow(ctx,
 			`SELECT parent_id FROM activities WHERE id = $1`, sid,
@@ -346,44 +319,9 @@ func TestRevertFusionWrongUser(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userA)
 	actB := insertMinimalActivity(t, db, userA)
 
-	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
-	setFusionTestWindows(t, db, base, actA, actB)
-	lat, lng := new(47.5), new(11.5)
-	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
-	})
-	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
-	})
-
-	// User A fuses A+B → M.
 	h := &Handler{DB: db}
-	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
-	)
-	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBodyStr))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userA))
-	rr := httptest.NewRecorder()
-	h.FusionMerge(rr, httpReq)
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge as userA: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
-	}
-	var mergeResp struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(rr.Body).Decode(&mergeResp); err != nil {
-		t.Fatalf("decode merge response: %v", err)
-	}
-	mergedID := mergeResp.ID
-	if mergedID == "" {
-		t.Fatal("merge response did not include an id")
-	}
-	t.Logf("userA: A+B → M=%s", mergedID)
+	mergedID := insertMinimalActivity(t, db, userA)
+	seedLegacyFusion(t, db, userA, mergedID, actA, actB)
 
 	// Sanity: merged activity belongs to userA.
 	var ownerID string

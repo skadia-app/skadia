@@ -384,8 +384,8 @@ func TestSetRecordingGroupPrimaryRefreshesChildOnlyGear(t *testing.T) {
 			}
 
 			if tc.fusionSource {
-				// Group-mode fusion leaves membership provenance in place when
-				// a source is later selected as the visible primary again.
+				// A fusion keeps its sources in the group, and its membership
+				// entry stays when a source is chosen as the visible primary again.
 				tx, err := db.Pool.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)

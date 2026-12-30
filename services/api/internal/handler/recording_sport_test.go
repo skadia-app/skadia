@@ -218,7 +218,7 @@ func TestSportChangeNewChoiceDuringFileWrite(t *testing.T) {
 }
 
 func TestFusionSportChoiceMovingTime(t *testing.T) {
-	for _, name := range []string{"group", "standalone", "same threshold", "different sports"} {
+	for _, name := range []string{"group", "same threshold", "different sports"} {
 		t.Run(name, func(t *testing.T) {
 			e := newFUEnv(t)
 			req := e.request()
@@ -232,13 +232,6 @@ func TestFusionSportChoiceMovingTime(t *testing.T) {
 			}
 			if name == "same threshold" {
 				req.Sport = &FusionSportSelection{SportType: "walking", IsIndoor: new(true)}
-			}
-			if name == "group" {
-				g, err := e.h.DB.CreateRecordingGroup(e.ctx, e.userID, req.Sources, req.Sources[0], "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				req.GroupID = &g.ID
 			}
 			id := e.merge(req)
 			var moving int

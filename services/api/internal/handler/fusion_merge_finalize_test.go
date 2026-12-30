@@ -32,7 +32,7 @@ func TestFusionMerge_AuditFailureRollsBackResult(t *testing.T) {
 		tx.Tx, err = pool.Begin(ctx)
 		return tx, err
 	}
-	body := mustJSON(FusionMergeRequest{Sources: []string{a, b}, FieldMap: map[string]string{"hr": b}})
+	body := mustJSON(FusionMergeRequest{GroupID: mergeTestGroup(t, h.DB, user, []string{a, b}), Sources: []string{a, b}, FieldMap: map[string]string{"hr": b}})
 	req := httptest.NewRequestWithContext(withUserAndAdmin(ctx, user, false),
 		http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(body))
 	rr := httptest.NewRecorder()

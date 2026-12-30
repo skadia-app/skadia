@@ -18,6 +18,7 @@ type RecordingPreview struct {
 	OriginalFileFormat  *string `json:"original_file_format,omitempty"`
 	IsPrimary           bool    `json:"is_primary"`
 	IsFused             bool    `json:"is_fused"`
+	FusionSourceCount   int     `json:"fusion_source_count"`
 }
 
 // Only the intersection of the owner's groups and activities is visible,
@@ -58,7 +59,7 @@ var recordingPreviewsSQL = `
 	       s.is_primary, EXISTS (
 	           SELECT FROM activity_fusion_memberships f
 	           WHERE f.user_id = a.user_id AND f.merged_id = a.id
-	       ), s.group_id
+	       ), ` + fusionSourceCountSQL + `, s.group_id
 	FROM selected s
 	JOIN activities a ON a.id = s.activity_id AND a.user_id = $1
 	` + deviceNameJoin + ` AND rd.user_id = a.user_id
@@ -85,7 +86,7 @@ func recordingPreviews(ctx context.Context, tx pgx.Tx, userID string, groups, si
 		var p RecordingPreview
 		var groupID *string
 		dest := append(activityPreviewDest(&p.ActivityPreview), &p.SourceDevice, &p.Source,
-			&p.RecordingDeviceName, &p.OriginalFileFormat, &p.IsPrimary, &p.IsFused, &groupID)
+			&p.RecordingDeviceName, &p.OriginalFileFormat, &p.IsPrimary, &p.IsFused, &p.FusionSourceCount, &groupID)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan recording preview: %w", err)
 		}

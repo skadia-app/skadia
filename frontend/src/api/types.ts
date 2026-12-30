@@ -1397,12 +1397,11 @@ export interface FusionMergeRequest {
     sub_type?: string
     is_electric?: boolean
     is_indoor?: boolean
-    is_virtual?: boolean
   }
   title_source?: string
   tags_merge: boolean
   tags_source?: string // if set and !tags_merge: take tags from this source only
   gear_source?: string
   fit_level: boolean
-  group_id?: string
+  group_id: string
 }

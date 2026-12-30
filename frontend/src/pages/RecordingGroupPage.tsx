@@ -6,10 +6,11 @@ import { createPortal, flushSync } from 'react-dom'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { fusableRecordings } from '@/lib/fusableRecordings'
 import { ApiError } from '@/api/client'
 import { fetchRecordingGroup, setGroupPrimary, setGroupPrimaryAuto } from '@/api/recordingGroups'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
-import type { RecordingGroup, RecordingGroupPrimaryChoice } from '@/api/types'
+import type { RecordingGroup, RecordingGroupMember, RecordingGroupPrimaryChoice } from '@/api/types'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { recordingGroupErrorText } from '@/lib/recordingGroupError'
 import { SourcesProvider, type SourceInfo } from '@/components/comparison/SourcesContext'
@@ -190,6 +191,33 @@ function SourceCard({
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
+
+// The button, or why the group has nothing to fuse.
+function FuseAction({
+  members,
+  disabled,
+  onFuse,
+}: {
+  members: RecordingGroupMember[]
+  disabled: boolean
+  onFuse: () => void
+}) {
+  const { t } = useTranslation()
+  if (!fusableRecordings(members).length)
+    return (
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('workshopOperations.fusion.tooFewSources')}</p>
+    )
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onFuse}
+      className="bg-accent-DEFAULT hover:bg-accent-600 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {t('workshopOperations.fusion.title')}
+    </button>
+  )
+}
 
 export default function RecordingGroupPage() {
   const { t, i18n } = useTranslation()
@@ -460,14 +488,7 @@ export default function RecordingGroupPage() {
 
         {/* Actions */}
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          {/* Fuse button (left, primary orange) */}
-          <button
-            disabled={sport.saving}
-            onClick={() => navigate(sport.editorUrl())}
-            className="bg-accent-DEFAULT hover:bg-accent-600 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {t('workshopOperations.fusion.title')}
-          </button>
+          <FuseAction members={group.members} disabled={sport.saving} onFuse={() => navigate(sport.editorUrl())} />
 
           {/* Dissolve group button (right, red outline) */}
           <button

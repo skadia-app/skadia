@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -57,8 +56,8 @@ func TestFusionMergeConcurrentSameUser(t *testing.T) {
 
 	// Build the request body: FusionMerge with sources=[A, B].
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
+		`{"group_id":%q,"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB}), actA, actB, actA, actB,
 	)
 
 	type result struct {
@@ -188,8 +187,8 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 
 	// Request body: all sources are equal (no target URL param).
 	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actC, actA, actC,
+		`{"group_id":%q,"sources":[%q,%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		mergeTestGroup(t, db, userID, []string{actA, actB, actC}), actA, actB, actC, actA, actC,
 	)
 
 	type result struct {
@@ -287,6 +286,10 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 // the lock acquisition that caused the second concurrent request to see non-empty
 // memberships and then fail on DeleteActivity (already deleted by the first).
 func TestRevertFusionConcurrentSameUser(t *testing.T) {
+	forBothFusionKinds(t, testRevertFusionConcurrentSameUser)
+}
+
+func testRevertFusionConcurrentSameUser(t *testing.T, grouped bool) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -295,46 +298,8 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userID)
 	actB := insertMinimalActivity(t, db, userID)
 
-	base := time.Date(2024, 11, 1, 9, 0, 0, 0, time.UTC)
-	setFusionTestWindows(t, db, base, actA, actB)
-	lat, lng := new(47.6), new(11.6)
-	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(135))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
-	})
-	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(215))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(220))},
-	})
-
-	// Fuse A + B → merged M.
 	h := &Handler{DB: db}
-	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
-	)
-	mergeReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBodyStr))
-	mergeReq.Header.Set("Content-Type", "application/json")
-	mergeReq = mergeReq.WithContext(
-		context.WithValue(mergeReq.Context(), middleware.UserIDKey, userID),
-	)
-	mergeRR := httptest.NewRecorder()
-	h.FusionMerge(mergeRR, mergeReq)
-	if mergeRR.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", mergeRR.Code, mergeRR.Body.String())
-	}
-	var mergeResp struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(mergeRR.Body).Decode(&mergeResp); err != nil {
-		t.Fatalf("decode merge response: %v", err)
-	}
-	mergedID := mergeResp.ID
-	if mergedID == "" {
-		t.Fatal("merge response did not include an id")
-	}
-	t.Logf("Fused A+B → M=%s", mergedID)
+	mergedID, group := fuseForRevert(t, h, userID, grouped, actA, actB)
 
 	// Build identical revert requests.
 	buildRevertReq := func() *http.Request {
@@ -435,6 +400,9 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 		}
 	}
 
+	if grouped {
+		expectPlainGroup(t, pool, group, actA, actB)
+	}
 	t.Logf("Concurrent RevertFusion: codes=%v, merged deleted, sources intact — OK", codes)
 }
 
@@ -442,6 +410,10 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 // that RevertFusion returns 409 Conflict and leaves DB state untouched when
 // another fusion operation holds the per-user advisory lock.
 func TestRevertFusionReturnsConflictWhenFusionLockHeld(t *testing.T) {
+	forBothFusionKinds(t, testRevertFusionReturnsConflictWhenFusionLockHeld)
+}
+
+func testRevertFusionReturnsConflictWhenFusionLockHeld(t *testing.T, grouped bool) {
 	pool := fusionTestPool(t)
 	ctx := context.Background()
 	db := &database.DB{Pool: pool}
@@ -450,37 +422,8 @@ func TestRevertFusionReturnsConflictWhenFusionLockHeld(t *testing.T) {
 	actA := insertMinimalActivity(t, db, userID)
 	actB := insertMinimalActivity(t, db, userID)
 
-	base := time.Date(2024, 11, 2, 9, 0, 0, 0, time.UTC)
-	setFusionTestWindows(t, db, base, actA, actB)
-	lat, lng := new(47.6), new(11.6)
-	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(135))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
-	})
-	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(215))},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(220))},
-	})
-
 	h := &Handler{DB: db}
-	reqBodyStr := fmt.Sprintf(
-		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
-		actA, actB, actA, actB,
-	)
-	mergeReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(reqBodyStr))
-	mergeReq = mergeReq.WithContext(context.WithValue(mergeReq.Context(), middleware.UserIDKey, userID))
-	mergeRR := httptest.NewRecorder()
-	h.FusionMerge(mergeRR, mergeReq)
-	if mergeRR.Code != http.StatusCreated {
-		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", mergeRR.Code, mergeRR.Body.String())
-	}
-	var mergeResp struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(mergeRR.Body).Decode(&mergeResp); err != nil {
-		t.Fatalf("decode merge response: %v", err)
-	}
-	mergedID := mergeResp.ID
+	mergedID, _ := fuseForRevert(t, h, userID, grouped, actA, actB)
 
 	// Hold the per-user fusion advisory lock on a dedicated session connection.
 	lockConn, err := pool.Acquire(ctx)
