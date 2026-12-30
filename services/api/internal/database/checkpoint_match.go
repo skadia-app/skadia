@@ -44,17 +44,9 @@ func MatchCheckpointSequenceV1(samples []CheckpointActivitySample, controls []mo
 	if len(samples) < 2 {
 		return nil, nil
 	}
-	if err := ValidateCheckpointControls(controls, true); err != nil {
+	effective, err := checkpointControlGeometries(controls, true)
+	if err != nil {
 		return nil, err
-	}
-
-	effective := make([]checkpointEffectiveGeometry, len(controls))
-	for i, control := range controls {
-		geom, err := validateCheckpointControlGeometry(control)
-		if err != nil {
-			return nil, err
-		}
-		effective[i] = geom
 	}
 
 	var attempts []CheckpointAttempt

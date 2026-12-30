@@ -332,36 +332,27 @@ func rebuildCheckpointCourseProjectionTx(ctx context.Context, tx pgx.Tx, segment
 }
 
 func ValidateCheckpointControls(controls []model.CheckpointControl, rankable bool) error {
+	_, err := checkpointControlGeometries(controls, rankable)
+	return err
+}
+
+func checkpointControlGeometries(controls []model.CheckpointControl, rankable bool) ([]checkpointEffectiveGeometry, error) {
 	if rankable && len(controls) < 2 {
-		return fmt.Errorf("%w: rankable checkpoint course requires at least start and finish controls", ErrSegmentValidation)
+		return nil, fmt.Errorf("%w: rankable checkpoint course requires at least start and finish controls", ErrSegmentValidation)
 	}
 	if len(controls) == 0 {
-		return fmt.Errorf("%w: checkpoint controls are required", ErrSegmentValidation)
+		return nil, fmt.Errorf("%w: checkpoint controls are required", ErrSegmentValidation)
 	}
 
 	effective := make([]checkpointEffectiveGeometry, len(controls))
 	for i, control := range controls {
-		if control.SequenceIndex != i {
-			return fmt.Errorf("%w: sequence_index %d must equal position %d", ErrSegmentValidation, control.SequenceIndex, i)
-		}
-		if rankable && !control.Required {
-			return fmt.Errorf("%w: checkpoint control %d must be required", ErrSegmentValidation, i)
-		}
-		if i == 0 {
-			if control.Role != model.CheckpointControlStart {
-				return fmt.Errorf("%w: first control must be start", ErrSegmentValidation)
-			}
-		} else if i == len(controls)-1 {
-			if control.Role != model.CheckpointControlFinish {
-				return fmt.Errorf("%w: last control must be finish", ErrSegmentValidation)
-			}
-		} else if control.Role != model.CheckpointControlCheckpoint {
-			return fmt.Errorf("%w: intermediate controls must be checkpoint", ErrSegmentValidation)
+		if err := validateCheckpointPosition(control, i, len(controls)-1, rankable); err != nil {
+			return nil, err
 		}
 
 		geom, err := validateCheckpointControlGeometry(control)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		effective[i] = geom
 	}
@@ -370,12 +361,33 @@ func ValidateCheckpointControls(controls []model.CheckpointControl, rankable boo
 		for i := range effective {
 			for j := i + 1; j < len(effective); j++ {
 				if effective[i].kind == "circle" && effective[j].kind == "circle" && checkpointEffectiveGeometriesOverlap(effective[i], effective[j]) {
-					return fmt.Errorf("%w: required checkpoint controls %d and %d overlap", ErrSegmentValidation, i, j)
+					return nil, fmt.Errorf("%w: required checkpoint controls %d and %d overlap", ErrSegmentValidation, i, j)
 				}
 			}
 		}
 	}
 
+	return effective, nil
+}
+
+func validateCheckpointPosition(control model.CheckpointControl, i, last int, rankable bool) error {
+	if control.SequenceIndex != i {
+		return fmt.Errorf("%w: sequence_index %d must equal position %d", ErrSegmentValidation, control.SequenceIndex, i)
+	}
+	if rankable && !control.Required {
+		return fmt.Errorf("%w: checkpoint control %d must be required", ErrSegmentValidation, i)
+	}
+	if i == 0 {
+		if control.Role != model.CheckpointControlStart {
+			return fmt.Errorf("%w: first control must be start", ErrSegmentValidation)
+		}
+	} else if i == last {
+		if control.Role != model.CheckpointControlFinish {
+			return fmt.Errorf("%w: last control must be finish", ErrSegmentValidation)
+		}
+	} else if control.Role != model.CheckpointControlCheckpoint {
+		return fmt.Errorf("%w: intermediate controls must be checkpoint", ErrSegmentValidation)
+	}
 	return nil
 }
 
@@ -746,43 +758,52 @@ func checkpointBounds(area checkpointEffectiveGeometry) checkpointBBox {
 			maxLat: area.lat + delta,
 		}
 	}
-	vertices := checkpointAreaVertices(area)
-	bounds := checkpointBBox{
-		minLng: vertices[0][0],
-		maxLng: vertices[0][0],
-		minLat: vertices[0][1],
-		maxLat: vertices[0][1],
+	prepared, _ := prepareCheckpointArea(context.Background(), area)
+	return prepared.bounds
+}
+
+type checkpointArea struct {
+	polygons [][][][]float64
+	bounds   checkpointBBox
+}
+
+func prepareCheckpointArea(ctx context.Context, g checkpointEffectiveGeometry) (checkpointArea, error) {
+	area := checkpointArea{polygons: g.multiPoly}
+	if g.kind == "polygon" {
+		area.polygons = [][][][]float64{g.polygon}
 	}
-	for _, point := range vertices[1:] {
-		if point[0] < bounds.minLng {
-			bounds.minLng = point[0]
-		}
-		if point[0] > bounds.maxLng {
-			bounds.maxLng = point[0]
-		}
-		if point[1] < bounds.minLat {
-			bounds.minLat = point[1]
-		}
-		if point[1] > bounds.maxLat {
-			bounds.maxLat = point[1]
+	for i, poly := range area.polygons {
+		for j, ring := range poly {
+			for k, v := range ring {
+				if k%256 == 0 && ctx.Err() != nil {
+					return checkpointArea{}, ctx.Err()
+				}
+				if i == 0 && j == 0 && k == 0 {
+					area.bounds = checkpointBBox{v[0], v[1], v[0], v[1]}
+				}
+				b := &area.bounds
+				b.minLng, b.maxLng = min(b.minLng, v[0]), max(b.maxLng, v[0])
+				b.minLat, b.maxLat = min(b.minLat, v[1]), max(b.maxLat, v[1])
+			}
 		}
 	}
-	return bounds
+	return area, nil
 }
 
 func checkpointBoundsOverlap(a, b checkpointBBox) bool {
 	return a.minLng <= b.maxLng && a.maxLng >= b.minLng && a.minLat <= b.maxLat && a.maxLat >= b.minLat
 }
 
+const checkpointEarthRadiusM = 6_371_000.0
+
 func checkpointDistanceM(lat1, lng1, lat2, lng2 float64) float64 {
-	const earthRadiusM = 6_371_000.0
 	dLat := checkpointRadians(lat2 - lat1)
 	dLng := checkpointRadians(lng2 - lng1)
 	lat1Rad := checkpointRadians(lat1)
 	lat2Rad := checkpointRadians(lat2)
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(lat1Rad)*math.Cos(lat2Rad)*math.Sin(dLng/2)*math.Sin(dLng/2)
-	return earthRadiusM * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
+	return checkpointEarthRadiusM * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
 func checkpointRadians(deg float64) float64 {
