@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -432,7 +431,7 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 // SimulateSavedRulesWithOptions simulates saved rules for manual preview with
 // explicit ApplyOptions (e.g. OverrideTagRemovals for manual re-run previews).
 func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int, opts ApplyOptions) (map[string]any, error) {
-	result := map[string]any{}
+	var result map[string]any
 	templateOptions, err := templatePreferences(ctx, db, userID)
 	if err != nil {
 		return nil, err
@@ -450,6 +449,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if compare {
 				return ErrGearCompare
 			}
+			result = map[string]any{}
 			return simulateGear(ctx, tx, candidates[0], offset, limit, result)
 		}
 		blocked := map[string]string{}
@@ -473,203 +473,115 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				}
 			}
 		}
-		lookup, err := loadStateLookup(ctx, tx, userID)
-		if err != nil {
+		simulation := savedRuleSimulation{active: active, blocked: blocked, compare: compare}
+		if err := simulation.loadActivities(ctx, db, tx, userID, proposals, opts); err != nil {
 			return err
 		}
-		userTags := lookup.tags
-		ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, opts.Filter, PreviewLimit)
-		if err != nil {
-			return err
-		}
-		guardsByActivity := make(map[string]*RuleEvalState, len(ids))
-		for _, id := range ids {
-			guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
-		}
-		if len(ids) > 0 {
-			if err := loadComparisonDetails(ctx, tx, userID, ids, active, proposals, guardsByActivity); err != nil {
-				return err
-			}
-			assignRows, err := tx.Query(ctx, `
-				SELECT at.activity_id::text, lower(at.tag_id::text), at.assigned_by
-				FROM activity_tags at
-				JOIN activities a ON a.id = at.activity_id
-				WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`,
-				userID, ids)
-			if err != nil {
-				return err
-			}
-			for assignRows.Next() {
-				var actID, tagID, assignedBy string
-				if err := assignRows.Scan(&actID, &tagID, &assignedBy); err != nil {
-					assignRows.Close()
-					return err
-				}
-				guards := guardsByActivity[actID]
-				if guards.assigned == nil {
-					guards.assigned = map[string]string{}
-				}
-				guards.assigned[tagID] = assignedBy
-			}
-			if err := assignRows.Err(); err != nil {
-				return err
-			}
-		}
-		inputs := make(map[string]map[string]any, len(ids))
-		var newOnly []string
-		var specs []rules.GeofenceTrackSpec
-		if compare {
-			specs, newOnly = comparisonGeofences(active)
-		} else {
-			specs = collectTrackGeofences(active)
-		}
-		for chunk := range slices.Chunk(ids, ruleBatchSize) {
-			batch, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
-			if err != nil {
-				return err
-			}
-			if len(batch) != len(chunk) {
-				return database.ErrNotFound
-			}
-			if err := injectTrackSpecs(ctx, tx, chunk, batch, specs); err != nil {
-				return err
-			}
-			for id, input := range batch {
-				guardsByActivity[id].sportManual, _ = input["sport_type_is_manual"].(bool)
-			}
-			maps.Copy(inputs, batch)
-		}
-		var oldEfforts map[string][]map[string]any
-		var removed map[string][]string
-		if !opts.OverrideTagRemovals {
-			removed, err = db.PreviewTagRemovals(ctx, tx, userID, ids)
-			if err != nil {
-				return err
-			}
-		}
-		var tagNamesByLowerID map[string]string
-		if compare {
-			if slices.ContainsFunc(active, func(r model.AutomationRule) bool {
-				return slices.ContainsFunc(rules.ActiveConditions(r), func(c rules.Condition) bool {
-					return c.Field == "has_segment_effort" || c.Field == "segment_effort_rank" || c.Field == "segment_effort_time_s"
-				})
-			}) {
-				oldEfforts, err = database.LegacyRuleEfforts(ctx, tx, userID, ids)
-				if err != nil {
-					return err
-				}
-			}
-			tagNamesByLowerID = buildTagNamesByLowerID(userTags)
-		}
-		matches := []map[string]any{}
-		diff := comparison{Items: []changeItem{}}
-		count := 0
-		suppressedTagRemovalsTotal := 0
-		suppressedTagRemovalActivitiesTotal := 0
-		for _, id := range ids {
-			input := inputs[id]
-			guards := guardsByActivity[id]
-			guards.templateOptions = templateOptions
-			guards.removed = removed[id]
-			var oldGuards *RuleEvalState
-			oldInput := input
-			if compare {
-				oldGuards = guards.fork(input)
-				oldInput = legacyProjection(input, newOnly)
-				if oldEfforts != nil {
-					oldInput["segment_efforts"] = oldEfforts[id]
-				}
-			}
-			newGuards := guards.fork(input)
-			var hits []map[string]any
-			visible := count >= offset && len(matches) < limit
-			reported := false
-			stopped, oldStopped := false, false
-			actHadSuppressedRemoval := false
-			for _, r := range active {
-				d := rules.Decide(r, newGuards.values, false)
-				if reason := blocked[r.ID]; reason != "" {
-					d = rules.Decision{Status: "skipped", Reason: reason, BranchIndex: -1}
-				}
-				if stopped {
-					d = rules.Decision{Status: "no_match", BranchIndex: -1, Reason: "stop_on_match"}
-				}
-				var newState previewState
-				if compare || d.Status == "matched" || (d.Status == "no_match" && r.IsSystem) {
-					var renderedInput map[string]any
-					if slices.ContainsFunc(d.Actions, func(a rules.Action) bool {
-						switch a.Action {
-						case "set_name", "prepend_title", "append_title", "set_description":
-							return true
-						}
-						return false
-					}) {
-						renderedInput = rules.BuildTemplateContext(r.TriggerEvent, newGuards.values)
-					}
-					newState = newGuards.state(r, d, renderedInput)
-				}
-
-				if compare {
-					before := rules.LegacyDecisionWithTagNames(r, oldInput, tagNamesByLowerID)
-					if oldStopped {
-						before = rules.Decision{Status: "no_match", BranchIndex: -1, Reason: "stop_on_match"}
-					}
-					if before.Status == "matched" && r.StopOnMatch {
-						oldStopped = true
-					}
-					diff.record(id, r.ID, oldGuards.state(r, before, oldInput), newState, uncertainEfforts(r, oldInput), offset, limit)
-				}
-				for _, effect := range newState.Effects {
-					if !newState.includesInSummary(effect) {
-						continue
-					}
-					reported = true
-					if effect.Reason == "removed_by_user" {
-						suppressedTagRemovalsTotal++
-						actHadSuppressedRemoval = true
-					}
-					if visible {
-						hits = append(hits, effect.hit(r.Name, userTags))
-					}
-				}
-				if d.Status == "matched" && r.StopOnMatch {
-					stopped = true
-				}
-			}
-			if actHadSuppressedRemoval {
-				suppressedTagRemovalActivitiesTotal++
-			}
-			if !reported {
-				continue
-			}
-			count++
-			if !visible {
-				continue
-			}
-			title, _ := input["title"].(string)
-			sport, _ := input["sport_type"].(string)
-			if title == "" {
-				title = sport
-				if city, ok := input["start_city"].(string); ok && city != "" {
-					title += " – " + city
-				}
-			}
-			started, _ := input["started_at"].(time.Time)
-			matches = append(matches, map[string]any{"activity_id": id, "activity_title": title, "rules": hits, "started_at": started.Format("2006-01-02"), "sport_type": sport, "distance_m": rules.ToFloat(input["distance_m"])})
-		}
-		result["matches"], result["total_matches"], result["truncated"] = matches, count, count-offset > limit
-		result["scanned_activities"], result["total_activities"], result["scan_capped"] = len(ids), total, len(ids) < total
-		result["suppressed_tag_removals_total"] = suppressedTagRemovalsTotal
-		result["suppressed_tag_removal_activities_total"] = suppressedTagRemovalActivitiesTotal
-		if compare {
-			result["comparison"] = diff
-		}
+		result = simulation.summarize(templateOptions, offset, limit)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// loadActivities prepares the activity snapshot used by both simulations. It
+// runs inside the caller's preview transaction, before the in-memory cascade.
+func (s *savedRuleSimulation) loadActivities(ctx context.Context, db *database.DB, tx pgx.Tx, userID string, proposals map[database.GearProposal]bool, opts ApplyOptions) error {
+	active, compare := s.active, s.compare
+	lookup, err := loadStateLookup(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	userTags := lookup.tags
+	ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, opts.Filter, PreviewLimit)
+	if err != nil {
+		return err
+	}
+	guardsByActivity := make(map[string]*RuleEvalState, len(ids))
+	for _, id := range ids {
+		guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
+	}
+	if len(ids) > 0 {
+		if err := loadComparisonDetails(ctx, tx, userID, ids, active, proposals, guardsByActivity); err != nil {
+			return err
+		}
+		assignRows, err := tx.Query(ctx, `
+				SELECT at.activity_id::text, lower(at.tag_id::text), at.assigned_by
+				FROM activity_tags at
+				JOIN activities a ON a.id = at.activity_id
+				WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`,
+			userID, ids)
+		if err != nil {
+			return err
+		}
+		for assignRows.Next() {
+			var actID, tagID, assignedBy string
+			if err := assignRows.Scan(&actID, &tagID, &assignedBy); err != nil {
+				assignRows.Close()
+				return err
+			}
+			guards := guardsByActivity[actID]
+			if guards.assigned == nil {
+				guards.assigned = map[string]string{}
+			}
+			guards.assigned[tagID] = assignedBy
+		}
+		if err := assignRows.Err(); err != nil {
+			return err
+		}
+	}
+	inputs := make(map[string]map[string]any, len(ids))
+	var newOnly []string
+	var specs []rules.GeofenceTrackSpec
+	if compare {
+		specs, newOnly = comparisonGeofences(active)
+	} else {
+		specs = collectTrackGeofences(active)
+	}
+	for chunk := range slices.Chunk(ids, ruleBatchSize) {
+		batch, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
+		if err != nil {
+			return err
+		}
+		if len(batch) != len(chunk) {
+			return database.ErrNotFound
+		}
+		if err := injectTrackSpecs(ctx, tx, chunk, batch, specs); err != nil {
+			return err
+		}
+		for id, input := range batch {
+			guardsByActivity[id].sportManual, _ = input["sport_type_is_manual"].(bool)
+		}
+		maps.Copy(inputs, batch)
+	}
+	var oldEfforts map[string][]map[string]any
+	var removed map[string][]string
+	if !opts.OverrideTagRemovals {
+		removed, err = db.PreviewTagRemovals(ctx, tx, userID, ids)
+		if err != nil {
+			return err
+		}
+	}
+	var tagNamesByLowerID map[string]string
+	if compare {
+		if slices.ContainsFunc(active, func(r model.AutomationRule) bool {
+			return slices.ContainsFunc(rules.ActiveConditions(r), func(c rules.Condition) bool {
+				return c.Field == "has_segment_effort" || c.Field == "segment_effort_rank" || c.Field == "segment_effort_time_s"
+			})
+		}) {
+			oldEfforts, err = database.LegacyRuleEfforts(ctx, tx, userID, ids)
+			if err != nil {
+				return err
+			}
+		}
+		tagNamesByLowerID = buildTagNamesByLowerID(userTags)
+	}
+	s.ids, s.total, s.inputs = ids, total, inputs
+	s.guardsByActivity, s.userTags, s.removed = guardsByActivity, userTags, removed
+	s.newOnly, s.oldEfforts, s.tagNamesByLowerID = newOnly, oldEfforts, tagNamesByLowerID
+	return nil
 }
 
 func buildTagNamesByLowerID(tags map[string]tagInfo) map[string]string {
