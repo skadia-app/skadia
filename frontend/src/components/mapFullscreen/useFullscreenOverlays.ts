@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
-import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
-import { apiClient, apiDownload } from '@/api/client'
+import { apiClient } from '@/api/client'
+import { useActivityPhotoMarkers, usePositionedActivityPhotos } from '../activity/useActivityMapPhotos'
 import type { GeoTag } from '@/api/types'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { UnitFormatOptions } from '@/lib/units'
@@ -50,16 +50,7 @@ export function useFullscreenOverlays({
   })
   const userId = meData?.user_id ?? ''
 
-  const { data: allPhotos = [] } = useQuery({
-    queryKey: ['activity-photos', activityId],
-    queryFn: () => listActivityPhotos(activityId!),
-    enabled: !!activityId,
-    staleTime: 1000 * 60 * 5,
-  })
-  const positionedPhotos = useMemo(
-    () => allPhotos.filter((p): p is ActivityPhoto & { lat: number; lng: number } => p.lat != null && p.lng != null),
-    [allPhotos],
-  )
+  const positionedPhotos = usePositionedActivityPhotos(activityId)
 
   // Activity summits are a subset: they never hide the offline map's peaks.
   const summitLabelField = useMemo(
@@ -79,67 +70,13 @@ export function useFullscreenOverlays({
     saveHeatmapColor(hex)
   }
 
-  // ── Photo thumbnail markers ───────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded || !showPhotos) return
-
-    let active = true
-    const markers: maplibregl.Marker[] = []
-    const blobUrls: string[] = []
-    const disposePhotos = () => {
-      if (!active) return
-      active = false
-      markers.forEach(marker => marker.remove())
-      blobUrls.forEach(url => URL.revokeObjectURL(url))
-      if (photoCleanupRef.current === disposePhotos) photoCleanupRef.current = null
-    }
-    // The map lifecycle also uses this disposer before removing the map.
-    photoCleanupRef.current = disposePhotos
-
-    for (const photo of positionedPhotos) {
-      // NOTE: Do NOT set position:relative on el — that would override
-      // .maplibregl-marker's position:absolute and break zoom-stable positioning.
-      const el = document.createElement('div')
-      el.style.cssText = 'cursor:pointer;'
-
-      const imgBox = document.createElement('div')
-      imgBox.style.cssText =
-        'width:40px;height:30px;border-radius:3px;border:2px solid white;overflow:hidden;background:#444;box-shadow:0 1px 4px rgba(0,0,0,0.4);'
-
-      const tri = document.createElement('div')
-      tri.style.cssText =
-        'width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid white;margin:0 auto;'
-
-      el.appendChild(imgBox)
-      el.appendChild(tri)
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-        .setLngLat([photo.lng, photo.lat])
-        .addTo(map)
-      markers.push(marker)
-
-      // Load thumbnail async
-      const thumbUrl = photo.thumb_url
-      if (thumbUrl) {
-        apiDownload(thumbUrl)
-          .then(({ blob }) => {
-            if (!active) return
-            const blobUrl = URL.createObjectURL(blob)
-            blobUrls.push(blobUrl)
-            const img = document.createElement('img')
-            img.src = blobUrl
-            img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'
-            imgBox.innerHTML = ''
-            imgBox.appendChild(img)
-          })
-          .catch(() => {
-            /* ignore */
-          })
-      }
-    }
-    return disposePhotos
-  }, [positionedPhotos, mapLoaded, showPhotos])
+  useActivityPhotoMarkers({
+    mapRef,
+    photoCleanupRef,
+    positionedPhotos,
+    enabled: mapLoaded && showPhotos,
+    view: 'fullscreen',
+  })
 
   // Summit/pass markers from the current geo tags. Every marker belongs to
   // this activity and uses the full slate look. Runs after each style load

@@ -645,9 +645,9 @@ describe('TrackMap photo download lifetime', () => {
     vi.unstubAllGlobals()
   })
 
-  function photoView() {
+  function photoView(firstPhoto = photo) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(['activity-photos', 'activity-test'], [photo])
+    client.setQueryData(['activity-photos', 'activity-test'], [firstPhoto])
     client.setQueryData(
       ['activity-photos', 'activity-next'],
       [{ ...photo, id: 'photo-next', activity_id: 'activity-next' }],
@@ -667,6 +667,18 @@ describe('TrackMap photo download lifetime', () => {
       </QueryClientProvider>
     )
   }
+
+  it('keeps the detail thumbnail styling and existing empty thumbnail request', async () => {
+    vi.mocked(apiDownload).mockResolvedValue({ blob: new Blob(['image']), headers: new Headers() })
+    render(photoView({ ...photo, thumb_url: '' })())
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => map.trigger('load'))
+    expect(apiDownload).toHaveBeenCalledExactlyOnceWith('')
+    const marker = mapMocks.markerElements.at(-1)!
+    expect(marker.style.filter).toContain('drop-shadow')
+    expect(marker.querySelector('img')).not.toBeNull()
+    expect(marker.querySelector('img')?.style.display).toBe('')
+  })
 
   it.each(['unmount', 'hide', 'track removal'])('discards a thumbnail finishing after %s', async action => {
     let finish!: (value: Awaited<ReturnType<typeof apiDownload>>) => void

@@ -6,9 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { useRef, useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
 import { fetchActivityTrack } from '@/api/activities'
-import { apiDownload } from '@/api/client'
 import type { StreamPoint, GeoTag, ActivityStop } from '@/api/types'
 import type { CoordRange } from '@/api/routes'
 import type { ZoomRange } from '@/components/ActivityCharts'
@@ -20,6 +18,7 @@ import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scale
 import { Mountain } from 'lucide-react'
 import { ensureActivityTrackLayer } from './activityTrackLayer'
 import { useMetricColoring } from './useMetricColoring'
+import { useActivityPhotoMarkers, usePositionedActivityPhotos } from './useActivityMapPhotos'
 import MapColorDropdown from './MapColorDropdown'
 import MapColorLegend from './MapColorLegend'
 import ScaleLegend from '@/components/shared/scale-legend/ScaleLegend'
@@ -184,17 +183,7 @@ export default function TrackMap({
     [t],
   )
 
-  const { data: allPhotos = [] } = useQuery({
-    queryKey: ['activity-photos', activityId],
-    queryFn: () => listActivityPhotos(activityId!),
-    enabled: !!activityId,
-    staleTime: 1000 * 60 * 5,
-  })
-
-  const positionedPhotos = useMemo(
-    () => allPhotos.filter((p): p is ActivityPhoto & { lat: number; lng: number } => p.lat != null && p.lng != null),
-    [allPhotos],
-  )
+  const positionedPhotos = usePositionedActivityPhotos(activityId)
 
   // Build coordinate list for bounds computation — memoized to avoid recomputation on every hover render
   const { coordinates, hasTrack } = useMemo(() => {
@@ -852,61 +841,14 @@ export default function TrackMap({
     }
   }, [hoverIndex, streams, hasTrack])
 
-  // Photo thumbnail markers — each overlay owns its markers and thumbnail URLs.
-  useEffect(() => {
-    const map = mapInstance
-    if (!map || map !== mapRef.current || !mapLoaded || !showPhotos || positionedPhotos.length === 0) return
-
-    let active = true
-    const markers: maplibregl.Marker[] = []
-    const blobUrls: string[] = []
-    const disposePhotos = () => {
-      if (!active) return
-      active = false
-      markers.forEach(marker => marker.remove())
-      blobUrls.forEach(url => URL.revokeObjectURL(url))
-      if (photoCleanupRef.current === disposePhotos) photoCleanupRef.current = null
-    }
-    // Also dispose before the map is removed, not only on effect cleanup.
-    photoCleanupRef.current = disposePhotos
-
-    for (const photo of positionedPhotos) {
-      const el = document.createElement('div')
-      el.style.cssText = 'cursor:pointer;filter:drop-shadow(0 1px 4px rgba(0,0,0,0.5));'
-
-      const imgBox = document.createElement('div')
-      imgBox.style.cssText =
-        'width:40px;height:30px;border-radius:3px;border:2px solid white;overflow:hidden;background:#444;'
-
-      const triangle = document.createElement('div')
-      triangle.style.cssText =
-        'width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid white;margin:0 auto;'
-
-      el.appendChild(imgBox)
-      el.appendChild(triangle)
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-        .setLngLat([photo.lng, photo.lat])
-        .addTo(map)
-
-      markers.push(marker)
-
-      // Load thumbnail with auth
-      apiDownload(photo.thumb_url)
-        .then(({ blob }) => {
-          if (!active) return
-          const blobUrl = URL.createObjectURL(blob)
-          blobUrls.push(blobUrl)
-          const img = document.createElement('img')
-          img.src = blobUrl
-          img.style.cssText = 'width:100%;height:100%;object-fit:cover;'
-          imgBox.innerHTML = ''
-          imgBox.appendChild(img)
-        })
-        .catch(() => {})
-    }
-    return disposePhotos
-  }, [positionedPhotos, mapInstance, mapLoaded, showPhotos])
+  useActivityPhotoMarkers({
+    mapRef,
+    photoCleanupRef,
+    positionedPhotos,
+    enabled: mapLoaded && showPhotos && positionedPhotos.length > 0,
+    view: 'detail',
+    expectedMap: mapInstance,
+  })
 
   // Summit layer visibility — toggleable via toolbar button. styleVersion:
   // setStyle drops and re-adds the layer, which must keep the toggle state.

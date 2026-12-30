@@ -343,6 +343,21 @@ describe('MapFullscreen summit markers', () => {
       return { createURL, revokeURL }
     }
 
+    it('keeps the fullscreen placeholder and does not request an empty thumbnail URL', async () => {
+      seedPhoto('')
+      render(view([]))
+      await act(async () => {
+        mocks.instances[0].trigger('style.load')
+        mocks.instances[0].trigger('load')
+      })
+      expect(apiDownload).not.toHaveBeenCalled()
+      expect(mocks.markers).toHaveLength(1)
+      const marker = mocks.markers[0].element
+      expect(marker.style.filter).toBe('')
+      expect((marker.firstElementChild as HTMLElement).style.boxShadow).not.toBe('')
+      expect(marker.querySelector('img')).toBeNull()
+    })
+
     it.each(['hide', 'unmount'] as const)('ignores a thumbnail completed after %s', async action => {
       const { createURL, revokeURL } = stubObjectUrls()
       const pending = pendingDownload()
