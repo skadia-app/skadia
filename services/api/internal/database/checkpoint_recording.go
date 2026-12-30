@@ -101,7 +101,7 @@ func (r *checkpointReader) add(at time.Time, lat, lng, altitude *float64) {
 	}
 	if r.rows == 0 || !at.Equal(r.pending.Time) {
 		r.flush()
-		r.pending = checkpointFix{CheckpointPosition: CheckpointPosition{Index: r.rows, Time: at}, altitude: altitude}
+		r.pending = checkpointFix{Index: r.rows, Time: at, altitude: altitude}
 		r.invalid = !valid
 		if valid {
 			r.pending.Lat, r.pending.Lng = *lat, *lng
@@ -138,7 +138,7 @@ func (r *checkpointReader) flush() {
 		prev := r.recording.points[len(r.recording.points)-1]
 		p.meters = checkpointDistanceM(prev.Lat, prev.Lng, p.Lat, p.Lng)
 		p.gap = p.Time.Sub(prev.Time) > 300*time.Second || math.Abs(prev.Lng-p.Lng) > 180 ||
-			!checkpointFinite(p.meters) || p.meters > 2000
+			!checkpointFinite(p.meters) || p.meters > 2000+checkpointMeterEpsilon
 	}
 	r.recording.points = append(r.recording.points, p)
 }

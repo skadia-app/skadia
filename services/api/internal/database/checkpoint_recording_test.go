@@ -73,6 +73,17 @@ func TestCheckpointRecordingTimer(t *testing.T) {
 	}
 }
 
+func loadCheckpointTestRecording(t *testing.T, db *DB, account, owner, id string) (CheckpointRecording, error) {
+	ctx := dbaccount.As(t.Context(), account)
+	var rec CheckpointRecording
+	err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+		var err error
+		rec, err = LoadCheckpointRecordingTx(ctx, tx, owner, id)
+		return err
+	})
+	return rec, err
+}
+
 func TestLoadCheckpointRecordingTx(t *testing.T) {
 	fixture, owner := activitiesParentTestDB(t)
 	_, other := activitiesParentTestDB(t)
@@ -92,19 +103,10 @@ func TestLoadCheckpointRecordingTx(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	load := func(account string) (CheckpointRecording, error) {
-		ctx := dbaccount.As(t.Context(), account)
-		var rec CheckpointRecording
-		err := pgx.BeginTxFunc(ctx, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
-			var err error
-			rec, err = LoadCheckpointRecordingTx(ctx, tx, owner, id)
-			return err
-		})
-		return rec, err
-	}
+
 	check := func(seconds ...int) []checkpointFix {
 		t.Helper()
-		rec, err := load(owner)
+		rec, err := loadCheckpointTestRecording(t, db, owner, owner, id)
 		if err != nil || len(rec.points) != len(seconds) {
 			t.Fatalf("want %v, got %+v: %v", seconds, rec.points, err)
 		}
@@ -115,7 +117,7 @@ func TestLoadCheckpointRecordingTx(t *testing.T) {
 		}
 		return rec.points
 	}
-	if _, err := load(other); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := loadCheckpointTestRecording(t, db, other, owner, id); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("foreign activity: %v", err)
 	}
 	exec(`UPDATE activities SET ended_at=NULL, elapsed_time_s=0 WHERE id=$1`, id)
@@ -160,7 +162,7 @@ func TestLoadCheckpointRecordingTx(t *testing.T) {
 	edit(`{"trim_start":"2025-01-01T12:00:20Z","trim_end":"2025-01-01T12:00:30Z"}`)
 	check()
 	edit(`{}`)
-	if _, err := load(owner); !errors.Is(err, editor.ErrInvalidEditWindow) {
+	if _, err := loadCheckpointTestRecording(t, db, owner, owner, id); !errors.Is(err, editor.ErrInvalidEditWindow) {
 		t.Fatalf("malformed trim: %v", err)
 	}
 }
