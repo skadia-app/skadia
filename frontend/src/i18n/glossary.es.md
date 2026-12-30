@@ -62,3 +62,4 @@
 - Menú del mapa — Herramientas.
 - Comparar — compare maps = Comparar mapas, compare periods = Comparar periodos, map divider = Separador de mapas, custom range = Periodo personalizado.
 - Separar las demás grabaciones — solo salen del grupo las grabaciones que no son resultado ni fuente de una fusión dentro del grupo.
+- Búsqueda de salidas — outing = salida, match = coincidencia, moving time = tiempo en movimiento, elapsed time = tiempo transcurrido.

@@ -62,3 +62,4 @@
 - Map menu — Tools.
 - Compare — compare maps = Compare maps, compare periods = Compare periods, map divider = Map divider, custom range = Custom range.
 - Release remaining recordings — only recordings that are neither a result nor a source of a fusion within the group leave it.
+- Trip search — outing = trip, match, moving time, elapsed time.

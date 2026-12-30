@@ -62,3 +62,4 @@
 - Menu de la carte — Outils.
 - Comparer — compare maps = Comparer les cartes, compare periods = Comparer les périodes, map divider = Séparateur de cartes, custom range = Période personnalisée.
 - Détacher les autres enregistrements — seuls les enregistrements qui ne sont ni résultat ni source d’une fusion au sein du groupe le quittent.
+- Recherche de sorties — outing = sortie, match = correspondance, moving time = temps en mouvement, elapsed time = temps écoulé.

@@ -3,7 +3,7 @@ import { TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 import { visibleHandles } from './outline'
 import { bindPointers, blocked } from './pointers'
-import { drawingView, project, unproject, type XY, type View } from './projection'
+import { drawingView, fitSearchBounds, project, unproject, type XY, type View } from './projection'
 import {
   adjust,
   captureViewport,
@@ -266,7 +266,7 @@ export function attachDrawing(map: MapLibreMap, initial: Selection | null, event
       else events.invalid('viewport')
     },
     fit(padding = 32) {
-      if (selection) map.fitBounds(selectionBounds(selection, map.getCenter().lng), { padding, pitch: 0, roll: 0 })
+      if (selection) fitSearchBounds(map, selectionBounds(selection, map.getCenter().lng), padding)
     },
   }
   return {

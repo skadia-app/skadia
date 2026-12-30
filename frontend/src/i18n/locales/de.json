@@ -1155,6 +1155,27 @@
       "local": "Lokal",
       "offline": "Offline"
     },
+    "tourSearch": {
+      "title": "Touren finden",
+      "results": {
+        "title": "Gefundene Touren",
+        "count_one": "{{number}} Tour",
+        "count_other": "{{number}} Touren",
+        "totals": "Summen der ganzen Touren",
+        "distance": "Distanz",
+        "ascent": "Aufstieg",
+        "duration": "Dauer",
+        "measured": "{{measured}} von {{total}}",
+        "elapsed_one": "Bei einer Tour zählt die verstrichene Zeit, weil die Bewegungszeit fehlt.",
+        "elapsed_other": "Bei {{number}} Touren zählt die verstrichene Zeit, weil die Bewegungszeit fehlt.",
+        "match": "Treffer bei {{sports}}",
+        "incomplete": "Die Karte wird aktualisiert. Einige Touren können fehlen.",
+        "empty": "Keine Touren in diesem Gebiet gefunden.",
+        "invalid": "Prüfe das Suchgebiet und die Filter.",
+        "newer": "Neuere Touren laden",
+        "older": "Ältere Touren laden"
+      }
+    },
     "trackInspector": {
       "dialogLabel": "Track-Inspektor",
       "activityCount_one": "{{count}} Aktivität",

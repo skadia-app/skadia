@@ -1155,6 +1155,27 @@
       "local": "Local",
       "offline": "Offline"
     },
+    "tourSearch": {
+      "title": "Buscar salidas",
+      "results": {
+        "title": "Salidas encontradas",
+        "count_one": "{{number}} salida",
+        "count_other": "{{number}} salidas",
+        "totals": "Totales de las salidas completas",
+        "distance": "Distancia",
+        "ascent": "Ascenso",
+        "duration": "Duración",
+        "measured": "{{measured}} de {{total}}",
+        "elapsed_one": "En una salida se usa el tiempo transcurrido porque falta el tiempo en movimiento.",
+        "elapsed_other": "En {{number}} salidas se usa el tiempo transcurrido porque falta el tiempo en movimiento.",
+        "match": "Coincidencia en {{sports}}",
+        "incomplete": "El mapa se está actualizando. Pueden faltar algunas salidas.",
+        "empty": "No se encontraron salidas en esta zona.",
+        "invalid": "Revisa la zona de búsqueda y los filtros.",
+        "newer": "Cargar salidas más recientes",
+        "older": "Cargar salidas anteriores"
+      }
+    },
     "trackInspector": {
       "dialogLabel": "Inspector de track",
       "activityCount_one": "{{count}} actividad",

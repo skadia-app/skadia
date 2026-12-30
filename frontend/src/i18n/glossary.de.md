@@ -62,3 +62,4 @@
 - Kartenmenü — Werkzeuge.
 - Vergleichen — compare maps = Karten vergleichen, compare periods = Zeiträume vergleichen, map divider = Kartentrenner, custom range = Eigener Zeitraum.
 - Übrige Aufnahmen herauslösen — nur die Aufnahmen verlassen die Gruppe, die dort weder Ergebnis noch Quelle einer gemeinsamen Fusion sind.
+- Tourensuche — outing = Tour, match = Treffer, moving time = Bewegungszeit, elapsed time = verstrichene Zeit.

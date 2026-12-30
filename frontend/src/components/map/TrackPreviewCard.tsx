@@ -48,6 +48,51 @@ function ActivityLink({
   )
 }
 
+export function PreviewBack({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div className="px-3 py-1.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/60">
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>{t('map.trackInspector.backToList')}</span>
+      </button>
+    </div>
+  )
+}
+
+function PreviewPhoto({ item }: Pick<TrackPreviewCardProps, 'item'>) {
+  const { t } = useTranslation()
+  if (!item.first_photo) return null
+  return (
+    <div className="h-36 w-full bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden">
+      <AuthenticatedImage
+        key={item.first_photo.id}
+        src={item.first_photo.is_video ? item.first_photo.thumb_url : item.first_photo.preview_url}
+        fallbackSrc={item.first_photo.thumb_url}
+        alt=""
+        className="w-full h-full object-cover"
+      />
+      {item.first_photo.is_video && (
+        <span
+          className="absolute top-2 left-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/60 text-white"
+          aria-hidden="true"
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+        </span>
+      )}
+      {item.photo_count > 1 && (
+        <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium tabular-nums">
+          {t('map.trackInspector.photoCounter', { count: item.photo_count })}
+        </span>
+      )}
+    </div>
+  )
+}
+
 const MAX_VISIBLE_TAGS = 5
 
 /**
@@ -81,9 +126,9 @@ export function TrackPreviewCard({
 
   const visibleTags = item.tags.slice(0, MAX_VISIBLE_TAGS)
   const overflowTagCount = item.tags.length - visibleTags.length
-  const embeddedInNarrowShell = !standalone && Boolean(onBackToList)
+  const embeddedBackAction = !standalone && onBackToList
 
-  const containerClass = embeddedInNarrowShell
+  const containerClass = embeddedBackAction
     ? 'w-full overflow-hidden'
     : 'w-[296px] max-w-[calc(100vw-24px)] rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl overflow-hidden'
 
@@ -126,43 +171,9 @@ export function TrackPreviewCard({
         </div>
       )}
 
-      {!standalone && onBackToList && (
-        <div className="px-3 py-1.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/60">
-          <button
-            type="button"
-            onClick={onBackToList}
-            className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{t('map.trackInspector.backToList')}</span>
-          </button>
-        </div>
-      )}
+      {embeddedBackAction && <PreviewBack onClick={embeddedBackAction} />}
 
-      {item.first_photo && (
-        <div className="h-36 w-full bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden">
-          <AuthenticatedImage
-            key={item.first_photo.id}
-            src={item.first_photo.is_video ? item.first_photo.thumb_url : item.first_photo.preview_url}
-            fallbackSrc={item.first_photo.thumb_url}
-            alt=""
-            className="w-full h-full object-cover"
-          />
-          {item.first_photo.is_video && (
-            <span
-              className="absolute top-2 left-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/60 text-white"
-              aria-hidden="true"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-            </span>
-          )}
-          {item.photo_count > 1 && (
-            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium tabular-nums">
-              {t('map.trackInspector.photoCounter', { count: item.photo_count })}
-            </span>
-          )}
-        </div>
-      )}
+      <PreviewPhoto item={item} />
 
       <div className="p-3 space-y-2.5">
         <div className="flex items-start gap-2.5">

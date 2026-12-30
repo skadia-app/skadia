@@ -41,3 +41,19 @@ export function reconcileMapLayerOrder(map: maplibregl.Map, applyOrder: ApplyOrd
   }
   enforceRouteLayersOnTop(map)
 }
+
+export const searchTrackLayers = ['tour-search-halo', 'tour-search-track'] as const
+
+// A resting ruler remains visible below the search highlight. Both listeners
+// must agree on the top of the stack because moving a layer emits styledata.
+export function watchToolLayers(map: maplibregl.Map, ruler: string[] = []) {
+  const stack = [...ruler, ...searchTrackLayers]
+  function raise() {
+    const present = stack.filter(id => map.getLayer(id))
+    const order = map.getLayersOrder()
+    if (present.every((id, i) => order[order.length - present.length + i] === id)) return
+    for (const id of present) map.moveLayer(id)
+  }
+  map.on('styledata', raise)
+  return () => map.off('styledata', raise)
+}

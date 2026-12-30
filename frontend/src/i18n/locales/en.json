@@ -1155,6 +1155,27 @@
       "local": "Local",
       "offline": "Offline"
     },
+    "tourSearch": {
+      "title": "Find trips",
+      "results": {
+        "title": "Matching trips",
+        "count_one": "{{number}} trip",
+        "count_other": "{{number}} trips",
+        "totals": "Totals for whole trips",
+        "distance": "Distance",
+        "ascent": "Ascent",
+        "duration": "Duration",
+        "measured": "{{measured}} of {{total}}",
+        "elapsed_one": "One trip uses elapsed time because moving time is missing.",
+        "elapsed_other": "{{number}} trips use elapsed time because moving time is missing.",
+        "match": "Match for {{sports}}",
+        "incomplete": "The map is updating. Some trips may be missing.",
+        "empty": "No trips found in this area.",
+        "invalid": "Check the search area and filters.",
+        "newer": "Load newer trips",
+        "older": "Load older trips"
+      }
+    },
     "trackInspector": {
       "dialogLabel": "Track inspector",
       "activityCount_one": "{{count}} activity",

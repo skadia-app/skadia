@@ -1,4 +1,5 @@
-import type { Map as MapLibreMap } from '@/lib/maplibre'
+import type { MapArea } from '@/lib/mapLayerArea'
+import type { Map as MapLibreMap, PaddingOptions } from '@/lib/maplibre'
 import { TILE_SIZE } from '@/lib/tileTemplate'
 import { latToWorldY, lngToWorldX, worldXToLng, worldYToLat } from '@/lib/webMercator'
 
@@ -25,6 +26,12 @@ export interface View {
   roll: number
   cosPitch: number
   perspective: number
+}
+
+// The bounds calculation is planar. Retaining a tilted camera can clip
+// the near corners even when padding covers the whole results panel.
+export function fitSearchBounds(map: MapLibreMap, bounds: MapArea, padding: number | PaddingOptions, maxZoom?: number) {
+  map.fitBounds(bounds, { padding, pitch: 0, roll: 0, ...(maxZoom == null ? {} : { maxZoom }) })
 }
 
 // Snapshot the flat map with public camera parameters. In particular, unprojecting
