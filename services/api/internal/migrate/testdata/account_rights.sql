@@ -88,13 +88,15 @@ DO $$
 DECLARE t record; attr name; hidden boolean; writable boolean; readable boolean;
 BEGIN
     FOR t IN SELECT c.*,i.dbrole,i.id,i.id<>'account' tool,coalesce(l.deny_read,false) deny_read,
-        coalesce(l.deny_write,false) deny_write,coalesce(l.hidden,'{}') extra,
+        coalesce(l.insert_columns,'{}') inserts,coalesce(l.update_columns,'{}') updates,
+        coalesce(l.may_delete,false) may_delete,coalesce(l.hidden,'{}') extra,
         CASE WHEN c.guarded THEN format('skadia_account.%I',c.rel)::regclass ELSE c.rel::regclass END tab
         FROM class c CROSS JOIN identities i LEFT JOIN tool_limit l ON c.rel=l.rel
         WHERE i.id IN ('account','tool_ro','tool_rw') LOOP
-        writable:=t.predicates->>'write' IS DISTINCT FROM 'false' AND t.kind NOT IN ('system','catalog') AND t.id<>'tool_ro' AND NOT (t.tool AND t.deny_write);
+        writable:=t.predicates->>'write' IS DISTINCT FROM 'false' AND t.kind NOT IN ('system','catalog') AND t.id='account';
         readable:=t.kind<>'system' AND NOT (t.tool AND t.deny_read);
-        IF has_table_privilege(t.dbrole,t.tab,'DELETE')<>(writable AND t.mutable)
+        -- The assistant's write role holds exactly the listed rights.
+        IF has_table_privilege(t.dbrole,t.tab,'DELETE')<>(CASE WHEN t.id='tool_rw' THEN t.may_delete ELSE writable AND t.mutable END)
            OR has_table_privilege(t.dbrole,t.tab,'TRUNCATE,TRIGGER,MAINTAIN') THEN
             RAISE EXCEPTION 'table access %.%',t.id,t.rel;
         END IF;
@@ -102,8 +104,10 @@ BEGIN
             hidden:=attr=ANY(t.hidden) OR (t.tool AND attr=ANY(t.extra));
             IF has_column_privilege(t.dbrole,t.tab,attr,'REFERENCES')
                 OR has_column_privilege(t.dbrole,t.tab,attr,'SELECT')<>(readable AND NOT hidden)
-                OR has_column_privilege(t.dbrole,t.tab,attr,'UPDATE')<>(writable AND NOT hidden AND attr<>ALL(t.fixed))
-                OR has_column_privilege(t.dbrole,t.tab,attr,'INSERT')<>(writable AND NOT hidden AND t.mutable)
+                OR has_column_privilege(t.dbrole,t.tab,attr,'UPDATE')<>(CASE WHEN t.id='tool_rw' THEN attr=ANY(t.updates)
+                    ELSE writable AND NOT hidden AND attr<>ALL(t.fixed) END)
+                OR has_column_privilege(t.dbrole,t.tab,attr,'INSERT')<>(CASE WHEN t.id='tool_rw' THEN attr=ANY(t.inserts)
+                    ELSE writable AND NOT hidden AND t.mutable END)
                 OR (t.tool AND readable AND NOT hidden AND attr ~ '(token|secret|password_hash|^key_hash|ciphertext|_enc$|credential)') THEN
                 RAISE EXCEPTION 'column access %.%.%',t.id,t.rel,attr;
             END IF;
