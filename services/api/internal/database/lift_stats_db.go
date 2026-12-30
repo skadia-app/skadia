@@ -115,14 +115,41 @@ func (db *DB) recomputeLiftStatsTx(
 		opt(&cfg)
 	}
 
+	tag, err := tx.Exec(ctx, liftStatsUpdateSQL(lifts.AutoConfirmHeuristic), activityID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("recompute lift stats: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// No matching activity (deleted or wrong user) — nothing to refresh.
+		// The caller's outer-Tx candidate UPDATE will independently see
+		// pgx.ErrNoRows on its RETURNING and skip this path entirely.
+		return nil, nil
+	}
+
+	var gearIDs []string
+	if !cfg.skipGearRefresh {
+		gearIDs, err = db.refreshActivityGearStatsTx(ctx, tx, userID, activityID)
+		if err != nil {
+			return nil, fmt.Errorf("recompute lift stats: refresh gear stats: %w", err)
+		}
+	}
+	return gearIDs, nil
+}
+
+// liftStatsUpdateSQL returns the statement that writes the lift totals of
+// activity $1, owned by user $2. countUnconfirmed is lifts.AutoConfirmHeuristic:
+// with it, heuristic candidates count before the user has confirmed them.
+func liftStatsUpdateSQL(countUnconfirmed bool) string {
 	// Confirm-gate. lifts.AutoConfirmHeuristic is a package-level var (not a
 	// const) so this branch stays reachable for static analysis even while the
 	// default is false; flipping it to true would still require recompile +
-	// redeploy + a /lifts/recalculate-all backfill across the corpus before
-	// previously-unconfirmed candidates become visible in activities.lift_*.
+	// redeploy, and previously-unconfirmed candidates become visible in
+	// activities.lift_* only once their activities are recomputed, for example
+	// by enriching them again. /lifts/recalculate-all is not that backfill: it
+	// reaches only activities with a rejected candidate.
 	// See lifts/config.go for the future settings-key migration note.
 	confirmedFilter := "AND confirmed = true"
-	if lifts.AutoConfirmHeuristic {
+	if countUnconfirmed {
 		confirmedFilter = ""
 	}
 	segmentEffortReviewFilter := `
@@ -144,91 +171,41 @@ func (db *DB) recomputeLiftStatsTx(
 					)
 				  )`
 
-	query := fmt.Sprintf(`
+	// Each of the two sources is read once and yields all five totals. One
+	// subquery per column would visit segment_efforts five times, and every
+	// visit is planned for each time partition of that table.
+	return fmt.Sprintf(`
 		UPDATE activities SET
-			lift_count = (
-				SELECT COUNT(*) FROM segment_efforts se
-				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-				  %s
-			) + (
-				SELECT COUNT(*) FROM activity_lift_candidates
-				WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-				  AND source = 'heuristic'
-				  AND NOT rejected_by_user
-			),
-			lift_duration_s = (
-				SELECT COALESCE(SUM(se.elapsed_time_s), 0) FROM segment_efforts se
-				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-				  %s
-			) + (
-				SELECT COALESCE(SUM(duration_s), 0) FROM activity_lift_candidates
-				WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-				  AND source = 'heuristic'
-				  AND NOT rejected_by_user
-			),
-			lift_ascent_m = (
-				SELECT COALESCE(SUM(CASE WHEN NOT se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)
-				FROM segment_efforts se
-				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-				  %s
-			) + (
-				SELECT COALESCE(SUM(ascent_m), 0) FROM activity_lift_candidates
-				WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-				  AND source = 'heuristic'
-				  AND NOT rejected_by_user
-			),
-			lift_descent_m = (
-				SELECT COALESCE(SUM(CASE WHEN se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)
-				FROM segment_efforts se
-				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-				  %s
-			) + (
-				SELECT COALESCE(SUM(descent_m), 0) FROM activity_lift_candidates
-				WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-				  AND source = 'heuristic'
-				  AND NOT rejected_by_user
-			),
-			lift_distance_m = (
-				SELECT COALESCE(SUM(se.distance_m), 0) FROM segment_efforts se
-				JOIN segments s ON s.id = se.segment_id
-				WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-				  %s
-			) + (
-				SELECT COALESCE(SUM(distance_m), 0) FROM activity_lift_candidates
-				WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-				  AND source = 'heuristic'
-				  AND NOT rejected_by_user
+			(lift_count, lift_duration_s, lift_ascent_m, lift_descent_m, lift_distance_m) = (
+				SELECT snapped.n + heuristic.n,
+				       snapped.duration_s + heuristic.duration_s,
+				       snapped.ascent_m + heuristic.ascent_m,
+				       snapped.descent_m + heuristic.descent_m,
+				       snapped.distance_m + heuristic.distance_m
+				FROM (
+					SELECT COUNT(*) AS n,
+					       COALESCE(SUM(se.elapsed_time_s), 0) AS duration_s,
+					       COALESCE(SUM(CASE WHEN NOT se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0) AS ascent_m,
+					       COALESCE(SUM(CASE WHEN se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0) AS descent_m,
+					       COALESCE(SUM(se.distance_m), 0) AS distance_m
+					FROM segment_efforts se
+					JOIN segments s ON s.id = se.segment_id
+					WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
+					  %s
+				) snapped, (
+					SELECT COUNT(*) AS n,
+					       COALESCE(SUM(duration_s), 0) AS duration_s,
+					       COALESCE(SUM(ascent_m), 0) AS ascent_m,
+					       COALESCE(SUM(descent_m), 0) AS descent_m,
+					       COALESCE(SUM(distance_m), 0) AS distance_m
+					FROM activity_lift_candidates
+					WHERE activity_id = $1 %s AND segment_effort_id IS NULL
+					  AND source = 'heuristic'
+					  AND NOT rejected_by_user
+				) heuristic
 			)
 		WHERE id = $1 AND user_id = $2`,
-		segmentEffortReviewFilter, confirmedFilter,
-		segmentEffortReviewFilter, confirmedFilter,
-		segmentEffortReviewFilter, confirmedFilter,
-		segmentEffortReviewFilter, confirmedFilter,
 		segmentEffortReviewFilter, confirmedFilter)
-
-	tag, err := tx.Exec(ctx, query, activityID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("recompute lift stats: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		// No matching activity (deleted or wrong user) — nothing to refresh.
-		// The caller's outer-Tx candidate UPDATE will independently see
-		// pgx.ErrNoRows on its RETURNING and skip this path entirely.
-		return nil, nil
-	}
-
-	var gearIDs []string
-	if !cfg.skipGearRefresh {
-		gearIDs, err = db.refreshActivityGearStatsTx(ctx, tx, userID, activityID)
-		if err != nil {
-			return nil, fmt.Errorf("recompute lift stats: refresh gear stats: %w", err)
-		}
-	}
-	return gearIDs, nil
 }
 
 func (db *DB) afterLiftStatsCommit(ctx context.Context, userID, activityID string, gearIDs []string) {
