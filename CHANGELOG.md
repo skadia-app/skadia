@@ -8,7 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
-- Filter a segment leaderboard by period, subtype and e-bike. `GET /api/v1/segments/{id}/leaderboard` accepts the calendar days `from` and `to` and a `sub_type`, with `generic` for activities without one. `GET /api/v1/segments/{id}/versions` lists the available choices in `filters`. The `sub_types` of a sport give all its subtypes in display order.
+- Filter a segment leaderboard by period, subtype and e-bike. `GET /api/v1/segments/{id}/leaderboard` accepts the calendar days `from` and `to` and a `sub_type`, with `generic` for activities without one. `GET /api/v1/segments/{id}/versions` lists the available choices in `filters`. The `sub_types` of a sport give all its subtypes in display order. The window offers only choices for which there are times.
 - Recording groups now name the recordings that cannot be grouped and link to the multisport activity or merged recording they belong to. `GET /api/v1/fusion-queue/cases` lists each affected `recording_id`, its reason (`multisport_leg` or `fusion_source`) and the related `activity` in `blockers`. The activity is null when unavailable.
 - In Recording groups, jump straight to open decisions, sport questions or grouped recordings. The links show the totals and stay visible as you scroll.
 - Track handlebar remotes on either side of a bike or handlebar. Several remotes can share a side with a shifter. Choose which functions each remote controls and change them by date without restarting its mileage or service history. When creating a template from equipment, select matching defaults for the parts in a shared template position or leave the differing defaults out.

@@ -50,6 +50,7 @@
 - Attività duplicate durante l’importazione — enrich_missing = Completa e usa la registrazione migliore, replace_all = Sostituisci tutto, skip = Salta.
 - segment course = tracciato di un segmento (la linea sulla mappa).
 - Direzione sui segmenti: course direction = direzione del percorso (come il segmento è tracciato oggi), opposite direction = direzione opposta; con profilo altimetrico e sugli impianti salita / discesa.
+- Classifica di un segmento: course (scelta della versione) = percorso, period = periodo (solo giorni di calendario), subtype = sottotipo, not specified = non indicato, people = persone (un posto per persona; mai «partecipanti»).
 - Analisi — totals = Totali e grafici, load = Carico di allenamento, records = Record personali e frequenza cardiaca massima, segments = Classifiche dei segmenti, places = Vette e luoghi, heatmap = Heatmap, gear = Distanza dell’attrezzatura.
 - Origine delle metriche — open recording = Registrazione aperta, combined = Combinata, selected at merge = Scelta al momento della fusione, saved GPS source = Fonte GPS salvata.
 - Menu del luogo — location tag = tag di luogo, pointer coordinates = Coordinate del puntatore, map scale = Scala della mappa.

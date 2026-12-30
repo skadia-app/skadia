@@ -72,6 +72,34 @@ describe('invalidateAfterCountingEdit', () => {
   })
 })
 
+describe('invalidateAfterCountingEdit for the sport', () => {
+  const before = {
+    counting: allCounted,
+    visibility: 'public' as const,
+    sport_type: 'cycling',
+    sub_type: 'mountain',
+    is_electric: false,
+  }
+  const results = [['segment-leaderboard', 's'], ['segment-versions', 's'], ['segment-performances', 's'], ['segments']]
+  function staleAfter(after: { sport_type?: string; sub_type?: string | null; is_electric?: boolean }) {
+    const qc = new QueryClient()
+    for (const key of [...results, ['calendar-pmc'], ['gear-list']]) qc.setQueryData(key, {})
+    invalidateAfterCountingEdit(qc, before, { ...before, ...after })
+    return [...results, ['calendar-pmc'], ['gear-list']].filter(key => qc.getQueryState(key)?.isInvalidated)
+  }
+
+  it.each([{ sport_type: 'running' }, { sub_type: 'road' }, { sub_type: null }, { is_electric: true }])(
+    'refreshes the segment results and nothing else after %o',
+    after => {
+      expect(staleAfter(after)).toEqual(results)
+    },
+  )
+
+  it('leaves them alone when the sport stays the same', () => {
+    expect(staleAfter({})).toEqual([])
+  })
+})
+
 describe('invalidateAfterRecordExclusion', () => {
   it.each(['__all__', 'dist_5km'])('updates the affected views for %s', category => {
     const qc = new QueryClient()

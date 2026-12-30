@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { ACTIVITY_LIST_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
 
 /**
- * Everything that shows which activities carry a tag. The number at a tag is
+ * Everything that shows or depends on which activities carry a tag. The number at a tag is
  * counted on read, one per outing, so any assignment can change it.
  */
 const TAG_ASSIGNMENT_KEYS: readonly string[] = [
@@ -10,6 +10,10 @@ const TAG_ASSIGNMENT_KEYS: readonly string[] = [
   'tags',
   'tag-delete-impact',
   'tag-merge-preview',
+  // The e-bike tag stands for a property of the activity that these filter by.
+  'segment-leaderboard',
+  'segment-versions',
+  'segment-performances',
 ]
 
 /**

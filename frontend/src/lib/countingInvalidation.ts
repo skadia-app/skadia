@@ -81,7 +81,11 @@ export function invalidateAfterCountingChange(qc: QueryClient, regroupedIds: rea
   invalidateGearReads(qc)
 }
 
-type CountingFields = Pick<Activity, 'counting' | 'visibility'> & Partial<Pick<Activity, 'is_virtual'>>
+type SportFields = Pick<Activity, 'sport_type' | 'sub_type' | 'is_electric'>
+type CountingFields = Pick<Activity, 'counting' | 'visibility'> & Partial<Pick<Activity, 'is_virtual'> & SportFields>
+
+/** Segment results are ranked by sport and can be filtered by subtype and motor. */
+const SPORT_FIELDS = ['sport_type', 'sub_type', 'is_electric'] as const satisfies readonly (keyof SportFields)[]
 
 /** The visibility decides whether the activity counts for public segment ranks. */
 export function invalidateAfterCountingEdit(qc: QueryClient, before: CountingFields, after: CountingFields): void {
@@ -91,6 +95,8 @@ export function invalidateAfterCountingEdit(qc: QueryClient, before: CountingFie
     COUNTING_AREAS.some(area => before.counting?.[area] !== after.counting?.[area])
   ) {
     invalidateAfterCountingChange(qc)
+  } else if (SPORT_FIELDS.some(field => (before[field] || undefined) !== (after[field] || undefined))) {
+    invalidateSegmentResults(qc)
   }
 }
 

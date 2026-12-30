@@ -4,10 +4,12 @@ import { useTranslation } from 'react-i18next'
 import {
   fetchSegmentLeaderboard,
   fetchSegmentVersions,
+  NO_SUB_TYPE,
   type LeaderboardEntry,
   type Segment,
   type SegmentVersions,
 } from '@/api/segments'
+import DateRangePicker from '@/components/DateRangePicker'
 import { ModalHeader } from '@/components/ui/ModalHeader'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Pill } from '@/components/ui/Pill'
@@ -17,11 +19,15 @@ import { fmtDateCompact, fmtDuration } from '@/lib/format'
 import { segmentDirectionLabel, segmentHasDirection } from '@/lib/segmentDirection'
 import {
   ALL_VERSIONS,
+  hasLeaderboardFilters,
   leaderboardPeriodLabel,
+  NO_LEADERBOARD_FILTERS,
   resolveLeaderboard,
+  type ElectricChoice,
   type LeaderboardChoice,
 } from '@/lib/segmentLeaderboard'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { cn } from '@/lib/utils'
 
 interface LeaderboardProps {
   segment: Segment
@@ -101,13 +107,7 @@ function Loading() {
 type Board = NonNullable<ReturnType<typeof resolveLeaderboard>>
 type Change = (next: Partial<LeaderboardChoice>) => void
 
-function Leaderboard({
-  segment,
-  viewerId,
-  data,
-  failed,
-}: LeaderboardProps & { data: SegmentVersions; failed: boolean }) {
-  const { t } = useTranslation()
+function useBoard(data: SegmentVersions) {
   const [state, setState] = useState(() => ({ data, board: resolveLeaderboard(data, { mine: false }) }))
   let { board } = state
   if (state.data !== data) {
@@ -115,6 +115,22 @@ function Leaderboard({
     board = resolveLeaderboard(data, board?.selection ?? { mine: false }, !!board?.query)
     setState({ data, board })
   }
+  const { mine } = board?.selection ?? { mine: false }
+  const change: Change = patch => {
+    const choice = { mine, ...board?.selection, ...patch }
+    setState({ data, board: resolveLeaderboard(data, choice, choice.mine !== mine) })
+  }
+  return [board, change] as const
+}
+
+function Leaderboard({
+  segment,
+  viewerId,
+  data,
+  failed,
+}: LeaderboardProps & { data: SegmentVersions; failed: boolean }) {
+  const { t } = useTranslation()
+  const [board, change] = useBoard(data)
   const query = board?.query
   const entries = useQuery({
     queryKey: ['segment-leaderboard', segment.id, viewerId, query],
@@ -122,50 +138,67 @@ function Leaderboard({
     enabled: !!query,
   })
   if (!board) return failed ? null : <p>{t('segmentsList.leaderboard.empty')}</p>
-  const change: Change = patch => {
-    const choice = { ...board.selection, ...patch }
-    setState({
-      data,
-      board: resolveLeaderboard(data, choice, patch.mine !== undefined && patch.mine !== board.selection.mine),
-    })
-  }
+  const rows = entries.data
+  // Offer and list are separate answers and can come from different servers. A
+  // list without the number of people comes from one that does not know all filters.
+  const outdated = !!rows?.length && rows[0].participant_count === undefined
+  const filtered = hasLeaderboardFilters(board.selection)
+  const filterable = !!board.filters && !outdated
+  // Its fields disappear, so none of them may stay in effect unseen.
+  if (outdated && filtered) change(NO_LEADERBOARD_FILTERS)
+  const settled = !failed && !entries.isError && !entries.isLoading
+  const { mine } = board.selection
   return (
     <>
-      {viewerId && (
-        <div className="flex gap-2">
-          {[false, true].map(mine => (
-            <Pill
-              key={String(mine)}
-              active={mine === board.selection.mine}
-              ariaPressed={mine === board.selection.mine}
-              onClick={() => change({ mine })}
-            >
-              {mine ? t('segmentsList.leaderboard.onlyMine') : t('common.all')}
-            </Pill>
-          ))}
-        </div>
-      )}
-      <Filters segment={segment} data={data} board={board} change={change} />
+      {viewerId && <Audience mine={mine} change={change} />}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <CourseChoice segment={segment} data={data} board={board} change={change} />
+        {filterable && (query || filtered) && <Filters board={board} change={change} />}
+      </div>
       {board.selection.period === ALL_VERSIONS && (
         <p className="text-neutral-600 dark:text-neutral-300">{t('segmentsList.leaderboard.caution')}</p>
       )}
       {entries.isError && <LoadError retry={entries.refetch} />}
       {entries.isLoading && <Loading />}
-      {entries.data?.length ? (
-        <Table entries={entries.data} />
-      ) : (
-        !failed &&
-        !entries.isError &&
-        !entries.isLoading && <Empty board={board} change={change} signedIn={!!viewerId} />
+      {!!rows?.length && (
+        <Entries entries={rows} counted={filterable && !mine} viewerId={mine ? undefined : viewerId} />
       )}
+      {!rows?.length && settled && <NoRows board={board} change={change} signedIn={!!viewerId} />}
     </>
+  )
+}
+
+function Entries({ counted, ...table }: { entries: LeaderboardEntry[]; counted: boolean; viewerId?: string }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {counted && (
+        <p className="text-neutral-600 dark:text-neutral-300">
+          {t('segmentsList.leaderboard.people', { count: table.entries[0].participant_count })}
+        </p>
+      )}
+      <Table {...table} />
+    </>
+  )
+}
+
+function Audience({ mine, change }: { mine: boolean; change: Change }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex gap-2">
+      {[false, true].map(own => (
+        <Pill key={String(own)} active={own === mine} ariaPressed={own === mine} onClick={() => change({ mine: own })}>
+          {own ? t('segmentsList.leaderboard.onlyMine') : t('common.all')}
+        </Pill>
+      ))}
+    </div>
   )
 }
 
 const selectClass =
   'block mt-1 w-full min-w-0 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT'
 
-function Filters({
+function CourseChoice({
   segment,
   data,
   board,
@@ -180,7 +213,7 @@ function Filters({
   const language = supportedLanguageFrom(i18n.language)
   const { periods, selection, directions } = board
   return (
-    <div className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
+    <>
       {data.sports.length === 1 ? (
         <div>
           {t('segmentDetail.performanceFilters.sport')}
@@ -231,6 +264,80 @@ function Filters({
           </select>
         </label>
       )}
+    </>
+  )
+}
+
+function Filters({ board, change }: { board: Board; change: Change }) {
+  const { t, i18n } = useTranslation()
+  const labelId = useId()
+  const language = supportedLanguageFrom(i18n.language)
+  const { selection, filters } = board
+  return (
+    <>
+      {!!filters?.subTypes.length && (
+        <label className="min-w-0">
+          {t('segmentsList.leaderboard.subType')}
+          <select
+            className={selectClass}
+            value={selection.subType ?? ''}
+            onChange={event => change({ subType: event.target.value })}
+          >
+            <option value="">{t('common.all')}</option>
+            {filters.subTypes.map(id => (
+              <option key={id} value={id}>
+                {id === NO_SUB_TYPE
+                  ? t('segmentsList.leaderboard.noSubType')
+                  : sportLabel(selection.sport ?? '', id, { language })}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {filters?.electric && (
+        <label className="min-w-0">
+          {t('segmentsList.leaderboard.electric')}
+          <select
+            className={selectClass}
+            value={selection.electric ?? ''}
+            onChange={event => change({ electric: (event.target.value || undefined) as ElectricChoice | undefined })}
+          >
+            <option value="">{t('common.all')}</option>
+            <option value="exclude_electric">{t('segmentsList.leaderboard.withoutElectric')}</option>
+            <option value="only_electric">{t('segmentsList.leaderboard.onlyElectric')}</option>
+          </select>
+        </label>
+      )}
+      <div role="group" aria-labelledby={labelId} className="min-w-0 col-span-full sm:col-auto">
+        <span id={labelId} className="block mb-1">
+          {t('segmentsList.leaderboard.dateRange')}
+        </span>
+        <DateRangePicker
+          dateFrom={selection.from ?? ''}
+          dateTo={selection.to ?? ''}
+          onChange={(from, to) => change({ from, to })}
+          emptyLabel={t('common.all')}
+          inDialog
+        />
+      </div>
+    </>
+  )
+}
+
+function NoRows({ board, change, signedIn }: { board: Board; change: Change; signedIn: boolean }) {
+  const { t } = useTranslation()
+  if (!board.query || !hasLeaderboardFilters(board.selection)) {
+    return <Empty board={board} change={change} signedIn={signedIn} />
+  }
+  return (
+    <div className="space-y-2 py-3">
+      <p>{t('segmentsList.leaderboard.noMatch')}</p>
+      <button
+        className="text-accent-DEFAULT hover:underline cursor-pointer"
+        onClick={() => change(NO_LEADERBOARD_FILTERS)}
+      >
+        {t('map.filters.resetFilters')}
+      </button>
     </div>
   )
 }
@@ -263,8 +370,13 @@ function Empty({ board, change, signedIn }: { board: Board; change: Change; sign
   )
 }
 
-function Table({ entries }: { entries: LeaderboardEntry[] }) {
+/** The server lists this many people, and the viewer after them if further back. */
+const LISTED_PEOPLE = 100
+
+/** viewerId marks the entry of the viewer among those of others. */
+function Table({ entries, viewerId }: { entries: LeaderboardEntry[]; viewerId?: string }) {
   const { t } = useTranslation()
+  const isOwn = (entry: LeaderboardEntry) => !!viewerId && entry.user_id === viewerId
   return (
     <table className="w-full text-xs sm:text-sm">
       <thead>
@@ -277,10 +389,20 @@ function Table({ entries }: { entries: LeaderboardEntry[] }) {
         </tr>
       </thead>
       <tbody>
-        {entries.map(entry => (
+        {entries.map((entry, index) => (
           <tr
             key={entry.id}
-            className="border-b border-neutral-100 dark:border-neutral-800 even:bg-neutral-50/50 dark:even:bg-neutral-800/20"
+            aria-current={isOwn(entry) || undefined}
+            className={cn(
+              'border-b border-neutral-100 dark:border-neutral-800',
+              isOwn(entry)
+                ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 font-medium'
+                : 'even:bg-neutral-50/50 dark:even:bg-neutral-800/20',
+              // The viewer's entry follows the end of the list.
+              isOwn(entry) &&
+                index >= LISTED_PEOPLE &&
+                'border-t-4 border-double border-t-neutral-300 dark:border-t-neutral-600',
+            )}
           >
             <td className="py-2 pr-3 whitespace-nowrap">
               {entry.rank_overall === 1 ? (
@@ -300,7 +422,9 @@ function Table({ entries }: { entries: LeaderboardEntry[] }) {
               )}
             </td>
             <td className="pl-2 text-right tabular-nums whitespace-nowrap">{fmtDuration(entry.elapsed_time_s)}</td>
-            <td className="pl-3 sm:pl-6 whitespace-nowrap">{fmtDateCompact(entry.started_at)}</td>
+            <td className="pl-3 sm:pl-6 whitespace-nowrap">
+              {entry.local_date ? fmtDateCompact(entry.local_date, 'UTC') : fmtDateCompact(entry.started_at)}
+            </td>
             <td className="hidden sm:table-cell sm:w-1/2 pl-6 text-neutral-600 dark:text-neutral-400">
               {entry.gear_name ?? '–'}
             </td>

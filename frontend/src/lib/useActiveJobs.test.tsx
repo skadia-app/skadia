@@ -250,6 +250,31 @@ describe('invalidateQueriesForCompletedJob', () => {
     for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
   })
 
+  it.each([
+    'rule_apply',
+    'apply_rules',
+    'garmin_import',
+    'strava_import',
+    'komoot_import',
+    'data_import',
+    'activity_sport_changes',
+    'recording_group_sports',
+    'counting_refresh',
+    'stream_recompute',
+  ])('refreshes leaderboards after %s, which can change the sport or day of activities', job_type => {
+    const queryClient = new QueryClient()
+    const keys = [
+      ['segment-leaderboard', 's'],
+      ['segment-versions', 's'],
+      ['segment-performances', 's'],
+    ]
+    for (const key of keys) queryClient.setQueryData(key, {})
+    countingRefreshInvalidation.reset()
+    resetAccountWideInvalidationThrottle()
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type, status: 'completed' }))
+    for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated, key[0]).toBe(true)
+  })
+
   it('invalidates fusion queue, recording groups, and notifications after fusion_queue_compute finishes', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
@@ -780,20 +805,27 @@ describe('useActiveJobs job transitions', () => {
     },
   )
 
-  it('refreshes statistics once more after several counting refreshes in a row', () => {
+  it.each([
+    ['statistics', 'analytics', 'counting_refresh'],
+    ['leaderboards', 'segment-leaderboard', 'recording_group_sports'],
+    ['leaderboard choices', 'segment-versions', 'recording_group_sports'],
+  ])('refreshes %s (%s) once more after several %s jobs in a row', (_, key, job_type) => {
     vi.useFakeTimers()
     try {
+      countingRefreshInvalidation.reset()
+      resetAccountWideInvalidationThrottle()
       const queryClient = new QueryClient()
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
-      const refreshes = () => invalidateSpy.mock.calls.filter(([f]) => f?.queryKey?.[0] === 'analytics').length
-      const job = makeJob({ job_type: 'counting_refresh', status: 'completed' })
+      const refreshes = () => invalidateSpy.mock.calls.filter(([f]) => f?.queryKey?.[0] === key).length
+      const job = makeJob({ job_type, status: 'completed' })
       invalidateQueriesForCompletedJob(queryClient, job)
-      expect(refreshes()).toBe(1)
+      const first = refreshes()
+      expect(first).toBeGreaterThan(0)
       invalidateQueriesForCompletedJob(queryClient, job)
       invalidateQueriesForCompletedJob(queryClient, job)
-      expect(refreshes()).toBe(1)
+      expect(refreshes()).toBe(first)
       vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS)
-      expect(refreshes()).toBe(2)
+      expect(refreshes()).toBe(2 * first)
     } finally {
       vi.useRealTimers()
     }

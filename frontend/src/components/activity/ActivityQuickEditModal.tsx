@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
 import { invalidateAfterCountingChange, invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Save, X } from 'lucide-react'
@@ -251,6 +252,8 @@ export default function ActivityQuickEditModal({
     if (savedTags) invalidateAfterTagAssignment(queryClient)
     if (attempted?.counting || attempted?.visibility || attempted?.is_virtual != null) {
       invalidateAfterCountingChange(queryClient)
+    } else if (attempted?.sport_type || attempted?.sub_type !== undefined || attempted?.is_electric != null) {
+      invalidateSegmentResults(queryClient)
     }
     queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
   }

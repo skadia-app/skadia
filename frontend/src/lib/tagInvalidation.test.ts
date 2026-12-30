@@ -18,6 +18,9 @@ function staleAfter(run: (qc: QueryClient) => void): string[] {
     ['routes'],
     ['automation-rules'],
     ['settings'],
+    ['segment-leaderboard', 's'],
+    ['segment-versions', 's'],
+    ['activity-segments', 'other'],
   ]
   for (const key of keys) qc.setQueryData(key, {})
   run(qc)
@@ -34,16 +37,24 @@ const assignment = [
   'calendar-activities/1',
 ]
 
+// The e-bike tag changes what they can be filtered by.
+const leaderboards = ['segment-leaderboard/s', 'segment-versions/s']
+
 it('refreshes counts, lists and all details after an assignment', () => {
   expect(staleAfter(qc => invalidateAfterTagAssignment(qc))).toEqual([
     ...assignment,
     'activity/written',
     'activity/other',
+    ...leaderboards,
   ])
 })
 
 it('keeps the detail that was just written', () => {
-  expect(staleAfter(qc => invalidateAfterTagAssignment(qc, 'written'))).toEqual([...assignment, 'activity/other'])
+  expect(staleAfter(qc => invalidateAfterTagAssignment(qc, 'written'))).toEqual([
+    ...assignment,
+    'activity/other',
+    ...leaderboards,
+  ])
 })
 
 it('also refreshes what refers to a tag after the tag itself changed', () => {
@@ -53,5 +64,6 @@ it('also refreshes what refers to a tag after the tag itself changed', () => {
     'activity/other',
     'routes',
     'automation-rules',
+    ...leaderboards,
   ])
 })

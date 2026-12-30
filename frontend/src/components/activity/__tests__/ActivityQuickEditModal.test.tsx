@@ -1,6 +1,6 @@
 import { allCounted } from '@/test/activityCounting'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { readFileSync } from 'node:fs'
@@ -266,6 +266,21 @@ describe('ActivityQuickEditModal', () => {
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(updateActivity).toHaveBeenNthCalledWith(2, initial.id, { counting: { gear: true } })
     expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes leaderboards when the saved activity has another subtype', async () => {
+    const user = userEvent.setup()
+    const initial = activity({ sport_type: 'cycling', sub_type: 'mountain' })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(updateActivity).mockResolvedValue({ ...initial, title: 'Neu', sub_type: 'road' })
+    const client = new QueryClient()
+    client.setQueryData(['segment-leaderboard', 's'], [])
+    client.setQueryData(['lifetime-stats'], {})
+    renderModal(initial, client)
+    await user.type(await screen.findByLabelText('Titel'), ' neu')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(client.getQueryState(['segment-leaderboard', 's'])?.isInvalidated).toBe(true))
+    expect(client.getQueryState(['lifetime-stats'])?.isInvalidated).toBe(false)
   })
 
   it('retries file synchronization after a committed edit even when no field changed again', async () => {
