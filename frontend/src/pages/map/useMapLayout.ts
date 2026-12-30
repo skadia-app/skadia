@@ -116,7 +116,7 @@ function sameLayout(a: BottomLayout, b: BottomLayout) {
 
 const boundsOf = (ref: React.RefObject<HTMLElement | null>) => ref.current?.getBoundingClientRect()
 
-export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLegend = false } = {}) {
+export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = false, hasDifficultyLegend = false } = {}) {
   const mapRelativeRef = useRef<HTMLDivElement>(null)
   const toolRowRef = useRef<HTMLDivElement>(null)
   const topButtonsRef = useRef<HTMLDivElement>(null)
@@ -154,6 +154,7 @@ export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLeg
   }
 
   useEffect(() => {
+    if (suspended) return
     let rafId = 0
     const measure = () => {
       const mapElement = mapRelativeRef.current
@@ -218,7 +219,7 @@ export function useMapLayout({ mouseCoordinatesEnabled = false, hasDifficultyLeg
       bottomOffsetObserver.disconnect()
       window.removeEventListener('resize', schedule)
     }
-  }, [baseStylesCollapsed, hasDifficultyLegend, mouseCoordinatesEnabled])
+  }, [baseStylesCollapsed, hasDifficultyLegend, mouseCoordinatesEnabled, suspended])
   return {
     mapRelativeRef,
     topButtonsRef,

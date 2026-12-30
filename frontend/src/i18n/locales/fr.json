@@ -747,6 +747,31 @@
     }
   },
   "map": {
+    "compare": {
+      "title": "Comparer",
+      "maps": "Comparer les cartes",
+      "periods": "Comparer les périodes",
+      "left": "Gauche",
+      "right": "Droite",
+      "base": "Fond de carte",
+      "sharedBase": "Fond de carte commun",
+      "sharedData": "Vue et filtres communs",
+      "choose": "Choisir une carte",
+      "mode": "Vue",
+      "time": "Période",
+      "year": "Année",
+      "custom": "Période personnalisée",
+      "from": "Du",
+      "to": "Au",
+      "invalid": "Choisis une période valide",
+      "done": "Terminé",
+      "close": "Fermer la comparaison",
+      "divider": "Séparateur de cartes",
+      "share": "Gauche {{percent}} %",
+      "error": "Carte indisponible",
+      "incomplete": "Carte incomplète",
+      "loading": "Chargement"
+    },
     "ruler": {
       "title": "Règle",
       "start": "Mesurer à partir d’ici",

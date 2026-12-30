@@ -4,27 +4,9 @@ import {
   type SegmentsOverlayFilters,
 } from '@/components/map/SegmentsOverlay'
 import { useState, useCallback } from 'react'
-import type { MapFilterState } from '@/lib/mapFilterState'
+import { defaultMapFilters as defaultFilters, type MapFilterState } from '@/lib/mapFilterState'
 import { loadHeatmapColor } from '@/lib/mapHeatmap'
 import type { MapSportColorConfig as SportColorConfig } from '@/lib/mapSportColors'
-
-const defaultFilters: MapFilterState = {
-  sportTypes: null,
-  dateFrom: '',
-  dateTo: '',
-  opacity: 70,
-  colorConfig: {
-    mode: 'uniform',
-    uniformColor: '#F97316',
-  },
-  showLocationTags: true,
-  heatmapColor: '#F97316',
-  tagFilters: [],
-  gearFilters: [],
-  countryCodes: [],
-  isElectric: null,
-  isCommute: null,
-}
 
 function loadColorConfig(): SportColorConfig {
   try {

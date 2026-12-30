@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { Activity, type ReactNode, useLayoutEffect, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import {
@@ -41,7 +41,9 @@ import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
 import { GpxInput } from '@/components/GpxPreview'
 import { useGpxPreview } from '@/hooks/useGpxPreview'
-import { FileUp, Ruler } from 'lucide-react'
+import { MapComparison } from './map/compare/MapComparison'
+import { cameraOf, type Camera } from './map/compare/comparison'
+import { FileUp, Ruler, Columns2 } from 'lucide-react'
 import { MapToolPicker } from './map/MapToolPicker'
 import { GpxMapPanel } from './map/GpxMapPanel'
 import { useGpxMap, useGpxLayout } from './map/useGpxMap'
@@ -85,6 +87,9 @@ function LoadedMapPage() {
   const mapRef = useRef<maplibregl.Map | null>(null)
   // Cleanup of the shared summit marker images (missing-image resolver).
   const summitImagesCleanupRef = useRef<(() => void) | null>(null)
+  const [comparison, setComparison] = useState<Camera | null>(null)
+  const [returnCamera, setReturnCamera] = useState<Camera | null>(null)
+  const closeComparison = useCallback(() => setComparison(null), [])
   const [styleVersion, setStyleVersion] = useState(0)
   const [isMapTilesLoading, setIsMapTilesLoading] = useState(false)
   const { catalog, baseStyle, setBaseStyle, viewMode, setViewMode, getViewportSnapshot, savedViewport } =
@@ -103,8 +108,8 @@ function LoadedMapPage() {
   const modalOpen = modals.length > 0 || prompts.length > 0
   const ruler = useRulerEditor(userId, modalOpen)
   const measuring = ruler.active
-  const gpx = useGpxPreview(canOpenGpx)
-  const paused = measuring || gpx.open
+  const gpx = useGpxPreview(canStartMapTool)
+  const paused = measuring || gpx.open || !!comparison
   const route = useMapPlanner(mapRef, styleVersion, catalog, paused, gpx.selection?.selected)
   const draggingInsidePage = useRef(false)
   const mouseCoordinates = useMouseCoordinatesPreference()
@@ -133,6 +138,7 @@ function LoadedMapPage() {
     baseStylesCollapsed,
     viewModesRaised,
   } = useMapLayout({
+    suspended: !!comparison,
     mouseCoordinatesEnabled: mouseCoordinates.enabled,
     hasDifficultyLegend: !paused && !!route.scale,
   })
@@ -164,7 +170,11 @@ function LoadedMapPage() {
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
   const currentUserId = me?.user_id ?? ''
   const onStyleReady = useCallback(() => setStyleVersion(v => v + 1), [])
-  const { initialMapStyle, handleMapStyleLoad, awaitingCamera } = useMapStyle(mapRef, catalog, onStyleReady)
+  const { initialMapStyle, handleMapStyleLoad, awaitingCamera, markStyleApplied } = useMapStyle(
+    mapRef,
+    catalog,
+    onStyleReady,
+  )
 
   const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
   const { teleportThresholdM, waitingForTiles, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
@@ -178,7 +188,7 @@ function LoadedMapPage() {
     globalSportColors: trackColors,
   })
   const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
-  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, gpx.open)
+  const tags = useLocationTags(mapRef, styleVersion, filters.showLocationTags, gpx.open || !!comparison)
   const { showIndoorAssign, setShowIndoorAssign } = tags
   const { markerDrag, addMarkerModeMapID, setAddMarkerModeMapID, mapFree, canMeasure, openRuler, location, busy } =
     useMapInteractions({
@@ -201,15 +211,16 @@ function LoadedMapPage() {
     filters,
     teleportThresholdM,
     setHighlightedTrackIds,
-    enabled: viewMode === 'tracks' && mapFree && !location.selection,
+    enabled: !comparison && viewMode === 'tracks' && mapFree && !location.selection,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments, !paused)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
   const gpxMap = useGpxMap(mapInstance, styleVersion, gpx.selection, gpx.open, routePlannerMapRef)
-  function canOpenGpx(): boolean {
+  function canStartMapTool(): boolean {
     return Boolean(
-      mapInstance &&
+      !comparison &&
+        mapInstance &&
         styleVersion &&
         !busy &&
         !awaitingCamera() &&
@@ -223,7 +234,23 @@ function LoadedMapPage() {
 
   const handleGpxEditInPlanner = useGpxPlannerHandoff(userId, route, gpx)
 
-  return (
+  const canCompare =
+    canMeasure &&
+    !busy &&
+    !!mapInstance &&
+    !!styleVersion &&
+    !!catalog.layer &&
+    !!currentUserId &&
+    !tags.selectedLocationTag &&
+    !inspector
+  function compare() {
+    if (!canCompare || !mapInstance || !canStartMapTool() || mapInstance.isMoving()) return
+    const camera = cameraOf(mapInstance)
+    setReturnCamera(camera)
+    setComparison(camera)
+    setStyleVersion(0)
+  }
+  const normalMap = (
     <div
       className="fixed inset-0 z-40 flex flex-col"
       style={{ top: '3.5rem' }}
@@ -261,9 +288,14 @@ function LoadedMapPage() {
               ref={routePlannerMapRef}
               className="w-full h-full"
               initialStyle={initialMapStyle}
-              initialCenter={savedViewport ? savedViewport.center : INITIAL_MAP_CENTER}
-              initialZoom={savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM}
+              initialCenter={returnCamera?.center ?? savedViewport?.center ?? INITIAL_MAP_CENTER}
+              initialZoom={returnCamera?.zoom ?? savedViewport?.zoom ?? INITIAL_MAP_ZOOM}
               onMapReady={map => {
+                if (returnCamera) {
+                  map.jumpTo(returnCamera)
+                  map.getCanvas().focus({ preventScroll: true })
+                }
+                markStyleApplied()
                 setMapInstance(map)
                 mapRef.current = map
                 summitImagesCleanupRef.current?.()
@@ -379,6 +411,13 @@ function LoadedMapPage() {
                     icon: <Ruler size={16} aria-hidden />,
                     run: openRuler,
                     disabled: !canMeasure,
+                  },
+                  {
+                    key: 'compare',
+                    label: t('map.compare.title'),
+                    icon: <Columns2 size={16} />,
+                    run: compare,
+                    disabled: !canCompare,
                   },
                   {
                     key: 'assignment',
@@ -502,6 +541,24 @@ function LoadedMapPage() {
         </FilterDrawer>
       </div>
     </div>
+  )
+  // Pausing effects releases the map while keeping drafts and panel state.
+  return (
+    <>
+      <Activity mode={comparison ? 'hidden' : 'visible'}>{normalMap}</Activity>
+      {comparison && (
+        <div className="fixed inset-x-0 bottom-0 top-14 z-40">
+          <MapComparison
+            camera={comparison}
+            userId={currentUserId}
+            catalog={catalog}
+            mode={viewMode}
+            filters={filters}
+            close={closeComparison}
+          />
+        </div>
+      )}
+    </>
   )
 }
 

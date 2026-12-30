@@ -747,6 +747,31 @@
     }
   },
   "map": {
+    "compare": {
+      "title": "Confronta",
+      "maps": "Confronta mappe",
+      "periods": "Confronta periodi",
+      "left": "Sinistra",
+      "right": "Destra",
+      "base": "Mappa di base",
+      "sharedBase": "Mappa di base per entrambi i lati",
+      "sharedData": "Vista e filtri per entrambi i lati",
+      "choose": "Scegli mappa",
+      "mode": "Vista",
+      "time": "Periodo",
+      "year": "Anno",
+      "custom": "Periodo personalizzato",
+      "from": "Dal",
+      "to": "Al",
+      "invalid": "Scegli un periodo valido",
+      "done": "Fatto",
+      "close": "Chiudi confronto",
+      "divider": "Divisore delle mappe",
+      "share": "Sinistra {{percent}}%",
+      "error": "Mappa non disponibile",
+      "incomplete": "Mappa incompleta",
+      "loading": "Caricamento"
+    },
     "ruler": {
       "title": "Righello",
       "start": "Misura da qui",

@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
+import { useRef, useEffect, useState, useCallback } from 'react'
 import { applyMapStyle } from '@/lib/applyMapStyle'
 import type * as maplibregl from '@/lib/maplibre'
 import type { BaseStyle } from '@/lib/mapStyles'
@@ -108,12 +108,11 @@ export function useMapStyle(
   const appliedStyleKeyRef = useRef<string | null>(resolvedStyleKey)
   // Save camera state before setStyle() → persistent style.load handler restores it.
   const pendingCameraRestoreRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
-  const initialMapStyle = useMemo(
-    () => resolvedBaseStyle ?? ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
-    // Initial style is consumed only by RoutePlannerMap's mount effect.
-    [],
-  )
-
+  // The normal map mounts again after comparing, with the current resolved style.
+  const initialMapStyle = resolvedBaseStyle ?? { version: 8 as const, sources: {}, layers: [] }
+  function markStyleApplied() {
+    appliedStyleKeyRef.current = resolvedStyleKey
+  }
   const handleMapStyleLoad = useCallback(
     (map: maplibregl.Map) => {
       // Restore camera position atomically after style changes (prevents the race condition
@@ -148,5 +147,10 @@ export function useMapStyle(
     })
   }, [resolvedBaseStyle, resolvedStyleKey])
   // During a switch the next style load still restores the old camera.
-  return { initialMapStyle, handleMapStyleLoad, awaitingCamera: () => pendingCameraRestoreRef.current !== null }
+  return {
+    initialMapStyle,
+    markStyleApplied,
+    handleMapStyleLoad,
+    awaitingCamera: () => pendingCameraRestoreRef.current !== null,
+  }
 }

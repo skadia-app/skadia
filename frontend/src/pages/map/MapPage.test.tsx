@@ -63,13 +63,20 @@ function makeMap() {
     on(event: string, target: string | ((event: unknown) => void), listener?: (event: unknown) => void) {
       const key = typeof target === 'string' ? `${event}:${target}` : event
       if (!handlers.has(key)) handlers.set(key, new Set())
-      handlers.get(key)!.add(typeof target === 'string' ? listener! : target)
+      const callback = typeof target === 'string' ? listener! : target
+      handlers.get(key)!.add(callback)
+      return { unsubscribe: () => handlers.get(key)?.delete(callback) }
     },
     off(event: string, target: string | ((event: unknown) => void), listener?: (event: unknown) => void) {
       const key = typeof target === 'string' ? `${event}:${target}` : event
       handlers.get(key)?.delete(typeof target === 'string' ? listener! : target)
     },
-    getBounds: () => ({ getWest: () => 0, getSouth: () => 0, getEast: () => 4, getNorth: () => 4 }),
+    getBounds: vi.fn(() => ({
+      getWest: (): number => 0,
+      getSouth: (): number => 0,
+      getEast: (): number => 4,
+      getNorth: (): number => 4,
+    })),
     emit(event: string, data = {}) {
       act(() => handlers.get(event)?.forEach(handler => handler(data)))
     },
@@ -82,6 +89,9 @@ function makeMap() {
     getCanvas: () => canvas,
     getCenter: () => ({ lng: 1, lat: 2 }),
     getZoom: vi.fn(() => 8),
+    getBearing: () => 23,
+    getPitch: () => 18,
+    getRoll: () => 0,
     isMoving: () => false,
     jumpTo: vi.fn(),
     fitBounds: vi.fn(),
@@ -112,12 +122,14 @@ function makeMap() {
 
 let map: ReturnType<typeof makeMap>
 let mapOptions: unknown
+const renderedMaps: ReturnType<typeof makeMap>[] = []
 vi.mock('@/lib/maplibre', async () => ({
   ...(await import('maplibre-gl')),
   Map: class {
     constructor(options: { container: HTMLElement }) {
       mapOptions = options
       map = makeMap()
+      renderedMaps.push(map)
       options.container.appendChild(map.getCanvas())
       Object.assign(this, map)
     }
@@ -170,6 +182,7 @@ async function renderPage({ retryProfile = false, withPin = false, routing = tru
   )
   updateMeasurementAccount(profile.user_id, false)
   mapOptions = null
+  renderedMaps.length = 0
   let serverViewport: StoredViewport = { center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }
   localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true, showSegmentsOverlay }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, enabled: false } } })
@@ -706,6 +719,12 @@ function dropPreview(target: Element, file = mixed) {
   return fireEvent.drop(target, { dataTransfer: { types: ['Files'], files: [file] } })
 }
 
+function closeGpxPreview(action: string) {
+  const panel = screen.getByRole('complementary', { name: i18n.t('gpx.title') })
+  fireEvent.click(within(panel).getByRole('button', { name: action }))
+  expect(panel.isConnected).toBe(false)
+}
+
 const waypointsOnMap = () => map.getSource('route-planner-waypoints-source')?.setData.mock.lastCall?.[0].features
 const previewFeatures = () => map.getSource('gpx-preview')?.setData.mock.lastCall?.[0].features
 
@@ -821,7 +840,7 @@ it('leaves a measurement in control until closed and keeps it while previewing G
   await screen.findByRole('heading', { name: i18n.t('gpx.title') })
   expect(screen.queryByRole('button', { name: i18n.t('map.ruler.title') })).toBeNull()
   expect(rulerPoints()).toEqual([[3, 4]])
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  closeGpxPreview(i18n.t('common.close'))
   fireEvent.click(screen.getByTitle(i18n.t('map.ruler.title')))
   expect(previewFeatures()).toHaveLength(4)
   fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true })
@@ -1021,4 +1040,153 @@ it('consumes a staged handoff from RoutesPage once, and returns with the selecti
   await waitFor(() => expect(waypointsOnMap()).toHaveLength(2))
   expect(peekGpxPlannerHandoff('example')).toBeNull()
   expect(consumeGpxReturnSelection('example')).toBeNull()
+})
+
+it('keeps a failed base source visible while other sources load until it recovers or is removed', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
+  map.emit('style.load')
+  map.addSource('base', {})
+  map.addSource('labels', {})
+  const warning = () => screen.queryByText(new RegExp(i18n.t('map.compare.incomplete')))
+  map.emit('error', { sourceId: 'base' })
+  map.emit('dataloading', { sourceId: 'heatmap' })
+  map.emit('sourcedata', { sourceId: 'heatmap', sourceDataType: 'metadata' })
+  map.emit('sourcedata', { sourceId: 'base', sourceDataType: 'idle' })
+  map.emit('idle')
+  expect(warning()).not.toBeNull()
+  map.emit('error', { sourceId: 'labels' })
+  map.emit('sourcedata', { sourceId: 'base', sourceDataType: 'metadata' })
+  expect(warning()).not.toBeNull()
+  map.removeSource('labels')
+  map.emit('idle')
+  expect(warning()).toBeNull()
+})
+
+it('compares periods on the same base and restores the original map without writing the comparison', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const original = map
+  await waitFor(() => expect(original.getLayer('waters-layer')).toBe(true))
+  const button = (key: string) => screen.getByRole('button', { name: i18n.t('map.compare.' + key) })
+  fireEvent.click(button('title'))
+  expect(original.remove).toHaveBeenCalledOnce()
+  expect(renderedMaps).toHaveLength(2)
+  const left = map
+  left.emit('style.load')
+  const gap = { state: 'errored', uses: 1 }
+  left.emit('error', { tile: gap })
+  const message = new RegExp(i18n.t('map.compare.incomplete'))
+  expect(screen.queryByText(message)).not.toBeNull()
+  gap.state = 'loaded'
+  left.emit('idle')
+  expect(screen.queryByText(message)).toBeNull()
+  fireEvent.click(button('periods'))
+  const right = map
+  right.emit('style.load')
+  expect(renderedMaps).toHaveLength(3)
+  expect(right.getLayer('waters-layer')).toBe(false)
+  const url = (m: typeof map) => new URL(m.getSource('heatmap')!.tiles![0]).searchParams
+  await waitFor(() => expect(right.getLayer('heatmap-lines')).toBe(true))
+  const rightYear = Number(url(right).get('date_from')!.slice(0, 4))
+  expect(url(left).get('date_to')).toBe(rightYear - 1 + '-12-31')
+  left.emit('move')
+  expect(right.jumpTo).toHaveBeenCalledWith({ center: [1, 2], zoom: 8, pitch: 18, bearing: 23, roll: 0 })
+  fireEvent.click(screen.getByRole('button', { name: new RegExp('^' + i18n.t('map.compare.left')) }))
+  const year = screen.getByRole('spinbutton')
+  fireEvent.change(year, { target: { value: '2020' } })
+  expect(url(left).get('date_from')).toBe('2020-01-01')
+  expect(url(right).get('date_from')).toBe(rightYear + '-01-01')
+  const panel = within(screen.getByRole('dialog', { name: i18n.t('map.compare.left') }))
+  const toggle = panel.getByRole('button', { name: i18n.t('map.filters.title') })
+  fireEvent.click(toggle)
+  fireEvent.change(panel.getByPlaceholderText('CH, IT'), { target: { value: 'IT' } })
+  fireEvent.click(toggle)
+  expect(url(left).get('country_codes')).toBe('IT')
+  expect(url(right).has('country_codes')).toBe(false)
+  expect(url(left).get('date_from')).toBe('2020-01-01')
+  fireEvent.change(year, { target: { value: '' } })
+  expect(left.getSource('heatmap')).toBeUndefined()
+  fireEvent.change(screen.getByLabelText(i18n.t('map.compare.sharedBase')), { target: { value: 'second' } })
+  expect(left.remove).toHaveBeenCalledOnce()
+  expect(right.remove).toHaveBeenCalledOnce()
+  expect(renderedMaps).toHaveLength(5)
+  fireEvent.click(button('done'))
+  fireEvent.click(button('close'))
+  expect(mapOptions).toMatchObject({ style: location.origin + '/first.json' })
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith({ center: [1, 2], zoom: 8, pitch: 18, bearing: 23, roll: 0 })
+  expect(map.getLayer('waters-layer')).toBe(true)
+  expect(url(map).has('date_from')).toBe(false)
+  expect(apiClient).not.toHaveBeenCalledWith('/settings/map-viewport', expect.objectContaining({ method: 'PUT' }))
+})
+
+it('resumes a paused route with undo and a passive GPX preview on a fresh canvas', async () => {
+  await renderPage()
+  map.emit('style.load')
+  localGpxReader()
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  map.emit('click', { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } })
+  expect(waypointsOnMap()).toHaveLength(1)
+  dropPreview(map.getCanvas())
+  await screen.findByRole('heading', { name: i18n.t('gpx.title') })
+  closeGpxPreview(i18n.t('gpx.resume'))
+  const before = map
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
+  expect(map).not.toBe(before)
+  map.emit('style.load')
+  expect(map.getLayer('gpx-lines')).toBe(false)
+  expect(map.getLayer('route-planner-waypoints')).toBe(false)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  map.emit('style.load')
+  expect(previewFeatures()).toHaveLength(4)
+  expect(map.fitBounds).not.toHaveBeenCalled()
+  expect(waypointsOnMap()).toHaveLength(1)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  expect(waypointsOnMap()).toHaveLength(0)
+  fireEvent.click(screen.getByTitle(i18n.t('routePlanner.panel.close')))
+  expect(map.getLayer('route-planner-waypoints')).toBe(false)
+})
+
+it('disposes of a pending style on pagehide and follows the restored segment viewport', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.segments') }))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
+  const pending = map
+  expect(mapOptions).not.toHaveProperty('transformStyle')
+  expect(pending.setStyle).toHaveBeenCalledWith(
+    location.origin + '/first.json',
+    expect.objectContaining({ transformStyle: expect.any(Function) }),
+  )
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  expect(pending.remove).toHaveBeenCalledOnce()
+  expect(map).not.toBe(pending)
+  map.emit('style.load')
+  map.getBounds.mockReturnValue({ getWest: () => 3, getSouth: () => 1, getEast: () => 7, getNorth: () => 5 })
+  map.emit('moveend')
+  await waitFor(() => {
+    const requests = vi.mocked(apiClient).mock.calls.filter(([url]) => url.startsWith('/segments?'))
+    expect(
+      requests.some(
+        ([url]) => new URL(url, location.origin).searchParams.get('bbox') === '3.000000,1.000000,7.000000,5.000000',
+      ),
+    ).toBe(true)
+  })
+})
+
+it('keeps an unsaved custom map name through comparison', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.customMaps.title') }))
+  fireEvent.click(screen.getByText(i18n.t('map.customMapPanel.newMap')))
+  const name = () => screen.getByPlaceholderText(i18n.t('map.customMapPanel.mapNamePlaceholder')) as HTMLInputElement
+  fireEvent.change(name(), { target: { value: 'Draft' } })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.close') }))
+  expect(name().value).toBe('Draft')
 })

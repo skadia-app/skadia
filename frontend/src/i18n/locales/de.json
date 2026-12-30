@@ -747,6 +747,31 @@
     }
   },
   "map": {
+    "compare": {
+      "title": "Vergleichen",
+      "maps": "Karten vergleichen",
+      "periods": "Zeiträume vergleichen",
+      "left": "Links",
+      "right": "Rechts",
+      "base": "Grundkarte",
+      "sharedBase": "Grundkarte für beide Seiten",
+      "sharedData": "Ansicht und Filter für beide Seiten",
+      "choose": "Karte wählen",
+      "mode": "Ansicht",
+      "time": "Zeitraum",
+      "year": "Jahr",
+      "custom": "Eigener Zeitraum",
+      "from": "Von",
+      "to": "Bis",
+      "invalid": "Bitte gültigen Zeitraum wählen",
+      "done": "Fertig",
+      "close": "Vergleich schließen",
+      "divider": "Kartentrenner",
+      "share": "Links {{percent}} %",
+      "error": "Karte nicht verfügbar",
+      "incomplete": "Karte unvollständig",
+      "loading": "Lädt"
+    },
     "ruler": {
       "title": "Lineal",
       "start": "Ab hier messen",

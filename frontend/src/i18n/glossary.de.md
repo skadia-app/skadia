@@ -57,3 +57,4 @@
 - GPX-Vorschau — course = Strecke, track = Track, GPX route = GPX-Route, standalone waypoint = freier Wegpunkt.
 - GPX — Als Route speichern · Strecke bereits vorhanden · Trotzdem als Kopie speichern.
 - Kartenmenü — Werkzeuge.
+- Vergleichen — compare maps = Karten vergleichen, compare periods = Zeiträume vergleichen, map divider = Kartentrenner, custom range = Eigener Zeitraum.

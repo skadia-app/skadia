@@ -19,7 +19,7 @@ import {
 interface ActivityLayerOptions {
   mapRef: MapRef
   styleVersion: number
-  applyOrderRef: LayerOrderRef
+  applyOrderRef?: LayerOrderRef
   currentUserId: string
   filters: MapFilterState
   viewMode: ViewMode
@@ -45,6 +45,7 @@ export function useActivityLayers({
   const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
     queryKey: ['terra-incognita'],
     queryFn: () => fetchTerraIncognita(),
+    enabled: viewMode === 'terra_incognita',
     staleTime: Infinity, // server-side cache — no automatic refetch
   })
 
@@ -65,7 +66,7 @@ export function useActivityLayers({
     } else if (viewMode !== 'off' && tileUrl) {
       addLayers(map, viewMode, tileUrl)
     }
-    reconcileMapLayerOrder(map, applyOrderRef.current)
+    if (applyOrderRef) reconcileMapLayerOrder(map, applyOrderRef.current)
   }, [mapRef, applyOrderRef, styleVersion, rings, viewMode, tileUrl])
 
   useEffect(() => {
