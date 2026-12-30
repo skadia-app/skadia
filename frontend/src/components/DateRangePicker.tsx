@@ -1,13 +1,13 @@
-import { useEffect, useEffectEvent, useRef, useState, useMemo, type RefObject } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker, useDayPicker } from 'react-day-picker'
 import { presetToRange, yearOf, type RangePreset } from '@/lib/accountDay'
-import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
+import { parseLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage, fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import 'react-day-picker/style.css'
-import type { DateRange } from 'react-day-picker'
+import { useDateRangeCalendar, type DateRangeCalendarOptions } from '@/hooks/useDateRangeCalendar'
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
@@ -161,17 +161,7 @@ function formatDisplay(from: string, to: string, t: ReturnType<typeof useTransla
 
 // ─── Public component ──────────────────────────────────────────────────────────
 
-interface DateRangePickerProps {
-  dateFrom: string
-  dateTo: string
-  onChange: (from: string, to: string) => void
-  /** Open the popover on first render. Useful when the picker is revealed
-   *  by a parent's toggle and the trigger button would force a redundant click. */
-  defaultOpen?: boolean
-  /** The caller's own button, instead of the one of the picker — only the popover renders.
-   *  Caller is responsible for mounting/unmounting the component to control visibility,
-   *  also when the button is clicked again. */
-  openerRef?: RefObject<HTMLButtonElement | null>
+interface DateRangePickerProps extends DateRangeCalendarOptions {
   /** Side of the button the popover is anchored to on wide screens. */
   align?: 'left' | 'right'
   /** Text of the button without a limit, instead of the placeholder. */
@@ -180,9 +170,6 @@ interface DateRangePickerProps {
    *  dialog's scroll area would cut it off next to the button. A click beside
    *  it closes the popover and not the dialog. */
   inDialog?: boolean
-  /** Called when the popover closes (outside click, Escape, close button, range completion).
-   *  Lets a parent dismiss the wrapper. */
-  onClose?: () => void
 }
 
 // Defined once at module level: an inline component would get a new identity
@@ -207,47 +194,14 @@ export default function DateRangePicker({
   const locale = localeForLanguage(language)
   const dateFnsLocale = dateFnsLocaleForLanguage(language)
   const today = useAccountToday()
-  const [open, setOpen] = useState(defaultOpen ?? false)
-  // The first day of a new range. The range is passed on when it is complete.
-  const [start, setStart] = useState<Date>()
-  const ref = useRef<HTMLDivElement>(null)
-  const ownTriggerRef = useRef<HTMLButtonElement>(null)
-  const triggerRef = openerRef ?? ownTriggerRef
-
-  function close() {
-    setOpen(false)
-    setStart(undefined)
-    onClose?.()
-  }
-
-  /** Closing removes the focused element of the popover: the focus goes back to the button. */
-  function closeToTrigger() {
-    close()
-    triggerRef.current?.focus()
-  }
-
-  useClickOutside(
-    ref,
-    e => {
-      if (!openerRef?.current?.contains(e.target as Node)) close()
-    },
-    open,
-  )
-
-  // Before the dialog around it hears of the key. Changing the month can drop
-  // the focus out of the popover, so listening there would miss it.
-  const closeOnEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
-    e.stopPropagation()
-    closeToTrigger()
+  const { ref, triggerRef, open, toggle, closeToTrigger, reset, selection } = useDateRangeCalendar({
+    dateFrom,
+    dateTo,
+    onChange,
+    defaultOpen,
+    openerRef,
+    onClose,
   })
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => closeOnEscape(e)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [open])
-
   const hasFilter = !!(dateFrom || dateTo)
 
   return (
@@ -262,10 +216,10 @@ export default function DateRangePicker({
           )}
         >
           <button
-            ref={ownTriggerRef}
+            ref={triggerRef}
             type="button"
             aria-expanded={open}
-            onClick={() => (open ? close() : setOpen(true))}
+            onClick={toggle}
             className={cn('inline-flex items-center gap-1.5 py-1.5 pl-3 cursor-pointer', hasFilter ? 'pr-1.5' : 'pr-3')}
           >
             <CalendarDays className="w-3.5 h-3.5 flex-shrink-0" />
@@ -276,11 +230,7 @@ export default function DateRangePicker({
               type="button"
               aria-label={t('activities.dateJump.reset')}
               title={t('activities.dateJump.reset')}
-              onClick={() => {
-                setStart(undefined)
-                onChange('', '')
-                triggerRef.current?.focus()
-              }}
+              onClick={reset}
               className="py-1.5 pl-1 pr-3 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors"
             >
               <X className="w-3 h-3" />
@@ -340,25 +290,9 @@ export default function DateRangePicker({
 
           {/* DayPicker with custom caption */}
           <DayPicker
-            mode="range"
+            {...selection}
             numberOfMonths={2}
             today={parseLocalISO(today)}
-            // A day begins a new range and the next one ends it, also the same day again.
-            resetOnSelect
-            // Without it, a click on a single day that is already set clears the period.
-            required
-            selected={{
-              from: start ?? (dateFrom ? parseLocalISO(dateFrom) : undefined),
-              to: !start && dateTo ? parseLocalISO(dateTo) : undefined,
-            }}
-            onSelect={({ from, to }: DateRange) => {
-              if (!from || !to) {
-                setStart(from)
-                return
-              }
-              onChange(toLocalISO(from), toLocalISO(to))
-              closeToTrigger()
-            }}
             locale={dateFnsLocale}
             components={{
               MonthCaption: MonthYearCaption as any,
