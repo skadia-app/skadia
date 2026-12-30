@@ -269,6 +269,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- A map import leaves a file named `import-ready.osm.pbf` in the map data directory (`OSM_DATA_DIR`) alone. Before, an import that filtered its source deleted a file of that name when it finished, although it never creates one.
 - `GET /api/v1/activities/{id}/track-summary` and the chat assistant no longer report 0 % forest and 0 % protected area for an activity whose shares were not measured. This happened when the activity was analysed without routing tiles or no way was found along its track. Both now report `forest_pct` and `protected_pct` as `null` in that case; the activity page already hid such a zero. An analysis without routing tiles also replaces shares stored earlier with `null`. A zero stored for an activity that was not measured goes away when the activity is analysed again.
 - An activity analysed without routing tiles keeps the known grade of a via ferrata. Before, every via ferrata on it was stored with unknown difficulty, and a grade tagged on another kind of way was dropped.
 - Via ferrata sections with an unreadable grade now count as ungraded in route planning and in the difficulty of a recorded or planned tour. This applies to numbers above 6, to ranges with an unknown part such as `7-3`, and to ranges written from hard to easy such as `6-1`. Before, such a value could be read as an easy grade. Routing data built earlier and stored tour evaluations keep the old reading until the routing data is rebuilt or the tour is evaluated again.

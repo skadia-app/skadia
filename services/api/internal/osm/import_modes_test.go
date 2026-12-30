@@ -38,7 +38,7 @@ w11 v1 t2026-01-01T00:00:00Z Tamenity=parking Nn3,n4,n5,n3
 	if err := BuildExtract(ctx, dir, box, []ExtractSource{{Path: a}, {Path: b}}, extract, nil); err != nil {
 		t.Fatal(err)
 	}
-	filtered, err := OsmiumPreprocess(ctx, dir, []string{extract}, nopProgress{})
+	filtered, _, err := OsmiumPreprocess(ctx, dir, []string{extract}, nopProgress{})
 	if err != nil {
 		t.Fatal(err)
 	}

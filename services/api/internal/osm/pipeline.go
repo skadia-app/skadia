@@ -228,7 +228,8 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	}
 
 	// === Phase 1.5: osmium tags-filter ===
-	filteredPBF, osmErr := OsmiumPreprocess(ctx, p.DataDir, []string{pbfPath}, reporter)
+	filteredPBF, cleanupPreprocess, osmErr := OsmiumPreprocess(ctx, p.DataDir, []string{pbfPath}, reporter)
+	defer cleanupPreprocess()
 	if osmErr != nil {
 		slog.Error("osm import: osmium preprocessing failed", "error", osmErr)
 		reportPipelineFailure(reporter, "osm.import.osmium_preprocess_failed", map[string]any{
@@ -240,7 +241,6 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	importPBF := pbfPath
 	if filteredPBF != "" {
 		importPBF = filteredPBF
-		defer CleanupMergedPBF(p.DataDir)
 	}
 
 	// Mark region as 'importing' (crash recovery: next start detects incomplete imports)
