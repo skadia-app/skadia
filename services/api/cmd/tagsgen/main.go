@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"go/format"
 	"os"
-	"strings"
 	"text/template"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/skadia-app/skadia/services/api/internal/codegen"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"gopkg.in/yaml.v3"
 )
@@ -55,21 +55,14 @@ func run() error {
 	}
 
 	if *check {
-		var failures []string
+		var outputs []codegen.Output
 		if *goOut != "" {
-			if err := checkFile(*goOut, goRendered); err != nil {
-				failures = append(failures, err.Error())
-			}
+			outputs = append(outputs, codegen.Output{Path: *goOut, Want: goRendered})
 		}
 		if *tsOut != "" {
-			if err := checkFile(*tsOut, tsRendered); err != nil {
-				failures = append(failures, err.Error())
-			}
+			outputs = append(outputs, codegen.Output{Path: *tsOut, Want: tsRendered})
 		}
-		if len(failures) > 0 {
-			return fmt.Errorf("generated files are stale:\n\n%s", strings.Join(failures, "\n\n"))
-		}
-		return nil
+		return checkGeneratedFiles(outputs)
 	}
 
 	if *goOut != "" {
@@ -282,62 +275,8 @@ func generateTSBytes(yamlPath, schemaPath string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// checkFile compares the on-disk content of path against want.
-// Returns an error with a unified diff if they differ.
-func checkFile(path string, want []byte) error {
-	got, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read generated file %s: %w", path, err)
-	}
-	if !bytes.Equal(got, want) {
-		return fmt.Errorf("%s is stale; run generate-tags.sh to regenerate\n%s", path, unifiedDiff(path, got, want))
-	}
-	return nil
-}
-
-func unifiedDiff(path string, got, want []byte) string {
-	gotLines := splitLines(got)
-	wantLines := splitLines(want)
-
-	prefix := 0
-	for prefix < len(gotLines) && prefix < len(wantLines) && gotLines[prefix] == wantLines[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(gotLines)-prefix &&
-		suffix < len(wantLines)-prefix &&
-		gotLines[len(gotLines)-1-suffix] == wantLines[len(wantLines)-1-suffix] {
-		suffix++
-	}
-
-	gotChangeEnd := len(gotLines) - suffix
-	wantChangeEnd := len(wantLines) - suffix
-	contextStart := max(0, prefix-3)
-	contextEnd := min(len(wantLines), wantChangeEnd+3)
-
-	var diff strings.Builder
-	fmt.Fprintf(&diff, "--- %s\n+++ expected\n@@\n", path)
-	for _, line := range gotLines[contextStart:prefix] {
-		fmt.Fprintf(&diff, " %s\n", line)
-	}
-	for _, line := range gotLines[prefix:gotChangeEnd] {
-		fmt.Fprintf(&diff, "-%s\n", line)
-	}
-	for _, line := range wantLines[prefix:wantChangeEnd] {
-		fmt.Fprintf(&diff, "+%s\n", line)
-	}
-	for _, line := range wantLines[wantChangeEnd:contextEnd] {
-		fmt.Fprintf(&diff, " %s\n", line)
-	}
-	return strings.TrimRight(diff.String(), "\n")
-}
-
-func splitLines(data []byte) []string {
-	text := strings.TrimSuffix(string(data), "\n")
-	if text == "" {
-		return nil
-	}
-	return strings.Split(text, "\n")
+func checkGeneratedFiles(outputs []codegen.Output) error {
+	return codegen.CheckFiles(outputs, "generate-tags.sh to regenerate")
 }
 
 // toJSONCompatible recursively converts yaml.v3 map types to map[string]any

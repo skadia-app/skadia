@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/codegen"
 )
 
 func TestRenderSystemTagsEmitsCanonicalForm(t *testing.T) {
@@ -93,29 +95,25 @@ func TestRenderSystemTagsRejectsBadColor(t *testing.T) {
 	}
 }
 
-func TestCheckFileReportsDiffForStaleGeneratedOutput(t *testing.T) {
+func TestCheckGeneratedFilesReportsDiffForStaleGeneratedOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "generated.go")
 	if err := os.WriteFile(path, []byte("package old\n"), 0o644); err != nil {
 		t.Fatalf("write stale file: %v", err)
 	}
-	err := checkFile(path, []byte("package new\n"))
-	if err == nil {
-		t.Fatal("nil for stale output")
-	}
-	for _, want := range []string{"is stale", "+package new", "-package old"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("missing %q in error: %v", want, err)
-		}
+	err := checkGeneratedFiles([]codegen.Output{{Path: path, Want: []byte("package new\n")}})
+	want := "generated files are stale:\n\n" + path + " is stale; run generate-tags.sh to regenerate\n--- " + path + "\n+++ expected\n@@\n-package old\n+package new"
+	if err == nil || err.Error() != want {
+		t.Fatalf("checkGeneratedFiles error = %v, want %q", err, want)
 	}
 }
 
-func TestCheckFilePassesForCurrentOutput(t *testing.T) {
+func TestCheckGeneratedFilesPassesForCurrentOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "generated.go")
 	content := []byte("package current\n")
 	if err := os.WriteFile(path, content, 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	if err := checkFile(path, content); err != nil {
+	if err := checkGeneratedFiles([]codegen.Output{{Path: path, Want: content}}); err != nil {
 		t.Fatalf("unexpected error for current output: %v", err)
 	}
 }

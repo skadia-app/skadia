@@ -1,13 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/codegen"
 	"github.com/skadia-app/skadia/services/api/internal/geargen"
 )
 
@@ -88,9 +87,9 @@ func run() error {
 	}
 
 	if *check {
-		outputs := []generatedOutput{
-			{path: *goOut, want: renderedGo},
-			{path: *tsOut, want: []byte(renderedTS)},
+		outputs := []codegen.Output{
+			{Path: *goOut, Want: renderedGo},
+			{Path: *tsOut, Want: []byte(renderedTS)},
 		}
 		return checkGeneratedFiles(outputs)
 	}
@@ -124,79 +123,6 @@ func findRepoRoot(start string) (string, error) {
 	}
 }
 
-// checkFile compares the file at path against want, returning an error with
-// a unified diff fragment if they differ.
-func checkFile(path string, want []byte) error {
-	got, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read generated file %s: %w", path, err)
-	}
-	if !bytes.Equal(got, want) {
-		return fmt.Errorf("%s is stale; run scripts/generate-gear-schema.sh\n%s",
-			path, unifiedGeneratedDiff(path, got, want))
-	}
-	return nil
-}
-
-type generatedOutput struct {
-	path string
-	want []byte
-}
-
-func checkGeneratedFiles(outputs []generatedOutput) error {
-	var failures []string
-	for _, output := range outputs {
-		if err := checkFile(output.path, output.want); err != nil {
-			failures = append(failures, err.Error())
-		}
-	}
-	if len(failures) > 0 {
-		return fmt.Errorf("generated files are stale:\n\n%s", strings.Join(failures, "\n\n"))
-	}
-	return nil
-}
-
-func unifiedGeneratedDiff(path string, got, want []byte) string {
-	gotLines := diffLines(got)
-	wantLines := diffLines(want)
-
-	prefix := 0
-	for prefix < len(gotLines) && prefix < len(wantLines) && gotLines[prefix] == wantLines[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(gotLines)-prefix &&
-		suffix < len(wantLines)-prefix &&
-		gotLines[len(gotLines)-1-suffix] == wantLines[len(wantLines)-1-suffix] {
-		suffix++
-	}
-
-	gotChangeEnd := len(gotLines) - suffix
-	wantChangeEnd := len(wantLines) - suffix
-	contextStart := max(0, prefix-3)
-	contextEnd := min(len(wantLines), wantChangeEnd+3)
-
-	var diff strings.Builder
-	fmt.Fprintf(&diff, "--- %s\n+++ expected\n@@\n", path)
-	for _, line := range gotLines[contextStart:prefix] {
-		fmt.Fprintf(&diff, " %s\n", line)
-	}
-	for _, line := range gotLines[prefix:gotChangeEnd] {
-		fmt.Fprintf(&diff, "-%s\n", line)
-	}
-	for _, line := range wantLines[prefix:wantChangeEnd] {
-		fmt.Fprintf(&diff, "+%s\n", line)
-	}
-	for _, line := range wantLines[wantChangeEnd:contextEnd] {
-		fmt.Fprintf(&diff, " %s\n", line)
-	}
-	return strings.TrimRight(diff.String(), "\n")
-}
-
-func diffLines(data []byte) []string {
-	text := strings.TrimSuffix(string(data), "\n")
-	if text == "" {
-		return nil
-	}
-	return strings.Split(text, "\n")
+func checkGeneratedFiles(outputs []codegen.Output) error {
+	return codegen.CheckFiles(outputs, "scripts/generate-gear-schema.sh")
 }

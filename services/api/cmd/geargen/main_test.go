@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/codegen"
 )
 
 // repoRootForMainTest walks up from the package directory to find the repo root.
@@ -50,19 +52,15 @@ func resetFlags(t *testing.T) {
 	flag.CommandLine.SetOutput(io.Discard)
 }
 
-func TestCheckFileReportsStale(t *testing.T) {
+func TestCheckGeneratedFileReportsStale(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "generated.go")
 	if err := os.WriteFile(path, []byte("package old\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	err := checkFile(path, []byte("package new\n"))
-	if err == nil {
-		t.Fatal("checkFile returned nil for stale output")
-	}
-	for _, want := range []string{"is stale", "--- " + path, "+++ expected", "-package old", "+package new"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("checkFile error missing %q:\n%s", want, err.Error())
-		}
+	err := checkGeneratedFiles([]codegen.Output{{Path: path, Want: []byte("package new\n")}})
+	want := "generated files are stale:\n\n" + path + " is stale; run scripts/generate-gear-schema.sh\n--- " + path + "\n+++ expected\n@@\n-package old\n+package new"
+	if err == nil || err.Error() != want {
+		t.Fatalf("checkGeneratedFiles error = %v, want %q", err, want)
 	}
 }
 
