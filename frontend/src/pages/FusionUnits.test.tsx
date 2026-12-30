@@ -63,15 +63,9 @@ vi.mock('@/components/comparison/StreamChartContainer', () => ({
   default: () => <div data-testid="stream-chart-container" />,
 }))
 
-vi.mock('@/components/fusion/FusionFieldTable', () => ({
-  FUSION_FIELDS: {
-    GPS: 'gps',
-    HR: 'heart_rate',
-    POWER: 'power',
-    ALTITUDE: 'altitude',
-    CADENCE: 'cadence',
-    TEMPERATURE: 'temperature',
-  },
+// Only the table itself; the page takes the field rules from its module.
+vi.mock('@/components/fusion/FusionFieldTable', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/components/fusion/FusionFieldTable')>()),
   default: () => <div data-testid="fusion-field-table" />,
 }))
 

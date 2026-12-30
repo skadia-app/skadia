@@ -174,6 +174,12 @@ const FIELDS: FieldDef[] = [
 
 export const CORE_FUSION_FIELDS = FIELDS.filter(field => field.category === 'core')
 
+/** Whether the source has the data of the field; title and tags need none. */
+export function sourceHasField(source: Partial<FusionActivityInfo>, key: string): boolean {
+  const flag = FIELDS.find(field => field.key === key)?.hasKey
+  return flag == null || !!source[flag]
+}
+
 // ── Category divider rows ─────────────────────────────────────────────────────
 
 const CATEGORY_LABEL_KEYS: Record<FieldCategory, string | null> = {
@@ -267,7 +273,7 @@ export default function FusionFieldTable({
           {t(field.labelKey)}
         </td>
         {activities.map(a => {
-          const hasData = field.hasKey != null ? ((a[field.hasKey] as boolean | undefined) ?? false) : true
+          const hasData = sourceHasField(a, field.key)
           const isSelected = selected === a.id
           return (
             <td key={a.id} className="text-center py-2 px-2">

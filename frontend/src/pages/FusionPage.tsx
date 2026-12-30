@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchActivity, fetchActivityStreams } from '@/api/activities'
+import { fetchActivityStreams } from '@/api/activities'
 import { fetchRecordingGroup, fetchRecordingGroupMembers } from '@/api/recordingGroups'
+import { ApiError } from '@/api/client'
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
 import { type SportOption, sportLabel } from '@/lib/sportTaxonomy'
@@ -12,16 +13,19 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { deviceLabel } from '@/lib/deviceUtils'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
-import type { RecordingGroup } from '@/api/types'
+import type { RecordingGroup, RecordingGroupMember, StreamPoint } from '@/api/types'
+import { fusableRecordings } from '@/lib/fusableRecordings'
 import { SourcesProvider, type SourceInfo } from '@/components/comparison/SourcesContext'
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
 import { FusionSportSelect } from '@/components/fusion/RecordingGroupSport'
 import FusionFieldTable, { FUSION_FIELDS } from '@/components/fusion/FusionFieldTable'
+import { useFusionSelection } from '@/components/fusion/useFusionSelection'
+import { chooseSources, PRESELECTED_FIELDS, richestSource, sourceCapabilities } from '@/components/fusion/fieldSources'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
-import { fusionFailureText, fusionWarningTexts } from '@/lib/fusionMessages'
+import { fusionFailureText, fusionSourcesOutdated, fusionWarningTexts } from '@/lib/fusionMessages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 // ── Source letter labels ───────────────────────────────────────────────────────
@@ -39,7 +43,7 @@ export interface FusionActivityInfo {
   label: string
   color: string
   deviceLabel?: string | null
-  /** Capability flags — derived from member data or fetched activity */
+  /** Capability flags from the recording and its streams */
   has_gps: boolean
   has_hr: boolean
   has_power: boolean
@@ -49,6 +53,8 @@ export interface FusionActivityInfo {
   has_running_dynamics: boolean
   distance_m: number
 }
+
+const storedStreamsKey = (id: string | undefined) => ['activity-streams', id, 'stored']
 
 // ── Group label helper ────────────────────────────────────────────────────────
 
@@ -85,6 +91,118 @@ function GroupSportNotice({
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function FusionPage() {
+  const { t } = useTranslation()
+  const [params] = useSearchParams()
+  const groupId = params.get('group')?.trim()
+  if (!groupId) return <FusionHint text={t('workshopOperations.fusion.failures.fusion_group_required')} />
+  return <GroupFusion key={groupId} groupId={groupId} />
+}
+
+/** Why there is nothing to fuse here, with the way on. */
+function FusionHint({
+  text,
+  groupId,
+  onRetry,
+  groupGone,
+}: {
+  text: string
+  groupId?: string
+  onRetry?: () => void
+  /** The group no longer exists, so the way on leads to the activities. */
+  groupGone?: boolean
+}) {
+  const { t } = useTranslation()
+  const linkClass = 'text-sm text-accent-DEFAULT hover:underline'
+  return (
+    <div className="max-w-xl mx-auto px-4 py-12 text-center">
+      <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
+        {t('workshopOperations.fusion.title')}
+      </h1>
+      <p role="status" className="mt-3 text-neutral-600 dark:text-neutral-400">
+        {text}
+      </p>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-4 cursor-pointer rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          {t('common.retry')}
+        </button>
+      )}
+      <div className="mt-4 flex flex-wrap justify-center gap-x-6 gap-y-2">
+        {groupId && (
+          <Link to={`/activities/group/${groupId}`} className={linkClass}>
+            {t('workshopOperations.fusion.backToGroup', { group: '' })}
+          </Link>
+        )}
+        {groupGone && (
+          <Link to="/activities" className={linkClass}>
+            {t('workshopOperations.recordingGroup.backToActivities')}
+          </Link>
+        )}
+        <Link to="/workshop/fusion" className={linkClass}>
+          {t('workshopOperations.fusionQueue.title')}
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+function GroupFusion({ groupId }: { groupId: string }) {
+  const { t } = useTranslation()
+  const members = useQuery({
+    queryKey: ['recording-group-members', groupId],
+    queryFn: () => fetchRecordingGroupMembers(groupId),
+  })
+  // Set while a merge runs. A refresh in between already reports its sources as
+  // used, so the editor keeps what it started with until the merge has ended.
+  const [merging, setMerging] = useState<RecordingGroupMember[]>()
+  // Kept between renders, so that the editor and its map see the same list.
+  const fusable = useMemo(() => fusableRecordings(members.data ?? []), [members.data])
+  // Cached members may be from before an activity joined the group, so the
+  // sources are chosen only after the refresh.
+  if (members.isPending || (members.isFetching && !members.isFetchedAfterMount))
+    return (
+      <p role="status" className="p-6 text-sm text-neutral-500">
+        {t('workshopOperations.fusion.loadingActivities')}
+      </p>
+    )
+  // A group that was dissolved or merged away in the meantime offers nothing any more.
+  if (!merging && members.error instanceof ApiError && members.error.status === 404)
+    return <FusionHint text={t('workshopOperations.recordingGroup.loadFailed')} groupGone />
+  // Any other failed refresh later on keeps the editor and its choices.
+  if (!members.data)
+    return (
+      <FusionHint
+        groupId={groupId}
+        text={t('workshopOperations.recordingGroup.loadFailed')}
+        onRetry={() => void members.refetch()}
+      />
+    )
+  const available = merging ?? fusable
+  if (!available.length) return <FusionHint groupId={groupId} text={t('workshopOperations.fusion.tooFewSources')} />
+  return (
+    <FusionEditor
+      groupId={groupId}
+      groupMembers={available}
+      isMerging={!!merging}
+      onMergingChange={running => setMerging(running ? available : undefined)}
+    />
+  )
+}
+
+function FusionEditor({
+  groupId,
+  groupMembers,
+  isMerging,
+  onMergingChange,
+}: {
+  groupId: string
+  groupMembers: RecordingGroupMember[]
+  isMerging: boolean
+  onMergingChange: (running: boolean) => void
+}) {
   const { t, i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const [searchParams] = useSearchParams()
@@ -93,8 +211,7 @@ export default function FusionPage() {
   const { formatDistance } = useUnitFormatters()
   const queryClient = useQueryClient()
 
-  const groupId = searchParams.get('group') ?? null
-  const idsParam = searchParams.get('ids') ?? null
+  const poolIds = groupMembers.map(m => m.activity_id)
   const sportTypeParam = searchParams.get('sport_type')?.trim().toLowerCase() ?? ''
   const subTypeParam = searchParams.get('sub_type') ?? ''
   const [pickedSport, setPickedSport] = useState<SportOption>()
@@ -105,73 +222,41 @@ export default function FusionPage() {
           sub_type: subTypeParam || undefined,
           is_electric: searchParams.get('is_electric') === 'true',
           is_indoor: searchParams.get('is_indoor') === 'true',
-          ...(groupId ? {} : { is_virtual: searchParams.get('is_virtual') === 'true' }),
         }
       : undefined
 
-  // selectedSources: ordered list of activity IDs (2–6)
-  const [selectedSources, setSelectedSources] = useState<string[]>([])
-  const [fieldMap, setFieldMap] = useState<Record<string, string>>({})
-  // tagsSelection: either a source UUID (= tags from that source only)
-  // or the literal "fuse" (= merge tags from all sources).
-  const [tagsSelection, setTagsSelection] = useState<string | null>(null)
-  const [titleSource, setTitleSource] = useState<string | null>(null)
-  const [gpsPrimarySource, setGpsPrimarySource] = useState('')
-  const [gpsExtendTrack, setGpsExtendTrack] = useState(false)
-  const [isMerging, setIsMerging] = useState(false)
-  const initialisedRef = useRef(false)
-
-  // ── Data loading ─────────────────────────────────────────────────────────────
-
-  // Load group members when ?group= is set
   const {
-    data: groupMembers = [],
-    isLoading: loadingGroup,
-    isFetching: refreshingGroup,
-  } = useQuery({
-    queryKey: ['recording-group-members', groupId],
-    queryFn: () => fetchRecordingGroupMembers(groupId!),
-    enabled: !!groupId,
-  })
-
+    selectedSources,
+    fieldMap,
+    setFieldMap,
+    tagsSelection,
+    setTagsSelection,
+    titleSource,
+    setTitleSource,
+    gpsPrimarySource,
+    setGpsPrimarySource,
+    lostFields,
+    changeSource,
+    removeSource,
+    canAddSource,
+    addSource,
+  } = useFusionSelection(poolIds, (fields, ids) =>
+    chooseSources(
+      fields,
+      ids.map(id =>
+        sourceCapabilities(
+          id,
+          groupMembers.find(m => m.activity_id === id),
+          queryClient.getQueryData<StreamPoint[]>(storedStreamsKey(id)),
+        ),
+      ),
+    ),
+  )
+  const [gpsExtendTrack, setGpsExtendTrack] = useState(false)
   const { data: group } = useQuery({
     queryKey: ['recording-group', groupId],
-    queryFn: () => fetchRecordingGroup(groupId!),
-    enabled: !!groupId,
+    queryFn: () => fetchRecordingGroup(groupId),
   })
-
-  // Auto-populate sources on first load — from group members or ?ids= param.
-  // Uses a ref so that neither branch can fire twice and they don't race each other.
-  useEffect(() => {
-    // Cached members may be from before an activity joined the group.
-    if (initialisedRef.current || refreshingGroup) return
-    if (groupMembers.length > 0) {
-      initialisedRef.current = true
-      // Prefer members that are not currently baked into another fusion
-      // (fusion_source_count=0 means not a source of any merged activity).
-      // If that filter would leave fewer than two candidates — e.g. all members
-      // are sources of a prior merged activity — fall back to the full group so
-      // the user has something to work with. They can still remove individual
-      // sources manually.
-      const eligible = groupMembers.filter(m => m.fusion_source_count === 0)
-      const pick = eligible.length >= 2 ? eligible : groupMembers
-      setSelectedSources(pick.slice(0, 6).map(m => m.activity_id))
-    } else if (idsParam) {
-      const ids = idsParam.split(',').filter(Boolean).slice(0, 6)
-      if (ids.length > 0) {
-        initialisedRef.current = true
-        setSelectedSources(ids)
-      }
-    }
-  }, [groupMembers, refreshingGroup, idsParam])
-
-  // Build the pool of available activity IDs for the dropdowns
-  // When from group: all group members. When from ids: just those ids (no extra candidates).
-  const poolIds: string[] = useMemo(() => {
-    if (groupMembers.length > 0) return groupMembers.map(m => m.activity_id)
-    if (idsParam) return idsParam.split(',').filter(Boolean)
-    return []
-  }, [groupMembers, idsParam])
 
   // Fetch streams for all selected sources (up to 6 queries)
   const s0Id = selectedSources[0]
@@ -182,80 +267,44 @@ export default function FusionPage() {
   const s5Id = selectedSources[5]
 
   const q0 = useQuery({
-    queryKey: ['activity-streams', s0Id, 'stored'],
+    queryKey: storedStreamsKey(s0Id),
     queryFn: () => fetchActivityStreams(s0Id!, { values: 'stored' }),
     enabled: !!s0Id,
   })
   const q1 = useQuery({
-    queryKey: ['activity-streams', s1Id, 'stored'],
+    queryKey: storedStreamsKey(s1Id),
     queryFn: () => fetchActivityStreams(s1Id!, { values: 'stored' }),
     enabled: !!s1Id,
   })
   const q2 = useQuery({
-    queryKey: ['activity-streams', s2Id, 'stored'],
+    queryKey: storedStreamsKey(s2Id),
     queryFn: () => fetchActivityStreams(s2Id!, { values: 'stored' }),
     enabled: !!s2Id,
   })
   const q3 = useQuery({
-    queryKey: ['activity-streams', s3Id, 'stored'],
+    queryKey: storedStreamsKey(s3Id),
     queryFn: () => fetchActivityStreams(s3Id!, { values: 'stored' }),
     enabled: !!s3Id,
   })
   const q4 = useQuery({
-    queryKey: ['activity-streams', s4Id, 'stored'],
+    queryKey: storedStreamsKey(s4Id),
     queryFn: () => fetchActivityStreams(s4Id!, { values: 'stored' }),
     enabled: !!s4Id,
   })
   const q5 = useQuery({
-    queryKey: ['activity-streams', s5Id, 'stored'],
+    queryKey: storedStreamsKey(s5Id),
     queryFn: () => fetchActivityStreams(s5Id!, { values: 'stored' }),
     enabled: !!s5Id,
   })
 
   const streamQueries = [q0, q1, q2, q3, q4, q5]
 
-  // Fetch activity metadata for capability detection (used when no group members available)
-  const a0 = useQuery({
-    queryKey: ['activity', s0Id],
-    queryFn: () => fetchActivity(s0Id!),
-    enabled: !!s0Id && groupMembers.length === 0,
-  })
-  const a1 = useQuery({
-    queryKey: ['activity', s1Id],
-    queryFn: () => fetchActivity(s1Id!),
-    enabled: !!s1Id && groupMembers.length === 0,
-  })
-  const a2 = useQuery({
-    queryKey: ['activity', s2Id],
-    queryFn: () => fetchActivity(s2Id!),
-    enabled: !!s2Id && groupMembers.length === 0,
-  })
-  const a3 = useQuery({
-    queryKey: ['activity', s3Id],
-    queryFn: () => fetchActivity(s3Id!),
-    enabled: !!s3Id && groupMembers.length === 0,
-  })
-  const a4 = useQuery({
-    queryKey: ['activity', s4Id],
-    queryFn: () => fetchActivity(s4Id!),
-    enabled: !!s4Id && groupMembers.length === 0,
-  })
-  const a5 = useQuery({
-    queryKey: ['activity', s5Id],
-    queryFn: () => fetchActivity(s5Id!),
-    enabled: !!s5Id && groupMembers.length === 0,
-  })
-  const activityQueries = [a0, a1, a2, a3, a4, a5]
-
   // A merged activity has no legs. When every recording is a container
   // there is no standalone sport to inherit from the sources.
   const needsSport =
     !requestedSport &&
     selectedSources.length >= 2 &&
-    selectedSources.every((id, i) => {
-      const member = groupMembers.find(m => m.activity_id === id)
-      return (member?.sport_type ?? activityQueries[i]?.data?.sport_type) === 'multisport'
-    })
+    selectedSources.every(id => groupMembers.find(m => m.activity_id === id)?.sport_type === 'multisport')
   const choice = needsSport && pickedSport
   const sportSelection = choice ? { sport_type: choice.value, sub_type: choice.subType } : requestedSport
 
@@ -269,127 +318,43 @@ export default function FusionPage() {
       const id = selectedSources[i]
       const member = groupMembers.find(m => m.activity_id === id)
       const streams = streamQueries[i]?.data
-      const act = activityQueries[i]?.data
-
-      const dl = member
-        ? deviceLabel(member.recording_device_name ?? member.source_device, member.source, member.original_file_format)
-        : deviceLabel(act?.source_device, act?.source, act?.original_file_format)
+      const dl = deviceLabel(
+        member?.recording_device_name ?? member?.source_device,
+        member?.source,
+        member?.original_file_format,
+      )
 
       srcs.push({
         id,
         label: `${sourceLabel(i)}${dl ? ` · ${dl}` : ''}`,
         color: getSourceColor(i),
-        activity: act,
         streams,
       })
 
-      // Single pass over stream points to detect all capability flags
-      const pts = streams ?? []
-      let hasGpsStream = false,
-        hasHr = false,
-        hasPower = false
-      let hasAlt = false,
-        hasCad = false,
-        hasTemp = false,
-        hasRunDyn = false
-      for (const p of pts) {
-        if (!hasGpsStream && p.lat != null) hasGpsStream = true
-        if (!hasHr && p.heart_rate != null) hasHr = true
-        if (!hasPower && p.power_w != null && p.power_w > 0) hasPower = true
-        if (!hasAlt && p.altitude_m != null) hasAlt = true
-        if (!hasCad && p.cadence != null) hasCad = true
-        if (!hasTemp && p.temperature_c != null) hasTemp = true
-        if (!hasRunDyn && p.ground_contact_time_ms != null) hasRunDyn = true
-        if (hasGpsStream && hasHr && hasPower && hasAlt && hasCad && hasTemp && hasRunDyn) break
-      }
-
       fusions.push({
-        id,
+        ...sourceCapabilities(id, member, streams),
         label: sourceLabel(i),
         color: getSourceColor(i),
         deviceLabel: dl,
-        has_gps: hasGpsStream || !!member?.has_gps,
-        has_hr: hasHr,
-        has_power: hasPower,
-        has_altitude: hasAlt,
-        has_cadence: hasCad,
-        has_temperature: hasTemp,
-        has_running_dynamics: hasRunDyn,
-        distance_m: member?.distance_m ?? act?.distance_m ?? 0,
+        distance_m: member?.distance_m ?? 0,
       })
     }
 
     return { sources: srcs, fusionActivities: fusions }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    // Intentional: streamQueries/activityQueries are inline arrays rebuilt every render —
+    // Intentional: streamQueries is an inline array rebuilt every render —
     // including them would invalidate the memo on every render. The individual .data
     // refs below are the correct semantic deps; ESLint can't see through the array
     // index access and incorrectly flags the intermediary arrays as missing.
-  }, [
-    selectedSources,
-    groupMembers,
-    q0.data,
-    q1.data,
-    q2.data,
-    q3.data,
-    q4.data,
-    q5.data,
-    a0.data,
-    a1.data,
-    a2.data,
-    a3.data,
-    a4.data,
-    a5.data,
-  ])
+  }, [selectedSources, groupMembers, q0.data, q1.data, q2.data, q3.data, q4.data, q5.data])
 
   // ── Auto-select fields based on richest source ────────────────────────────────
 
   useEffect(() => {
-    if (fusionActivities.length === 0) return
-    if (Object.keys(fieldMap).length > 0) return
-    const richer = fusionActivities.reduce((best, a) => {
-      const score = [a.has_hr, a.has_power, a.has_altitude, a.has_cadence, a.has_temperature].filter(Boolean).length
-      const bestScore = [best.has_hr, best.has_power, best.has_altitude, best.has_cadence, best.has_temperature].filter(
-        Boolean,
-      ).length
-      return score > bestScore ? a : best
-    }, fusionActivities[0])
-    if (!richer) return
-    const auto: Record<string, string> = {}
-    if (richer.has_gps) auto[FUSION_FIELDS.GPS] = richer.id
-    if (richer.has_hr) auto[FUSION_FIELDS.HR] = richer.id
-    if (richer.has_power) auto[FUSION_FIELDS.POWER] = richer.id
-    if (richer.has_altitude) auto[FUSION_FIELDS.ALTITUDE] = richer.id
-    if (richer.has_cadence) auto[FUSION_FIELDS.CADENCE] = richer.id
-    if (richer.has_temperature) auto[FUSION_FIELDS.TEMPERATURE] = richer.id
-    setFieldMap(auto)
+    const richest = richestSource(fusionActivities)
+    if (!richest || lostFields || Object.keys(fieldMap).length > 0) return
+    setFieldMap(chooseSources(PRESELECTED_FIELDS, [richest]))
   }, [fusionActivities.map(a => a.id).join(',')])
-
-  // ── Source manipulation ───────────────────────────────────────────────────────
-
-  const handleSourceChange = (index: number, value: string) => {
-    setSelectedSources(prev => {
-      const next = [...prev]
-      next[index] = value
-      return next
-    })
-    setFieldMap({})
-    setTitleSource(null)
-    setTagsSelection(null)
-  }
-
-  const handleSourceRemove = (index: number) => {
-    setSelectedSources(prev => prev.filter((_, i) => i !== index))
-    setFieldMap({})
-    setTitleSource(null)
-    setTagsSelection(null)
-  }
-
-  const handleAddSource = () => {
-    const available = poolIds.find(id => !selectedSources.includes(id))
-    if (!available) return
-    setSelectedSources(prev => [...prev, available])
-  }
 
   // ── Pool item labels ──────────────────────────────────────────────────────────
 
@@ -412,7 +377,7 @@ export default function FusionPage() {
 
   const handleExecute = async () => {
     if (!canExecute) return
-    setIsMerging(true)
+    onMergingChange(true)
     try {
       const result = await executeFusionMerge({
         sources: selectedSources,
@@ -426,7 +391,7 @@ export default function FusionPage() {
         tags_merge: tagsSelection === 'fuse',
         tags_source: tagsSelection && tagsSelection !== 'fuse' ? tagsSelection : undefined,
         fit_level: false,
-        group_id: groupId ?? undefined,
+        group_id: groupId,
       })
 
       invalidateAfterFusion(queryClient, {
@@ -434,7 +399,7 @@ export default function FusionPage() {
         activityIds: [...selectedSources, result.id],
       })
 
-      if (groupId && sportSelection) invalidateAfterSportAnswer(queryClient)
+      if (sportSelection) invalidateAfterSportAnswer(queryClient)
 
       // Surface non-fatal backend warnings (gear copy failed, title nil, etc.)
       // defensively — absent field means no warnings (backward-compatible with
@@ -464,42 +429,26 @@ export default function FusionPage() {
       addToast({
         type: 'success',
         title: t('workshopOperations.fusion.toasts.completedTitle'),
-        message: groupId
-          ? t('workshopOperations.fusion.toasts.primarySetMessage')
-          : t('workshopOperations.fusion.toasts.completedMessage'),
+        message: t('workshopOperations.fusion.toasts.primarySetMessage'),
       })
+      // The editor stays locked until the activity page has replaced it.
       navigate(`/activities/${result.id}`)
     } catch (err) {
       console.error('Fusion failed:', err)
+      if (fusionSourcesOutdated(err))
+        void queryClient.invalidateQueries({ queryKey: ['recording-group-members', groupId] })
       addToast({
         type: 'error',
         title: t('workshopOperations.fusion.toasts.failedTitle'),
         message: fusionFailureText(err, t),
         duration: 0,
       })
-    } finally {
-      setIsMerging(false)
+      onMergingChange(false)
     }
   }
 
   const canExecute =
     selectedSources.length >= 2 && Object.keys(fieldMap).length > 0 && !isMerging && (!needsSport || !!sportSelection)
-  const canAddMore = selectedSources.length < 6 && poolIds.some(id => !selectedSources.includes(id))
-
-  const isLoading = loadingGroup
-
-  // ── Empty state ───────────────────────────────────────────────────────────────
-
-  if (!groupId && !idsParam) {
-    return (
-      <div className="max-w-2xl mx-auto px-4 py-12 text-center">
-        <p className="text-neutral-500">{t('workshopOperations.fusion.noSources')}</p>
-        <Link to="/activities" className="mt-4 inline-block text-sm text-accent-DEFAULT hover:underline">
-          {t('workshopOperations.fusion.toActivityList')}
-        </Link>
-      </div>
-    )
-  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
@@ -507,23 +456,14 @@ export default function FusionPage() {
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            {groupId ? (
-              <Link
-                to={`/activities/group/${groupId}`}
-                className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
-              >
-                {t('workshopOperations.fusion.backToGroup', {
-                  group: group && groupLabel(group, language) ? ` "${groupLabel(group, language)}"` : '',
-                })}
-              </Link>
-            ) : (
-              <Link
-                to="/workshop/fusion"
-                className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
-              >
-                {t('workshopOperations.fusion.backToCandidates')}
-              </Link>
-            )}
+            <Link
+              to={`/activities/group/${groupId}`}
+              className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+            >
+              {t('workshopOperations.fusion.backToGroup', {
+                group: group && groupLabel(group, language) ? ` "${groupLabel(group, language)}"` : '',
+              })}
+            </Link>
           </div>
           <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
             {t('workshopOperations.fusion.title')}
@@ -539,74 +479,71 @@ export default function FusionPage() {
           {t('workshopOperations.fusion.sourceActivities')}
         </h2>
 
-        {isLoading ? (
-          <p className="text-xs text-neutral-400">{t('workshopOperations.fusion.loadingActivities')}</p>
-        ) : (
-          <div className="space-y-0">
-            {selectedSources.map((id, index) => (
-              <div
-                key={`${id}-${index}`}
-                className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800"
+        <div className="space-y-0">
+          {selectedSources.map((id, index) => (
+            <div
+              key={`${id}-${index}`}
+              className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800"
+            >
+              {/* Color dot */}
+              <span
+                className="inline-block w-3 h-3 rounded-full flex-shrink-0"
+                style={{ backgroundColor: getSourceColor(index) }}
+              />
+              {/* Letter label */}
+              <span className="text-sm font-medium w-6 text-neutral-700 dark:text-neutral-300 flex-shrink-0">
+                {sourceLabel(index)}
+              </span>
+              {/* Dropdown */}
+              <select
+                value={id}
+                onChange={e => changeSource(index, e.target.value)}
+                className="min-w-0 flex-1 text-sm border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-1.5 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT/40"
               >
-                {/* Color dot */}
-                <span
-                  className="inline-block w-3 h-3 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: getSourceColor(index) }}
-                />
-                {/* Letter label */}
-                <span className="text-sm font-medium w-6 text-neutral-700 dark:text-neutral-300 flex-shrink-0">
-                  {sourceLabel(index)}
-                </span>
-                {/* Dropdown */}
-                <select
-                  value={id}
-                  onChange={e => handleSourceChange(index, e.target.value)}
-                  className="min-w-0 flex-1 text-sm border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-1.5 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT/40"
-                >
-                  {poolIds.length > 0 ? (
-                    poolIds
-                      .filter(pid => pid === id || !selectedSources.includes(pid))
-                      .map(pid => (
-                        <option key={pid} value={pid}>
-                          {poolItemLabel(pid)}
-                        </option>
-                      ))
-                  ) : (
-                    <option value={id}>{poolItemLabel(id)}</option>
-                  )}
-                </select>
-                {/* Remove button — keep min 2 sources */}
-                <button
-                  onClick={() => handleSourceRemove(index)}
-                  disabled={selectedSources.length <= 2}
-                  title={t('workshopOperations.fusion.removeSourceTitle')}
-                  className="text-neutral-400 hover:text-red-500 p-1 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            ))}
-
-            {/* Add source button */}
-            {canAddMore && (
+                {poolIds
+                  .filter(pid => pid === id || !selectedSources.includes(pid))
+                  .map(pid => (
+                    <option key={pid} value={pid}>
+                      {poolItemLabel(pid)}
+                    </option>
+                  ))}
+              </select>
+              {/* Remove button — keep min 2 sources */}
               <button
-                onClick={handleAddSource}
-                className="flex items-center gap-2 text-sm text-accent-DEFAULT hover:text-accent-600 py-2 mt-1 cursor-pointer transition-colors"
+                onClick={() => removeSource(index)}
+                disabled={selectedSources.length <= 2}
+                title={t('workshopOperations.fusion.removeSourceTitle')}
+                className="text-neutral-400 hover:text-red-500 p-1 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
-                {t('workshopOperations.fusion.addSource')}
-                <span className="text-xs text-neutral-400">{t('workshopOperations.fusion.maxSources')}</span>
               </button>
-            )}
-          </div>
-        )}
+            </div>
+          ))}
+
+          {/* Add source button */}
+          {canAddSource && (
+            <button
+              onClick={addSource}
+              className="flex items-center gap-2 text-sm text-accent-DEFAULT hover:text-accent-600 py-2 mt-1 cursor-pointer transition-colors"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+              {t('workshopOperations.fusion.addSource')}
+              <span className="text-xs text-neutral-400">{t('workshopOperations.fusion.maxSources')}</span>
+            </button>
+          )}
+          {selectedSources.length < 2 && (
+            <p role="status" className="py-2 text-sm text-neutral-600 dark:text-neutral-400">
+              {t('workshopOperations.fusion.selectTwoSources')}
+            </p>
+          )}
+        </div>
       </div>
 
-      {groupId && selectedSources.length >= 2 && <GroupSportNotice needsSport={needsSport} chosen={requestedSport} />}
+      {selectedSources.length >= 2 && <GroupSportNotice needsSport={needsSport} chosen={requestedSport} />}
       {needsSport && <FusionSportSelect sport={pickedSport} onChange={setPickedSport} />}
 
       {/* Map + Chart — only when 2+ sources selected */}
@@ -680,14 +617,12 @@ export default function FusionPage() {
               : t('workshopOperations.fusion.configuredFields', { count: Object.keys(fieldMap).length })}
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            {groupId && (
-              <Link
-                to={`/activities/group/${groupId}`}
-                className="px-4 py-2.5 border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
-              >
-                {t('common.cancel')}
-              </Link>
-            )}
+            <Link
+              to={`/activities/group/${groupId}`}
+              className="px-4 py-2.5 border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+            >
+              {t('common.cancel')}
+            </Link>
             <button
               onClick={handleExecute}
               disabled={!canExecute}

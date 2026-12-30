@@ -100,6 +100,28 @@ function renderPage(activities: ReactNode = <div data-testid="activities-page" /
   return queryClient
 }
 
+describe('fusing from the detail page', () => {
+  beforeEach(() => vi.clearAllMocks())
+  const fuse = () => screen.queryByRole('button', { name: i18n.t('workshopOperations.fusion.title') })
+
+  it('is offered with two recordings that are not yet part of a fusion', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    renderPage()
+    await screen.findByRole('button', { name: text('dissolveGroup') })
+    expect(fuse()).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('workshopOperations.fusion.tooFewSources'))).not.toBeInTheDocument()
+  })
+
+  it('gives the reason instead when one of the two already went into a fusion', async () => {
+    const team = group('a', 'auto')
+    team.members[1] = { ...team.members[1], fusion_source_count: 1 }
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(team)
+    renderPage()
+    expect(await screen.findByText(i18n.t('workshopOperations.fusion.tooFewSources'))).toBeInTheDocument()
+    expect(fuse()).not.toBeInTheDocument()
+  })
+})
+
 describe('group sport on the detail page', () => {
   beforeEach(() => vi.clearAllMocks())
 
