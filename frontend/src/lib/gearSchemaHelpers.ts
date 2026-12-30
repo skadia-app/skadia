@@ -248,6 +248,19 @@ export function offered<T extends { key: string; hidden?: boolean }>(
   return (items ?? []).filter(item => !item.hidden || item.key === chosen)
 }
 
+/** Whether a stored technical number has a finite value and a unit offered by this field. */
+export function validUnitNumber(field: Pick<Attribute, 'allowedUnits'>, value: unknown): boolean {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    'value' in value &&
+    Number.isFinite(value.value) &&
+    'unit' in value &&
+    typeof value.unit === 'string' &&
+    !!field.allowedUnits?.includes(value.unit)
+  )
+}
+
 function withEffectiveUnits(schema: GearSchema, attr: Attribute): Attribute {
   const allowedUnits = attr.allowedUnits?.length
     ? attr.allowedUnits

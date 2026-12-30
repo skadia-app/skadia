@@ -1,6 +1,6 @@
 import type { WorkshopChange, ServiceTask } from '@/api/workshop'
 import type { Attribute, MeasurementDefault, TaskDefault, TaskCondition } from '@/lib/generatedGearSchema'
-import { gearSchemaLabel, optionSetOptions } from '@/lib/gearSchemaHelpers'
+import { gearSchemaLabel, optionSetOptions, validUnitNumber } from '@/lib/gearSchemaHelpers'
 import { deepEqual } from '@/lib/deepEqual'
 import { remoteFunctionsOf, remoteFunctionsKey, withExplicitRemoteFunctions } from '../editor/remoteValues'
 import { localizeString } from '@/i18n/localizedString'
@@ -103,15 +103,7 @@ function taskChange(input: TransferInput, rule: Rule, match?: ServiceTask, start
 }
 function validTechnical(field: Attribute, value: unknown, input: TransferInput): boolean {
   if (value == null) return false
-  if (field.valueType === 'unit_number')
-    return (
-      typeof value === 'object' &&
-      'unit' in value &&
-      typeof value.unit === 'string' &&
-      !!field.allowedUnits?.includes(value.unit) &&
-      'value' in value &&
-      Number.isFinite(value.value)
-    )
+  if (field.valueType === 'unit_number') return validUnitNumber(field, value)
   if (['string', 'boolean', 'number'].includes(field.valueType)) return typeof value === field.valueType
   if (field.valueType === 'enum' || field.valueType === 'multi_enum') {
     const options = optionSetOptions(input.schema, field.optionSetKey)
@@ -141,25 +133,16 @@ function installationFields(input: TransferInput, fields: Record<string, unknown
   return { attributes, remoteFunctions: remoteFunctionsOf({ attributes: fields }) }
 }
 
-export function transfer(input: TransferInput, state: Decisions = {}) {
-  const { schema, existing, source, target, identity, language, slot, template } = input
-  const isPart = target.kind === 'part'
-  const type = isPart ? defaultsForType(schema, identity.typeKey) : {}
-  const allowed = isPart ? technicalFields(withRecorded(schema, existing, identity), identity) : []
+/** Resolve technical values before building maintenance changes. */
+function transferFields(input: TransferInput, state: Decisions, templateFields: boolean) {
+  const { schema, existing, source, target, identity, language, slot } = input
+  const allowed = target.kind === 'part' ? technicalFields(withRecorded(schema, existing, identity), identity) : []
   const attributes = { ...identity.attributes }
-  const changes: WorkshopChange[] = []
   const fields: FieldDecision[] = []
-  const tasks: TaskDecision[] = []
-  const series: MeasureDecision[] = []
   const omitted = new Set<string>()
   let blocked = false
   const priorFields = source?.attributes ?? source?.identity?.attributes ?? {}
   const selectedFields = new Set(state.sourceFields)
-  const templateFields = state.templateFields ?? !existing
-  const templateTasks = state.templateTasks ?? !existing
-  const typeTasks = state.typeTasks ?? !existing
-  const priorTasks = state.priorTasks ?? !!input.copyIntervals
-  const measurements = state.measurements ?? !existing
   const keys = new Set([...Object.keys(slot?.attributeDefaults ?? {}), ...Object.keys(priorFields)])
   for (const key of keys) {
     if (key === 'serial_number') continue
@@ -188,9 +171,25 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
     if (!item.choice) blocked = true
     if (item.selected) attributes[key] = item.selected.value
   }
-  const recurring = (t: ServiceTask) => !t.oneOff && !t.date && !!t.conditions?.length && !t.invalidDefinition
+  return { attributes, fields, omitted, blocked }
+}
+
+const recurring = (t: ServiceTask) => !t.oneOff && !t.date && !!t.conditions?.length && !t.invalidDefinition
+
+type TaskSources = Required<Pick<Decisions, 'templateTasks' | 'typeTasks' | 'priorTasks'>>
+
+/** Collect rules in precedence order and resolve the correspondence of old rules to catalog rules. */
+function taskSuggestions(
+  input: TransferInput,
+  state: Decisions,
+  typeDefaults: TaskDefault[] | undefined,
+  { templateTasks, typeTasks, priorTasks }: TaskSources,
+  current: ServiceTask[],
+) {
+  const { source, template, slot, language } = input
+  const omitted = new Set<string>()
+  let blocked = false
   const oldTasks = source?.care?.definitions ?? []
-  const current = (existing?.care?.definitions ?? []).filter(recurring)
   const groups = new Map<string, Suggestion<Rule>[]>()
   function addRule(key: string, origin: Origin, value: Rule, enabled: boolean) {
     const group = groups.get(key) ?? []
@@ -216,7 +215,7 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
   }
   addDefaults(template?.tasks, 'template', templateTasks)
   addDefaults(slot?.tasks, 'template', templateTasks)
-  addDefaults(type.tasks, 'type', typeTasks)
+  addDefaults(typeDefaults, 'type', typeTasks)
   const links: { task: ServiceTask; options: Rule[] }[] = []
   const linked = new Set<string>()
   for (const task of oldTasks) {
@@ -255,6 +254,26 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
       priorTasks,
     )
   }
+  return { groups, links, omitted, blocked }
+}
+
+/** Match and apply the chosen recurring rules without losing the recorded task start. */
+function transferTasks(
+  input: TransferInput,
+  state: Decisions,
+  typeDefaults: TaskDefault[] | undefined,
+  sources: TaskSources,
+) {
+  const current = (input.existing?.care?.definitions ?? []).filter(recurring)
+  const {
+    groups,
+    links,
+    omitted,
+    blocked: unresolvedLinks,
+  } = taskSuggestions(input, state, typeDefaults, sources, current)
+  const tasks: TaskDecision[] = []
+  const changes: WorkshopChange[] = []
+  let blocked = unresolvedLinks
   const used = new Set<string>()
   for (const [key, options] of groups) {
     const id = 'task:' + key
@@ -288,6 +307,20 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
     if (!match) item.start = lastDone(input, state.lastDone?.[id])
     changes.push(taskChange(input, proposed, match, item.start))
   }
+  return { tasks, links, changes, omitted, blocked }
+}
+
+/** Measurement series have their own compatibility and replacement decisions. */
+function transferMeasurements(
+  input: TransferInput,
+  state: Decisions,
+  typeDefaults: MeasurementDefault[] | undefined,
+  measurements: boolean,
+) {
+  const { existing, slot, language, target } = input
+  const series: MeasureDecision[] = []
+  const changes: WorkshopChange[] = []
+  let blocked = false
   const metrics = new Map<string, Suggestion<Series>[]>()
   function addMeasurements(items: MeasurementDefault[] | undefined, origin: Origin) {
     for (const m of items ?? []) {
@@ -296,7 +329,7 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
     }
   }
   addMeasurements(slot?.measurements, 'template')
-  addMeasurements(type.measurements, 'type')
+  addMeasurements(typeDefaults, 'type')
   for (const [key, options] of metrics) {
     const current = existing?.care?.series?.find(m => m.key === key)
     if (current) options.push({ origin: 'current', value: current, enabled: true })
@@ -322,22 +355,35 @@ export function transfer(input: TransferInput, state: Decisions = {}) {
       data: { service: { series: proposed } },
     })
   }
+  return { series, changes, blocked }
+}
+
+export function transfer(input: TransferInput, state: Decisions = {}) {
+  const { schema, target, identity, existing } = input
+  const type = target.kind === 'part' ? defaultsForType(schema, identity.typeKey) : {}
+  const choices = {
+    priorTasks: state.priorTasks ?? !!input.copyIntervals,
+    templateFields: state.templateFields ?? !existing,
+    templateTasks: state.templateTasks ?? !existing,
+    typeTasks: state.typeTasks ?? !existing,
+    measurements: state.measurements ?? !existing,
+  }
+  const technical = transferFields(input, state, choices.templateFields)
+  const maintenance = transferTasks(input, state, type.tasks, choices)
+  const measurement = transferMeasurements(input, state, type.measurements, choices.measurements)
+  for (const name of maintenance.omitted) technical.omitted.add(name)
   return {
     input,
-    fields,
-    tasks,
-    links,
-    series,
-    changes,
+    fields: technical.fields,
+    tasks: maintenance.tasks,
+    links: maintenance.links,
+    series: measurement.series,
+    changes: [...maintenance.changes, ...measurement.changes],
     // A field cleared in the form is left out, which removes its value.
-    ...installationFields(input, attributes),
-    blocked,
-    omitted: [...omitted],
-    priorTasks,
-    templateFields,
-    templateTasks,
-    typeTasks,
-    measurements,
+    ...installationFields(input, technical.attributes),
+    blocked: technical.blocked || maintenance.blocked || measurement.blocked,
+    omitted: [...technical.omitted],
+    ...choices,
   }
 }
 export type TransferResult = ReturnType<typeof transfer>

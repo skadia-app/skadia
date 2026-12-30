@@ -136,6 +136,79 @@ describe('Resolving defaults', () => {
       },
     ])
   })
+  it('keeps the order and decisions when fields, tasks and measurements are transferred together', () => {
+    const source = row('old', 'bike.spoke')
+    source.attributes = { quantity: 20, mystery: 'not transferable', serial_number: 'never copied' }
+    source.care = {
+      definitions: [
+        task(7, 'inspect'),
+        { ...task(1, 'once'), id: 'one-off', name: 'One-time work', oneOff: true },
+        { ...task(1, 'also-once'), id: 'another-one-off', name: 'mystery', oneOff: true },
+      ],
+    } as WorkshopRow['care']
+    const request: TransferInput = {
+      ...input,
+      source,
+      slot: {
+        ...input.slot!,
+        attributeDefaults: { quantity: 32, 'personal.missing': 'unknown' },
+        tasks: [
+          ...input.slot!.tasks!,
+          { key: 'clean', labels: { de: 'Reinigen', en: 'Clean' }, conditions: [{ metric: 'elapsed_days', limit: 9 }] },
+        ],
+        measurements: [
+          {
+            key: 'depth',
+            labels: { de: 'Tiefe', en: 'Depth' },
+            unitGroup: 'length',
+            unit: 'mm',
+            direction: 'decreasing',
+          },
+          {
+            key: 'width',
+            labels: { de: 'Breite', en: 'Width' },
+            unitGroup: 'length',
+            unit: 'mm',
+            direction: 'increasing',
+          },
+        ],
+      },
+    }
+    const draft = { sourceFields: ['quantity'], choices: { 'field:quantity': 'prior', 'task:inspect': 'prior' } }
+    const original = structuredClone({ source, identity: request.identity, slot: request.slot, draft })
+    const result = transfer(request, draft)
+    expect(result.blocked).toBe(false)
+    expect(result.attributes).toEqual({ quantity: 20 })
+    expect(result.fields.map(item => [item.id, item.choice, item.options.map(o => o.origin)])).toEqual([
+      ['field:quantity', 'prior', ['prior', 'template']],
+    ])
+    expect(result.tasks.map(item => [item.id, item.choice])).toEqual([
+      ['task:inspect', 'prior'],
+      ['task:clean', 'template'],
+    ])
+    expect(result.series.map(item => [item.id, item.choice])).toEqual([
+      ['measure:depth', 'template'],
+      ['measure:width', 'template'],
+    ])
+    expect(result.changes).toMatchObject([
+      {
+        kind: 'service',
+        at,
+        data: { service: { task: { key: 'inspect', conditions: [{ metric: 'elapsed_days', limit: 7 }] } } },
+      },
+      {
+        kind: 'service',
+        at,
+        data: { service: { task: { key: 'clean', conditions: [{ metric: 'elapsed_days', limit: 9 }] } } },
+      },
+      { kind: 'service', at, data: { service: { series: { key: 'depth', unit: 'mm', direction: 'decreasing' } } } },
+      { kind: 'service', at, data: { service: { series: { key: 'width', unit: 'mm', direction: 'increasing' } } } },
+    ])
+    expect(result.omitted).toEqual(['personal.missing', 'mystery', 'One-time work'])
+    expect(result.links).toEqual([])
+    expect(transfer(request, draft)).toEqual(result)
+    expect({ source, identity: request.identity, slot: request.slot, draft }).toEqual(original)
+  })
   it('counts a new task from the day it was last done', () => {
     const stock = {
       ...input,
