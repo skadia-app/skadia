@@ -338,42 +338,6 @@ func writeSurfaceHighwayEnrichments(
 	return nil
 }
 
-// landscapeShare is a measured forest or protected-area share of a track in
-// percent, with the stretches it lies on where the analysis knows them.
-type landscapeShare struct {
-	Pct    float64
-	Ranges []edgetags.CoordRange
-}
-
-// writeLandscapeSharesTx stores the forest and the protected-area share. A
-// nil share was not measured and gets no entry: readers take the missing
-// entry for unknown, a stored zero for "none along the track".
-func writeLandscapeSharesTx(ctx context.Context, tx pgx.Tx, activityID string, forest, protected *landscapeShare) error {
-	batch := &pgx.Batch{}
-	for _, entry := range []struct {
-		category string
-		share    *landscapeShare
-	}{
-		{"forest_pct", forest},
-		{"protected_pct", protected},
-	} {
-		if entry.share == nil {
-			continue
-		}
-		batch.Queue(`
-			INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m, ranges)
-			VALUES ($1, $2, '', $3, NULL, $4)
-		`, activityID, entry.category, entry.share.Pct, rangesToJSON(entry.share.Ranges))
-	}
-	if batch.Len() == 0 {
-		return nil
-	}
-	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("track_analysis: write forest/protected enrichments: %w", err)
-	}
-	return nil
-}
-
 func writeDifficultyScalesTx(
 	ctx context.Context,
 	tx pgx.Tx,

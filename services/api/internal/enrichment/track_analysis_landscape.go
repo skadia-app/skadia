@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
@@ -38,8 +40,8 @@ func measureLandscapeShares(ctx context.Context, reader LandscapeReader, activit
 		if err := ctx.Err(); err != nil {
 			return nil, nil, fmt.Errorf("track_analysis: sample coverage: %w", err)
 		}
-		forestSample.add(ctx, reader, activityID, p)
-		protectedSample.add(ctx, reader, activityID, p)
+		forestSample.add(ctx, reader, activityID, p.Lat, p.Lon)
+		protectedSample.add(ctx, reader, activityID, p.Lat, p.Lon)
 		if forestSample.unknown && protectedSample.unknown {
 			break
 		}
@@ -57,11 +59,11 @@ type layerSample struct {
 
 // add asks the layer at a track point. One point without a value settles the
 // layer: it is not read further, and the reason is logged once.
-func (s *layerSample) add(ctx context.Context, reader LandscapeReader, activityID string, p matchedPoint) {
+func (s *layerSample) add(ctx context.Context, reader LandscapeReader, activityID string, lat, lon float64) {
 	if s.unknown {
 		return
 	}
-	v, err := reader.ValueAt(s.name, p.Lat, p.Lon)
+	v, err := reader.ValueAt(s.name, lat, lon)
 	if err != nil {
 		s.unknown = true
 		logUnmeasuredShare(ctx, activityID, s.name, err)
@@ -112,4 +114,40 @@ func logUnmeasuredShare(ctx context.Context, activityID, layer string, err error
 	}
 	slog.Log(ctx, level, "track_analysis: share not measured, a track point has no coverage value",
 		"activity_id", activityID, "layer", layer, "error", err)
+}
+
+// landscapeShare is a measured forest or protected-area share of a track in
+// percent, with the stretches it lies on where the analysis knows them.
+type landscapeShare struct {
+	Pct    float64
+	Ranges []edgetags.CoordRange
+}
+
+// writeLandscapeSharesTx stores the forest and the protected-area share. A
+// nil share was not measured and gets no entry: readers take the missing
+// entry for unknown, a stored zero for "none along the track".
+func writeLandscapeSharesTx(ctx context.Context, tx pgx.Tx, activityID string, forest, protected *landscapeShare) error {
+	batch := &pgx.Batch{}
+	for _, entry := range []struct {
+		category string
+		share    *landscapeShare
+	}{
+		{"forest_pct", forest},
+		{"protected_pct", protected},
+	} {
+		if entry.share == nil {
+			continue
+		}
+		batch.Queue(`
+			INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m, ranges)
+			VALUES ($1, $2, '', $3, NULL, $4)
+		`, activityID, entry.category, entry.share.Pct, rangesToJSON(entry.share.Ranges))
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("track_analysis: write forest/protected enrichments: %w", err)
+	}
+	return nil
 }
