@@ -10,36 +10,23 @@ import { fetchActivityTrack } from '@/api/activities'
 import type { StreamPoint, GeoTag, ActivityStop } from '@/api/types'
 import type { CoordRange } from '@/api/routes'
 import type { ZoomRange } from '@/components/ActivityCharts'
-import { surfaceGroupKey } from '@/lib/surfaceConstants'
-import { rangeLine } from '@/lib/coordRanges'
-import { RESAMPLE_SPACING_M } from '@/lib/trackSummaryConstants'
-import { resampleStreamCoords } from '@/lib/resampleTrackCoords'
-import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import { Mountain } from 'lucide-react'
-import { ensureActivityTrackLayer } from './activityTrackLayer'
 import { useMetricColoring } from './useMetricColoring'
 import { useActivityPhotoMarkers, usePositionedActivityPhotos } from './useActivityMapPhotos'
 import MapColorDropdown from './MapColorDropdown'
 import MapColorLegend from './MapColorLegend'
 import ScaleLegend from '@/components/shared/scale-legend/ScaleLegend'
-import { buildTrackMapFitTarget } from './trackMapZoom'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { registerSummitMarkerImages } from '@/lib/summitMarkers'
-import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextField } from '@/lib/summitLabels'
-import type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
+import type { HighlightedPoi, HighlightedPoiHoverKind } from './highlightedPois'
 import { mapToolbarButtonClass } from './mapToolbarButton'
-import { escapeHtml } from '@/lib/html'
-import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
-import { addTrackSummitLayer, mapStyleReady, trackPoiPopupHtml, trackSummitFeature } from './trackSummitLayer'
+import { trackMapDecorations } from './trackMapDecorations'
+import { useTrackSummaryOverlays } from './useTrackSummaryOverlays'
+import { useTrackRangeHighlights, type SurfaceHighlightKey } from './trackMapRangeLayers'
+import { useTrackLocationPinMap, type TrackLocationPin } from './useTrackLocationPinMap'
+import { useTrackMapHover, useTrackMapZoom } from './trackMapChartInteraction'
 
 export type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
 
-export type SurfaceHighlightKey = {
-  kind: 'highway' | 'surface'
-  key: string
-  /** Raw OSM types that overflowed into the '__other__' bucket — used to union their ranges. */
-  overflowRawTypes?: string[]
-} | null
+export type { SurfaceHighlightKey } from './trackMapRangeLayers'
 
 interface TrackMapProps {
   activityId?: string
@@ -66,7 +53,7 @@ interface TrackMapProps {
   surfaceRanges?: Record<string, CoordRange[]> | null
   /** Map raw OSM highway type → coord-index ranges into the resampled track. */
   highwayRanges?: Record<string, CoordRange[]> | null
-  locationPin?: { lat: number; lng: number; name: string; color: string }
+  locationPin?: TrackLocationPin
   /**
    * Resampling interval in metres from the API response (resample_spacing_m field).
    * Falls back to the local RESAMPLE_SPACING_M constant when absent (older backends).
@@ -82,51 +69,6 @@ interface TrackMapProps {
   scaleRanges?: Record<string, CoordRange[]> | null
   /** Whether vf_unknown_ranges exist — passed to ScaleLegend for K? indicator. */
   hasUnknownVf?: boolean
-}
-
-const SUMMARY_SUMMIT_SOURCE_ID = 'activity-track-summary-summits-source'
-const SUMMARY_SUMMIT_LAYER_ID = 'activity-track-summary-summits-layer'
-const SUMMARY_POI_SOURCE_ID = 'activity-track-summary-pois-source'
-const SUMMARY_POI_LAYER_ID = 'activity-track-summary-pois-layer'
-const SURFACE_HIGHLIGHT_SOURCE_ID = 'activity-track-summary-surface-highlight-source'
-const SURFACE_HIGHLIGHT_HALO_LAYER_ID = 'activity-track-summary-surface-highlight-halo'
-const SURFACE_HIGHLIGHT_LINE_LAYER_ID = 'activity-track-summary-surface-highlight-line'
-
-// Scale (SAC/MTB/VF) rainbow highlight — separate source so surface + scale
-// highlights can coexist without interference.
-const SCALE_HIGHLIGHT_SOURCE_ID = 'activity-scale-highlight-source'
-const SCALE_HIGHLIGHT_HALO_LAYER_ID = 'activity-scale-highlight-halo'
-const SCALE_HIGHLIGHT_LINE_LAYER_ID = 'activity-scale-highlight-line'
-
-// Per-level color lookup for rainbow rendering.
-const SCALE_LEVEL_COLORS: Record<'sac' | 'mtb' | 'vf', Record<string, string>> = {
-  sac: SAC_COLORS as Record<string, string>,
-  mtb: MTB_COLORS as Record<string, string>,
-  vf: VF_COLORS as Record<string, string>,
-}
-
-function ensureChartHighlight(map: maplibregl.Map, sportColor: string) {
-  if (!map.getSource('highlight')) {
-    map.addSource('highlight', {
-      type: 'geojson',
-      data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-    })
-  }
-  if (!map.getLayer('highlight-line')) {
-    map.addLayer({
-      id: 'highlight-line',
-      type: 'line',
-      source: 'highlight',
-      layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-      paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
-    })
-  }
-}
-
-function highlightedPoiKind(category: HighlightedPoiCategory): HighlightedPoiHoverKind {
-  if (category === 'summit' || category === 'pass') return 'summit'
-  if (category === 'still_water' || category === 'flowing_water') return 'water'
-  return 'settlement'
 }
 
 export default function TrackMap({
@@ -157,32 +99,15 @@ export default function TrackMap({
   hasUnknownVf = false,
 }: TrackMapProps) {
   const { t } = useTranslation()
-  const { formatDistanceCompact, formatElevation, options: unitOptions } = useUnitFormatters()
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
-  const locationPinMapContainerRef = useRef<HTMLDivElement>(null)
-  const locationPinMapRef = useRef<maplibregl.Map | null>(null)
   const photoCleanupRef = useRef<(() => void) | null>(null)
 
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
-  const showSummitsRef = useRef(showSummits)
-  showSummitsRef.current = showSummits
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
-  const hasSummarySummitPois = highlightedPois.some(p => p.category === 'summit' || p.category === 'pass')
-  const poiLabels = useMemo<Record<HighlightedPoiCategory, string>>(
-    () => ({
-      summit: t('trackMap.poi.summit'),
-      pass: t('trackMap.poi.pass'),
-      still_water: t('trackMap.poi.stillWater'),
-      flowing_water: t('trackMap.poi.flowingWater'),
-      settlement: t('trackMap.poi.settlement'),
-    }),
-    [t],
-  )
-
   const positionedPhotos = usePositionedActivityPhotos(activityId)
 
   // Build coordinate list for bounds computation — memoized to avoid recomputation on every hover render
@@ -194,15 +119,6 @@ export default function TrackMap({
     return { coordinates, hasTrack }
   }, [streams])
 
-  // Resampled coordinates at ~10 m spacing — mirrors the backend's
-  // `resampleStreamPoints` (services/api/internal/enrichment/surfaces_graph.go).
-  // CoordRange.from / .to from `surface_ranges` / `highway_ranges` index into
-  // this array.
-  const resampledCoords = useMemo(
-    () => resampleStreamCoords(coordinates, resampleSpacingM ?? RESAMPLE_SPACING_M),
-    [coordinates, resampleSpacingM],
-  )
-
   const [styleVersion, setStyleVersion] = useState(0)
   const {
     style: resolvedStyle,
@@ -210,22 +126,12 @@ export default function TrackMap({
     layer: resolvedBaseLayer,
     flavor: baseFlavor,
   } = useBaseMapStyle()
-  // Activity summits are a subset: they never hide the offline map's peaks.
-  const summitLabelField = useMemo(
-    () => summitTextField(summitLabelMode(resolvedBaseLayer, false), unitOptions),
-    [resolvedBaseLayer, unitOptions],
-  )
-  const summitLabelPaint = useMemo(
-    () => summitLabelColors(resolvedBaseLayer, baseFlavor),
-    [resolvedBaseLayer, baseFlavor],
-  )
   const resolvedStyleRef = useRef(resolvedStyle)
   const resolvedStyleKeyRef = useRef(resolvedStyleKey)
   resolvedStyleRef.current = resolvedStyle
   resolvedStyleKeyRef.current = resolvedStyleKey
   const hasStyle = resolvedStyle !== null
   const appliedStyleKeyRef = useRef<string | null>(null)
-  const appliedPinStyleKeyRef = useRef<string | null>(null)
 
   // Fetch high-rate track geometry ONLY when the backend explicitly flagged
   // activity_tracks.is_high_rate = true (zero extra requests for standard 1 Hz
@@ -270,173 +176,10 @@ export default function TrackMap({
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
-    const unregisterSummitImages = registerSummitMarkerImages(map)
-
+    const decorations = trackMapDecorations(map, { streams, sportColor, stops, geoTags })
     let fitDone = false
-    let poiHandlersRegistered = false
     const addTrackOverlays = () => {
-      // Create heading arrow icon (simple triangle pointing up = 0°)
-      // MapLibre requires ImageData (not HTMLCanvasElement) for reliable dimension detection.
-      // Wrapped in try/catch so a failure here never blocks track/source loading below.
-      if (!map.hasImage('heading-arrow')) {
-        const arrowSize = 16
-        const arrowCanvas = document.createElement('canvas')
-        arrowCanvas.width = arrowSize
-        arrowCanvas.height = arrowSize
-        const ctx2d = arrowCanvas.getContext('2d')
-        if (ctx2d) {
-          ctx2d.fillStyle = '#ffffff' // SDF: white = opaque, transparent = invisible
-          ctx2d.beginPath()
-          ctx2d.moveTo(arrowSize / 2, 0)
-          ctx2d.lineTo(arrowSize, arrowSize)
-          ctx2d.lineTo(arrowSize / 2, arrowSize * 0.7)
-          ctx2d.lineTo(0, arrowSize)
-          ctx2d.closePath()
-          ctx2d.fill()
-          try {
-            map.addImage('heading-arrow', ctx2d.getImageData(0, 0, arrowSize, arrowSize), { sdf: true })
-          } catch {
-            // heading arrows not available in this MapLibre version/context
-          }
-        }
-      }
-
-      ensureActivityTrackLayer(map, sportColor)
-
-      ensureChartHighlight(map, sportColor)
-
-      // Heading arrows: sample every ~50 points with valid heading
-      const headingFeatures: GeoJSON.Feature[] = []
-      const step = Math.max(1, Math.floor(streams.length / 40))
-      for (let i = 0; i < streams.length; i += step) {
-        const s = streams[i]
-        if (s.heading != null && s.lat != null && s.lng != null) {
-          headingFeatures.push({
-            type: 'Feature',
-            geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
-            properties: { heading: s.heading },
-          })
-        }
-      }
-
-      if (headingFeatures.length > 0 && map.hasImage('heading-arrow')) {
-        if (!map.getSource('heading-arrows')) {
-          map.addSource('heading-arrows', {
-            type: 'geojson',
-            data: { type: 'FeatureCollection', features: headingFeatures },
-          })
-        }
-        if (!map.getLayer('heading-arrows')) {
-          map.addLayer({
-            id: 'heading-arrows',
-            type: 'symbol',
-            source: 'heading-arrows',
-            layout: {
-              'icon-image': 'heading-arrow',
-              'icon-size': 0.6,
-              'icon-rotate': ['get', 'heading'],
-              'icon-rotation-alignment': 'map',
-              'icon-allow-overlap': true,
-            },
-            paint: {
-              'icon-color': '#dc2626',
-            },
-          })
-        }
-      }
-
-      // Restaurant pins from stops (duration >= 900s) — fallback without GeoTags
-      const poiStops = (stops ?? []).filter(s => s.name && (s.duration_s ?? 0) >= 900 && s.lat != null)
-      if (poiStops.length > 0) {
-        const poiGeoJSON = {
-          type: 'FeatureCollection' as const,
-          features: poiStops.map(s => ({
-            type: 'Feature' as const,
-            geometry: { type: 'Point' as const, coordinates: [s.lng!, s.lat!] },
-            properties: {
-              name: s.poi_name ?? s.name!,
-              duration_min: Math.round((s.duration_s ?? 0) / 60),
-              poi_type: s.poi_type ?? '',
-            },
-          })),
-        }
-        if (!map.getSource('activity-pois')) {
-          map.addSource('activity-pois', { type: 'geojson', data: poiGeoJSON })
-        }
-        if (!map.getLayer('activity-pois-layer')) {
-          map.addLayer({
-            id: 'activity-pois-layer',
-            type: 'circle',
-            source: 'activity-pois',
-            paint: {
-              'circle-radius': 8,
-              'circle-color': '#3b82f6',
-              'circle-stroke-color': 'white',
-              'circle-stroke-width': 2,
-            },
-          })
-        }
-      }
-
-      // Gastronomy pins from GeoTags (category: gastronomy)
-      const gastronomyTags = (geoTags ?? []).filter(
-        t => t.category === 'gastronomy' && t.map_point_lat != null && t.map_point_lon != null,
-      )
-      if (gastronomyTags.length > 0) {
-        const gastronomyGeoJSON = {
-          type: 'FeatureCollection' as const,
-          features: gastronomyTags.map(t => ({
-            type: 'Feature' as const,
-            geometry: { type: 'Point' as const, coordinates: [t.map_point_lon!, t.map_point_lat!] },
-            properties: {
-              name: t.name,
-              duration_min: t.duration_min != null ? Math.round(t.duration_min) : null,
-              poi_type: (t.meta?.poi_type as string | undefined) ?? '',
-            },
-          })),
-        }
-        if (!map.getSource('activity-gastronomy-source')) {
-          map.addSource('activity-gastronomy-source', { type: 'geojson', data: gastronomyGeoJSON })
-        }
-        if (!map.getLayer('activity-gastronomy-layer')) {
-          map.addLayer({
-            id: 'activity-gastronomy-layer',
-            type: 'circle',
-            source: 'activity-gastronomy-source',
-            paint: {
-              'circle-color': '#f97316',
-              'circle-radius': 7,
-              'circle-stroke-width': 2,
-              'circle-stroke-color': '#fff',
-            },
-          })
-        }
-      }
-
-      if (!poiHandlersRegistered) {
-        poiHandlersRegistered = true
-        map.on('click', 'activity-pois-layer', e => {
-          const props = e.features?.[0]?.properties
-          if (!props) return
-          new maplibregl.Popup()
-            .setLngLat(e.lngLat)
-            .setHTML(`<strong>${escapeHtml(props.name)}</strong><br>${escapeHtml(props.duration_min)} min`)
-            .addTo(map)
-        })
-        map.on('click', 'activity-gastronomy-layer', e => {
-          const props = e.features?.[0]?.properties
-          if (!props) return
-          new maplibregl.Popup()
-            .setLngLat(e.lngLat)
-            .setHTML(
-              `<strong>${escapeHtml(props.name)}</strong>` +
-                (props.poi_type ? `<br><span style="color:#6b7280">${escapeHtml(props.poi_type)}</span>` : '') +
-                (props.duration_min != null ? `<br>${escapeHtml(props.duration_min)} min` : ''),
-            )
-            .addTo(map)
-        })
-      }
-
+      decorations.apply()
       if (!fitDone) {
         const bounds = new maplibregl.LngLatBounds()
         for (const c of coordinates) bounds.extend(c)
@@ -455,10 +198,8 @@ export default function TrackMap({
     setMapInstance(map)
     return () => {
       photoCleanupRef.current?.()
-      if (map.getLayer('heading-arrows')) map.removeLayer('heading-arrows')
-      if (map.getSource('heading-arrows')) map.removeSource('heading-arrows')
+      decorations.dispose()
       setMapInstance(null)
-      unregisterSummitImages()
       map.remove()
       mapRef.current = null
     }
@@ -474,372 +215,33 @@ export default function TrackMap({
     applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
-  // Track-summary POIs use route-planner-style GeoJSON layers instead of DOM markers:
-  // cheap to update for hover and visually quieter than photo thumbnails.
-  useEffect(() => {
-    const map = mapRef.current
-    // A style rebuild after setStyle may still be loading; styleVersion re-runs this effect.
-    if (!map || !mapLoaded || !hasTrack || !mapStyleReady(map)) return
-
-    if (!map.getSource(SUMMARY_SUMMIT_SOURCE_ID)) {
-      map.addSource(SUMMARY_SUMMIT_SOURCE_ID, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-    }
-    // Stronger active/dimmed contrast than the quiet POI layer below — pulls
-    // the eye to summits/passes when the user hovers the matching pill.
-    addTrackSummitLayer(map, {
-      id: SUMMARY_SUMMIT_LAYER_ID,
-      source: SUMMARY_SUMMIT_SOURCE_ID,
-      textField: summitLabelField,
-      colors: summitLabelPaint,
-      visible: showSummitsRef.current,
-    })
-    applySummitLabelStyle(map, SUMMARY_SUMMIT_LAYER_ID, summitLabelField, summitLabelPaint)
-
-    if (!map.getSource(SUMMARY_POI_SOURCE_ID)) {
-      map.addSource(SUMMARY_POI_SOURCE_ID, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-    }
-    if (!map.getLayer(SUMMARY_POI_LAYER_ID)) {
-      // Water/settlement markers stay visually static — only the popover list
-      // reacts to hover. User decision: keep map quiet, only summits pop.
-      map.addLayer({
-        id: SUMMARY_POI_LAYER_ID,
-        type: 'circle',
-        source: SUMMARY_POI_SOURCE_ID,
-        paint: {
-          'circle-radius': 4,
-          'circle-color': [
-            'match',
-            ['get', 'category'],
-            'still_water',
-            '#0ea5e9',
-            'flowing_water',
-            '#38bdf8',
-            'settlement',
-            '#64748b',
-            '#64748b',
-          ],
-          'circle-opacity': 0.68,
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.5,
-        },
-      })
-    }
-
-    // Surface/highway hover highlight — yellow line over the track. Inserted
-    // BEFORE the summit/POI layers so the markers stay on top.
-    if (!map.getSource(SURFACE_HIGHLIGHT_SOURCE_ID)) {
-      map.addSource(SURFACE_HIGHLIGHT_SOURCE_ID, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-    }
-    if (!map.getLayer(SURFACE_HIGHLIGHT_HALO_LAYER_ID)) {
-      map.addLayer(
-        {
-          id: SURFACE_HIGHLIGHT_HALO_LAYER_ID,
-          type: 'line',
-          source: SURFACE_HIGHLIGHT_SOURCE_ID,
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.7 },
-        },
-        SUMMARY_SUMMIT_LAYER_ID,
-      )
-    }
-    if (!map.getLayer(SURFACE_HIGHLIGHT_LINE_LAYER_ID)) {
-      map.addLayer(
-        {
-          id: SURFACE_HIGHLIGHT_LINE_LAYER_ID,
-          type: 'line',
-          source: SURFACE_HIGHLIGHT_SOURCE_ID,
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#FACC15', 'line-width': 5, 'line-opacity': 0.95 },
-        },
-        SUMMARY_SUMMIT_LAYER_ID,
-      )
-    }
-
-    // Scale (SAC/MTB/VF) rainbow highlight — per-feature color via 'line-color' data expression.
-    if (!map.getSource(SCALE_HIGHLIGHT_SOURCE_ID)) {
-      map.addSource(SCALE_HIGHLIGHT_SOURCE_ID, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-    }
-    if (!map.getLayer(SCALE_HIGHLIGHT_HALO_LAYER_ID)) {
-      map.addLayer(
-        {
-          id: SCALE_HIGHLIGHT_HALO_LAYER_ID,
-          type: 'line',
-          source: SCALE_HIGHLIGHT_SOURCE_ID,
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.55 },
-        },
-        SUMMARY_SUMMIT_LAYER_ID,
-      )
-    }
-    if (!map.getLayer(SCALE_HIGHLIGHT_LINE_LAYER_ID)) {
-      map.addLayer(
-        {
-          id: SCALE_HIGHLIGHT_LINE_LAYER_ID,
-          type: 'line',
-          source: SCALE_HIGHLIGHT_SOURCE_ID,
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          // Color comes from per-feature 'color' property set in the update effect below.
-          paint: {
-            'line-color': ['coalesce', ['get', 'color'], '#FACC15'],
-            'line-width': 5,
-            'line-opacity': 0.95,
-          },
-        },
-        SUMMARY_SUMMIT_LAYER_ID,
-      )
-    }
-
-    const summitFeatures = highlightedPois
-      .filter(p => p.category === 'summit' || p.category === 'pass')
-      .map(p =>
-        trackSummitFeature(p, {
-          label: poiLabels[p.category],
-          active: highlightedPoiHoverKind === highlightedPoiKind(p.category),
-          dimmed: highlightedPoiHoverKind != null && highlightedPoiHoverKind !== highlightedPoiKind(p.category),
-        }),
-      )
-    // Water features carry no active/dimmed flags — paint is static.
-    // Settlements (`category: 'settlement'`) are intentionally dropped from the
-    // map: they're areas, not points, so a single dot at the geocoded centre
-    // is misleading. The settlement count still surfaces via the StatsRow
-    // pill / popover list.
-    const quietPoiFeatures = highlightedPois
-      .filter(p => p.category !== 'summit' && p.category !== 'pass' && p.category !== 'settlement')
-      .map(p => ({
-        type: 'Feature' as const,
-        geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
-        properties: {
-          ...p,
-          kind: highlightedPoiKind(p.category),
-          label: poiLabels[p.category],
-        },
-      }))
-
-    ;(map.getSource(SUMMARY_SUMMIT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined)?.setData({
-      type: 'FeatureCollection',
-      features: summitFeatures,
-    })
-    ;(map.getSource(SUMMARY_POI_SOURCE_ID) as maplibregl.GeoJSONSource | undefined)?.setData({
-      type: 'FeatureCollection',
-      features: quietPoiFeatures,
-    })
-
-    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 10 })
-    const showPopup = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      const props = e.features?.[0]?.properties
-      if (!props) return
-      popup.setLngLat(e.lngLat).setHTML(trackPoiPopupHtml(props, { formatElevation, formatDistanceCompact })).addTo(map)
-    }
-    const setPointer = () => {
-      map.getCanvas().style.cursor = 'pointer'
-    }
-    const clearPointer = () => {
-      map.getCanvas().style.cursor = ''
-    }
-
-    map.on('click', SUMMARY_SUMMIT_LAYER_ID, showPopup)
-    map.on('click', SUMMARY_POI_LAYER_ID, showPopup)
-    map.on('mouseenter', SUMMARY_SUMMIT_LAYER_ID, setPointer)
-    map.on('mouseenter', SUMMARY_POI_LAYER_ID, setPointer)
-    map.on('mouseleave', SUMMARY_SUMMIT_LAYER_ID, clearPointer)
-    map.on('mouseleave', SUMMARY_POI_LAYER_ID, clearPointer)
-
-    return () => {
-      popup.remove()
-      if (!map.getStyle()) return
-      map.off('click', SUMMARY_SUMMIT_LAYER_ID, showPopup)
-      map.off('click', SUMMARY_POI_LAYER_ID, showPopup)
-      map.off('mouseenter', SUMMARY_SUMMIT_LAYER_ID, setPointer)
-      map.off('mouseenter', SUMMARY_POI_LAYER_ID, setPointer)
-      map.off('mouseleave', SUMMARY_SUMMIT_LAYER_ID, clearPointer)
-      map.off('mouseleave', SUMMARY_POI_LAYER_ID, clearPointer)
-    }
-  }, [
-    formatDistanceCompact,
-    formatElevation,
-    hasTrack,
-    hasSummarySummitPois,
-    highlightedPoiHoverKind,
-    highlightedPois,
+  const hasSummarySummitPois = useTrackSummaryOverlays({
+    t,
+    mapRef,
     mapLoaded,
-    poiLabels,
+    hasTrack,
     styleVersion,
-    summitLabelField,
-    summitLabelPaint,
-  ])
-
-  // Surface/highway highlight overlay — yellow line over the matching parts
-  // of the resampled track. Mirrors the route-planner highlight semantics
-  // (`useRouteEditor.ts`): for surfaces, we union all raw OSM types whose
-  // surface group matches the active key; for highways, exact match
-  // on the raw key.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded || !hasTrack) return
-    const src = map.getSource(SURFACE_HIGHLIGHT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined
-    if (!src) return
-
-    const empty: GeoJSON.FeatureCollection<GeoJSON.LineString> = { type: 'FeatureCollection', features: [] }
-
-    if (!surfaceHighlight || resampledCoords.length < 2) {
-      src.setData(empty)
-      return
-    }
-
-    let ranges: CoordRange[] = []
-    if (surfaceHighlight.kind === 'highway') {
-      if (surfaceHighlight.key === '__other__' && surfaceHighlight.overflowRawTypes) {
-        // "Sonstige" highway bucket: union ranges of all overflow raw highway types.
-        for (const rawType of surfaceHighlight.overflowRawTypes) {
-          ranges = ranges.concat(highwayRanges?.[rawType] ?? [])
-        }
-      } else {
-        ranges = highwayRanges?.[surfaceHighlight.key] ?? []
-      }
-    } else {
-      // surface key is the stable group key (e.g. "natural") — union all raw
-      // types whose surface group matches.
-      // For '__other__', overflowRawTypes carries the exact display-group names
-      // that overflowed; look up each group's contributing raw OSM types.
-      const map_ = surfaceRanges ?? {}
-      if (surfaceHighlight.key === '__other__' && surfaceHighlight.overflowRawTypes) {
-        const overflowGroups = new Set(surfaceHighlight.overflowRawTypes)
-        for (const rawType of Object.keys(map_)) {
-          const group = surfaceGroupKey(rawType)
-          if (overflowGroups.has(group)) ranges = ranges.concat(map_[rawType] ?? [])
-        }
-      } else {
-        for (const rawType of Object.keys(map_)) {
-          const group = surfaceGroupKey(rawType)
-          if (group === surfaceHighlight.key) ranges = ranges.concat(map_[rawType] ?? [])
-        }
-      }
-    }
-
-    if (ranges.length === 0) {
-      src.setData(empty)
-      return
-    }
-
-    const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
-    for (const r of ranges) {
-      const coordinates = rangeLine(resampledCoords, r)
-      if (!coordinates) continue
-      features.push({
-        type: 'Feature',
-        properties: { kind: surfaceHighlight.kind, key: surfaceHighlight.key },
-        geometry: { type: 'LineString', coordinates },
-      })
-    }
-    src.setData({ type: 'FeatureCollection', features })
-  }, [mapLoaded, hasTrack, surfaceHighlight, surfaceRanges, highwayRanges, resampledCoords, styleVersion])
-
-  // Scale (SAC/MTB/VF) rainbow highlight — renders ALL levels of the active scale
-  // simultaneously, each in its own rainbow colour. Mirrors route-planner behaviour:
-  // "Hover/Klick auf SAC-Pille = ALLE SAC-Levels in jeweiliger Farbe gleichzeitig."
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded || !hasTrack) return
-    const src = map.getSource(SCALE_HIGHLIGHT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined
-    if (!src) return
-
-    const empty: GeoJSON.FeatureCollection<GeoJSON.LineString> = { type: 'FeatureCollection', features: [] }
-
-    if (!scaleHighlight || !scaleRanges || resampledCoords.length < 2) {
-      src.setData(empty)
-      return
-    }
-
-    const colorMap = SCALE_LEVEL_COLORS[scaleHighlight]
-    const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
-    for (const [level, levelRanges] of Object.entries(scaleRanges)) {
-      const color = colorMap[level] ?? (scaleHighlight === 'vf' ? VF_UNKNOWN_COLOR : '#FACC15')
-      for (const r of levelRanges) {
-        const coordinates = rangeLine(resampledCoords, r)
-        if (!coordinates) continue
-        features.push({
-          type: 'Feature',
-          properties: { level, color },
-          geometry: { type: 'LineString', coordinates },
-        })
-      }
-    }
-
-    src.setData({ type: 'FeatureCollection', features })
-  }, [mapLoaded, hasTrack, scaleHighlight, scaleRanges, resampledCoords, styleVersion])
-
-  // Location-pin map for indoor activities without GPS.
-  useEffect(() => {
-    const initStyle = resolvedStyleRef.current
-    if (!locationPinMapContainerRef.current || !locationPin || !initStyle) return
-    appliedPinStyleKeyRef.current = resolvedStyleKeyRef.current
-
-    const map = new maplibregl.Map({
-      container: locationPinMapContainerRef.current,
-      style: initStyle,
-      center: [locationPin.lng, locationPin.lat],
-      zoom: 15,
-      attributionControl: {},
-      transformRequest: mapRequestTransform,
-    })
-
-    const el = document.createElement('div')
-    el.style.cssText =
-      'width:18px;height:18px;border-radius:50%;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);'
-    el.style.backgroundColor = safeCssColor(locationPin.color, DEFAULT_TAG_COLOR)
-    new maplibregl.Marker({ element: el })
-      .setLngLat([locationPin.lng, locationPin.lat])
-      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>${escapeHtml(locationPin.name)}</strong>`))
-      .addTo(map)
-
-    locationPinMapRef.current = map
-    return () => {
-      map.remove()
-      locationPinMapRef.current = null
-    }
-  }, [locationPin?.lat, locationPin?.lng, locationPin?.name, locationPin?.color, hasStyle]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    applyMapStyle(locationPinMapRef.current, resolvedStyle, resolvedStyleKey, appliedPinStyleKeyRef)
-  }, [resolvedStyle, resolvedStyleKey])
-
-  // Hover-Marker: Index bezieht sich auf das volle streams-Array,
-  // nicht auf das gefilterte coordinates-Array (Index-Mismatch vermeiden)
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !hasTrack) return
-
-    const point = hoverIndex != null ? streams[hoverIndex] : null
-    const hasPos = point?.lat != null && point?.lng != null
-
-    if (hasPos) {
-      const lngLat: [number, number] = [point.lng!, point.lat!]
-      if (!markerRef.current) {
-        const el = document.createElement('div')
-        el.className = 'track-hover-marker'
-        el.style.cssText =
-          'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
-        markerRef.current = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map)
-      } else {
-        markerRef.current.setLngLat(lngLat)
-      }
-    } else if (markerRef.current) {
-      markerRef.current.remove()
-      markerRef.current = null
-    }
-  }, [hoverIndex, streams, hasTrack])
+    highlightedPois,
+    highlightedPoiHoverKind,
+    resolvedBaseLayer,
+    baseFlavor,
+    showSummits,
+  })
+  useTrackRangeHighlights({
+    mapRef,
+    mapLoaded,
+    hasTrack,
+    styleVersion,
+    coordinates,
+    resampleSpacingM,
+    surfaceHighlight,
+    surfaceRanges,
+    highwayRanges,
+    scaleHighlight,
+    scaleRanges,
+  })
+  const locationPinMapContainerRef = useTrackLocationPinMap(locationPin, resolvedStyle, resolvedStyleKey)
+  useTrackMapHover({ mapRef, markerRef, hasTrack, streams, hoverIndex })
 
   useActivityPhotoMarkers({
     mapRef,
@@ -850,74 +252,7 @@ export default function TrackMap({
     expectedMap: mapInstance,
   })
 
-  // Summit layer visibility — toggleable via toolbar button. styleVersion:
-  // setStyle drops and re-adds the layer, which must keep the toggle state.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded) return
-    const visibility = showSummits ? 'visible' : 'none'
-    if (map.getLayer(SUMMARY_SUMMIT_LAYER_ID)) {
-      map.setLayoutProperty(SUMMARY_SUMMIT_LAYER_ID, 'visibility', visibility)
-    }
-  }, [showSummits, mapLoaded, styleVersion])
-
-  // Chart brush/wheel zoom drives the map viewport and visible selection overlay directly.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !hasTrack) return
-    let cancelled = false
-
-    const apply = () => {
-      if (cancelled) return
-      if (!map.getLayer('track-line')) {
-        map.once('load', apply)
-        map.once('idle', apply)
-        return
-      }
-      ensureChartHighlight(map, sportColor)
-
-      const target = buildTrackMapFitTarget(streams, coordinates, zoomRange)
-
-      const highlightSource = map.getSource('highlight') as maplibregl.GeoJSONSource | undefined
-      if (zoomRange && target) {
-        highlightSource?.setData({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: target.coordinates },
-        })
-        if (map.getLayer('highlight-line')) {
-          map.setLayoutProperty('highlight-line', 'visibility', 'visible')
-        }
-      } else {
-        highlightSource?.setData({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: [] },
-        })
-        if (map.getLayer('highlight-line')) {
-          map.setLayoutProperty('highlight-line', 'visibility', 'none')
-        }
-      }
-
-      if (!target) return
-
-      const bounds = new maplibregl.LngLatBounds()
-      for (const c of target.coordinates) bounds.extend(c)
-      map.fitBounds(bounds, {
-        padding: target.padding,
-        maxZoom: target.maxZoom,
-        duration: 600,
-      })
-    }
-
-    apply()
-    return () => {
-      cancelled = true
-      map.off('load', apply)
-      map.off('idle', apply)
-    }
-    // NOTE: line-color and line-opacity are handled by useMetricColoring via the `inside` feature property.
-  }, [zoomRange, mapLoaded]) // eslint-disable-line react-hooks/exhaustive-deps
+  useTrackMapZoom({ mapRef, hasTrack, mapLoaded, streams, coordinates, sportColor, zoomRange })
 
   if (!hasGps) {
     if (locationPin) {
