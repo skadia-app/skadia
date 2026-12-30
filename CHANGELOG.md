@@ -268,6 +268,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The fusion page preselects heart rate, power and the other data fields also when it opens before the data has loaded. Before, only the GPS track was selected then.
 - On narrow screens, the field table of a fusion scrolls sideways within its card instead of widening the whole page. The field names stay in view.
 - Maps that compare recordings now drop the track of a recording you remove or replace, and the track colors keep matching the list.
+- The period picker of analytics, segment pages and segment leaderboards stays open after the first day, so a period takes two clicks in one go. Click the same day twice for a single day. Its reset and close buttons can be reached with the keyboard, and Escape returns to the button that opened it.
 - When you search by date in chat, each recording now appears on its local start day. Records use the start day of the whole outing and also show the leg’s own date if it started after midnight.
 
 - Previously saved activity edits stay available if saving a new version fails. The editor reports a failure if the new edits cannot be linked to the activity.

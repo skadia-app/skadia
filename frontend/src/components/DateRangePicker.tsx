@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useMemo, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker, useDayPicker } from 'react-day-picker'
@@ -8,7 +8,7 @@ import { dateFnsLocaleForLanguage, fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { useAccountToday } from '@/providers/UserProvider'
@@ -168,12 +168,19 @@ interface DateRangePickerProps {
   /** Open the popover on first render. Useful when the picker is revealed
    *  by a parent's toggle and the trigger button would force a redundant click. */
   defaultOpen?: boolean
-  /** Hide the picker's own trigger button — only the popover renders.
-   *  Caller is responsible for mounting/unmounting the component to control visibility. */
-  triggerless?: boolean
+  /** The caller's own button, instead of the one of the picker — only the popover renders.
+   *  Caller is responsible for mounting/unmounting the component to control visibility,
+   *  also when the button is clicked again. */
+  openerRef?: RefObject<HTMLButtonElement | null>
   /** Side of the button the popover is anchored to on wide screens. */
   align?: 'left' | 'right'
-  /** Called when the popover closes (outside click, ESC, range completion).
+  /** Text of the button without a limit, instead of the placeholder. */
+  emptyLabel?: string
+  /** Keep the popover in front of a dialog on wide screens as well, where the
+   *  dialog's scroll area would cut it off next to the button. A click beside
+   *  it closes the popover and not the dialog. */
+  inDialog?: boolean
+  /** Called when the popover closes (outside click, Escape, close button, range completion).
    *  Lets a parent dismiss the wrapper. */
   onClose?: () => void
 }
@@ -189,8 +196,10 @@ export default function DateRangePicker({
   dateTo,
   onChange,
   defaultOpen,
-  triggerless,
+  openerRef,
   align = 'right',
+  emptyLabel,
+  inDialog,
   onClose,
 }: DateRangePickerProps) {
   const { t, i18n } = useTranslation()
@@ -199,71 +208,134 @@ export default function DateRangePicker({
   const dateFnsLocale = dateFnsLocaleForLanguage(language)
   const today = useAccountToday()
   const [open, setOpen] = useState(defaultOpen ?? false)
+  // The first day of a new range. The range is passed on when it is complete.
+  const [start, setStart] = useState<Date>()
   const ref = useRef<HTMLDivElement>(null)
+  const ownTriggerRef = useRef<HTMLButtonElement>(null)
+  const triggerRef = openerRef ?? ownTriggerRef
+
+  function close() {
+    setOpen(false)
+    setStart(undefined)
+    onClose?.()
+  }
+
+  /** Closing removes the focused element of the popover: the focus goes back to the button. */
+  function closeToTrigger() {
+    close()
+    triggerRef.current?.focus()
+  }
 
   useClickOutside(
     ref,
-    () => {
-      setOpen(false)
-      onClose?.()
+    e => {
+      if (!openerRef?.current?.contains(e.target as Node)) close()
     },
     open,
   )
+
+  // Before the dialog around it hears of the key. Changing the month can drop
+  // the focus out of the popover, so listening there would miss it.
+  const closeOnEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    e.stopPropagation()
+    closeToTrigger()
+  })
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => closeOnEscape(e)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [open])
 
   const hasFilter = !!(dateFrom || dateTo)
 
   return (
     <div className="relative" ref={ref}>
-      {!triggerless && (
-        <button
-          onClick={() => setOpen(v => !v)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+      {!openerRef && (
+        <div
+          className={cn(
+            'inline-flex items-center text-xs rounded-lg border transition-colors whitespace-nowrap',
             hasFilter
               ? 'border-accent-400 bg-orange-50 dark:bg-orange-950/30 text-accent-600 dark:text-orange-400'
-              : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-          }`}
-        >
-          <CalendarDays className="w-3.5 h-3.5 flex-shrink-0" />
-          {formatDisplay(dateFrom, dateTo, t, locale)}
-          {hasFilter && (
-            <span
-              onClick={e => {
-                e.stopPropagation()
-                onChange('', '')
-              }}
-              className="ml-0.5 text-neutral-400 hover:text-red-500 transition-colors"
-            >
-              &#x2715;
-            </span>
+              : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800',
           )}
-        </button>
+        >
+          <button
+            ref={ownTriggerRef}
+            type="button"
+            aria-expanded={open}
+            onClick={() => (open ? close() : setOpen(true))}
+            className={cn('inline-flex items-center gap-1.5 py-1.5 pl-3 cursor-pointer', hasFilter ? 'pr-1.5' : 'pr-3')}
+          >
+            <CalendarDays className="w-3.5 h-3.5 flex-shrink-0" />
+            {(!hasFilter && emptyLabel) || formatDisplay(dateFrom, dateTo, t, locale)}
+          </button>
+          {hasFilter && (
+            <button
+              type="button"
+              aria-label={t('activities.dateJump.reset')}
+              title={t('activities.dateJump.reset')}
+              onClick={() => {
+                setStart(undefined)
+                onChange('', '')
+                triggerRef.current?.focus()
+              }}
+              className="py-1.5 pl-1 pr-3 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
       )}
 
+      {open && inDialog && <div className="fixed inset-0 z-50" onClick={closeToTrigger} />}
       {open && (
         <div
           className={cn(
             'z-50 flex flex-col bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800',
             // Next to the button there is only room on wide screens.
             'fixed inset-x-2 bottom-2 mx-auto w-fit max-h-[85dvh] overflow-y-auto',
-            'xl:absolute xl:inset-x-auto xl:bottom-auto xl:top-full xl:mt-1 xl:mx-0 xl:w-max xl:z-20 xl:max-h-none xl:overflow-visible xl:flex-row',
-            align === 'left' ? 'xl:left-0' : 'xl:right-0',
+            inDialog
+              ? 'sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2'
+              : [
+                  'xl:absolute xl:inset-x-auto xl:bottom-auto xl:top-full xl:mt-1 xl:mx-0 xl:w-max xl:z-20 xl:max-h-none xl:overflow-visible xl:flex-row',
+                  align === 'left' ? 'xl:left-0' : 'xl:right-0',
+                ],
           )}
         >
-          {/* Shortcuts */}
-          <div className="flex flex-wrap justify-center gap-0.5 p-2 border-b border-neutral-100 dark:border-neutral-800 min-w-36 xl:flex-col xl:flex-nowrap xl:border-b-0 xl:border-r">
+          {/* Shortcuts. The row stays in view when the calendar scrolls on small screens. */}
+          <div
+            className={cn(
+              'sticky top-0 z-40 flex flex-wrap justify-center gap-0.5 p-2 pr-10 bg-white dark:bg-neutral-900 border-b border-neutral-100 dark:border-neutral-800 min-w-36',
+              !inDialog && 'xl:static xl:pr-2 xl:flex-col xl:flex-nowrap xl:border-b-0 xl:border-r',
+            )}
+          >
             {SHORTCUTS.map(s => (
               <button
                 key={s.key}
                 onClick={() => {
                   const { from, to } = presetToRange(s.preset, today)
                   onChange(from, to)
-                  setOpen(false)
+                  closeToTrigger()
                 }}
                 className="px-3 py-1.5 text-xs text-left rounded-lg text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors whitespace-nowrap"
               >
                 {t(`dateRangePicker.shortcuts.${s.key}`)}
               </button>
             ))}
+            <button
+              type="button"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={closeToTrigger}
+              className={cn(
+                'absolute top-1.5 right-1.5 p-2 rounded-lg text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800 cursor-pointer',
+                !inDialog && 'xl:hidden',
+              )}
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
           {/* DayPicker with custom caption */}
@@ -271,13 +343,21 @@ export default function DateRangePicker({
             mode="range"
             numberOfMonths={2}
             today={parseLocalISO(today)}
+            // A day begins a new range and the next one ends it, also the same day again.
+            resetOnSelect
+            // Without it, a click on a single day that is already set clears the period.
+            required
             selected={{
-              from: dateFrom ? parseLocalISO(dateFrom) : undefined,
-              to: dateTo ? parseLocalISO(dateTo) : undefined,
+              from: start ?? (dateFrom ? parseLocalISO(dateFrom) : undefined),
+              to: !start && dateTo ? parseLocalISO(dateTo) : undefined,
             }}
-            onSelect={(range: DateRange | undefined) => {
-              onChange(range?.from ? toLocalISO(range.from) : '', range?.to ? toLocalISO(range.to) : '')
-              if (range?.from && range?.to) setOpen(false)
+            onSelect={({ from, to }: DateRange) => {
+              if (!from || !to) {
+                setStart(from)
+                return
+              }
+              onChange(toLocalISO(from), toLocalISO(to))
+              closeToTrigger()
             }}
             locale={dateFnsLocale}
             components={{
