@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -237,7 +238,8 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		if start == nil {
 			return nil, errors.New("tag location refresh is not configured")
 		}
-		if err := appendAfterCommit(deps, func(context.Context) { start(userID, in.TagID) }); err != nil {
+		tagID := tag.ID
+		if err := appendAfterCommit(deps, func(work context.Context) { start(work, userID, tagID) }); err != nil {
 			return nil, err
 		}
 	}
@@ -286,7 +288,8 @@ func startTagRechecksAfterCommit(deps *WriteExecutionDeps, users []string) error
 		return nil
 	}
 	db := deps.DB
-	return appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, users...) })
+	targets := slices.Clone(users)
+	return appendAfterCommit(deps, func(ctx context.Context) { db.StartQueuedRecompute(ctx, targets...) })
 }
 
 func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {

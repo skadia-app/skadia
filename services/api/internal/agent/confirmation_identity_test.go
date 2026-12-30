@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 func chatManagers(t *testing.T, shared bool) (*ConfirmationManager, *ConfirmationManager, string, string) {
@@ -19,7 +20,7 @@ func chatManagers(t *testing.T, shared bool) (*ConfirmationManager, *Confirmatio
 		return a, a, uuid.NewString(), uuid.NewString()
 	}
 	pool, user := confirmTestPGPool(t)
-	session, err := (&database.DB{Pool: pool}).CreateSession(t.Context(), user)
+	session, err := (&database.DB{Pool: pool}).CreateSession(dbaccount.As(t.Context(), user), user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		t.Run(map[bool]string{false: "local", true: "replicas"}[shared], func(t *testing.T) {
 			a, b, user, session := chatManagers(t, shared)
-			ctx := t.Context()
+			ctx := dbaccount.As(t.Context(), user)
 			const call = "same|call"
 			var prior *ChatRegistration
 			for i, kind := range []ConfirmKind{ConfirmKindExternalRead, ConfirmKindWriteTool, ConfirmKindExternalRead, ConfirmKindExternalRead, ConfirmKindWriteTool} {
@@ -54,7 +55,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 				if _, err := b.RegisterChat(ctx, p); err == nil {
 					t.Fatal("second registration took over")
 				}
-				if _, ok := b.PendingActionResponse(p.ActionID); ok {
+				if r, lookupErr := b.PendingActionResponse(ctx, p.ActionID); lookupErr != nil || r != nil {
 					t.Fatal("second owner")
 				}
 				if prior != nil {
@@ -90,7 +91,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("missing response")
 				}
-				if _, _, ok := b.ConsumeConfirmedAction(p.ActionID); ok {
+				if r, _, lookupErr := b.ConsumeConfirmedAction(ctx, p.ActionID); lookupErr != nil || r.Confirmed {
 					t.Fatal("non-owner consumed")
 				}
 				_, args, ok := owner.Consume(ctx)
@@ -106,7 +107,7 @@ func TestChatRegistrationIdentity(t *testing.T) {
 func TestChatRegistrationRaces(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		a, b, user, session := chatManagers(t, shared)
-		ctx := t.Context()
+		ctx := dbaccount.As(t.Context(), user)
 		for range 5 {
 			p := PendingConfirm{UserID: user, SessionID: session, ToolCallID: "race", Tool: "tool", ActionID: uuid.NewString()}
 			r, err := a.RegisterChat(ctx, p)
@@ -142,8 +143,8 @@ func TestChatRegistrationRaces(t *testing.T) {
 }
 
 func TestChatRegistrationCancelAfterTimeoutOrConsumption(t *testing.T) {
-	ctx := t.Context()
 	m, _, user, session := chatManagers(t, false)
+	ctx := dbaccount.As(t.Context(), user)
 	p := PendingConfirm{UserID: user, SessionID: session, ToolCallID: "late", Tool: "tool", ActionID: uuid.NewString()}
 	first, err := m.RegisterChat(ctx, p)
 	if err != nil {
@@ -169,17 +170,17 @@ func TestChatRegistrationCancelAfterTimeoutOrConsumption(t *testing.T) {
 func TestChatRegistrationCancelAndDelete(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		a, b, user, sid := chatManagers(t, shared)
-		ctx := t.Context()
+		ctx := dbaccount.As(t.Context(), user)
 		p := PendingConfirm{UserID: user, SessionID: sid, ToolCallID: "cancel", Tool: "tool", ActionID: uuid.NewString(), Args: json.RawMessage(`{"name":"x"}`)}
 		r, err := a.RegisterChat(ctx, p)
 		if err != nil || !r.AutoConfirm(ctx, ConfirmSourceAutoSession) {
 			t.Fatalf("automatic decision: %v", err)
 		}
-		before := a.action(p.ActionID)
+		before := a.action(ctx, p.ActionID)
 		if resp, ok := r.Cancel(ctx); !ok || !resp.Confirmed {
 			t.Fatal("lost prior decision")
 		}
-		after := a.action(p.ActionID)
+		after := a.action(ctx, p.ActionID)
 		var meta struct {
 			Confirmed bool `json:"confirmed"`
 		}
@@ -223,7 +224,7 @@ func TestChatRegistrationCancelAndDelete(t *testing.T) {
 
 func TestChatRegistrationDeadlineAfterLock(t *testing.T) {
 	a, b, user, sid := chatManagers(t, true)
-	ctx := t.Context()
+	ctx := dbaccount.As(t.Context(), user)
 	a.ttl = 350 * time.Millisecond
 	for _, approved := range []bool{false, true} {
 		r, err := a.RegisterChat(ctx, PendingConfirm{UserID: user, SessionID: sid, ToolCallID: "lock", Kind: ConfirmKindExternalRead, Tool: "read"})
@@ -268,7 +269,7 @@ func TestChatRegistrationDeadlineAfterLock(t *testing.T) {
 
 func TestChatRegistrationAnswerSizeAndPoll(t *testing.T) {
 	a, b, user, sid := chatManagers(t, true)
-	ctx := t.Context()
+	ctx := dbaccount.As(t.Context(), user)
 	base, _ := json.Marshal(ChatAnswer{"", uuid.NewString(), false})
 	call := strings.Repeat(`"`, (ConfirmBodyLimit-len(base))/2) + strings.Repeat("x", (ConfirmBodyLimit-len(base))%2)
 	p := PendingConfirm{UserID: user, SessionID: sid, ToolCallID: call + "x", Kind: ConfirmKindExternalRead, Tool: "read"}
@@ -297,7 +298,7 @@ func TestChatRegistrationAnswerSizeAndPoll(t *testing.T) {
 
 func TestChatRegistrationAbortedInsert(t *testing.T) {
 	a, _, user, sid := chatManagers(t, true)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(dbaccount.As(t.Context(), user))
 	cancel()
 	if _, err := a.RegisterChat(ctx, PendingConfirm{UserID: user, SessionID: sid, ToolCallID: "aborted", Tool: "tool"}); err == nil || a.hasPendingLocal() {
 		t.Fatal("uncommitted registration has waiter")
@@ -311,7 +312,7 @@ func TestChatRegistrationDeletionOrder(t *testing.T) {
 		for _, first := range []string{"delete", "transition"} {
 			t.Run(op+"/"+first, func(t *testing.T) {
 				a, b, user, sid := chatManagers(t, true)
-				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				ctx, cancel := context.WithTimeout(dbaccount.As(t.Context(), user), 4*time.Second)
 				defer cancel()
 				p := PendingConfirm{UserID: user, SessionID: sid, ToolCallID: "slot", Tool: "tool", Kind: ConfirmKindExternalRead}
 				owner, err := a.RegisterChat(ctx, p)
@@ -326,7 +327,7 @@ func TestChatRegistrationDeletionOrder(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer tx.Rollback(context.Background())
+				defer tx.Rollback(context.WithoutCancel(ctx))
 				if _, err := tx.Exec(ctx, "SELECT 1 FROM agent_confirmations WHERE session_id=$1 FOR UPDATE", sid); err != nil {
 					t.Fatal(err)
 				}
@@ -394,7 +395,7 @@ func waitForConfirmationBlocker(t *testing.T, ctx context.Context, m *Confirmati
 
 func TestChatRegistrationLocalDeletionIsScoped(t *testing.T) {
 	a, _, user, sid := chatManagers(t, false)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(dbaccount.As(t.Context(), user), time.Second)
 	defer cancel()
 	started, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
@@ -442,7 +443,7 @@ func TestChatRegistrationConflictStatus(t *testing.T) {
 func TestChatRegistrationCancelDuringFailedDeletion(t *testing.T) {
 	for _, approved := range []bool{false, true} {
 		m, _, user, sid := chatManagers(t, false)
-		ctx := t.Context()
+		ctx := dbaccount.As(t.Context(), user)
 		owner, err := m.RegisterChat(ctx, PendingConfirm{UserID: user, SessionID: sid, ToolCallID: "slot", Tool: "tool", ActionID: "action", Args: json.RawMessage(`{"name":"example"}`)})
 		if err != nil {
 			t.Fatal(err)
@@ -462,7 +463,7 @@ func TestChatRegistrationCancelDuringFailedDeletion(t *testing.T) {
 		if err == nil || m.ResolveChat(ctx, user, sid, ChatAnswer{"slot", owner.ID(), true}) {
 			t.Fatal("failed deletion reopened card")
 		}
-		if c := m.action("action"); c == nil || c.status != "cancelled" || string(c.Args) != "{}" {
+		if c := m.action(ctx, "action"); c == nil || c.status != "cancelled" || string(c.Args) != "{}" {
 			t.Fatal("still executable after failed deletion")
 		}
 	}

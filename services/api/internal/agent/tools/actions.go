@@ -16,6 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
@@ -102,7 +103,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if no != nil {
 		return nil, no.err
 	}
-	preparedPayload, err := e.prepareWritePayload(ctx, tool, req)
+	preparedPayload, err := e.prepareWritePayload(dbaccount.AsReadOnly(ctx), tool, req)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +138,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 		}, nil
 	}
 	if !claimed {
-		return e.existingPreparation(req, existing, auditRow.Args, preparedPayload, impact, interactive)
+		return e.existingPreparation(ctx, req, existing, auditRow.Args, preparedPayload, impact, interactive)
 	}
 	if e.Deps == nil || e.Deps.Confirm == nil {
 		_ = e.audit().CompletePending(ctx, req.UserID, existing.ID, string(ActionStatusError), actionDetailJSON(req.Caller, "", "confirmation manager is not configured", nil))
@@ -183,7 +184,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	}, nil
 }
 
-func (e *ExecutionEnvelope) existingPreparation(req ConfirmableActionRequest, existing *database.AgentAuditRow, auditArgs json.RawMessage, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
+func (e *ExecutionEnvelope) existingPreparation(ctx context.Context, req ConfirmableActionRequest, existing *database.AgentAuditRow, auditArgs json.RawMessage, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
 	actionID := formatActionID(existing.ID)
 
 	comparable := preparedPayload.Args
@@ -198,7 +199,7 @@ func (e *ExecutionEnvelope) existingPreparation(req ConfirmableActionRequest, ex
 		return nil, fmt.Errorf("%w: audit slot already exists with different arguments (different tool or arguments)", agent.ErrConfirmationConflict)
 	}
 	if existing.ResultStatus == string(ActionStatusPending) {
-		return e.repeatPendingAction(req, actionID, preparedPayload, impact, interactive)
+		return e.repeatPendingAction(ctx, req, actionID, preparedPayload, impact, interactive)
 	}
 	return &PreparedAction{
 		ActionID:      actionID,
@@ -211,12 +212,15 @@ func (e *ExecutionEnvelope) existingPreparation(req ConfirmableActionRequest, ex
 	}, nil
 }
 
-func (e *ExecutionEnvelope) repeatPendingAction(req ConfirmableActionRequest, actionID string, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
+func (e *ExecutionEnvelope) repeatPendingAction(ctx context.Context, req ConfirmableActionRequest, actionID string, preparedPayload *PreparedWrite, impact agent.WriteImpact, interactive bool) (*PreparedAction, error) {
 	if e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("%w: pending action exists without live confirmation", agent.ErrConfirmationConflict)
 	}
-	pending, ok := e.Deps.Confirm.PendingAction(actionID)
-	if !ok {
+	pending, err := e.Deps.Confirm.PendingAction(ctx, actionID)
+	if err != nil {
+		return nil, err
+	}
+	if pending == nil {
 		return nil, fmt.Errorf("%w: pending action exists without live confirmation", agent.ErrConfirmationConflict)
 	}
 	if pending.Interactive() != interactive || pending.UserID != req.UserID || pending.SessionID != req.SessionID || pending.ToolCallID != req.ToolCallID || pending.Tool != req.ToolName || !jsonEqualRaw(pending.Args, preparedPayload.Args) {
@@ -225,8 +229,11 @@ func (e *ExecutionEnvelope) repeatPendingAction(req ConfirmableActionRequest, ac
 	if interactive {
 		return &PreparedAction{ActionID: actionID, ToolName: req.ToolName, Status: ActionStatusPending}, nil
 	}
-	response, ok := e.Deps.Confirm.PendingActionResponse(actionID)
-	if !ok {
+	response, err := e.Deps.Confirm.PendingActionResponse(ctx, actionID)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil {
 		return nil, fmt.Errorf("pending action exists without response channel")
 	}
 	return &PreparedAction{
@@ -260,14 +267,16 @@ func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID
 type existingActionFunc func(*database.AgentAuditRow) (any, error)
 
 func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID string, owner *agent.ChatRegistration, existing existingActionFunc) (any, error) {
-	id, err := parseActionID(actionID)
+	ctx, row, err := e.accountAction(ctx, actionID, userID)
 	if err != nil {
 		return nil, err
 	}
-	row, err := e.loadActionAuditRow(ctx, id, userID)
-	if err != nil {
-		return nil, err
-	}
+	return e.executeLoadedAction(ctx, actionID, row, owner, existing)
+}
+
+// The initial lookup identifies the call. Before consuming confirmation,
+// recheck the audit status under the lock.
+func (e *ExecutionEnvelope) executeLoadedAction(ctx context.Context, actionID string, row *database.AgentAuditRow, owner *agent.ChatRegistration, existing existingActionFunc) (any, error) {
 	if row.ResultStatus != string(ActionStatusPending) {
 		return existing(row)
 	}
@@ -276,16 +285,27 @@ func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID 
 	}
 	var confirm agent.ConfirmResponse
 	var args json.RawMessage
-	var ok bool
 	if owner != nil {
-		confirm, args, ok = owner.PreparedWrite(row.UserID, row.SessionID, row.ToolCallID, row.ToolName, actionID)
+		var ok bool
+		confirm, args, ok = owner.PreparedWrite(ctx, row.UserID, row.SessionID, row.ToolCallID, row.ToolName, actionID)
 		if !ok {
 			return nil, errDecisionUnknown
 		}
 	} else {
-		confirm, args, ok = e.Deps.Confirm.PeekConfirmedAction(actionID)
+		var err error
+		confirm, args, err = e.Deps.Confirm.PeekConfirmedAction(ctx, actionID)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if !ok || !confirm.Confirmed {
+	if !confirm.Confirmed {
+		latest, err := e.loadActionAuditRow(ctx, row.ID, row.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if latest.ResultStatus != string(ActionStatusPending) {
+			return existing(latest)
+		}
 		return nil, errors.New("action requires Skadia confirmation")
 	}
 	if len(bytes.TrimSpace(args)) == 0 {
@@ -326,47 +346,41 @@ func declinedAuditSource(reason string) string {
 }
 
 func (e *ExecutionEnvelope) GetActionStatus(ctx context.Context, actionID, userID string) (*ActionStatusResult, error) {
-	id, err := parseActionID(actionID)
+	ctx, row, err := e.accountAction(ctx, actionID, userID)
 	if err != nil {
 		return nil, err
 	}
-	row, err := e.loadActionAuditRow(ctx, id, userID)
+	out := &ActionStatusResult{CompletedAt: row.CompletedAt, ActionID: actionID, ToolName: row.ToolName,
+		Status: ActionStatus(row.ResultStatus), Detail: row.ResultDetail, Caller: callerFromDetail(row.ResultDetail)}
+	// The audit row alone answers for a finished action.
+	if out.Status != ActionStatusPending {
+		return out, nil
+	}
+	registration, err := e.Deps.Confirm.ActionRegistration(ctx, actionID)
 	if err != nil {
 		return nil, err
 	}
-	status := ActionStatus(row.ResultStatus)
-	caller := callerFromPendingOrDetail(nil, "", row.ResultDetail)
-	expiresAt := time.Time{}
-	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
-		if pending, ok := e.Deps.Confirm.PendingAction(actionID); ok {
-			caller = callerFromDetail(pending.Metadata)
-			expiresAt = pending.ExpiresAt
+	if registration != nil {
+		out.Caller = callerFromDetail(registration.Metadata)
+		out.ExpiresAt = registration.ExpiresAt
+	} else if abandonedAction(row) {
+		if err := e.RecordDeclinedAction(ctx, actionID, userID, "timeout"); err != nil {
+			return nil, err
 		}
+		out.Status = ActionStatusTimeout
+		out.ExpiresAt = row.RequestedAt.Add(5 * time.Minute)
 	}
+	return out, nil
+}
+
+func abandonedAction(row *database.AgentAuditRow) bool {
 	var detail actionDetail
 	_ = json.Unmarshal(row.ResultDetail, &detail)
-	if !detail.Interactive && detail.Caller.Transport != "" && detail.Caller.Transport != "internal_chat" && status == ActionStatusPending && expiresAt.IsZero() && !row.RequestedAt.IsZero() && row.RequestedAt.Add(5*time.Minute).Before(time.Now()) {
-		_ = e.RecordDeclinedAction(ctx, actionID, userID, "timeout")
-		status = ActionStatusTimeout
-		expiresAt = row.RequestedAt.Add(5 * time.Minute)
-	}
-	return &ActionStatusResult{
-		CompletedAt: row.CompletedAt,
-		ActionID:    actionID,
-		ToolName:    row.ToolName,
-		Status:      status,
-		Detail:      row.ResultDetail,
-		ExpiresAt:   expiresAt,
-		Caller:      caller,
-	}, nil
+	return !detail.Interactive && detail.Caller.Transport != "" && detail.Caller.Transport != "internal_chat" && !row.RequestedAt.IsZero() && row.RequestedAt.Add(5*time.Minute).Before(time.Now())
 }
 
 func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, userID, reason string) error {
-	id, err := parseActionID(actionID)
-	if err != nil {
-		return err
-	}
-	row, err := e.loadActionAuditRow(ctx, id, userID)
+	ctx, row, err := e.accountAction(ctx, actionID, userID)
 	if err != nil {
 		return err
 	}
@@ -376,9 +390,13 @@ func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, 
 	if err := checkNonInteractive(row); err != nil {
 		return err
 	}
-	caller := callerFromPendingOrDetail(nil, "", row.ResultDetail)
-	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
-		caller = callerFromPendingOrDetail(e.Deps.Confirm, actionID, row.ResultDetail)
+	caller := callerFromDetail(row.ResultDetail)
+	pending, err := e.Deps.Confirm.ActionRegistration(ctx, actionID)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		caller = callerFromDetail(pending.Metadata)
 	}
 	status := ActionStatusDeclined
 	if reason == string(ActionStatusTimeout) || reason == "timeout" {
@@ -386,33 +404,50 @@ func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, 
 	}
 	err = e.audit().CompletePendingWithSource(ctx, userID, row.ID, string(status), declinedAuditSource(reason), actionDetailJSON(caller, reason, "", nil))
 	if err == nil && e != nil && e.Deps != nil && e.Deps.Confirm != nil {
-		e.Deps.Confirm.CancelAction(actionID)
+		e.Deps.Confirm.CancelAction(ctx, actionID)
 	}
 	return err
+}
+
+func (e *ExecutionEnvelope) accountAction(ctx context.Context, actionID, userID string) (context.Context, *database.AgentAuditRow, error) {
+	ctx, err := e.account(ctx, userID)
+	if err != nil {
+		return ctx, nil, err
+	}
+	id, err := parseActionID(actionID)
+	if err != nil {
+		return ctx, nil, err
+	}
+	row, err := e.loadActionAuditRow(ctx, id, userID)
+	return ctx, row, err
 }
 
 func (e *ExecutionEnvelope) loadActionAuditRow(ctx context.Context, id int64, userID string) (*database.AgentAuditRow, error) {
 	if e == nil || e.Deps == nil || e.Deps.DB == nil {
 		return nil, fmt.Errorf("database is not configured")
 	}
-	var out *database.AgentAuditRow
-	err := e.Deps.DB.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		row, err := scanActionAuditRow(tx.QueryRow(ctx, `
-			SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
-			       result_detail, requested_at, completed_at
-			FROM agent_audit_log
-			WHERE id = $1 AND user_id = $2
-		`, id, userID))
-		if err != nil {
-			return err
-		}
-		out = row
-		return nil
+	return e.readAudit(ctx, userID, func(q database.Querier) (*database.AgentAuditRow, error) {
+		return scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE id=$1 AND user_id=$2", id, userID))
 	})
-	if err != nil {
-		return nil, err
+}
+
+const actionAuditSelect = `SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
+	result_detail, requested_at, completed_at FROM agent_audit_log`
+
+// A single lookup can use the connection's account binding directly.
+// Legacy connections need a transaction for the local account setting.
+func (e *ExecutionEnvelope) readAudit(ctx context.Context, userID string, read func(database.Querier) (*database.AgentAuditRow, error)) (*database.AgentAuditRow, error) {
+	db := e.Deps.DB
+	if db.Accounts.Enabled() {
+		return read(db.Pool)
 	}
-	return out, nil
+	var row *database.AgentAuditRow
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		var err error
+		row, err = read(tx)
+		return err
+	})
+	return row, err
 }
 
 func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
@@ -459,7 +494,11 @@ func (e *ExecutionEnvelope) consumeWrite(ctx context.Context, actionID string, r
 		return agent.ConfirmResponse{}, nil, errDecisionUnknown
 	}
 	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
-		if resp, args, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID); ok {
+		resp, args, err := e.Deps.Confirm.ConsumeConfirmedAction(ctx, actionID)
+		if err != nil {
+			return agent.ConfirmResponse{}, nil, err
+		}
+		if resp.Confirmed {
 			return resp, args, nil
 		}
 	}
@@ -518,15 +557,20 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	// repeated: a write in tx was rolled back, and a workshop result from an
 	// earlier attempt of this call (including an unchanged no-op) is preserved.
 	actionCtx := database.WithWorkshopActionState(ctx)
-	complete := func(tx pgx.Tx) (result any, hooks []func(context.Context), execErr, err error) {
+	complete := func(tx pgx.Tx) (result any, pending savedActions, execErr, err error) {
 		defer tx.Rollback(context.WithoutCancel(ctx))
-		result, execErr = tool.ExecuteWrite(database.WithWorkshopRequest(actionCtx, fmt.Sprintf("assistant-action:%d", row.ID)), &WriteExecutionDeps{
-			Deps:        e.Deps,
-			Tx:          tx,
-			AfterCommit: &hooks,
-		}, row.UserID, req.Args)
+		deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &pending.hooks}
+		execErr = e.Deps.DB.Accounts.InAgent(actionCtx, tx, func(call context.Context) error {
+			pending.call = call
+			var runErr error
+			result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, req.Args)
+			return runErr
+		})
 		if execErr != nil {
-			return nil, hooks, execErr, nil
+			return nil, pending, execErr, nil
+		}
+		if execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID); execErr != nil {
+			return nil, pending, execErr, nil
 		}
 		// The write is done; a caller that left must not undo its record.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
@@ -534,9 +578,9 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		if err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err == nil {
 			err = tx.Commit(ctx)
 		}
-		return result, hooks, nil, err
+		return result, pending, nil, err
 	}
-	result, hooks, execErr, err := complete(tx)
+	result, pending, execErr, err := complete(tx)
 	for attempt := 1; err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
 		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
 			continue
@@ -544,7 +588,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		if tx == nil {
 			return existing(auditRow)
 		}
-		result, hooks, execErr, err = complete(tx)
+		result, pending, execErr, err = complete(tx)
 	}
 	if execErr != nil {
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
@@ -553,12 +597,31 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if err != nil {
 		return nil, err
 	}
-	for _, hook := range hooks {
+	return result, pending.start(e.Deps.DB.Accounts, e.launchSaved)
+}
+
+type savedActions struct {
+	call  context.Context
+	hooks []func(context.Context)
+}
+
+func (a savedActions) start(accounts *dbaccount.Switch, launch func(func())) error {
+	if len(a.hooks) == 0 {
+		return nil
+	}
+	work, err := accounts.SavedWork(a.call)
+	if err != nil {
+		return err
+	}
+	if launch == nil {
+		launch = func(callback func()) { go callback() }
+	}
+	for _, hook := range a.hooks {
 		if hook != nil {
-			go hook(context.Background())
+			launch(func() { hook(work) })
 		}
 	}
-	return result, nil
+	return nil
 }
 
 func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row *database.AgentAuditRow, actionID string, caller CallerContext, source string, err error) error {
@@ -567,7 +630,7 @@ func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row 
 	}
 	completeErr := e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", err.Error(), nil))
 	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
-		e.Deps.Confirm.CancelAction(actionID)
+		e.Deps.Confirm.CancelAction(ctx, actionID)
 	}
 	return completeErr
 }
@@ -604,7 +667,9 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.RequireManualConfirm = prepared.RequireManualConfirm
-			out.checkPending = prepared.checkPending
+			if check := prepared.checkPending; check != nil {
+				out.checkPending = func(call context.Context) error { return check(dbaccount.AsReadOnly(call)) }
+			}
 			out.ImmediateResult = prepared.ImmediateResult
 		}
 	}
@@ -644,7 +709,7 @@ func parseActionID(actionID string) (int64, error) {
 		return 0, fmt.Errorf("invalid action id")
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
+	if err != nil || id <= 0 || formatActionID(id) != actionID {
 		return 0, fmt.Errorf("invalid action id")
 	}
 	return id, nil
@@ -776,18 +841,6 @@ func callerFromDetail(raw json.RawMessage) CallerContext {
 		_ = json.Unmarshal(raw, &detail)
 	}
 	return detail.Caller
-}
-
-func callerFromPendingOrDetail(confirm *agent.ConfirmationManager, actionID string, detail json.RawMessage) CallerContext {
-	if confirm != nil {
-		if pending, ok := confirm.PendingAction(actionID); ok {
-			return callerFromDetail(pending.Metadata)
-		}
-		if resolved, ok := confirm.ResolvedAction(actionID); ok {
-			return callerFromDetail(resolved.Metadata)
-		}
-	}
-	return callerFromDetail(detail)
 }
 
 func callerFromConfirmOrDetail(resp agent.ConfirmResponse, detail json.RawMessage) CallerContext {

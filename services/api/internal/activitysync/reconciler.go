@@ -28,7 +28,7 @@ import (
 // nil-safe.
 type Reconciler struct {
 	// BackfillAssignedTag fills missing sources for newly linked recordings.
-	BackfillAssignedTag func(userID, tagID string, ids []string)
+	BackfillAssignedTag func(ctx context.Context, userID, tagID string, ids []string)
 
 	DB              *database.DB
 	ShadowFS        shadowfs.ShadowFS

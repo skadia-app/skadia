@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(t *testing.T) {
@@ -20,8 +23,8 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 		calls++
 		return map[string]any{"updated": true}, nil
 	}))
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(reg, actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(reg, actionDeps(t, db, userID))
 	sessionID := uuid.NewString()
 
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -75,8 +78,8 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 		return strings.Contains(string(args), `"broad"`)
 	}}
 	reg.Register(tool)
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(reg, actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(reg, actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -106,8 +109,8 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 }
 
 func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -133,8 +136,8 @@ func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 }
 
 func TestPrepareActionAuditArgsRedactSecrets(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -150,7 +153,7 @@ func TestPrepareActionAuditArgsRedactSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse action id: %v", err)
 	}
-	err = db.WithUserTx(context.Background(), userID, func(tx pgx.Tx) error {
+	err = db.WithUserTx(dbaccount.As(t.Context(), userID), userID, func(tx pgx.Tx) error {
 		var argsText string
 		if err := tx.QueryRow(context.Background(), `SELECT args::text FROM agent_audit_log WHERE id = $1`, id).Scan(&argsText); err != nil {
 			return err
@@ -181,7 +184,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 			return map[string]any{"status": "ok", "access_token": "result-token"}, nil
 		},
 	})
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
 	req := ToolExecutionRequest{
 		UserID:     userID,
@@ -197,7 +200,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	if got := result.(map[string]any)["access_token"]; got != "[redacted]" {
 		t.Fatalf("preview result access_token = %#v, want redacted", got)
 	}
-	err = db.WithUserTx(context.Background(), userID, func(tx pgx.Tx) error {
+	err = db.WithUserTx(dbaccount.As(t.Context(), userID), userID, func(tx pgx.Tx) error {
 		var argsText, detailText string
 		if err := tx.QueryRow(context.Background(), `
 			SELECT args::text, COALESCE(result_detail::text, '')
@@ -222,8 +225,9 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 }
 
 func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
@@ -254,8 +258,8 @@ func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 }
 
 func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 	req := ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -274,8 +278,9 @@ func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 }
 
 func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	req := ConfirmableActionRequest{
@@ -290,7 +295,7 @@ func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -303,8 +308,9 @@ func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 }
 
 func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecret(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	reg := NewRegistry()
 	tool := testWriteTool("create_automation_rule", func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 		return map[string]any{"status": "ok"}, nil
@@ -330,7 +336,7 @@ func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecr
 	if err != nil {
 		t.Fatalf("PrepareAction A: %v", err)
 	}
-	if !confirm.Resolve(sessionID, callID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, callID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -351,8 +357,10 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 		calls++
 		return map[string]any{"updated": true}, nil
 	}))
-	db, userID := executionEnvelopeTestDB(t)
-	confirm := agent.NewConfirmationManager(time.Minute)
+	db, userID := strictEnvelopeDB(t)
+	confirm := agent.NewConfirmationManagerWithPool(db.Pool, time.Minute)
+	defer confirm.Close()
+	own := dbaccount.As(t.Context(), userID)
 	envelope := NewExecutionEnvelope(reg, actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-confirm"
@@ -374,9 +382,30 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 	if calls != 0 {
 		t.Fatalf("write calls without confirmation = %d, want 0", calls)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	_, stale, err := envelope.accountAction(own, prepared.ActionID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !confirm.ResolveForUser(own, userID, sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
+	alias := strings.Replace(prepared.ActionID, "audit:", "audit:0", 1)
+	if _, err := envelope.GetActionStatus(own, alias, userID); err == nil {
+		t.Fatal("noncanonical action id accepted")
+	}
+	broken := agent.NewConfirmationManagerWithPool(testdb.OpenFailing(t, "FROM agent_confirmations WHERE action_id"), time.Minute)
+	defer broken.Close()
+	envelope.Deps.Confirm = broken
+	if _, err := envelope.ExecuteConfirmedAction(own, prepared.ActionID, userID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("peek: %v", err)
+	}
+	if _, _, err := envelope.consumeWrite(own, prepared.ActionID, stale, stale, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("consume: %v", err)
+	}
+	if _, err := envelope.repeatPendingAction(own, ConfirmableActionRequest{}, prepared.ActionID, nil, agent.WriteImpact{}, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("repeat: %v", err)
+	}
+	envelope.Deps.Confirm = confirm
 	result, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID)
 	if err != nil {
 		t.Fatalf("ExecuteConfirmedAction after confirmation: %v", err)
@@ -384,6 +413,11 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 	if calls != 1 || result.(map[string]any)["updated"] != true {
 		t.Fatalf("calls=%d result=%#v, want one update", calls, result)
 	}
+	replay, err := envelope.executeLoadedAction(own, prepared.ActionID, stale, nil, decodeAuditResult)
+	if err != nil || replay.(map[string]any)["updated"] != true || calls != 1 {
+		t.Fatalf("replayed result %v, calls=%d, err=%v", replay, calls, err)
+	}
+	envelope.Deps.Confirm = broken
 	status, err := envelope.GetActionStatus(context.Background(), prepared.ActionID, userID)
 	if err != nil {
 		t.Fatalf("GetActionStatus executed: %v", err)
@@ -394,8 +428,9 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 }
 
 func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmation(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-confirm-preflight-error"
@@ -410,7 +445,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	envelope.Deps.Access = grantedAccess()
@@ -424,14 +459,15 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 	if status.Status != ActionStatusError {
 		t.Fatalf("status = %#v, want error", status)
 	}
-	if _, _, ok := confirm.ConsumeConfirmedAction(prepared.ActionID); ok {
+	if r, _, lookupErr := confirm.ConsumeConfirmedAction(t.Context(), prepared.ActionID); lookupErr != nil || r.Confirmed {
 		t.Fatal("confirmation remained consumable after preflight failure")
 	}
 }
 
 func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-after-execute"
@@ -446,7 +482,7 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	if !confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatal("Resolve returned false")
 	}
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), prepared.ActionID, userID); err != nil {
@@ -465,8 +501,9 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 }
 
 func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDepsWithConfirm(db, userID, confirm))
 	sessionID := uuid.NewString()
 	toolCallID := "call-decline-cancel"
@@ -484,14 +521,14 @@ func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 	if err := envelope.RecordDeclinedAction(context.Background(), prepared.ActionID, userID, "cancelled"); err != nil {
 		t.Fatalf("RecordDeclinedAction: %v", err)
 	}
-	if confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "late-click"}) {
+	if confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "late-click"}) {
 		t.Fatal("late confirmation resolved after cancellation")
 	}
 }
 
 func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -503,14 +540,32 @@ func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
 	}
-	envelope.Deps.Confirm = agent.NewConfirmationManager(time.Minute)
+	// A local manager alone cannot prove account isolation or distinguish
+	// an unavailable confirmation database from a missing registration.
 	id, err := parseActionID(prepared.ActionID)
 	if err != nil {
 		t.Fatalf("parse action id: %v", err)
 	}
-	if _, err := db.Pool.Exec(context.Background(), `UPDATE agent_audit_log SET requested_at = now() - interval '6 minutes' WHERE id = $1`, id); err != nil {
+	if _, err := db.Pool.Exec(dbaccount.As(t.Context(), userID), `UPDATE agent_audit_log SET requested_at = now() - interval '6 minutes' WHERE id = $1`, id); err != nil {
 		t.Fatalf("age audit row: %v", err)
 	}
+	broken := agent.NewConfirmationManagerWithPool(testdb.OpenFailing(t, "FROM agent_confirmations WHERE action_id"), time.Minute)
+	defer broken.Close()
+	envelope.Deps.Confirm = broken
+	if status, err := envelope.GetActionStatus(t.Context(), prepared.ActionID, userID); err == nil || status != nil {
+		t.Fatalf("lookup failure: %v, %v", status, err)
+	}
+	live := agent.NewConfirmationManagerWithPool(db.Pool, time.Minute)
+	defer live.Close()
+	envelope.Deps.Confirm = live
+	original := envelope.Deps.DB
+	envelope.Deps.DB = &database.DB{Pool: testdb.OpenFailing(t, "UPDATE agent_audit_log")}
+	envelope.Deps.Audit = agent.NewAuditWriter(envelope.Deps.DB)
+	if status, err := envelope.GetActionStatus(t.Context(), prepared.ActionID, userID); err == nil || status != nil {
+		t.Fatalf("update failure: %v, %v", status, err)
+	}
+	envelope.Deps.DB = original
+	envelope.Deps.Audit = agent.NewAuditWriter(original)
 	status, err := envelope.GetActionStatus(context.Background(), prepared.ActionID, userID)
 	if err != nil {
 		t.Fatalf("GetActionStatus: %v", err)
@@ -521,13 +576,14 @@ func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 }
 
 func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
 		Confirm: agent.NewConfirmationManager(time.Minute),
 		Access:  grantedAccess("update_activity"),
 	})
+	t.Cleanup(envelope.Deps.Confirm.Close)
 
 	_, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
@@ -543,20 +599,21 @@ func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 }
 
 func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 
 	if _, err := envelope.ExecuteConfirmedAction(context.Background(), "audit:999999999", userID); err == nil {
 		t.Fatal("forged action id succeeded")
 	}
 	otherUser := uuid.NewString()
-	if _, err := db.Pool.Exec(context.Background(),
+	setup := testdb.Open(t)
+	if _, err := setup.Exec(context.Background(),
 		`INSERT INTO users (id, username, email, email_verified, registration_source)
 		 VALUES ($1, $2, $3, true, 'test')`,
 		otherUser, "foreign-action-"+otherUser[:8], "foreign-action-"+otherUser[:8]+"@example.com"); err != nil {
 		t.Fatalf("insert foreign user: %v", err)
 	}
-	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, otherUser) })
+	t.Cleanup(func() { _, _ = setup.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, otherUser) })
 
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
@@ -575,8 +632,8 @@ func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 }
 
 func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
-	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(db, userID))
+	db, userID := strictEnvelopeDB(t)
+	envelope := NewExecutionEnvelope(writeRightsTestRegistry(), actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -601,8 +658,9 @@ func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
 }
 
 func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T) {
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	ctx := context.Background()
+	setup := testdb.Open(t)
 
 	reg := NewRegistry()
 	writeCalls := 0
@@ -644,7 +702,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	}
 
 	// 2. Promote user to admin -> PrepareAction succeeds -> demote user before ExecuteConfirmedAction -> execution blocked fail-closed!
-	if _, err := db.Pool.Exec(ctx, `UPDATE users SET is_admin = true WHERE id = $1::uuid`, userID); err != nil {
+	if _, err := setup.Exec(ctx, `UPDATE users SET is_admin = true WHERE id = $1::uuid`, userID); err != nil {
 		t.Fatalf("promote admin: %v", err)
 	}
 	sessID := uuid.NewString()
@@ -664,7 +722,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	}
 
 	// Demote in DB before confirmed execution.
-	if _, err := db.Pool.Exec(ctx, `UPDATE users SET is_admin = false WHERE id = $1::uuid`, userID); err != nil {
+	if _, err := setup.Exec(ctx, `UPDATE users SET is_admin = false WHERE id = $1::uuid`, userID); err != nil {
 		t.Fatalf("demote admin: %v", err)
 	}
 	if _, err := envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, userID); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
@@ -673,13 +731,16 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	if writeCalls != 0 {
 		t.Fatalf("writeCalls = %d, want 0 after demotion", writeCalls)
 	}
-	if _, _, ok := confirm.ConsumeConfirmedAction(prepared.ActionID); ok {
+	if r, _, lookupErr := confirm.ConsumeConfirmedAction(t.Context(), prepared.ActionID); lookupErr != nil || r.Confirmed {
 		t.Fatal("confirmation remained consumable after admin demotion failure")
 	}
 }
 
-func actionDeps(db *database.DB, userID string) *Deps {
-	return actionDepsWithConfirm(db, userID, agent.NewConfirmationManager(time.Minute))
+func actionDeps(t testing.TB, db *database.DB, userID string) *Deps {
+	t.Helper()
+	confirm := agent.NewConfirmationManager(time.Minute)
+	t.Cleanup(confirm.Close)
+	return actionDepsWithConfirm(db, userID, confirm)
 }
 
 func actionDepsWithConfirm(db *database.DB, userID string, confirm *agent.ConfirmationManager) *Deps {

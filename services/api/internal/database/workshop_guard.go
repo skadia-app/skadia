@@ -167,7 +167,20 @@ var errWorkshopUncovered = errors.New("equipment missing from the workshop histo
 // later commit can compare. The preview of a request and the evaluation of
 // the automatic takeover read through it.
 func (db *DB) withWorkshopPreview(ctx context.Context, owner string, plan func(tx pgx.Tx, s *workshopSnapshot) error) error {
-	if err := db.WithUserTx(ctx, owner, func(tx pgx.Tx) error { return ensureWorkshopAccount(ctx, tx, owner) }); err != nil {
+	if err := db.WithUserTx(ctx, owner, func(tx pgx.Tx) error {
+		if !db.Accounts.Enabled() {
+			return ensureWorkshopAccount(ctx, tx, owner)
+		}
+		var readOnly bool
+		if err := tx.QueryRow(ctx, "SELECT current_setting('transaction_read_only')::boolean").Scan(&readOnly); err != nil {
+			return err
+		}
+		if readOnly {
+			var exists bool
+			return tx.QueryRow(ctx, "SELECT true FROM workshop_accounts WHERE user_id=$1", owner).Scan(&exists)
+		}
+		return ensureWorkshopAccount(ctx, tx, owner)
+	}); err != nil {
 		return err
 	}
 	tx, err := db.workshopTx(ctx, owner, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})

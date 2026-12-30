@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -105,7 +106,7 @@ func TestUpdateTagLocationFirstLinkBeforeWrite(t *testing.T) {
 			if err := pool.QueryRow(ctx, "SELECT id FROM agent_audit_log WHERE user_id=$1 AND session_id=$2", user, req.SessionID).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, ok := env.Deps.Confirm.PeekConfirmedAction(formatActionID(id)); ok {
+			if r, _, lookupErr := env.Deps.Confirm.PeekConfirmedAction(t.Context(), formatActionID(id)); lookupErr != nil || r.Confirmed {
 				t.Fatal("confirmation is still available")
 			}
 		})
@@ -143,9 +144,12 @@ func TestUpdateTagLocationPreparation(t *testing.T) {
 	if err != nil || !p.Impact.RequireManualConfirm {
 		t.Fatalf("manual confirmation missing: %v", err)
 	}
-	pending, ok := env.Deps.Confirm.PendingAction(p.ActionID)
+	pending, lookupErr := env.Deps.Confirm.PendingAction(t.Context(), p.ActionID)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	expected := json.RawMessage(`{"tag_id":"` + tag + `","prepared_assignments":2,"fields":{"lat":null,"lng":null,"description":"Changed"}}`)
-	if !ok || !jsonEqualRaw(pending.Args, expected) || !jsonEqualRaw(mustLocationJSON(t, p.Preview), mustLocationJSON(t, actionPreview("update_tag", expected))) {
+	if pending == nil || !jsonEqualRaw(pending.Args, expected) || !jsonEqualRaw(mustLocationJSON(t, p.Preview), mustLocationJSON(t, actionPreview("update_tag", expected))) {
 		t.Fatal("wrong count or proposal")
 	}
 	if _, err := pool.Exec(ctx, "DELETE FROM activity_tags WHERE activity_id=$1 AND tag_id=$2", a, tag); err != nil {
@@ -316,9 +320,10 @@ func TestUpdateTagLocationHooks(t *testing.T) {
 			}
 			req := locationRequest(t, user, tag, tc.fields)
 			started := make(chan bool, 1)
-			env.Deps.StartTagLocationBackfill = func(u, id string) {
-				row, err := env.Deps.DB.GetTagByID(ctx, id, u)
-				started <- err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
+			env.Deps.StartTagLocationBackfill = func(work context.Context, u, id string) {
+				owner, ok := dbaccount.Viewer(work)
+				row, err := env.Deps.DB.GetTagByID(work, id, u)
+				started <- ok && owner == u && err == nil && u == user && id == tag && row != nil && row.Lat != nil && (tc.name == "same" || *row.Lat == 21)
 			}
 			hooks := 0
 			tool, _ := env.Registry.Get("update_tag")

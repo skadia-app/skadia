@@ -158,23 +158,5 @@ func (w *AuditWriter) beginAuditTx(ctx context.Context, userID, sessionID, toolC
 	if w == nil || w.DB == nil || w.DB.Pool == nil {
 		return nil, fmt.Errorf("audit writer database is not configured")
 	}
-	if userID == "" {
-		return nil, fmt.Errorf("RLS context not initialized: userID is required")
-	}
-	tx, err := w.DB.Pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		_ = tx.Rollback(ctx)
-		return nil, fmt.Errorf("set local rls context: %w", err)
-	}
-	if sessionID != "" || toolCallID != "" {
-		key := userID + ":" + sessionID + ":" + toolCallID
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
-			_ = tx.Rollback(ctx)
-			return nil, fmt.Errorf("lock audit slot: %w", err)
-		}
-	}
-	return tx, nil
+	return w.DB.BeginAuditSlot(ctx, userID, sessionID, toolCallID, sessionID != "" || toolCallID != "")
 }

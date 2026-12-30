@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // Gateway is the only way to a tool. It lists the tools an access can use,
@@ -32,6 +33,9 @@ type Gateway struct {
 func NewGateway(reg *Registry, deps *Deps) *Gateway {
 	if deps == nil {
 		deps = &Deps{}
+	}
+	if deps.ExternalConsent == nil {
+		deps.ExternalConsent = NewExternalReadConsentManager(0)
 	}
 	return &Gateway{ExecutionEnvelope: NewExecutionEnvelope(reg, deps), Limiter: NewToolQuotaLimiterWithDB(deps.DB)}
 }
@@ -152,6 +156,10 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 	if e == nil || e.Registry == nil {
 		return ctx, &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("tool registry is not configured")}
 	}
+	ctx, err := e.account(ctx, req.UserID)
+	if err != nil {
+		return ctx, &refusal{agent.ToolUnavailableUnknown, err}
+	}
 	rights := e.rights(ctx, req.UserID)
 	if no := e.Registry.decide(req.ToolName, decision{
 		args:   req.Args,
@@ -198,6 +206,10 @@ func (g *Gateway) Catalog(ctx context.Context, req agent.ToolCatalogRequest) age
 	if g == nil || g.Registry == nil {
 		return agent.ToolCatalog{Unavailable: map[string]string{}}
 	}
+	ctx, err := g.account(ctx, req.UserID)
+	if err != nil {
+		return agent.ToolCatalog{Unavailable: map[string]string{}}
+	}
 	return g.Registry.Catalog(req, g.rights(ctx, req.UserID), func(tool *Tool) error {
 		return requireToolCapabilities(ctx, g.Deps, tool)
 	})
@@ -228,7 +240,7 @@ func (g *Gateway) Read(ctx context.Context, req ReadRequest) (ReadOutcome, error
 	tool, _ := g.Registry.Get(req.ToolName)
 	var quota *ToolQuotaState
 	if tool.RateLimitPerHour > 0 {
-		state := g.Limiter.AllowContext(ctx, req.UserID, tool.Name, tool.RateLimitPerHour)
+		state := g.Limiter.AllowContext(callCtx, req.UserID, tool.Name, tool.RateLimitPerHour)
 		quota = &state
 		if !state.Allowed {
 			return ReadOutcome{Result: runtimeResult(map[string]any{
@@ -336,7 +348,7 @@ func finishRead(ctx context.Context, tool *Tool, value any, quota *ToolQuotaStat
 // limit.
 func (g *Gateway) runRead(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
 	run := func(ctx context.Context) (any, error) {
-		return tool.ExecuteRead(ctx, g.Deps, req.UserID, req.Args)
+		return g.executeReadTool(ctx, tool, req)
 	}
 	switch {
 	case tool.AuditMode == AuditPreview && tool.ExecutePreview != nil:
@@ -414,7 +426,7 @@ func (g *Gateway) auditedRead(ctx context.Context, tool *Tool, req ToolExecution
 	if !claimed || row == nil || row.ResultStatus != "pending" {
 		return nil, agent.ErrReadAuditConflict
 	}
-	result, execErr := tool.ExecuteRead(ctx, g.Deps, req.UserID, req.Args)
+	result, execErr := g.executeReadTool(ctx, tool, req)
 	status := "executed"
 	if execErr != nil {
 		status = "error"
@@ -466,4 +478,20 @@ func anyString(value any, match func(string) bool) bool {
 		}
 	}
 	return false
+}
+
+func (e *ExecutionEnvelope) account(ctx context.Context, userID string) (context.Context, error) {
+	var accounts *dbaccount.Switch
+	if e != nil && e.Deps != nil && e.Deps.DB != nil {
+		accounts = e.Deps.DB.Accounts
+	}
+	return accounts.ToolAccount(ctx, userID)
+}
+
+// Both ordinary and audited reads get the same restricted identity. Services
+// retain the caller's deadline and are bound to this invocation's account.
+func (g *Gateway) executeReadTool(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
+	deps := *g.Deps
+	deps.services = bindReadServices(ctx, g.Deps, req.UserID)
+	return tool.ExecuteRead(dbaccount.AsReadOnly(ctx), &deps, req.UserID, req.Args)
 }

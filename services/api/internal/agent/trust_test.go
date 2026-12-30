@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -381,7 +383,7 @@ func TestPostgresTrustStoreContract(t *testing.T) {
 		}
 	})
 
-	runTrustStoreContract(t, trustStoreFixture{
+	fx := trustStoreFixture{
 		store: store,
 		newUser: func(t *testing.T) string {
 			t.Helper()
@@ -419,6 +421,22 @@ func TestPostgresTrustStoreContract(t *testing.T) {
 				t.Fatalf("clear cap: %v", err)
 			}
 		},
+	}
+	runTrustStoreContract(t, fx)
+	t.Run("instance cap from account", func(t *testing.T) {
+		program, sw := strict.Open(t)
+		live := NewPostgresTrustStore(&database.DB{Pool: program, Accounts: sw})
+		account := dbaccount.As(t.Context(), fx.newUser(t))
+		for _, want := range []TrustLevel{TrustAutoAll, TrustAsk, DefaultMaxAutoConfirmLevel} {
+			if want == DefaultMaxAutoConfirmLevel {
+				fx.clearCap(t)
+			} else {
+				fx.setCap(t, string(want))
+			}
+			if got, err := live.MaxAutoConfirmLevel(account); err != nil || got != want {
+				t.Fatalf("cap %v: got %v, %v", want, got, err)
+			}
+		}
 	})
 
 	t.Run("a marked session is not written again", func(t *testing.T) {

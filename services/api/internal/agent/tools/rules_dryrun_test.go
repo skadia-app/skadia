@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -153,27 +154,19 @@ func TestDryRunRuleToolOnSegment(t *testing.T) {
 			t.Fatalf("%s: %v", stmt.sql, err)
 		}
 	}
-	// The tool holds one connection for its audit entry and needs no other.
-	config := pool.Config()
-	config.MaxConns = 1
-	single, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(single.Close)
-	db := &database.DB{Pool: single}
+	db := singleToolDB(t)
 	create := model.AutomationRuleCreate{
 		Name: "Segment rule", TriggerEvent: "on_enrichment_complete",
 		Conditions: json.RawMessage(`[{"field":"has_segment_effort","op":"eq","value":"` + segmentID + `"}]`),
 		Actions:    json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + tagID + `"}}]`),
 	}
-	rule, err := db.CreateRule(ctx, userID, &create)
+	rule, err := db.CreateRule(dbaccount.As(ctx, userID), userID, &create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg := NewRegistry()
 	RegisterRulePreviewTools(reg)
-	gateway := NewGateway(reg, &Deps{Access: grantedAccess(), DB: db, Readonly: testdb.OpenReadonly(t), Audit: agent.NewAuditWriter(db)})
+	gateway := NewGateway(reg, &Deps{Access: grantedAccess(), DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
 	preview := func(name, args string) (int, error) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
@@ -225,7 +218,7 @@ func TestSegmentCheckFailureKeepsAudit(t *testing.T) {
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "failing-check", ToolName: "dry_run_rule", Args: json.RawMessage(`{}`),
 	}, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
 		// Not a UUID, which the database refuses.
-		if _, err := inSavepoint(tx, database.NewRuleSegment)(ctx, userID, "no-uuid"); err == nil {
+		if _, err := inSavepoint(ctx, tx, userID, database.NewRuleSegment)(ctx, userID, "no-uuid"); err == nil {
 			t.Error("the check did not fail")
 		}
 		return nil, failed

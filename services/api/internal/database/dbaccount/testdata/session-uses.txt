@@ -15,9 +15,11 @@ cmd/lift_recompute_all/main.go run:database.New
 cmd/migrate/main.go main:database.New
 cmd/restore/main.go run:database.New
 cmd/valuecheck_calibrate/main.go run:pgxpool.NewWithConfig
-internal/agent/audit.go *AuditWriter.beginAuditTx:app.current_user_id
+internal/agent/audit.go *AuditWriter.beginAuditTx:BeginAuditSlot
 internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
-internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:app.current_user_id
+internal/agent/tools/actions.go *ExecutionEnvelope.executeConfirmedAuditRow:InAgent
+internal/agent/tools/actions.go savedActions.start:SavedWork
+internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
 internal/database/country_boundary_index.go *DB.runCountryIndexRefresh:MapPool
 internal/database/database.go *DB.OpenReadonly:InstallReadonly
 internal/database/database.go *DB.OpenReadonly:dbaccount.FreeSQL

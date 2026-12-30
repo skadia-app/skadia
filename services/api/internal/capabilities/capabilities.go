@@ -388,7 +388,9 @@ func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabili
 	caps := BuildFromRuntime(input, runtime)
 
 	cacheMu.Lock()
-	cache[key] = cachedCapabilities{caps: caps.Clone(), expires: time.Now().Add(cacheTTL)}
+	if ctx.Err() == nil {
+		cache[key] = cachedCapabilities{caps: caps.Clone(), expires: time.Now().Add(cacheTTL)}
+	}
 	cacheMu.Unlock()
 	return caps
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -160,7 +161,10 @@ func (m *ConfirmationManager) startLoops(parent context.Context) bool {
 		return false
 	}
 	m.started = true
-	loopCtx, loopCancel := context.WithCancel(parent)
+	// Only cancellation comes from the lifecycle owner. A request may
+	// have started reconciliation before the service starts RunGC.
+	loopCtx, loopCancel := context.WithCancel(dbaccount.System(context.Background(), dbaccount.Jobs))
+	stopParent := context.AfterFunc(parent, loopCancel)
 	m.loopCancel = loopCancel
 	// Call wg.Add while holding m.mu before m.closed can become true so
 	// wg.Add never races with Close()'s wg.Wait().
@@ -173,6 +177,7 @@ func (m *ConfirmationManager) startLoops(parent context.Context) bool {
 
 	go func() {
 		defer m.wg.Done()
+		defer stopParent()
 		defer loopCancel()
 		m.gcLoop(loopCtx)
 	}()
@@ -674,8 +679,8 @@ func (m *ConfirmationManager) DeleteSession(user, session string, remove func() 
 
 // These entry points serve preparations without a chat card. They cannot
 // attach to, answer, cancel or consume an interactive registration.
-func (m *ConfirmationManager) Resolve(session, call string, resp ConfirmResponse) bool {
-	return m.ResolveForUser(context.Background(), "", session, call, resp)
+func (m *ConfirmationManager) Resolve(ctx context.Context, session, call string, resp ConfirmResponse) bool {
+	return m.ResolveForUser(ctx, "", session, call, resp)
 }
 
 func (m *ConfirmationManager) ResolveForUser(ctx context.Context, user, session, call string, resp ConfirmResponse) bool {
@@ -688,105 +693,132 @@ func (m *ConfirmationManager) MarkConsumed(ctx context.Context, session, call st
 	return ok
 }
 
-func (m *ConfirmationManager) action(id string) *confirmationRow {
+func (m *ConfirmationManager) lookupAction(ctx context.Context, id string) (*confirmationRow, error) {
 	if m == nil || id == "" {
-		return nil
+		return nil, nil
 	}
 	if m.pool != nil {
-		ctx, cancel := confirmDBContext(context.Background())
+		ctx, cancel := confirmDBContext(ctx)
 		defer cancel()
 		c, err := scanConfirmation(m.pool.QueryRow(ctx, "SELECT "+confirmationColumns+" FROM agent_confirmations WHERE action_id=$1", id))
-		if err != nil || c.ConfirmationID == "" || c.consumed || c.expired {
-			return nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
 		}
-		return c
+		if err != nil {
+			return nil, err
+		}
+		if c.ConfirmationID == "" || c.consumed || c.expired {
+			return nil, nil
+		}
+		return c, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, c := range m.local {
 		if c.ActionID == id && !c.consumed && c.ExpiresAt.After(time.Now()) {
 			v := *c
-			return &v
+			return &v, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func (m *ConfirmationManager) PendingAction(id string) (*PendingConfirm, bool) {
-	c := m.action(id)
-	if c == nil || c.status != "pending" {
-		return nil, false
+func (m *ConfirmationManager) action(ctx context.Context, id string) *confirmationRow {
+	c, _ := m.lookupAction(ctx, id)
+	return c
+}
+
+// ActionRegistration distinguishes a failed lookup from an absent or expired
+// registration. A decision awaiting consumption still has a live registration.
+func (m *ConfirmationManager) ActionRegistration(ctx context.Context, id string) (*PendingConfirm, error) {
+	c, err := m.lookupAction(ctx, id)
+	if err != nil || c == nil {
+		return nil, err
 	}
+	return c.registration(), nil
+}
+
+func (c *confirmationRow) registration() *PendingConfirm {
 	c.respCh = nil
 	c.Args = bytes.Clone(c.Args)
 	c.Metadata = bytes.Clone(c.Metadata)
-	return &c.PendingConfirm, true
+	return &c.PendingConfirm
+}
+
+func (m *ConfirmationManager) PendingAction(ctx context.Context, id string) (*PendingConfirm, error) {
+	c, err := m.lookupAction(ctx, id)
+	if c == nil || c.status != "pending" {
+		return nil, err
+	}
+	return c.registration(), nil
 }
 
 func (p *PendingConfirm) Interactive() bool { return p.interactive }
 
-func (m *ConfirmationManager) PendingActionResponse(id string) (<-chan ConfirmResponse, bool) {
-	p, ok := m.PendingAction(id)
-	if !ok || p.interactive {
-		return nil, false
+func (m *ConfirmationManager) PendingActionResponse(ctx context.Context, id string) (<-chan ConfirmResponse, error) {
+	p, err := m.PendingAction(ctx, id)
+	if p == nil || p.interactive {
+		return nil, err
 	}
 	m.mu.Lock()
 	if existing := m.pending[p.ConfirmationID]; existing != nil {
 		m.mu.Unlock()
-		return existing.respCh, true
+		return existing.respCh, nil
 	}
 	if m.pool == nil {
 		m.mu.Unlock()
-		return nil, false
+		return nil, err
 	}
 	p.respCh = make(chan ConfirmResponse, 1)
 	m.pending[p.ConfirmationID] = p
 	m.mu.Unlock()
 	m.startLoops(context.Background())
-	m.syncBatchFromDB(context.Background(), []*PendingConfirm{p})
-	return p.respCh, true
+	m.syncBatchFromDB(ctx, []*PendingConfirm{p})
+	return p.respCh, nil
 }
 
-func (m *ConfirmationManager) CancelAction(id string) bool {
-	c := m.action(id)
+func (m *ConfirmationManager) CancelAction(ctx context.Context, id string) bool {
+	ctx, cancel := confirmDBContext(context.WithoutCancel(ctx))
+	defer cancel()
+	c := m.action(ctx, id)
 	if c == nil || c.interactive {
 		return false
 	}
-	_, ok := m.change(context.Background(), targetFor(&c.PendingConfirm), cancelRegistration, ConfirmResponse{})
+	_, ok := m.change(ctx, targetFor(&c.PendingConfirm), cancelRegistration, ConfirmResponse{})
 	return ok
 }
 
-func (m *ConfirmationManager) ResolvedAction(id string) (ConfirmResponse, bool) {
-	c := m.action(id)
+func (m *ConfirmationManager) ResolvedAction(ctx context.Context, id string) (ConfirmResponse, bool) {
+	c := m.action(ctx, id)
 	if c == nil || c.status == "pending" {
 		return ConfirmResponse{}, false
 	}
 	return c.response(), true
 }
 
-func (m *ConfirmationManager) ConfirmedAction(id string) (ConfirmResponse, bool) {
-	resp, _, ok := m.PeekConfirmedAction(id)
-	return resp, ok
+func (m *ConfirmationManager) ConfirmedAction(ctx context.Context, id string) (ConfirmResponse, bool) {
+	resp, _, err := m.PeekConfirmedAction(ctx, id)
+	return resp, err == nil && resp.Confirmed
 }
 
-func (m *ConfirmationManager) PeekConfirmedAction(id string) (ConfirmResponse, json.RawMessage, bool) {
-	c := m.action(id)
+func (m *ConfirmationManager) PeekConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, error) {
+	c, err := m.lookupAction(ctx, id)
 	if c == nil || c.interactive || c.status != "confirmed" {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
-	return c.response(), bytes.Clone(c.Args), true
+	return c.response(), bytes.Clone(c.Args), nil
 }
 
-func (m *ConfirmationManager) ConsumeConfirmedAction(id string) (ConfirmResponse, json.RawMessage, bool) {
-	c := m.action(id)
+func (m *ConfirmationManager) ConsumeConfirmedAction(ctx context.Context, id string) (ConfirmResponse, json.RawMessage, error) {
+	c, err := m.lookupAction(ctx, id)
 	if c == nil || c.interactive {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
-	prev, ok := m.change(context.Background(), targetFor(&c.PendingConfirm), consume, ConfirmResponse{})
+	prev, ok := m.change(ctx, targetFor(&c.PendingConfirm), consume, ConfirmResponse{})
 	if !ok {
-		return ConfirmResponse{}, nil, false
+		return ConfirmResponse{}, nil, err
 	}
-	return prev.response(), bytes.Clone(prev.Args), true
+	return prev.response(), bytes.Clone(prev.Args), nil
 }
 
 func (m *ConfirmationManager) gcLoop(ctx context.Context) {
@@ -839,7 +871,7 @@ func (m *ConfirmationManager) listenLoop(ctx context.Context) {
 		}
 
 		if _, err := conn.Exec(ctx, "LISTEN "+confirmNotifyChannel); err != nil {
-			_ = conn.Conn().Close(context.Background())
+			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 			conn.Release()
 			if ctx.Err() != nil {
 				return
@@ -860,17 +892,17 @@ func (m *ConfirmationManager) listenLoop(ctx context.Context) {
 			notif, err := conn.Conn().WaitForNotification(ctx)
 			if err != nil {
 				if ctx.Err() != nil {
-					unlistenCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					unlistenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 					_, unlistenErr := conn.Exec(unlistenCtx, "UNLISTEN "+confirmNotifyChannel)
 					cancel()
 					if unlistenErr != nil {
-						_ = conn.Conn().Close(context.Background())
+						_ = conn.Conn().Close(context.WithoutCancel(ctx))
 					}
 					conn.Release()
 					return
 				}
 				// Never recycle a broken or still-listening connection back into pgxpool.
-				_ = conn.Conn().Close(context.Background())
+				_ = conn.Conn().Close(context.WithoutCancel(ctx))
 				conn.Release()
 				slog.Warn("agent confirmation WaitForNotification failed; reconnecting", "error", err)
 				break
@@ -1078,12 +1110,12 @@ func confirmKey(sessionID, toolCallID string) string {
 
 // PreparedWrite returns the exact arguments the owner checked before asking.
 // The locked consume still has to succeed before the write may start.
-func (r *ChatRegistration) PreparedWrite(user, session, call, tool, action string) (ConfirmResponse, json.RawMessage, bool) {
+func (r *ChatRegistration) PreparedWrite(ctx context.Context, user, session, call, tool, action string) (ConfirmResponse, json.RawMessage, bool) {
 	p := r.p
 	if p.Kind != ConfirmKindWriteTool || p.UserID != user || p.SessionID != session || p.ToolCallID != call || p.Tool != tool || p.ActionID != action {
 		return ConfirmResponse{}, nil, false
 	}
-	c := r.manager.action(action)
+	c := r.manager.action(ctx, action)
 	if !c.matches(p) || c.status != "confirmed" {
 		return ConfirmResponse{}, nil, false
 	}

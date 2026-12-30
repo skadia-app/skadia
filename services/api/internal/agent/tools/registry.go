@@ -160,6 +160,7 @@ type WriteExecutionDeps struct {
 	// AfterCommit work runs on its own once the action is recorded as executed.
 	// Its failures cannot change the outcome of the saved write.
 	AfterCommit *[]func(context.Context)
+	ruleJob     *ruleReservation
 }
 
 type PreviewExecutionDeps struct {
@@ -171,7 +172,8 @@ type PreviewExecutionDeps struct {
 }
 
 type Deps struct {
-	StartTagLocationBackfill func(userID, tagID string)
+	services                 *readServices
+	StartTagLocationBackfill func(ctx context.Context, userID, tagID string)
 
 	DB                 *database.DB
 	Readonly           *pgxpool.Pool

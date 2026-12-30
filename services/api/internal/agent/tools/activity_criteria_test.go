@@ -253,7 +253,7 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 			b := insertActivityToolActivity(t, f.pool, f.userID, "Later")
 			c := insertActivityToolActivity(t, f.pool, f.userID, "Unnamed")
 			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-06'::timestamptz ELSE '2020-01-05'::timestamptz END, sport_type=CASE WHEN id=$3 THEN 'cycling' ELSE 'running' END WHERE user_id=$1`, f.userID, b, c)
-			deps := actionDeps(f.db, f.userID)
+			deps := actionDeps(t, f.db, f.userID)
 			deps.Readonly = f.deps.Readonly
 			deps.Access = grantedAccess("bulk_tag_activities")
 			envelope := NewExecutionEnvelope(f.reg, deps)

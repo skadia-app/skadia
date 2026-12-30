@@ -11,13 +11,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestExecutionEnvelopeWritePreferencesGate(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(testWriteTool("update_activity_title", nil))
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
@@ -43,7 +45,7 @@ func TestExecutionEnvelopePrepareAndExecuteConfirmed(t *testing.T) {
 		calls++
 		return map[string]any{"updated": true}, nil
 	}))
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
 	envelope := NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
@@ -85,7 +87,7 @@ func TestExecutionEnvelopeExecuteConfirmedRequiresSkadiaConfirmation(t *testing.
 		calls++
 		return map[string]any{"updated": true}, nil
 	}))
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
@@ -118,7 +120,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 		executedArgs = string(args)
 		return map[string]any{"updated": true}, nil
 	}))
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
 	envelope := NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
@@ -136,7 +138,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 	if _, err := envelope.PrepareConfirmation(context.Background(), req); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if !confirm.Resolve(req.SessionID, req.ToolCallID, agent.ConfirmResponse{
+	if !confirm.Resolve(t.Context(), req.SessionID, req.ToolCallID, agent.ConfirmResponse{
 		Confirmed:     true,
 		Source:        "user",
 		ArgsOverrides: json.RawMessage(`{"id":"forged"}`),
@@ -158,7 +160,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(testWriteTool("update_activity_title", nil))
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(reg, &Deps{
 		DB:      db,
 		Audit:   agent.NewAuditWriter(db),
@@ -178,7 +180,7 @@ func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 	if err := envelope.RecordDeclined(context.Background(), req, "user"); err != nil {
 		t.Fatalf("RecordDeclined: %v", err)
 	}
-	err := db.WithUserTx(context.Background(), userID, func(tx pgx.Tx) error {
+	err := db.WithUserTx(dbaccount.As(t.Context(), userID), userID, func(tx pgx.Tx) error {
 		row, err := loadAuditSlot(context.Background(), tx, userID, req.SessionID, req.ToolCallID)
 		if err != nil {
 			return err
@@ -207,7 +209,7 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 			return map[string]any{"ok": true}, nil
 		},
 	})
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	confirm := agent.NewConfirmationManager(time.Minute)
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		DB:      db,
@@ -269,7 +271,7 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 			return map[string]any{"preview": true}, nil
 		},
 	})
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()})
 	outcome, err := gateway.Read(context.Background(), ReadRequest{
 		UserID:     userID,
@@ -377,7 +379,7 @@ func TestAgentRuntimeDispatchesPreviewToolBeforeReadExecutor(t *testing.T) {
 			return map[string]any{"preview": true}, nil
 		},
 	})
-	db, userID := executionEnvelopeTestDB(t)
+	db, userID := strictEnvelopeDB(t)
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()}))
 	result, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
 		UserID:     userID,
@@ -417,7 +419,7 @@ func confirmEnvelopeTool(t *testing.T, envelope *ExecutionEnvelope, sessionID, t
 	if envelope == nil || envelope.Deps == nil || envelope.Deps.Confirm == nil {
 		t.Fatal("envelope confirmation manager is not configured")
 	}
-	if !envelope.Deps.Confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+	if !envelope.Deps.Confirm.Resolve(t.Context(), sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatalf("Resolve(%s, %s) returned false", sessionID, toolCallID)
 	}
 }
@@ -455,4 +457,11 @@ func TestValidateArgsExtremeExponents(t *testing.T) {
 	if err := ValidateToolArgs(tool, json.RawMessage(`{"mode":"add","tag_name":"example","prepared_criteria":{"values":[1e2000000]}}`)); err != agent.ToolInputError("number exponent is out of range") {
 		t.Errorf("array: %v", err)
 	}
+}
+
+func strictEnvelopeDB(t *testing.T) (*database.DB, string) {
+	t.Helper()
+	_, userID := executionEnvelopeTestDB(t)
+	pool, accounts := strict.Open(t)
+	return &database.DB{Pool: pool, Accounts: accounts}, userID
 }

@@ -725,12 +725,8 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 
 // StartTagLocationBackfill refreshes eligible linked recordings after a
 // committed change to the coordinates, even if the pair stayed the same.
-func (h *Handler) StartTagLocationBackfill(userID, tagID string) {
-	h.startLocationBackfill(userID, tagID, nil, true, nil)
-}
-
-func (h *Handler) startLocationBackfill(userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {
-	h.queueLocationBackfill(context.Background(), userID, tagID, ids, recompute, metadata)
+func (h *Handler) StartTagLocationBackfill(ctx context.Context, userID, tagID string) {
+	h.backfillTagForAccount(ctx, userID, tagID, nil, true, nil)
 }
 
 func (h *Handler) backfillTagForAccount(parent context.Context, userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {

@@ -59,11 +59,23 @@ func sourceUses(path string, src []byte) (string, error) {
 				owner = types.ExprString(fn.Recv.List[0].Type) + "." + owner
 			}
 		}
-		add := func(op string) { uses = append(uses, owner+":"+op) }
+		add := func(op string) {
+			// This package implements session management. Its own code
+			// must still never open audit slots or call tool transitions.
+			if filepath.Dir(path) == "internal/database/dbaccount" && op != "InAgent" && op != "SavedWork" && op != "BeginAuditSlot" {
+				return
+			}
+			uses = append(uses, owner+":"+op)
+		}
 		for n := range ast.Preorder(decl) {
 			switch e := n.(type) {
 			case *ast.SelectorExpr:
 				switch e.Sel.Name {
+				case "InAgent", "SavedWork", "BeginAuditSlot":
+					if slices.Contains(uses, owner+":"+e.Sel.Name) {
+						return "", fmt.Errorf("%s: repeated %s in %s", path, e.Sel.Name, owner)
+					}
+					add(e.Sel.Name)
 				case "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
 					add(e.Sel.Name)
 				}
@@ -118,7 +130,7 @@ func TestSessionBoundaries(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if path == "internal/database/dbaccount" || path == "internal/database/testdb" || path == "internal/osm/osmtest" || d.Name() == "vendor" || d.Name() == "testdata" {
+			if path == "internal/database/testdb" || path == "internal/osm/osmtest" || d.Name() == "vendor" || d.Name() == "testdata" {
 				return fs.SkipDir
 			}
 			return nil
@@ -176,5 +188,17 @@ B.f:schema
 B.f:stdlib.OpenDB
 staging:temp:old` {
 		t.Fatalf("got %q: %v", got, err)
+	}
+}
+
+func TestLocalToolTransitionUses(t *testing.T) {
+	got, err := sourceUses("internal/database/dbaccount/extra.go", []byte(`package dbaccount
+func extra(){ _=s.InAgent; s.SavedWork(ctx); _=d.BeginAuditSlot }`))
+	if err != nil || got != "extra:BeginAuditSlot\nextra:InAgent\nextra:SavedWork" {
+		t.Fatalf("untracked caller: %q, %v", got, err)
+	}
+	if _, err := sourceUses("extra.go", []byte(`package tools
+func extra(){ d.BeginAuditSlot(); d.BeginAuditSlot() }`)); err == nil {
+		t.Fatal("duplicate audit opener")
 	}
 }

@@ -2,6 +2,8 @@ package database
 
 import (
 	"bytes"
+	"errors"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"testing"
 
 	"github.com/google/uuid"
@@ -160,5 +162,26 @@ func TestWorkshopGuardConcurrentTakeover(t *testing.T) {
 	}
 	if err := db.UpdateGearStatus(ctx, gear, owner, "stored"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkshopPreviewOnReadOnlyAccount(t *testing.T) {
+	setup := mapLayerTestDB(t)
+	owner := insertTestUser(t, setup)
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), owner)
+	reader := dbaccount.AsReadOnly(ctx)
+	plan := func(pgx.Tx, *workshopSnapshot) error { return nil }
+	if _, err := setup.Pool.Exec(t.Context(), "DELETE FROM workshop_accounts WHERE user_id=$1", owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.withWorkshopPreview(reader, owner, plan); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("missing account: %v", err)
+	}
+	if err := db.withWorkshopPreview(ctx, owner, plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.withWorkshopPreview(reader, owner, plan); err != nil {
+		t.Fatalf("existing account: %v", err)
 	}
 }

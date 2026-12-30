@@ -16,6 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 type ToolExecutionRequest struct {
@@ -40,8 +41,9 @@ type PreparedConfirmation struct {
 }
 
 type ExecutionEnvelope struct {
-	Registry *Registry
-	Deps     *Deps
+	launchSaved func(func()) // nil starts a goroutine per callback.
+	Registry    *Registry
+	Deps        *Deps
 }
 
 func NewExecutionEnvelope(reg *Registry, deps *Deps) *ExecutionEnvelope {
@@ -90,10 +92,10 @@ func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req 
 		deps := &PreviewExecutionDeps{
 			Readonly:          e.Deps.Readonly,
 			SQLAgent:          e.Deps.SQLAgent,
-			StoredRuleSegment: inSavepoint(tx, database.StoredRuleSegment),
-			NewRuleSegment:    inSavepoint(tx, database.NewRuleSegment),
+			StoredRuleSegment: inSavepoint(ctx, tx, req.UserID, database.StoredRuleSegment),
+			NewRuleSegment:    inSavepoint(ctx, tx, req.UserID, database.NewRuleSegment),
 		}
-		result, err := tool.ExecutePreview(ctx, deps, req.UserID, req.Args)
+		result, err := tool.ExecutePreview(dbaccount.AsReadOnly(ctx), deps, req.UserID, req.Args)
 		if err != nil {
 			detail, _ := json.Marshal(map[string]string{"error": sanitizeAuditError(err.Error())})
 			return detail, err
@@ -119,8 +121,11 @@ func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req 
 
 // inSavepoint runs the check on the connection that already holds the audit
 // entry. If the check fails, the entry can still be written.
-func inSavepoint(tx pgx.Tx, check func(database.Querier) database.SegmentCheck) database.SegmentCheck {
-	return func(ctx context.Context, userID, segmentID string) (ok bool, err error) {
+func inSavepoint(ctx context.Context, tx pgx.Tx, owner string, check func(database.Querier) database.SegmentCheck) database.SegmentCheck {
+	return func(_ context.Context, userID, segmentID string) (ok bool, err error) {
+		if userID != owner {
+			return false, dbaccount.ErrCrossed
+		}
 		err = pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
 			ok, err = check(savepoint)(ctx, userID, segmentID)
 			return err
@@ -130,28 +135,30 @@ func inSavepoint(tx pgx.Tx, check func(database.Querier) database.SegmentCheck) 
 }
 
 func (e *ExecutionEnvelope) ExecuteConfirmed(ctx context.Context, req ToolExecutionRequest) (any, error) {
+	ctx, err := e.account(ctx, req.UserID)
+	if err != nil {
+		return nil, err
+	}
 	if e == nil || e.Deps == nil || e.Deps.DB == nil {
 		return nil, fmt.Errorf("database is not configured")
 	}
-	var actionID string
-	err := e.Deps.DB.WithUserTx(ctx, req.UserID, func(tx pgx.Tx) error {
-		row, err := loadAuditSlot(ctx, tx, req.UserID, req.SessionID, req.ToolCallID)
-		if err != nil {
-			return err
-		}
-		if row.ToolName != req.ToolName {
-			return fmt.Errorf("audit row tool mismatch: got %s, want %s", row.ToolName, req.ToolName)
-		}
-		actionID = formatActionID(row.ID)
-		return nil
+	row, err := e.readAudit(ctx, req.UserID, func(q database.Querier) (*database.AgentAuditRow, error) {
+		return loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return e.ExecuteConfirmedAction(ctx, actionID, req.UserID)
+	if row.ToolName != req.ToolName {
+		return nil, fmt.Errorf("audit row tool mismatch: got %s, want %s", row.ToolName, req.ToolName)
+	}
+	return e.executeLoadedAction(ctx, formatActionID(row.ID), row, nil, decodeAuditResult)
 }
 
 func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutionRequest, reason string) error {
+	ctx, err := e.account(ctx, req.UserID)
+	if err != nil {
+		return err
+	}
 	status := "declined"
 	if reason == "timeout" {
 		status = "timeout"
@@ -175,7 +182,7 @@ func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutio
 		return err
 	}
 	if e.Deps != nil && e.Deps.Confirm != nil {
-		e.Deps.Confirm.CancelAction(formatActionID(auditRow.ID))
+		e.Deps.Confirm.CancelAction(ctx, formatActionID(auditRow.ID))
 	}
 	return tx.Commit(ctx)
 }
@@ -208,16 +215,8 @@ func (e *ExecutionEnvelope) beginPendingAuditTx(ctx context.Context, req ToolExe
 	if e == nil || e.Deps == nil || e.Deps.DB == nil || e.Deps.DB.Pool == nil {
 		return nil, nil, fmt.Errorf("database is not configured")
 	}
-	tx, err := e.Deps.DB.Pool.Begin(ctx)
+	tx, err := e.Deps.DB.BeginAuditSlot(ctx, req.UserID, req.SessionID, req.ToolCallID, true)
 	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", req.UserID); err != nil {
-		_ = tx.Rollback(ctx)
-		return nil, nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", req.UserID+":"+req.SessionID+":"+req.ToolCallID); err != nil {
-		_ = tx.Rollback(ctx)
 		return nil, nil, err
 	}
 	row, err := loadAuditSlot(ctx, tx, req.UserID, req.SessionID, req.ToolCallID)
@@ -255,32 +254,12 @@ func decodeAuditResult(row *database.AgentAuditRow) (any, error) {
 	return out, nil
 }
 
-func loadAuditSlot(ctx context.Context, tx pgx.Tx, userID, sessionID, toolCallID string) (*database.AgentAuditRow, error) {
-	var row database.AgentAuditRow
-	err := tx.QueryRow(ctx, `
-		SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
-		       result_detail, requested_at, completed_at
-		FROM agent_audit_log
-		WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3
-	`, userID, sessionID, toolCallID).Scan(
-		&row.ID,
-		&row.UserID,
-		&row.SessionID,
-		&row.ToolCallID,
-		&row.ToolName,
-		&row.Args,
-		&row.ResultStatus,
-		&row.ResultDetail,
-		&row.RequestedAt,
-		&row.CompletedAt,
-	)
+func loadAuditSlot(ctx context.Context, q database.Querier, userID, sessionID, toolCallID string) (*database.AgentAuditRow, error) {
+	row, err := scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3", userID, sessionID, toolCallID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("pending audit row not found")
 	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
+	return row, err
 }
 
 // ValidateToolArgs validates call arguments against the tool's input schema.

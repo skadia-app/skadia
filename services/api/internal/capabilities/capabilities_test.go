@@ -396,3 +396,18 @@ func assertFeature(t *testing.T, caps Capabilities, key string, configured, avai
 		t.Fatalf("feature %q = %#v, want configured=%v available=%v reason=%q", key, got, configured, available, reason)
 	}
 }
+
+func TestDetectDoesNotCacheCanceledProbe(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer server.Close()
+	t.Cleanup(InvalidateCache)
+	input := DetectInput{BRouterURL: server.URL}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if Detect(ctx, nil, input).BRouter {
+		t.Fatal("canceled probe succeeded")
+	}
+	if !Detect(t.Context(), nil, input).BRouter {
+		t.Fatal("next request reused canceled probe")
+	}
+}

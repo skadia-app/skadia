@@ -9,13 +9,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestAuditWriterIdempotentReplay(t *testing.T) {
 	db, userID := auditWriterTestDB(t)
 	writer := NewAuditWriter(db)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
 	row := database.AgentAuditRow{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -57,7 +59,7 @@ func TestAuditWriterIdempotentReplay(t *testing.T) {
 func TestAuditWriterRecordsError(t *testing.T) {
 	db, userID := auditWriterTestDB(t)
 	writer := NewAuditWriter(db)
-	ctx := context.Background()
+	ctx := dbaccount.As(t.Context(), userID)
 	row := database.AgentAuditRow{
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
@@ -115,5 +117,32 @@ func auditWriterTestDB(t *testing.T) (*database.DB, string) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
 	})
-	return &database.DB{Pool: pool}, userID
+	program, sw := strict.Open(t)
+	return &database.DB{Pool: program, Accounts: sw}, userID
+}
+
+func TestAuditSlotLockLifetime(t *testing.T) {
+	db, owner := auditWriterTestDB(t)
+	ctx := dbaccount.As(t.Context(), owner)
+	session, call := uuid.NewString(), "pending"
+	key := owner + ":" + session + ":" + call
+	for _, lock := range []bool{false, true} {
+		tx, err := db.BeginAuditSlot(ctx, owner, session, call, lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		check := func(want bool) {
+			t.Helper()
+			var ok bool
+			if err := db.Pool.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtext($1))", key).Scan(&ok); err != nil || ok != want {
+				t.Fatalf("available=%v, want %v: %v", ok, want, err)
+			}
+		}
+		check(!lock)
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+	}
 }

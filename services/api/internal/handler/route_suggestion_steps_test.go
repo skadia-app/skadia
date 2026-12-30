@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
@@ -398,5 +401,17 @@ func TestRouteCalculate_SummitsWithinRadiusOfUser(t *testing.T) {
 				t.Errorf("summit = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestSuggestRoutesForUserColdCapabilities(t *testing.T) {
+	capabilities.InvalidateCache()
+	t.Cleanup(capabilities.InvalidateCache)
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	user := uuid.NewString()
+	ctx := dbaccount.AsReadOnly(dbaccount.As(t.Context(), user))
+	if _, err := h.SuggestRoutesForUser(ctx, user, RouteSuggestionRequest{}); err == nil || pool.Stat().AcquireCount() == 0 {
+		t.Fatalf("expected a fresh capability check without a loaded graph: %v", err)
 	}
 }

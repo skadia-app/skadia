@@ -158,11 +158,15 @@ func statisticsToday(ctx context.Context, deps *Deps, userID string) (time.Time,
 	if deps == nil || deps.DB == nil || deps.DB.Pool == nil {
 		return time.Time{}, fmt.Errorf("account profile unavailable")
 	}
-	user, err := deps.DB.GetUserByID(ctx, userID)
+	if deps.services != nil {
+		return deps.services.day()
+	}
+	var zone string
+	err := deps.DB.Pool.QueryRow(ctx, "SELECT COALESCE(timezone, '') FROM users WHERE id=$1 AND deleted_at IS NULL", userID).Scan(&zone)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read account profile: %w", err)
 	}
-	return calendar.AccountDay(time.Now(), user.Timezone), nil
+	return calendar.AccountDay(time.Now(), zone), nil
 }
 
 type statisticsSelection struct {

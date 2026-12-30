@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
 		Access:   grantedAccess("bulk_tag_activities", "batch_set_activity_gear"),
 	}
+	t.Cleanup(deps.Confirm.Close)
 	envelope := NewExecutionEnvelope(f.reg, deps)
 
 	expectInputError := func(t *testing.T, tool, args, wantSubstr string) {
@@ -169,8 +171,11 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 		if err != nil {
 			t.Fatalf("uppercase gear_id PrepareAction: %v", err)
 		}
-		pending, ok := envelope.Deps.Confirm.PendingAction(prepared.ActionID)
-		if !ok {
+		pending, lookupErr := envelope.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if pending == nil {
 			t.Fatal("missing pending confirmation for uppercase gear_id")
 		}
 		var bound batchSetActivityGearArgs
@@ -179,6 +184,27 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 		}
 		if bound.GearID != f.gearID {
 			t.Fatalf("bound gear_id = %q, want canonical %q", bound.GearID, f.gearID)
+		}
+	})
+
+	t.Run("gateway preview with one connection per pool", func(t *testing.T) {
+		db := singleToolDB(t)
+		reg := NewRegistry()
+		reg.Register(PreviewActivitySelectionTool())
+		g := NewGateway(reg, &Deps{Access: grantedAccess(), DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
+		call, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		out, err := g.Read(call, ReadRequest{
+			UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "selection",
+			ToolName: "preview_activity_selection", Args: json.RawMessage(`{"activity_ids":["` + ownID + `"]}`),
+		})
+		if err != nil || out.Result.Outcome != agent.OutcomeSucceeded {
+			t.Fatalf("preview: %+v, %v", out.Result, err)
+		}
+		value := out.Result.Result.(map[string]any)
+		sample := value["sample_activities"].([]any)
+		if value["count"] != float64(1) || len(sample) != 1 || sample[0].(map[string]any)["id"] != ownID {
+			t.Fatalf("selection: %#v", value)
 		}
 	})
 
@@ -221,6 +247,7 @@ func TestBulkSelectionDuplicatesAvailabilityAndFilterExclusion(t *testing.T) {
 		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
 		Access:   grantedAccess("bulk_tag_activities", "batch_set_activity_gear"),
 	}
+	t.Cleanup(deps.Confirm.Close)
 	envelope := NewExecutionEnvelope(f.reg, deps)
 
 	t.Run("duplicate IDs direct and nested are normalized and counted once", func(t *testing.T) {

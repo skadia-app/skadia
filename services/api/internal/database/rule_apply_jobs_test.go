@@ -40,7 +40,7 @@ func TestRuleApplyJobConcurrentTransactions(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer first.Rollback(ctx)
-			firstID, created, err := db.InsertRuleApplyJobGuardedTx(ctx, first, userID, tc.first, nil, nil, 12)
+			firstID, created, err := db.InsertRuleApplyJobGuardedTx(ctx, first, uuid.NewString(), userID, tc.first, nil, nil, 12)
 			if err != nil || !created || firstID == "" {
 				t.Fatalf("first reservation = %q, %v, %v", firstID, created, err)
 			}
@@ -61,7 +61,7 @@ func TestRuleApplyJobConcurrentTransactions(t *testing.T) {
 			done := make(chan result, 1)
 			go func() {
 				defer second.Rollback(ctx)
-				id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, second, userID, tc.second, nil, nil, 1)
+				id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, second, uuid.NewString(), userID, tc.second, nil, nil, 1)
 				if err == nil {
 					err = second.Commit(ctx)
 				}
@@ -99,12 +99,12 @@ func TestRuleApplyJobScopeAndPayload(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	userID, otherUser, ruleID, name := uuid.NewString(), uuid.NewString(), uuid.NewString(), "Example"
-	id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, userID, "rule_apply", &ruleID, &name, 52)
+	id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, uuid.NewString(), userID, "rule_apply", &ruleID, &name, 52)
 	if err != nil || !created || id == "" {
 		t.Fatalf("first reservation = %q, %v, %v", id, created, err)
 	}
 	for _, jobType := range []string{"apply_rules", "rule_apply"} {
-		if got, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, userID, jobType, nil, nil, 0); err != nil || created || got != id {
+		if got, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, uuid.NewString(), userID, jobType, nil, nil, 0); err != nil || created || got != id {
 			t.Fatalf("conflict inside transaction = %q, %v, %v, want %s", got, created, err, id)
 		}
 	}
@@ -114,10 +114,10 @@ func TestRuleApplyJobScopeAndPayload(t *testing.T) {
 		FROM background_jobs WHERE id = $1`, id, userID, ruleID, name).Scan(&matches); err != nil || !matches {
 		t.Fatalf("stored job changed: %v, %v", matches, err)
 	}
-	if got, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, otherUser, "apply_rules", nil, nil, 0); err != nil || !created || got == id {
+	if got, created, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, uuid.NewString(), otherUser, "apply_rules", nil, nil, 0); err != nil || !created || got == id {
 		t.Fatalf("unrelated user = %q, %v, %v", got, created, err)
 	}
-	if _, _, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, userID, "activity_recompute", nil, nil, 0); err == nil {
+	if _, _, err := db.InsertRuleApplyJobGuardedTx(ctx, tx, uuid.NewString(), userID, "activity_recompute", nil, nil, 0); err == nil {
 		t.Fatal("accepted unrelated job type")
 	}
 }
@@ -158,8 +158,9 @@ func TestRuleApplyJobRetriesDisappearingConflictOnce(t *testing.T) {
 		}
 		defer tx.Rollback(ctx)
 		wrapped := &disappearingRuleJobTx{Tx: tx, t: t, userID: uuid.NewString(), conflicts: conflicts}
-		id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, wrapped, wrapped.userID, "apply_rules", nil, nil, 5)
-		if wrapped.inserts != 2 || (conflicts == 1 && (err != nil || !created || id == "")) ||
+		reserved := uuid.NewString()
+		id, created, err := db.InsertRuleApplyJobGuardedTx(ctx, wrapped, reserved, wrapped.userID, "apply_rules", nil, nil, 5)
+		if wrapped.inserts != 2 || (conflicts == 1 && (err != nil || !created || id != reserved)) ||
 			(conflicts == 2 && (err == nil || created || id != "")) {
 			t.Fatalf("conflicts=%d attempts=%d: %q, %v, %v", conflicts, wrapped.inserts, id, created, err)
 		}
