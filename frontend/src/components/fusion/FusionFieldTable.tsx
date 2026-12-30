@@ -225,6 +225,9 @@ export default function FusionFieldTable({
   const { t } = useTranslation()
   const { formatDistance } = useUnitFormatters()
   const manyColumns = activities.length > 4
+  // The field names stay in place while the sources scroll sideways. They need an
+  // opaque background; the category rows lay their tint over it.
+  const nameCell = 'sticky left-0 z-10'
 
   // Track which category dividers have been rendered
   const renderedDividers = new Set<FieldCategory>()
@@ -251,7 +254,11 @@ export default function FusionFieldTable({
           key={`divider-${field.category}`}
           className="border-b border-neutral-100 dark:border-neutral-800 bg-blue-50/30 dark:bg-blue-900/10"
         >
-          <td className="py-2.5 font-medium text-blue-700 dark:text-blue-400 text-xs">{t(catLabelKey)}</td>
+          <td
+            className={`${nameCell} bg-white bg-linear-to-r from-blue-50/30 to-blue-50/30 dark:bg-neutral-900 dark:from-blue-900/10 dark:to-blue-900/10 py-2.5 font-medium text-blue-700 dark:text-blue-400 text-xs`}
+          >
+            {t(catLabelKey)}
+          </td>
           <td colSpan={activities.length + 1} className="py-2.5 text-xs text-blue-600 dark:text-blue-500 text-center">
             {isExpandable ? t('workshopOperations.fusion.fieldTable.advancedFields') : ''}
           </td>
@@ -268,7 +275,7 @@ export default function FusionFieldTable({
         className="border-b border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
       >
         <td
-          className={`py-2 pr-4 font-medium text-xs ${isCategoryField ? 'pl-4 text-neutral-500 dark:text-neutral-400' : 'text-neutral-700 dark:text-neutral-300'}`}
+          className={`${nameCell} bg-white dark:bg-neutral-900 py-2 pr-4 font-medium text-xs ${isCategoryField ? 'pl-4 text-neutral-500 dark:text-neutral-400' : 'text-neutral-700 dark:text-neutral-300'}`}
         >
           {t(field.labelKey)}
         </td>
@@ -325,11 +332,13 @@ export default function FusionFieldTable({
   }
 
   return (
-    <div className={manyColumns ? 'overflow-x-auto' : ''}>
+    <div className="overflow-x-auto">
       <table className={`w-full text-sm ${manyColumns ? 'min-w-[700px]' : ''}`}>
         <thead>
           <tr className="border-b border-neutral-200 dark:border-neutral-700">
-            <th className="text-left py-2 pr-4 font-medium text-neutral-600 dark:text-neutral-400 w-36 text-xs">
+            <th
+              className={`${nameCell} bg-white dark:bg-neutral-900 text-left py-2 pr-4 font-medium text-neutral-600 dark:text-neutral-400 w-36 text-xs`}
+            >
               {t('workshopOperations.fusion.fieldTable.headers.field')}
             </th>
             {activities.map(a => (
