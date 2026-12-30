@@ -600,4 +600,98 @@ if [ "$(id -u)" != "0" ]; then
     rm -f "$unreadable_patterns"
 fi
 
+# Local files stay out of the repository twice: .gitignore hides them, and the
+# scan engine refuses them when they are added by force. Both are checked
+# against the same lists, so that neither can lose an entry unnoticed. Covered
+# are personal files, tool settings and generated configuration; caches and
+# editor files are not. Spellings of one name are in different folders, for
+# file systems that do not tell them apart.
+refused_paths=(
+    AGENTS.md AGENTS_MODELS.md CLAUDE.md CLAUDE.local.md GEMINI.md TASKS.md
+    a/AGENTS.MD a/AGENTS_MODELS.MD a/CLAUDE.MD a/CLAUDE.local.MD a/GEMINI.MD a/TASKS.MD
+    .private/x .agents/x .claire/x .claude/x .clone/x .codex .obsidian/x .opencode/x
+    .playwright-mcp/x .superpowers/x .t3/x .worktrees/x
+    a/.private/x a/.agents/x a/.claire/x a/.claude/x a/.clone/x a/.codex a/.obsidian/x
+    a/.opencode/x a/.playwright-mcp/x a/.superpowers/x a/.t3/x a/.worktrees/x
+    opencode.json opencode.jsonc a/opencode.json a/opencode.jsonc .opencode-copy-1.tmp t3.json
+    .env.setup.Ab12/env .env.setup.Ab12/before .env.setup.Ab12/garage.toml .env.setup.Ab12/redirect.yml
+    docker-compose.override.yml garage/garage.toml traefik/dynamic/redirect.yml
+)
+dotenv_paths=(.env .env.local .env.development.local .envrc a/.env a/.env.local)
+denied_paths=(.githooks/config.local.sh .githooks/private-patterns.local.re)
+public_paths=(
+    README.md .env.example .envrc.example docs/agents-guide.md src/claude.go
+    docker-compose.override.example.yml garage/garage.toml.template traefik/dynamic/.gitkeep
+)
+binary_paths=()
+for d in "$REPO_ROOT"/services/api/cmd/*/; do
+    d="${d%/}"
+    binary_paths+=("services/api/${d##*/}")
+done
+[ "${#binary_paths[@]}" -gt 1 ] || fail "no Go commands found below services/api/cmd"
+
+# No template and no user file, so that only the tracked ignore files count.
+local_repo="$HERMETIC_DIR/local-files"
+local_git() { git -c core.excludesFile=/dev/null -C "$local_repo" "$@"; }
+git init -q --template= "$local_repo"
+while IFS= read -r -d '' f; do
+    mkdir -p "$local_repo/$(dirname "$f")"
+    cp "$REPO_ROOT/$f" "$local_repo/$f"
+done < <(git -C "$REPO_ROOT" ls-files -z -- .gitignore '*/.gitignore')
+[ -f "$local_repo/.gitignore" ] || fail "the ignore files were not copied"
+for p in "${refused_paths[@]}" "${dotenv_paths[@]}" "${denied_paths[@]}" "${binary_paths[@]}" "${public_paths[@]}"; do
+    mkdir -p "$local_repo/$(dirname "$p")"
+    printf '# sample\n' > "$local_repo/$p"
+done
+for p in "${refused_paths[@]}" "${dotenv_paths[@]}" "${denied_paths[@]}" "${binary_paths[@]}"; do
+    local_git check-ignore -q -- "$p" || fail ".gitignore no longer covers the local path $p"
+done
+for p in "${public_paths[@]}"; do
+    ! local_git check-ignore -q -- "$p" || fail ".gitignore hides the public path $p"
+done
+mkdir "$local_repo/links"
+for p in .private node_modules; do
+    ln -s missing "$local_repo/links/$p"
+    local_git check-ignore -q -- "links/$p" || fail ".gitignore does not cover a symlink named $p"
+done
+rm -r "$local_repo/links"
+
+# scan_local <expected status> <what> <paths...>: stages only these paths and
+# scans them. Each group is scanned on its own, so that a finding of one rule
+# cannot hide that another one is gone.
+scan_local() {
+    local want="$1" what="$2"
+    shift 2
+    local_git rm -r -q --cached --ignore-unmatch -- . > /dev/null
+    local_git add -f -- "$@"
+    LAST_STATUS=0
+    LAST_OUTPUT="$(cd "$local_repo" && SKADIA_HOOK_NO_LOCAL_CONFIG=1 "$HERMETIC_DIR/kit/guard-scan" --staged --format tsv 2>&1)" \
+        || LAST_STATUS=$?
+    [ "$LAST_STATUS" = "$want" ] || fail "$what: expected exit $want, got $LAST_STATUS:
+$LAST_OUTPUT"
+}
+if [ -f "$HERMETIC_DIR/kit/guard-scan" ]; then
+    scan_local 0 "public paths" "${public_paths[@]}"
+    scan_local 1 "local paths added by force" "${refused_paths[@]}"
+    [[ "$LAST_OUTPUT" == *"private-path-add"* ]] || fail "local paths added by force: wrong rule:
+$LAST_OUTPUT"
+    # A finding names only five paths; the notice of the override names all.
+    export SKADIA_ALLOW_PRIVATE_PATH_ADDS=1
+    scan_local 0 "local paths with the override" "${refused_paths[@]}"
+    unset SKADIA_ALLOW_PRIVATE_PATH_ADDS
+    for p in "${refused_paths[@]}"; do
+        grep -qxF -- "    $p" <<< "$LAST_OUTPUT" || fail "the scan engine does not refuse the local path $p"
+    done
+    scan_local 1 "environment files" "${dotenv_paths[@]}"
+    for p in "${dotenv_paths[@]}"; do
+        [[ "$LAST_OUTPUT" == *"DOTENV: $p "* ]] || fail "the scan engine does not refuse the environment file $p"
+    done
+    scan_local 1 "local kit files" "${denied_paths[@]}"
+    for p in "${denied_paths[@]}"; do
+        [[ "$LAST_OUTPUT" == *"DENIED-PATH: $p "* ]] || fail "the scan engine does not refuse the kit file $p"
+    done
+else
+    echo "SKIP: no scan engine next to the tested hook, local paths checked against .gitignore only"
+fi
+
 echo "PASS: public content guard"

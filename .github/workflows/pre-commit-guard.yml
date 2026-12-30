@@ -233,6 +233,8 @@ jobs:
               .githooks \
               .gitleaks.toml \
               .gitleaksignore \
+              ':(glob)**/.gitignore' \
+              scripts/public_content_guard_internal \
               .github/workflows/pre-commit-guard.yml
           )
           if [ -n "$changed" ]; then

@@ -19,8 +19,9 @@
 #   5. Database connection URIs with credentials
 #   6. Personal email addresses                    (PII)
 #   7. Symlinks pointing outside the repo
-#   8. New local-only/private tracked paths       (ignored private scratch
-#                                                   and generated memory)
+#   8. New local-only/private tracked paths       (instruction files, tool
+#                                                   settings, generated
+#                                                   configuration, scratch)
 #   9. Public/private text privacy guard          (local paths, coordinates,
 #                                                   sensitive filenames in
 #                                                   public docs/changelog and
