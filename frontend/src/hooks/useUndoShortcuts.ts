@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 
 interface UndoShortcutOptions {
   undo: () => void
@@ -12,7 +12,7 @@ interface UndoShortcutOptions {
  * everything behind it. An editor that is itself modal must keep the focus inside.
  */
 export function useUndoShortcuts({ undo, redo, enabled }: UndoShortcutOptions) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !isShortcut(e)) return

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUndoShortcuts } from './useUndoShortcuts'
 
@@ -133,6 +134,33 @@ describe('useUndoShortcuts', () => {
 
     expect(press(screen.getByTestId('editor'), { key: 'z', ctrlKey: true })).toBe(true)
     expect(undo).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('releases the shortcut during the disabling commit (redo: %s)', shiftKey => {
+    const browserHandles: boolean[] = []
+    function TogglingEditor({ enabled }: { enabled: boolean }) {
+      useUndoShortcuts({ undo, redo, enabled })
+      useLayoutEffect(() => {
+        if (!enabled) {
+          const event = new KeyboardEvent('keydown', {
+            key: 'z',
+            ctrlKey: true,
+            shiftKey,
+            bubbles: true,
+            cancelable: true,
+          })
+          browserHandles.push(document.body.dispatchEvent(event))
+        }
+      }, [enabled])
+      return null
+    }
+
+    const { rerender } = render(<TogglingEditor enabled />)
+    rerender(<TogglingEditor enabled={false} />)
+
+    expect(browserHandles).toEqual([true])
+    expect(undo).not.toHaveBeenCalled()
+    expect(redo).not.toHaveBeenCalled()
   })
 
   it('does nothing when disabled, unmounted or already handled', () => {
