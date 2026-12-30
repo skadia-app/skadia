@@ -151,15 +151,15 @@ func TestCatalogLegacyIDsResolve(t *testing.T) {
 			t.Errorf("%s: no size hint", id)
 		}
 	}
-	// Former labels, sizes and bboxes are kept.
+	// Former labels and bboxes are kept.
 	for id, want := range map[string]Region{
-		"germany":     {Label: "Deutschland", SizeMB: 4000, MinLon: 5.87, MinLat: 47.27, MaxLon: 15.04, MaxLat: 55.06},
-		"russia":      {Label: "Russland", SizeMB: 65000, MinLon: 27.31, MinLat: 41.19, MaxLon: 180, MaxLat: 81.86},
-		"us-alaska":   {Label: "Alaska", SizeMB: 400, MinLon: -179.15, MinLat: 51.21, MaxLon: -129.98, MaxLat: 71.39},
-		"new-zealand": {Label: "Neuseeland", SizeMB: 320, MinLon: 166.43, MinLat: -47.29, MaxLon: 178.58, MaxLat: -34.39},
+		"germany":     {Label: "Deutschland", MinLon: 5.87, MinLat: 47.27, MaxLon: 15.04, MaxLat: 55.06},
+		"russia":      {Label: "Russland", MinLon: 27.31, MinLat: 41.19, MaxLon: 180, MaxLat: 81.86},
+		"us-alaska":   {Label: "Alaska", MinLon: -179.15, MinLat: 51.21, MaxLon: -129.98, MaxLat: 71.39},
+		"new-zealand": {Label: "Neuseeland", MinLon: 166.43, MinLat: -47.29, MaxLon: 178.58, MaxLat: -34.39},
 	} {
 		r, _ := RegionByID(id)
-		if r.Label != want.Label || r.SizeMB != want.SizeMB || r.MinLon != want.MinLon || r.MinLat != want.MinLat ||
+		if r.Label != want.Label || r.MinLon != want.MinLon || r.MinLat != want.MinLat ||
 			r.MaxLon != want.MaxLon || r.MaxLat != want.MaxLat {
 			t.Errorf("%s = %+v, want former values %+v", id, r, want)
 		}
@@ -167,6 +167,56 @@ func TestCatalogLegacyIDsResolve(t *testing.T) {
 	// Former entries take the current upstream URLs.
 	if r, _ := RegionByID("us-northeast"); r.URL != "https://download.geofabrik.de/north-america/us-northeast/us-northeast-latest.osm.pbf" {
 		t.Errorf("us-northeast URL = %s", r.URL)
+	}
+}
+
+// The size hints are the fallback of the space estimate when the size of a
+// source file cannot be requested, so a hint far below the file is worse
+// than none. Source files grow over time: the anchors are lower bounds.
+func TestCatalogSizeHints(t *testing.T) {
+	for id, minMB := range map[string]int{
+		"europe":      30000,
+		"germany":     4000,
+		"france":      4000,
+		"russia":      3500,
+		"austria":     700,
+		"slovenia":    300,
+		"new-zealand": 300,
+		"us-alaska":   100,
+	} {
+		if r, ok := RegionByID(id); !ok || r.SizeMB < minMB {
+			t.Errorf("%s: size hint %d MiB, want at least %d", id, r.SizeMB, minMB)
+		}
+	}
+	// Two former hints were many times too large.
+	for id, maxMB := range map[string]int{"russia": 20000, "china": 6000} {
+		if r, ok := RegionByID(id); !ok || r.SizeMB > maxMB {
+			t.Errorf("%s: size hint %d MiB, want at most %d", id, r.SizeMB, maxMB)
+		}
+	}
+	// An entry is at least as large as each of its parts.
+	pairs := 0
+	for _, r := range Regions {
+		if r.SizeMB <= 0 {
+			continue
+		}
+		id := r.Parent
+		for range Regions { // bounded: a parent cycle must not hang the test
+			p, ok := RegionByID(id)
+			if !ok {
+				break
+			}
+			if p.SizeMB > 0 {
+				pairs++
+				if p.SizeMB < r.SizeMB {
+					t.Errorf("%s (%d MiB) is larger than %s (%d MiB), which contains it", r.ID, r.SizeMB, p.ID, p.SizeMB)
+				}
+			}
+			id = p.Parent
+		}
+	}
+	if pairs < 40 {
+		t.Fatalf("compared %d pairs", pairs)
 	}
 }
 

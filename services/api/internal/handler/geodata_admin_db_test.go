@@ -299,7 +299,7 @@ func TestGeodataAPI_CreateArea(t *testing.T) {
 func TestGeodataAPI_CatalogMarksInstalledAreas(t *testing.T) {
 	e := newGeoTestEnv(t)
 	e.create("liechtenstein", "osm_data")
-	e.exec(`UPDATE geo_sources SET size_bytes = 3 * 1048576 + 1 WHERE id = 'liechtenstein'`)
+	e.exec(`UPDATE geo_sources SET size_bytes = 6 * 1048576 + 1 WHERE id = 'liechtenstein'`)
 
 	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/catalog", "")
 	e.expect(rr, http.StatusOK, "")
@@ -310,7 +310,7 @@ func TestGeodataAPI_CatalogMarksInstalledAreas(t *testing.T) {
 	for _, c := range entries {
 		switch c.ID {
 		case "liechtenstein":
-			if !c.Installed || c.SizeMB != 4 || c.Continent == "" || c.BBox.MaxLon <= c.BBox.MinLon {
+			if !c.Installed || c.SizeMB != 7 || c.Continent == "" || c.BBox.MaxLon <= c.BBox.MinLon {
 				t.Errorf("liechtenstein = %+v", c)
 			}
 		case "austria":
