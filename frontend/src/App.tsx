@@ -20,6 +20,7 @@ import { syncGpxHandoffLocation } from '@/lib/gpx/handoff'
 import { ToastContainer } from '@/components/Toast'
 import { ModalContainer } from '@/components/Modal'
 import { isLicensesPath, LICENSES_PATH } from '@/lib/publicPaths'
+import { MapActivityRoutes } from '@/pages/map/tourSearch/MapActivityRoutes'
 import PublicLayout from '@/components/auth/PublicLayout'
 
 // Lazy-loaded pages (route-based code splitting)
@@ -239,9 +240,11 @@ export default function App() {
                             <Route path="activities/compare" element={<ActivityComparisonPage />} />
                             <Route path="activities/group/:groupId" element={<RecordingGroupPage />} />
                             <Route path="fusion" element={<FusionPage />} />
-                            <Route path="activities/:id" element={<ActivityDetailPage />} />
+                            <Route element={<MapActivityRoutes />}>
+                              <Route path="activities/:id" element={<ActivityDetailPage />} />
+                              <Route path="map" element={<MapPage />} />
+                            </Route>
                             <Route path="activities/:id/edit" element={<ActivityEditorPage />} />
-                            <Route path="map" element={<MapPage />} />
                             <Route path="calendar" element={<CalendarPage />} />
                             <Route path="health" element={<Navigate to="/analytics/health" replace />} />
                             <Route path="analytics" element={<AnalyticsPage />}>

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { mapLayerId } from '@/lib/mapLayerSource'
@@ -16,6 +16,7 @@ import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import type { LayerPanelState } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type * as maplibregl from '@/lib/maplibre'
+import { mapEntry } from './mapEntry'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { TimeProgress } from './drawOverlays'
@@ -40,7 +41,6 @@ export interface OverlayTimesState extends TimeProgress {
 }
 
 export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
-  const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
   const { data: caps } = useCapabilities()
@@ -135,13 +135,12 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     [previewUserLayer],
   )
 
-  // location.state: activateSegmentsOverlay — for example from SegmentsPage
+  // The shared entry is cleared after both consumers read it.
+  const handledEntry = useRef(false)
   useEffect(() => {
-    if (location.state?.activateSegmentsOverlay) {
-      updateOverlay('showSegmentsOverlay', true)
-      // Clear state so back-navigation does not activate it again.
-      navigate(location.pathname, { replace: true, state: null })
-    }
+    if (handledEntry.current) return
+    handledEntry.current = true
+    if (mapEntry(location).segments) updateOverlay('showSegmentsOverlay', true)
   }, [])
   // Overlays of the instance.
   const sysOverlaysForPicker = overlayLayers.filter(l => !isOwnMapLayer(l))

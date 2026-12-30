@@ -1,10 +1,10 @@
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from 'react'
 import { useIsMutating } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useLocation } from 'react-router-dom'
 import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlannerMap'
 import { getRoute, type PlannedRoute, type RouteSuggestion, type RouteSuggestionResponse } from '@/api/routes'
 import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
+import { useIsMounted } from '@/hooks/useIsMounted'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
@@ -18,6 +18,7 @@ import { authSession } from '@/lib/authSession'
 import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
+import { useMapEntry } from './mapEntry'
 import type { MapRef } from './mapRef'
 import { useOriginalProtection } from './useOriginalProtection'
 import { usePlannerUndo } from './usePlannerUndo'
@@ -39,14 +40,8 @@ export function useMapPlanner(
   }, [paused])
 
   const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)
-  const navigate = useNavigate()
-  const location = useLocation()
-  // Activated via toolbar button or URL param ?planner=1 (e.g. from RoutesPage)
-  const searchParams = new URLSearchParams(location.search)
-  const editRouteIDFromURL = searchParams.get('edit_route_id')?.trim() ?? ''
-  const [plannerActive, setPlannerActive] = useState(
-    () => searchParams.get('planner') === '1' || editRouteIDFromURL !== '',
-  )
+  const entry = useMapEntry()
+  const [plannerActive, setPlannerActive] = useState(entry.planner)
   // Only the dialog that requested a comparison may show it and move the camera.
   const [suggestionDialog, setSuggestionDialog] = useState<symbol | null>(null)
   const currentDialog = useRef<symbol | null>(null)
@@ -94,62 +89,41 @@ export function useMapPlanner(
   const plannerAvailable = featureAvailable(planner.capabilities, 'routing')
   const badRouterAvailable = featureAvailable(planner.capabilities, 'badrouter')
   const routeSuggestionAvailable = featureAvailable(planner.capabilities, 'route_suggestion')
-  // Clear URL params after reading them (avoid re-activating on back-navigation)
+  // Effects reconnect when returning from an activity. Only the original
+  // entry may import a route or change the panel's initial visibility.
+  const mounted = useIsMounted()
+  const handledEntry = useRef(false)
   useEffect(() => {
-    if (searchParams.get('planner') === '1' || searchParams.get('edit_route_id')) {
-      navigate('/map', { replace: true })
-    }
-  }, [])
-
-  // Auto-open planner panel when routing becomes available
-  useEffect(() => {
-    if (plannerActive) setPlannerPanelOpen(true)
-  }, [plannerActive])
-  // Load route planner state from navigation state (mount-only: reads initial location.state, then clears it)
-  // Handles both editRouteId (from RoutesPage edit button) and plannerRouteDraft (from ActivityDetailPage).
-  // Both paths are independent — if somehow both are present, both run before the single navigate clears state.
-  useEffect(() => {
-    const state = location.state as { editRouteId?: string; plannerRouteDraft?: PlannedRoute } | null
-    const editRouteId = state?.editRouteId || editRouteIDFromURL
-    let didActivate = false
-
+    if (handledEntry.current) return
+    handledEntry.current = true
+    const { editRouteId, draft } = entry
     if (editRouteId) {
-      setPlannerActive(true)
-      didActivate = true
       const request = Symbol()
       awaitsRoute.current = request
       setLoadingRoute(true)
       getRoute(editRouteId)
         .then(route => {
-          if (awaitsRoute.current !== request) return
+          if (!mounted.current || awaitsRoute.current !== request) return
           planner.loadRoute(route)
           setFitPending(true)
         })
         .catch(() => {
-          if (awaitsRoute.current === request) addToast({ type: 'error', title: t('map.routeLoadFailed'), duration: 0 })
+          if (mounted.current && awaitsRoute.current === request)
+            addToast({ type: 'error', title: t('map.routeLoadFailed'), duration: 0 })
         })
         .finally(() => {
-          if (awaitsRoute.current !== request) return
+          if (!mounted.current || awaitsRoute.current !== request) return
           awaitsRoute.current = null
           setLoadingRoute(false)
         })
     }
 
-    const draft = state?.plannerRouteDraft
-    if (draft && draft.waypoints.length >= 2 && draft.segments.length > 0) {
-      setPlannerActive(true)
-      didActivate = true
+    if (draft) {
       planner.loadRouteDraft(draft)
       setFitPending(true)
     }
 
-    if (didActivate) {
-      // Clear location state so back-navigation doesn't re-trigger loading
-      navigate('/map', { replace: true, state: null })
-    }
-    return () => {
-      awaitsRoute.current = null
-    }
+    if (entry.planner) setPlannerPanelOpen(true)
   }, [])
 
   const { editSession } = planner
