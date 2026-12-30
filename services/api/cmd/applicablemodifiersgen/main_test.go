@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -13,13 +12,9 @@ func TestCheckFileReportsDiffForStaleGeneratedOutput(t *testing.T) {
 		t.Fatalf("write stale file: %v", err)
 	}
 	err := checkFile(path, []byte("package new\n"))
-	if err == nil {
-		t.Fatal("nil for stale output")
-	}
-	for _, want := range []string{"is stale", "+package new", "-package old"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("missing %q in error: %v", want, err)
-		}
+	want := path + " is stale; run applicablemodifiersgen to regenerate\n--- " + path + "\n+++ expected\n@@\n-package old\n+package new"
+	if err == nil || err.Error() != want {
+		t.Fatalf("checkFile error = %v, want %q", err, want)
 	}
 }
 

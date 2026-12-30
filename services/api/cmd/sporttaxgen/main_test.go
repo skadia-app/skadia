@@ -10,30 +10,20 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/applicablemodifiers"
+	"github.com/skadia-app/skadia/services/api/internal/codegen"
 	"github.com/skadia-app/skadia/services/api/internal/sporttaxgen"
 )
 
-func TestCheckFileReportsDiffForStaleGeneratedOutput(t *testing.T) {
+func TestCheckGeneratedFileReportsDiffForStaleGeneratedOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "generated.go")
 	if err := os.WriteFile(path, []byte("package old\n"), 0o644); err != nil {
 		t.Fatalf("write generated fixture: %v", err)
 	}
 
-	err := checkFile(path, []byte("package new\n"))
-	if err == nil {
-		t.Fatal("checkFile returned nil for stale output")
-	}
-	message := err.Error()
-	for _, want := range []string{
-		"is stale",
-		"--- " + path,
-		"+++ expected",
-		"-package old",
-		"+package new",
-	} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("checkFile error missing %q:\n%s", want, message)
-		}
+	err := checkGeneratedFiles([]codegen.Output{{Path: path, Want: []byte("package new\n")}})
+	want := "generated files are stale:\n\n" + path + " is stale; run scripts/generate-sport-taxonomy.sh\n--- " + path + "\n+++ expected\n@@\n-package old\n+package new"
+	if err == nil || err.Error() != want {
+		t.Fatalf("checkGeneratedFiles error = %v, want %q", err, want)
 	}
 }
 
@@ -48,9 +38,9 @@ func TestCheckGeneratedFilesReportsEveryStaleFile(t *testing.T) {
 		t.Fatalf("write second fixture: %v", err)
 	}
 
-	err := checkGeneratedFiles([]generatedOutput{
-		{path: first, want: []byte("new first\n")},
-		{path: second, want: []byte("new second\n")},
+	err := checkGeneratedFiles([]codegen.Output{
+		{Path: first, Want: []byte("new first\n")},
+		{Path: second, Want: []byte("new second\n")},
 	})
 	if err == nil {
 		t.Fatal("checkGeneratedFiles returned nil for stale outputs")
