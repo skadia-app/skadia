@@ -3,12 +3,17 @@ package database
 import (
 	"bytes"
 	"errors"
-	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func TestWorkshopGuardHistory(t *testing.T) {
@@ -183,5 +188,75 @@ func TestWorkshopPreviewOnReadOnlyAccount(t *testing.T) {
 	}
 	if err := db.withWorkshopPreview(reader, owner, plan); err != nil {
 		t.Fatalf("existing account: %v", err)
+	}
+}
+
+// A transaction of the assistant publishes a time zone and leaves the
+// revision to the database. A history with another takeover time is not
+// the assistant's to publish.
+func TestAgentAdvancesWorkshopAccount(t *testing.T) {
+	setup, owner := activitiesParentTestDB(t)
+	ctx := t.Context()
+	at := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	if _, err := setup.Pool.Exec(ctx, `INSERT INTO workshop_accounts (user_id, taken_over_at, zone) VALUES ($1, $2, 'UTC')
+        ON CONFLICT (user_id) DO UPDATE SET taken_over_at=EXCLUDED.taken_over_at, zone=EXCLUDED.zone`, owner, at); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (revision, zone string) {
+		t.Helper()
+		if err := setup.Pool.QueryRow(ctx, `SELECT revision::text, zone FROM workshop_accounts WHERE user_id=$1`, owner).Scan(&revision, &zone); err != nil {
+			t.Fatal(err)
+		}
+		return revision, zone
+	}
+	start, _ := stored()
+	advance := func(mode dbaccount.Mode, agent bool, p workshop.Projection) (revision string, err error) {
+		t.Helper()
+		pool, _ := strict.OpenProbe(t, mode, nil)
+		scope := dbaccount.As(ctx, owner)
+		if agent {
+			scope = dbaccount.AsAgent(scope)
+		}
+		err = pgx.BeginFunc(scope, pool, func(tx pgx.Tx) (err error) {
+			revision, err = advanceWorkshopAccount(scope, tx, owner, p)
+			return err
+		})
+		return revision, err
+	}
+	next := func(revision string) string {
+		n, err := strconv.ParseInt(revision, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strconv.FormatInt(n+1, 10)
+	}
+	taken := &workshop.Takeover{At: at}
+	got, err := advance(dbaccount.Strict, true, workshop.Projection{Legacy: taken, Zone: "Europe/Zurich"})
+	if revision, zone := stored(); err != nil || got != next(start) || revision != got || zone != "Europe/Zurich" {
+		t.Fatalf("assistant: returned %q, stored %q in %q after %q: %v", got, revision, zone, start, err)
+	}
+	// The same zone again still marks a new history.
+	if again, err := advance(dbaccount.Strict, true, workshop.Projection{Legacy: taken}); err != nil || again != next(got) {
+		t.Fatalf("assistant, no zone: %q after %q: %v", again, got, err)
+	}
+	start, _ = stored()
+	for name, p := range map[string]workshop.Projection{
+		"no takeover":    {Zone: "UTC"},
+		"other takeover": {Legacy: &workshop.Takeover{At: at.Add(time.Hour)}, Zone: "UTC"},
+	} {
+		if _, err := advance(dbaccount.Strict, true, p); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("assistant, %s: %v", name, err)
+		}
+	}
+	if revision, zone := stored(); revision != start || zone != "Europe/Zurich" {
+		t.Fatalf("a refused history changed the account: %q in %q", revision, zone)
+	}
+	// Every other writer keeps the statement that sets all three fields.
+	for _, mode := range []dbaccount.Mode{dbaccount.Off, dbaccount.Strict} {
+		got, err := advance(mode, mode == dbaccount.Off, workshop.Projection{Legacy: taken, Zone: "UTC"})
+		if revision, _ := stored(); err != nil || got != next(start) || revision != got {
+			t.Fatalf("mode %d: returned %q, stored %q after %q: %v", mode, got, revision, start, err)
+		}
+		start = got
 	}
 }
