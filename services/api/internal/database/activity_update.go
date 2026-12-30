@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -369,7 +370,10 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 		}
 	}
 	if clearSportConflict {
-		if _, err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+		if _, err := dbaccount.FollowUp(ctx, tx, func(ctx context.Context) error {
+			_, err := resolveImportQueueByActivity(ctx, tx, userID, id)
+			return err
+		}); err != nil {
 			return nil, fmt.Errorf("update activity metadata: resolve sport conflict queue: %w", err)
 		}
 	}

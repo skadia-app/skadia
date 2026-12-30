@@ -112,8 +112,16 @@ func advanceWorkshopAccount(ctx context.Context, tx pgx.Tx, owner string, p work
 	if p.Legacy != nil {
 		takenOver = &p.Legacy.At
 	}
-	err = tx.QueryRow(ctx, `UPDATE workshop_accounts SET zone=coalesce(nullif($2,''),zone), taken_over_at=$3, revision=revision+1
+	if dbaccount.AgentBound(tx) {
+		// A statement of the assistant names the time zone only. The
+		// database raises the revision, and the takeover time has to be
+		// the stored one already.
+		err = tx.QueryRow(ctx, `UPDATE workshop_accounts SET zone=coalesce(nullif($2,''),zone)
+ WHERE user_id=$1 AND taken_over_at IS NOT DISTINCT FROM $3 RETURNING revision::text`, owner, p.Zone, takenOver).Scan(&revision)
+	} else {
+		err = tx.QueryRow(ctx, `UPDATE workshop_accounts SET zone=coalesce(nullif($2,''),zone), taken_over_at=$3, revision=revision+1
  WHERE user_id=$1 RETURNING revision::text`, owner, p.Zone, takenOver).Scan(&revision)
+	}
 	if err != nil {
 		return "", fmt.Errorf("advance workshop account: %w", err)
 	}

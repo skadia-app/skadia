@@ -20,6 +20,7 @@ internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
 internal/agent/tools/actions.go *ExecutionEnvelope.executeConfirmedAuditRow:InAgent
 internal/agent/tools/actions.go savedActions.start:SavedWork
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
+internal/database/activity_update.go *DB.UpdateActivityMetadataTx:dbaccount.FollowUp
 internal/database/country_boundary_index.go *DB.runCountryIndexRefresh:MapPool
 internal/database/database.go *DB.OpenReadonly:InstallReadonly
 internal/database/database.go *DB.OpenReadonly:dbaccount.FreeSQL
@@ -31,6 +32,7 @@ internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
+internal/database/value_totals_reapply.go watchValueCheckInputsOfTx:dbaccount.FollowUp
 internal/handler/dem_import.go *Handler.runDEMImportJob:dbaccount.MapStructure
 internal/handler/job_reporter.go *Handler.mapJobReporter:MapPool
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy

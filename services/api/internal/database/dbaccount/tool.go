@@ -39,11 +39,79 @@ func (s *Switch) InAgent(ctx context.Context, tx pgx.Tx, fn func(context.Context
 	if s.off() {
 		return fn(AsAgent(ctx))
 	}
-	if state.reader || !state.current.ordinaryAccount() || wanted(ctx) != state.current {
+	if state.reader || !state.current.ordinaryAccount() || wanted(ctx) != state.current || state.lent != nil {
 		s.report("invalid transaction identity")
 		return ErrInvalid
 	}
-	return state.runPart(ctx, tx, AsAgent(ctx), fn)
+	part := &agentPart{tx: tx}
+	state.lent = part
+	defer func() { state.lent = nil }()
+	return state.runPart(ctx, tx, AsAgent(ctx), fn, part.finish)
+}
+
+// agentPart is the part of a transaction that InAgent lends to the agent,
+// with the work that waits for the account to get its rights back.
+type agentPart struct {
+	tx    pgx.Tx
+	later []func(context.Context) error
+}
+
+func (p *agentPart) finish(ctx context.Context) error {
+	for len(p.later) > 0 {
+		fn := p.later[0]
+		p.later = p.later[1:]
+		if err := fn(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// boundSession is the session of tx while binding is switched on.
+func boundSession(tx interface{ Conn() *pgx.Conn }) *session {
+	if st := sessionOf(tx.Conn()); st != nil && !st.policy.off() {
+		return st
+	}
+	return nil
+}
+
+// asAgent reports whether the statements of the session run for the agent.
+func (st *session) asAgent() bool { return st != nil && st.current.base == roleAgent }
+
+// AgentBound reports whether the statements of tx run for the agent: in a
+// part lent by InAgent, or in a transaction that the agent began itself.
+func AgentBound(tx interface{ Conn() *pgx.Conn }) bool {
+	return boundSession(tx).asAgent()
+}
+
+// FollowUp runs work that belongs to a change and is done for the account,
+// such as queueing a recomputation. In a part lent by InAgent it waits
+// until that part has ended, then runs in the same transaction in the
+// order of the calls; an error undoes the whole part. Without binding and
+// in a transaction of the account it runs at once. fn must use the context
+// it gets.
+//
+// The result reports whether fn waits. A transaction that the agent began
+// itself has no later part of the account, and a transaction nested in the
+// lent part could be rolled back alone: both are refused.
+func FollowUp(ctx context.Context, tx pgx.Tx, fn func(context.Context) error) (bool, error) {
+	st := boundSession(tx)
+	if st == nil {
+		return false, fn(ctx)
+	}
+	if part := st.lent; part != nil {
+		if part.tx != tx {
+			st.policy.report("nested follow-up work")
+			return false, ErrInvalid
+		}
+		part.later = append(part.later, fn)
+		return true, nil
+	}
+	if st.asAgent() {
+		st.policy.report("follow-up work without account")
+		return false, ErrInvalid
+	}
+	return false, fn(ctx)
 }
 
 // SavedWork starts independent account work after a confirmed write commits.

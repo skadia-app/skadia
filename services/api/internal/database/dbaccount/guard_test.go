@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,6 +25,23 @@ var sessionSchema = regexp.MustCompile(`(?i)\bset\s+(?:(?:local|session)\s+)?sch
 var tempSQL = regexp.MustCompile(`(?i)\bcreate\s+temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?([^\s(;]*)[^;]*`)
 var dropOnCommit = regexp.MustCompile(`(?i)\bon\s+commit\s+drop\b`)
 var chunkSQL = regexp.MustCompile(`(?i)\b(?:_timescaledb_internal|_hyper_|_compressed_hypertable_|compress_hyper_)`)
+
+// purposes are the names of the declared purposes.
+var purposes = sync.OnceValue(func() map[string]bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "identity.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		panic(err)
+	}
+	names := map[string]bool{}
+	for n := range ast.Preorder(file) {
+		if spec, ok := n.(*ast.ValueSpec); ok && spec.Type != nil && types.ExprString(spec.Type) == "Purpose" {
+			for _, name := range spec.Names {
+				names[name.Name] = true
+			}
+		}
+	}
+	return names
+})
 
 func sourceUses(path string, src []byte) (string, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
@@ -50,6 +68,7 @@ func sourceUses(path string, src []byte) (string, error) {
 		}
 		packages[alias] = name
 	}
+	tool := strings.HasPrefix(path, "internal/agent/tools/")
 	var uses []string
 	for _, decl := range file.Decls {
 		owner := "global"
@@ -78,6 +97,10 @@ func sourceUses(path string, src []byte) (string, error) {
 					add(e.Sel.Name)
 				case "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
 					add(e.Sel.Name)
+				case "InSystem":
+					if tool {
+						add("purpose:InSystem")
+					}
 				}
 				if x, ok := e.X.(*ast.Ident); ok {
 					op := packages[x.Name] + "." + e.Sel.Name
@@ -85,8 +108,15 @@ func sourceUses(path string, src []byte) (string, error) {
 					case "pgxpool.New", "pgxpool.NewWithConfig", "stdlib.OpenDB", "stdlib.OpenDBFromPool",
 						"pgx.Connect", "pgx.ConnectConfig", "pgx.ConnectWithOptions",
 						"pgconn.Connect", "pgconn.ConnectConfig", "pgconn.ConnectWithOptions", "sql.Open", "sql.OpenDB",
-						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup":
+						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup",
+						"dbaccount.FollowUp":
 						add(op)
+					}
+					// A tool works with the rights of its account. One that
+					// switches to a purpose, or names one to pass it on, is
+					// listed by caller. Shared code outside is not.
+					if tool && packages[x.Name] == "dbaccount" && (e.Sel.Name == "System" || e.Sel.Name == "Purpose" || purposes()[e.Sel.Name]) {
+						add("purpose:" + e.Sel.Name)
 					}
 				}
 			case *ast.BasicLit:
@@ -200,5 +230,36 @@ func extra(){ _=s.InAgent; s.SavedWork(ctx); _=d.BeginAuditSlot }`))
 	if _, err := sourceUses("extra.go", []byte(`package tools
 func extra(){ d.BeginAuditSlot(); d.BeginAuditSlot() }`)); err == nil {
 		t.Fatal("duplicate audit opener")
+	}
+	// Work that waits for the account's rights is listed by caller.
+	got, err = sourceUses("extra.go", []byte(`package database
+import "github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+func extra(){ _, _ = dbaccount.FollowUp(ctx, tx, nil) }`))
+	if err != nil || got != "extra:dbaccount.FollowUp" {
+		t.Fatalf("untracked follow-up work: %q, %v", got, err)
+	}
+}
+
+func TestToolPurposeUses(t *testing.T) {
+	if !purposes()["Jobs"] || !purposes()["Common"] || len(purposes()) < 11 {
+		t.Fatalf("declared purposes: %v", purposes())
+	}
+	src := []byte(`package tools
+import "github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+func direct(){ _ = dbaccount.System(ctx, dbaccount.Common) }
+func part(){ _ = s.InSystem(ctx, tx, p, nil); _ = dbaccount.InSystem(ctx, tx, p, nil) }
+func passed(){ helper(dbaccount.Jobs); helper(dbaccount.Purpose(name)) }
+func ordinary(){ _ = dbaccount.AsReadOnly(ctx); _ = dbaccount.SetAccount(ctx, tx, id) }`)
+	got, err := sourceUses("internal/agent/tools/extra.go", src)
+	if err != nil || got != `direct:purpose:Common
+direct:purpose:System
+part:purpose:InSystem
+passed:purpose:Jobs
+passed:purpose:Purpose` {
+		t.Fatalf("untracked purpose in a tool: %q, %v", got, err)
+	}
+	// Shared code outside the tools switches as before.
+	if got, err = sourceUses("internal/agent/extra.go", src); err != nil || got != "" {
+		t.Fatalf("shared code: %q, %v", got, err)
 	}
 }
