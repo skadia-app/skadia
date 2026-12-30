@@ -38,6 +38,23 @@ func (p matchedPoint) onWay() bool {
 	return p.DistM != nil && *p.DistM <= surfaceMatchToleranceM
 }
 
+// classify sets the surface and the way-type class of a point from its way
+// match: "offroad" for both when no way lies within the tolerance, else the
+// tags of the way, "unknown" where it has none.
+func (p *matchedPoint) classify() {
+	if !p.onWay() {
+		p.SurfaceClass, p.HighwayClass = "offroad", "offroad"
+		return
+	}
+	p.SurfaceClass, p.HighwayClass = "unknown", "unknown"
+	if p.Surface != nil {
+		p.SurfaceClass = *p.Surface
+	}
+	if p.Highway != nil {
+		p.HighwayClass = *p.Highway
+	}
+}
+
 type SurfaceBreakdown struct {
 	Type       string                `json:"type"`
 	LengthM    float64               `json:"length_m"`
@@ -92,26 +109,7 @@ func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([
 			return nil, fmt.Errorf("surfaces_sql: scan: %w", err)
 		}
 
-		// Classify each point based on match distance and available tags.
-		if !p.onWay() {
-			p.SurfaceClass = "offroad"
-			p.HighwayClass = "offroad"
-		} else if p.Surface == nil {
-			p.SurfaceClass = "unknown"
-			if p.Highway != nil {
-				p.HighwayClass = *p.Highway
-			} else {
-				p.HighwayClass = "unknown"
-			}
-		} else {
-			p.SurfaceClass = *p.Surface
-			if p.Highway != nil {
-				p.HighwayClass = *p.Highway
-			} else {
-				p.HighwayClass = "unknown"
-			}
-		}
-
+		p.classify()
 		points = append(points, p)
 	}
 	if err := rows.Err(); err != nil {

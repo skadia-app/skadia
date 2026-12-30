@@ -177,75 +177,26 @@ func TestAggregateByField_SortedDescending(t *testing.T) {
 
 // --- Classification logic tests ---
 
-// TestClassification_UnknownSurface verifies the classification logic inline:
-// DistM within tolerance, Surface nil, Highway set → SurfaceClass="unknown", HighwayClass=highway value.
-func TestClassification_UnknownSurface(t *testing.T) {
-	p := matchedPoint{
-		Idx:     0,
-		DistM:   new(10.0),
-		Surface: nil,
-		Highway: new("track"),
-	}
-
-	// Reproduce the SQL surface classification block.
-	if p.DistM == nil || *p.DistM > surfaceMatchToleranceM {
-		p.SurfaceClass = "offroad"
-		p.HighwayClass = "offroad"
-	} else if p.Surface == nil {
-		p.SurfaceClass = "unknown"
-		if p.Highway != nil {
-			p.HighwayClass = *p.Highway
-		} else {
-			p.HighwayClass = "offroad"
+// A point takes its classes from the way within the tolerance: the tags of
+// the way, "unknown" for a tag the way lacks, and "offroad" without such a way.
+func TestMatchedPointClassify(t *testing.T) {
+	for name, tc := range map[string]struct {
+		distM            *float64
+		surface, highway *string
+		wantSurface      string
+		wantHighway      string
+	}{
+		"no way found":                 {nil, new("gravel"), new("track"), "offroad", "offroad"},
+		"way beyond the tolerance":     {new(surfaceMatchToleranceM + 0.1), new("gravel"), new("track"), "offroad", "offroad"},
+		"way at the tolerance":         {new(surfaceMatchToleranceM), new("gravel"), new("track"), "gravel", "track"},
+		"way without surface":          {new(10.0), nil, new("track"), "unknown", "track"},
+		"way without way type":         {new(10.0), new("gravel"), nil, "gravel", "unknown"},
+		"way without surface and type": {new(10.0), nil, nil, "unknown", "unknown"},
+	} {
+		p := matchedPoint{DistM: tc.distM, Surface: tc.surface, Highway: tc.highway}
+		p.classify()
+		if p.SurfaceClass != tc.wantSurface || p.HighwayClass != tc.wantHighway {
+			t.Errorf("%s: classes = %q and %q, want %q and %q", name, p.SurfaceClass, p.HighwayClass, tc.wantSurface, tc.wantHighway)
 		}
-	} else {
-		p.SurfaceClass = *p.Surface
-		if p.Highway != nil {
-			p.HighwayClass = *p.Highway
-		} else {
-			p.HighwayClass = "unknown"
-		}
-	}
-
-	if p.SurfaceClass != "unknown" {
-		t.Errorf("SurfaceClass = %q, want \"unknown\"", p.SurfaceClass)
-	}
-	if p.HighwayClass != "track" {
-		t.Errorf("HighwayClass = %q, want \"track\"", p.HighwayClass)
-	}
-}
-
-// TestClassification_Offroad verifies that a nil DistM → offroad classification.
-func TestClassification_Offroad(t *testing.T) {
-	p := matchedPoint{
-		Idx:   0,
-		DistM: nil,
-	}
-
-	// Reproduce the SQL surface classification block.
-	if p.DistM == nil || *p.DistM > surfaceMatchToleranceM {
-		p.SurfaceClass = "offroad"
-		p.HighwayClass = "offroad"
-	} else if p.Surface == nil {
-		p.SurfaceClass = "unknown"
-		if p.Highway != nil {
-			p.HighwayClass = *p.Highway
-		} else {
-			p.HighwayClass = "offroad"
-		}
-	} else {
-		p.SurfaceClass = *p.Surface
-		if p.Highway != nil {
-			p.HighwayClass = *p.Highway
-		} else {
-			p.HighwayClass = "unknown"
-		}
-	}
-
-	if p.SurfaceClass != "offroad" {
-		t.Errorf("SurfaceClass = %q, want \"offroad\"", p.SurfaceClass)
-	}
-	if p.HighwayClass != "offroad" {
-		t.Errorf("HighwayClass = %q, want \"offroad\"", p.HighwayClass)
 	}
 }
