@@ -63,6 +63,29 @@ func (f recordingFixture) overview(limit, offset int) RecordingGroupPage {
 	return page
 }
 
+func TestRecordingGroupWithoutPrimary(t *testing.T) {
+	f := newRecordingFixture(t)
+	ids := []string{f.activity(1), f.activity(2)}
+	// Read before the deferred primary selection runs.
+	ctx := t.Context()
+	tx, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	g, err := createRecordingGroupTx(ctx, tx, f.user, ids, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := recordingGroupsTx(ctx, tx, f.user, &g, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].PrimaryActivityID != nil || len(groups[0].Members) != 2 || groups[0].Members[0].IsPrimary || groups[0].Members[1].IsPrimary {
+		t.Fatalf("group without a primary: %+v", groups)
+	}
+}
+
 func TestRecordingGroupOverviewPagesAndComparisons(t *testing.T) {
 	f := newRecordingFixture(t)
 	a, b, c := f.activity(5), f.activity(1), f.activity(3)

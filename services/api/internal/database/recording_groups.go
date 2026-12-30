@@ -319,7 +319,7 @@ func recordingMemberColumns() string {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	return `rgm.activity_id, rgm.is_fused,
 		` + fusionSourceCountSQL + ` AS fusion_source_count,
-		(rg.primary_activity_id = rgm.activity_id) AS is_primary,
+		rgm.activity_id IS NOT DISTINCT FROM rg.primary_activity_id AS is_primary,
 		a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
 		a.timezone, a.sport_type, a.sub_type,
 		a.is_electric, a.is_indoor, a.is_virtual,
