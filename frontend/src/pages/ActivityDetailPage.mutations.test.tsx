@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ComponentProps, ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,8 +9,11 @@ import type { Activity } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
 import { valueCheckQueryKey } from '@/lib/valueCheckQueryKeys'
 import { ToastProvider } from '@/lib/toast'
+import { ToastContainer } from '@/components/Toast'
 
 const activityDetailMocks = vi.hoisted(() => ({
+  chartProps: vi.fn(),
+  mapProps: vi.fn(),
   toggleResolved: vi.fn(),
   toggleRejected: vi.fn(),
   capabilities: {
@@ -94,24 +97,49 @@ vi.mock('@/components/LiftSection', async () => {
 vi.mock('@/components/lift/LiftReviewModal', () => ({ default: () => null }))
 vi.mock('@/components/ActivityLocationTagSection', () => ({ default: () => null }))
 vi.mock('@/components/ActivityCharts', () => ({
-  default: ({ activityId, highlightRange }: { activityId: string; highlightRange: unknown }) => (
-    <output>
-      {activityId}-{highlightRange ? 'highlighted' : 'clear'}
-    </output>
-  ),
+  default: (props: ComponentProps<typeof import('@/components/ActivityCharts').default>) => {
+    activityDetailMocks.chartProps(props)
+    return (
+      <>
+        <output>
+          {props.activityId}-{props.highlightRange ? 'highlighted' : 'clear'}
+        </output>
+        <button onClick={() => props.onSpeedModeChange?.('pace')}>pace mode</button>
+        <button onClick={() => props.onSpeedModeChange?.('speed')}>speed mode</button>
+        <button onClick={() => props.onHover?.(0)}>hover chart</button>
+      </>
+    )
+  },
 }))
 vi.mock('@/components/MapFullscreen', () => ({ default: () => null }))
 vi.mock('@/components/WeatherBadge', () => ({ default: () => null }))
 vi.mock('@/components/GeoTagsList', () => ({ default: () => null }))
 vi.mock('@/components/ActivityPhotoSection', () => ({ default: () => null }))
 vi.mock('@/components/LapTable', () => ({ default: () => null }))
-vi.mock('@/components/SplitTable', () => ({ default: () => null }))
-vi.mock('@/components/SwimLengthTable', () => ({ default: () => null }))
+vi.mock('@/components/SplitTable', () => ({
+  default: ({ sportType, subType }: ComponentProps<typeof import('@/components/SplitTable').default>) => (
+    <output data-testid="measurement-table">
+      splits:{sportType}:{subType ?? ''}
+    </output>
+  ),
+}))
+vi.mock('@/components/SwimLengthTable', () => ({
+  default: () => <output data-testid="measurement-table">lengths</output>,
+}))
 vi.mock('@/components/ClimbProChart', () => ({ default: () => null }))
 vi.mock('@/components/IntervalSection', () => ({ default: () => null }))
 vi.mock('@/components/StopsSection', () => ({ default: () => null }))
 vi.mock('@/components/SurfacesSection', () => ({ default: () => null }))
-vi.mock('@/components/EnrichmentStatusSection', () => ({ default: () => null }))
+vi.mock('@/components/EnrichmentStatusSection', () => ({
+  default: ({
+    hiddenModules,
+    onToggleModule,
+  }: ComponentProps<typeof import('@/components/EnrichmentStatusSection').default>) => (
+    <button onClick={() => onToggleModule('surfaces')}>
+      {hiddenModules.has('surfaces') ? 'show surfaces' : 'hide surfaces'}
+    </button>
+  ),
+}))
 vi.mock('@/components/ActivitySegments', () => ({ default: () => null }))
 vi.mock('@/components/DetectedLapsTable', () => ({ default: () => null }))
 vi.mock('@/components/analytics/RouteSimilarityCard', () => ({ default: () => null }))
@@ -138,7 +166,12 @@ vi.mock('@/components/activity/JumpSection', () => ({ JumpSection: () => null })
 vi.mock('@/components/activity/RadarSummary', () => ({ RadarSummary: () => null }))
 vi.mock('@/components/activity/RadarDensityChart', () => ({ RadarDensityChart: () => null }))
 vi.mock('@/components/activity/SensorList', () => ({ SensorList: () => null }))
-vi.mock('@/components/activity/TrackMap', () => ({ default: () => null }))
+vi.mock('@/components/activity/TrackMap', () => ({
+  default: (props: ComponentProps<typeof import('@/components/activity/TrackMap').default>) => {
+    activityDetailMocks.mapProps(props)
+    return null
+  },
+}))
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
 vi.mock('@/components/activity/ZoneDistributionChart', () => ({ default: () => null }))
 vi.mock('@/components/activity/HealthContextCards', () => ({ HealthContextCards: () => null }))
@@ -167,6 +200,7 @@ import {
   fetchDiveInfo,
   fetchChildActivities,
 } from '@/api/activities'
+import { uploadActivityPhoto } from '@/api/activityPhotos'
 import { fetchWorkout } from '@/api/workouts'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { getWeatherSettings } from '@/api/settings'
@@ -249,6 +283,7 @@ function wrapper(queryClient: QueryClient, id = 'act-1') {
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
+      <ToastContainer />
     </ToastProvider>
   )
 }
@@ -257,6 +292,7 @@ describe('ActivityDetailPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
     vi.clearAllMocks()
+    localStorage.clear()
     activityDetailMocks.capabilities = {
       features: {
         geo_poi_enrichment: { configured: true, available: true },
@@ -558,6 +594,202 @@ describe('ActivityDetailPage', () => {
 
     await waitFor(() => expect(mockUseActivityTrackSummary).toHaveBeenCalled())
     expect(screen.queryByText('track summary loading')).toBeNull()
+  })
+
+  it('retains chart hover and restores per-activity modules when switching cached recordings', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const ids = ['act-1', 'act-2']
+    client.setQueryData(['recording-group', 'group-1'], {
+      id: 'group-1',
+      user_id: 'user-1',
+      members: ids.map(activity_id => ({ activity_id, source_device: activity_id })),
+    })
+    for (const id of ids) {
+      client.setQueryData(['activity', id], { ...makeActivity(), id, has_gps: true, recording_group_id: 'group-1' })
+      client.setQueryData(['activity-streams', id], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
+    }
+    localStorage.setItem('skadia-hidden-modules-act-2', '["surfaces"]')
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    fireEvent.click(screen.getByRole('button', { name: 'pace mode' }))
+    expect(localStorage.getItem('skadia-speed-format:bike')).toBe('pace')
+    fireEvent.click(screen.getByRole('button', { name: 'hover chart' }))
+    expect(activityDetailMocks.mapProps.mock.lastCall?.[0].hoverIndex).toBe(0)
+    expect(screen.getByRole('button', { name: 'hide surfaces' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
+    expect(activityDetailMocks.mapProps.mock.lastCall?.[0].hoverIndex).toBe(0)
+    expect(activityDetailMocks.chartProps.mock.lastCall?.[0].speedMode).toBe('pace')
+    fireEvent.click(screen.getByRole('button', { name: 'show surfaces' }))
+    expect(localStorage.getItem('skadia-hidden-modules-act-2')).toBe('[]')
+    expect(localStorage.getItem('skadia-hidden-modules-act-1')).toBeNull()
+  })
+
+  it('refreshes speed mode for a sport edit of the same activity', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const activity = makeActivity()
+    client.setQueryData(['activity', 'act-1'], activity)
+    client.setQueryData(['activity-streams', 'act-1'], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
+    const bikeKey = 'skadia-speed-format:bike'
+    const footKey = 'skadia-speed-format:foot'
+    localStorage.setItem(bikeKey, 'pace')
+    localStorage.setItem(footKey, 'speed')
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    const chart = () => activityDetailMocks.chartProps.mock.lastCall?.[0]
+    const changeSport = async (sport_type: string) => {
+      act(() => {
+        client.setQueryData(['activity', 'act-1'], { ...activity, sport_type })
+      })
+      await waitFor(() => expect(chart()?.sportType).toBe(sport_type))
+    }
+    expect(chart()?.speedMode).toBe('pace')
+    await changeSport('running')
+    await waitFor(() => expect(chart()?.speedMode).toBe('speed'))
+    fireEvent.click(screen.getByRole('button', { name: 'pace mode' }))
+    expect(localStorage.getItem(footKey)).toBe('pace')
+    expect(localStorage.getItem(bikeKey)).toBe('pace')
+
+    await changeSport('cycling')
+    expect(chart()?.speedMode).toBe('pace')
+    fireEvent.click(screen.getByRole('button', { name: 'speed mode' }))
+    expect(localStorage.getItem(bikeKey)).toBe('speed')
+    expect(localStorage.getItem(footKey)).toBe('pace')
+
+    localStorage.removeItem(footKey)
+    await changeSport('running')
+    await waitFor(() => expect(chart()?.speedMode).toBe('pace'))
+    expect(localStorage.getItem(footKey)).toBeNull()
+  })
+
+  it('shows the photo overlay after a non-file drag and keeps it visible across nested file drags', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], makeActivity())
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    const label = i18n.t('activityDetail.dropPhotos')
+    const linkDrag = { types: ['text/plain', 'text/uri-list'] }
+    fireEvent.dragEnter(window, { dataTransfer: linkDrag })
+    fireEvent.dragLeave(window, { dataTransfer: linkDrag })
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+
+    const fileDrag = { types: ['Files'], files: [new File(['image'], 'example.jpg', { type: 'image/jpeg' })] }
+    const child = screen.getByRole('button', { name: 'toggle lift exclusion' })
+    fireEvent.dragEnter(window, { dataTransfer: fileDrag })
+    expect(screen.getByText(label)).toBeInTheDocument()
+    fireEvent.dragEnter(child, { dataTransfer: fileDrag })
+    fireEvent.dragLeave(child)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    fireEvent.dragLeave(window)
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+  })
+
+  it('uploads dropped photos once and clears the drop overlay after a nested handled drop', async () => {
+    vi.mocked(uploadActivityPhoto).mockResolvedValue({ status: 'duplicate' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], makeActivity())
+    const invalidated = vi.spyOn(client, 'invalidateQueries')
+    const { unmount } = render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    const image = new File(['image'], 'example.jpg', { type: 'image/jpeg' })
+    const dataTransfer = { types: ['Files'], files: [image] }
+    fireEvent.dragEnter(window, { dataTransfer })
+    expect(screen.getByText(i18n.t('activityDetail.dropPhotos'))).toBeInTheDocument()
+    fireEvent.drop(window, { dataTransfer })
+    expect(screen.queryByText(i18n.t('activityDetail.dropPhotos'))).not.toBeInTheDocument()
+    await waitFor(() => expect(uploadActivityPhoto).toHaveBeenCalledTimes(1))
+    expect(uploadActivityPhoto).toHaveBeenCalledWith('act-1', image)
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['activity-photos', 'act-1'] }))
+    expect(await screen.findByText(i18n.t('activityPhotos.toasts.duplicatesTitle', { count: 1 }))).toBeInTheDocument()
+
+    const child = screen.getByRole('button', { name: 'toggle lift exclusion' })
+    child.addEventListener('drop', event => event.stopPropagation(), { once: true })
+    fireEvent.dragEnter(window, { dataTransfer })
+    fireEvent.drop(child, { dataTransfer })
+    expect(screen.queryByText(i18n.t('activityDetail.dropPhotos'))).not.toBeInTheDocument()
+    expect(uploadActivityPhoto).toHaveBeenCalledTimes(1)
+    unmount()
+    fireEvent.drop(window, { dataTransfer })
+    expect(uploadActivityPhoto).toHaveBeenCalledTimes(1)
+  })
+
+  it('combines multisport streams in chronological order with distance offsets and transition markers', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], { ...makeActivity(), sport_type: 'multisport' })
+    const legs = [
+      { ...makeActivity(), id: 'bike', sport_type: 'cycling', started_at: '2026-01-01T10:05:00Z' },
+      { ...makeActivity(), id: 'empty', sport_type: 'transition', started_at: '2026-01-01T10:04:00Z' },
+      { ...makeActivity(), id: 'run', sport_type: 'running', started_at: '2026-01-01T10:00:00Z' },
+    ]
+    const bike = [{ time: '2026-01-01T10:05:00Z', distance_m: 50 }, { time: '2026-01-01T10:06:00Z' }]
+    const run = [
+      { time: '2026-01-01T10:00:00Z', distance_m: 0 },
+      { time: '2026-01-01T10:03:00Z', distance_m: 500 },
+    ]
+    client.setQueryData(['activity-children', 'act-1'], legs)
+    mockFetchActivityStreams.mockImplementation(async (id: string) => (id === 'bike' ? bike : id === 'run' ? run : []))
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    await waitFor(() => expect(activityDetailMocks.chartProps).toHaveBeenCalled())
+    expect(activityDetailMocks.chartProps.mock.lastCall?.[0]).toMatchObject({
+      streams: [...run, { ...bike[0], distance_m: 550 }, bike[1]],
+      splitMarkers: [{ elapsedMin: 5, distanceKm: 0.5, label: '🏃→🚴' }],
+      defaultXMode: 'time',
+    })
+    expect(bike[0].distance_m).toBe(50)
+    expect(client.getQueryData(['multisport-streams', 'act-1', ['bike', 'empty', 'run']])).toEqual([bike, [], run])
+  })
+
+  it('shows track summary water and settlement markers in distance order', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], { ...makeActivity(), has_gps: true })
+    client.setQueryData(['activity-streams', 'act-1'], [{ time: '2026-01-01T10:00:00Z', lat: 1, lng: 2 }])
+    const item = { id: 'a', name: 'Example', lat: 3, lng: 4, ele_m: 5, dist_m: 20, track_pos: null }
+    mockUseActivityTrackSummary.mockReturnValue({
+      isError: false,
+      isLoading: false,
+      data: {
+        waters: [{ ...item, kind: 'flowing' }],
+        settlements: [
+          { ...item, id: 'b', lat: null, lng: null, track_pos: 0, dist_m: 10 },
+          { ...item, id: 'c', lat: null, lng: null },
+        ],
+      },
+    })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    expect(activityDetailMocks.mapProps.mock.lastCall?.[0].highlightedPois).toEqual([
+      {
+        id: 'summary-settlement-b',
+        category: 'settlement',
+        name: 'Example',
+        lat: 1,
+        lng: 2,
+        trackPos: 0,
+        distM: 10,
+        eleM: 5,
+      },
+      {
+        id: 'summary-water-a',
+        category: 'flowing_water',
+        name: 'Example',
+        lat: 3,
+        lng: 4,
+        trackPos: null,
+        distM: 20,
+        eleM: 5,
+      },
+    ])
+  })
+
+  it.each([
+    ['rock_climbing', ['splits:rock_climbing:bouldering', 'lengths']],
+    ['swimming', ['lengths', 'splits:swimming:']],
+  ] as const)('preserves measurement table order and climbing subtype for %s', (sport_type, expected) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], {
+      ...makeActivity(),
+      sport_type,
+      sub_type: sport_type === 'rock_climbing' ? 'bouldering' : 'lap_swimming',
+    })
+    client.setQueryData(['activity-splits', 'act-1'], { splits: [{ id: 'split-1' }], summaries: [] })
+    client.setQueryData(['activity-lengths', 'act-1'], [{ id: 'length-1' }])
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    expect(screen.getAllByTestId('measurement-table').map(table => table.textContent)).toEqual(expected)
   })
 
   it('localizes the activity loading state in English', async () => {

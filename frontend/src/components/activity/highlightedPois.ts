@@ -37,12 +37,16 @@ export function resolveTrackSummaryPoiCoords(
   return null
 }
 
-function summitPoiFromItem(item: TrackSummaryGeoTagItem, gpsStreams: GpsStreamPoint[]): HighlightedPoi | null {
+export function trackSummaryPoiFromItem(
+  item: TrackSummaryGeoTagItem,
+  gpsStreams: GpsStreamPoint[],
+  id: string,
+  category: HighlightedPoiCategory,
+): HighlightedPoi | null {
   const coords = resolveTrackSummaryPoiCoords(item, gpsStreams)
   if (!coords) return null
-  const category = item.category === 'pass' ? 'pass' : 'summit'
   return {
-    id: `summary-${category}-${item.id}`,
+    id,
     category,
     name: item.name,
     lat: coords.lat,
@@ -51,6 +55,11 @@ function summitPoiFromItem(item: TrackSummaryGeoTagItem, gpsStreams: GpsStreamPo
     distM: item.dist_m,
     eleM: item.ele_m,
   }
+}
+
+function summitPoiFromItem(item: TrackSummaryGeoTagItem, gpsStreams: GpsStreamPoint[]): HighlightedPoi | null {
+  const category = item.category === 'pass' ? 'pass' : 'summit'
+  return trackSummaryPoiFromItem(item, gpsStreams, `summary-${category}-${item.id}`, category)
 }
 
 /** Summits and passes of a track summary, in summary order. */
