@@ -25,8 +25,9 @@ type LandscapeReader interface {
 type TrackSources struct {
 	// Graph reads the routing tiles; nil when the process has none loaded.
 	Graph routing.GraphReader
-	// Landscape reads the coverage layers; nil when the process has no
-	// coverage reader.
+	// Landscape reads the coverage layers for the forest and the
+	// protected-area share of the SQL fallback; nil when the process has no
+	// coverage reader. The graph path takes both from the tiles.
 	Landscape LandscapeReader
 }
 
@@ -65,7 +66,7 @@ func EnrichTrackAnalysis(
 		}
 	}
 
-	return enrichTrackAnalysisSQL(ctx, db, activityID, settings)
+	return enrichTrackAnalysisSQL(ctx, db, sources.Landscape, activityID, settings)
 }
 
 // lockActivityForTrackAnalysisTx takes a parent-row FOR NO KEY UPDATE lock on

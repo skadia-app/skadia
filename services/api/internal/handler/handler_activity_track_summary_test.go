@@ -60,8 +60,8 @@ func TestBuildTrackSummary_JSONShapeNullFields(t *testing.T) {
 	}
 }
 
-// A result of the SQL fallback has no forest or protected-area entry. Both
-// shares are then null, not zero.
+// A result of the SQL fallback that measured neither share has no forest and
+// no protected-area entry. Both shares are then null, not zero.
 func TestBuildTrackSummary_FallbackResultHasNoShares(t *testing.T) {
 	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{
 		{Category: "surface", Type: "gravel", Percentage: 100, LengthM: new(float64(900))},
@@ -358,5 +358,58 @@ func TestActivityTrackSummaryReadPlanSkipsGeodataQueriesWhenCapabilitiesUnavaila
 	readEnrichments, readGeoTags = activityTrackSummaryReadPlan(h.detectCapabilitiesForGate(t.Context()))
 	if readEnrichments || readGeoTags {
 		t.Fatalf("full missing-artifacts read plan = enrichments:%v geoTags:%v, want both false", readEnrichments, readGeoTags)
+	}
+}
+
+// The SQL fallback stores the shares it measured without ranges, each one on
+// its own. The summary passes them on as stored, also a share far below one
+// percent, and keeps null for the one that was not measured.
+func TestBuildTrackSummary_FallbackResultWithMeasuredShares(t *testing.T) {
+	surfaces := []trackSummaryEnrichmentRow{
+		{Category: "surface", Type: "gravel", Percentage: 100, LengthM: new(float64(900))},
+		{Category: "highway", Type: "path", Percentage: 100, LengthM: new(float64(900))},
+	}
+	for name, tc := range map[string]struct {
+		shares []trackSummaryEnrichmentRow
+		want   []string
+	}{
+		"both measured": {
+			shares: []trackSummaryEnrichmentRow{
+				{Category: "forest_pct", Percentage: 50},
+				{Category: "protected_pct", Percentage: 25},
+			},
+			want: []string{`"forest_pct":50,`, `"protected_pct":25,`},
+		},
+		"measured without forest or protected area": {
+			shares: []trackSummaryEnrichmentRow{
+				{Category: "forest_pct", Percentage: 0},
+				{Category: "protected_pct", Percentage: 0},
+			},
+			want: []string{`"forest_pct":0,`, `"protected_pct":0,`},
+		},
+		"small share": {
+			shares: []trackSummaryEnrichmentRow{{Category: "forest_pct", Percentage: 0.3125}},
+			want:   []string{`"forest_pct":0.3125,`, `"protected_pct":null,`},
+		},
+		"protected share only": {
+			shares: []trackSummaryEnrichmentRow{{Category: "protected_pct", Percentage: 25}},
+			want:   []string{`"forest_pct":null,`, `"protected_pct":25,`},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			summary, err := buildTrackSummary(append(tc.shares, surfaces...), nil, new("sql"))
+			if err != nil {
+				t.Fatalf("buildTrackSummary: %v", err)
+			}
+			body, err := json.Marshal(summary)
+			if err != nil {
+				t.Fatalf("marshal summary: %v", err)
+			}
+			for _, want := range append(tc.want, `"forest_ranges":null`, `"protected_ranges":null`, `"graph_snap_used":false`) {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("summary JSON missing %s in %s", want, body)
+				}
+			}
+		})
 	}
 }

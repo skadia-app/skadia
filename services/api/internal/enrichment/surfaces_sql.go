@@ -23,12 +23,19 @@ const (
 
 type matchedPoint struct {
 	Idx          int
+	Lat, Lon     float64
 	Surface      *string
 	Highway      *string
 	OsmID        *int64
 	DistM        *float64
 	SurfaceClass string
 	HighwayClass string
+}
+
+// onWay reports whether the way found for the point lies within the match
+// tolerance.
+func (p matchedPoint) onWay() bool {
+	return p.DistM != nil && *p.DistM <= surfaceMatchToleranceM
 }
 
 type SurfaceBreakdown struct {
@@ -38,7 +45,11 @@ type SurfaceBreakdown struct {
 	Ranges     []edgetags.CoordRange `json:"-"` // not serialised; used internally for persistence
 }
 
-func computeSurfaceBreakdownsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([]SurfaceBreakdown, []SurfaceBreakdown, error) {
+// matchTrackPointsSQLTx returns the points the SQL fallback evaluates: the
+// stored track, simplified and cut into pieces of at most surfaceResampleM,
+// each point with its position, the way nearest to it in the plane and the
+// distance to that way. The points are classified but not smoothed.
+func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([]matchedPoint, error) {
 	rows, err := tx.Query(ctx, `
 		WITH route_pts AS (
 		    SELECT (dp).path[1] AS idx, (dp).geom AS pt
@@ -50,7 +61,7 @@ func computeSurfaceBreakdownsSQLTx(ctx context.Context, tx pgx.Tx, activityID st
 		    ) sub
 		),
 		matched AS (
-		    SELECT rp.idx, w.surface, w.highway, w.osm_id,
+		    SELECT rp.idx, ST_Y(rp.pt) AS lat, ST_X(rp.pt) AS lon, w.surface, w.highway, w.osm_id,
 		           ST_Distance(rp.pt::geography, w.geom::geography) AS dist_m
 		    FROM route_pts rp
 		    LEFT JOIN LATERAL (
@@ -61,26 +72,22 @@ func computeSurfaceBreakdownsSQLTx(ctx context.Context, tx pgx.Tx, activityID st
 		        LIMIT 1
 		    ) w ON true
 		)
-		SELECT idx, surface, highway, osm_id, dist_m FROM matched ORDER BY idx
+		SELECT idx, lat, lon, surface, highway, osm_id, dist_m FROM matched ORDER BY idx
 	`, activityID, surfaceResampleM, surfaceBBoxExpand)
 	if err != nil {
-		return nil, nil, fmt.Errorf("surfaces_sql: query: %w", err)
+		return nil, fmt.Errorf("surfaces_sql: query: %w", err)
 	}
 	defer rows.Close()
 
-	return scanSurfaceBreakdowns(rows)
-}
-
-func scanSurfaceBreakdowns(rows pgx.Rows) ([]SurfaceBreakdown, []SurfaceBreakdown, error) {
 	var points []matchedPoint
 	for rows.Next() {
 		var p matchedPoint
-		if err := rows.Scan(&p.Idx, &p.Surface, &p.Highway, &p.OsmID, &p.DistM); err != nil {
-			return nil, nil, fmt.Errorf("surfaces_sql: scan: %w", err)
+		if err := rows.Scan(&p.Idx, &p.Lat, &p.Lon, &p.Surface, &p.Highway, &p.OsmID, &p.DistM); err != nil {
+			return nil, fmt.Errorf("surfaces_sql: scan: %w", err)
 		}
 
 		// Classify each point based on match distance and available tags.
-		if p.DistM == nil || *p.DistM > surfaceMatchToleranceM {
+		if !p.onWay() {
 			p.SurfaceClass = "offroad"
 			p.HighwayClass = "offroad"
 		} else if p.Surface == nil {
@@ -102,11 +109,16 @@ func scanSurfaceBreakdowns(rows pgx.Rows) ([]SurfaceBreakdown, []SurfaceBreakdow
 		points = append(points, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("surfaces_sql: rows iteration: %w", err)
+		return nil, fmt.Errorf("surfaces_sql: rows iteration: %w", err)
 	}
+	return points, nil
+}
 
+// surfaceBreakdownsOfMatchedPoints returns the surface and the way-type
+// breakdown of the points of the SQL fallback. points stays as it is.
+func surfaceBreakdownsOfMatchedPoints(points []matchedPoint) (surfaces, highways []SurfaceBreakdown) {
 	if len(points) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	// Smooth per-point classifications with a sliding-window majority vote.
@@ -117,7 +129,7 @@ func scanSurfaceBreakdowns(rows pgx.Rows) ([]SurfaceBreakdown, []SurfaceBreakdow
 	surfaceBreakdowns := aggregateByField(points, func(p matchedPoint) string { return p.SurfaceClass }, false)
 	highwayBreakdowns := aggregateByField(points, func(p matchedPoint) string { return p.HighwayClass }, false)
 
-	return surfaceBreakdowns, highwayBreakdowns, nil
+	return surfaceBreakdowns, highwayBreakdowns
 }
 
 // modeFilter applies a sliding-window majority vote of size surfaceModeWindowSize
