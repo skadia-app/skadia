@@ -20,6 +20,11 @@ func (b *bikePlan) transferChoices(q *bikeTransfer, next workshop.Span, part wor
 	add := func(answer, position string, slot catalog.WorkshopSlot) {
 		m := workshop.Move{PartID: q.source.PartID, ParentID: next.PartID, Slot: slot.Key, BikePosition: position}
 		if !b.transferFits(parent, part, &m, next.Start) {
+			// A meter already on the replacement arm can occupy a slot
+			// that is unsuitable for the incoming meter.
+			if q.issue.Code == "bikeCrankMeter" && slot.Key != "" {
+				labels[slot.Key] = slot.Labels
+			}
 			return
 		}
 		// The named destination travels in the answer, even when only
@@ -36,7 +41,7 @@ func (b *bikePlan) transferChoices(q *bikeTransfer, next workshop.Span, part wor
 		case family == workshop.BikeShifter && q.source.BikePosition == "":
 			add("transferLeft", workshop.BikeLeft, slot)
 			add("transferRight", workshop.BikeRight, slot)
-		case family == workshop.BikeShifter || family == workshop.BikeRemote:
+		case family == workshop.BikeShifter || family == workshop.BikeRemote || family == workshop.BikeArm:
 			add("transfer", q.source.BikePosition, slot)
 		default:
 			add("transfer", family, slot)

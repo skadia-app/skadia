@@ -1687,6 +1687,10 @@ attributes:
     labels: {de: "Riemenprofil", en: "Belt profile", fr: "Profil de courroie", it: "Profilo cinghia", es: "Perfil de correa"}
     value_type: search_enum
     option_set_key: bike.belt_profile
+  - key: bike.integrated_power_meter
+    label_de: Leistungsmessung integriert
+    labels: {de: Leistungsmessung integriert, en: Integrated power meter, fr: Capteur de puissance intégré, it: Misuratore di potenza integrato, es: Medidor de potencia integrado}
+    value_type: boolean
   - key: bike.power_meter_position
     label_de: Messort
     labels: {de: Messort, en: Sensor location, fr: Emplacement du capteur, it: Posizione del sensore, es: Ubicación del sensor}
@@ -2563,6 +2567,15 @@ component_types:
     labels: {de: "Schnellspanner", en: "Quick release", fr: "Blocage rapide", it: "Sgancio rapido", es: "Cierre rápido"}
     attribute_keys: [position.front_rear, axle_standard, bike.install_width_mm]
   # ---- Bike: drivetrain ----
+  - key: bike.crank_arm
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.crank_arms]
+    label_de: Kurbelarm
+    labels: {de: Kurbelarm, en: Crank arm, fr: Manivelle individuelle, it: Pedivella singola, es: Biela individual}
+    attribute_keys: [position.left_right, bike.integrated_power_meter, material, dimensions]
   - key: bike.crank_arms
     group: drive
     workshop:
@@ -2570,11 +2583,11 @@ component_types:
       scopes: [bike]
       synonyms:
         - {de: Kurbel, en: Crank, fr: Manivelle, it: Pedivella, es: Biela}
-        - {de: Kurbelgarnitur, en: Crankset, fr: Pédalier complet, it: Guarnitura, es: Juego de bielas}
+        - {de: Kurbelarme, en: Crank arms, fr: Manivelles, it: Pedivelle, es: Bielas}
         - {de: Kettenradgarnitur, en: Chainset, fr: Ensemble pédalier, it: Guarnitura completa, es: Conjunto de bielas}
         - {de: Kurbeln, en: Cranks, fr: Bras de manivelle, it: Bracci pedivella, es: Brazos de biela}
-    label_de: Kurbelarme
-    labels: {de: Kurbelarme, en: Crank arms, fr: Manivelles, it: Pedivelle, es: Bielas}
+    label_de: Kurbelgarnitur
+    labels: {de: Kurbelgarnitur, en: Crankset, fr: Pédalier complet, it: Guarnitura, es: Juego de bielas}
     attribute_keys: [material, dimensions]
   - key: bike.chainring
     usage: wear
@@ -2669,7 +2682,7 @@ component_types:
     workshop:
       behavior: reusable
       scopes: [bike]
-      mounts_on: [bike.crank_arms]
+      mounts_on: [bike.crank_arms, bike.crank_arm]
       icon: power_meter
       synonyms:
         - {de: Wattmesser, en: Wattmeter, fr: Wattmètre, it: Wattmetro, es: Vatímetro}

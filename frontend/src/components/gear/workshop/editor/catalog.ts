@@ -1,4 +1,4 @@
-import { additionalSlots, bikeFamily, type BikeFamily } from './bikePositions'
+import { additionalSlots, bikeFamily, meterSide, type BikeFamily } from './bikePositions'
 import type { TFunction } from 'i18next'
 import { defaultsForType as partDefaults } from '../catalog/defaults'
 import type { WorkshopIdentity, WorkshopIdentityInput, WorkshopRow, WorkshopTarget } from '@/api/workshop'
@@ -357,25 +357,31 @@ export function bikeFamilyOf(schema: EffectiveGearSchema, part: TypedPart) {
   return bikeFamily([part.typeKey, ...(definitionOf(part)?.typePath ?? path(schema.componentTypes, part.typeKey))])
 }
 
-/** A personal slot can name a remote clamp, but its carrier must still be a bike or a handlebar. */
+/** A personal slot can rename a place but cannot change the required carrier. */
 export function allowsTemplatePart(
   schema: EffectiveGearSchema,
   template: Pick<WorkshopTemplate, 'gearType' | 'componentType'>,
   typeKey: string,
   holder?: WorkshopRow,
 ) {
-  if (bikeFamilyOf(schema, { typeKey }) !== 'handlebar_remote') return true
-  return remoteCarrier(schema, template, holder)
+  return allowsBikeFamily(schema, template, bikeFamilyOf(schema, { typeKey }), holder)
 }
 
-function remoteCarrier(
+function allowsBikeFamily(
   schema: EffectiveGearSchema,
   template: Pick<WorkshopTemplate, 'gearType' | 'componentType'>,
+  family: BikeFamily | undefined,
   holder?: WorkshopRow,
 ) {
-  if (holder ? holder.target.kind === 'part' : !template.gearType)
-    return isType(schema, holder ?? { typeKey: template.componentType ?? '' }, 'bike.handlebar')
-  const typeKey = holder?.typeKey ?? template.gearType ?? ''
+  if (family !== 'crank_arm' && family !== 'handlebar_remote') return true
+  const isPart = holder ? holder.target.kind === 'part' : !template.gearType
+  const carrier = holder ?? { typeKey: template.componentType ?? '' }
+  if (family === 'crank_arm') return isPart && bikeFamilyOf(schema, carrier) === 'crank_arms'
+  if (isPart) return isType(schema, carrier, 'bike.handlebar')
+  return allowsRemoteOnGear(schema, holder?.typeKey ?? template.gearType ?? '', holder)
+}
+
+function allowsRemoteOnGear(schema: EffectiveGearSchema, typeKey: string, holder?: WorkshopRow) {
   const recorded = holder && definitionOf(holder)
   const gear = schema.gearTypes.find(type => type.key === typeKey)
   return (
@@ -398,10 +404,38 @@ function omittedSlots(row: WorkshopRow, outer: WorkshopRow | undefined) {
 export function slotsFor(schema: EffectiveGearSchema, parent: WorkshopRow | undefined, part: TypedPart) {
   const layout = parent && definitionOf(parent)?.template
   const family = bikeFamilyOf(schema, part)
+  if (family && !allowsBikeFamily(schema, layout ?? {}, family, parent)) return []
   if (family && !(layout && isPersonalKey(layout.key)))
     return additionalSlots(parent, layout?.key).filter(slot => fitsAdditionalSlot(family, slot))
-  if (family === 'handlebar_remote' && layout && !remoteCarrier(schema, layout, parent)) return []
   return fittingSlots(schema, layout, part)
+}
+
+export function crankCarrier(schema: EffectiveGearSchema, row: WorkshopRow) {
+  if (row.target.kind !== 'part') return false
+  const family = bikeFamilyOf(schema, row)
+  return family === 'crank_arms' || family === 'crank_arm'
+}
+
+/** A meter is displayed on its arm's side without claiming that position itself. */
+export function displayMount(
+  schema: EffectiveGearSchema,
+  row: WorkshopRow,
+  location: WorkshopRow['at'],
+  parent: WorkshopRow | undefined,
+  historical: boolean,
+) {
+  const meter = isType(schema, row, 'bike.power_meter')
+  const side = meter ? meterSide(location, historical ? parent?.at : parent?.today) : undefined
+  return { meter, mount: side ? { ...location, bikePosition: side } : location }
+}
+
+function crankMeterSlots(schema: EffectiveGearSchema, holder: WorkshopRow, part: TypedPart) {
+  if (crankCarrier(schema, holder) && isType(schema, part, 'bike.power_meter')) return slotsFor(schema, holder, part)
+}
+
+/** A meter may use a bare crank or arm. A recorded meter slot, even an excluded one, takes precedence. */
+export function freeCrankMeter(schema: EffectiveGearSchema, holder: WorkshopRow, part: TypedPart) {
+  return crankMeterSlots(schema, holder, part)?.length === 0
 }
 
 /** The recorded layout of equipment or a part, else the one the catalog knows for its type. */
@@ -432,7 +466,10 @@ export function availableSlots(
   fitting: WorkshopSlot[],
 ) {
   if (!holder) return []
-  const omitted = bikeFamilyOf(schema, part) && omittedSlots(holder, lookup(rows, holderOf(holder.at)))
+  const omitted =
+    bikeFamilyOf(schema, part) || isType(schema, part, 'bike.power_meter')
+      ? omittedSlots(holder, lookup(rows, holderOf(holder.at)))
+      : undefined
   return fitting.filter(slot => !excluded(holder, slot) && !omitted?.includes(slot.key))
 }
 
@@ -501,7 +538,14 @@ function catalogTemplate(schema: EffectiveGearSchema, typeKey: string) {
  * e.g. a brake rotor on a wheel, gets the positions the assemblies have there.
  */
 export function catalogSlots(schema: EffectiveGearSchema, parent: WorkshopRow | undefined, part: TypedPart) {
-  if (!parent || !part.typeKey || definitionOf(parent)?.template || bikeFamilyOf(schema, part)) return []
+  if (
+    !parent ||
+    !part.typeKey ||
+    definitionOf(parent)?.template ||
+    bikeFamilyOf(schema, part) ||
+    freeCrankMeter(schema, parent, part)
+  )
+    return []
   const direct = openSlots(schema, parent, part)
   return direct.length ? direct : assemblySlots(schema, layoutOf(schema, parent), part)
 }
@@ -535,9 +579,16 @@ export function partHolders(
     return false
   }
   /** A bike position must actually be offered, even on an otherwise empty carrier. */
+  function bikePlace(row: WorkshopRow, part: TypedPart, holder?: WorkshopRow) {
+    const outer = holder ? [holder] : []
+    if (bikeFamilyOf(schema, part)) return openSlots(schema, row, part, outer).length > 0
+    const meterSlots = crankMeterSlots(schema, row, part)
+    if (meterSlots) return !meterSlots.length || availableSlots(schema, outer, row, part, meterSlots).length > 0
+  }
   function offersPlace(row: WorkshopRow, part: TypedPart, source?: WorkshopRow) {
     const holder = byId.get(row.at.parentId ?? row.at.gearId ?? '')
-    if (bikeFamilyOf(schema, part)) return openSlots(schema, row, part, holder ? [holder] : []).length > 0
+    const allowed = bikePlace(row, part, holder)
+    if (allowed !== undefined) return allowed
     if (row.target.kind !== 'part') return true
     const omits = omittedSlots(row, holder)
     if (!isAssembly(schema, row, holding)) return false

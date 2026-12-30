@@ -44,6 +44,8 @@ const (
 	// MountingWithWork: the entry records more than mounts, such as assembly
 	// work, and has to be corrected itself.
 	MountingWithWork = "mountWithWork"
+	// A crank exchange can only move together with its other entries.
+	MountingCrankGroup = "bikeCrankGroup"
 	// MountingRetired and MountingConsumed: the part itself or the assembly
 	// it would sit in was out of use during [Start, End).
 	MountingRetired  = "mountRetired"
@@ -311,12 +313,12 @@ func joinedSpans(direct []DirectSpan) map[string][]mountSpan {
 		// at the same instant has been read in journal order.
 		if n := len(spans); n > 0 && d.ContinuesMount() {
 			s := &spans[n-1]
-			s.end = d.End
+			s.end, s.storage = d.End, d.stored
 			s.sides = append(s.sides, mountedSide{d.Start, d.BikePosition, d.PositionReason})
 			continue
 		}
 		place := mountPlace{d.GearID, d.ParentID, d.Slot, d.BikePosition, d.PositionReason}
-		out[d.PartID] = append(spans, mountSpan{place: place, start: d.Start, end: d.End})
+		out[d.PartID] = append(spans, mountSpan{place: place, start: d.Start, end: d.End, storage: d.stored})
 	}
 	for part, spans := range out {
 		out[part] = joinMounts(spans)
@@ -330,11 +332,15 @@ func joinMounts(spans []mountSpan) []mountSpan {
 	var out []mountSpan
 	for _, s := range spans {
 		if s.start.Equal(s.end) {
+			// A temporary holder can be the last stop before storage.
+			if n := len(out); s.storage && n > 0 && out[n-1].end.Equal(s.start) {
+				out[n-1].storage = true
+			}
 			continue
 		}
 		if n := len(out); n > 0 && out[n-1].place == s.place && out[n-1].end.Equal(s.start) &&
-			s.place.reason == "" && len(out[n-1].sides) == 0 && len(s.sides) == 0 {
-			out[n-1].end = s.end
+			!out[n-1].storage && s.place.reason == "" && len(out[n-1].sides) == 0 && len(s.sides) == 0 {
+			out[n-1].end, out[n-1].storage = s.end, s.storage
 			continue
 		}
 		out = append(out, s)
@@ -587,9 +593,11 @@ func (x *mountingPlan) settle(p Projection, m Mounting, next mountSpan) {
 			if e.PartID == m.PartID || e.GearID != next.place.gear || e.Position != next.place.slot || !x.exclusive[e.PartID] || slices.Contains(parts, e.PartID) {
 				continue
 			}
-			// A single clamp on a handlebar never reserves the whole side
-			// of the bike. Local slots were checked above.
-			if IsBikeRemotePosition(e.Position) && BikePart(sharedCatalog(), p.DefinitionAt(Target{PartTarget, e.PartID}, e.Start)) == BikeRemote {
+			// A clamp or meter can have an exclusive local slot. Its side
+			// on the bike describes use, not a second reservation.
+			part := p.DefinitionAt(Target{PartTarget, e.PartID}, e.Start)
+			if IsBikeRemotePosition(e.Position) && BikePart(sharedCatalog(), part) == BikeRemote ||
+				IsBikeArmPosition(e.Position) && IsPowerMeter(sharedCatalog(), part) {
 				continue
 			}
 			s := mountSpan{start: e.Start, end: e.End}
@@ -654,7 +662,7 @@ func stateAt(spans []mountSpan, at time.Time) (before, after mountPlace) {
 // that still exist under their own name.
 func (x *mountingPlan) correctable(id string) bool {
 	op, ok := x.entries[id]
-	return ok && op.Kind == "move" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{}) && !x.containsSide(id)
+	return ok && op.Kind == "move" && x.p.RecordedCrankExchange(id) == "" && len(x.effects[id].Actions) == 0 && x.p.Merges[op.Target] == (Target{}) && !x.containsSide(id)
 }
 
 // vacated names the entry by which another part leaves the place at that
@@ -805,6 +813,14 @@ type mountingDifference struct {
 	added   []plannedMove
 }
 
+func (x *mountingPlan) blockedMounting(e mountEvent, part string) {
+	code := MountingWithWork
+	if x.p.RecordedCrankExchange(e.change) != "" {
+		code = MountingCrankGroup
+	}
+	x.findings = append(x.findings, MountingFinding{Code: code, PartID: part, Other: part, Start: e.at, OperationID: e.change})
+}
+
 // compare lists what differs between the recorded and the desired history
 // when the given entries are written again.
 func (x *mountingPlan) compare(order []string) mountingDifference {
@@ -880,7 +896,7 @@ func (x *mountingPlan) compare(order []string) mountingDifference {
 					}
 					removed[e.change] = append(removed[e.change], part)
 				case x.entries[e.change].ID != "" && (e.place != want || late):
-					x.findings = append(x.findings, MountingFinding{Code: MountingWithWork, PartID: part, Other: part, Start: at, OperationID: e.change})
+					x.blockedMounting(e, part)
 				default:
 					fixed, answered = e.place, false
 				}

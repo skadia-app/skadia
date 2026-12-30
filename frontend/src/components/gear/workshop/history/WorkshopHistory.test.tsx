@@ -966,6 +966,36 @@ describe('Workshop history', () => {
     expect(onTargetSelect).toHaveBeenCalledWith(gear)
   })
 
+  it('uses the recorded local meter slot label even when its key spells a crank side', () => {
+    const slot = 'crank_arm_right'
+    const move = operation({
+      id: 'meter',
+      kind: 'move',
+      target,
+      data: { moves: [{ partId: target.id, parentId: 'set', slot }] },
+    })
+    show({
+      section: 'operations',
+      operations: [move],
+      view: {
+        now: later,
+        exchanges: {
+          meter: [
+            {
+              parentId: 'set',
+              slot,
+              position: slot,
+              slotLabels: { de: 'Messplatz am Stern' },
+              mountedPartId: target.id,
+            },
+          ],
+        },
+      },
+    })
+    expect(screen.getByText('Messplatz am Stern')).toBeInTheDocument()
+    expect(screen.queryByText('Kurbelarm rechts')).toBeNull()
+  })
+
   it('shows a replacement as one event with both parts, its readings and activities, and the entries in its details', () => {
     const chain = { kind: 'part', id: 'new-chain' }
     const batch = { requestId: 'swap', at: later }

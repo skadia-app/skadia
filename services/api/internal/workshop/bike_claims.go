@@ -132,7 +132,8 @@ func (p Projection) NewBikeDisplacements(r catalog.Registry, before Projection) 
 		}
 		if a.BikePosition == "" && b.BikePosition == "" &&
 			BikePart(r, p.DefinitionAt(Target{PartTarget, a.PartID}, c.At)) == "" &&
-			BikePart(r, p.DefinitionAt(Target{PartTarget, b.PartID}, c.At)) == "" {
+			BikePart(r, p.DefinitionAt(Target{PartTarget, b.PartID}, c.At)) == "" &&
+			!p.crankMeter(r, a, c.At) && !p.crankMeter(r, b, c.At) {
 			continue
 		}
 		// Replay has already truncated a. Intersect the claimant's
@@ -205,8 +206,7 @@ func (p Projection) displacedOccupants(d displacement, c Change) (DirectSpan, Di
 		}
 	}
 	for _, s := range p.Lifecycle.direct[d.claimant[0]] {
-		if compareBoundary(s.Start, s.StartOrder, c.At, c.Order) <= 0 &&
-			(s.End.IsZero() || compareBoundary(s.End, s.EndOrder, c.At, c.Order) > 0) {
+		if s.ContainsOrder(c.At, c.Order) {
 			b = s
 			break
 		}
@@ -227,5 +227,7 @@ func (p Projection) HasDuplicateBikePositions(r catalog.Registry) bool {
 	}
 	// Exclusive slots have already evicted their first occupant.
 	// Explicit removals never appear in the displacement log.
-	return slices.ContainsFunc(p.NewBikeDisplacements(r, Projection{}), confirmed)
+	return slices.ContainsFunc(p.NewBikeDisplacements(r, Projection{}), func(c BikeConflict) bool {
+		return confirmed(c) || p.meterOnArm(r, c.First, c.Start) || p.meterOnArm(r, c.Second, c.Start)
+	})
 }

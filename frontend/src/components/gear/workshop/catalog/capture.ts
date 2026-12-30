@@ -3,7 +3,18 @@ import type { WorkshopIdentity, WorkshopRow } from '@/api/workshop'
 import type { EffectiveGearSchema, PersonalCatalog } from '@/lib/gearSchema'
 import { deepEqual } from '@/lib/deepEqual'
 import { componentTypeAttributes, typeForNew } from '@/lib/gearSchemaHelpers'
-import { defaultsFor, fittingSlots, isType, layoutOf, parentKey, slotsFor } from '../editor/catalog'
+import {
+  bikeFamilyOf,
+  crankCarrier,
+  defaultsFor,
+  definitionOf,
+  fittingSlots,
+  isType,
+  layoutOf,
+  parentKey,
+  slotsFor,
+} from '../editor/catalog'
+import { additionalSlots, isCrankArmSide } from '../editor/bikePositions'
 import { key, overridesOf, patchOverride, type Slot, type Template } from './model'
 import { targetKey } from '../rows'
 
@@ -62,6 +73,17 @@ export interface CapturedHolder {
   positions: CapturedPosition[]
 }
 
+function captureSlots(schema: EffectiveGearSchema, row: WorkshopRow, omitted?: readonly string[]) {
+  // An available personal template is not an applied layout on an older crankset.
+  const origin = crankCarrier(schema, row) ? definitionOf(row)?.template : layoutOf(schema, row)
+  const layout = (origin?.slots ?? []).filter(slot => !omitted?.includes(slot.key))
+  if (bikeFamilyOf(schema, row) === 'crank_arms') {
+    for (const slot of additionalSlots(row, origin?.key))
+      if (!omitted?.includes(slot.key) && !layout.some(s => s.key === slot.key)) layout.push(slot)
+  }
+  return { origin, layout }
+}
+
 /**
  * The layout of the equipment and of each assembly on it: the known positions in their order, with their sides, the
  * free ones included, then parts mounted elsewhere under the position recorded for them.
@@ -79,8 +101,7 @@ export function capturedLayout(
   const omitted = new Map<string, readonly string[]>()
   for (const row of holders) {
     const id = targetKey(row.target)
-    const origin = layoutOf(schema, row) as Template | undefined
-    const layout = (origin?.slots ?? []).filter(slot => !omitted.get(id)?.includes(slot.key))
+    const { origin, layout } = captureSlots(schema, row, omitted.get(id))
     const parts = items.filter(item => item.parent === id).map(item => item.row)
     const at = new Map<string, WorkshopRow[]>()
     const loose: WorkshopRow[] = []
@@ -126,7 +147,9 @@ export function capturedLayout(
               key: unique ? slot : key(),
               componentType: part.typeKey,
               ...(shared && { multiple: true }),
-              labels: shared ? (unique && shared.labels) || { de: part.name } : { de: position || part.name },
+              labels: shared
+                ? (unique && shared.labels) || { de: part.name }
+                : { de: isCrankArmSide(position) ? part.name : position || part.name },
             },
             rows: [part],
           }
@@ -202,6 +225,33 @@ function selectedDefaults(
   }
 }
 
+function combinedPositions(a: CapturedHolder | undefined, b: CapturedHolder) {
+  const combined = new Map((a?.positions ?? []).map(item => [item.slot.key, item]))
+  for (const item of b.positions) {
+    const prior = combined.get(item.slot.key)
+    combined.set(item.slot.key, prior ? { ...prior, rows: [...prior.rows, ...item.rows] } : item)
+  }
+  return [...combined.values()]
+}
+
+/** A shared arm slot can reference only one nested template. Include the meter positions
+ * of both arms, even if only the second arm has a device. The capture UI still lists
+ * the actual devices under their respective arms. */
+function templateHolders(schema: EffectiveGearSchema, holders: readonly CapturedHolder[]) {
+  const byRow = new Map(holders.map(holder => [holder.row, holder]))
+  for (const { positions } of holders)
+    for (const { slot, rows } of positions) {
+      if (!slot.multiple || rows.length < 2 || bikeFamilyOf(schema, rows[0]) !== 'crank_arm') continue
+      const [first, second] = rows
+      const a = byRow.get(first)
+      const b = byRow.get(second)
+      if (!b) continue
+      byRow.delete(second)
+      byRow.set(first, { row: first, origin: a?.origin ?? b.origin, positions: combinedPositions(a, b) })
+    }
+  return [...byRow.values()]
+}
+
 /** A shared physical position can keep only one set of template defaults. */
 export function hasConflictingDefaults(
   schema: EffectiveGearSchema,
@@ -209,7 +259,7 @@ export function hasConflictingDefaults(
   items: readonly Source[],
   choices: Choices,
 ) {
-  return holders.some(({ positions }) => {
+  return templateHolders(schema, holders).some(({ positions }) => {
     const projected = new Set(positions.flatMap(({ slot }) => Object.values(slot.projects ?? {})))
     return positions.some(({ slot, rows }) => {
       if (rows.length < 2) return false
@@ -244,9 +294,10 @@ export function fromInventory(
   choices: Choices,
   rootTasks?: PartDefaults['tasks'],
 ) {
-  const holders = capturedLayout(schema, root, items)
-  if (hasConflictingDefaults(schema, holders, items, choices))
+  const layout = capturedLayout(schema, root, items)
+  if (hasConflictingDefaults(schema, layout, items, choices))
     throw new Error('Shared positions require matching template defaults')
+  const holders = templateHolders(schema, layout)
   const templates = new Map<string, Template>()
   for (const { row, origin } of holders)
     templates.set(targetKey(row.target), {

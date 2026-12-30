@@ -111,6 +111,7 @@ func (b *bikePlan) normalize(i int, m *workshop.Move, r *WorkshopRequest) {
 	family := workshop.BikePart(b.registry, part)
 	invalid := func() { b.ask(bikeQuestion("bikePlace", at, bikeSpan(*m, at), "", "")) }
 	old, corrected := b.corrected(op, *m)
+	m.CrankStorage = false
 	if family == workshop.BikeRemote {
 		b.snapshotRemote(op, m)
 	}
@@ -119,7 +120,7 @@ func (b *bikePlan) normalize(i int, m *workshop.Move, r *WorkshopRequest) {
 		return
 	}
 	if corrected && old.BikePosition == m.BikePosition && (m.PositionReason == "" || m.PositionReason == old.PositionReason) {
-		m.PositionReason, m.CorrectSide = old.PositionReason, old.CorrectSide
+		m.PositionReason, m.CorrectSide, m.CrankStorage = old.PositionReason, old.CorrectSide, old.CrankStorage
 		return
 	}
 	if planned && m.PositionReason == "" && m.BikePosition == "" && b.retimed(r, op, *m) {
@@ -129,21 +130,34 @@ func (b *bikePlan) normalize(i int, m *workshop.Move, r *WorkshopRequest) {
 		b.invalid = true
 		return
 	}
-	free := m.GearID == "" && m.ParentID == ""
-	if family == "" {
-		plannedStorage := planned && free && m.PositionReason == "storage"
-		if m.BikePosition != "" || m.PositionReason != "" && !plannedStorage {
+	if m.GearID == "" && m.ParentID == "" {
+		parent := b.after.Lifecycle.AtOrder(workshopPart(m.PartID), at, op.Order-1).ParentID
+		if !b.normalizeRemoval(m, part, parent, at, planned) {
 			invalid()
 		}
 		return
 	}
-	if free {
-		m.PositionReason = "storage"
+	if family == "" {
+		if m.BikePosition != "" || m.PositionReason != "" {
+			invalid()
+		}
 		return
 	}
 	if !b.normalizeAttachment(op, m, part, family) {
 		invalid()
 	}
+}
+
+func (b *bikePlan) normalizeRemoval(m *workshop.Move, part workshop.AssemblyDefinition, parent string, at time.Time, planned bool) bool {
+	if m.BikePosition != "" {
+		return false
+	}
+	m.CrankStorage = b.crankRemoval(part, parent, at)
+	if m.CrankStorage || workshop.BikePart(b.registry, part) != "" {
+		m.PositionReason = "storage"
+		return true
+	}
+	return m.PositionReason == "" || planned && m.PositionReason == "storage"
 }
 
 func (b *bikePlan) normalizeAttachment(op workshop.Operation, m *workshop.Move, part workshop.AssemblyDefinition, family string) bool {
@@ -229,7 +243,9 @@ func (b *bikePlan) write(i int, m workshop.Move) {
 }
 
 func (s *workshopSnapshot) prepareBikeMoves(r *WorkshopRequest, preview *WorkshopPreview, history []workshop.Operation) error {
-	if !slices.ContainsFunc(preview.Operations, func(o workshop.Operation) bool { return o.Kind == "move" }) {
+	if !slices.ContainsFunc(preview.Operations, func(o workshop.Operation) bool {
+		return o.Kind == "move" || o.Kind == "status" && o.Target.Kind == workshop.PartTarget
+	}) {
 		return nil
 	}
 	b := bikePlan{registry: s.catalog.WorkshopCatalog(), before: s.projection, ops: preview.Operations, asked: map[string]bool{}, answers: map[string]string{}}
@@ -264,9 +280,31 @@ func (b *bikePlan) prepare(r *WorkshopRequest, history []workshop.Operation) err
 	b.after = provisional
 	applyEffectiveOrder(b.ops, provisional)
 	b.normalizeMoves(r)
+	// Settle the carrier before asking about its occupants. Each stage
+	// sees every accepted move of the preceding one, including displacements.
 	if err := b.swaps(history); err != nil {
 		return err
 	}
+	if err := b.settleBikeMoves(history); err != nil || b.invalid || len(b.issues) > 0 {
+		return err
+	}
+	if !slices.ContainsFunc(b.after.Timeline.Direct, func(d workshop.DirectSpan) bool {
+		return workshop.IsBikeArmPosition(d.BikePosition)
+	}) {
+		return b.retiredCranks()
+	}
+	for _, stage := range []func(time.Time, []bikeStep){b.cranksetsAt, b.crankMetersAt} {
+		if err := b.eachMoveInstant(history, stage); err != nil {
+			return err
+		}
+		if err := b.settleBikeMoves(history); err != nil || b.invalid || len(b.issues) > 0 {
+			return err
+		}
+	}
+	return b.retiredCranks()
+}
+
+func (b *bikePlan) settleBikeMoves(history []workshop.Operation) error {
 	for {
 		if !b.changed && (len(b.issues) > 0 || !b.resolveConflicts() && !b.correctSides()) {
 			return nil
@@ -292,6 +330,14 @@ func (b *bikePlan) decodeMoves(history []workshop.Operation) error {
 		e, err := workshop.DecodeEffects(op)
 		if err != nil {
 			return err
+		}
+		// A corrected removal can become an installation. Discard its old
+		// storage marker before even the provisional replay.
+		for j, m := range e.Moves {
+			if m.CrankStorage && (m.ParentID != "" || m.GearID != "") {
+				e.Moves[j].CrankStorage = false
+				carried = true
+			}
 		}
 		b.effects[i] = e
 		if op.Supersedes != "" && carryRemoteSelections(e.Moves, b.before.RecordedMoves(op.Supersedes)) {
@@ -327,7 +373,7 @@ func (b *bikePlan) normalizeMoves(r *WorkshopRequest) {
 			was := e.Moves[j]
 			b.normalize(i, &e.Moves[j], r)
 			now := e.Moves[j]
-			b.changed = b.changed || now.BikePosition != was.BikePosition || now.PositionReason != was.PositionReason || now.CorrectSide != was.CorrectSide
+			b.changed = b.changed || now.CrankStorage != was.CrankStorage || now.BikePosition != was.BikePosition || now.PositionReason != was.PositionReason || now.CorrectSide != was.CorrectSide
 		}
 	}
 }

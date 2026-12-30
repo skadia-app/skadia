@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import type { WorkshopSlot } from '@/lib/generatedGearSchema'
-import { slotLabel } from '../partPresentation'
+import { bikePositionLabel, slotLabel } from '../partPresentation'
+import { isCrankArmSide } from './bikePositions'
+import { i18n } from '@/i18n/i18n'
 import type { WorkshopRow } from '@/api/workshop'
 import type { Draft, Plan } from './plan'
 import { holderOf, lookup, nameOf, targetKey } from '../rows'
@@ -44,7 +46,9 @@ export function placedTitle(row: WorkshopRow, rows: readonly WorkshopRow[], stoc
   if (row.target.kind !== 'part') return nameOf(row)
   const holder = holderOf(row.at)
   const place = lookup(rows, holder)
-  return [nameOf(row), place ? nameOf(place) : holder ? undefined : stock].filter(Boolean).join(' · ')
+  const side =
+    isCrankArmSide(row.at.bikePosition) && bikePositionLabel(row.at.bikePosition, supportedLanguageFrom(i18n.language))
+  return [nameOf(row), side, place ? nameOf(place) : holder ? undefined : stock].filter(Boolean).join(' · ')
 }
 
 export function Choice({

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useGearSchema } from '@/lib/gearSchema'
-import { excluded, partHolders, slotsFor } from './catalog'
+import { excluded, freeCrankMeter, partHolders, slotsFor } from './catalog'
 import type { WorkshopRow } from '@/api/workshop'
 import { usable } from '../rows'
 import { placedTitle, SelectField } from './fields'
@@ -21,7 +21,9 @@ export function attachable(
       part.at.free &&
       part.target.id !== assembly.target.id &&
       usable(part) &&
-      (!template || slotsFor(schema, assembly, part).some(slot => !excluded(assembly, slot))) &&
+      (!template ||
+        freeCrankMeter(schema, assembly, part) ||
+        slotsFor(schema, assembly, part).some(slot => !excluded(assembly, slot))) &&
       accepts(assembly, part, part),
   )
 }

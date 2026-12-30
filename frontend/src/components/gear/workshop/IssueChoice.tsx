@@ -6,10 +6,9 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatChangeInstant } from './dates'
 import { formatCostAmount } from './costs/ledgerCommands'
 import { formatUsageMetric, usageMetricLabels } from '@/lib/gearUsageMetrics'
-import { localizeString, supportedLanguageFrom, type LocalizedString } from '@/i18n/localizedString'
 import { PrimaryAction, secondaryClass } from './controls'
 import { operationKindLabel, targetKindLabel } from './partPresentation'
-import { bikeAnswer, bikeChoiceIssues, bikeIssueChoices, bikeIssueCode } from './issueMessages'
+import { bikeAnswer, bikeChoiceIssues, bikeIssueChoices, bikeIssueCode, isBikeTransfer } from './issueMessages'
 import { previewBikeIssue } from './previewBikeIssue'
 
 /** Issues whose permitted answers the preview offers; the answer goes into the request decisions. */
@@ -107,14 +106,13 @@ export function IssueChoice({ issue, zone, targetLabel, disabled, onChoose }: Is
   if (bikeCode) {
     const context = previewBikeIssue(issue, targetLabel, zone, i18n.language, t)
     question = t(`workshop.bike.questions.${bikeCode}`, { name })
-    const slots = parameters.transferSlots as Record<string, LocalizedString> | undefined
     label = choice => {
       const { action, slot } = bikeAnswer(choice)
-      const text = t(`workshop.bike.choices.${action}`, {
+      const text = t(`workshop.bike.choices.${bikeCode === 'bikeCrankRetire' ? 'remain' : action}`, {
         ...context,
         other: context.other ?? t('workshop.bike.otherPart'),
       })
-      return slot ? `${text} · ${localizeString(slots?.[slot], supportedLanguageFrom(i18n.language)) || slot}` : text
+      return slot ? `${text} · ${context.slotLabel(slot)}` : text
     }
   } else if (issue.code === 'openingReplacement') {
     const metric = parameters.metric as WorkshopMetric
@@ -170,7 +168,7 @@ export function IssueChoice({ issue, zone, targetLabel, disabled, onChoose }: Is
   return (
     <fieldset className="space-y-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-700">
       <legend className="px-1 font-medium">{question}</legend>
-      {bikeCode === 'bikeHandlebar' || bikeCode === 'bikeDirect' ? (
+      {isBikeTransfer(issue.code) ? (
         <TransferChoice choices={choices} label={label} disabled={disabled} onChoose={onChoose} />
       ) : (
         <div className="flex flex-wrap gap-2">

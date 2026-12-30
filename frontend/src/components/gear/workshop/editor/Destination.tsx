@@ -6,7 +6,7 @@ import type { WorkshopSlot } from '@/lib/generatedGearSchema'
 import { fieldClass, inputClass } from '../controls'
 import { useGearNameDetails } from '../equipmentNames'
 import { targetKey } from '../rows'
-import { catalogSlots, excluded, slotsFor } from './catalog'
+import { bikeFamilyOf, catalogSlots, excluded, slotsFor } from './catalog'
 import { grid, placedTitle, SelectField, useSlotTitle } from './fields'
 import type { BikeChoice } from './bikePositions'
 import { BikeSide, PositionOption, PositionSelect } from './PositionFields'
@@ -118,6 +118,9 @@ export function Destination({
           ) : null
         })}
       </SelectField>
+      {!parents.length && typeKey && bikeFamilyOf(schema, { typeKey }) === 'crank_arm' && (
+        <p className="self-end text-sm text-neutral-600 dark:text-neutral-400">{t('workshop.bike.needsCrankset')}</p>
+      )}
       {/* The positions follow the type of the part, so there are none to choose before it. */}
       {!inStock &&
         parent &&

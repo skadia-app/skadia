@@ -502,6 +502,94 @@ it('keeps the handlebar decision blocking and submits only the selected server a
   )
 })
 
+it.each(['bikeCrankMeter', 'bikeCrankArm'])('binds %s to the offered carrier and local slot', async code => {
+  const issue = {
+    key: 'change:arm:one',
+    code,
+    severity: 'blocking',
+    target,
+    parameters: {
+      parentId: 'old',
+      other: 'old',
+      nextParentId: 'new',
+      equipped: ['attached'],
+      equippedPositions: { attached: code === 'bikeCrankArm' ? 'crank_arm_right' : 'spare' },
+      position: 'crank_arm_left',
+      transferSlots: { spare: { de: 'Reserve' } },
+    },
+    choices: ['store', 'transfer:spare', 'stay'],
+  }
+  apiClient.mockResolvedValueOnce({ ...preview, issues: [issue] }).mockResolvedValueOnce(preview)
+  await setup(undefined, false, item => item.id)
+  expect(
+    screen.getByText(
+      `Am Ziel bereits montiert · attached (${code === 'bikeCrankArm' ? 'Kurbelarm rechts' : 'Reserve'})`,
+    ),
+  ).toBeInTheDocument()
+  expect(screen.getByText('Betroffener Platz · Kurbelarm links')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /An old belassen/ })).toBeChecked()
+  fireEvent.click(screen.getByRole('radio', { name: 'Auf new übernehmen · Reserve' }))
+  expect(apiClient).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+  await waitFor(() =>
+    expect(apiClient).toHaveBeenLastCalledWith(
+      '/gear/workshop/preview',
+      expect.objectContaining({ body: expect.objectContaining({ decisions: { [issue.key]: 'transfer:spare' } }) }),
+    ),
+  )
+})
+
+it('names an equipped meter slot that is not offered for transfer', async () => {
+  const occupiedSlot = 'personal.11111111-1111-4111-8111-111111111111'
+  const issue = {
+    key: 'change:arm:meter',
+    code: 'bikeCrankMeter',
+    severity: 'blocking',
+    target,
+    parameters: {
+      parentId: 'old',
+      nextParentId: 'new',
+      equipped: ['attached'],
+      equippedPositions: { attached: occupiedSlot },
+      transferSlots: {
+        spare: { de: 'Reserve' },
+        [occupiedSlot]: { de: 'Vorhandener Messplatz' },
+      },
+    },
+    choices: ['stay', 'transfer:spare', 'store'],
+  }
+  apiClient.mockResolvedValueOnce({ ...preview, issues: [issue] })
+  await setup(undefined, false, item => item.id)
+  expect(screen.getByText('Am Ziel bereits montiert · attached (Vorhandener Messplatz)')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: 'Auf new übernehmen · Reserve' })).toBeInTheDocument()
+  expect(screen.queryByRole('radio', { name: /Vorhandener Messplatz/ })).toBeNull()
+  expect(screen.queryByText(new RegExp(occupiedSlot, 'u'))).toBeNull()
+})
+
+it('confirms the immediate carrier separately from a retired ancestor and blocks partial corrections', async () => {
+  const issue = {
+    key: 'retire:meter',
+    code: 'bikeCrankRetire',
+    severity: 'blocking',
+    target,
+    parameters: { parentId: 'Arm', other: 'Garnitur' },
+    choices: ['stay'],
+  }
+  apiClient
+    .mockResolvedValueOnce({ ...preview, issues: [issue] })
+    .mockResolvedValueOnce({ ...preview, issues: [{ ...issue, code: 'bikeCrankGroup', key: 'group', choices: [] }] })
+  await setup(undefined, false, item => (item.id === target.id ? 'Gerät' : item.id))
+  expect(screen.getByText('Wird ausgemustert · Garnitur')).toBeInTheDocument()
+  expect(screen.getByText(/Erinnerungen ruhen/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Gerät an Arm belassen' }))
+  await screen.findByText(/Berichtige den Kurbelarmwechsel/)
+  expect(screen.getByRole('button', { name: 'Änderung übernehmen' })).toBeDisabled()
+  expect(apiClient).toHaveBeenLastCalledWith(
+    '/gear/workshop/preview',
+    expect.objectContaining({ body: expect.objectContaining({ decisions: { [issue.key]: 'stay' } }) }),
+  )
+})
+
 it('waits for explicit confirmation of the preselected direct attachment', async () => {
   const issue = {
     key: 'bike:change:direct:part',

@@ -1750,6 +1750,10 @@ var Schema = GearSchema{
 			OptionSetKey: "bike.belt_profile",
 		},
 		{
+			Key: "bike.integrated_power_meter", LabelDE: "Leistungsmessung integriert", ValueType: "boolean",
+			Labels: localizedLabels("Leistungsmessung integriert", map[string]string{"de": "Leistungsmessung integriert", "en": "Integrated power meter", "es": "Medidor de potencia integrado", "fr": "Capteur de puissance intégré", "it": "Misuratore di potenza integrato"}),
+		},
+		{
 			Key: "bike.power_meter_position", LabelDE: "Messort", ValueType: "search_enum",
 			Labels:       localizedLabels("Messort", map[string]string{"de": "Messort", "en": "Sensor location", "es": "Ubicación del sensor", "fr": "Emplacement du capteur", "it": "Posizione del sensore"}),
 			OptionSetKey: "bike.power_meter_position",
@@ -4160,9 +4164,21 @@ var Schema = GearSchema{
 			},
 		},
 		{
+			Key:           "bike.crank_arm",
+			LabelDE:       "Kurbelarm",
+			Labels:        localizedLabels("Kurbelarm", map[string]string{"de": "Kurbelarm", "en": "Crank arm", "es": "Biela individual", "fr": "Manivelle individuelle", "it": "Pedivella singola"}),
+			AttributeKeys: []string{"position.left_right", "bike.integrated_power_meter", "material", "dimensions"},
+			Group:         "drive",
+			Workshop: &catalog.PartDefaults{
+				Behavior: "reusable",
+				Scopes:   []string{"bike"},
+				MountsOn: []string{"bike.crank_arms"},
+			},
+		},
+		{
 			Key:           "bike.crank_arms",
-			LabelDE:       "Kurbelarme",
-			Labels:        localizedLabels("Kurbelarme", map[string]string{"de": "Kurbelarme", "en": "Crank arms", "es": "Bielas", "fr": "Manivelles", "it": "Pedivelle"}),
+			LabelDE:       "Kurbelgarnitur",
+			Labels:        localizedLabels("Kurbelgarnitur", map[string]string{"de": "Kurbelgarnitur", "en": "Crankset", "es": "Juego de bielas", "fr": "Pédalier complet", "it": "Guarnitura"}),
 			AttributeKeys: []string{"material", "dimensions"},
 			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
@@ -4170,7 +4186,7 @@ var Schema = GearSchema{
 				Scopes:   []string{"bike"},
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Kurbel", "en": "Crank", "es": "Biela", "fr": "Manivelle", "it": "Pedivella"},
-					catalog.Labels{"de": "Kurbelgarnitur", "en": "Crankset", "es": "Juego de bielas", "fr": "Pédalier complet", "it": "Guarnitura"},
+					catalog.Labels{"de": "Kurbelarme", "en": "Crank arms", "es": "Bielas", "fr": "Manivelles", "it": "Pedivelle"},
 					catalog.Labels{"de": "Kettenradgarnitur", "en": "Chainset", "es": "Conjunto de bielas", "fr": "Ensemble pédalier", "it": "Guarnitura completa"},
 					catalog.Labels{"de": "Kurbeln", "en": "Cranks", "es": "Brazos de biela", "fr": "Bras de manivelle", "it": "Bracci pedivella"},
 				},
@@ -4299,7 +4315,7 @@ var Schema = GearSchema{
 				Behavior: "reusable",
 				Icon:     "power_meter",
 				Scopes:   []string{"bike"},
-				MountsOn: []string{"bike.crank_arms"},
+				MountsOn: []string{"bike.crank_arms", "bike.crank_arm"},
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Wattmesser", "en": "Wattmeter", "es": "Vatímetro", "fr": "Wattmètre", "it": "Wattmetro"},
 					catalog.Labels{"de": "Powermeter", "en": "Powermeter", "es": "Medidor de vatios", "fr": "Capteur de watts", "it": "Sensore di potenza"},

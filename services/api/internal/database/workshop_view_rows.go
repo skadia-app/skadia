@@ -2,6 +2,7 @@ package database
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -250,6 +251,20 @@ func (x *workshopSelection) mountAt(part string, at time.Time) WorkshopMount {
 	return mount
 }
 
+// A meter can change holders without ending its riding interval. Read
+// the holder at the requested journal boundary, also for stored assemblies.
+func (x *workshopSelection) meterArmSide(d workshop.DirectSpan, at time.Time, order int64) string {
+	if d.ParentID == "" || !workshop.IsPowerMeter(x.registry, x.projection.DefinitionAt(workshopPart(d.PartID), at)) {
+		return ""
+	}
+	for _, holder := range x.direct[d.ParentID] {
+		if holder.ContainsOrder(at, order) && workshop.IsBikeArmPosition(holder.BikePosition) {
+			return holder.BikePosition
+		}
+	}
+	return ""
+}
+
 func (x *workshopSelection) location(t workshop.Target, at time.Time) WorkshopLocation {
 	loc := WorkshopLocation{Availability: x.projection.Lifecycle.At(t, at)}
 	if t.Kind != workshop.PartTarget {
@@ -264,6 +279,9 @@ func (x *workshopSelection) location(t workshop.Target, at time.Time) WorkshopLo
 	if span, ok := spanAt(x.direct[t.ID], at); ok {
 		loc.DirectSince = span.MountedSince()
 		loc.Slot = span.Slot
+		if loc.GearID == "" {
+			loc.Position = cmp.Or(x.meterArmSide(span, at, math.MaxInt64), loc.Position)
+		}
 		loc.BikePosition, loc.PositionReason = span.BikePosition, span.PositionReason
 		loc.NeedsPosition = x.needsPosition(span, at, true)
 	}

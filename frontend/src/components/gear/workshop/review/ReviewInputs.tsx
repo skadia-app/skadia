@@ -4,11 +4,11 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { isPastInstant, resolveLocalInstant, withSeconds } from '../changeTimeValue'
 import { formatChangeInstant, atLocalMidnight, changeLocalFields } from '../dates'
-import { bikeFamilyOf, openSlots } from '../editor/catalog'
+import { bikeFamilyOf, freeCrankMeter, openSlots } from '../editor/catalog'
 import { BikeSide } from '../editor/PositionFields'
 import { reviewPosition, type ReviewPlace, type ReviewPart } from './reviewPosition'
 import { positionLabels } from '../positionLabels'
-import { slotLabel } from '../partPresentation'
+import { bikePositionLabel, slotLabel } from '../partPresentation'
 import { confirmed, nameOf, holderOf, lookup, targetKey } from '../rows'
 import type { ReviewMount } from './reviewTypes'
 import type { WorkshopRow } from '@/api/workshop'
@@ -134,13 +134,16 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
   const language = supportedLanguageFrom(i18n.language)
-  const remote = bikeFamilyOf(schema, part) === 'handlebar_remote'
+  const family = bikeFamilyOf(schema, part)
   const equipment = inventory.filter(
     row =>
       row.target.kind === 'gear' &&
       row.target.id !== sourceId &&
       usable(row) &&
-      (!remote || row.target.id === place.gearId || openSlots(schema, row, part, inventory).length > 0),
+      family !== 'crank_arm' &&
+      (family !== 'handlebar_remote' ||
+        row.target.id === place.gearId ||
+        openSlots(schema, row, part, inventory).length > 0),
   )
   const holders = assemblies
     ? inventory.filter(
@@ -148,7 +151,9 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
           row.target.kind === 'part' &&
           row.target.id !== sourceId &&
           usable(row) &&
-          (row.target.id === place.parentId || openSlots(schema, row, part, inventory).length > 0),
+          (row.target.id === place.parentId ||
+            freeCrankMeter(schema, row, part) ||
+            openSlots(schema, row, part, inventory).length > 0),
       )
     : []
   const holder = holderOf(place)
@@ -191,7 +196,9 @@ export function ReviewPlaceFields<P extends ReviewPlace>({
               <optgroup label={t('workshop.review.assemblies')}>
                 {holders.map(row => (
                   <option value={targetKey(row.target)} key={row.target.id}>
-                    {[nameOf(row), carrier(row)].filter(Boolean).join(' · ')}
+                    {[nameOf(row), bikePositionLabel(row.today.bikePosition, language), carrier(row)]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </option>
                 ))}
               </optgroup>

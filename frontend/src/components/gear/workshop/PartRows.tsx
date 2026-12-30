@@ -13,7 +13,7 @@ import { PartFacts } from './PartFacts'
 import { countTexts } from './maintenance/noticeState'
 import { PartIcon, resolvePartIcon } from './PartIcon'
 import { offersSwap } from './editor/plan'
-import { bikeFamilyOf, layoutOf } from './editor/catalog'
+import { bikeFamilyOf, displayMount, layoutOf } from './editor/catalog'
 import { PartMaintenance } from './PartMaintenance'
 import {
   bikeMountPositionLabel,
@@ -386,9 +386,10 @@ function rowBikePlace(
   if (period && group && (group.gearId !== location.gearId || group.position !== location.position)) return
   const attached = !!(location.gearId || location.parentId)
   const unknownSide = attached && bikeFamilyOf(schema, row) === 'shift_lever'
-  if (!location.bikePosition && !unknownSide) return
+  const { meter, mount } = displayMount(schema, row, location, parent, props.mount === 'asOf')
+  if (!mount.bikePosition && !unknownSide && !(meter && parent)) return
   const template = parent ? layoutOf(schema, parent) : location.parentId ? undefined : props.template
-  return bikeMountPositionLabel(location, template, language, schema, unknownSide)
+  return bikeMountPositionLabel(mount, template, language, schema, unknownSide)
 }
 
 function rowPlace(

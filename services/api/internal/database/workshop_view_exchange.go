@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -14,12 +15,13 @@ import (
 // storage; ParentID and Slot name the place itself and Position the one it
 // has on the device.
 type WorkshopExchange struct {
-	GearID        string `json:"gearId,omitempty"`
-	ParentID      string `json:"parentId,omitempty"`
-	Slot          string `json:"slot,omitempty"`
-	Position      string `json:"position,omitempty"`
-	RemovedPartID string `json:"removedPartId,omitempty"`
-	MountedPartID string `json:"mountedPartId,omitempty"`
+	GearID        string         `json:"gearId,omitempty"`
+	ParentID      string         `json:"parentId,omitempty"`
+	Slot          string         `json:"slot,omitempty"`
+	SlotLabels    catalog.Labels `json:"slotLabels,omitempty"`
+	Position      string         `json:"position,omitempty"`
+	RemovedPartID string         `json:"removedPartId,omitempty"`
+	MountedPartID string         `json:"mountedPartId,omitempty"`
 	// Moves of temporary occupants covered by this replacement, even across pages.
 	IntermediateOperationIDs []string `json:"intermediateOperationIds,omitempty"`
 	// RemovedSince and RemovedTotals cover the mounting that ended.
@@ -133,6 +135,9 @@ type bikeExchange struct {
 type bikeExchangePlace struct{ gear, position, parent, slot string }
 
 func (e bikeExchange) place() bikeExchangePlace {
+	if workshop.IsBikeArmPosition(e.Position) {
+		return bikeExchangePlace{position: e.Position, parent: e.ParentID}
+	}
 	if e.GearID == "" {
 		return bikeExchangePlace{position: e.Position, parent: e.ParentID, slot: e.Slot}
 	}
@@ -150,7 +155,7 @@ func (b *bikeExchanges) collect(x *workshopSelection, op workshop.Operation, spa
 			return false
 		}
 		e := x.place(d, op, ends)
-		if e.GearID == "" && !workshop.IsBikeRemotePosition(e.Position) {
+		if e.GearID == "" && !workshop.IsBikeRemotePosition(e.Position) && !workshop.IsBikeArmPosition(e.Position) {
 			return false
 		}
 		if ends {
@@ -327,7 +332,9 @@ func (x *workshopSelection) carriedPositions(op workshop.Operation, left, came [
 				continue
 			}
 			queue = append(queue, d)
-			if d.BikePosition == "" {
+			switch workshop.BikePositionFamily(d.BikePosition) {
+			case "", workshop.BikeArm:
+				// Arm replacements belong to the same crankset, even in storage.
 				continue
 			}
 			before := x.projection.Lifecycle.AtOrder(workshopPart(d.PartID), op.At, op.Order-1).GearID
@@ -378,7 +385,7 @@ func (x *workshopSelection) pairExchanges(op workshop.Operation, ended, begun []
 			return false
 		}
 		if placed := x.place(came[j], op, false); out[i].Slot == "" {
-			out[i].Slot, out[i].Position = placed.Slot, placed.Position
+			out[i].Slot, out[i].Position, out[i].SlotLabels = placed.Slot, placed.Position, placed.SlotLabels
 		}
 		out[i].MountedPartID = came[j].PartID
 		came = slices.Delete(came, j, j+1)
@@ -429,6 +436,18 @@ func (x *workshopSelection) place(d workshop.DirectSpan, op workshop.Operation, 
 	if d.BikePosition != "" {
 		e.Position = d.BikePosition
 		return e
+	}
+	if side := x.meterArmSide(d, op.At, order); side != "" {
+		e.Position = side
+		return e
+	}
+	// A personal meter slot may share a key with a standard arm side.
+	if workshop.IsBikeArmPosition(d.Slot) {
+		holder := x.projection.DefinitionAt(directParent(d), op.At)
+		if holder.Template != nil {
+			slot, _ := holder.Template.Slot(d.Slot)
+			e.SlotLabels = slot.Labels
+		}
 	}
 	for _, s := range x.effective[d.PartID] {
 		boundary := s.Start

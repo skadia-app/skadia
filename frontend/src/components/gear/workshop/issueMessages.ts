@@ -1,6 +1,18 @@
-const bikeIssues = {
+const transferIssues = {
   bikeHandlebar: ['stay', 'transfer', 'transferLeft', 'transferRight', 'store'],
   bikeDirect: ['stay', 'transfer', 'transferLeft', 'transferRight', 'store'],
+  bikeCrankMeter: ['stay', 'transfer', 'store'],
+  bikeCrankArm: ['stay', 'transfer', 'store'],
+} as const
+
+export function isBikeTransfer(code: string) {
+  return Object.hasOwn(transferIssues, code)
+}
+
+const bikeIssues = {
+  ...transferIssues,
+  bikeCrankRetire: ['stay'],
+  bikeCrankGroup: [],
   bikeUnclear: ['left', 'right', 'pairLeft', 'pairRight', 'store', 'storeOther'],
   bikeSideMismatch: ['correct'],
   bikeConflict: ['store', 'storeOther'],

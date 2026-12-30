@@ -54,7 +54,7 @@ func bikeMoveValues(m Move) bikeValues {
 	if !pair && !m.CorrectSide {
 		return bikeValues{}
 	}
-	side := BikeSide(m.BikePosition)
+	side := PartSide(m.BikePosition)
 	return bikeValues{side: side, quantity: 1, hasQuantity: pair, fromMove: bikeFields{side: side != "", quantity: pair}}
 }
 
@@ -62,7 +62,7 @@ func bikeMoveValues(m Move) bikeValues {
 // details into the declaration, the takeover or the recorded edit.
 func moveIdentity(previous *Identity, m Move) *Identity {
 	v := bikeMoveValues(m)
-	if previous == nil || !v.fromMove.functions && (!v.fromMove.side || !IsBikeShifter(sharedCatalog(), previous.Definition)) {
+	if previous == nil || !v.fromMove.functions && (!v.fromMove.side || BikePart(sharedCatalog(), previous.Definition) != BikePositionFamily(m.BikePosition)) {
 		return nil
 	}
 	return v.fromMove.apply(previous, v)
@@ -79,6 +79,8 @@ func (f bikeFields) inherit(item, previous *Identity) *Identity {
 	switch family {
 	case BikeRemote:
 		f = bikeFields{functions: f.functions}
+	case BikeArm:
+		f = bikeFields{side: f.side}
 	case BikeShifter:
 		f.functions = false
 	default:

@@ -7216,6 +7216,8 @@
       "mountSide": "Montageseite",
       "mountLeft": "Links",
       "mountRight": "Rechts",
+      "singleArm": "Erfasse jeden Kurbelarm einzeln mit der Stückzahl 1.",
+      "needsCrankset": "Für den Einbau brauchst du eine Kurbelgarnitur mit einem passenden Platz. Du kannst den Arm auch einzeln einlagern.",
       "chooseSide": "Wähle die Montageseite.",
       "previewOld": "Bei der Prüfung entscheidest du, was mit dem bisherigen Teil geschieht.",
       "preciseSide": "Seite ergänzen",
@@ -7232,6 +7234,8 @@
         "shift_lever_right": "Schaltung rechts",
         "handlebar_remote_left": "Fernbedienung links",
         "handlebar_remote_right": "Fernbedienung rechts",
+        "crank_arm_left": "Kurbelarm links",
+        "crank_arm_right": "Kurbelarm rechts",
         "crank_arms": "Kurbelgarnitur",
         "bottom_bracket": "Tretlager"
       },
@@ -7240,6 +7244,8 @@
       "newCarrier": "die neue Baugruppe",
       "otherPart": "das andere Teil",
       "outgoingCarrier": "Ausgebaute Baugruppe · {{name}}",
+      "retiringCarrier": "Wird ausgemustert · {{name}}",
+      "alreadyMounted": "Am Ziel bereits montiert · {{names}}",
       "incomingCarrier": "Neue Baugruppe · {{name}}",
       "affectedPosition": "Betroffener Platz · {{name}}",
       "carrierOnBike": "{{carrier}} ({{gear}})",
@@ -7248,6 +7254,10 @@
       "from": "Ab {{from}}",
       "until": "Bis {{through}}",
       "issues": {
+        "bikeCrankMeter": "Der Leistungsmesser sitzt am bisherigen Kurbelarm.",
+        "bikeCrankArm": "Der Kurbelarm sitzt an der bisherigen Kurbelgarnitur. Bei der Übernahme bleibt er auf derselben Seite.",
+        "bikeCrankRetire": "Das Teil bleibt montiert und wird selbst nicht ausgemustert. Solange es dort bleibt, zählen keine Fahrten und die Erinnerungen ruhen.",
+        "bikeCrankGroup": "Berichtige den Kurbelarmwechsel mit allen zugehörigen Bewegungen und einer etwaigen Ausmusterung gemeinsam.",
         "bikeHandlebar": "Die Baugruppe wird getauscht. Entscheide, was mit dem daran montierten Teil passiert.",
         "bikeDirect": "Die Baugruppe wird getauscht. Dieses Teil ist direkt am Fahrrad montiert.",
         "bikeUnclear": "Kläre die bisherige Montage, bevor das neue Teil eingebaut werden kann.",
@@ -7257,6 +7267,9 @@
         "bikePair": "Berichtige den Wechsel und den verbleibenden Hebel des Paars gemeinsam."
       },
       "questions": {
+        "bikeCrankMeter": "Wo soll {{name}} beim Armwechsel bleiben?",
+        "bikeCrankArm": "Was soll beim Wechsel der Kurbelgarnitur mit {{name}} passieren?",
+        "bikeCrankRetire": "Soll {{name}} nach dem Ausmustern montiert bleiben?",
         "bikeHandlebar": "Was soll beim Tausch der Baugruppe mit {{name}} passieren?",
         "bikeDirect": "Wo soll {{name}} nach dem Umbau montiert sein?",
         "bikeUnclear": "Was soll mit der bisherigen Montage von {{name}} passieren?",
@@ -7264,6 +7277,7 @@
         "bikeConflict": "Welches Teil soll ins Lager?"
       },
       "choices": {
+        "remain": "{{name}} an {{current}} belassen",
         "stay": "An {{current}} belassen (Voreinstellung)",
         "transferLeft": "Links an {{next}} montieren",
         "transferRight": "Rechts an {{next}} montieren",

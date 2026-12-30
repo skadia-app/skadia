@@ -379,8 +379,9 @@ function directInitialSlot(
   identity: WorkshopIdentityInput,
 ) {
   const typeKey = component.type_key || component.type
-  // The initial parts list carries only a local key, never the independent side of a remote.
-  if (bikeFamilyOf(schema, { typeKey }) === 'handlebar_remote') return undefined
+  // The initial equipment list cannot place parts on a crankset or specify a remote's side.
+  const family = bikeFamilyOf(schema, { typeKey })
+  if (family === 'handlebar_remote' || family === 'crank_arm') return undefined
   const slot = fittingSlots(schema, template, { typeKey }).find(item => item.key === component.slot_key)
   if (!slot || slot.requiresClosed?.length || partDefaults(schema, typeKey).behavior === 'fill') return undefined
   return slotAvailability(slot, identity.attributes ?? {}) === 'excluded' ? undefined : slot

@@ -5,7 +5,12 @@ import { knownPositionLabel } from './partPresentation'
 
 it('names stored bike positions without treating arbitrary technical keys as positions', () => {
   const label = positionLabels([], gearSchema, 'de')
-  expect(['crank_arms', 'shift_lever', 'bottom_bracket'].map(label)).toEqual(['Kurbelarme', 'Schalthebel', 'Tretlager'])
+  expect(['crank_arms', 'shift_lever', 'bottom_bracket'].map(label)).toEqual([
+    'Kurbelgarnitur',
+    'Schalthebel',
+    'Tretlager',
+  ])
+  expect(['crank_arm_left', 'crank_arm_right'].map(label)).toEqual(['Kurbelarm links', 'Kurbelarm rechts'])
   expect(label('frame_mount_7')).toBe('Unbekannte Position')
   expect(label('Unter dem Sattel')).toBe('Unter dem Sattel')
 })

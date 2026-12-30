@@ -84,7 +84,8 @@ type WorkshopChange struct {
 	BeforeID   string          `json:"beforeId,omitempty"`
 	// planned marks what the server worked out for a stated mounting. The
 	// findings of that plan ask about the mountings it meets.
-	planned bool
+	planned         bool
+	crankCorrection bool
 }
 
 type WorkshopImpact struct {
@@ -797,14 +798,58 @@ func (s *workshopSnapshot) prepareHistory(ctx context.Context, tx pgx.Tx, previe
 		return nil, err
 	}
 	r.Decisions = remaining
-	history := make([]workshop.Operation, 0, len(s.history)+len(preview.Operations))
+	return s.inventoryHistory(preview.Operations), nil
+}
+
+func (s *workshopSnapshot) inventoryHistory(ops []workshop.Operation) []workshop.Operation {
+	history := make([]workshop.Operation, 0, len(s.history)+len(ops))
 	history = append(history, s.history...)
-	for _, op := range preview.Operations {
+	for _, op := range ops {
 		if op.Kind != "conversion" {
 			history = append(history, op)
 		}
 	}
-	return history, nil
+	return history
+}
+
+func (preview WorkshopPreview) bikeBlocked() bool {
+	return slices.ContainsFunc(preview.Issues, func(i WorkshopIssue) bool { return i.Severity == WorkshopBlocking && strings.HasPrefix(i.Key, "bike:") })
+}
+
+func (s *workshopSnapshot) prepareBikeHistory(r *WorkshopRequest, preview *WorkshopPreview, history []workshop.Operation) ([]workshop.Operation, error) {
+	if err := s.prepareBikeMoves(r, preview, history); err != nil || preview.bikeBlocked() {
+		return history, err
+	}
+	return s.prepareCrankGroups(r, preview, history)
+}
+
+func (s *workshopSnapshot) checkMountingHistory(preview *WorkshopPreview, r WorkshopRequest, p, unconverted workshop.Projection) ([]workshop.Operation, error) {
+	preview.Issues = append(preview.Issues, s.bikeHistoryIssues(p, preview.Operations)...)
+	if dependent, id := p.CrankDependent(s.projection, preview.Operations); id != "" {
+		issue := crankBlocked(dependent, time.Time{})
+		issue.Target = workshopPart(id)
+		issue.Parameters["operationId"] = dependent.ID
+		preview.Issues = append(preview.Issues, issue)
+	}
+	var entered []workshop.Operation // what the request states itself
+	planned := workshop.PlannedEntries{IDs: map[string]bool{}, Asked: r.asked, Recorded: s.projection.Timeline}
+	for i, op := range preview.Operations {
+		if r.Changes[i].planned {
+			planned.IDs[op.ID] = true
+		} else {
+			entered = append(entered, op)
+		}
+	}
+	if err := p.CheckPlaces(unconverted, preview.Operations, planned); err != nil {
+		return nil, s.contradictsHistory(err)
+	}
+	if err := p.CheckCompletions(s.projection); err != nil {
+		return nil, s.contradictsHistory(err)
+	}
+	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
+		return nil, s.contradictsHistory(err)
+	}
+	return entered, nil
 }
 
 func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r WorkshopRequest, hash string) (WorkshopPreview, workshop.Projection, error) {
@@ -899,7 +944,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 			}
 		}
-		if err := s.checkRequestEffects(op); err != nil {
+		if err := s.checkRequestEffects(op, change.crankCorrection); err != nil {
 			return preview, p, err
 		}
 		preview.Operations = append(preview.Operations, op)
@@ -908,13 +953,14 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, err
 	}
-	if err := s.prepareBikeMoves(&r, &preview, history); err != nil {
-		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
-			return s.dependentPreview(preview, history, refs, dep, hash, nil)
-		}
+	history, err = s.prepareBikeHistory(&r, &preview, history)
+	if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+		return s.dependentPreview(preview, history, refs, dep, hash, nil)
+	}
+	if err != nil {
 		return preview, p, err
 	}
-	if slices.ContainsFunc(preview.blocking(), func(i WorkshopIssue) bool { return strings.HasPrefix(i.Key, "bike:") }) {
+	if preview.bikeBlocked() {
 		// Opening totals depend on usage with the proposed mounts. Ask
 		// for a balance only after the mounting decisions are resolved.
 		preview.Issues = slices.DeleteFunc(preview.Issues, func(i WorkshopIssue) bool { return i.Code == openingReplacement })
@@ -942,24 +988,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			return preview, p, err
 		}
 	}
-	preview.Issues = append(preview.Issues, s.bikeHistoryIssues(p, preview.Operations)...)
-	var entered []workshop.Operation // what the request states itself
-	planned := workshop.PlannedEntries{IDs: map[string]bool{}, Asked: r.asked, Recorded: s.projection.Timeline}
-	for i, op := range preview.Operations {
-		if r.Changes[i].planned {
-			planned.IDs[op.ID] = true
-		} else {
-			entered = append(entered, op)
-		}
-	}
-	if err := p.CheckPlaces(unconverted, preview.Operations, planned); err != nil {
-		return preview, p, s.contradictsHistory(err)
-	}
-	if err := p.CheckCompletions(s.projection); err != nil {
-		return preview, p, s.contradictsHistory(err)
-	}
-	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
-		return preview, p, s.contradictsHistory(err)
+	entered, err := s.checkMountingHistory(&preview, r, p, unconverted)
+	if err != nil {
+		return preview, p, err
 	}
 	// A dependent entry gets a focused preview, without the impacts and
 	// incidental warnings of a change that cannot be applied.
@@ -1026,15 +1057,15 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	return preview, p, err
 }
 
-func (s *workshopSnapshot) checkRequestEffects(op workshop.Operation) error {
+func (s *workshopSnapshot) checkRequestEffects(op workshop.Operation, crankCorrection bool) error {
 	switch op.Kind {
-	case "move", "catalog", "service", "rotation":
+	case "move", "status", "catalog", "service", "rotation":
 		e, err := workshop.DecodeEffects(op)
-		if err != nil || e.LimitsElapsedTime() {
+		if err != nil || e.LimitsElapsedTime() || !crankCorrection && e.CrankExchange != "" {
 			return invalidWorkshop(WorkshopInvalidData, err)
 		}
 		for _, m := range e.Moves {
-			if len(m.Positions) > 0 {
+			if len(m.Positions) > 0 || !crankCorrection && m.CrankExchange != "" {
 				return invalidWorkshop(WorkshopInvalidData, nil)
 			}
 		}

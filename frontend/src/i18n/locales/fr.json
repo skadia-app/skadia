@@ -7216,6 +7216,8 @@
       "mountSide": "Côté de montage",
       "mountLeft": "Gauche",
       "mountRight": "Droite",
+      "singleArm": "Enregistre chaque manivelle séparément avec une quantité de 1.",
+      "needsCrankset": "Pour monter la manivelle, il te faut un pédalier avec un emplacement adapté. Tu peux aussi la stocker séparément.",
       "chooseSide": "Choisis le côté de montage.",
       "previewOld": "Lors de la vérification, choisis ce que devient la pièce précédente.",
       "preciseSide": "Préciser le côté",
@@ -7232,6 +7234,8 @@
         "shift_lever_right": "Commande droite",
         "handlebar_remote_left": "Télécommande gauche",
         "handlebar_remote_right": "Télécommande droite",
+        "crank_arm_left": "Manivelle gauche",
+        "crank_arm_right": "Manivelle droite",
         "crank_arms": "Pédalier",
         "bottom_bracket": "Boîtier de pédalier"
       },
@@ -7240,6 +7244,8 @@
       "newCarrier": "le nouvel ensemble",
       "otherPart": "l’autre pièce",
       "outgoingCarrier": "Ensemble retiré · {{name}}",
+      "retiringCarrier": "Retrait du service · {{name}}",
+      "alreadyMounted": "Déjà en place à destination · {{names}}",
       "incomingCarrier": "Nouvel ensemble · {{name}}",
       "affectedPosition": "Position concernée · {{name}}",
       "carrierOnBike": "{{carrier}} ({{gear}})",
@@ -7248,6 +7254,10 @@
       "from": "À partir du {{from}}",
       "until": "Jusqu’au {{through}}",
       "issues": {
+        "bikeCrankMeter": "Le capteur de puissance est fixé à la manivelle que tu remplaces.",
+        "bikeCrankArm": "La manivelle est fixée au pédalier que tu remplaces. Si tu la transfères, elle reste du même côté.",
+        "bikeCrankRetire": "La pièce reste montée et n’est pas retirée du service. Tant qu’elle reste en place, les sorties ne comptent pas et les rappels sont suspendus.",
+        "bikeCrankGroup": "Corrige le remplacement de la manivelle avec tous les déplacements associés et le retrait du service éventuel.",
         "bikeHandlebar": "L’ensemble est remplacé. Choisis ce que devient la pièce fixée dessus.",
         "bikeDirect": "L’ensemble est remplacé. Cette pièce est montée directement sur le vélo.",
         "bikeUnclear": "Clarifie le montage actuel avant de monter la nouvelle pièce.",
@@ -7257,6 +7267,9 @@
         "bikePair": "Corrige ensemble le remplacement et le levier restant de la paire."
       },
       "questions": {
+        "bikeCrankMeter": "Où laisser {{name}} lors du changement de manivelle ?",
+        "bikeCrankArm": "Que faire de {{name}} lors du changement de pédalier ?",
+        "bikeCrankRetire": "Laisser {{name}} en place après le retrait du service ?",
         "bikeHandlebar": "Que faire de {{name}} lors du remplacement de l’ensemble ?",
         "bikeDirect": "Où monter {{name}} après la modification ?",
         "bikeUnclear": "Que faire du montage actuel de {{name}} ?",
@@ -7264,6 +7277,7 @@
         "bikeConflict": "Quelle pièce mettre en stock ?"
       },
       "choices": {
+        "remain": "Laisser {{name}} sur {{current}}",
         "stay": "Laisser sur {{current}} (par défaut)",
         "transferLeft": "Monter à gauche sur {{next}}",
         "transferRight": "Monter à droite sur {{next}}",

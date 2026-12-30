@@ -235,6 +235,7 @@ export interface WorkshopActivityRef {
 
 /** What one operation changed at one place; both parts are set for a replacement. */
 export interface WorkshopExchange {
+  slotLabels?: WorkshopSlot['labels']
   gearId?: string
   parentId?: string
   slot?: string
@@ -424,6 +425,8 @@ export interface WorkshopCommitRequest extends WorkshopRequest {
 }
 
 export interface WorkshopMove {
+  crankStorage?: boolean
+  crankExchange?: string
   partId: string
   remoteFunctions?: string[]
   gearId?: string

@@ -265,6 +265,7 @@ export const usageMetrics = [
 
 export const bikeFamilies = {
   "bike.bottom_bracket": "bottom_bracket",
+  "bike.crank_arm": "crank_arm",
   "bike.crank_arms": "crank_arms",
   "bike.handlebar_remote": "handlebar_remote",
   "bike.shift_brake_lever": "shift_lever",
@@ -275,6 +276,8 @@ export const bikeFamilies = {
 export const shifterSides = { left: "shift_lever_left", right: "shift_lever_right" } as const;
 
 export const remoteSides = { left: "handlebar_remote_left", right: "handlebar_remote_right" } as const;
+
+export const crankArmSides = { left: "crank_arm_left", right: "crank_arm_right" } as const;
 
 export const gearSchema: GearSchema = {
   "templates": [
@@ -12001,6 +12004,18 @@ export const gearSchema: GearSchema = {
       "optionSetKey": "bike.belt_profile"
     },
     {
+      "key": "bike.integrated_power_meter",
+      "labelDe": "Leistungsmessung integriert",
+      "labels": {
+        "de": "Leistungsmessung integriert",
+        "en": "Integrated power meter",
+        "es": "Medidor de potencia integrado",
+        "fr": "Capteur de puissance intégré",
+        "it": "Misuratore di potenza integrato"
+      },
+      "valueType": "boolean"
+    },
+    {
       "key": "bike.power_meter_position",
       "labelDe": "Messort",
       "labels": {
@@ -17988,6 +18003,33 @@ export const gearSchema: GearSchema = {
         "scopes": [
           "bike"
         ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ]
+      },
+      "key": "bike.crank_arm",
+      "labelDe": "Kurbelarm",
+      "labels": {
+        "de": "Kurbelarm",
+        "en": "Crank arm",
+        "es": "Biela individual",
+        "fr": "Manivelle individuelle",
+        "it": "Pedivella singola"
+      },
+      "attributeKeys": [
+        "position.left_right",
+        "bike.integrated_power_meter",
+        "material",
+        "dimensions"
+      ],
+      "group": "drive"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
         "synonyms": [
           {
             "de": "Kurbel",
@@ -17997,11 +18039,11 @@ export const gearSchema: GearSchema = {
             "it": "Pedivella"
           },
           {
-            "de": "Kurbelgarnitur",
-            "en": "Crankset",
-            "es": "Juego de bielas",
-            "fr": "Pédalier complet",
-            "it": "Guarnitura"
+            "de": "Kurbelarme",
+            "en": "Crank arms",
+            "es": "Bielas",
+            "fr": "Manivelles",
+            "it": "Pedivelle"
           },
           {
             "de": "Kettenradgarnitur",
@@ -18020,13 +18062,13 @@ export const gearSchema: GearSchema = {
         ]
       },
       "key": "bike.crank_arms",
-      "labelDe": "Kurbelarme",
+      "labelDe": "Kurbelgarnitur",
       "labels": {
-        "de": "Kurbelarme",
-        "en": "Crank arms",
-        "es": "Bielas",
-        "fr": "Manivelles",
-        "it": "Pedivelle"
+        "de": "Kurbelgarnitur",
+        "en": "Crankset",
+        "es": "Juego de bielas",
+        "fr": "Pédalier complet",
+        "it": "Guarnitura"
       },
       "attributeKeys": [
         "material",
@@ -18301,7 +18343,8 @@ export const gearSchema: GearSchema = {
           "bike"
         ],
         "mountsOn": [
-          "bike.crank_arms"
+          "bike.crank_arms",
+          "bike.crank_arm"
         ],
         "synonyms": [
           {

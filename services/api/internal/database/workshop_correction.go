@@ -37,6 +37,13 @@ type workshopMountingInput struct {
 // needs the user's confirmation; other findings end the plan with blocking
 // issues and no changes.
 func (s *workshopSnapshot) planCorrections(r WorkshopRequest) (WorkshopRequest, []WorkshopIssue, bool, error) {
+	r, issue, err := s.expandCrankCorrections(r)
+	if err != nil {
+		return r, nil, false, err
+	}
+	if issue != nil {
+		return r, []WorkshopIssue{*issue}, true, nil
+	}
 	var stated []workshop.Mounting
 	var issues []WorkshopIssue
 	first, retyped := -1, false
@@ -119,15 +126,22 @@ func (s *workshopSnapshot) planCorrections(r WorkshopRequest) (WorkshopRequest, 
 	if len(changes) == 0 {
 		return r, nil, false, invalidWorkshopf(WorkshopInvalidData, "already recorded")
 	}
+	r.mountings = stated
+	r, err = r.withPlannedChanges(changes)
+	return r, issues, false, err
+}
+
+// Expansion can produce more journal entries than the client submitted.
+// Apply the same limit and ordering to both kinds of correction.
+func (r WorkshopRequest) withPlannedChanges(changes []WorkshopChange) (WorkshopRequest, error) {
 	if len(changes) > MaxWorkshopChanges {
-		return r, nil, false, invalidWorkshop(WorkshopInvalidTooMany, nil)
+		return r, invalidWorkshop(WorkshopInvalidTooMany, nil)
 	}
 	for i := range changes {
 		changes[i].Order = int64(i)
 	}
-	r.mountings = stated
 	r.Changes = changes
-	return r, issues, false, nil
+	return r, nil
 }
 
 func (s *workshopSnapshot) statedFact(change WorkshopChange, kind string, body any) error {
