@@ -118,6 +118,7 @@ describe('LLMSettingsPage', () => {
     expect(screen.getByText('Status: freigegeben')).toBeInTheDocument()
     expect(screen.queryByText('Standard-LLM')).not.toBeInTheDocument()
     expect(screen.queryByText(/skadia-default/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ })).not.toBeInTheDocument()
   })
 
   it('does not render stale legacy roles as editable cards', async () => {
@@ -210,6 +211,7 @@ describe('LLMSettingsPage', () => {
 
     await user.click(await screen.findByLabelText('Aktiviere Vision'))
     await user.type(await screen.findByPlaceholderText('model.gguf'), 'vision-model')
+    expect(screen.queryByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(saveLLMRole).toHaveBeenCalledWith(
@@ -766,7 +768,7 @@ describe('evaluation workflow', () => {
 
   it('uses only current alternate evaluations after reload while retaining legacy results', async () => {
     const tool = mockState.configs.find(config => config.role === 'tool_agent')
-    tool.approved_override_models = ['approved']
+    tool.approved_override_models = [' approved ', 'approved', '  ']
     tool.eval_report.model_evals = [
       { identity: { model_name: 'approved' }, status: 'passed', is_current: true, reasoning_effort_omitted: true },
       { identity: { model_name: 'approved' }, status: 'passed', is_current: false },
@@ -782,6 +784,7 @@ describe('evaluation workflow', () => {
     expect(row('rejected')).toHaveTextContent('Fehlgeschlagen')
     expect(row('outdated')).toHaveTextContent('Veraltet')
     expect(row('legacy')).toHaveTextContent('Fehlgeschlagen')
+    expect(screen.getAllByText('approved')).toHaveLength(1)
     expect(row('approved')).toHaveTextContent('Freigegeben')
     expect(row('approved')).toHaveTextContent(/Modellstandard/)
     expect(screen.getAllByText(/Modellstandard\./)).toHaveLength(1)

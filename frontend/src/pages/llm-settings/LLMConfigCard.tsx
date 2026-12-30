@@ -41,7 +41,7 @@ export default function LLMConfigCard({
     toolAgentConfig,
     modelDiscovery,
     connectionTest: { isTesting, testResult, runTest },
-  } = useLLMConfigForm({ roles, shared, draft, feedback, onEdit, onSave })
+  } = useLLMConfigForm({ roles, shared, draft, feedback, onEdit, onSave }, t)
   const activeRoles = roles.filter(role => role.enabled)
   const unavailable = activeRoles.some(role => !role.eval_case_count || role.revision == null)
   const evalDisabledReason = isDirty
@@ -197,7 +197,6 @@ export default function LLMConfigCard({
               config={toolAgentConfig}
               primaryModel={modelName}
               discoveredModels={modelDiscovery.discoveredModels}
-              enabled={Boolean(enabledByRole['tool_agent'])}
               isDirty={isDirty}
               operations={operations}
             />

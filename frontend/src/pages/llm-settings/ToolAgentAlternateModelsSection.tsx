@@ -25,13 +25,12 @@ const STATE_PRESENTATION = {
   },
 } as const
 
-function collectAlternateModelEntries(config: LLMSystemConfig | undefined): AlternateModelEntry[] {
-  if (!config) return []
+function collectAlternateModelEntries(config: LLMSystemConfig): AlternateModelEntry[] {
   const savedPrimary = (config.model_name ?? '').trim()
-  const approvedSet = new Set((config.approved_override_models ?? []).map(m => m.trim()).filter(Boolean))
   const byName = new Map<string, AlternateModelEntry>()
-  for (const name of approvedSet) {
-    byName.set(name, { modelName: name, state: 'approved' })
+  for (const model of config.approved_override_models ?? []) {
+    const name = model.trim()
+    if (name) byName.set(name, { modelName: name, state: 'approved' })
   }
   const rawList = Array.isArray(config.eval_report?.model_evals)
     ? (config.eval_report.model_evals as Record<string, unknown>[])
@@ -57,7 +56,7 @@ function collectAlternateModelEntries(config: LLMSystemConfig | undefined): Alte
     else if (currentNames.has(rawName)) continue
     byName.set(rawName, {
       modelName: rawName,
-      state: approvedSet.has(rawName) ? 'approved' : item.status === 'failed' ? 'failed' : 'stale',
+      state: byName.get(rawName)?.state === 'approved' ? 'approved' : item.status === 'failed' ? 'failed' : 'stale',
       effortOmitted: item.is_current === true && item.reasoning_effort_omitted === true,
     })
   }
@@ -68,14 +67,12 @@ export default function ToolAgentAlternateModelsSection({
   config,
   primaryModel,
   discoveredModels,
-  enabled,
   isDirty,
   operations,
 }: {
-  config: LLMSystemConfig | undefined
+  config: LLMSystemConfig
   primaryModel: string
   discoveredModels: LLMModelInfo[]
-  enabled: boolean
   isDirty: boolean
   operations: LLMOperations
 }) {
@@ -95,21 +92,16 @@ export default function ToolAgentAlternateModelsSection({
     m => m.name.trim() !== '' && m.name.trim() !== primaryModel.trim(),
   )
   const canEvaluate =
-    enabled &&
-    !isDirty &&
-    trimmedCandidate !== '' &&
-    !sameAsPrimary &&
-    !!config?.eval_case_count &&
-    config.revision != null
+    !isDirty && trimmedCandidate !== '' && !sameAsPrimary && !!config.eval_case_count && config.revision != null
 
   const handleEvaluateAlternate = () => {
-    if (!canEvaluate || !config) return
+    if (!canEvaluate) return
     setFeedback(null)
     operations.prepare([config], trimmedCandidate)
   }
 
   const handleDeleteAlternate = (modelName: string) => {
-    if (!config || isDirty) return
+    if (isDirty) return
     void operations.perform(async () => {
       setDeletingModel(modelName)
       setFeedback(null)
@@ -170,7 +162,7 @@ export default function ToolAgentAlternateModelsSection({
                   <button
                     type="button"
                     onClick={() => handleDeleteAlternate(entry.modelName)}
-                    disabled={isDirty || deletingModel === entry.modelName || config?.revision == null}
+                    disabled={isDirty || deletingModel === entry.modelName || config.revision == null}
                     className="cursor-pointer text-xs text-neutral-500 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-40 whitespace-nowrap"
                   >
                     {t('llmSettings.alternateModels.remove')}

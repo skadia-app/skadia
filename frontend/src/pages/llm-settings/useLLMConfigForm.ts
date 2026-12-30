@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import {
   fetchLLMModels,
   testLLMConnection,
@@ -29,8 +29,10 @@ export interface LLMConfigFormOptions {
   onSave: (draft: Draft) => void
 }
 
-export function useLLMConfigForm({ roles, shared, draft, feedback, onEdit, onSave }: LLMConfigFormOptions) {
-  const { t } = useTranslation()
+export function useLLMConfigForm(
+  { roles, shared, draft, feedback, onEdit, onSave }: LLMConfigFormOptions,
+  t: TFunction,
+) {
   const { presetId, backend, apiBase, modelName, contextWindow, effort, apiKey, apiKeyState, enabledByRole } = draft
   const primaryConfig = roles.find(role => role.enabled) ?? roles[0]
   const roleNames = roles.map(role => role.role)
