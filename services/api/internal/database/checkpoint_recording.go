@@ -28,6 +28,8 @@ type CheckpointPosition struct {
 	Lat, Lng float64
 }
 
+const checkpointMaxEdgeM = 2000.0
+
 type checkpointFix struct {
 	CheckpointPosition
 	altitude *float64
@@ -156,7 +158,7 @@ func (r *checkpointReader) flush() {
 		prev := r.recording.points[len(r.recording.points)-1]
 		p.meters = checkpointDistanceM(prev.Lat, prev.Lng, p.Lat, p.Lng)
 		p.gap = p.Time.Sub(prev.Time) > 300*time.Second || math.Abs(prev.Lng-p.Lng) > 180 ||
-			!checkpointFinite(p.meters) || p.meters > 2000+checkpointMeterEpsilon
+			!checkpointFinite(p.meters) || p.meters > checkpointMaxEdgeM+checkpointMeterEpsilon
 	}
 	r.recording.points = append(r.recording.points, p)
 }

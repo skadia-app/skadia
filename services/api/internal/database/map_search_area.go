@@ -63,16 +63,20 @@ func circleSearchArea(center model.MapPosition, radius float64) (searchArea, err
 	s.radius = &radius
 	// Include both endpoints of any crossing edge. Even at high latitudes
 	// the geodesic can leave the coordinate box of the stored straight line.
-	angle := min(math.Pi, (radius+2020)/mapSphereM)
+	s.circleBounds(center, (radius+2020)/mapSphereM)
+	var err error
+	s.shape, err = geo.MarshalEWKB(orb.Point(center), 4326)
+	return s, err
+}
+
+func (s *searchArea) circleBounds(center model.MapPosition, radians float64) {
+	angle := min(math.Pi, radians)
 	dy := angle * 180 / math.Pi
 	dx := 180.0
 	if math.Abs(center[1])+dy < 90 {
 		dx = math.Asin(math.Sin(angle)/math.Cos(center[1]*math.Pi/180)) * 180 / math.Pi
 	}
 	s.bounds(center[0]-dx, max(-90, center[1]-dy), center[0]+dx, min(90, center[1]+dy))
-	var err error
-	s.shape, err = geo.MarshalEWKB(orb.Point(center), 4326)
-	return s, err
 }
 
 func polygonSearchArea(points []model.MapPosition) (searchArea, error) {
