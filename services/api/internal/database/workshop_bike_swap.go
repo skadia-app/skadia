@@ -17,6 +17,10 @@ type bikeStep struct {
 }
 
 func (b *bikePlan) swaps(history []workshop.Operation) error {
+	return b.eachMoveInstant(history, b.swapsAt)
+}
+
+func (b *bikePlan) eachMoveInstant(history []workshop.Operation, visit func(time.Time, []bikeStep)) error {
 	indices := map[string]int{}
 	for i, e := range b.effects {
 		if len(e.Moves) > 0 {
@@ -34,7 +38,7 @@ func (b *bikePlan) swaps(history []workshop.Operation) error {
 			continue
 		}
 		if len(steps) != 0 && !at.Equal(op.At) {
-			b.swapsAt(at, steps)
+			visit(at, steps)
 			if b.changed {
 				if err := b.refresh(history); err != nil {
 					return err
@@ -46,7 +50,7 @@ func (b *bikePlan) swaps(history []workshop.Operation) error {
 		steps = append(steps, bikeStep{i, op.Order})
 	}
 	if len(steps) > 0 {
-		b.swapsAt(at, steps)
+		visit(at, steps)
 	}
 	return nil
 }
@@ -139,9 +143,8 @@ func (b *bikePlan) swapChildren(kind string, old, next workshop.Span) []bikeTran
 
 func (b *bikePlan) store(i int, d workshop.DirectSpan) {
 	m := workshop.Move{PartID: d.PartID}
-	if workshop.BikePart(b.registry, b.after.DefinitionAt(workshopPart(d.PartID), b.ops[i].At)) != "" {
-		m.PositionReason = "storage"
-	}
+	def := b.after.DefinitionAt(workshopPart(d.PartID), b.ops[i].At)
+	b.normalizeRemoval(&m, def, d.ParentID, b.ops[i].At, true)
 	b.write(i, m)
 }
 

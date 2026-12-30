@@ -103,7 +103,7 @@ function correctedMove(
   const corrected = bike ? { ...next, slot: bike.slot?.key, bikePosition: bike.bikePosition } : next
   if (samePlace(corrected, original)) return original
   // Confirmation applies only to the recorded destination and side.
-  const { positionReason: _reason, correctSide: _confirmed, ...changed } = corrected
+  const { positionReason: _reason, correctSide: _confirmed, crankStorage: _storage, ...changed } = corrected
   return changed
 }
 

@@ -424,6 +424,7 @@ export interface WorkshopCommitRequest extends WorkshopRequest {
 }
 
 export interface WorkshopMove {
+  crankStorage?: boolean
   partId: string
   remoteFunctions?: string[]
   gearId?: string
