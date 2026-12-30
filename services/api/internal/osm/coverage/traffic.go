@@ -77,8 +77,8 @@ func (g *floatGrid) sample(p orb.Point) float64 {
 }
 
 // trafficInputs holds the 4 float64 intermediate grids that survive until Way-Sampling.
-// enrichWaysFromGrids uses them to compute BRouter-correct per-Way traffic_class with
-// highway_weight applied only to populate (not industrial).
+// The coverage reader passes them on, so that the per-way traffic class applies
+// highway_weight only to populate (not industrial).
 type trafficInputs struct {
 	populate, industrial *floatGrid
 	mwDensity, hwDensity *floatGrid

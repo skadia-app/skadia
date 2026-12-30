@@ -3,6 +3,7 @@ package osm
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,8 @@ func TestRouteWorkMemSettingsTimeout(t *testing.T) {
 }
 
 // Temporary tables on one connection keep measurements independent of imports.
+// The enrichment writes route membership only: the landscape columns keep what
+// they hold, also with the retired switch for writing them still set.
 func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 	ctx := context.Background()
 	cfg := testdb.Open(t).Config()
@@ -81,18 +84,22 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
  osm_id bigint primary key, highway text default 'path',
  is_cycleroute boolean default false, cycleroute_network text,
  is_hikeroute boolean default false, hikeroute_network text,
- forest_pct real, protected_area boolean, landuse_class int, noise_score real,
- traffic_class int, urbanization real, river_proximity real);
+ forest_pct smallint, protected_area smallint, landuse_class smallint, noise_score smallint,
+ traffic_class smallint, urbanization smallint, river_proximity smallint);
  CREATE TEMP TABLE osm_routes (osm_id bigint, route text, network text, source_region text DEFAULT 'a');
  CREATE TEMP TABLE osm_route_members (route_osm_id bigint, way_osm_id bigint, source_region text DEFAULT 'a');
- INSERT INTO osm_ways(osm_id,landuse_class) VALUES (1,2),(2,NULL),(3,NULL);
+ INSERT INTO osm_ways(osm_id) VALUES (1),(2),(3);
+ UPDATE osm_ways SET forest_pct=41, protected_area=1, landuse_class=2, noise_score=43,
+  traffic_class=4, urbanization=45, river_proximity=46 WHERE osm_id=1;
  INSERT INTO osm_routes VALUES (1,'bicycle','lcn'),(2,'bicycle','ncn'),(3,'foot',NULL);
  INSERT INTO osm_route_members VALUES (1,1),(2,1),(3,1);
  CREATE TEMP TABLE writes (id bigint, memory bigint DEFAULT pg_size_bytes(current_setting('work_mem')));
  CREATE FUNCTION pg_temp.capture() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO writes(id) VALUES (NEW.osm_id); RETURN NEW; END $$;
  CREATE TRIGGER capture AFTER UPDATE ON osm_ways FOR EACH ROW EXECUTE FUNCTION pg_temp.capture();`)
-	t.Setenv("SKADIA_WRITE_COVERAGE_TO_DB", "")
+	t.Setenv("SKADIA_WRITE_COVERAGE_TO_DB", "true")
+	const landscapeKept = `(forest_pct, protected_area, landuse_class, noise_score, traffic_class, urbanization, river_proximity)
+		= (41, 1, 2, 43, 4, 45, 46)`
 	check := func(want int, predicate string) {
 		t.Helper()
 		var n int
@@ -116,11 +123,17 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 		}
 	}
 	for _, want := range []int{1, 0} {
-		if err := RunSpatialEnrichment(ctx, pool, "", nil); err != nil {
+		var progress [][2]int64
+		if err := RunSpatialEnrichment(ctx, pool, "", func(current, total int64) {
+			progress = append(progress, [2]int64{current, total})
+		}); err != nil {
 			t.Fatal(err)
 		}
+		if !slices.Equal(progress, [][2]int64{{0, 1}, {1, 1}}) {
+			t.Fatalf("progress = %v, want one step from start to end", progress)
+		}
 		checkMemory()
-		check(want, "landuse_class=2 AND is_cycleroute AND cycleroute_network='ncn' AND is_hikeroute AND hikeroute_network IS NULL")
+		check(want, landscapeKept+" AND is_cycleroute AND cycleroute_network='ncn' AND is_hikeroute AND hikeroute_network IS NULL")
 	}
 	exec("DELETE FROM osm_route_members WHERE route_osm_id != 1")
 	if err := EnrichRouteMembership(ctx, pool, " AND w.osm_id = 2"); err != nil {
@@ -135,15 +148,7 @@ func TestSpatialEnrichmentOnlyWritesChanges(t *testing.T) {
 	if err := EnrichRouteMembership(ctx, pool, ""); err != nil {
 		t.Fatal(err)
 	}
-	check(1, "NOT is_cycleroute AND cycleroute_network IS NULL")
-	if _, err := prepareCoverageWrites(ctx, pool, ""); err != nil {
-		t.Fatal(err)
-	}
-	check(1, "landuse_class IS NULL")
-	if _, err := prepareCoverageWrites(ctx, pool, ""); err != nil {
-		t.Fatal(err)
-	}
-	check(0, "landuse_class IS NULL")
+	check(1, landscapeKept+" AND NOT is_cycleroute AND cycleroute_network IS NULL")
 	exec("DROP TABLE osm_routes")
 	if err := EnrichRouteMembership(ctx, pool, ""); err == nil {
 		t.Fatal("expected update failure without routes")

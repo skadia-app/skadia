@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 
-	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
@@ -42,11 +40,11 @@ type SpatialEnrichmentOptions struct {
 	Extent *ExtractBBox
 }
 
-// RunSpatialEnrichment runs all enrichment sub-phases on osm_ways using direct polygon joins.
-// Must be called BEFORE intersection splitting (enrichment values are inherited by split segments).
+// RunSpatialEnrichment enters the route membership of the ways into osm_ways.
+// Landscape values are not stored per way; the coverage files hold them.
 // regionFilter: "" = global (all ways), "germany" = only DE + 50km buffer,
 // "germany,austria" = union of both + buffer.
-// Reports progress in ways for database coverage writes or as one route step otherwise.
+// Reports progress as one step.
 //
 // When the extent of the regions cannot be computed (no ways) it enriches
 // globally; RunSpatialEnrichmentOpts with NoGlobalFallback refuses instead.
@@ -108,70 +106,24 @@ func enrichmentBBoxClause(ctx context.Context, pool *pgxpool.Pool, regionFilter 
 	return fmt.Sprintf(` AND ST_Intersects(w.geom, ST_GeomFromText('%s', 4326))`, *bboxWKT), nil
 }
 
-// Keep completed coverage chunks on resume. A failed probe must never
-// be mistaken for an empty region and trigger a reset.
-func prepareCoverageWrites(ctx context.Context, pool *pgxpool.Pool, bboxClause string) (int64, error) {
-	var resume bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM osm_ways w
-		WHERE w.highway IS NOT NULL AND w.forest_pct IS NOT NULL`+bboxClause+`)`).Scan(&resume); err != nil {
-		return 0, fmt.Errorf("enrichment: check coverage progress: %w", err)
-	}
-	if !resume {
-		if _, err := pool.Exec(ctx, `UPDATE osm_ways w SET forest_pct = NULL, protected_area = NULL,
-			landuse_class = NULL, noise_score = NULL, traffic_class = NULL,
-			urbanization = NULL, river_proximity = NULL
-			WHERE w.highway IS NOT NULL AND NOT (ROW(w.forest_pct, w.protected_area,
-				w.landuse_class, w.noise_score, w.traffic_class, w.urbanization, w.river_proximity) IS NULL)`+bboxClause); err != nil {
-			return 0, fmt.Errorf("enrichment: reset columns: %w", err)
-		}
-	}
-	var total int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM osm_ways w
-		WHERE w.highway IS NOT NULL AND (w.forest_pct IS NULL OR w.traffic_class IS NULL)`+bboxClause).Scan(&total); err != nil {
-		return 0, fmt.Errorf("enrichment: count remaining ways: %w", err)
-	}
-	return max(1, total), nil
-}
-
 // RunSpatialEnrichmentOpts is RunSpatialEnrichment with options.
 func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFilter string,
 	opts SpatialEnrichmentOptions, progressFn func(current, total int64)) error {
 	// Build BBox clause from region filter.
-	// Used to restrict the reset + all enrichment sub-functions to the affected area only.
+	// Used to restrict the enrichment to the affected area only.
 	bboxClause, err := enrichmentBBoxClause(ctx, pool, regionFilter, opts)
 	if err != nil {
 		return err
 	}
 
-	// Without database coverage writes, route membership is the only step.
-	// Counting or clearing coverage columns would scan every way for no work.
-	totalWays := int64(1)
-	writeCoverageToDB := os.Getenv("SKADIA_WRITE_COVERAGE_TO_DB") == "true"
-	if writeCoverageToDB {
-		totalWays, err = prepareCoverageWrites(ctx, pool, bboxClause)
-		if err != nil {
-			return err
-		}
-	}
+	// Route membership is the only step, so progress counts one unit.
+	const totalSteps = int64(1)
 	if progressFn != nil {
-		progressFn(0, totalWays)
+		progressFn(0, totalSteps)
 	}
 
-	if writeCoverageToDB {
-		halfTotal := totalWays / 2
-		if err := coverage.RunCoverageEnrichment(ctx, pool, bboxClause, 4, func(done, total int) {
-			if total > 0 && progressFn != nil {
-				progressFn(int64(done)*halfTotal/int64(total), totalWays)
-			}
-		}); err != nil {
-			return fmt.Errorf("enrichment phase 1 (coverage): %w", err)
-		}
-	}
-
-	// Route membership is independent of database coverage writes.
-	// traffic_class is now computed by the Coverage Layer (coverage/traffic.go).
-	slog.Info("enrichment: phase 2 — SQL-based enrichment")
-	phase2Steps := []struct {
+	slog.Info("enrichment: SQL-based enrichment")
+	steps := []struct {
 		name string
 		fn   func(context.Context, *pgxpool.Pool) error
 	}{
@@ -179,7 +131,7 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 			return EnrichRouteMembership(ctx, p, bboxClause)
 		}},
 	}
-	for _, step := range phase2Steps {
+	for _, step := range steps {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("enrichment cancelled before %s: %w", step.name, err)
 		}
@@ -208,10 +160,10 @@ func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFil
 		slog.Warn("enrichment: final ANALYZE failed", "error", err)
 	}
 	if progressFn != nil {
-		progressFn(totalWays, totalWays)
+		progressFn(totalSteps, totalSteps)
 	}
 
-	slog.Info("enrichment: all phases complete")
+	slog.Info("enrichment: complete")
 	return nil
 }
 
@@ -249,7 +201,7 @@ func EnrichRouteMembership(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 	return nil
 }
 
-// repairEnrichmentTables attempts auto-repair on tables used by enrichment Phase 2.
+// repairEnrichmentTables attempts auto-repair on tables used by the enrichment.
 // Called when a XX001 (corrupted page) error is detected.
 // First tries REINDEX on all involved tables (most common: corrupted GIST index).
 // A table that still cannot be read in full afterwards gets the copy-based

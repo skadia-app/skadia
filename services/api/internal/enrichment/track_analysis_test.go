@@ -53,6 +53,71 @@ func TestExpandCoalescedStarts_MapsMatchedIndicesToTrackIndices(t *testing.T) {
 	}
 }
 
+func TestHasMatchedTrackLength(t *testing.T) {
+	coords := []edgetags.LatLng{
+		{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0001}, {Lat: 47.0, Lng: 11.0002},
+	}
+	standing := []edgetags.LatLng{{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0}}
+	for _, tc := range []struct {
+		name    string
+		coords  []edgetags.LatLng
+		matched []int
+		want    bool
+	}{
+		{"no match", coords, nil, false},
+		{"last point only", coords, []int{2}, false},
+		{"first point", coords, []int{0}, true},
+		{"point before the last", coords, []int{1, 2}, true},
+		{"no movement", standing, []int{0, 1}, false},
+		{"index outside the track", coords, []int{-1, 7}, false},
+	} {
+		if got := hasMatchedTrackLength(tc.coords, tc.matched); got != tc.want {
+			t.Errorf("%s: hasMatchedTrackLength = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// hasMatchedTrackLength must agree with the stretches the analysis builds from
+// the same matches: a share is measured exactly when a way lying fully in
+// forest would yield a share above zero.
+func TestHasMatchedTrackLength_AgreesWithTheAggregatedStretches(t *testing.T) {
+	inForest := graph.EncodeEdgeTags2(&graph.RawTags{}, &graph.RawEnrichment{ForestPct: 100})
+	moving := []edgetags.LatLng{
+		{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0001}, {Lat: 47.0, Lng: 11.0002},
+		{Lat: 47.0, Lng: 11.0003}, {Lat: 47.0, Lng: 11.0004},
+	}
+	// The track stands still between its second and third and at its last two points.
+	pausing := []edgetags.LatLng{
+		{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0001}, {Lat: 47.0, Lng: 11.0001},
+		{Lat: 47.0, Lng: 11.0002}, {Lat: 47.0, Lng: 11.0002},
+	}
+	standing := []edgetags.LatLng{{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0}}
+
+	for name, coords := range map[string][]edgetags.LatLng{"moving": moving, "pausing": pausing, "standing": standing} {
+		lastCoordIdx := len(coords) - 1
+		// Every subset of the track points as the matched ones.
+		for subset := range 1 << len(coords) {
+			var matched []int
+			var edgeIdxs []uint32
+			var tags1, tags2 []uint64
+			for i := range coords {
+				if subset&(1<<i) == 0 {
+					continue
+				}
+				matched = append(matched, i)
+				edgeIdxs = append(edgeIdxs, uint32(i))
+				tags1 = append(tags1, 1)
+				tags2 = append(tags2, inForest)
+			}
+			starts, _, rangeTags2 := buildMatchedEdgeRanges(edgeIdxs, tags1, tags2, matched, lastCoordIdx)
+			forest, _ := edgetags.AggregateForestProtected(coords, starts, rangeTags2, lastCoordIdx)
+			if got := hasMatchedTrackLength(coords, matched); got != (forest > 0) {
+				t.Errorf("%s, matched %v: hasMatchedTrackLength = %v, forest share of the stretches = %.3f", name, matched, got, forest)
+			}
+		}
+	}
+}
+
 func TestBuildMatchedEdgeRanges_SplitsAtUnmatchedGaps(t *testing.T) {
 	t1 := graph.EncodeOSMTags(&graph.RawTags{SacScale: "hiking"})
 

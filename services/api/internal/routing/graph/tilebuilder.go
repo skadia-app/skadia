@@ -30,8 +30,7 @@ type TileBuildResult struct {
 // The tile is built with an expanded bounding box (BorderBuffer) to ensure
 // border nodes overlap with neighboring tiles for cross-tile routing.
 // A per-tile dem.Reader is created from hgtDirs and closed after use.
-// If coverageReader is non-nil, enrichment values are sampled from grids
-// instead of SQL columns (Phase 2 CoverageReader integration).
+// Landscape values are sampled from coverageReader; without one they stay zero.
 func BuildTile(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 	outputDir string, hgtDirs []string,
 	coverageReader CoverageReader,
@@ -231,8 +230,7 @@ func selectTiles(ids []uint32, opts TileBuildOptions) []uint32 {
 // stay within RAM limits.
 //
 // If opts.Workers <= 0, it defaults to min(max(NumCPU/4, 1), 4).
-// If coverageReader is non-nil, enrichment values are sampled from grids
-// instead of SQL columns.
+// Landscape values are sampled from coverageReader; without one they stay zero.
 func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	hgtDirs []string, coverageReader CoverageReader, opts TileBuildOptions) ([]TileBuildResult, error) {
 	workers, progressFn := opts.Workers, opts.Progress

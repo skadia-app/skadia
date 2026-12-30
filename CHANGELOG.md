@@ -257,6 +257,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.
 - The standalone OSM import script has been removed. Use the map data import in the administration area to update regions.
 - `GET` and `PUT /api/v1/chat/preferences` are gone. `GET` and `PUT /api/v1/agent/accesses/assistant` replace them. Account exports contain `agent_accesses.json` instead of `chat_user_preferences.json`; an import still reads the old file, but only for an account without saved assistant rights.
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
@@ -268,6 +269,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- `GET /api/v1/activities/{id}/track-summary` and the chat assistant no longer report 0 % forest and 0 % protected area for an activity whose shares were not measured. This happened when the activity was analysed without routing tiles or no way was found along its track. Both now report `forest_pct` and `protected_pct` as `null` in that case; the activity page already hid such a zero. An analysis without routing tiles also replaces shares stored earlier with `null`. A zero stored for an activity that was not measured goes away when the activity is analysed again.
+- An activity analysed without routing tiles keeps the known grade of a via ferrata. Before, every via ferrata on it was stored with unknown difficulty, and a grade tagged on another kind of way was dropped.
 - A map import on a server with less than 1 GiB of available memory reads the map data through the database, like every import that does not fit in memory. Before, it wrote the coordinates to a temporary file in the map data directory (`OSM_DATA_DIR`). The space check did not count this file, which could take more than 100 GB even for a small country. Skadia does not delete `.osm-import-*` directories that an interrupted earlier import left there.
 - The fusion page preselects heart rate, power and the other data fields also when it opens before the data has loaded. Before, only the GPS track was selected then.
 - The space check for the first map import of an area no longer counts the lasting growth of the database twice. The highest growth during the import already contains it. Without figures measured on your installation, the preview and the import now count 14 instead of 18 times the size of the source file for the database, before the safety margin. Updates count as much as before.

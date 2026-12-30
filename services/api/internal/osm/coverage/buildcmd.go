@@ -220,9 +220,8 @@ var coverageTileSources = []struct {
 }
 
 // discoverCoverageTiles finds all 1°×1° tiles that have ANY OSM data relevant
-// for coverage grids. Unlike discoverActiveTiles (which only checks osm_ways),
-// this queries all tables used by the coverage builder: forests, waters,
-// waterways, landuse, boundaries, pois, railways, and ways.
+// for coverage grids. It queries all tables used by the coverage builder:
+// forests, waters, waterways, landuse, boundaries, pois, railways, and ways.
 func discoverCoverageTiles(ctx context.Context, pool *pgxpool.Pool, bboxClause string) ([]uint32, error) {
 	var unions []string
 	for _, t := range coverageTileSources {

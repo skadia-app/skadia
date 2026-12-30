@@ -40,8 +40,9 @@ func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilte
 	reporter.SetProgress(0)
 	slog.Info("osm enrichment: starting spatial enrichment")
 
-	// Coverage Layer: subdivided polygon tables no longer needed — Go in-memory rasterization
-	// replaces SQL-based polygon joins (forest, landuse, water, protected, urbanization, river, noise).
+	// Landscape values (forest, land use, protected areas, noise, traffic,
+	// urbanization, rivers) are not written here: the coverage builder
+	// rasterizes them into files that the routing tiles read.
 
 	if err := RunSpatialEnrichmentOpts(ctx, p.Pool, regionFilter,
 		SpatialEnrichmentOptions(opts), func(current, total int64) {

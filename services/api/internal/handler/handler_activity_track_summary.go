@@ -182,6 +182,20 @@ func writeTrackSummaryReadError(w http.ResponseWriter, r *http.Request, activity
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 }
 
+// addTypeRanges records the stretches of one surface, way type or difficulty
+// grade. A row stored without stretches is left out, so every key of the map
+// holds at least one stretch: the analysis without routing tiles stores only
+// the share of a type or grade.
+func addTypeRanges(dst *map[string][]edgetags.CoordRange, key string, ranges []edgetags.CoordRange) {
+	if len(ranges) == 0 {
+		return
+	}
+	if *dst == nil {
+		*dst = make(map[string][]edgetags.CoordRange)
+	}
+	(*dst)[key] = ranges
+}
+
 func buildTrackSummary(
 	enrichments []database.TrackSummaryEnrichmentRow,
 	geoTags []trackSummaryGeoTagRow,
@@ -205,39 +219,20 @@ func buildTrackSummary(
 				Percentage: row.Percentage,
 				LengthM:    derefFloat64(row.LengthM),
 			})
-			if len(row.Ranges) > 0 {
-				if out.SurfaceRanges == nil {
-					out.SurfaceRanges = make(map[string][]edgetags.CoordRange)
-				}
-				out.SurfaceRanges[row.Type] = row.Ranges
-			}
+			addTypeRanges(&out.SurfaceRanges, row.Type, row.Ranges)
 		case "highway":
 			out.Highways = append(out.Highways, surfaceItem{
 				Type:       row.Type,
 				Percentage: row.Percentage,
 				LengthM:    derefFloat64(row.LengthM),
 			})
-			if len(row.Ranges) > 0 {
-				if out.HighwayRanges == nil {
-					out.HighwayRanges = make(map[string][]edgetags.CoordRange)
-				}
-				out.HighwayRanges[row.Type] = row.Ranges
-			}
+			addTypeRanges(&out.HighwayRanges, row.Type, row.Ranges)
 		case "sac_scale":
-			if out.SacRanges == nil {
-				out.SacRanges = make(map[string][]edgetags.CoordRange)
-			}
-			out.SacRanges[row.Type] = row.Ranges
+			addTypeRanges(&out.SacRanges, row.Type, row.Ranges)
 		case "mtb_scale":
-			if out.MtbRanges == nil {
-				out.MtbRanges = make(map[string][]edgetags.CoordRange)
-			}
-			out.MtbRanges[row.Type] = row.Ranges
+			addTypeRanges(&out.MtbRanges, row.Type, row.Ranges)
 		case "vf_scale":
-			if out.VfRanges == nil {
-				out.VfRanges = make(map[string][]edgetags.CoordRange)
-			}
-			out.VfRanges[row.Type] = row.Ranges
+			addTypeRanges(&out.VfRanges, row.Type, row.Ranges)
 		case "vf_unknown":
 			out.VfUnknownRanges = row.Ranges
 			pct := row.Percentage

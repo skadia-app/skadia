@@ -57,7 +57,7 @@ type RequiredIndex struct {
 // purpose: no query filters by these columns.
 var requiredIndexes = []RequiredIndex{
 	// osm_ways: geometry (routing graph tiles, enrichment), unique osm_id
-	// (ON CONFLICT (osm_id) of the region merge and coverage writes),
+	// (ON CONFLICT (osm_id) of the region merge, route membership update),
 	// name trigram (street search, similar names), lower-case
 	// name (street search, exact and prefix matches).
 	{Name: "osm_ways_geom_idx", Table: "osm_ways", Body: "USING gist (geom)"},
@@ -223,8 +223,8 @@ var notRequiredMigrationIndexes = map[string]string{
 	// Created for the pgRouting trails table (000129, renamed in 000151);
 	// pgRouting is gone since 000191. The routing graph builder scans
 	// osm_ways in full (routing/graph/builder.go, tilebuilder.go); the other
-	// highway filters (osm/enrichment.go noise and density steps,
-	// agent/tools/geo.go) are driven by bounding boxes or distances and use
+	// highway filters (noise and density steps of the coverage builder in
+	// osm/coverage, agent/tools/geo.go) are driven by bounding boxes or distances and use
 	// the geometry index.
 	"idx_osm_ways_highway":                 "left over from the removed pgRouting trails table; highway filters are spatially driven",
 	"idx_osm_ways_highway_name":            "address search (000155): no query filters highway together with name; street search uses idx_osm_ways_name_trgm",
