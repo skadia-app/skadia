@@ -8,14 +8,20 @@ import (
 
 // MapSearch uses the line tile's string parameters without its owner or cache key.
 type MapSearch struct {
-	Mode     string            `json:"mode"`
-	Filters  map[string]string `json:"filters"`
-	Area     MapArea           `json:"area"`
-	Limit    int               `json:"limit"`
-	Offset   int               `json:"offset"`
-	AnchorID string            `json:"anchor_id"`
-	Revision string            `json:"revision"`
-	OutingID string            `json:"outing_id"`
+	PassageRevision string              `json:"passage_revision,omitempty"`
+	Mode            string              `json:"mode"`
+	Controls        []MapPassageControl `json:"controls,omitempty"`
+	Direction       string              `json:"direction,omitempty"`
+	Sort            string              `json:"sort,omitempty"`
+	Order           string              `json:"order,omitempty"`
+	PassageID       string              `json:"passage_id,omitempty"`
+	Filters         map[string]string   `json:"filters,omitempty"`
+	Area            MapArea             `json:"area,omitzero"`
+	Limit           int                 `json:"limit,omitempty"`
+	Offset          int                 `json:"offset,omitempty"`
+	AnchorID        string              `json:"anchor_id,omitempty"`
+	Revision        string              `json:"revision,omitempty"`
+	OutingID        string              `json:"outing_id,omitempty"`
 }
 
 type MapArea struct {

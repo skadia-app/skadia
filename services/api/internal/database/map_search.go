@@ -59,8 +59,11 @@ const mapIncompleteSQL = `
  OR EXISTS (SELECT FROM counting_changes WHERE user_id = $1 AND activity_id IS NOT NULL)
  OR EXISTS (SELECT FROM counting_companion_changes WHERE user_id = $1 AND activity_id IS NOT NULL)`
 
-// SearchMap returns a page of outings or the selected outing's current lines.
+// SearchMap dispatches area and passage searches.
 func (db *DB) SearchMap(ctx context.Context, userID string, req model.MapSearch) (any, error) {
+	if req.Mode == "passages" {
+		return db.searchMapPassages(ctx, userID, req)
+	}
 	area, err := makeSearchArea(req.Area)
 	if err != nil {
 		return nil, err
