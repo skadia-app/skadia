@@ -28,10 +28,8 @@ func enrichTrackAnalysisGraph(
 	stream []EnrichmentStreamPoint,
 	settings *model.EnrichmentSettings,
 ) error {
+	// An empty resampled track must still replace any previous analysis.
 	pts := resampleStreamPoints(stream, surfaceResampleM)
-	if len(pts) < 2 {
-		return nil
-	}
 
 	candidates := make([][]graph.EdgeCandidate, len(pts))
 	for i, pt := range pts {

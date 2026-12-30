@@ -345,6 +345,76 @@ func trackTestGraph(forestPct int) *graph.Graph {
 	}}, nil)
 }
 
+func TestTrackAnalysisGraph_EmptyResampledTrackReplacesEarlierResult(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+	g := trackTestGraph(60)
+	graphAt := func(float64, float64) *graph.Graph { return g }
+	point := trackTestStream()[0]
+	for name, stream := range map[string][]EnrichmentStreamPoint{
+		"one visible point": {point},
+		"stationary GPS":    {point, point},
+	} {
+		t.Run(name, func(t *testing.T) {
+			activityID := insertTrackAnalysisActivity(t, pool, trackTestLine)
+			if err := enrichTrackAnalysisGraph(ctx, db, graphAt, activityID, trackTestStream(), bothTrackAnalyses); err != nil {
+				t.Fatalf("initial track analysis: %v", err)
+			}
+			earlier := readStoredEnrichments(t, pool, activityID)
+			requirePercentage(t, earlier, "forest_pct/", 60)
+			requirePercentage(t, earlier, "protected_pct/", 0)
+			requirePercentage(t, earlier, "surface/gravel", 100)
+			if _, err := pool.Exec(ctx, `UPDATE activity_enrichment_meta
+				SET computed_at = '2000-01-01' WHERE activity_id = $1`, activityID); err != nil {
+				t.Fatalf("date earlier result: %v", err)
+			}
+
+			if err := enrichTrackAnalysisGraph(ctx, db, graphAt, activityID, stream, bothTrackAnalyses); err != nil {
+				t.Fatalf("reanalyze empty track: %v", err)
+			}
+			if got := readStoredEnrichments(t, pool, activityID); len(got) != 0 {
+				t.Errorf("stored entries = %v, want none for the visible track", got)
+			}
+			var refreshed bool
+			if err := pool.QueryRow(ctx, `SELECT path = 'graph' AND computed_at > '2000-01-01'
+				FROM activity_enrichment_meta WHERE activity_id = $1`, activityID).Scan(&refreshed); err != nil {
+				t.Fatalf("read updated meta: %v", err)
+			}
+			if !refreshed {
+				t.Error("empty result did not refresh graph metadata")
+			}
+		})
+	}
+}
+
+func TestTrackAnalysisGraph_EmptyResampledTrackRollsBackOnFailure(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	g := trackTestGraph(60)
+	graphAt := func(float64, float64) *graph.Graph { return g }
+	activityID := insertTrackAnalysisActivity(t, pool, trackTestLine)
+	if err := enrichTrackAnalysisGraph(ctx, &database.DB{Pool: pool}, graphAt, activityID, trackTestStream(), bothTrackAnalyses); err != nil {
+		t.Fatalf("initial track analysis: %v", err)
+	}
+	earlier := readEnrichmentRows(t, pool, activityID)
+	if len(earlier) == 0 {
+		t.Fatal("initial track analysis stored no rows")
+	}
+
+	failing := &database.DB{Pool: testdb.OpenFailing(t, "INSERT INTO activity_enrichment_meta")}
+	err := enrichTrackAnalysisGraph(ctx, failing, graphAt, activityID, trackTestStream()[:1], bothTrackAnalyses)
+	if err == nil || !strings.Contains(err.Error(), "enrichment meta") {
+		t.Fatalf("reanalyze empty track with failing meta: err = %v, want meta write failure", err)
+	}
+	if got := readEnrichmentRows(t, pool, activityID); !slices.Equal(got, earlier) {
+		t.Errorf("rows after failed reanalysis = %v, want unchanged %v", got, earlier)
+	}
+	if path := readEnrichmentPath(t, pool, activityID); path != "graph" {
+		t.Errorf("enrichment path = %q, want graph", path)
+	}
+}
+
 // The graph path measures a share once a stretch of the track lies on a way.
 // Without one it stores no share, while surfaces and the meta row stay.
 func TestTrackAnalysisGraph_StoresSharesOnlyWhenMeasured(t *testing.T) {
