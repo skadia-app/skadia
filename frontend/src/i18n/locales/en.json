@@ -7232,6 +7232,8 @@
         "shift_lever_right": "Right shifter",
         "handlebar_remote_left": "Left remote",
         "handlebar_remote_right": "Right remote",
+        "crank_arm_left": "Left crank arm",
+        "crank_arm_right": "Right crank arm",
         "crank_arms": "Crankset",
         "bottom_bracket": "Bottom bracket"
       },

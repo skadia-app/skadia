@@ -68,7 +68,8 @@ func TestExportedComponentTypesResolve(t *testing.T) {
 	for want, texts := range map[string][]string{
 		"rear_derailleur":  {"Schaltwerk", "Hintere Kettenschaltung", "Rear Derailleur"},
 		"front_derailleur": {"Umwerfer", "Vordere Kettenschaltung", "Front Derailleur"},
-		"crank_arms":       {"Kurbel", "Kurbeln", "Kurbelgarnitur", "Kettenradgarnitur", "Crankset", "Cranks"},
+		"crank_arms":       {"Kurbel", "Kurbeln", "Kurbelgarnitur", "Kettenradgarnitur", "Crankset", "Cranks", "Manivelle", "Pedivella", "Biela"},
+		"crank_arm":        {"Kurbelarm", "Crank arm", "Manivelle individuelle", "Pedivella singola", "Biela individual"},
 		"chainring":        {"Kettenblatt", "Kettenblätter", "Kettenring", "Kettenringe", "Chainrings"},
 		"chain_guide":      {"Kettenführung"},
 		"chain":            {"Kette", "Ketten", "Chain"},

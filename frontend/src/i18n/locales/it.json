@@ -7232,6 +7232,8 @@
         "shift_lever_right": "Comando destro",
         "handlebar_remote_left": "Comando remoto sinistro",
         "handlebar_remote_right": "Comando remoto destro",
+        "crank_arm_left": "Pedivella sinistra",
+        "crank_arm_right": "Pedivella destra",
         "crank_arms": "Guarnitura",
         "bottom_bracket": "Movimento centrale"
       },

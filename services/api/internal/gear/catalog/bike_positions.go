@@ -5,6 +5,9 @@ package catalog
 const (
 	BikeLeft        = "shift_lever_left"
 	BikeRight       = "shift_lever_right"
+	BikeArm         = "crank_arm"
+	BikeArmLeft     = "crank_arm_left"
+	BikeArmRight    = "crank_arm_right"
 	BikeCrank       = "crank_arms"
 	BikeBracket     = "bottom_bracket"
 	BikeShifter     = "shift_lever"
@@ -21,6 +24,7 @@ func BikeFamilies() map[string]string {
 		"bike.trigger":           BikeShifter,
 		"bike.shift_brake_lever": BikeShifter,
 		"bike.handlebar_remote":  BikeRemote,
+		"bike.crank_arm":         BikeArm,
 		"bike.crank_arms":        BikeCrank,
 		"bike.bottom_bracket":    BikeBracket,
 	}

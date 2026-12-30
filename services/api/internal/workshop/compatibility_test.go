@@ -308,7 +308,7 @@ func TestAssemblyCompatibilityOfUntemplatedParts(t *testing.T) {
 	for child, parents := range map[string][]string{
 		"bike.chainring":        {"bike.crank_arms"},
 		"bike.pedals":           {"bike.crank_arms"},
-		"bike.power_meter":      {"bike.crank_arms"},
+		"bike.power_meter":      {"bike.crank_arms", "bike.crank_arm"},
 		"bike.front_brake_pads": {"bike.brake"},
 		"bike.saddle":           {"bike.seatpost", "bike.dropper_post"},
 	} {

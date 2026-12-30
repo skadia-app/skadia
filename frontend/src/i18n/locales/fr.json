@@ -7232,6 +7232,8 @@
         "shift_lever_right": "Commande droite",
         "handlebar_remote_left": "Télécommande gauche",
         "handlebar_remote_right": "Télécommande droite",
+        "crank_arm_left": "Manivelle gauche",
+        "crank_arm_right": "Manivelle droite",
         "crank_arms": "Pédalier",
         "bottom_bracket": "Boîtier de pédalier"
       },

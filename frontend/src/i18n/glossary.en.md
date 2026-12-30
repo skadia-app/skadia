@@ -24,6 +24,7 @@
 - About Skadia = About Skadia, Project license = Project license, Source code for this version = Source code for this version, Third-party components = Third-party components, Component source = Component source.
 - Workshop — usage period = usage period, equipment as of = equipment on a selected date, current equipment = current equipment, notice = notice (maintenance, measurement or rotation).
 - Workshop parts — subpart = subpart, mounting interval = mounting interval, opening balance = opening balance, lifetime usage = lifetime usage, days of use = days of use (calendar days with at least one activity); “component” only in technical texts; transfer = transfer, stored = Stored, review = Review changes.
+- Bike drivetrain — crankset, crank arm, power meter, integrated power meter.
 - Workshop history: history = history (the tab and every text), name = name, effective time = effective time (when an operation takes effect), same-time order = order at the same time, opening balance = opening balance (initial confirmed counter), cancellation = cancellation (reversal of an earlier workshop operation).
 - Workshop history — mounting history = mounting history, correction trail = correction trail, retroactive entry = add a past operation, anchor activity = activity (the one an operation comes before or after; no term of its own), version of an entry = version.
 - Workshop equipment editing — opening balances = opening balances, sport assignment = sport assignment, workshop time zone = workshop time zone.

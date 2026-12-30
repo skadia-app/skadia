@@ -460,6 +460,7 @@ export interface GearSchema {
 	fmt.Fprintf(&buf, "export const bikeFamilies = %s as const;\n\n", families)
 	fmt.Fprintf(&buf, "export const shifterSides = { left: %q, right: %q } as const;\n\n", catalog.BikeLeft, catalog.BikeRight)
 	fmt.Fprintf(&buf, "export const remoteSides = { left: %q, right: %q } as const;\n\n", catalog.BikeRemoteLeft, catalog.BikeRemoteRight)
+	fmt.Fprintf(&buf, "export const crankArmSides = { left: %q, right: %q } as const;\n\n", catalog.BikeArmLeft, catalog.BikeArmRight)
 
 	fmt.Fprintf(&buf, "export const gearSchema: GearSchema = %s;\n", jsonBytes)
 

@@ -1,5 +1,5 @@
 import type { WorkshopRow } from '@/api/workshop'
-import { bikeFamilies, remoteSides, shifterSides, type WorkshopSlot } from '@/lib/generatedGearSchema'
+import { bikeFamilies, crankArmSides, remoteSides, shifterSides, type WorkshopSlot } from '@/lib/generatedGearSchema'
 import { isPersonalKey } from '@/lib/gearSchemaHelpers'
 
 export type BikeFamily = (typeof bikeFamilies)[keyof typeof bikeFamilies]
@@ -18,10 +18,11 @@ export function additionalSlots(holder: WorkshopRow | undefined, templateKey?: s
   return templateKey && isPersonalKey(templateKey) ? [] : (holder?.bikeSlots ?? [])
 }
 
-export type BikeSides = typeof shifterSides | typeof remoteSides
+export type BikeSides = typeof shifterSides | typeof remoteSides | typeof crankArmSides
 
 const sidesByFamily: Partial<Record<BikeFamily, BikeSides>> = {
   shift_lever: shifterSides,
+  crank_arm: crankArmSides,
   handlebar_remote: remoteSides,
 }
 const sideKeys = new Set<string>(Object.values(sidesByFamily).flatMap(sides => Object.values(sides)))
@@ -34,7 +35,7 @@ function bikePosition(family: BikeFamily, requested?: string, attributes?: Recor
   const sides = sidesByFamily[family]
   if (!sides) return family
   if (requested === sides.left || requested === sides.right) return requested
-  if (family !== 'shift_lever') return
+  if (family !== 'shift_lever' && family !== 'crank_arm') return
   const side = attributes?.['position.left_right']
   return side === 'left' || side === 'right' ? sides[side] : undefined
 }

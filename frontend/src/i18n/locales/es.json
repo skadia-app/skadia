@@ -7232,6 +7232,8 @@
         "shift_lever_right": "Mando derecho",
         "handlebar_remote_left": "Mando remoto izquierdo",
         "handlebar_remote_right": "Mando remoto derecho",
+        "crank_arm_left": "Biela izquierda",
+        "crank_arm_right": "Biela derecha",
         "crank_arms": "Juego de bielas",
         "bottom_bracket": "Pedalier"
       },

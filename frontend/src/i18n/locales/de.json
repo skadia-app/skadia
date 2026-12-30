@@ -7232,6 +7232,8 @@
         "shift_lever_right": "Schaltung rechts",
         "handlebar_remote_left": "Fernbedienung links",
         "handlebar_remote_right": "Fernbedienung rechts",
+        "crank_arm_left": "Kurbelarm links",
+        "crank_arm_right": "Kurbelarm rechts",
         "crank_arms": "Kurbelgarnitur",
         "bottom_bracket": "Tretlager"
       },
