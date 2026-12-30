@@ -17,6 +17,8 @@ func TestMultisportPreflightValidatesBeforeStorage(t *testing.T) {
 		want     string
 	}{
 		{"leg count", []*model.ActivityData{{SportType: "cycling"}, {SportType: "running"}}, "recording", []RecordingLeg{{}}, "multisport import describes 1 legs for 2 sessions"},
+		{"leg count before missing hash or sport", []*model.ActivityData{{}, nil}, "", []RecordingLeg{{}}, "multisport import describes 1 legs for 2 sessions"},
+		{"missing hash before missing sport", []*model.ActivityData{{}, nil}, "", nil, "multisport import requires a file hash and at least two sessions"},
 		{"one session", []*model.ActivityData{{SportType: "cycling"}}, "recording", nil, "multisport import requires a file hash and at least two sessions"},
 		{"missing hash", []*model.ActivityData{{SportType: "cycling"}, {SportType: "running"}}, "", nil, "multisport import requires a file hash and at least two sessions"},
 		{"missing session", []*model.ActivityData{{SportType: "cycling"}, nil}, "recording", nil, "invalid multisport session 2"},
@@ -55,7 +57,7 @@ func TestRecordingGearPreservesSourceOrderAndDeduplicates(t *testing.T) {
 func TestMultisportPreflightNormalizesSessionsAndCopiesLegMetadata(t *testing.T) {
 	sessions := []*model.ActivityData{{SportType: "e_mountain_biking"}, {SportType: "running"}}
 	meta := ImportMetadata{Legs: []RecordingLeg{{StravaActivityID: 18}, {}}}
-	legs, ids, err := prepareMultisportSessions(sessions, "recording", meta)
+	legs, ids, err := prepareMultisportSessions(sessions, "recording", meta.Legs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +70,35 @@ func TestMultisportPreflightNormalizesSessionsAndCopiesLegMetadata(t *testing.T)
 	legs[0].StravaActivityID = 19
 	if meta.Legs[0].StravaActivityID != 18 {
 		t.Fatal("preflight aliased the supplied leg metadata slice")
+	}
+}
+
+func TestMultisportPreflightPreservesOptionalLegPositions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		provided   []RecordingLeg
+		wantIDs    []int64
+		wantLegIDs []int64
+	}{
+		{"no metadata", nil, nil, []int64{0, 0, 0, 0}},
+		{"empty metadata", []RecordingLeg{}, nil, []int64{0, 0, 0, 0}},
+		{"ordered IDs", []RecordingLeg{{StravaActivityID: 18}, {}, {StravaActivityID: 18}, {StravaActivityID: 7}}, []int64{18, 18, 7}, []int64{18, 0, 18, 7}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessions := []*model.ActivityData{{SportType: "cycling"}, {SportType: "running"}, {SportType: "cycling"}, {SportType: "running"}}
+			legs, ids, err := prepareMultisportSessions(sessions, "recording", tc.provided)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ids, tc.wantIDs) || (ids == nil) != (tc.wantIDs == nil) || len(legs) != len(tc.wantLegIDs) {
+				t.Fatalf("legs = %+v, recording IDs = %v", legs, ids)
+			}
+			for i, want := range tc.wantLegIDs {
+				if legs[i].StravaActivityID != want {
+					t.Errorf("leg %d: ID = %d, want %d", i, legs[i].StravaActivityID, want)
+				}
+			}
+		})
 	}
 }
 

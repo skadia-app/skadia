@@ -141,7 +141,7 @@ func (s *Service) ProcessMultisport(
 	filename string,
 	meta ImportMetadata,
 ) (*MultisportResult, error) {
-	legs, legIDs, err := prepareMultisportSessions(sessions, fileHash, meta)
+	legs, legIDs, err := prepareMultisportSessions(sessions, fileHash, meta.Legs)
 	if err != nil {
 		return nil, err
 	}
@@ -215,17 +215,9 @@ type multisportImport struct {
 	fileID            string
 }
 
-func prepareMultisportSessions(sessions []*model.ActivityData, fileHash string, meta ImportMetadata) ([]RecordingLeg, []int64, error) {
-	if len(meta.Legs) != 0 && len(meta.Legs) != len(sessions) {
-		return nil, nil, fmt.Errorf("multisport import describes %d legs for %d sessions", len(meta.Legs), len(sessions))
-	}
-	legs := make([]RecordingLeg, len(sessions))
-	copy(legs, meta.Legs)
-	var legIDs []int64
-	for _, leg := range legs {
-		if leg.StravaActivityID > 0 {
-			legIDs = append(legIDs, leg.StravaActivityID)
-		}
+func prepareMultisportSessions(sessions []*model.ActivityData, fileHash string, sourceLegs []RecordingLeg) ([]RecordingLeg, []int64, error) {
+	if len(sourceLegs) != 0 && len(sourceLegs) != len(sessions) {
+		return nil, nil, fmt.Errorf("multisport import describes %d legs for %d sessions", len(sourceLegs), len(sessions))
 	}
 	if len(sessions) < 2 || fileHash == "" {
 		return nil, nil, fmt.Errorf("multisport import requires a file hash and at least two sessions")
@@ -239,6 +231,15 @@ func prepareMultisportSessions(sessions []*model.ActivityData, fileHash string, 
 		}
 	}
 
+	// Keep one metadata slot per session, including recordings without metadata.
+	legs := make([]RecordingLeg, len(sessions))
+	copy(legs, sourceLegs)
+	var legIDs []int64
+	for _, leg := range sourceLegs {
+		if leg.StravaActivityID > 0 {
+			legIDs = append(legIDs, leg.StravaActivityID)
+		}
+	}
 	return legs, legIDs, nil
 }
 
