@@ -2,11 +2,13 @@ package database
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type recordingFixture struct {
@@ -141,6 +143,55 @@ func TestRecordingGroupOverviewAccountAndTracks(t *testing.T) {
 		t.Fatalf("unexpected multisport track %s, %v", *parent.TrackGeoJSON, err)
 	}
 	assertRecordingResponseOmits(t, page, foreignMember, foreignLeg, other.user, "Other")
+}
+
+// fuseKeepingMembers records fusions whose sources stay members of their group,
+// as after a merge within it.
+func (f recordingFixture) fuseKeepingMembers(memberships ...FusionMembership) {
+	f.t.Helper()
+	for i := range memberships {
+		memberships[i].UserID = f.user
+	}
+	if err := pgx.BeginFunc(f.t.Context(), f.db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(f.t.Context(), `SET LOCAL skadia.skip_rgm_cleanup = 'true'`); err != nil {
+			return err
+		}
+		return InsertFusionMemberships(f.t.Context(), tx, memberships)
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The pages offer fusing from this count, so the overview and the group itself
+// must report the same: each recording counts the results it went into, and a
+// nested result is itself a source.
+func TestRecordingGroupOverviewFusionSourceCount(t *testing.T) {
+	f := newRecordingFixture(t)
+	result, source, other := f.activity(1), f.activity(2), f.activity(3)
+	g := f.group(result, source, other)
+	second, outer := f.activity(4), f.activity(5)
+	f.fuseKeepingMembers(
+		FusionMembership{MergedID: result, SourceID: source, FieldKey: "gps"},
+		FusionMembership{MergedID: result, SourceID: source, FieldKey: "hr"},
+		FusionMembership{MergedID: second, SourceID: source, FieldKey: "gps"},
+		FusionMembership{MergedID: outer, SourceID: result, FieldKey: "gps"},
+	)
+	want := map[string]int{result: 1, source: 2, other: 0}
+	overview := map[string]int{}
+	for _, r := range f.overview(1, 0).Groups[0].Recordings {
+		overview[r.ID] = r.FusionSourceCount
+	}
+	members, err := f.db.GetRecordingGroupMembers(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := map[string]int{}
+	for _, m := range members {
+		detail[m.ActivityID] = m.FusionSourceCount
+	}
+	if !maps.Equal(overview, want) || !maps.Equal(detail, want) {
+		t.Fatalf("counts = %v (overview), %v (members), want %v", overview, detail, want)
+	}
 }
 
 func assertRecordingResponseOmits(t *testing.T, data any, forbidden ...string) {
