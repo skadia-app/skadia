@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
+	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 )
 
@@ -42,16 +43,26 @@ func FilteredCopyStatus(rawPBF string) (exists, fresh bool) {
 	return true, err == nil && header.Generator == filterGenerator
 }
 
+// mergedInputPattern names the merged input of an import of several sources
+// (os.CreateTemp replaces the "*" with a random number).
+const mergedInputPattern = "import-ready-*.osm.pbf"
+
 // OsmiumPreprocess runs osmium tags-filter on each PBF, then merges them.
 // Returns the path to the merged+filtered PBF, or "" if osmium is not available (fallback).
 // A cached copy must be newer than its source and match the current filter.
 // The filter writes to a temporary name and the result is renamed into place
 // only after osmium succeeded, so a filter that was stopped or killed never
 // leaves a truncated file under the cached name.
-func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, reporter ProgressReporter) (string, error) {
+//
+// cleanup is never nil and removes what the call created for this import
+// alone: the merged input of several sources, under a name of its own. A
+// single source needs no merge and cleanup removes nothing; the filtered
+// copies are a cache and stay.
+func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, reporter ProgressReporter) (path string, cleanup func(), err error) {
+	cleanup = func() {}
 	if _, err := exec.LookPath("osmium"); err != nil {
 		slog.Warn("osm import: osmium not found, skipping preprocessing")
-		return "", nil
+		return "", cleanup, nil
 	}
 
 	reporter.SetPhase("filter")
@@ -60,7 +71,7 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 	var filteredPBFs []string
 	for i, rawPBF := range rawPBFs {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", cleanup, err
 		}
 
 		filteredPBF := FilteredPath(rawPBF)
@@ -68,30 +79,47 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 		if _, fresh := FilteredCopyStatus(rawPBF); fresh {
 			slog.Info("osm import: reusing filtered PBF", "path", filepath.Base(filteredPBF))
 		} else if err := filterPBF(ctx, rawPBF, filteredPBF); err != nil {
-			return "", err
+			return "", cleanup, err
 		}
 		filteredPBFs = append(filteredPBFs, filteredPBF)
 		reporter.SetProgress(int64(i + 1))
 	}
 
 	if len(filteredPBFs) == 1 {
-		return filteredPBFs[0], nil
+		return filteredPBFs[0], cleanup, nil
 	}
 
 	reporter.SetPhase("merge")
 	reporter.SetProgress(0)
-	mergedPBF := filepath.Join(dataDir, "import-ready.osm.pbf")
+	// The merged file gets a name this call creates, so that neither a file
+	// someone else put into the directory nor the merge of another running
+	// import is overwritten or removed. A killed import leaves it behind.
+	file, err := os.CreateTemp(dataDir, mergedInputPattern)
+	if err != nil {
+		return "", cleanup, fmt.Errorf("osmium merge: create output: %w", err)
+	}
+	mergedPBF := file.Name()
+	removeMerged := func() {
+		if _, err := fileutil.RemoveRegular(mergedPBF, filepath.Base(mergedPBF)); err != nil {
+			slog.Warn("osm import: removing the merged input failed", "path", mergedPBF, "error", err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		removeMerged()
+		return "", cleanup, fmt.Errorf("osmium merge: create output: %w", err)
+	}
 	slog.Info("osm import: merging filtered PBFs", "count", len(filteredPBFs))
 
 	// Sources of different states can hold different versions of an object
 	// at their common border; a plain merge keeps both, which the importer
 	// refuses. Keep one version per object.
 	if err := mergeLatest(ctx, filteredPBFs, mergedPBF, "pbf,compress=lz4"); err != nil {
-		return "", fmt.Errorf("osmium merge: %w", err)
+		removeMerged()
+		return "", cleanup, fmt.Errorf("osmium merge: %w", err)
 	}
 
 	reporter.SetProgress(1)
-	return mergedPBF, nil
+	return mergedPBF, removeMerged, nil
 }
 
 func filterPBF(ctx context.Context, rawPBF, filteredPBF string) error {
@@ -138,11 +166,6 @@ func FilteredPath(rawPBF string) string {
 // match; the explicit "-f pbf" tells osmium the format.
 func FilteredTempPath(filteredPBF string) string {
 	return filteredPBF + ".tmp"
-}
-
-// CleanupMergedPBF removes the ephemeral merged PBF after import.
-func CleanupMergedPBF(dataDir string) {
-	os.Remove(filepath.Join(dataDir, "import-ready.osm.pbf"))
 }
 
 // ErrTooOld is returned by PatchPBFFrom when the PBF is more than
