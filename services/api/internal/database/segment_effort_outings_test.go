@@ -297,8 +297,7 @@ func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f := newOutingFixture(t)
 	primary, second := f.device("public", 0), f.device("public", 0)
 	f.group(f.riderID, primary, second)
-	f.ride(primary, 0, 61)
-	f.ride(second, 0, 60)
+	first, other := f.ride(primary, 0, 61), f.ride(second, 0, 60)
 	f.observe()
 	f.exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold) VALUES ($1, $2, true)`, f.riderID, f.segmentID)
 	f.rank()
@@ -307,6 +306,7 @@ func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f.wantTimes("observations for the rider", f.observedTimes(f.riderID, false, f.versionID), []int{61})
 	f.wantTimes("rider", f.ownTimes(f.riderID), []int{61})
 	f.wantCounts(f.ownerID, 1, 1, 0)
+	f.wantStored("while held", map[string]storedEffortRank{first: {1, true, 1, true}, other: {}})
 }
 
 // If the recording that counts does not fit a filter, the outing is missing. No
@@ -384,6 +384,7 @@ func TestTraversalStoredForTwoVersions(t *testing.T) {
 	if ranked != 2 {
 		t.Errorf("%d copies hold the first place of their version, want 2", ranked)
 	}
+	f.wantCounts(f.ownerID, 1, 1, 0)
 	all := model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling"}
 	f.wantTimes("all versions", f.times(all), []int{60})
 	for _, version := range []string{f.versionID, laterID} {

@@ -126,9 +126,6 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 	return scope, nil
 }
 
-// Prefer the live membership, falling back to the group stored with the effort.
-const leaderboardGroupSQL = "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)"
-
 // conditions selects the efforts q asks for, of all efforts of the segment.
 func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, args *segmentQueryArgs) string {
 	conditions := []string{effortEligibleSQL("se")}
@@ -157,44 +154,30 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 
 func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery) (string, []any) {
 	args := segmentQueryArgs{q.SegmentID}
-	// The recording that counts is chosen before the conditions apply.
-	matches := "(" + scope.conditions(q, &args) + ") IS TRUE"
 	query := `
-		WITH matching AS (
-			SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
-			       se.user_id, se.started_at, se.elapsed_time_s,
-			       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse, se.sport_type, se.sub_type,
+		WITH matching AS (` + segmentEffortsSQL(effortSelection{
+		columns: `se.segment_id, se.segment_version_id, se.activity_id, se.sport_type, se.sub_type,
 		       COALESCE(act.is_indoor, false) AS is_indoor,
 		       COALESCE(act.is_virtual, false) AS is_virtual,
 		       COALESCE(act.is_electric, false) AS is_electric,
 		       se.gear_id,
-			       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
-			       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
-			       COALESCE(` + leaderboardGroupSQL + `::text, '') AS equivalence_group_id,
-			       se.leaderboard_sport_type,
-		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
+		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
+		       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 		       sv.version_number,
 		       se.in_leaderboard, se.created_at,
 		       s.name AS segment_name,
 		       u.display_name,
-		       g.name AS gear_name,
-		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-		       ` + effortCountsSQL(matches) + ` AS counts,
-		       ` + matches + ` AS matches
-		FROM segment_efforts se
-		JOIN segments s ON s.id = se.segment_id
-		JOIN segment_versions sv ON sv.id = se.segment_version_id
-		` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
+		       g.name AS gear_name`,
+		joins: `
 		JOIN public.skadia_accounts u ON u.id = se.user_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
-			JOIN activities act ON act.id = se.activity_id
-			` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + `
-		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
+		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id`,
+		condition: scope.conditions(q, &args),
+	}) + `
 		),
 		ranked AS (
 			SELECT *,` + effortRanksSQL(q.Scope != "sport_overall") + `
 			FROM matching
-			WHERE matches
+			WHERE counts
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -211,14 +194,13 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       gear_name,
 		       version_number,
 		       leaderboard_equivalence_group_id
-		FROM ranked
-		WHERE counts`
+		FROM ranked`
 
 	// Apply the viewer filter after ranking so personal results keep their global ranks.
 	if q.OnlyUserID != "" {
-		query += " AND user_id = " + args.bind(q.OnlyUserID)
+		query += " WHERE user_id = " + args.bind(q.OnlyUserID)
 	} else {
-		query += " AND counts_publicly"
+		query += " WHERE counts_publicly"
 	}
 	return query + " ORDER BY " + effortOrderSQL + " LIMIT 100", args
 }
@@ -335,19 +317,12 @@ func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	// time. The others are locked in the order of their ids
 	// (lockCurrentEffortsTx). started_at belongs to the key of the hypertable.
 	_, err := tx.Exec(ctx, `
-		WITH canonical AS (
-			SELECT se.id, se.started_at, se.user_id, se.elapsed_time_s,
-			       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
-			       `+leaderboardGroupSQL+` AS equivalence_group_id,
-			       se.leaderboard_sport_type, se.leaderboard_direction,
-			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       se.in_leaderboard IS TRUE
-			         AND `+effortCountsSQL(leaderboardGroupSQL)+` AS counts
-			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id
-			`+currentLeaderboardGroupJoin("se.segment_version_id", "current_gv")+effortCountingJoin+`
-			WHERE se.segment_id = $1
-			  AND se.superseded_at IS NULL
+		WITH canonical AS (`+segmentEffortsSQL(effortSelection{
+		columns:   "se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record",
+		condition: "se.in_leaderboard",
+		copies:    leaderboardGroupSQL,
+		withHeld:  true,
+	})+`
 		), ranked AS (
 			SELECT *,`+effortRanksSQL(true)+`
 			FROM canonical
@@ -380,22 +355,12 @@ func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	// Like the leaderboard, the counts leave out a traversal whose counting
 	// recording is not public, even if another recording of it is.
 	_, err = tx.Exec(ctx, `
-		WITH canonical AS (
-			SELECT se.user_id,
-			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+effortCountsSQL("")+` AS counts
-			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id`+effortCountingJoin+`
-			WHERE se.segment_id = $1
-			  AND se.superseded_at IS NULL
+		UPDATE segments SET (effort_count, athlete_count) = (
+			SELECT COUNT(*), COUNT(DISTINCT user_id)
+			FROM (`+segmentEffortsSQL(effortSelection{withHeld: true})+`
+			) efforts
+			WHERE counts AND counts_publicly
 		)
-		UPDATE segments SET
-			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE counts AND counts_publicly
-			),
-			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE counts AND counts_publicly
-			)
 		WHERE id = $1`, segmentID)
 	if err != nil {
 		return fmt.Errorf("update segment counts: %w", err)

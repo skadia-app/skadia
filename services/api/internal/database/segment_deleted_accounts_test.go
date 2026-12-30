@@ -411,8 +411,7 @@ const (
 // segment_efforts. Keys are "<path relative to services/api>:<function>".
 var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_leaderboard.go:updateSegmentEffortRanksTx":             effortsOfOthers,
-	"internal/database/segments_leaderboard.go:leaderboardSQL":                         effortsOfOthers,
-	"internal/database/segments_detail.go:leaderboardSportsSQL":                        effortsOfOthers,
+	"internal/database/segment_effort_counting.go:segmentEffortsSQL":                   effortsOfOthers,
 	"internal/database/target_overlay_observations.go:observedEffortSQL":               effortsOfOthers,
 	"internal/database/lift_stats_db.go:recomputeLiftStatsTx":                          effortsOwn,
 	"internal/database/rule_input_batch.go:getRuleSegmentEfforts":                      effortsOwn,
@@ -441,7 +440,7 @@ var effortReaders = map[string]effortReaderClass{
 
 var (
 	effortReadRe   = tableReadRe("segment_efforts")
-	effortRuleFunc = map[string]bool{"effortCountsPubliclySQL": true, "AccountNotDeletedSQL": true}
+	effortRuleFunc = map[string]bool{"effortCountsPubliclySQL": true, "AccountNotDeletedSQL": true, "segmentEffortsSQL": true}
 )
 
 // tableReadRe finds reads of the tables. The first group is set for a DELETE.

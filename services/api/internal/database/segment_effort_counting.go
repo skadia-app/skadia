@@ -115,6 +115,70 @@ func effortNotHeldSQL(effort string) string {
 	return effort + `.user_id <> ALL (ARRAY(SELECT DISTINCT user_id FROM segment_effort_zone_checks WHERE hold))`
 }
 
+// leaderboardGroupSQL is the comparison group of an effort: the live membership of
+// its version, else the group stored with the effort.
+const leaderboardGroupSQL = "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)"
+
+// effortSelection says which efforts of a segment a reader takes. What every
+// reader shares is in segmentEffortsSQL; the fields are the intended differences.
+type effortSelection struct {
+	// columns are those the reader needs besides the ones of segmentEffortsSQL,
+	// and joins the further tables they come from.
+	columns, joins string
+	// condition limits what counts, for example effortEligibleSQL. It applies
+	// after the recording that stands for an outing is chosen, so no other
+	// device moves up. Empty means that every effort may count.
+	condition string
+	// copies names the columns that keep the stored copies of a traversal apart:
+	// it counts once for each of their values. Empty means once on the segment.
+	copies string
+	// withHeld also counts efforts publicly that wait for a check against a new
+	// zone (effortNotHeldSQL).
+	withHeld bool
+}
+
+// segmentEffortsSQL selects the current efforts of the segment $1 for
+// everything that ranks, offers or counts them. Its columns are those a ranking
+// consists of (effortRanksSQL), is_reverse and, for each effort, whether it
+// counts and whether others may see it. The columns and conditions of a reader
+// can use the efforts as se, their activities as act, the segment as s, their
+// versions as sv, the reference version as ref_sv and the live group membership
+// as current_gv. The reference version comes before the efforts, so that it is
+// looked up once and not for each of them.
+func segmentEffortsSQL(sel effortSelection) string {
+	counts := effortCountsSQL(sel.copies)
+	if sel.condition != "" {
+		condition := "(" + sel.condition + ") IS TRUE"
+		copies := condition
+		if sel.copies != "" {
+			copies = sel.copies + ", " + condition
+		}
+		counts = condition + " AND " + effortCountsSQL(copies)
+	}
+	public := effortCountsPubliclySQL("se", "act")
+	if !sel.withHeld {
+		public += " AND " + effortNotHeldSQL("se")
+	}
+	columns := ""
+	if sel.columns != "" {
+		columns = ",\n\t\t       " + sel.columns
+	}
+	return `
+		SELECT se.id, se.user_id, se.started_at, se.elapsed_time_s,
+		       ` + leaderboardGroupSQL + ` AS equivalence_group_id,
+		       se.leaderboard_sport_type,
+		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
+		       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse,
+		       ` + public + ` AS counts_publicly,
+		       ` + counts + ` AS counts` + columns + `
+		FROM segments s` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
+		JOIN segment_efforts se ON se.segment_id = s.id
+		JOIN segment_versions sv ON sv.id = se.segment_version_id
+		JOIN activities act ON act.id = se.activity_id
+		` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + sel.joins + `
+		WHERE se.segment_id = $1 AND se.superseded_at IS NULL`
+}
+
 // effortOrderSQL is the order on a leaderboard. Of equal times, the earlier ride
 // comes first.
 const effortOrderSQL = `elapsed_time_s, started_at, id`
