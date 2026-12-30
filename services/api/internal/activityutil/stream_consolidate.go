@@ -465,99 +465,13 @@ func mergeGroup(rows []model.StreamPoint, policy ConflictPolicy) (merged model.S
 		}
 	}
 
-	// 2. Scalar *float64 fields.
-	for _, fd := range streamF64Fields {
-		dst := fd.ptr(&merged)
-		for i := range rows {
-			src := *fd.ptr(&rows[i])
-			if src == nil {
-				continue
-			}
-			if *dst == nil {
-				v := *src
-				*dst = &v
-				continue
-			}
-			if !f64Equal(**dst, *src) {
-				addConflict(fd.colName)
-				if policy == ConflictLastNonNil {
-					v := *src
-					*dst = &v
-				}
-			}
-		}
-	}
+	// 2. Scalars share selection and conflict detection across numeric types.
+	mergeScalarFields(&merged, rows, streamF64Fields, policy, f64Equal, addConflict)
+	mergeScalarFields(&merged, rows, streamF32Fields, policy, f32Equal, addConflict)
+	mergeScalarFields(&merged, rows, streamI16Fields, policy, func(a, b int16) bool { return a == b }, addConflict)
+	mergeScalarFields(&merged, rows, streamI32Fields, policy, func(a, b int32) bool { return a == b }, addConflict)
 
-	// 3. Scalar *float32 fields.
-	for _, fd := range streamF32Fields {
-		dst := fd.ptr(&merged)
-		for i := range rows {
-			src := *fd.ptr(&rows[i])
-			if src == nil {
-				continue
-			}
-			if *dst == nil {
-				v := *src
-				*dst = &v
-				continue
-			}
-			if !f32Equal(**dst, *src) {
-				addConflict(fd.colName)
-				if policy == ConflictLastNonNil {
-					v := *src
-					*dst = &v
-				}
-			}
-		}
-	}
-
-	// 4. Scalar *int16 fields.
-	for _, fd := range streamI16Fields {
-		dst := fd.ptr(&merged)
-		for i := range rows {
-			src := *fd.ptr(&rows[i])
-			if src == nil {
-				continue
-			}
-			if *dst == nil {
-				v := *src
-				*dst = &v
-				continue
-			}
-			if **dst != *src {
-				addConflict(fd.colName)
-				if policy == ConflictLastNonNil {
-					v := *src
-					*dst = &v
-				}
-			}
-		}
-	}
-
-	// 5. Scalar *int32 fields.
-	for _, fd := range streamI32Fields {
-		dst := fd.ptr(&merged)
-		for i := range rows {
-			src := *fd.ptr(&rows[i])
-			if src == nil {
-				continue
-			}
-			if *dst == nil {
-				v := *src
-				*dst = &v
-				continue
-			}
-			if **dst != *src {
-				addConflict(fd.colName)
-				if policy == ConflictLastNonNil {
-					v := *src
-					*dst = &v
-				}
-			}
-		}
-	}
-
-	// 6. DeveloperFields (copy-on-merge; never mutate caller maps/slices) and
+	// 3. DeveloperFields (copy-on-merge; never mutate caller maps/slices) and
 	// DeveloperFieldsFormat.
 	var devMerged map[string]any
 	var formatSet bool
@@ -607,6 +521,38 @@ func mergeGroup(rows []model.StreamPoint, policy ConflictPolicy) (merged model.S
 		sort.Strings(conflictCols)
 	}
 	return merged, conflictCols
+}
+
+// mergeScalarFields selects an input value before copying it to the result.
+// Equal later samples keep the selected representation (including signed zero
+// and NaN payloads); only a conflict can replace it under ConflictLastNonNil.
+func mergeScalarFields[N float64 | float32 | int16 | int32](
+	merged *model.StreamPoint, rows []model.StreamPoint, fields []scalarField[N],
+	policy ConflictPolicy, equal func(N, N) bool, addConflict func(string),
+) {
+	for _, fd := range fields {
+		var selected *N
+		for i := range rows {
+			src := *fd.ptr(&rows[i])
+			if src == nil {
+				continue
+			}
+			if selected == nil {
+				selected = src
+				continue
+			}
+			if equal(*selected, *src) {
+				continue
+			}
+			addConflict(fd.colName)
+			if policy == ConflictLastNonNil {
+				selected = src
+			}
+		}
+		if selected != nil {
+			*fd.ptr(merged) = new(*selected)
+		}
+	}
 }
 
 func isFiniteF64(v float64) bool {
