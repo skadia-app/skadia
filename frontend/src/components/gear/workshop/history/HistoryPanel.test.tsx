@@ -13,9 +13,15 @@ import type {
 import { useWorkshopSelection } from '../selection'
 import type { StartReview } from '../WorkshopConfirmation'
 import { useWorkshopLinks } from '../workshopLinks'
-import { HistoryPanel, intervalQuery } from './HistoryPanel'
+import { HistoryPanel } from './HistoryPanel'
+import { intervalQuery } from './useHistorySections'
 
-const { records, load, retry } = vi.hoisted(() => ({ records: vi.fn(), load: vi.fn(), retry: vi.fn() }))
+const { records, load, retry, schemaSubscriptions } = vi.hoisted(() => ({
+  records: vi.fn(),
+  load: vi.fn(),
+  retry: vi.fn(),
+  schemaSubscriptions: vi.fn(),
+}))
 vi.mock('../useRecords', () => ({
   useRecords: records,
   nameOf: (row: { name: string }) => row.name,
@@ -39,7 +45,16 @@ vi.mock('../Timeline', () => ({
 }))
 vi.mock('@/lib/gearSchema', async importOriginal => {
   const { gearSchema } = await import('@/lib/generatedGearSchema')
-  return { ...(await importOriginal<typeof import('@/lib/gearSchema')>()), useGearSchema: () => gearSchema }
+  const { useEffect } = await import('react')
+  return {
+    ...(await importOriginal<typeof import('@/lib/gearSchema')>()),
+    useGearSchema: () => {
+      useEffect(() => {
+        schemaSubscriptions()
+      }, [])
+      return gearSchema
+    },
+  }
 })
 
 const target = { kind: 'part', id: 'chain' }
@@ -138,6 +153,7 @@ function show(query: string, page: { account?: boolean; rows?: WorkshopRow[] } =
 beforeEach(() => {
   load.mockClear()
   retry.mockClear()
+  schemaSubscriptions.mockClear()
   records.mockReset()
   records.mockImplementation((query: WorkshopQuery, enabled) => result(enabled ? response(query) : undefined))
 })
@@ -173,6 +189,64 @@ describe('History route', () => {
     expect(screen.getByRole('button', { name: 'Korrekturverlauf' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText('Statuswechsel').closest('[data-operation]')).toHaveFocus()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+  })
+
+  it('finishes the effective lookup before switching a linked record to the correction trail', () => {
+    const loadEffective = vi.fn()
+    records.mockImplementation((query: WorkshopQuery, enabled) => {
+      if (!enabled) return result()
+      if (query.section === 'operations' && !query.from)
+        return result(response(query), { more: true, load: loadEffective })
+      return result(response(query, { audit: query.section === 'audit' ? [operation] : [] }))
+    })
+    show(`${filters}&focus=${focusId}`)
+    expect(screen.getByRole('button', { name: 'Vorgänge' })).toHaveAttribute('aria-current', 'page')
+    expect(loadEffective).toHaveBeenCalled()
+    expect(screen.getByText('Verknüpfter Vorgang wird gesucht…')).toBeTruthy()
+  })
+
+  it('stops deep-link paging at a failure and retries only the failed lookup', () => {
+    const loadEffective = vi.fn()
+    const retryEffective = vi.fn()
+    const retryAudit = vi.fn()
+    records.mockImplementation((query: WorkshopQuery, enabled) => {
+      if (!enabled) return result()
+      if (query.section === 'operations' && !query.from)
+        return result(response(query), { more: true, failed: true, load: loadEffective, retry: retryEffective })
+      if (query.section === 'audit' && !query.from) return result(response(query), { retry: retryAudit })
+      return result(response(query))
+    })
+    show(`${filters}&focus=${focusId}`)
+    expect(loadEffective).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button'))
+    expect(retryEffective).toHaveBeenCalledOnce()
+    expect(retryAudit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['2025-01-01T01:00:00+01:00', false],
+    ['2025-02-01T01:00:00+01:00', true],
+  ])('uses inclusive start and exclusive end for a pinned record at %s', (at, outside) => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              operations: query.section === 'operations' && !query.from ? [{ ...operation, at }] : [],
+            }),
+          ),
+    )
+    show(`${filters}&focus=${focusId}`)
+    expect(!!screen.queryByText('Der verknüpfte Vorgang liegt außerhalb des gewählten Zeitraums.')).toBe(outside)
+  })
+
+  it('does not duplicate a focused operation already present in the selected page', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled ? result() : result(response(query, { operations: query.section === 'operations' ? [operation] : [] })),
+    )
+    show(`${filters}&focus=${focusId}`)
+    expect(screen.getAllByText('Statuswechsel')).toHaveLength(1)
+    expect(screen.queryByText('Der verknüpfte Vorgang liegt außerhalb des gewählten Zeitraums.')).toBeNull()
   })
 
   it('loads exact interval evidence with independently widened bounds while leaving the route selection intact', () => {
@@ -220,6 +294,22 @@ describe('History route', () => {
     )
     show(filters)
     expect(screen.getByTestId('history-chart')).toHaveAttribute('data-grouped', 'true')
+  })
+
+  it('reuses the panel schema when opening and returning to the mounting history', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled ? result() : result(response(query, { intervals: query.section === 'intervals' ? [interval] : [] })),
+    )
+    show(`${filters}&history=operations`)
+    expect(screen.queryByTestId('history-chart')).toBeNull()
+    const subscriptions = schemaSubscriptions.mock.calls.length
+    expect(subscriptions).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Montageverlauf' }))
+    expect(screen.getByTestId('history-chart')).toHaveAttribute('data-grouped', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Vorgänge' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Montageverlauf' }))
+    expect(screen.getByTestId('history-chart')).toBeTruthy()
+    expect(schemaSubscriptions).toHaveBeenCalledTimes(subscriptions)
   })
 
   it('says once that there are no mounting intervals instead of adding an empty chart', () => {
