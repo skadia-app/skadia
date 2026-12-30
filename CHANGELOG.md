@@ -269,6 +269,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The calendar in the map filters applies a date range only after the second day is chosen, and Escape closes it without changing the filters. Before, the first chosen day already filtered the map.
 - A run that applies a map area discards the removal of the area's map data, and the enrichment of its ways, when the run was cancelled, has ended or no longer belongs to this server. Before, a server that had lost its run, for example after it stalled, could still complete such a change while the next run was already working on the map data. Map imports already stopped in that case.
 - A map import leaves a file named `import-ready.osm.pbf` in the map data directory (`OSM_DATA_DIR`) alone. Before, an import that filtered its source deleted a file of that name when it finished, although it never creates one.
 - `GET /api/v1/activities/{id}/track-summary` and the chat assistant no longer report 0 % forest and 0 % protected area for an activity whose shares were not measured. This happened when the activity was analysed without routing tiles or no way was found along its track. Both now report `forest_pct` and `protected_pct` as `null` in that case; the activity page already hid such a zero. An analysis without routing tiles also replaces shares stored earlier with `null`. A zero stored for an activity that was not measured goes away when the activity is analysed again.

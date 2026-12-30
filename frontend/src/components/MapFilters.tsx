@@ -1,9 +1,8 @@
-import { memo, useMemo, useRef, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useClickOutside } from '@/hooks/useClickOutside'
+import { useDateRangeCalendar } from '@/hooks/useDateRangeCalendar'
 import { DayPicker } from 'react-day-picker'
 import 'react-day-picker/style.css'
-import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
 import { ActivityFilters } from '@/components/map/ActivityFilters'
 import { defaultMapFilters, type MapFilterState, type ViewMode } from '@/lib/mapFilterState'
@@ -16,7 +15,6 @@ import { sportFilterOptionsForPreset } from '@/lib/sportFilterPresets'
 import { filterBySportStats } from '@/hooks/useSportTypeStats'
 import ColorPicker from '@/components/ColorPicker'
 import Toggle from '@/components/Toggle'
-import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
 import type { SegmentColorConfig, SegmentsOverlayFilters } from '@/components/map/SegmentsOverlay'
 import { DEFAULT_SEGMENT_COLORS } from '@/components/map/SegmentsOverlay'
@@ -61,6 +59,71 @@ interface Props {
   onSegmentColorsChange?: (colors: Partial<SegmentColorConfig>) => void
 }
 
+function DateControls({
+  filters,
+  onChange,
+  picker,
+}: Pick<Props, 'filters' | 'onChange'> & {
+  picker: ReturnType<typeof useDateRangeCalendar>
+}) {
+  const { t } = useTranslation()
+  function edit(field: 'dateFrom' | 'dateTo', value: string) {
+    picker.close()
+    onChange({ ...filters, [field]: value })
+  }
+  return (
+    <div>
+      <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+        {t('map.filters.dateRange')}
+      </div>
+      <div className="space-y-2">
+        <input
+          type="date"
+          aria-label={t('map.compare.from')}
+          value={filters.dateFrom}
+          onChange={e => edit('dateFrom', e.target.value)}
+          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+        />
+        <input
+          type="date"
+          aria-label={t('map.compare.to')}
+          value={filters.dateTo}
+          onChange={e => edit('dateTo', e.target.value)}
+          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+        />
+      </div>
+      <div className="mt-2 flex gap-1">
+        <button
+          type="button"
+          ref={picker.triggerRef}
+          aria-expanded={picker.open}
+          onClick={picker.toggle}
+          className={`min-w-0 flex-1 text-left px-2.5 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${
+            picker.open
+              ? 'border-accent-DEFAULT bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
+              : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
+          }`}
+        >
+          {t('map.filters.chooseDateRange')}
+        </button>
+        {(filters.dateFrom || filters.dateTo) && (
+          <button
+            type="button"
+            aria-label={t('map.filters.clearDateRange')}
+            onClick={() => {
+              picker.close()
+              picker.reset()
+            }}
+            className="min-w-8 pointer-coarse:min-w-11 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+          >
+            &#x2715;
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function MapFilters({
   filters,
   panelVisible = true,
@@ -79,13 +142,10 @@ function MapFilters({
 }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
-  const dateLocale = dateFnsLocaleForLanguage(language)
   const mapFilterOptions = useMemo(() => sportFilterOptionsForPreset('MAP_PANEL_GPS', language), [language])
   const allSportKeys = useMemo(() => getAllSportKeys(mapFilterOptions), [mapFilterOptions])
   const [collapsed, setCollapsed] = useState(false)
   const [expandedColorGroups, setExpandedColorGroups] = useState<Set<string>>(new Set())
-  const [datePickerOpen, setDatePickerOpen] = useState(false)
-  const datePickerRef = useRef<HTMLDivElement>(null)
   const { colorPicker, groupColorPicker, saveColors, stats, statsHint } = useSportColorEditor(
     previewColors,
     onColorPreview,
@@ -98,9 +158,22 @@ function MapFilters({
   }, [stats, filters.sportTypes, mapFilterOptions])
   const allSelected = filters.sportTypes === null || allSportKeys.every(k => filters.sportTypes!.has(k))
 
-  // Close date picker on click outside
-  useClickOutside(datePickerRef, () => setDatePickerOpen(false), datePickerOpen)
-
+  const picker = useDateRangeCalendar({
+    // One-sided limits belong to the direct inputs. Only a complete range
+    // represents a previous calendar selection.
+    dateFrom: filters.dateTo ? filters.dateFrom : '',
+    dateTo: filters.dateFrom ? filters.dateTo : '',
+    onChange: (dateFrom, dateTo) => onChange({ ...filters, dateFrom, dateTo }),
+  })
+  const calendar = (
+    <DayPicker
+      {...picker.selection}
+      numberOfMonths={2}
+      locale={dateFnsLocaleForLanguage(language)}
+      components={{ MonthCaption: MonthYearCaption }}
+      className="p-3 text-sm"
+    />
+  )
   return (
     <div
       className={
@@ -108,30 +181,12 @@ function MapFilters({
           ? `h-full w-full${forceDark ? ' dark' : ''}`
           : `absolute top-3 right-4 z-10 w-64${forceDark ? ' dark' : ''}`
       }
-      ref={datePickerRef}
+      ref={picker.ref}
     >
       {/* DayPicker popup: left of the panel, outside overflow-hidden. */}
-      {datePickerOpen && (
+      {picker.open && (
         <div className="absolute top-0 right-full mr-2 z-50 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl overflow-hidden">
-          <DayPicker
-            mode="range"
-            numberOfMonths={2}
-            selected={{
-              from: filters.dateFrom ? parseLocalISO(filters.dateFrom) : undefined,
-              to: filters.dateTo ? parseLocalISO(filters.dateTo) : undefined,
-            }}
-            onSelect={(range: DateRange | undefined) => {
-              onChange({
-                ...filters,
-                dateFrom: range?.from ? toLocalISO(range.from) : '',
-                dateTo: range?.to ? toLocalISO(range.to) : '',
-              })
-              if (range?.from && range?.to) setDatePickerOpen(false)
-            }}
-            locale={dateLocale}
-            components={{ MonthCaption: MonthYearCaption as any }}
-            className="p-3 text-sm"
-          />
+          {calendar}
         </div>
       )}
       <div
@@ -143,7 +198,10 @@ function MapFilters({
       >
         {/* Header */}
         <button
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => {
+            picker.close()
+            setCollapsed(!collapsed)
+          }}
           className="w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
         >
           <span>{t('map.filters.title')}</span>
@@ -167,48 +225,7 @@ function MapFilters({
               viewMode !== 'terra_incognita' && (
                 <>
                   <ActivityFilters filters={filters} onChange={onChange}>
-                    {/* Date range */}
-                    <div>
-                      <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
-                        {t('map.filters.dateRange')}
-                      </div>
-                      <div className="space-y-2">
-                        <input
-                          type="date"
-                          value={filters.dateFrom}
-                          onChange={e => onChange({ ...filters, dateFrom: e.target.value })}
-                          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-                        />
-                        <input
-                          type="date"
-                          value={filters.dateTo}
-                          onChange={e => onChange({ ...filters, dateTo: e.target.value })}
-                          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-                        />
-                      </div>
-                      <button
-                        onClick={() => setDatePickerOpen(!datePickerOpen)}
-                        className={`mt-2 w-full flex items-center justify-between px-2.5 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
-                          datePickerOpen
-                            ? 'border-accent-DEFAULT bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
-                            : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-600'
-                        }`}
-                      >
-                        <span>{t('map.filters.chooseDateRange')}</span>
-                        {(filters.dateFrom || filters.dateTo) && (
-                          <span
-                            onClick={e => {
-                              e.stopPropagation()
-                              onChange({ ...filters, dateFrom: '', dateTo: '' })
-                              setDatePickerOpen(false)
-                            }}
-                            className="text-neutral-400 hover:text-red-500 cursor-pointer ml-1"
-                          >
-                            &#x2715;
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                    <DateControls filters={filters} onChange={onChange} picker={picker} />
                   </ActivityFilters>
                   {/* Track colors / Heatmap color */}
                   <div>
@@ -576,7 +593,10 @@ function MapFilters({
               filters.isElectric !== defaultMapFilters.isElectric ||
               filters.isCommute !== defaultMapFilters.isCommute) && (
               <button
-                onClick={() => onChange(defaultMapFilters)}
+                onClick={() => {
+                  picker.close()
+                  onChange(defaultMapFilters)
+                }}
                 className="w-full text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 cursor-pointer"
               >
                 {t('map.filters.resetFilters')}

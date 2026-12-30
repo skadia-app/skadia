@@ -964,6 +964,7 @@
       "title": "Filtros",
       "dateRange": "Periodo",
       "chooseDateRange": "Elegir periodo",
+      "clearDateRange": "Borrar periodo",
       "countries": "Países",
       "chipCycleHint": "Haz clic en un chip: incluir, excluir, quitar.",
       "colors": "Colores",

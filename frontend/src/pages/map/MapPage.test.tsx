@@ -1190,3 +1190,43 @@ it('keeps an unsaved custom map name through comparison', async () => {
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.close') }))
   expect(name().value).toBe('Draft')
 })
+
+function calendarDay(day: number) {
+  const grid = screen.getAllByRole('grid')[0]
+  return within(grid).getByText(String(day), { selector: 'button' })
+}
+
+it('applies only the completed calendar range and discards an unfinished selection', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const choose = screen.getByRole('button', { name: i18n.t('map.filters.chooseDateRange') })
+  const from = screen.getByLabelText<HTMLInputElement>(i18n.t('map.compare.from'))
+  const to = screen.getByLabelText<HTMLInputElement>(i18n.t('map.compare.to'))
+  fireEvent.click(choose)
+  expect(screen.getAllByRole('grid')).toHaveLength(2)
+  fireEvent.click(calendarDay(20))
+  expect(choose).toHaveAttribute('aria-expanded', 'true')
+  expect(from).toHaveValue('')
+  expect(to).toHaveValue('')
+  fireEvent.click(calendarDay(15))
+  expect(from.value).toMatch(/-15$/)
+  expect(to.value).toMatch(/-20$/)
+  expect(choose).toHaveFocus()
+  expect(screen.queryByRole('grid')).toBeNull()
+
+  fireEvent.click(choose)
+  fireEvent.click(calendarDay(8))
+  fireEvent.keyDown(calendarDay(8), { key: 'Escape' })
+  expect(screen.queryByRole('grid')).toBeNull()
+  expect(choose).toHaveFocus()
+  expect(from.value).toMatch(/-15$/)
+  expect(to.value).toMatch(/-20$/)
+
+  fireEvent.click(choose)
+  fireEvent.click(calendarDay(10))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.filters.clearDateRange') }))
+  expect(choose).toHaveFocus()
+  expect(screen.queryByRole('grid')).toBeNull()
+  expect(from).toHaveValue('')
+  expect(to).toHaveValue('')
+})

@@ -964,6 +964,7 @@
       "title": "Filters",
       "dateRange": "Date range",
       "chooseDateRange": "Choose date range",
+      "clearDateRange": "Clear date range",
       "countries": "Countries",
       "chipCycleHint": "Click chip: include, exclude, remove.",
       "colors": "Colors",

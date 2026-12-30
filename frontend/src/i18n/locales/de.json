@@ -964,6 +964,7 @@
       "title": "Filter",
       "dateRange": "Zeitraum",
       "chooseDateRange": "Zeitraum wählen",
+      "clearDateRange": "Zeitraum zurücksetzen",
       "countries": "Länder",
       "chipCycleHint": "Chip anklicken: einschließen, ausschließen, entfernen.",
       "colors": "Farben",
