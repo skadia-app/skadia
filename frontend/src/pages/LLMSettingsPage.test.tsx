@@ -118,6 +118,7 @@ describe('LLMSettingsPage', () => {
     expect(screen.getByText('Status: freigegeben')).toBeInTheDocument()
     expect(screen.queryByText('Standard-LLM')).not.toBeInTheDocument()
     expect(screen.queryByText(/skadia-default/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ })).not.toBeInTheDocument()
   })
 
   it('does not render stale legacy roles as editable cards', async () => {
@@ -210,6 +211,7 @@ describe('LLMSettingsPage', () => {
 
     await user.click(await screen.findByLabelText('Aktiviere Vision'))
     await user.type(await screen.findByPlaceholderText('model.gguf'), 'vision-model')
+    expect(screen.queryByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(saveLLMRole).toHaveBeenCalledWith(
@@ -617,6 +619,33 @@ describe('LLMSettingsPage', () => {
     expect(contextWindow.value).toBe('24576')
   })
 
+  it('discovers and discards a model on one separate form without changing the others', async () => {
+    mockState.configs = mockState.configs.map(config => ({
+      ...config,
+      backend_type: 'llama_server',
+      api_base: 'https://models.example/v1',
+      model_name: 'saved-model',
+      enabled: true,
+    }))
+    vi.mocked(fetchLLMModels).mockResolvedValueOnce([{ name: 'new-model' }])
+    const user = userEvent.setup()
+    renderPage()
+    await enableSeparateRoles(user)
+    const shared = screen.getByRole('switch', { name: 'Ein Backend für alle Rollen verwenden' })
+    expect(screen.getAllByRole('textbox', { name: 'Modell' })).toHaveLength(2)
+    await user.click(screen.getAllByRole('button', { name: 'Modelle laden' })[0])
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Modell' }), 'new-model')
+    expect(screen.getByRole('textbox', { name: 'Modell' })).toHaveValue('saved-model')
+    expect(shared).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Entwurf verwerfen und gespeicherten Stand laden' }))
+    const modelInputs = screen.getAllByRole('textbox', { name: 'Modell' })
+    expect(modelInputs).toHaveLength(2)
+    for (const input of modelInputs) expect(input).toHaveValue('saved-model')
+    expect(shared).toBeEnabled()
+    expect(saveLLMRole).not.toHaveBeenCalled()
+  })
+
   it('passes matching role with stored key to testLLMConnection from shared card', async () => {
     vi.mocked(testLLMConnection).mockResolvedValueOnce({
       success: true,
@@ -739,7 +768,7 @@ describe('evaluation workflow', () => {
 
   it('uses only current alternate evaluations after reload while retaining legacy results', async () => {
     const tool = mockState.configs.find(config => config.role === 'tool_agent')
-    tool.approved_override_models = ['approved']
+    tool.approved_override_models = [' approved ', 'approved', '  ']
     tool.eval_report.model_evals = [
       { identity: { model_name: 'approved' }, status: 'passed', is_current: true, reasoning_effort_omitted: true },
       { identity: { model_name: 'approved' }, status: 'passed', is_current: false },
@@ -755,6 +784,7 @@ describe('evaluation workflow', () => {
     expect(row('rejected')).toHaveTextContent('Fehlgeschlagen')
     expect(row('outdated')).toHaveTextContent('Veraltet')
     expect(row('legacy')).toHaveTextContent('Fehlgeschlagen')
+    expect(screen.getAllByText('approved')).toHaveLength(1)
     expect(row('approved')).toHaveTextContent('Freigegeben')
     expect(row('approved')).toHaveTextContent(/Modellstandard/)
     expect(screen.getAllByText(/Modellstandard\./)).toHaveLength(1)
