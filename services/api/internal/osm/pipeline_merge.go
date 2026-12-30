@@ -132,19 +132,10 @@ func mergeRegionRows(ctx context.Context, tx pgx.Tx, stagingSchema, regionID, jo
 		return err
 	}
 	return withStagingInput(ctx, tx, stagingSchema, func(ctx context.Context) error {
-		if job != "" {
-			if err := checkImportJob(ctx, tx, job, regionID, readJob); err != nil {
-				return err
-			}
-		}
-		if err := replaceRegion(ctx, tx, regionID, stagingSchema); err != nil {
+		if err := writeForJob(ctx, tx, job, regionID, func() error {
+			return replaceRegion(ctx, tx, regionID, stagingSchema)
+		}); err != nil {
 			return err
-		}
-
-		if job != "" {
-			if err := checkImportJob(ctx, tx, job, regionID, finishMerge); err != nil {
-				return err
-			}
 		}
 		if record == nil {
 			return nil

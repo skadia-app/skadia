@@ -32,6 +32,8 @@ type fakePipeline struct {
 	enriched []string
 	enrichO  []osm.EnrichmentOptions
 	cleared  []string
+	// clearJobs are the jobs the regions were cleared for.
+	clearJobs []string
 	// importFn replaces the default import (one POI of the region).
 	importFn func(ctx context.Context, reg osm.Region, cfg osm.PipelineConfig) error
 	// onClear runs before the rows are removed.
@@ -57,11 +59,12 @@ func (p *fakePipeline) RunEnrichmentAndSplittingErr(_ context.Context, filter st
 	return nil
 }
 
-func (p *fakePipeline) ClearRegionData(ctx context.Context, id string) error {
+func (p *fakePipeline) ClearRegionData(ctx context.Context, id, job string) error {
 	if p.onClear != nil {
 		p.onClear()
 	}
 	p.cleared = append(p.cleared, id)
+	p.clearJobs = append(p.clearJobs, job)
 	for _, sql := range []string{`DELETE FROM osm_pois WHERE source_region = $1`, `DELETE FROM osm_way_regions WHERE region_id = $1`} {
 		if _, err := p.h.tx.Exec(ctx, sql, id); err != nil {
 			return err
@@ -343,6 +346,10 @@ func TestSteps_DeleteRemovesRowsAreaAndUnsharedSourceFile(t *testing.T) {
 	if rows != 0 || !slices.Equal(e.pipe.cleared, []string{"st-del", "st-shared-a"}) {
 		t.Fatalf("rows left %d, cleared %v", rows, e.pipe.cleared)
 	}
+	// The removal names the run, so that it commits only while the run owns the area.
+	if !slices.Equal(e.pipe.clearJobs, []string{h.jobID, h.jobID}) {
+		t.Fatalf("cleared for jobs %v, want the run %s", e.pipe.clearJobs, h.jobID)
+	}
 	for _, p := range own {
 		if !fileGone(t, p) {
 			t.Fatalf("%s not deleted", filepath.Base(p))
@@ -534,10 +541,15 @@ func TestSteps_ImportAndEnrichDriveThePipeline(t *testing.T) {
 		t.Fatalf("enrich without ways: %+v %v %v", res, err, e.pipe.enriched)
 	}
 	insertWayRegion(t, h.tx, "st-imp", 8_300_001)
-	if _, err := e.run(StepOSMEnrich, StepInput{Area: a}); err != nil || !slices.Equal(e.pipe.enriched, []string{"st-imp"}) ||
+	const enrichJob = "5f0c8a52-3d1e-4b7a-9c46-2e8f7a1b6d03"
+	if _, err := e.run(StepOSMEnrich, StepInput{JobID: enrichJob, Area: a}); err != nil || !slices.Equal(e.pipe.enriched, []string{"st-imp"}) ||
 		!e.pipe.enrichO[0].NoGlobalFallback || e.pipe.enrichO[0].Extent != nil {
 		// A catalogue area enriches the extent of its ways.
 		t.Fatalf("enrich: %v %v %+v", err, e.pipe.enriched, e.pipe.enrichO)
+	}
+	// The enrichment names the run and the area it has to own at its commit.
+	if o := e.pipe.enrichO[0]; o.JobID != enrichJob || o.AreaID != "st-imp" {
+		t.Fatalf("enrich owner: job %q area %q", o.JobID, o.AreaID)
 	}
 	b := a
 	b.Categories = []string{"summits"}

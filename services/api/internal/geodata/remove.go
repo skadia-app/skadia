@@ -33,7 +33,7 @@ func (s *steps) osmRemove(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, unavailable(StepOSMRemove, "OSM pipeline")
 	}
 	hadRows := s.regionHadRows(ctx, a.ID)
-	if err := s.cfg.Pipeline.ClearRegionData(ctx, a.ID); err != nil {
+	if err := s.cfg.Pipeline.ClearRegionData(ctx, a.ID, in.JobID); err != nil {
 		if ctx.Err() != nil {
 			return StepResult{}, stopped(ctx)
 		}

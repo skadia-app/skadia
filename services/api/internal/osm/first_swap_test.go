@@ -33,9 +33,9 @@ func TestFirstImportChangesBeforeSwap(t *testing.T) {
 		{"column grant", "GRANT SELECT(name) ON osm_pois TO PUBLIC", "EXISTS(SELECT FROM pg_attribute WHERE attrelid='osm_pois'::regclass AND attacl IS NOT NULL)", "REVOKE SELECT(name) ON osm_pois FROM PUBLIC", errUseMerge},
 		{"view", "CREATE VIEW late AS SELECT * FROM osm_lifts", "to_regclass('late') IS NOT NULL", "DROP VIEW late", errUseMerge},
 		{"dirty", "UPDATE schema_migrations SET dirty=true WHERE version=(SELECT max(version) FROM schema_migrations)", "EXISTS(SELECT FROM schema_migrations WHERE dirty)", "UPDATE schema_migrations SET dirty=false WHERE dirty", errUseMerge},
-		{"cancelled", "UPDATE background_jobs SET cancel_requested_at=now()", "NOT EXISTS(TABLE osm_ways)", "UPDATE background_jobs SET cancel_requested_at=NULL", errImportLost},
-		{"worker", "UPDATE background_jobs SET worker_id='other'", "NOT EXISTS(TABLE osm_ways)", "UPDATE background_jobs SET worker_id='import-worker'", errImportLost},
-		{"area", "UPDATE geo_areas SET working_job_id=NULL", "NOT EXISTS(TABLE osm_ways)", "UPDATE geo_areas SET working_job_id='" + f.job + "'", errImportLost},
+		{"cancelled", "UPDATE background_jobs SET cancel_requested_at=now()", "NOT EXISTS(TABLE osm_ways)", "UPDATE background_jobs SET cancel_requested_at=NULL", errJobLost},
+		{"worker", "UPDATE background_jobs SET worker_id='other'", "NOT EXISTS(TABLE osm_ways)", "UPDATE background_jobs SET worker_id='import-worker'", errJobLost},
+		{"area", "UPDATE geo_areas SET working_job_id=NULL", "NOT EXISTS(TABLE osm_ways)", "UPDATE geo_areas SET working_job_id='" + f.job + "'", errJobLost},
 		{"toast options", "ALTER TABLE osm_ways SET (toast.autovacuum_enabled=false)", "EXISTS (SELECT FROM pg_class WHERE oid=(SELECT reltoastrelid FROM pg_class WHERE oid='osm_ways'::regclass) AND reloptions IS NOT NULL)", "ALTER TABLE osm_ways RESET (toast.autovacuum_enabled)", errUseMerge},
 		{"index statistics", "ALTER INDEX idx_osm_ways_name_lower ALTER COLUMN 1 SET STATISTICS 1000", "(SELECT attstattarget=1000 FROM pg_attribute WHERE attrelid='idx_osm_ways_name_lower'::regclass AND attnum=1)", "ALTER INDEX idx_osm_ways_name_lower ALTER COLUMN 1 SET STATISTICS -1", errUseMerge},
 		{"sequence owner", "ALTER SEQUENCE osm_ways_way_id_seq OWNED BY NONE", "pg_get_serial_sequence('osm_ways','way_id') IS NULL", "ALTER SEQUENCE osm_ways_way_id_seq OWNED BY osm_ways.way_id", errUseMerge},
@@ -125,7 +125,7 @@ func TestFirstImportLocksAndRecovery(t *testing.T) {
 			if err := snapshot.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.ClearRegionData(ctx, "sample"); err != nil {
+			if err := f.ClearRegionData(ctx, "sample", ""); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -149,7 +149,7 @@ func TestFirstImportConnectionLost(t *testing.T) {
 
 func TestFirstImportFallbackClassification(t *testing.T) {
 	ctx := t.Context()
-	for _, err := range []error{context.DeadlineExceeded, context.Canceled, errors.New("connection lost"), errImportLost,
+	for _, err := range []error{context.DeadlineExceeded, context.Canceled, errors.New("connection lost"), errJobLost,
 		errors.Join(errUseMerge, errUncertain), &pgconn.PgError{Code: "53100", Severity: "ERROR"},
 		&pgconn.PgError{Code: "57014", Severity: "ERROR", Message: "canceling statement due to user request"}} {
 		if canMerge(ctx, err) {

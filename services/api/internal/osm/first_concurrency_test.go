@@ -105,7 +105,7 @@ func TestFirstImportStopDuringWait(t *testing.T) {
 				}
 			} else {
 				f.exec(t, tc.change)
-				if err := <-done; !errors.Is(err, errImportLost) {
+				if err := <-done; !errors.Is(err, errJobLost) {
 					t.Fatal(err)
 				}
 				f.exec(t, "UPDATE background_jobs SET worker_id='import-worker',cancel_requested_at=NULL")

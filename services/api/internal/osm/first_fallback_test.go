@@ -50,14 +50,14 @@ func TestFirstImportRestrictedCategories(t *testing.T) {
 	f.exec(t, "DELETE FROM staging_sample.osm_ways WHERE osm_id<>2")
 	f.merge(t, []string{"routes", "ways"}, false, true)
 	f.check(t, "(SELECT count(*)=1 AND bool_and(highway='ferry' AND is_hikeroute AND is_cycleroute) FROM osm_ways) AND (SELECT count(*)=4 FROM osm_route_members)")
-	if err := f.ClearRegionData(ctx, "sample"); err != nil {
+	if err := f.ClearRegionData(ctx, "sample", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.exec(t, "DELETE FROM staging_sample.osm_ways WHERE highway<>'ferry'")
 	for _, cats := range [][]string{{"routes", "ways"}, {"routes"}} {
 		f.merge(t, cats, false, true)
 		f.check(t, "(SELECT count(*)=1 AND bool_and(is_hikeroute AND is_cycleroute) FROM osm_ways)")
-		if err := f.ClearRegionData(ctx, "sample"); err != nil {
+		if err := f.ClearRegionData(ctx, "sample", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

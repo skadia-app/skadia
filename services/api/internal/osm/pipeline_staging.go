@@ -109,14 +109,18 @@ type querier interface {
 
 // ClearRegionData removes all OSM data associated with a specific region.
 // Ways remain while any region owns them. Routes retain each owner's rows.
-func (p *Pipeline) ClearRegionData(ctx context.Context, regionID string) error {
-	tx, err := p.Pool.Begin(ctx)
+// With the job of the area worker it commits only while that job still
+// owns the region (writeForJob).
+func (p *Pipeline) ClearRegionData(ctx context.Context, regionID, job string) error {
+	tx, err := p.Pool.BeginTx(ctx, jobTxOptions(job))
 	if err != nil {
 		return fmt.Errorf("begin clear region transaction: %w", err)
 	}
 	defer tx.Rollback(context.Background())
 
-	if err := replaceRegion(ctx, tx, regionID, ""); err != nil {
+	if err := writeForJob(ctx, tx, job, regionID, func() error {
+		return replaceRegion(ctx, tx, regionID, "")
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
