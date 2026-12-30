@@ -51,6 +51,16 @@ describe('invalidateAfterFusion', () => {
     ).toEqual(cached.map(([key]) => key))
   })
 
+  it('reads the photos of the named activities again, or of all when the sources are unknown', () => {
+    const cached: [unknown[], unknown][] = [
+      [['activity-photos', 'a'], []],
+      [['activity-photos', 'source'], []],
+    ]
+    expect(staleKeys(qc => invalidateAfterFusion(qc, { activityIds: ['a'] }), cached)).toEqual([cached[0][0]])
+    expect(staleKeys(qc => invalidateAfterFusion(qc, { regroupedIds: ['a'] }), cached)).toEqual([])
+    expect(staleKeys(qc => invalidateAfterFusion(qc, { regroupedIds: 'all' }), cached)).toEqual(cached.map(([k]) => k))
+  })
+
   it('reads equipment and its usage again', () => {
     const client = new QueryClient()
     const keys = [

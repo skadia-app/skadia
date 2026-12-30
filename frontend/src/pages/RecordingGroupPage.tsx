@@ -17,7 +17,7 @@ import { SourcesProvider, type SourceInfo } from '@/components/comparison/Source
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
 import ComparisonSummaryTable from '@/components/comparison/ComparisonSummaryTable'
-import DissolveGroupDialog from '@/components/DissolveGroupDialog'
+import RecordingGroupActions from '@/components/DissolveGroupDialog'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
@@ -274,7 +274,12 @@ export default function RecordingGroupPage() {
   // ── Mutations ─────────────────────────────────────────────────────────────
 
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [showDissolveDialog, setShowDissolveDialog] = useState(false)
+  const [revertedIn, setRevertedIn] = useState<string>()
+  // Reverting the last result can leave fewer than two members. Let the server
+  // tell us whether the group survived, including when the result was outside.
+  useEffect(() => {
+    if (revertedIn === groupId && groupId && error instanceof ApiError && error.status === 404) navigate('/activities')
+  }, [error, groupId, navigate, revertedIn])
 
   const openFullscreen = useCallback(() => setIsFullscreen(true), [])
   const closeFullscreen = useCallback(() => setIsFullscreen(false), [])
@@ -490,24 +495,15 @@ export default function RecordingGroupPage() {
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <FuseAction members={group.members} disabled={sport.saving} onFuse={() => navigate(sport.editorUrl())} />
 
-          {/* Dissolve group button (right, red outline) */}
-          <button
-            className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={sport.saving}
-            onClick={() => setShowDissolveDialog(true)}
-          >
-            {t('workshopOperations.recordingGroup.dissolveGroup')}
-          </button>
-        </div>
-
-        {/* The page stays until the next one is loaded; the question must not. */}
-        {showDissolveDialog && !dissolved && (
-          <DissolveGroupDialog
+          <RecordingGroupActions
+            key={group.id}
             group={group}
+            disabled={sport.saving || dissolved}
             onDissolved={handleDissolved}
-            onClose={() => setShowDissolveDialog(false)}
+            onReverted={() => setRevertedIn(group.id)}
+            className="border border-red-400 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 dark:text-red-400 dark:border-red-700 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           />
-        )}
+        </div>
       </div>
     </SourcesProvider>
   )

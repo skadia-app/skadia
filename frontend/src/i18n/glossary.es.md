@@ -61,3 +61,4 @@
 - GPX — Guardar como ruta · El recorrido ya existe · Guardar una copia de todos modos.
 - Menú del mapa — Herramientas.
 - Comparar — compare maps = Comparar mapas, compare periods = Comparar periodos, map divider = Separador de mapas, custom range = Periodo personalizado.
+- Separar las demás grabaciones — solo salen del grupo las grabaciones que no son resultado ni fuente de una fusión dentro del grupo.

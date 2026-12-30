@@ -17,6 +17,8 @@ import type { Activity } from '@/api/types'
 import { apiDownload } from '@/api/client'
 import { reprocessActivity, ungroupActivity, type ExportFormat } from '@/api/activities'
 import { revertFusion } from '@/api/fusion'
+import { RevertFusionDialog } from '@/components/DissolveGroupDialog'
+import { displayActivityTitle } from '@/lib/activityTitle'
 import { getRouteDraftFromActivity } from '@/api/routes'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -25,6 +27,7 @@ import { useToast } from '@/lib/toast'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
+import { isStaleRevert } from '@/lib/recordingGroupError'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { availableReprocessScopeKeys } from '@/lib/reprocessScopes'
@@ -170,6 +173,7 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
       invalidateAfterFusion(queryClient, {
         recordingGroupId: activity.recording_group_id,
         activityIds: [activity.id, ...sourceIds],
+        regroupedIds: sourceIds.length ? sourceIds : 'all',
       })
       if (sourceIds.length > 0) {
         navigate(`/activities/${sourceIds[0]}`)
@@ -177,7 +181,12 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
         navigate('/activities')
       }
     },
-    onError: () => {
+    onError: error => {
+      if (isStaleRevert(error)) {
+        invalidateAfterFusion(queryClient, { regroupedIds: 'all' })
+        addToast({ type: 'error', title: t('recordingCards.changed'), duration: 0 })
+        return
+      }
       addToast({ type: 'error', title: t('activityActions.toasts.revertFusionFailed'), message: t('common.retry') })
     },
   })
@@ -480,39 +489,15 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
         }}
       />
       {showRevertFusionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setShowRevertFusionModal(false)}
-          />
-          <div className="relative w-full max-w-sm space-y-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('activityActions.revertFusionTitle')}
-            </h2>
-            <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400">
-              {t('activityActions.revertFusionWarning')}
-            </p>
-            <div className="flex justify-end gap-3">
-              <button
-                onClick={() => setShowRevertFusionModal(false)}
-                disabled={revertFusionMutation.isPending}
-                className="rounded-lg border border-neutral-200 px-4 py-2 text-sm text-neutral-600 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                onClick={() => {
-                  setShowRevertFusionModal(false)
-                  revertFusionMutation.mutate()
-                }}
-                disabled={revertFusionMutation.isPending}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                {revertFusionMutation.isPending ? t('activityActions.reverting') : t('activityActions.revert')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <RevertFusionDialog
+          result={{ ...activity, display_title: displayActivityTitle(activity, '') }}
+          isPending={revertFusionMutation.isPending}
+          onClose={() => setShowRevertFusionModal(false)}
+          onConfirm={() => {
+            setShowRevertFusionModal(false)
+            revertFusionMutation.mutate()
+          }}
+        />
       )}
       {reprocessScopeOpen && (
         <ReprocessScopeModal

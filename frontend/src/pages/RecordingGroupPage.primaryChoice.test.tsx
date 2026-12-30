@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { lazy, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { revertFusion } from '@/api/fusion'
 import { ApiError } from '@/api/client'
 import {
   dissolveRecordingGroup,
+  releaseRecordings,
   fetchRecordingGroup,
   keepGroupSports,
   type RecordingGroupDetail,
@@ -29,7 +31,9 @@ vi.mock('@/api/activities', () => ({
   fetchActivity: vi.fn(async (id: string) => ({ id })),
   fetchActivityStreams: vi.fn(async () => ({})),
 }))
+vi.mock('@/api/fusion', () => ({ revertFusion: vi.fn() }))
 vi.mock('@/api/recordingGroups', () => ({
+  releaseRecordings: vi.fn(),
   fetchRecordingGroup: vi.fn(),
   setGroupPrimary: vi.fn(async () => undefined),
   setGroupPrimaryAuto: vi.fn(async () => undefined),
@@ -103,6 +107,60 @@ function renderPage(activities: ReactNode = <div data-testid="activities-page" /
 describe('fusing from the detail page', () => {
   beforeEach(() => vi.clearAllMocks())
   const fuse = () => screen.queryByRole('button', { name: i18n.t('workshopOperations.fusion.title') })
+
+  it('explains why a damaged group cannot be separated', async () => {
+    const damaged = group('a', 'auto')
+    damaged.separation = { action: 'blocked', connected_ids: [], release_ids: [], revert_results: [] }
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(damaged)
+    renderPage()
+    expect(await screen.findByText(text('separationBlocked'))).toBeVisible()
+    expect(screen.queryByRole('button', { name: text('dissolveGroup') })).not.toBeInTheDocument()
+  })
+
+  it('retries release, uses the remaining group and follows its next action after reverting', async () => {
+    const mixed = group('free', 'user')
+    mixed.members.push({ ...member('free', 'Device C'), title: 'Other trip' })
+    mixed.separation = { action: 'release', connected_ids: ['a', 'b'], release_ids: ['free'], revert_results: [] }
+    const connected = group('b', 'auto')
+    connected.separation = {
+      action: 'revert',
+      connected_ids: ['a', 'b'],
+      release_ids: [],
+      revert_results: [{ id: 'b', display_title: 'Combined ride', started_at: connected.members[1].started_at }],
+    }
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(mixed)
+    vi.mocked(releaseRecordings)
+      .mockRejectedValueOnce(new ApiError(409, '', { code: 'fusion_busy', status: 409 }))
+      .mockResolvedValueOnce({ group: connected, released_ids: ['free'] })
+    const client = renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: text('release') }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Other trip')
+    const confirm = () => screen.getByRole('button', { name: text('confirmRelease') })
+    fireEvent.click(confirm())
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Die Gruppen können gerade nicht geändert werden. Versuche es gleich noch einmal.',
+        }),
+      ),
+    )
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(connected)
+    fireEvent.click(confirm())
+    const undo = await screen.findByRole('button', { name: /Combined ride/ })
+    expect(releaseRecordings).toHaveBeenLastCalledWith('g', ['a', 'b', 'free'], ['free'])
+    expect(client.getQueryData(['recording-group', 'g'])).toEqual(connected)
+    expect(screen.queryByRole('button', { name: text('dissolveGroup') })).not.toBeInTheDocument()
+    vi.mocked(fetchRecordingGroup).mockRejectedValue(new ApiError(404, '', { status: 404 }))
+    fireEvent.click(undo)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Combined ride')
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: i18n.t('activityActions.revertFusion') }),
+    )
+    expect(await screen.findByTestId('activities-page')).toBeInTheDocument()
+    expect(revertFusion).toHaveBeenCalledExactlyOnceWith('b')
+    expect(dissolveRecordingGroup).not.toHaveBeenCalled()
+  })
 
   it('is offered with two recordings that are not yet part of a fusion', async () => {
     vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))

@@ -128,10 +128,12 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
       {groupModalIds && (
         <GroupModal
           activityIds={groupModalIds}
+          hasFusion={activities.some(a => groupModalIds.includes(a.id) && !!a.fusion_memberships?.length)}
           onClose={() => setGroupModalIds(null)}
           onGrouped={parentId => {
             clearSelection()
-            invalidateAfterCountingChange(queryClient, groupModalIds)
+            // The selection does not list the sources whose groups were dissolved.
+            invalidateAfterCountingChange(queryClient, 'all')
             navigate(`/activities/${parentId}`)
           }}
         />

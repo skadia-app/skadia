@@ -61,3 +61,4 @@
 - GPX — Salva come percorso · Il tracciato esiste già · Salva comunque una copia.
 - Menu della mappa — Strumenti.
 - Confronta — compare maps = Confronta mappe, compare periods = Confronta periodi, map divider = Divisore delle mappe, custom range = Periodo personalizzato.
+- Separa le altre registrazioni — escono dal gruppo solo le registrazioni che non sono né il risultato né la fonte di una fusione interna al gruppo.
