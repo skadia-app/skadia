@@ -84,7 +84,8 @@ type WorkshopChange struct {
 	BeforeID   string          `json:"beforeId,omitempty"`
 	// planned marks what the server worked out for a stated mounting. The
 	// findings of that plan ask about the mountings it meets.
-	planned bool
+	planned         bool
+	crankCorrection bool
 }
 
 type WorkshopImpact struct {
@@ -943,7 +944,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 			}
 		}
-		if err := s.checkRequestEffects(op); err != nil {
+		if err := s.checkRequestEffects(op, change.crankCorrection); err != nil {
 			return preview, p, err
 		}
 		preview.Operations = append(preview.Operations, op)
@@ -1056,15 +1057,15 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	return preview, p, err
 }
 
-func (s *workshopSnapshot) checkRequestEffects(op workshop.Operation) error {
+func (s *workshopSnapshot) checkRequestEffects(op workshop.Operation, crankCorrection bool) error {
 	switch op.Kind {
 	case "move", "status", "catalog", "service", "rotation":
 		e, err := workshop.DecodeEffects(op)
-		if err != nil || e.LimitsElapsedTime() || e.CrankExchange != "" {
+		if err != nil || e.LimitsElapsedTime() || !crankCorrection && e.CrankExchange != "" {
 			return invalidWorkshop(WorkshopInvalidData, err)
 		}
 		for _, m := range e.Moves {
-			if len(m.Positions) > 0 || m.CrankExchange != "" {
+			if len(m.Positions) > 0 || !crankCorrection && m.CrankExchange != "" {
 				return invalidWorkshop(WorkshopInvalidData, nil)
 			}
 		}

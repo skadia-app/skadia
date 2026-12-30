@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -79,6 +80,38 @@ func (p Projection) addCrankMeters(g CrankGroup, old string, moved map[string]bo
 // exchange. A mixed entry cannot be retimed as a whole.
 func (p Projection) RecordedCrankExchange(id string) string {
 	return p.journal.effects[id].crankLabel()
+}
+
+// CrankBoundary returns the journal entry that would be changed by a date
+// correction. A second changed boundary or a change to the placement needs
+// an explicit decision instead of a partial mounting correction.
+func (p Projection) CrankBoundary(m Mounting) (Operation, time.Time, bool) {
+	for _, d := range p.Lifecycle.direct[m.PartID] {
+		if m.Start.IsZero() || !d.Start.Equal(m.Start) || d.Start.Equal(d.End) {
+			continue
+		}
+		start, end := !m.From.Equal(d.Start), !m.Until.Equal(d.End)
+		same := m.ParentID == d.ParentID && m.GearID == d.GearID && m.Slot == d.Slot &&
+			cmp.Or(m.BikePosition, d.BikePosition) == d.BikePosition && cmp.Or(m.PositionReason, d.PositionReason) == d.PositionReason
+		for _, op := range p.Operations {
+			var to time.Time
+			switch {
+			case op.At.Equal(d.Start) && op.Order == d.StartOrder && (start || !same):
+				to = m.From
+			case end && op.At.Equal(d.End) && op.Order == d.EndOrder:
+				to = m.Until
+			default:
+				continue
+			}
+			if p.RecordedCrankExchange(op.ID) == "" {
+				continue
+			}
+			valid := start != end && !m.Separate && !to.IsZero() && same &&
+				(m.Until.IsZero() || m.From.Before(m.Until))
+			return op, to, valid
+		}
+	}
+	return Operation{}, time.Time{}, false
 }
 
 // CrankDependent finds an unchanged operation whose basis would disappear:

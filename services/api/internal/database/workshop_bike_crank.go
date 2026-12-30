@@ -2,6 +2,7 @@ package database
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 
@@ -100,11 +101,50 @@ func (b *bikePlan) crankMetersAt(at time.Time, steps []bikeStep) {
 		if i < 0 || stepIndex(steps, swap.New.StartOrder) < 0 {
 			continue
 		}
+		if b.correctingCrank(swap, b.ops[steps[i].index]) {
+			continue
+		}
 		questions = append(questions, b.crankChildren(at, steps, swap.Old.PartID, swap.New.PartID, swap.Old.BikePosition)...)
 	}
 	if len(questions) > 0 {
 		b.applyTransfers(steps[len(steps)-1].index, questions)
 	}
+}
+
+// A retained meter has no move of its own. Its original decision applies
+// only while the same attachments enter the corrected exchange.
+func (b *bikePlan) correctingCrank(swap workshop.CrankExchange, op workshop.Operation) bool {
+	key := b.before.RecordedCrankExchange(op.Supersedes)
+	if key == "" {
+		return false
+	}
+	old := b.crankMeterSources(b.before, key, swap.Old.PartID)
+	next := b.crankMeterSources(b.after, key, swap.Old.PartID)
+	if !maps.Equal(old, next) {
+		b.ask(crankBlocked(op, op.At))
+	}
+	return true
+}
+
+type crankMeterSource struct {
+	slot  string
+	start time.Time
+}
+
+func (b *bikePlan) crankMeterSources(p workshop.Projection, key, arm string) map[string]crankMeterSource {
+	sources := map[string]crankMeterSource{}
+	for _, op := range p.Operations {
+		if op.Kind != "move" || p.RecordedCrankExchange(op.ID) != key {
+			continue
+		}
+		for _, d := range p.Timeline.Direct {
+			if d.ParentID == arm && d.ContainsOrder(op.At, op.Order-1) && workshop.IsPowerMeter(b.registry, p.DefinitionAt(workshopPart(d.PartID), op.At)) {
+				sources[d.PartID] = crankMeterSource{d.Slot, d.Start}
+			}
+		}
+		break
+	}
+	return sources
 }
 
 func (b *bikePlan) crankChildren(at time.Time, steps []bikeStep, old, next, side string) []bikeTransfer {
