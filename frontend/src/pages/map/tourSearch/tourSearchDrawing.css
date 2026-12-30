@@ -1,0 +1,29 @@
+/* Route markers share the canvas container. Presses must reach the map,
+   including the second finger of a pinch started over a grip. */
+.tour-search-active ~ .maplibregl-marker,
+.tour-search-active ~ .maplibregl-marker * {
+  pointer-events: none !important;
+  interactivity: inert;
+}
+
+/* Move the existing layer controls into the free space without resizing the
+   canvas. On a phone the bottom row is available when the list is folded. */
+[data-tour-search="true"] {
+  position: absolute;
+  inset: 0 23rem 0 0;
+  pointer-events: none;
+}
+[data-tour-search="true"] > * {
+  pointer-events: auto;
+}
+[data-tour-search="true"] > .pointer-events-none {
+  pointer-events: none;
+}
+@media (width < 900px) {
+  [data-tour-search="true"] {
+    inset: 0 0 calc(3.25rem + env(safe-area-inset-bottom)) 0;
+  }
+  [data-search-sheet="expanded"] ~ [data-tour-search="true"] {
+    display: none;
+  }
+}

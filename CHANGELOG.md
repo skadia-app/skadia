@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Find trips that cross the current map view, a circle or a rectangle. Filter the list, see whole-trip totals and preview a track. Open an activity and go back to resume the search. `POST /api/v1/activities/map-search` returns matching trips and their visible lines.
 - Release the remaining recordings from a group while keeping merged recordings with their sources. If all recordings are connected, choose which merge to undo. A merged recording can become a multisport leg when its group contains only the result and its sources. The group is then dissolved and the sources stay hidden. If the group contains independent merges, undo the others first.
 - Recording group details and the overview include `separation` with the available action and its targets. `POST /api/v1/recording-groups/{id}/release` requires all displayed `activity_ids` and the proposed `release_ids`. It returns the remaining `group` and `released_ids`, or HTTP 409 `groups_changed` if either list is stale. Dissolving a group containing a merged recording and its source now returns HTTP 409 `group_contains_fusion`.
 - Filter a segment leaderboard by period, subtype and e-bike. `GET /api/v1/segments/{id}/leaderboard` accepts the calendar days `from` and `to` and a `sub_type`, with `generic` for activities without one. `GET /api/v1/segments/{id}/versions` lists the available choices in `filters`. The `sub_types` of a sport give all its subtypes in display order. The window offers only choices for which there are times.
@@ -269,6 +270,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The calendar in the map filters applies a date range only after the second day is chosen, and Escape closes it without changing the filters. Before, the first chosen day already filtered the map.
 - A run that applies a map area discards the removal of the area's map data, and the enrichment of its ways, when the run was cancelled, has ended or no longer belongs to this server. Before, a server that had lost its run, for example after it stalled, could still complete such a change while the next run was already working on the map data. Map imports already stopped in that case.
 - A map import leaves a file named `import-ready.osm.pbf` in the map data directory (`OSM_DATA_DIR`) alone. Before, an import that filtered its source deleted a file of that name when it finished, although it never creates one.
 - `GET /api/v1/activities/{id}/track-summary` and the chat assistant no longer report 0 % forest and 0 % protected area for an activity whose shares were not measured. This happened when the activity was analysed without routing tiles or no way was found along its track. Both now report `forest_pct` and `protected_pct` as `null` in that case; the activity page already hid such a zero. An analysis without routing tiles also replaces shares stored earlier with `null`. A zero stored for an activity that was not measured goes away when the activity is analysed again.

@@ -11,7 +11,7 @@ func TestMigration_HeatmapGearFilterUsesActivityGearAssignments(t *testing.T) {
 	ctx := context.Background()
 
 	for _, fn := range []string{
-		"heatmap_lines_mvt(integer,integer,integer,json)",
+		"skadia_filtered_map_lines(json)",
 		"heatmap_points_mvt(integer,integer,integer,json)",
 	} {
 		var def string
@@ -21,7 +21,7 @@ func TestMigration_HeatmapGearFilterUsesActivityGearAssignments(t *testing.T) {
 		if strings.Contains(def, "FROM activities WHERE gear_id") {
 			t.Fatalf("%s still filters gear through removed activities.gear_id column:\n%s", fn, def)
 		}
-		if !strings.Contains(def, "FROM activity_gear_assignments aga") {
+		if !strings.Contains(def, "activity_gear_assignments aga") {
 			t.Fatalf("%s does not filter gear through activity_gear_assignments:\n%s", fn, def)
 		}
 		if !strings.Contains(def, "aga.role_key = 'primary'") {

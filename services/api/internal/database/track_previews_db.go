@@ -99,10 +99,10 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 		}, nil
 	}
 
-	if err := db.loadTrackPreviewTags(ctx, userID, pageIDs, items, indexByID); err != nil {
+	if err := loadTrackPreviewTags(ctx, db.Pool, userID, pageIDs, items, indexByID); err != nil {
 		return nil, err
 	}
-	if err := db.loadTrackPreviewPhotos(ctx, userID, pageIDs, items, indexByID); err != nil {
+	if err := loadTrackPreviewPhotos(ctx, db.Pool, userID, pageIDs, items, indexByID); err != nil {
 		return nil, err
 	}
 	if err := db.loadTrackPreviewBBoxes(ctx, userID, items); err != nil {
@@ -115,13 +115,13 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 	}, nil
 }
 
-func (db *DB) loadTrackPreviewTags(ctx context.Context, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
-	rows, err := db.Pool.Query(ctx, `
+func loadTrackPreviewTags(ctx context.Context, q Querier, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+	rows, err := q.Query(ctx, `
 		SELECT at.activity_id::text, t.id::text, t.name, t.color
 		FROM activity_tags at
 		JOIN tags t ON t.id = at.tag_id
 		WHERE at.activity_id = ANY($1::uuid[]) AND t.user_id = $2
-		ORDER BY t.name ASC
+		ORDER BY t.name ASC, t.id
 	`, pageIDs, userID)
 	if err != nil {
 		return fmt.Errorf("query track preview tags: %w", err)
@@ -144,8 +144,8 @@ func (db *DB) loadTrackPreviewTags(ctx context.Context, userID string, pageIDs [
 	return nil
 }
 
-func (db *DB) loadTrackPreviewPhotos(ctx context.Context, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
-	rows, err := db.Pool.Query(ctx, `
+func loadTrackPreviewPhotos(ctx context.Context, q Querier, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+	rows, err := q.Query(ctx, `
 		WITH counts AS (
 			SELECT activity_id, COUNT(*)::int AS photo_count
 			FROM activity_photos

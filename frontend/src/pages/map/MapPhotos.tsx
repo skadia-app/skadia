@@ -9,7 +9,7 @@ import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18
 import type { MapRef } from './mapRef'
 import { fmtDateTimeSeconds } from '@/lib/format'
 
-export function usePhotoMarkers(mapRef: MapRef, styleVersion: number, showPhotos: boolean) {
+export function usePhotoMarkers(mapRef: MapRef, styleVersion: number, showPhotos: boolean, paused = false) {
   const [selectedPhoto, setSelectedPhoto] = useState<MapPhotoEntry | null>(null)
   const photoMarkersRef = useRef<maplibregl.Marker[]>([])
   // Map Photos
@@ -68,6 +68,9 @@ export function usePhotoMarkers(mapRef: MapRef, styleVersion: number, showPhotos
       photoMarkersRef.current = []
     }
   }, [showPhotos, mapPhotos, styleVersion])
+  useEffect(() => {
+    for (const marker of photoMarkersRef.current) marker.getElement().inert = paused
+  }, [paused, showPhotos, mapPhotos, styleVersion])
   return { selectedPhoto, setSelectedPhoto }
 }
 

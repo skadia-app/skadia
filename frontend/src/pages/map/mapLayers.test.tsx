@@ -218,6 +218,46 @@ describe('map page layers', () => {
 
   testHeatmapLoads(openHeatmap)
 
+  it.each(['off', 'terra_incognita'] as const)(
+    'loads the map jump limit without adding line tiles in %s',
+    async viewMode => {
+      const { client, map, mapRef, wrapper } = mapFixture()
+      client.removeQueries({ queryKey: ['heatmap-settings'] })
+      const get = vi.spyOn(settings, 'getHeatmapSettings').mockResolvedValue({
+        teleport_filter_map: true,
+        teleport_filter_activity: false,
+        teleport_threshold_m: 350,
+        sampling_interval_m: 10,
+      })
+      try {
+        const { result, rerender } = renderHook(
+          (searching: boolean) => {
+            const { filters } = useMapFilters()
+            return useActivityLayers({
+              mapRef,
+              filters,
+              styleVersion: 1,
+              currentUserId: 'first',
+              viewMode,
+              searching,
+              highlightedTrackIds: [],
+              globalSportColors: noSportColors,
+            })
+          },
+          { wrapper, initialProps: false },
+        )
+        expect(get).not.toHaveBeenCalled()
+        rerender(true)
+        expect(result.current.searchSettings.pending).toBe(true)
+        await waitFor(() => expect(result.current.teleportThresholdM).toBe(350))
+        expect(result.current.searchSettings.pending).toBe(false)
+        expect(map.getSource('heatmap')).toBeUndefined()
+      } finally {
+        get.mockRestore()
+      }
+    },
+  )
+
   it('waits for the initial retry instead of loading the default tiles first', async () => {
     const get = vi
       .spyOn(settings, 'getHeatmapSettings')

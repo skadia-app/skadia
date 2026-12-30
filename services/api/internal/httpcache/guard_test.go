@@ -40,6 +40,7 @@ var policyWriters = map[string]allowance{
 	"internal/handler/jobs_stream.go":                    {1, "job events"},
 	"internal/handler/llm_eval.go":                       {1, "evaluation stream"},
 	"internal/handler/map_layer_tiles.go":                {3, "layer tile responses and errors"},
+	"internal/handler/map_search.go":                     {1, "private outing search results and errors"},
 	"internal/handler/map_viewport.go":                   {1, "map preferences"},
 	"internal/handler/offline_basemap.go":                {4, "basemap revisions and tiles"},
 	"internal/handler/route_photos.go":                   {1, "route photos"},

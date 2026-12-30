@@ -53,7 +53,7 @@ func TestMigration000341HeatmapFunctionsContainTupleFilterInDatabase(t *testing.
 	ctx := context.Background()
 
 	for _, fn := range []string{
-		"heatmap_lines_mvt(integer,integer,integer,json)",
+		"skadia_filtered_map_lines(json)",
 		"heatmap_points_mvt(integer,integer,integer,json)",
 	} {
 		var def string

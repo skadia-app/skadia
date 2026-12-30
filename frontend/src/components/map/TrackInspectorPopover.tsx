@@ -1,9 +1,9 @@
 import type React from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { GripHorizontal, Loader2, Pin, RotateCw, X } from 'lucide-react'
+import { GripHorizontal, Loader2, RotateCw, X } from 'lucide-react'
 import type { TrackPreviewItem } from '@/api/heatmap'
-import { SportIcon } from '@/components/SportIcon'
+import { TrackPreviewRow } from './TrackPreviewRow'
 import {
   clampPopoverPosition,
   computeInitialPopoverPosition,
@@ -13,10 +13,7 @@ import {
   type Size2D,
 } from '@/components/map/trackInspectorGeometry'
 import { TrackPreviewCard } from '@/components/map/TrackPreviewCard'
-import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDateCompact, fmtDuration } from '@/lib/format'
 import { defaultSportColor, type SportRef } from '@/lib/sportColors'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 export interface TrackInspectorPopoverProps {
   anchorPoint: Point2D
@@ -77,7 +74,6 @@ export function TrackInspectorPopover({
   onClose,
 }: TrackInspectorPopoverProps) {
   const { t } = useTranslation()
-  const unitFormatters = useUnitFormatters()
 
   const panelRef = useRef<HTMLDivElement | null>(null)
   const previewCardWrapRef = useRef<HTMLDivElement | null>(null)
@@ -537,33 +533,19 @@ export function TrackInspectorPopover({
                 onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
               >
                 {items.map(item => {
-                  const color = getSportColor(item)
-                  const title = displayActivityTitle(item, t('activities.row.noTitle'))
-                  const dateLabel = fmtDateCompact(item.started_at, item.timezone, unitFormatters.options.locale)
-                  const elevationGain = unitFormatters.formatElevationGain(item.elevation_gain_m)
-                  const durationLabel = fmtDuration(item.moving_time_s ?? item.elapsed_time_s, 'human')
-                  const sublineParts = [
-                    unitFormatters.formatDistance(item.distance_m),
-                    elevationGain,
-                    durationLabel,
-                  ].filter(Boolean)
-                  const cityLabel = item.start_city
-                    ? item.end_city && item.end_city !== item.start_city
-                      ? `${item.start_city} → ${item.end_city}`
-                      : item.start_city
-                    : null
-
                   const isPinned = pinnedId === item.id
                   const isHovered = !useInlinePreview && hoveredId === item.id
 
                   return (
-                    <button
+                    <TrackPreviewRow
                       key={item.id}
                       ref={el => {
                         if (el) rowRefs.current.set(item.id, el)
                         else rowRefs.current.delete(item.id)
                       }}
-                      type="button"
+                      item={item}
+                      color={getSportColor(item)}
+                      hovered={isHovered}
                       onClick={() => setPinnedId(item.id)}
                       onMouseEnter={
                         !useInlinePreview
@@ -574,53 +556,9 @@ export function TrackInspectorPopover({
                           : undefined
                       }
                       onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
-                      aria-pressed={isPinned}
+                      pinned={isPinned}
                       data-testid={`track-inspector-row-${item.id}`}
-                      className={`w-full text-left flex items-stretch gap-2.5 pr-3 py-2 cursor-pointer select-none transition-colors ${
-                        isPinned
-                          ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
-                          : isHovered
-                            ? 'bg-neutral-100/90 dark:bg-neutral-800/80'
-                            : 'hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
-                      }`}
-                    >
-                      <span
-                        className="w-1 shrink-0 rounded-r-full my-0.5"
-                        style={{ backgroundColor: color }}
-                        aria-hidden="true"
-                      />
-                      <span
-                        className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md shrink-0 bg-neutral-100 dark:bg-neutral-800"
-                        style={{ color }}
-                      >
-                        <SportIcon
-                          sport={item.sport_type}
-                          subType={item.sub_type}
-                          isElectric={item.is_electric}
-                          className="w-3.5 h-3.5"
-                        />
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-                            {title}
-                          </span>
-                          <span className="flex items-center gap-1 shrink-0 text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-                            {isPinned && (
-                              <Pin
-                                className="w-3 h-3 text-accent-DEFAULT shrink-0"
-                                aria-label={t('map.trackInspector.pinned')}
-                              />
-                            )}
-                            <span>{dateLabel}</span>
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate tabular-nums">
-                          {sublineParts.join(' · ')}
-                          {cityLabel ? ` · ${cityLabel}` : ''}
-                        </div>
-                      </div>
-                    </button>
+                    />
                   )
                 })}
               </div>

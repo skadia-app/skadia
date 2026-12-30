@@ -410,6 +410,7 @@ required      POST   /api/v1/access-scopes
 required      POST   /api/v1/activities/export-zip
 required      POST   /api/v1/activities/group
 required      POST   /api/v1/activities/manual
+required      POST   /api/v1/activities/map-search
 required      POST   /api/v1/activities/re-enrich
 required      POST   /api/v1/activities/recompute-all
 required      POST   /api/v1/activities/track-previews

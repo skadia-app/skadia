@@ -1,3 +1,4 @@
+import { isCalendarDay } from '@/lib/dateUtils'
 import type { MapSportColorConfig } from '@/lib/mapSportColors'
 
 export const VIEW_MODES = ['off', 'tracks', 'heatmap', 'terra_incognita'] as const
@@ -44,4 +45,12 @@ export const defaultMapFilters: MapFilterState = {
   countryCodes: [],
   isElectric: null,
   isCommute: null,
+}
+
+export function validMapDates({ dateFrom, dateTo }: MapFilterState) {
+  return (
+    (!dateFrom || isCalendarDay(dateFrom)) &&
+    (!dateTo || isCalendarDay(dateTo)) &&
+    (!dateFrom || !dateTo || dateFrom <= dateTo)
+  )
 }

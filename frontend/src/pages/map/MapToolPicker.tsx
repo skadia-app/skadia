@@ -11,6 +11,7 @@ interface MapTool {
   active?: boolean
   unavailable?: boolean
   disabled?: boolean
+  trigger?: RefObject<HTMLButtonElement | null>
   run: () => void
 }
 
@@ -21,7 +22,6 @@ interface Props {
   inHeader: boolean
   containerRef: RefObject<HTMLDivElement | null>
   rowRef: RefObject<HTMLDivElement | null>
-  returnFocus: RefObject<HTMLButtonElement | null>
 }
 
 const button =
@@ -29,13 +29,21 @@ const button =
 const neutral =
   'border-neutral-300 bg-white/95 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-600 dark:bg-neutral-800/95 dark:text-neutral-300 dark:hover:bg-neutral-700'
 
-function ToolMenu({ tools, returnFocus }: Pick<Props, 'tools' | 'returnFocus'>) {
+function ToolMenu({ tools }: Pick<Props, 'tools'>) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button type="button" ref={returnFocus} className={`${button} ${neutral}`}>
+        <button
+          type="button"
+          ref={node => {
+            // A menu item disappears on selection. Return to the visible trigger,
+            // including after resizing or restoring a hidden map.
+            for (const tool of tools) if (tool.trigger) tool.trigger.current = node
+          }}
+          className={`${button} ${neutral}`}
+        >
           {t('map.tools')}
           <ChevronDown aria-hidden size={14} className={open ? 'rotate-180' : ''} />
         </button>
@@ -64,7 +72,7 @@ function ToolMenu({ tools, returnFocus }: Pick<Props, 'tools' | 'returnFocus'>) 
 }
 
 /** Keep the full row measurable like the base map picker, with only the visible actions focusable. */
-export function MapToolPicker({ tools, collapsed, hidden, inHeader, containerRef, rowRef, returnFocus }: Props) {
+export function MapToolPicker({ tools, collapsed, hidden, inHeader, containerRef, rowRef }: Props) {
   return (
     <div
       ref={containerRef}
@@ -81,7 +89,7 @@ export function MapToolPicker({ tools, collapsed, hidden, inHeader, containerRef
           <button
             key={tool.key}
             type="button"
-            ref={!collapsed && tool.key === 'gpx' ? returnFocus : undefined}
+            ref={collapsed ? undefined : tool.trigger}
             disabled={tool.disabled}
             title={tool.title}
             aria-pressed={tool.active}
@@ -93,7 +101,7 @@ export function MapToolPicker({ tools, collapsed, hidden, inHeader, containerRef
           </button>
         ))}
       </div>
-      {collapsed && !hidden && <ToolMenu tools={tools} returnFocus={returnFocus} />}
+      {collapsed && !hidden && <ToolMenu tools={tools} />}
     </div>
   )
 }

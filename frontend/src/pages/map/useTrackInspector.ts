@@ -9,6 +9,7 @@ import {
 import type { MapFilterState } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 
+import { useActivityFilters } from './useActivityFilters'
 import { hitMapObject } from './mapHitTest'
 
 // One stable value, so clearing an empty highlight does not render again.
@@ -327,20 +328,10 @@ export function useTrackInspector({
     if (!enabled) closeTrackInspector()
   }, [enabled, closeTrackInspector])
 
+  const activityFilters = useActivityFilters(filters)
   useEffect(() => {
     closeTrackInspector()
-  }, [
-    filters.sportTypes,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.tagFilters,
-    filters.gearFilters,
-    filters.countryCodes,
-    filters.isElectric,
-    filters.isCommute,
-    teleportThresholdM,
-    closeTrackInspector,
-  ])
+  }, [activityFilters, teleportThresholdM, closeTrackInspector])
   if (!trackInspector) return null
   const { anchorPoint, inspectionKey, items, total, hasMore, initialHitCount, truncated, loading, loadingMore, error } =
     trackInspector

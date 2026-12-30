@@ -23,6 +23,7 @@ interface ActivityLayerOptions {
   currentUserId: string
   filters: MapFilterState
   viewMode: ViewMode
+  searching?: boolean
   highlightedTrackIds: readonly string[]
   globalSportColors: Record<string, string>
 }
@@ -34,13 +35,15 @@ export function useActivityLayers({
   currentUserId,
   filters,
   viewMode,
+  searching,
   highlightedTrackIds,
   globalSportColors,
 }: ActivityLayerOptions) {
-  const { tileUrl, teleportThresholdM, waiting } = useHeatmapTiles(
+  const { tileUrl, teleportThresholdM, waiting, searchSettings } = useHeatmapTiles(
     currentUserId,
     viewMode === 'tracks' || viewMode === 'heatmap',
     filters,
+    searching,
   )
   const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
     queryKey: ['terra-incognita'],
@@ -99,5 +102,5 @@ export function useActivityLayers({
     }
     applyTrackHighlight(map, highlightedTrackIds)
   }, [mapRef, highlightedTrackIds, viewMode, filters.opacity, styleVersion])
-  return { teleportThresholdM, waitingForTiles: waiting, terraIncognitaData, terraIncognitaFetching }
+  return { teleportThresholdM, searchSettings, waitingForTiles: waiting, terraIncognitaData, terraIncognitaFetching }
 }

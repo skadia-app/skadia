@@ -57,6 +57,7 @@ export function useMapViewport() {
   useEffect(() => {
     return () => {
       if (darkMapAppliedRef.current) {
+        darkMapAppliedRef.current = false
         setUiTheme(themeBeforeDarkMap.current)
       }
     }
@@ -111,6 +112,7 @@ export function useMapStyle(
   // The normal map mounts again after comparing, with the current resolved style.
   const initialMapStyle = resolvedBaseStyle ?? { version: 8 as const, sources: {}, layers: [] }
   function markStyleApplied() {
+    pendingCameraRestoreRef.current = null
     appliedStyleKeyRef.current = resolvedStyleKey
   }
   const handleMapStyleLoad = useCallback(

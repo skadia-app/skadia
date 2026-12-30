@@ -37,8 +37,11 @@ function subscribe(notify: () => void) {
   }
 }
 
+// A closed tool has no account revision to observe.
+const inactive = () => () => {}
+
 export function useHeatmapRevision(userId: string): number {
-  return useSyncExternalStore(subscribe, () => readRevision(userId))
+  return useSyncExternalStore(userId ? subscribe : inactive, () => readRevision(userId))
 }
 
 export function refreshHeatmapTiles(client: QueryClient) {

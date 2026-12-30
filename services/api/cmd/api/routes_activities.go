@@ -22,6 +22,7 @@ func mountActivityRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handle
 	r.Get("/activities/sport-type-stats", h.GetSportTypeStats)
 	r.Get("/activities", h.ListActivities)
 	r.Post("/activities/track-previews", h.GetTrackPreviews)
+	r.Post("/activities/map-search", h.SearchMap)
 	r.Post("/activities/export-zip", h.ExportActivitiesZip)
 	r.With(middleware.RateLimitPerUserProblem(authRL, "value-bulk:", 10.0/60, 3)).
 		Post("/activities/value-decisions/bulk", h.BulkValueDecisions)

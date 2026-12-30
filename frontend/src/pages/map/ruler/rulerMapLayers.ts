@@ -1,4 +1,5 @@
 import type { FilterSpecification, GeoJSONSource, LayerSpecification, Map as MapLibreMap } from '@/lib/maplibre'
+import { watchToolLayers } from '../mapLayerOrder'
 import type { Selection } from './types'
 
 const ink = '#18181B'
@@ -140,14 +141,12 @@ export function attachRulerLayers(map: MapLibreMap, accent: string) {
   }
   for (const layer of stack) map.addLayer(layer)
 
-  // Other overlays can finish loading after the ruler, including an in-flight planner calculation.
-  function raise() {
-    if (map.getLayersOrder().at(-1) === hover || !map.getLayer(hover)) return
-    for (const { id } of stack) map.moveLayer(id)
-  }
-  map.on('styledata', raise)
+  const stop = watchToolLayers(
+    map,
+    stack.map(layer => layer.id),
+  )
   return () => {
-    map.off('styledata', raise)
+    stop()
     for (const { id } of stack) if (map.getLayer(id)) map.removeLayer(id)
     for (const id of sources) if (map.getSource(id)) map.removeSource(id)
   }
