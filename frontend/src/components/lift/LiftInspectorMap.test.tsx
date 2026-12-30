@@ -12,7 +12,7 @@ import { testHeatmapLoads } from '@/test/heatmapTiles'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect } from 'react'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
 import type { LiftCandidate, StreamPoint } from '@/api/types'
@@ -58,6 +58,7 @@ const maplibreMock = vi.hoisted(() => {
   const paintProps: Record<string, Record<string, unknown>> = {}
   const instances: MapMock[] = []
   const popupHtml: string[] = []
+  const popups: PopupMock[] = []
   const lifecycle = { autoLoad: true }
 
   class GeoJSONSourceMock {
@@ -73,6 +74,7 @@ const maplibreMock = vi.hoisted(() => {
   class MapMock {
     _sources: Record<string, GeoJSONSourceMock> = {}
     handlers: Record<string, (...args: unknown[]) => void> = {}
+    delegatedHandlers = new Map<string, Set<(...args: unknown[]) => void>>()
     addControl = vi.fn()
     on = vi.fn((event: string, arg2: unknown, arg3?: unknown) => {
       // Immediately invoke 'load' and 'style.load' callbacks so layers get added in tests.
@@ -84,11 +86,28 @@ const maplibreMock = vi.hoisted(() => {
           }, 0)
       }
       if (typeof arg2 === 'string' && typeof arg3 === 'function') {
-        this.handlers[`${event}:${arg2}`] = arg3 as (...args: unknown[]) => void
+        const key = `${event}:${arg2}`
+        const callbacks = this.delegatedHandlers.get(key) ?? new Set()
+        callbacks.add(arg3 as (...args: unknown[]) => void)
+        this.delegatedHandlers.set(key, callbacks)
+        this.handlers[key] = (...args) => {
+          for (const callback of callbacks) callback(...args)
+        }
+        return { unsubscribe: () => this.off(event, arg2, arg3) }
       }
     })
-    off = vi.fn((event: string, callback: unknown) => {
-      if (this.handlers[event] === callback) delete this.handlers[event]
+    off = vi.fn((event: string, arg2: unknown, arg3?: unknown) => {
+      if (typeof arg2 === 'string') {
+        const key = `${event}:${arg2}`
+        const callbacks = this.delegatedHandlers.get(key)
+        callbacks?.delete(arg3 as (...args: unknown[]) => void)
+        if (!callbacks?.size) {
+          this.delegatedHandlers.delete(key)
+          delete this.handlers[key]
+        }
+      } else if (this.handlers[event] === arg2) {
+        delete this.handlers[event]
+      }
     })
     remove = vi.fn()
     resize = vi.fn()
@@ -127,6 +146,10 @@ const maplibreMock = vi.hoisted(() => {
   }
 
   class PopupMock {
+    remove = vi.fn()
+    constructor() {
+      popups.push(this)
+    }
     setLngLat(_ll: unknown) {
       return this
     }
@@ -137,20 +160,19 @@ const maplibreMock = vi.hoisted(() => {
     addTo(_map: unknown) {
       return this
     }
-    remove() {}
   }
 
-  return { MapMock, PopupMock, sourcesMap, layersMap, paintProps, instances, popupHtml, lifecycle }
+  return { MapMock, PopupMock, sourcesMap, layersMap, paintProps, instances, popupHtml, popups, lifecycle }
 })
 
 const markerMock = vi.hoisted(() => {
-  const instances: { lngLat: [number, number]; removed: boolean }[] = []
+  const instances: { lngLat: [number, number]; removed: boolean; element?: HTMLElement }[] = []
   class MarkerMock {
     _lngLat: [number, number] = [0, 0]
     _idx: number
-    constructor(_opts?: unknown) {
+    constructor(opts?: { element?: HTMLElement }) {
       this._idx = instances.length
-      instances.push({ lngLat: [0, 0], removed: false })
+      instances.push({ lngLat: [0, 0], removed: false, element: opts?.element })
     }
     setLngLat(ll: [number, number]) {
       instances[this._idx].lngLat = ll
@@ -1313,5 +1335,323 @@ describe('LiftInspectorMap track lifecycle', () => {
         ],
       },
     })
+  })
+})
+
+describe('LiftInspectorMap candidate overlay lifecycle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    maplibreMock.instances.length = 0
+    maplibreMock.popupHtml.length = 0
+    maplibreMock.popups.length = 0
+    markerMock.instances.length = 0
+    maplibreMock.lifecycle.autoLoad = false
+    for (const id of Object.keys(maplibreMock.sourcesMap)) delete maplibreMock.sourcesMap[id]
+    for (const id of Object.keys(maplibreMock.layersMap)) delete maplibreMock.layersMap[id]
+  })
+
+  afterEach(() => {
+    maplibreMock.lifecycle.autoLoad = true
+  })
+
+  const endpoints = () => markerMock.instances.filter(marker => marker.element?.title)
+
+  it('keeps confidence colors, legend order and layer ranks distinct', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const candidates = [
+      makeCandidate({ id: 'high' }),
+      makeCandidate({ id: 'medium', confidence: 'medium' }),
+      makeCandidate({ id: 'bidir', confidence: 'bidir' }),
+      makeCandidate({ id: 'osm', source: 'osm' }),
+      makeCandidate({ id: 'rejected', source: 'osm', rejected_by_user: true }),
+      makeCandidate({ id: 'fallback', confidence: 'unknown' }),
+    ]
+    const { container } = render(
+      <LiftInspectorMap
+        candidates={candidates}
+        streams={twoStreams}
+        highlightedCandidateId={null}
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    const layers = map.addLayer.mock.calls.map(([spec]) => spec).filter(spec => spec.id.startsWith('lift-line-'))
+    expect(layers).toMatchObject([
+      { id: 'lift-line-osm', paint: { 'line-color': '#3b82f6' } },
+      { id: 'lift-line-rejected', paint: { 'line-color': '#ef4444', 'line-dasharray': [4, 3] } },
+      { id: 'lift-line-medium', paint: { 'line-color': '#f97316' } },
+      { id: 'lift-line-bidir', paint: { 'line-color': '#8b5cf6' } },
+      { id: 'lift-line-high', paint: { 'line-color': '#22c55e' } },
+      { id: 'lift-line-fallback', paint: { 'line-color': '#f97316' } },
+    ])
+    const swatches = Array.from(
+      container.querySelectorAll<HTMLElement>('[aria-label="Kartenlegende"] span[aria-hidden="true"]'),
+    )
+    expect(swatches.map(s => s.style.backgroundColor)).toEqual([
+      'rgb(59, 130, 246)',
+      'rgb(34, 197, 94)',
+      'rgb(249, 115, 22)',
+      'rgb(139, 92, 246)',
+      'transparent',
+    ])
+    expect(swatches[4].style.backgroundImage).toContain('repeating-linear-gradient')
+  })
+
+  it('uses the latest translation, locale and units in existing popup handlers', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const candidate = makeCandidate({ distance_m: 1609.344, ascent_m: 100 })
+    render(
+      <LiftInspectorMap
+        candidates={[candidate]}
+        streams={twoStreams}
+        highlightedCandidateId={null}
+        timezone="Asia/Tokyo"
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    const originalEndpoints = endpoints()
+    const click = map.handlers['click:lift-line-c-0']
+    const event = { lngLat: { toArray: () => [11.15, 47.15] } }
+    click(event)
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Heuristik (Speed + Steigung)')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('18:00:00')
+    await act(async () => {
+      mockUserPrefs.locale = 'en'
+      mockUserPrefs.units = 'imperial'
+      await i18n.changeLanguage('en')
+    })
+    expect(map.handlers['click:lift-line-c-0']).toBe(click)
+    expect(endpoints()).toEqual(originalEndpoints)
+    click(event)
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Heuristic (speed + gradient)')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('06:00:00 PM')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('1.0 mi')
+    fireEvent.click(originalEndpoints[1].element!)
+    expect(maplibreMock.popupHtml.at(-1)).toContain('L01 · End')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Heuristic (speed + gradient)')
+  })
+
+  it('updates candidate display in place and removes only vanished overlays', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const onCandidateClick = vi.fn()
+    const first = makeCandidate({ id: 'first', osm_name: 'Sample lift', osm_aerialway: 'chair_lift' })
+    const second = makeCandidate({ id: 'second', source: 'osm' })
+    const view = (candidates: LiftCandidate[]) => (
+      <LiftInspectorMap
+        candidates={candidates}
+        streams={twoStreams}
+        highlightedCandidateId="first"
+        onCandidateClick={onCandidateClick}
+      />
+    )
+    const { rerender } = render(view([first, second]), { wrapper })
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    const originalEndpoints = endpoints()
+    expect(originalEndpoints).toHaveLength(4)
+    expect(originalEndpoints.slice(0, 2).map(marker => marker.lngLat)).toEqual([
+      [11.1, 47.1],
+      [11.2, 47.2],
+    ])
+    const start = originalEndpoints[0].element!
+    const end = originalEndpoints[1].element!
+    expect(start.style.backgroundColor).toBe('rgb(6, 182, 212)')
+    expect(end.style.backgroundColor).toBe('rgb(236, 72, 153)')
+    fireEvent.mouseEnter(start)
+    expect(start.style.transform).toBe('scale(1.4)')
+    fireEvent.mouseLeave(start)
+    expect(start.style.transform).toBe('')
+    fireEvent.click(start)
+    expect(onCandidateClick).toHaveBeenLastCalledWith('first')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('L01')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Sample lift')
+    const oldPopup = maplibreMock.popups.at(-1)!
+
+    rerender(view([second, { ...first, rejected_by_user: true, osm_name: 'Renamed lift' }]))
+    expect(maplibreMock.instances).toHaveLength(1)
+    expect(map.remove).not.toHaveBeenCalled()
+    expect(endpoints()).toEqual(originalEndpoints)
+    expect(oldPopup.remove).toHaveBeenCalled()
+    expect(maplibreMock.paintProps['lift-line-first']).toMatchObject({
+      'line-color': '#ef4444',
+      'line-dasharray': [4, 3],
+    })
+    fireEvent.click(start)
+    expect(maplibreMock.popupHtml.at(-1)).toContain('L02')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Renamed lift')
+    map.handlers['click:lift-line-first']({ lngLat: { toArray: () => [11.15, 47.15] } })
+    expect(onCandidateClick).toHaveBeenLastCalledWith('first')
+    expect(maplibreMock.popupHtml.at(-1)).toContain('Renamed lift')
+    expect(maplibreMock.sourcesMap['lift-highlight'].data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
+
+    rerender(view([second]))
+    expect(map.removeLayer).toHaveBeenCalledWith('lift-line-first')
+    expect(map.removeSource).toHaveBeenCalledWith('lift-first')
+    expect(originalEndpoints.slice(0, 2).every(marker => marker.removed)).toBe(true)
+    expect(originalEndpoints.slice(2).every(marker => !marker.removed)).toBe(true)
+    expect(maplibreMock.sourcesMap['lift-highlight'].data).toMatchObject({ geometry: { coordinates: [] } })
+  })
+
+  it('restores style-owned layers without replacing endpoint markers and cleans up on unmount', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const candidate = makeCandidate()
+    const { unmount } = render(
+      <LiftInspectorMap
+        candidates={[candidate]}
+        streams={twoStreams}
+        highlightedCandidateId={candidate.id}
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    const originalEndpoints = endpoints()
+    expect(originalEndpoints).toHaveLength(2)
+    fireEvent.click(originalEndpoints[1].element!)
+    const popup = maplibreMock.popups.at(-1)!
+    const initialData = maplibreMock.sourcesMap['lift-c-0'].data
+    map.setStyle()
+    await act(async () => {
+      map.handlers['style.load']()
+    })
+    expect(maplibreMock.sourcesMap['lift-c-0'].data).toEqual(initialData)
+    expect(maplibreMock.layersMap['lift-line-c-0']).toBeTruthy()
+    expect(map.moveLayer).toHaveBeenLastCalledWith('lift-highlight-line')
+    expect(endpoints()).toEqual(originalEndpoints)
+    expect(originalEndpoints.every(marker => !marker.removed)).toBe(true)
+    expect(popup.remove).not.toHaveBeenCalled()
+    unmount()
+    expect(map.off).toHaveBeenCalledWith('load', expect.any(Function))
+    expect(map.off).toHaveBeenCalledWith('style.load', expect.any(Function))
+    expect(map.remove).toHaveBeenCalledTimes(1)
+    expect(markerMock.instances.every(marker => marker.removed)).toBe(true)
+    expect(popup.remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('reconciles an added candidate when style.load fires before passive effects', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const first = makeCandidate({ id: 'first' })
+    const second = makeCandidate({ id: 'second' })
+    function View({ candidates }: { candidates: LiftCandidate[] }) {
+      useLayoutEffect(() => {
+        if (candidates.length !== 2) return
+        const map = maplibreMock.instances[0]
+        map.setStyle()
+        map.handlers['style.load']()
+      }, [candidates.length])
+      return (
+        <LiftInspectorMap
+          candidates={candidates}
+          streams={twoStreams}
+          highlightedCandidateId="first"
+          onCandidateClick={() => {}}
+        />
+      )
+    }
+    const { rerender } = render(<View candidates={[first]} />, { wrapper })
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    const addSource = map.addSource.getMockImplementation()!
+    map.addSource.mockImplementation((id, spec) => {
+      if (map.getSource(id)) throw new Error(`Duplicate source ${id}`)
+      addSource(id, spec)
+    })
+    map.addSource.mockClear()
+    map.addLayer.mockClear()
+    rerender(<View candidates={[first, second]} />)
+    for (const candidate of [first, second]) {
+      expect(map.addSource.mock.calls.filter(([id]) => id === `lift-${candidate.id}`)).toHaveLength(1)
+      expect(map.addLayer.mock.calls.filter(([spec]) => spec.id === `lift-line-${candidate.id}`)).toHaveLength(1)
+      expect(map.getSource(`lift-${candidate.id}`)).toBeTruthy()
+      expect(map.getLayer(`lift-line-${candidate.id}`)).toBeTruthy()
+    }
+    rerender(<View candidates={[first]} />)
+    expect(map.getSource('lift-second')).toBeNull()
+    expect(map.getLayer('lift-line-second')).toBeNull()
+    expect(map.getSource('lift-first')).toBeTruthy()
+    expect(map.delegatedHandlers.has('click:lift-line-second')).toBe(false)
+  })
+
+  it('handles one line click after two style changes and detaches removed candidate listeners', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const candidate = makeCandidate()
+    const onCandidateClick = vi.fn()
+    const view = (candidates: LiftCandidate[]) => (
+      <LiftInspectorMap
+        candidates={candidates}
+        streams={twoStreams}
+        highlightedCandidateId={null}
+        onCandidateClick={onCandidateClick}
+      />
+    )
+    const { rerender, unmount } = render(view([candidate]), { wrapper })
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    for (let i = 0; i < 2; i++) {
+      map.setStyle()
+      await act(async () => {
+        map.handlers['style.load']()
+      })
+    }
+    const event = { lngLat: { toArray: () => [11.15, 47.15] } }
+    map.handlers['click:lift-line-c-0'](event)
+    expect(onCandidateClick).toHaveBeenCalledTimes(1)
+    expect(maplibreMock.popups).toHaveLength(1)
+    rerender(view([]))
+    expect(map.delegatedHandlers.has('click:lift-line-c-0')).toBe(false)
+    rerender(view([candidate]))
+    map.handlers['click:lift-line-c-0'](event)
+    expect(onCandidateClick).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(map.delegatedHandlers.has('click:lift-line-c-0')).toBe(false)
+    expect(map.delegatedHandlers.has('mouseenter:lift-line-c-0')).toBe(false)
+    expect(map.delegatedHandlers.has('mouseleave:lift-line-c-0')).toBe(false)
+  })
+
+  it('does not draw a line or endpoints for candidates outside the stream', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    render(
+      <LiftInspectorMap
+        candidates={[makeCandidate({ started_at: '2024-01-02T09:00:00Z', ended_at: '2024-01-02T09:15:00Z' })]}
+        streams={twoStreams}
+        highlightedCandidateId="c-0"
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
+    const map = maplibreMock.instances[0]
+    await act(async () => {
+      map.handlers.load()
+    })
+    expect(maplibreMock.sourcesMap['lift-c-0']).toBeUndefined()
+    expect(endpoints()).toHaveLength(0)
+    expect(maplibreMock.sourcesMap['lift-highlight'].data).toMatchObject({ geometry: { coordinates: [] } })
+    warning.mockRestore()
   })
 })
