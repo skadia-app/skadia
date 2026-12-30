@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,32 +27,79 @@ func (*processPhaseRecorder) SetProgress(int64) {}
 func (*processPhaseRecorder) SetTotal(int64)    {}
 
 func TestOSM2PGSQLArgs(t *testing.T) {
+	base := []string{"--database", "test-database", "--output=flex", "--style", "import.lua", "--schema=staging_area"}
 	for _, tc := range []struct {
-		name  string
-		cache int
-		flags []string
+		name string
+		plan importMemory
+		want []string
 	}{
-		{"memory", 512, []string{"--cache", "512"}},
-		{"flat nodes", 0, []string{"--flat-nodes", "nodes.bin", "--cache", "0"}},
+		{"database", importMemory{cacheMB: 512}, []string{"--middle-schema=staging_area", "--slim", "--drop", "--cache", "512", "area.pbf"}},
+		{"memory", importMemory{dataLimit: gib, cacheMB: 512}, []string{"area.pbf"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want := []string{"--database", "test-database", "--output=flex", "--style", "import.lua",
-				"--schema=staging_area", "--middle-schema=staging_area", "--slim", "--drop"}
-			want = append(want, tc.flags...)
-			want = append(want, "area.pbf")
-			got := osm2pgsqlArgs("test-database", "import.lua", "staging_area", "area.pbf", "nodes.bin", importMemory{cacheMB: tc.cache})
-			if !reflect.DeepEqual(got, want) {
+			got := osm2pgsqlArgs("test-database", "import.lua", "staging_area", "area.pbf", tc.plan)
+			if want := append(slices.Clone(base), tc.want...); !slices.Equal(got, want) {
 				t.Fatalf("args = %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-func TestRunStagingImportCommandAndCleanup(t *testing.T) {
+// databaseCommand is what the fixture importer records, one argument a line,
+// for a database-backed read with the smallest cache.
+const databaseCommand = "--database\ntest-database\n--output=flex\n--style\nimport.lua\n--schema=staging_area\n" +
+	"--middle-schema=staging_area\n--slim\n--drop\n--cache\n256\narea.pbf\n"
+
+// foreignData returns a data directory holding files this import does not
+// own, among them the workspace of an import that was killed, and a check
+// that nothing in it was added, changed or removed.
+func foreignData(t *testing.T) (string, func()) {
+	t.Helper()
+	dir := t.TempDir()
+	stale := filepath.Join(dir, ".osm-import-1234")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(dir, "flat-nodes.bin"):   "another import owns this file",
+		filepath.Join(stale, "flat-nodes.bin"): "left behind by a killed import",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := dataTree(t, dir)
+	return dir, func() {
+		t.Helper()
+		if got := dataTree(t, dir); !maps.Equal(got, want) {
+			t.Errorf("data directory changed: %q, want %q", got, want)
+		}
+	}
+}
+
+// dataTree maps every path below dir to its content, a directory to "".
+func dataTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			tree[path+"/"] = ""
+			return err
+		}
+		data, err := os.ReadFile(path)
+		tree[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func TestRunStagingImportCommand(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			dir := t.TempDir()
-			flatPath := filepath.Join(dir, "flat-nodes.bin")
 			argsPath := filepath.Join(dir, "args")
 			envPath := filepath.Join(dir, "env")
 			t.Setenv("PATH", dir)
@@ -58,34 +107,24 @@ func TestRunStagingImportCommandAndCleanup(t *testing.T) {
 			t.Setenv("PGOPTIONS", "-c work_mem=7MB")
 			t.Setenv("SKADIA_IMPORT_PEAKS", "0")
 			t.Setenv("SKADIA_IMPORT_WAYS", "0")
-			t.Setenv("TEST_FLAT_PATH_RECORD", filepath.Join(dir, "flat-path"))
 			t.Setenv("TEST_ARGS_PATH", argsPath)
 			t.Setenv("TEST_ENV_PATH", envPath)
 			t.Setenv("TEST_IMPORT_FAIL", map[bool]string{false: "0", true: "1"}[fail])
 			script := `#!/bin/sh
 printf '%s\n' "$@" > "$TEST_ARGS_PATH"
-while [ "$#" -gt 0 ]; do
-  case "$1" in --flat-nodes) flat="$2"; shift ;; esac
-  shift
-done
-[ -n "$flat" ] || exit 9
-printf '%s' "$flat" > "$TEST_FLAT_PATH_RECORD"
 printf '%s\n' "$SKADIA_IMPORT_PEAKS" "$SKADIA_IMPORT_WAYS" "$PGOPTIONS" > "$TEST_ENV_PATH"
-printf 'new nodes' > "$flat"
 [ "$TEST_IMPORT_FAIL" != '1' ] || exit 3
 `
 			if err := os.WriteFile(filepath.Join(dir, "osm2pgsql"), []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(flatPath, []byte("stale nodes"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			p := &Pipeline{DataDir: dir, DBURL: "test-database"}
+			dataDir, unchanged := foreignData(t)
+			p := &Pipeline{DataDir: dataDir, DBURL: "test-database"}
 			r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
 			before := time.Now()
 			started, ok := p.runStagingPlan(context.Background(), "area", PipelineConfig{
 				Categories: []string{"summits", "ways", "unknown"},
-			}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
+			}, "staging_area", "area.pbf", "import.lua", importMemory{cacheMB: 256}, r)
 			if ok == fail || started.Before(before) || started.After(time.Now()) {
 				t.Fatalf("started=%v, ok=%v, fail=%v", started, ok, fail)
 			}
@@ -96,22 +135,13 @@ printf 'new nodes' > "$flat"
 			} else if r.failed {
 				t.Fatalf("successful import reported failure: %+v", r)
 			}
-			if got, err := os.ReadFile(flatPath); err != nil || string(got) != "stale nodes" {
-				t.Fatalf("unowned flat nodes = %q, %v", got, err)
-			}
-			actualFlatPath, err := os.ReadFile(filepath.Join(dir, "flat-path"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(string(actualFlatPath)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("owned flat nodes not cleaned: %v", err)
-			}
+			unchanged()
 			gotEnv, err := os.ReadFile(envPath)
 			if err != nil || string(gotEnv) != "1\n1\n-c work_mem=7MB\n" {
 				t.Fatalf("environment = %q, %v", gotEnv, err)
 			}
 			gotArgs, err := os.ReadFile(argsPath)
-			if err != nil || !strings.HasPrefix(string(gotArgs), "--database\ntest-database\n--output=flex\n--style\nimport.lua\n--schema=staging_area\n--middle-schema=staging_area\n--slim\n--drop\n") || !strings.HasSuffix(string(gotArgs), "area.pbf\n") {
+			if err != nil || string(gotArgs) != databaseCommand {
 				t.Fatalf("command args = %q, %v", gotArgs, err)
 			}
 		})
@@ -122,12 +152,14 @@ func TestRunStagingImportStartFailure(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("SKADIA_OSM_DISABLE_PGOPTIONS", "1")
-	p := &Pipeline{DataDir: dir}
+	dataDir, unchanged := foreignData(t)
+	p := &Pipeline{DataDir: dataDir}
 	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
 	_, ok := p.runStagingImport(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", r)
 	if ok || !r.failed || r.code != "osm.import.osm2pgsql_start_failed" || r.params["region_id"] != "area" {
 		t.Fatalf("ok=%v, failure=%+v", ok, r)
 	}
+	unchanged()
 }
 
 type gatedImportProgress struct {
@@ -346,7 +378,7 @@ func TestRunStagingImportBoundsInheritedStderr(t *testing.T) {
 	if err != nil {
 		t.Skip("sleep not available")
 	}
-	dir := installImportCommand(t, `"$TEST_SLEEP" "$TEST_SLEEP_SECONDS" &
+	installImportCommand(t, `"$TEST_SLEEP" "$TEST_SLEEP_SECONDS" &
 printf 'final diagnostic' >&2
 `)
 	t.Setenv("TEST_SLEEP", sleepPath)
@@ -356,9 +388,10 @@ printf 'final diagnostic' >&2
 	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	dataDir, unchanged := foreignData(t)
 	start := time.Now()
-	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
-	assertNoImportScratch(t, dir)
+	_, ok := (&Pipeline{DataDir: dataDir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{cacheMB: 256}, r)
+	unchanged()
 	if ok || r.params["error"] != exec.ErrWaitDelay.Error() || r.params["last_output"] != "final diagnostic" {
 		t.Fatalf("ok=%v, error=%v, output=%v", ok, r.params["error"], r.params["last_output"])
 	}
@@ -393,9 +426,10 @@ wait
 	ctx, cancel := context.WithCancel(deadline)
 	defer cancel()
 	r := &capturingReporter{PhaseReporter: &cancellingImportProgress{cancel: cancel}}
+	dataDir, unchanged := foreignData(t)
 	start := time.Now()
-	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
-	assertNoImportScratch(t, dir)
+	_, ok := (&Pipeline{DataDir: dataDir}).runStagingPlan(ctx, "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{cacheMB: 256}, r)
+	unchanged()
 	if ok || ctx.Err() != context.Canceled || deadline.Err() != nil || !r.failed {
 		t.Fatalf("cancellation: ok=%v, context=%v, fallback=%v, failed=%v", ok, ctx.Err(), deadline.Err(), r.failed)
 	}
@@ -444,195 +478,35 @@ wait
 	}
 }
 
-func TestRunStagingImportPreservesUnownedFlatNodes(t *testing.T) {
-	dir := installImportCommand(t, "exit 0\n")
-	flatPath := filepath.Join(dir, "flat-nodes.bin")
-	if err := os.WriteFile(flatPath, []byte("another import owns this file"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: dir}).runStagingImport(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", r)
-	if !ok {
-		t.Fatalf("import failed: %+v", r)
-	}
-	if got, err := os.ReadFile(flatPath); err != nil || string(got) != "another import owns this file" {
-		t.Fatalf("unowned flat nodes changed: %q, %v", got, err)
-	}
-}
-
-// importFixtureState says how far the fixture script of
-// TestRunStagingImportConcurrentFlatNodes got. The script writes
-// <schema>.path as its last step before the progress line. A file from the
-// start of the import means that the script got that far in time: the line
-// was then written and did not arrive, or the script stalled right before
-// it. A missing or late file means that the script was slow earlier.
-func importFixtureState(dir, schema string, started time.Time) string {
-	waited := time.Since(started).Round(time.Millisecond)
-	info, err := os.Stat(filepath.Join(dir, schema+".path"))
-	if err != nil {
-		return fmt.Sprintf("after %s the script had not written %s.path (%v)", waited, schema, err)
-	}
-	return fmt.Sprintf("the script wrote %s.path %s after the import started; waited %s",
-		schema, info.ModTime().Sub(started).Round(time.Millisecond), waited)
-}
-
-func TestRunStagingImportConcurrentFlatNodes(t *testing.T) {
-	for _, firstFails := range []bool{false, true} {
-		t.Run(map[bool]string{false: "success", true: "failure"}[firstFails], func(t *testing.T) {
-			dir := installImportCommand(t, `while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --flat-nodes) flat="$2"; shift ;;
-    --schema=*) schema="${1#--schema=}" ;;
-  esac
-  shift
-done
-[ -n "$flat" ] || exit 71
-printf '%s\n' "$schema" > "$flat"
-printf '%s' "$flat" > "$TEST_CONTROL_DIR/$schema.path"
-printf 'Node(1k)\n' >&2
-IFS= read -r release < "$TEST_CONTROL_DIR/$schema.release"
-IFS= read -r owner < "$flat" || exit 72
-[ "$owner" = "$schema" ] || exit 73
-[ "$schema" != 'staging_one' ] || [ "$TEST_FIRST_FAILS" != '1' ] || exit 3
-`)
-			t.Setenv("TEST_CONTROL_DIR", dir)
-			t.Setenv("TEST_FIRST_FAILS", map[bool]string{false: "0", true: "1"}[firstFails])
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			p := &Pipeline{DataDir: dir}
-			type runningImport struct {
-				flatPath string
-				release  *os.File
-				result   chan bool
+// Less than 1 GiB of available memory reads through the database with the
+// smallest cache, whether or not the container limit is known. The data
+// directory is not needed for it.
+func TestRunStagingPlanLowMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		group int64
+	}{
+		{"known limit", 8 * gib},
+		{"unknown limit", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := installImportCommand(t, "printf '%s\\n' \"$@\" > \"$TEST_ARGS_PATH\"\n")
+			argsPath := filepath.Join(dir, "args")
+			t.Setenv("TEST_ARGS_PATH", argsPath)
+			absentDir := filepath.Join(dir, "not-created")
+			plan := planImport(gib, gib-1, gib, tc.group)
+			r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
+			_, ok := (&Pipeline{DataDir: absentDir, DBURL: "test-database"}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", plan, r)
+			if !ok {
+				t.Fatalf("import failed: %+v", r)
 			}
-			start := func(region string) runningImport {
-				t.Helper()
-				schema := "staging_" + region
-				gatePath := filepath.Join(dir, schema+".release")
-				if err := syscall.Mkfifo(gatePath, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				gate, err := os.OpenFile(gatePath, os.O_RDWR, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { gate.Close() })
-				phase := &gatedImportProgress{entered: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
-				close(phase.release)
-				r := &capturingReporter{PhaseReporter: phase}
-				result := make(chan bool, 1)
-				done := make(chan struct{})
-				started := time.Now()
-				go func() {
-					defer close(done)
-					_, ok := p.runStagingPlan(ctx, region, PipelineConfig{}, schema, "area.pbf", "import.lua", importMemory{}, r)
-					result <- ok
-				}()
-				t.Cleanup(func() {
-					cancel()
-					select {
-					case <-done:
-					case <-time.After(10 * time.Second):
-						t.Error("import did not stop during test cleanup")
-					}
-				})
-				select {
-				case <-phase.entered:
-				case <-done:
-					// The import is over, so its report can be read.
-					t.Fatalf("import ended before its execution barrier: code %q, error %v, last output %v; %s",
-						r.code, r.params["error"], r.params["last_output"], importFixtureState(dir, schema, started))
-				case <-ctx.Done():
-					t.Fatalf("import did not reach its execution barrier: %s", importFixtureState(dir, schema, started))
-				}
-				path, err := os.ReadFile(filepath.Join(dir, schema+".path"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return runningImport{flatPath: string(path), release: gate, result: result}
+			gotArgs, err := os.ReadFile(argsPath)
+			if err != nil || string(gotArgs) != databaseCommand {
+				t.Fatalf("command args = %q, %v", gotArgs, err)
 			}
-			finish := func(job runningImport, want bool) {
-				t.Helper()
-				if _, err := job.release.WriteString("continue\n"); err != nil {
-					t.Fatal(err)
-				}
-				select {
-				case got := <-job.result:
-					if got != want {
-						t.Errorf("import success = %v, want %v", got, want)
-					}
-				case <-ctx.Done():
-					t.Fatal("import did not finish")
-				}
+			if _, err := os.Stat(absentDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("import created the data directory: %v", err)
 			}
-			one := start("one")
-			two := start("two")
-			if one.flatPath == two.flatPath {
-				t.Error("concurrent regions share the same flat-node file")
-			}
-			finish(one, !firstFails)
-			if _, err := os.Stat(one.flatPath); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("first import scratch not cleaned: %v", err)
-			}
-			if got, err := os.ReadFile(two.flatPath); err != nil || string(got) != "staging_two\n" {
-				t.Errorf("active second import file changed: %q, %v", got, err)
-			}
-			finish(two, true)
-			if _, err := os.Stat(two.flatPath); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("second import scratch not cleaned: %v", err)
-			}
-			assertNoImportScratch(t, dir)
 		})
-	}
-}
-
-func TestRunStagingImportFlatNodeStartFailureCleansScratch(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
-	t.Setenv("SKADIA_OSM_DISABLE_PGOPTIONS", "1")
-	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: dir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
-	if ok || r.code != "osm.import.osm2pgsql_start_failed" || !r.failed {
-		t.Fatalf("start failure: ok=%v, report=%+v", ok, r)
-	}
-	assertNoImportScratch(t, dir)
-}
-
-func TestRunStagingImportFlatNodeWorkspaceFailure(t *testing.T) {
-	dir := installImportCommand(t, "printf ran > \"$TEST_STARTED_PATH\"\n")
-	startedPath := filepath.Join(dir, "started")
-	t.Setenv("TEST_STARTED_PATH", startedPath)
-	badDataDir := filepath.Join(dir, "not-a-directory")
-	if err := os.WriteFile(badDataDir, []byte("sentinel"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: badDataDir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{}, r)
-	if ok || r.code != "osm.import.osm2pgsql_start_failed" || !r.failed {
-		t.Fatalf("workspace failure: ok=%v, report=%+v", ok, r)
-	}
-	if _, err := os.Stat(startedPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("subprocess started without workspace: %v", err)
-	}
-}
-
-func TestRunStagingImportMemoryCacheNeedsNoScratch(t *testing.T) {
-	dir := installImportCommand(t, "exit 0\n")
-	absentDir := filepath.Join(dir, "no-scratch-needed")
-	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-	_, ok := (&Pipeline{DataDir: absentDir}).runStagingPlan(context.Background(), "area", PipelineConfig{}, "staging_area", "area.pbf", "import.lua", importMemory{cacheMB: 256}, r)
-	if !ok {
-		t.Fatalf("memory-cache import: %+v", r)
-	}
-	if _, err := os.Stat(absentDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("memory-cache import created a directory: %v", err)
-	}
-}
-
-func assertNoImportScratch(t *testing.T, dir string) {
-	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(dir, ".osm-import-*"))
-	if err != nil || len(matches) != 0 {
-		t.Errorf("scratch directories remain: %q, %v", matches, err)
 	}
 }

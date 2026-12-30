@@ -266,6 +266,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- A map import on a server with less than 1 GiB of available memory reads the map data through the database, like every import that does not fit in memory. Before, it wrote the coordinates to a temporary file in the map data directory (`OSM_DATA_DIR`). The space check did not count this file, which could take more than 100 GB even for a small country. Skadia does not delete `.osm-import-*` directories that an interrupted earlier import left there.
 - The fusion page preselects heart rate, power and the other data fields also when it opens before the data has loaded. Before, only the GPS track was selected then.
 - On narrow screens, the field table of a fusion scrolls sideways within its card instead of widening the whole page. The field names stay in view.
 - Maps that compare recordings now drop the track of a recording you remove or replace, and the track colors keep matching the list.
