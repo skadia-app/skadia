@@ -67,6 +67,17 @@ func (req FusionMergeRequest) validateSelections() error {
 	return nil
 }
 
+// distinctRecordings reports whether the loaded activities are as many different
+// recordings as there are sources. It compares the stored IDs, as a request can
+// spell the same one in more than one way.
+func distinctRecordings(activities map[string]*model.Activity, sources int) bool {
+	ids := make(map[string]bool, len(activities))
+	for _, activity := range activities {
+		ids[activity.ID] = true
+	}
+	return len(ids) == sources
+}
+
 // Check the request shape before fetching activities, then validate the
 // selections against the authorized set before opening the transaction.
 func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, userID string) (*fusionMergeInput, bool) {
@@ -84,6 +95,10 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 	}
 	activities, ok := h.loadAndVerifyActivities(w, r, userID, req.Sources)
 	if !ok {
+		return nil, false
+	}
+	if !distinctRecordings(activities, len(req.Sources)) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "sources must name each recording only once", r.URL.Path)
 		return nil, false
 	}
 	if err := req.validateSelections(); err != nil {

@@ -117,6 +117,8 @@ func TestFusionMergeRefusesWithoutFittingRecordingGroup(t *testing.T) {
 		{"no group, unknown source", body(uuid.NewString(), ""), http.StatusBadRequest, "fusion_group_required"},
 		{"unknown group", body(b, `,"group_id":"`+uuid.NewString()+`"`), http.StatusNotFound, "fusion_source_missing"},
 		{"group of another account", body(b, `,"group_id":"`+foreign+`"`), http.StatusForbidden, ""},
+		{"source named twice", body(a, `,"group_id":"`+group+`"`), http.StatusBadRequest, ""},
+		{"source spelled twice", body(strings.ToUpper(a), `,"group_id":"`+group+`"`), http.StatusBadRequest, ""},
 		{"source outside the group", body(outside, `,"group_id":"`+group+`"`), http.StatusBadRequest, "fusion_source_not_member"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
