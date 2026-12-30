@@ -53,10 +53,11 @@ function renderPage() {
   )
 }
 
+/** Opens the page and waits for the preselection, which follows the data. */
 async function open(...members: RecordingGroupMember[]) {
   vi.mocked(fetchRecordingGroupMembers).mockResolvedValue(members)
   const page = renderPage()
-  await screen.findByRole('button', { name: mergeLabel() })
+  await waitFor(() => expect(screen.getByRole('button', { name: mergeLabel() })).toBeEnabled())
   return page
 }
 
@@ -173,7 +174,124 @@ async function choose(field: string, source: string) {
   fireEvent.click(radio(field, source))
 }
 
+describe('the preselected fields', () => {
+  it('come from the richest source once the data of all sources has loaded', async () => {
+    let arrive = () => {}
+    const late = new Promise<void>(resolve => {
+      arrive = resolve
+    })
+    vi.mocked(fetchActivityStreams).mockImplementation(async id => {
+      if (id === 'b') await late
+      const data = id === 'b' ? { heart_rate: 130, power_w: 200 } : { heart_rate: 120 }
+      return [{ time: '2026-05-18T08:00:00Z', ...data } as StreamPoint]
+    })
+    vi.mocked(fetchRecordingGroupMembers).mockResolvedValue([member('a'), member('b')])
+    renderPage()
+    await waitFor(() => expect(radio('hr', 'a')).toBeEnabled())
+    expect(radio('gps', 'a')).not.toBeChecked()
+
+    await act(async () => arrive())
+
+    await waitFor(() => expect(radio('hr', 'b')).toBeChecked())
+    expect(radio('power', 'b')).toBeChecked()
+    expect(radio('gps', 'b')).toBeChecked()
+  })
+
+  it('are chosen from the others when the data of one source cannot be loaded', async () => {
+    vi.mocked(fetchActivityStreams).mockImplementation(async id => {
+      if (id === 'b') throw new Error('unavailable')
+      return [{ time: '2026-05-18T08:00:00Z', heart_rate: 120 } as StreamPoint]
+    })
+    await open(member('a'), member('b'))
+    await waitFor(() => expect(radio('hr', 'a')).toBeChecked())
+  })
+})
+
 describe('data fields of a recording that drops out', () => {
+  it('replaces its chosen fields once the remaining streams arrive', async () => {
+    let arrive = () => {}
+    const late = new Promise<void>(resolve => {
+      arrive = resolve
+    })
+    vi.mocked(fetchActivityStreams).mockImplementation(async id => {
+      if (id === 'c') await late
+      const data = id === 'a' ? { heart_rate: 120 } : id === 'c' ? { heart_rate: 130, altitude_m: 100 } : {}
+      return [{ time: '2026-05-18T08:00:00Z', ...data } as StreamPoint]
+    })
+    vi.mocked(fetchRecordingGroupMembers).mockResolvedValue([member('a'), member('b'), member('c')])
+    renderPage()
+    await choose('hr', 'a')
+    await choose('gps', 'b')
+
+    await refresh(member('b'), member('c'))
+    expect(sources()).toEqual(['b', 'c'])
+    expect(radio('hr', 'c')).toBeDisabled()
+    expect(screen.getByRole('button', { name: mergeLabel() })).toBeDisabled()
+
+    await act(async () => arrive())
+
+    await waitFor(() => expect(radio('hr', 'c')).toBeChecked())
+    expect(radio('altitude', 'c')).not.toBeChecked()
+    expect((await merge()).field_map).toEqual({ gps: 'b', hr: 'c' })
+  })
+
+  it('still replaces a missing field after another recording is added', async () => {
+    let arrive = () => {}
+    const late = new Promise<void>(resolve => {
+      arrive = resolve
+    })
+    vi.mocked(fetchActivityStreams).mockImplementation(async id => {
+      if (id === 'c') await late
+      const data = id === 'a' || id === 'c' ? { heart_rate: 130 } : {}
+      return [{ time: '2026-05-18T08:00:00Z', ...data } as StreamPoint]
+    })
+    vi.mocked(fetchRecordingGroupMembers).mockResolvedValue([member('a'), member('b'), member('c'), member('d')])
+    renderPage()
+    await waitFor(() => expect(removeButtons()).toHaveLength(4))
+    fireEvent.click(removeButtons()[3]!)
+    await choose('hr', 'a')
+    await choose('gps', 'b')
+    await refresh(member('b'), member('c'), member('d'))
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('workshopOperations.fusion.addSource')) }))
+
+    expect(sources()).toEqual(['b', 'c', 'd'])
+    expect(screen.getByRole('button', { name: mergeLabel() })).toBeDisabled()
+    await act(async () => arrive())
+    await waitFor(() => expect(radio('hr', 'c')).toBeChecked())
+    expect((await merge()).field_map).toEqual({ gps: 'b', hr: 'c' })
+  })
+
+  it('keeps a replacement chosen by hand while another source is still loading', async () => {
+    const arrivals: Record<string, () => void> = {}
+    const late: Partial<Record<string, Promise<void>>> = Object.fromEntries(
+      ['c', 'd'].map(id => [
+        id,
+        new Promise<void>(resolve => {
+          arrivals[id] = resolve
+        }),
+      ]),
+    )
+    vi.mocked(fetchActivityStreams).mockImplementation(async id => {
+      if (late[id]) await late[id]
+      const data = id === 'b' ? {} : { heart_rate: 130, ...(id === 'c' ? { altitude_m: 100 } : {}) }
+      return [{ time: '2026-05-18T08:00:00Z', ...data } as StreamPoint]
+    })
+    vi.mocked(fetchRecordingGroupMembers).mockResolvedValue([member('a'), member('b'), member('c'), member('d')])
+    renderPage()
+    await choose('hr', 'a')
+    await choose('gps', 'b')
+    await refresh(member('b'), member('c'), member('d'))
+
+    await act(async () => arrivals.d!())
+    await choose('hr', 'd')
+    await act(async () => arrivals.c!())
+
+    await waitFor(() => expect(radio('hr', 'c')).toBeEnabled())
+    expect(radio('hr', 'd')).toBeChecked()
+    expect((await merge()).field_map).toEqual({ gps: 'b', hr: 'd' })
+  })
+
   it('come from the sources that stay, and the other choices stay', async () => {
     withData({
       a: { heart_rate: 120 },
@@ -196,10 +314,11 @@ describe('data fields of a recording that drops out', () => {
   })
 
   it('leave no other field preselected when none of them is left', async () => {
-    withData({ a: { heart_rate: 120 }, b: { power_w: 200 }, c: { heart_rate: 125 } })
+    // The richest one is preselected for all it has.
+    withData({ a: { heart_rate: 120 }, b: { power_w: 200, altitude_m: 100 }, c: { heart_rate: 125 } })
     const without = (id: string, changes = {}) => member(id, { has_gps: false, ...changes })
     await open(without('a'), without('b'), without('c'))
-    await choose('power', 'b')
+    expect(radio('power', 'b')).toBeChecked()
 
     await refresh(without('a'), without('b', { fusion_source_count: 1 }), without('c'))
 

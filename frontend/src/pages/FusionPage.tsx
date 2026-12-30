@@ -350,11 +350,17 @@ function FusionEditor({
 
   // ── Auto-select fields based on richest source ────────────────────────────────
 
+  // Until all data has arrived the richest source is unknown and only GPS, which
+  // the group already reports, could be chosen. A failed request does not block.
+  const dataLoading = streamQueries.some(query => query.isLoading)
   useEffect(() => {
     const richest = richestSource(fusionActivities)
-    if (!richest || lostFields || Object.keys(fieldMap).length > 0) return
-    setFieldMap(chooseSources(PRESELECTED_FIELDS, [richest]))
-  }, [fusionActivities.map(a => a.id).join(',')])
+    if (dataLoading || !richest) return
+    if (!lostFields.length && Object.keys(fieldMap).length > 0) return
+    const fields = lostFields.length ? lostFields.filter(field => !fieldMap[field]) : PRESELECTED_FIELDS
+    const chosen = chooseSources(fields, lostFields.length ? fusionActivities : [richest])
+    if (Object.keys(chosen).length) setFieldMap(previous => ({ ...chosen, ...previous }))
+  }, [dataLoading, fusionActivities, fieldMap, lostFields, setFieldMap])
 
   // ── Pool item labels ──────────────────────────────────────────────────────────
 
@@ -447,8 +453,13 @@ function FusionEditor({
     }
   }
 
+  const waitingForReplacement = dataLoading && lostFields.some(field => !fieldMap[field])
   const canExecute =
-    selectedSources.length >= 2 && Object.keys(fieldMap).length > 0 && !isMerging && (!needsSport || !!sportSelection)
+    selectedSources.length >= 2 &&
+    Object.keys(fieldMap).length > 0 &&
+    !waitingForReplacement &&
+    !isMerging &&
+    (!needsSport || !!sportSelection)
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">

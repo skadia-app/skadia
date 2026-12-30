@@ -19,9 +19,9 @@ export function useFusionSelection(
   const [tagsSelection, setTagsSelection] = useState<string | null>(null)
   const [titleSource, setTitleSource] = useState<string | null>(null)
   const [gpsPrimarySource, setGpsPrimarySource] = useState('')
-  // True once a recording took chosen fields with it, until the sources are
-  // changed by hand: fields that stay empty then are not preselected anew.
-  const [lostFields, setLostFields] = useState(false)
+  // Remember only previously chosen fields so delayed streams can replace them
+  // without preselecting unrelated fields or overwriting later choices.
+  const [lostFields, setLostFields] = useState<string[]>([])
 
   if (selectedSources.some(id => !poolIds.includes(id))) {
     const gone = (id: string | null) => !!id && id !== 'fuse' && !poolIds.includes(id)
@@ -30,7 +30,7 @@ export function useFusionSelection(
     const dropped = entries.filter(([, id]) => gone(id)).map(([field]) => field)
     setSelectedSources(remaining)
     setFieldMap({ ...Object.fromEntries(entries.filter(([, id]) => !gone(id))), ...refill(dropped, remaining) })
-    if (dropped.length) setLostFields(true)
+    if (dropped.length) setLostFields([...new Set([...lostFields, ...dropped])])
     if (gone(titleSource)) setTitleSource(null)
     if (gone(tagsSelection)) setTagsSelection(null)
     if (gone(gpsPrimarySource)) setGpsPrimarySource('')
@@ -38,7 +38,7 @@ export function useFusionSelection(
 
   const replaceByHand = (sources: string[]) => {
     setSelectedSources(sources)
-    setLostFields(false)
+    setLostFields([])
     setGpsPrimarySource('')
     setFieldMap({})
     setTitleSource(null)
@@ -64,7 +64,6 @@ export function useFusionSelection(
     addSource: () => {
       if (!unselected) return
       setSelectedSources([...selectedSources, unselected])
-      setLostFields(false)
     },
   }
 }
