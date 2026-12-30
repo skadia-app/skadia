@@ -87,6 +87,52 @@ func TestBuildTrackSummary_FallbackResultHasNoShares(t *testing.T) {
 	}
 }
 
+// The analysis without routing tiles stores the share of a difficulty grade
+// but no stretches. Such a grade must not become a key with a null value:
+// readers iterate the stretches of every key.
+func TestBuildTrackSummary_GradeWithoutStretchesIsNoRangesKey(t *testing.T) {
+	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{
+		{Category: "surface", Type: "gravel", Percentage: 100, LengthM: new(float64(900))},
+		{Category: "highway", Type: "path", Percentage: 100, LengthM: new(float64(900))},
+		{Category: "sac_scale", Type: "T2", Percentage: 40},
+		{Category: "mtb_scale", Type: "S1", Percentage: 30},
+		{Category: "vf_scale", Type: "K3", Percentage: 20},
+		{Category: "vf_unknown", Percentage: 10},
+	}, nil, new("sql"))
+	if err != nil {
+		t.Fatalf("buildTrackSummary: %v", err)
+	}
+	body, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatalf("marshal summary: %v", err)
+	}
+	for _, want := range []string{
+		`"sac_ranges":null`,
+		`"mtb_ranges":null`,
+		`"vf_ranges":null`,
+		`"vf_unknown_ranges":null`,
+		`"vf_unknown_pct":10`,
+		`"surface_ranges":null`,
+		`"highway_ranges":null`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("summary JSON missing %s in %s", want, body)
+		}
+	}
+
+	// A grade with stretches next to one without keeps only the first.
+	mixed, err := buildTrackSummary([]trackSummaryEnrichmentRow{
+		{Category: "vf_scale", Type: "K2", Percentage: 4, Ranges: []edgetags.CoordRange{{From: 8, To: 9}}},
+		{Category: "vf_scale", Type: "K3", Percentage: 20},
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("buildTrackSummary: %v", err)
+	}
+	if _, ok := mixed.VfRanges["K3"]; ok || len(mixed.VfRanges) != 1 || len(mixed.VfRanges["K2"]) != 1 {
+		t.Fatalf("vf ranges = %#v, want only K2", mixed.VfRanges)
+	}
+}
+
 func TestBuildTrackSummary_GroupsScalesAndGeoTags(t *testing.T) {
 	trackPos := 0.42
 	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{

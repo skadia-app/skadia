@@ -2,6 +2,7 @@ package enrichment
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -244,6 +245,61 @@ func TestTrackAnalysisSQL_DifficultyOnly(t *testing.T) {
 	requirePercentage(t, got, "sac_scale/T2", 100)
 	if len(got) != 1 {
 		t.Errorf("stored entries = %v, want the difficulty scale only", got)
+	}
+}
+
+// The fallback reads a via-ferrata grade like the graph path: a valid grade
+// counts on any way, and "unknown" stands only on a via ferrata whose grade is
+// missing or unreadable. Each track point counts for one of the two at most,
+// and every share relates to all track points, also those without a way.
+func TestTrackAnalysisSQL_StoresKnownViaFerrataGrade(t *testing.T) {
+	pool := testdb.Open(t)
+	// A track of about 1088 m, apart from the other fixtures.
+	const west, east = -140.52, -140.51
+	stretch := func(from, to float64) string {
+		at := func(f float64) float64 { return west + f*(east-west) }
+		return fmt.Sprintf("LINESTRING(%.7f 12.3, %.7f 12.3)", at(from), at(to))
+	}
+	activityID := insertTrackAnalysisActivity(t, pool, stretch(0, 1))
+	// Four ways of different length. Between the second and the third the
+	// track has no way for a fifth of its length.
+	insertTrackTestWay(t, pool, -8300011, stretch(0, 0.20), "via_ferrata", ", via_ferrata_scale, mtb_scale", ", '3', '2'")
+	insertTrackTestWay(t, pool, -8300012, stretch(0.20, 0.35), "via_ferrata", "", "")
+	insertTrackTestWay(t, pool, -8300013, stretch(0.55, 0.65), "via_ferrata", ", via_ferrata_scale", ", 'steep'")
+	insertTrackTestWay(t, pool, -8300014, stretch(0.65, 1), "path", ", via_ferrata_scale, sac_scale", ", '2', 'mountain_hiking'")
+
+	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, activityID, bothTrackAnalyses); err != nil {
+		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
+	}
+
+	got := readStoredEnrichments(t, pool, activityID)
+	graded, onPath, unknown := got["vf_scale/K3"].percentage, got["vf_scale/K2"].percentage, got["vf_unknown/"].percentage
+	// A track point stands for just under one percent, so a point more or
+	// less at a border stays within the tolerance. Points of the gap within
+	// the match tolerance of a way still count for it: twice 25 m of 1088 m.
+	const tolerance = 2.0
+	gapMatched := 2 * surfaceMatchToleranceM / 1088 * 100
+	for _, share := range []struct {
+		name      string
+		got, want float64
+	}{
+		{"K3", graded, 20},
+		{"K2", onPath, 35},
+		{"unknown", unknown, 15 + 10 + gapMatched},
+		// The rest of the gap has no way; it lowers the sum, not the base.
+		{"K3 + K2 + unknown", graded + onPath + unknown, 80 + gapMatched},
+	} {
+		if math.Abs(share.got-share.want) > tolerance {
+			t.Errorf("%s = %.2f, want %.2f (+/- %.1f) in %v", share.name, share.got, share.want, tolerance, got)
+		}
+	}
+	// The other scales still count the points of their own way.
+	requirePercentage(t, got, "mtb_scale/S2", graded)
+	requirePercentage(t, got, "sac_scale/T2", onPath)
+	for key := range got {
+		if strings.HasPrefix(key, "vf_scale/") && key != "vf_scale/K3" && key != "vf_scale/K2" {
+			t.Errorf("unexpected %s in %v", key, got)
+		}
 	}
 }
 

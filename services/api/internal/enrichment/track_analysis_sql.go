@@ -153,8 +153,10 @@ func computeScalePercentagesSQLTx(ctx context.Context, tx pgx.Tx, activityID str
 			MtbScale:        stringValue(mtbScale),
 			ViaFerrataScale: stringValue(vfScale),
 		}
+		// Same encoding as the graph tiles: the via-ferrata grade lives in
+		// the second tag word, next to the enrichment values this path lacks.
 		tags1 = append(tags1, graph.EncodeOSMTags(&rawTags))
-		tags2 = append(tags2, graph.EncodeEnrichmentTags(&graph.RawEnrichment{}))
+		tags2 = append(tags2, graph.EncodeEdgeTags2(&rawTags, &graph.RawEnrichment{}))
 	}
 	if err := rows.Err(); err != nil {
 		return scalePercentages{}, fmt.Errorf("track_analysis_sql: rows tag stats: %w", err)
