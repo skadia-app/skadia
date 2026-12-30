@@ -209,7 +209,7 @@ export default function ActivityDetailPage() {
 
   return (
     <div className="space-y-6">
-      <ActivityPhotoDropOverlay visible={isDraggingPhotos} />
+      {isDraggingPhotos && <ActivityPhotoDropOverlay />}
 
       {/* Back link */}
       <div className="flex items-center gap-4 flex-wrap">
@@ -257,7 +257,9 @@ export default function ActivityDetailPage() {
 
       <ActivitySportDetail activity={activity} streams={streams} detail={sportDetail} />
 
-      <ActivityMultisportDetail activity={activity} detail={multisportDetail} />
+      {activity.sport_type === 'multisport' && (
+        <ActivityMultisportDetail activity={activity} detail={multisportDetail} />
+      )}
 
       <ActivityExtendedMetrics activity={activity} />
 
@@ -266,15 +268,17 @@ export default function ActivityDetailPage() {
         <GeoTagsList activityId={activity.id} hiddenModules={effectiveHiddenModules} enabled={geoPOIAvailable} />
       )}
 
-      <ActivityTrackDetail
-        activity={activity}
-        streams={streams}
-        streamsLoading={streamsLoading}
-        hoverIndex={hoverIndex}
-        zoomRange={zoomRange}
-        hiddenModules={effectiveHiddenModules}
-        detail={trackDetail}
-      />
+      {activity.sport_type !== 'multisport' && (
+        <ActivityTrackDetail
+          activity={activity}
+          streams={streams}
+          streamsLoading={streamsLoading}
+          hoverIndex={hoverIndex}
+          zoomRange={zoomRange}
+          hiddenModules={effectiveHiddenModules}
+          detail={trackDetail}
+        />
+      )}
 
       {/* Photos */}
       <ActivityPhotoSection activityId={activity.id} />

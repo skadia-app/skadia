@@ -158,60 +158,55 @@ export function ActivityMultisportDetail({
     multisportSummits,
   } = detail
   return (
-    <>
-      {/* Multisport parent — combined view */}
-      {activity.sport_type === 'multisport' && (
-        <div className="space-y-4">
-          {/* Combined map */}
-          <MultisportMap
-            ref={multisportMapRef}
-            activityId={activity.id}
-            className="h-80 w-full rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800"
-            hoveredActivityId={hoveredChildId}
-            summits={multisportSummits}
-          />
+    <div className="space-y-4">
+      {/* Combined map */}
+      <MultisportMap
+        ref={multisportMapRef}
+        activityId={activity.id}
+        className="h-80 w-full rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800"
+        hoveredActivityId={hoveredChildId}
+        summits={multisportSummits}
+      />
 
-          <div className="grid grid-cols-3 gap-3">
-            <ActivityMetricCard label={t('activityDetail.totalDuration')}>
-              {formatDuration(activity.elapsed_time_s ?? 0)}
-            </ActivityMetricCard>
-            <ActivityMetricCard label={t('activityDetail.totalDistance')}>
-              {formatDistance(activity.distance_m)}
-            </ActivityMetricCard>
-            {(activity.elevation_gain_m ?? 0) > 0 && (
-              <ActivityMetricCard label={t('activityDetail.elevationGain')}>
-                {formatElevation(activity.elevation_gain_m)}
-              </ActivityMetricCard>
-            )}
-          </div>
+      <div className="grid grid-cols-3 gap-3">
+        <ActivityMetricCard label={t('activityDetail.totalDuration')}>
+          {formatDuration(activity.elapsed_time_s ?? 0)}
+        </ActivityMetricCard>
+        <ActivityMetricCard label={t('activityDetail.totalDistance')}>
+          {formatDistance(activity.distance_m)}
+        </ActivityMetricCard>
+        {(activity.elevation_gain_m ?? 0) > 0 && (
+          <ActivityMetricCard label={t('activityDetail.elevationGain')}>
+            {formatElevation(activity.elevation_gain_m)}
+          </ActivityMetricCard>
+        )}
+      </div>
 
-          {/* Discipline list + ungroup */}
-          {childrenError && <ActivityPartLoadError part="children" />}
-          {childActivities && childActivities.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                {t('activityDetail.multisportDisciplines')}
-              </h3>
-              <MultisportSection children={childActivities} onHoverChild={setHoveredChildId} />
-            </div>
-          )}
-
-          {/* Combined time-series data streams */}
-          {multisportChartData && multisportChartData.merged.length > 0 && (
-            <ActivityCharts
-              streams={multisportChartData.merged}
-              onHover={handleMultisportHover}
-              splitMarkers={multisportChartData.splitMarkers}
-              defaultXMode={childActivities?.some(c => c.has_gps) ? 'distance' : 'time'}
-            />
-          )}
-
-          {/* Enrichments from child activities */}
-          {childActivities && childActivities.length > 0 && (
-            <MultisportEnrichments childActivities={childActivities} timezone={activity.timezone} />
-          )}
+      {/* Discipline list + ungroup */}
+      {childrenError && <ActivityPartLoadError part="children" />}
+      {childActivities && childActivities.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+            {t('activityDetail.multisportDisciplines')}
+          </h3>
+          <MultisportSection children={childActivities} onHoverChild={setHoveredChildId} />
         </div>
       )}
-    </>
+
+      {/* Combined time-series data streams */}
+      {multisportChartData && multisportChartData.merged.length > 0 && (
+        <ActivityCharts
+          streams={multisportChartData.merged}
+          onHover={handleMultisportHover}
+          splitMarkers={multisportChartData.splitMarkers}
+          defaultXMode={childActivities?.some(c => c.has_gps) ? 'distance' : 'time'}
+        />
+      )}
+
+      {/* Enrichments from child activities */}
+      {childActivities && childActivities.length > 0 && (
+        <MultisportEnrichments childActivities={childActivities} timezone={activity.timezone} />
+      )}
+    </div>
   )
 }

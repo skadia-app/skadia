@@ -86,6 +86,20 @@ export function ActivityMeasurements({
   valueCheck: ReturnType<typeof useActivityValueCheck>
 }) {
   const { laps, splitsData, lengths, climbPro, sets, jumps } = measurements
+  const climbing = activity.sport_type === 'rock_climbing'
+  const splitTable =
+    splitsData && splitsData.splits.length > 0 ? (
+      <>
+        <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+        <SplitTable
+          splits={splitsData.splits}
+          summaries={splitsData.summaries ?? []}
+          sportType={activity.sport_type}
+          subType={climbing ? (activity.sub_type ?? undefined) : undefined}
+          activityId={activity.id}
+        />
+      </>
+    ) : null
   return (
     <>
       {/* Strength training sets */}
@@ -102,35 +116,9 @@ export function ActivityMeasurements({
         </>
       )}
 
-      {/* Splits (climbing first) */}
-      {splitsData && splitsData.splits.length > 0 && activity.sport_type === 'rock_climbing' && (
-        <>
-          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
-          <SplitTable
-            splits={splitsData.splits}
-            summaries={splitsData.summaries ?? []}
-            sportType="rock_climbing"
-            subType={activity.sub_type ?? undefined}
-            activityId={activity.id}
-          />
-        </>
-      )}
-
-      {/* Lengths */}
+      {climbing && splitTable}
       {lengths && lengths.length > 0 && <SwimLengthTable lengths={lengths} />}
-
-      {/* Splits (all others) */}
-      {splitsData && splitsData.splits.length > 0 && activity.sport_type !== 'rock_climbing' && (
-        <>
-          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
-          <SplitTable
-            splits={splitsData.splits}
-            summaries={splitsData.summaries ?? []}
-            sportType={activity.sport_type}
-            activityId={activity.id}
-          />
-        </>
-      )}
+      {!climbing && splitTable}
 
       {/* ClimbPro */}
       {climbPro && climbPro.length > 0 && <ClimbProChart events={climbPro} />}

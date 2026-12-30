@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Activity, StreamPoint, GeoTag, ActivityStop } from '@/api/types'
-import { useActivityTrackSummary, type TrackSummaryGeoTagItem } from '@/api/trackSummary'
+import { useActivityTrackSummary } from '@/api/trackSummary'
 import { fetchGeoTags, fetchStops } from '@/api/enrichment'
 import { fetchTags } from '@/api/tags'
 import type { ZoomRange } from '@/components/ActivityCharts'
@@ -14,32 +14,11 @@ import TrackMap, {
   type HighlightedPoiHoverKind,
   type SurfaceHighlightKey,
 } from '@/components/activity/TrackMap'
-import { resolveTrackSummaryPoiCoords, summitPoisFromTrackSummary } from '@/components/activity/highlightedPois'
+import { trackSummaryPoiFromItem, summitPoisFromTrackSummary } from '@/components/activity/highlightedPois'
 import { PiPMap } from '@/components/activity/PiPMap'
 import { useStickyHighlight, type HighlightKind } from '@/hooks/useStickyHighlight'
 import TrackSummary, { buildStatsRowProps, type ScaleKind } from '@/components/track-summary/TrackSummary'
 import StatsRow from '@/components/track-summary/StatsRow'
-
-function appendPoi(
-  pois: HighlightedPoi[],
-  item: TrackSummaryGeoTagItem,
-  gpsStreams: (StreamPoint & { lat: number; lng: number })[],
-  id: string,
-  category: HighlightedPoi['category'],
-) {
-  const coords = resolveTrackSummaryPoiCoords(item, gpsStreams)
-  if (!coords) return
-  pois.push({
-    id,
-    category,
-    name: item.name,
-    lat: coords.lat,
-    lng: coords.lng,
-    trackPos: item.track_pos,
-    distM: item.dist_m,
-    eleM: item.ele_m,
-  })
-}
 
 export function useActivityTrackDetail(
   activity: Activity | undefined,
@@ -105,16 +84,17 @@ export function useActivityTrackDetail(
 
     const pois: HighlightedPoi[] = summitPoisFromTrackSummary(summary, gpsStreams)
     for (const item of summary.waters ?? []) {
-      appendPoi(
-        pois,
+      const poi = trackSummaryPoiFromItem(
         item,
         gpsStreams,
         `summary-water-${item.id}`,
         item.kind === 'still' ? 'still_water' : 'flowing_water',
       )
+      if (poi) pois.push(poi)
     }
     for (const item of summary.settlements ?? []) {
-      appendPoi(pois, item, gpsStreams, `summary-settlement-${item.id}`, 'settlement')
+      const poi = trackSummaryPoiFromItem(item, gpsStreams, `summary-settlement-${item.id}`, 'settlement')
+      if (poi) pois.push(poi)
     }
 
     return pois.sort((a, b) => (a.distM ?? Number.MAX_SAFE_INTEGER) - (b.distM ?? Number.MAX_SAFE_INTEGER))
@@ -190,7 +170,6 @@ export function ActivityTrackDetail({
   detail: TrackDetail
 }) {
   const sportColor = useSportColor()
-  if (activity.sport_type === 'multisport') return null
   const { trackSummaryEnabled, trackSummaryQuery, surfaceHighlight, summaryInteractions, scaleEffective } = detail
   const summary = trackSummaryQuery.data
   const mapActivityProps = {

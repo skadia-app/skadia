@@ -116,8 +116,16 @@ vi.mock('@/components/WeatherBadge', () => ({ default: () => null }))
 vi.mock('@/components/GeoTagsList', () => ({ default: () => null }))
 vi.mock('@/components/ActivityPhotoSection', () => ({ default: () => null }))
 vi.mock('@/components/LapTable', () => ({ default: () => null }))
-vi.mock('@/components/SplitTable', () => ({ default: () => null }))
-vi.mock('@/components/SwimLengthTable', () => ({ default: () => null }))
+vi.mock('@/components/SplitTable', () => ({
+  default: ({ sportType, subType }: ComponentProps<typeof import('@/components/SplitTable').default>) => (
+    <output data-testid="measurement-table">
+      splits:{sportType}:{subType ?? ''}
+    </output>
+  ),
+}))
+vi.mock('@/components/SwimLengthTable', () => ({
+  default: () => <output data-testid="measurement-table">lengths</output>,
+}))
 vi.mock('@/components/ClimbProChart', () => ({ default: () => null }))
 vi.mock('@/components/IntervalSection', () => ({ default: () => null }))
 vi.mock('@/components/StopsSection', () => ({ default: () => null }))
@@ -766,6 +774,22 @@ describe('ActivityDetailPage', () => {
         eleM: 5,
       },
     ])
+  })
+
+  it.each([
+    ['rock_climbing', ['splits:rock_climbing:bouldering', 'lengths']],
+    ['swimming', ['lengths', 'splits:swimming:']],
+  ] as const)('preserves measurement table order and climbing subtype for %s', (sport_type, expected) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], {
+      ...makeActivity(),
+      sport_type,
+      sub_type: sport_type === 'rock_climbing' ? 'bouldering' : 'lap_swimming',
+    })
+    client.setQueryData(['activity-splits', 'act-1'], { splits: [{ id: 'split-1' }], summaries: [] })
+    client.setQueryData(['activity-lengths', 'act-1'], [{ id: 'length-1' }])
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    expect(screen.getAllByTestId('measurement-table').map(table => table.textContent)).toEqual(expected)
   })
 
   it('localizes the activity loading state in English', async () => {
