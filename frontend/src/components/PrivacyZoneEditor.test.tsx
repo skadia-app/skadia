@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PrivacyZone } from '@/api/privacy'
 import type { StyleSpecification } from '@/lib/maplibre'
 import PrivacyZoneEditor from './PrivacyZoneEditor'
+import ZoneEditor from './ZoneEditor'
+import { circlePolygon } from '@/lib/geoUtils'
 
 type Handler = (event: { lngLat: { lng: number; lat: number }; preventDefault: () => void }) => void
 
@@ -266,6 +268,102 @@ describe('PrivacyZoneEditor map styles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     expect(view.onClose).toHaveBeenCalledOnce()
     expect(mocks.apiClient).not.toHaveBeenCalled()
+  })
+})
+
+describe('zone drawing on the map', () => {
+  it.each(['zone', 'dialog'] as const)('draws and restores the circle and polygon in the %s editor', kind => {
+    const prefix = kind === 'zone' ? 'ze' : 'zone'
+    const label = kind === 'zone' ? 'zoneEditor' : 'privacyZones.editor'
+    const onChange = vi.fn()
+    const view =
+      kind === 'zone'
+        ? render(<ZoneEditor value={{ mode: 'circle', center: [20, 10], radiusM: 300 }} onChange={onChange} />)
+        : editor()
+    load()
+    const instance = map()
+    clickMap(21, 11)
+    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([21, 11], 300))
+    fireEvent.click(screen.getByRole('button', { name: `${label}.polygon` }))
+    clickMap(20, 10)
+    clickMap(21, 10)
+    clickMap(21, 11)
+    const ring = [
+      [20, 10],
+      [21, 10],
+      [21, 11],
+    ]
+    const collection = (geometry: unknown) => ({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry }],
+    })
+    expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual(collection({ type: 'LineString', coordinates: ring }))
+    clickMap(20, 10)
+    expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual(
+      collection({ type: 'Polygon', coordinates: [[...ring, ring[0]]] }),
+    )
+    const vertex = mocks.markers.find(
+      marker =>
+        marker.element && marker.position[0] === 21 && marker.position[1] === 10 && !marker.remove.mock.calls.length,
+    )!
+    const movedRing = [ring[0], [22, 10], ring[2], ring[0]]
+    act(() => {
+      vertex.handlers.get('dragstart')!()
+      vertex.setLngLat([22, 10])
+      vertex.handlers.get('drag')!()
+    })
+    expect(vertex.remove).not.toHaveBeenCalled()
+    expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual(
+      collection({ type: 'Polygon', coordinates: [movedRing] }),
+    )
+    act(() => vertex.handlers.get('dragend')!())
+    instance.sources.clear()
+    instance.layers.clear()
+    load()
+    expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual(
+      collection({ type: 'Polygon', coordinates: [movedRing] }),
+    )
+    expect(instance.layers.size).toBe(kind === 'zone' ? 6 : 4)
+    expect(mocks.maps).toHaveLength(1)
+    view.unmount()
+    expect(instance.remove).toHaveBeenCalledOnce()
+  })
+
+  it('restores a drawn cutout together with the outer ring', () => {
+    const ring = [
+      [20, 10],
+      [23, 10],
+      [23, 13],
+      [20, 10],
+    ]
+    const hole = [
+      [21, 10.1],
+      [22, 10.2],
+      [22, 11],
+      [21, 10.1],
+    ]
+    render(
+      <ZoneEditor
+        value={{ mode: 'polygon', polygon: { type: 'Polygon', coordinates: [ring] } }}
+        onChange={vi.fn()}
+        enableHoles
+      />,
+    )
+    load()
+    fireEvent.click(screen.getByRole('button', { name: 'zoneEditor.addHole' }))
+    for (const [lng, lat] of hole.slice(0, -1)) clickMap(lng!, lat!)
+    fireEvent.click(screen.getByRole('button', { name: 'zoneEditor.closeHole' }))
+    const expectRings = () =>
+      expect(map().getSource('ze-polygon')?.data).toEqual({
+        type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring, hole] } }],
+      })
+    expectRings()
+    map().sources.clear()
+    map().layers.clear()
+    load()
+    expectRings()
+    expect(map().getSource('ze-hole-preview')?.data).toEqual({ type: 'FeatureCollection', features: [] })
   })
 })
 
