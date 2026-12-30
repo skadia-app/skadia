@@ -1,0 +1,70 @@
+import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TaskRun, TaskSchedule } from '@/api/tasks'
+import { RunMessageLine, RunStatusBadge } from '@/components/tasks/RunDisplay'
+import {
+  formatRunTime,
+  getRunNote,
+  getScheduleFailure,
+  getScheduleOffReason,
+  getSkipReasonText,
+  scheduleDisplayStatus,
+} from '@/lib/taskLabels'
+import { FailureNote, tdClass } from './TaskDisplay'
+
+/** Timing and outcome cells shared by system and user schedules. */
+export function ScheduleRunCells({
+  schedule,
+  lastRun,
+  children,
+}: {
+  schedule: TaskSchedule<object>
+  lastRun: TaskRun | undefined
+  children?: ReactNode
+}) {
+  const { t } = useTranslation()
+  const running = Boolean(schedule.running_job_id)
+  const lastStatus = scheduleDisplayStatus(schedule)
+  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
+  const offReason = getScheduleOffReason(schedule)
+  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
+  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
+  const note =
+    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
+      ? getRunNote({
+          status: schedule.last_status,
+          message_code: schedule.last_message_code ?? null,
+          params: schedule.last_params ?? null,
+        })
+      : null
+  return (
+    <>
+      <td className={`${tdClass} whitespace-nowrap`}>
+        {!schedule.enabled
+          ? t('tasks.scheduled.disabled')
+          : running
+            ? t('tasks.scheduled.running')
+            : formatRunTime(schedule.next_run_at)}
+        {offReason && (
+          <div className="mt-0.5 whitespace-normal text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>
+        )}
+      </td>
+      <td className={`${tdClass} whitespace-nowrap`}>
+        {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
+      </td>
+      <td className={tdClass}>
+        {running ? (
+          <RunStatusBadge status="running" />
+        ) : lastStatus ? (
+          <RunStatusBadge status={lastStatus} />
+        ) : (
+          t('tasks.empty')
+        )}
+        {failure && <FailureNote failure={failure} />}
+        {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
+        {note && <RunMessageLine message={note} tone="note" />}
+        {children}
+      </td>
+    </>
+  )
+}

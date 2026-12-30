@@ -1,7 +1,7 @@
 // Admin sub-tab "Aufgaben": system tasks (scheduled tasks, run history,
 // database jobs, engine settings and the instances that execute tasks) and
 // users' tasks (all users' schedules with their owner, and their runs).
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, X } from 'lucide-react'
@@ -29,7 +29,6 @@ import {
   type MaintenanceWindow,
   type RunNowResponse,
   type TaskDefinition,
-  type TaskOwner,
   type TaskRun,
   type TaskSchedule,
   type TaskSettings,
@@ -41,11 +40,8 @@ import {
   formatDuration,
   formatRunTime,
   getCancelErrorToast,
-  getDisabledReason,
   getFailure,
   getRunNote,
-  getScheduleFailure,
-  getScheduleOffReason,
   getSkipReasonText,
   getTaskApiErrorText,
   getTaskDescription,
@@ -53,7 +49,6 @@ import {
   getTriggeredByLabel,
   runDisplayStatus,
   scheduleDisplayStatus,
-  type RunMessage,
 } from '@/lib/taskLabels'
 import {
   isValidWindow,
@@ -65,6 +60,17 @@ import {
   windowAppliesToTask,
 } from '@/lib/taskSchedule'
 import TaskScheduleEditor from './TaskScheduleEditor'
+import { ScheduleRunCells } from './adminTasks/ScheduleRunCells'
+import {
+  buttonClass,
+  tdClass,
+  thClass,
+  DisabledByConfigNote,
+  FailureNote,
+  ownerLabel,
+  OwnerName,
+  TableFrame,
+} from './adminTasks/TaskDisplay'
 
 const RUNS_KEY = ['admin-task-runs'] as const
 const USER_SCHEDULES_KEY = ['admin-user-task-schedules'] as const
@@ -72,64 +78,10 @@ const DB_JOBS_KEY = ['admin-task-db-jobs'] as const
 
 type TasksView = 'system' | 'user'
 
-const thClass =
-  'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
-const tdClass = 'px-3 py-2 align-top text-sm text-neutral-800 dark:text-neutral-200'
-const buttonClass =
-  'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 
 // ── Display helpers ──────────────────────────────────────────────────────────
-
-/** Note for a task the server configuration switches off, with the raw setting as detail. */
-function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
-  const { text, detail } = getDisabledReason(task)
-  return (
-    <div className="text-xs font-normal text-amber-700 dark:text-amber-400">
-      {text}
-      {detail && (
-        <>
-          {' '}
-          <code className="break-all font-mono">{detail}</code>
-        </>
-      )}
-    </div>
-  )
-}
-
-/** Failure of a run in its localized text, with the untranslated technical detail as code. */
-function FailureNote({ failure }: { failure: RunMessage }) {
-  return (
-    <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">
-      {failure.text}
-      {failure.detail && (
-        <div>
-          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{failure.detail}</code>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** Name an owner goes by: the display name, else the username; `fallback` without an owner. */
-function ownerLabel(owner: TaskOwner | null | undefined, fallback: string): string {
-  return owner?.display_name?.trim() || owner?.username || fallback
-}
-
-/** Owner of a user's schedule or run, with the username below a differing display name. */
-function OwnerName({ owner }: { owner: TaskOwner | null | undefined }) {
-  const { t } = useTranslation()
-  const label = ownerLabel(owner, t('tasks.empty'))
-  return (
-    <>
-      <div>{label}</div>
-      {owner && label !== owner.username && (
-        <div className="text-xs text-neutral-500 dark:text-neutral-400">{owner.username}</div>
-      )}
-    </>
-  )
-}
 
 // ── Scheduled list ───────────────────────────────────────────────────────────
 
@@ -162,21 +114,7 @@ function ScheduleRow({
   const { t } = useTranslation()
   const name = getTaskLabel(schedule.task_key)
   const description = getTaskDescription(schedule.task_key)
-  const running = Boolean(schedule.running_job_id)
   const taskOff = task?.enabled === false
-  const lastStatus = scheduleDisplayStatus(schedule)
-  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
-  const offReason = getScheduleOffReason(schedule)
-  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
-  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
-  const note =
-    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
-      ? getRunNote({
-          status: schedule.last_status,
-          message_code: schedule.last_message_code ?? null,
-          params: schedule.last_params ?? null,
-        })
-      : null
   const runNowBlocked = !schedule.enabled || taskOff || unavailable
 
   return (
@@ -198,30 +136,7 @@ function ScheduleRow({
         <div>{describeTiming(schedule.timing, fallbackZone)}</div>
         {windowNote && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">{windowNote}</div>}
       </td>
-      <td className={`${tdClass} whitespace-nowrap`}>
-        {!schedule.enabled
-          ? t('tasks.scheduled.disabled')
-          : running
-            ? t('tasks.scheduled.running')
-            : formatRunTime(schedule.next_run_at)}
-        {offReason && (
-          <div className="mt-0.5 whitespace-normal text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>
-        )}
-      </td>
-      <td className={`${tdClass} whitespace-nowrap`}>
-        {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
-      </td>
-      <td className={tdClass}>
-        {running ? (
-          <RunStatusBadge status="running" />
-        ) : lastStatus ? (
-          <RunStatusBadge status={lastStatus} />
-        ) : (
-          t('tasks.empty')
-        )}
-        {failure && <FailureNote failure={failure} />}
-        {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageLine message={note} tone="note" />}
+      <ScheduleRunCells schedule={schedule} lastRun={lastRun}>
         {(runNowState || schedule.rerun_requested) && (
           <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
             {runNowState === 'requested'
@@ -231,7 +146,7 @@ function ScheduleRow({
                 : t('tasks.scheduled.rerunPending')}
           </div>
         )}
-      </td>
+      </ScheduleRunCells>
       <td className={tdClass}>
         <div className="flex flex-wrap gap-1.5">
           <button
@@ -306,14 +221,6 @@ function ScheduleTableHead() {
         </th>
       </tr>
     </thead>
-  )
-}
-
-function TableFrame({ children }: { children: ReactNode }) {
-  return (
-    <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
-      <table className="min-w-full">{children}</table>
-    </div>
   )
 }
 
@@ -750,20 +657,6 @@ interface UserScheduleRowProps {
 function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: UserScheduleRowProps) {
   const { t } = useTranslation()
   const name = getTaskLabel(schedule.task_key)
-  const running = Boolean(schedule.running_job_id)
-  const lastStatus = scheduleDisplayStatus(schedule)
-  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
-  const offReason = getScheduleOffReason(schedule)
-  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
-  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
-  const note =
-    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
-      ? getRunNote({
-          status: schedule.last_status,
-          message_code: schedule.last_message_code ?? null,
-          params: schedule.last_params ?? null,
-        })
-      : null
 
   return (
     <tr className="border-t border-neutral-100 dark:border-neutral-800">
@@ -778,31 +671,7 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
         <OwnerName owner={schedule.owner} />
       </td>
       <td className={tdClass}>{describeTiming(schedule.timing, fallbackZone)}</td>
-      <td className={`${tdClass} whitespace-nowrap`}>
-        {!schedule.enabled
-          ? t('tasks.scheduled.disabled')
-          : running
-            ? t('tasks.scheduled.running')
-            : formatRunTime(schedule.next_run_at)}
-        {offReason && (
-          <div className="mt-0.5 whitespace-normal text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>
-        )}
-      </td>
-      <td className={`${tdClass} whitespace-nowrap`}>
-        {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
-      </td>
-      <td className={tdClass}>
-        {running ? (
-          <RunStatusBadge status="running" />
-        ) : lastStatus ? (
-          <RunStatusBadge status={lastStatus} />
-        ) : (
-          t('tasks.empty')
-        )}
-        {failure && <FailureNote failure={failure} />}
-        {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageLine message={note} tone="note" />}
-      </td>
+      <ScheduleRunCells schedule={schedule} lastRun={lastRun} />
       <td className={tdClass}>
         {schedule.enabled && (
           <button
