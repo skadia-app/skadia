@@ -5,19 +5,19 @@ import { defaultSpeedMode } from '@/lib/sportFieldLabels'
 
 export function useActivitySpeedMode(activity: Activity | undefined) {
   // Speed/Pace toggle — persisted per segment group
-  const segGroup = activity ? getSegmentGroup(activity.sport_type) : 'generic'
+  const sportType = activity?.sport_type
+  const segGroup = sportType != null ? getSegmentGroup(sportType) : 'generic'
   const speedStorageKey = `skadia-speed-format:${segGroup}`
   const [speedMode, setSpeedMode] = useState<'speed' | 'pace'>('speed')
   useEffect(() => {
-    if (!activity) return
-    const key = `skadia-speed-format:${getSegmentGroup(activity.sport_type)}`
-    const stored = localStorage.getItem(key)
+    if (sportType == null) return
+    const stored = localStorage.getItem(speedStorageKey)
     if (stored === 'speed' || stored === 'pace') {
       setSpeedMode(stored)
     } else {
-      setSpeedMode(defaultSpeedMode(activity.sport_type))
+      setSpeedMode(defaultSpeedMode(sportType))
     }
-  }, [activity?.id])
+  }, [activity?.id, sportType, speedStorageKey])
   const handleSpeedModeChange = (mode: 'speed' | 'pace') => {
     setSpeedMode(mode)
     localStorage.setItem(speedStorageKey, mode)

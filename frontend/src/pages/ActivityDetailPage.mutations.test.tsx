@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,6 +105,7 @@ vi.mock('@/components/ActivityCharts', () => ({
           {props.activityId}-{props.highlightRange ? 'highlighted' : 'clear'}
         </output>
         <button onClick={() => props.onSpeedModeChange?.('pace')}>pace mode</button>
+        <button onClick={() => props.onSpeedModeChange?.('speed')}>speed mode</button>
         <button onClick={() => props.onHover?.(0)}>hover chart</button>
       </>
     )
@@ -613,6 +614,42 @@ describe('ActivityDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'show surfaces' }))
     expect(localStorage.getItem('skadia-hidden-modules-act-2')).toBe('[]')
     expect(localStorage.getItem('skadia-hidden-modules-act-1')).toBeNull()
+  })
+
+  it('refreshes speed mode for a sport edit of the same activity', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const activity = makeActivity()
+    client.setQueryData(['activity', 'act-1'], activity)
+    client.setQueryData(['activity-streams', 'act-1'], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
+    const bikeKey = 'skadia-speed-format:bike'
+    const footKey = 'skadia-speed-format:foot'
+    localStorage.setItem(bikeKey, 'pace')
+    localStorage.setItem(footKey, 'speed')
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+    const chart = () => activityDetailMocks.chartProps.mock.lastCall?.[0]
+    const changeSport = async (sport_type: string) => {
+      act(() => {
+        client.setQueryData(['activity', 'act-1'], { ...activity, sport_type })
+      })
+      await waitFor(() => expect(chart()?.sportType).toBe(sport_type))
+    }
+    expect(chart()?.speedMode).toBe('pace')
+    await changeSport('running')
+    await waitFor(() => expect(chart()?.speedMode).toBe('speed'))
+    fireEvent.click(screen.getByRole('button', { name: 'pace mode' }))
+    expect(localStorage.getItem(footKey)).toBe('pace')
+    expect(localStorage.getItem(bikeKey)).toBe('pace')
+
+    await changeSport('cycling')
+    expect(chart()?.speedMode).toBe('pace')
+    fireEvent.click(screen.getByRole('button', { name: 'speed mode' }))
+    expect(localStorage.getItem(bikeKey)).toBe('speed')
+    expect(localStorage.getItem(footKey)).toBe('pace')
+
+    localStorage.removeItem(footKey)
+    await changeSport('running')
+    await waitFor(() => expect(chart()?.speedMode).toBe('pace'))
+    expect(localStorage.getItem(footKey)).toBeNull()
   })
 
   it('shows the photo overlay after a non-file drag and keeps it visible across nested file drags', () => {
