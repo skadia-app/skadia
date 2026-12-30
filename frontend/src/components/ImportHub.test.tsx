@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -84,6 +84,84 @@ describe('ImportHub', () => {
     await user.click(await screen.findByRole('button', { name: /Garmin Connect/i }))
 
     expect(screen.getByTestId('location')).toHaveTextContent('/imports?source=garmin')
+  })
+
+  it.each([
+    ['Strava', '/imports?source=strava'],
+    ['Komoot', '/imports?source=komoot'],
+    ['Aktivität manuell erstellen', '/activities/manual'],
+    ['Hotfolder nicht aktiv', '/settings'],
+  ])('closes the hub and navigates the %s shortcut', async (name, destination) => {
+    const user = userEvent.setup()
+    renderHub('/dashboard')
+    await user.click(screen.getByRole('button', { name: 'Import-Hub öffnen' }))
+    await user.click(await screen.findByRole('button', { name: new RegExp(`${name}$`) }))
+    expect(screen.getByTestId('location')).toHaveTextContent(destination)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows pending and active hotfolder states and caps the trigger count', async () => {
+    let resolve!: (value: { hotfolder_active: boolean }) => void
+    mocks.getHotfolderSettings.mockReturnValue(
+      new Promise(res => {
+        resolve = res
+      }),
+    )
+    mocks.fetchImportQueueCount.mockResolvedValue(12)
+    const user = userEvent.setup()
+    renderHub()
+    expect(await screen.findByText('9+')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Import-Hub öffnen' }))
+    expect(screen.getByRole('button', { name: 'Lade…' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '12 zu prüfen' })).toBeInTheDocument()
+    resolve({ hotfolder_active: true })
+    expect(await screen.findByRole('button', { name: 'Hotfolder aktiv' })).toBeInTheDocument()
+  })
+
+  it('groups media outcomes in order, limits secondary groups and preserves their actions', async () => {
+    const groups = ['assigned', 'queued', 'duplicate', 'skipped_limit_reached', 'error'] as const
+    const results = groups.flatMap(status =>
+      Array.from({ length: 4 }, (_, i) => ({
+        status,
+        filename: `${status}-${i}.jpg`,
+        activity_id: status === 'assigned' ? `activity-${i}` : undefined,
+        activity_title: status === 'assigned' ? `Synthetic activity ${i}` : undefined,
+        error: status === 'error' ? 'processing failed' : undefined,
+      })),
+    )
+    mocks.apiUpload.mockResolvedValueOnce({ results })
+    const user = userEvent.setup()
+    const { container } = renderHub()
+    await user.click(screen.getByRole('button', { name: 'Import-Hub öffnen' }))
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: results.map(item => new File(['x'], item.filename)) },
+    })
+    const heading = await screen.findByText('Zugeordnet (4)')
+    const panel = heading.parentElement!.parentElement!
+    const headings = [...panel.querySelectorAll('p.font-semibold')].map(item => item.textContent)
+    expect(headings).toEqual([
+      'Zugeordnet (4)',
+      'Zu prüfen (4)',
+      'Duplikate (4)',
+      'Übersprungen (4)',
+      'Fehlgeschlagen (4)',
+    ])
+    expect(within(panel).getAllByText('1 weitere…')).toHaveLength(4)
+    expect(within(panel).getByText('assigned-3.jpg')).toBeInTheDocument()
+    for (const group of groups.slice(1)) {
+      expect(within(panel).getByText(`${group}-2.jpg`)).toBeInTheDocument()
+      expect(within(panel).queryByText(`${group}-3.jpg`)).not.toBeInTheDocument()
+    }
+    expect(within(panel).getByRole('link', { name: 'Synthetic activity 3' })).toHaveAttribute(
+      'href',
+      '/activities/activity-3',
+    )
+    expect(within(panel).getByText('queued-0.jpg').parentElement).toHaveTextContent('Zu prüfen')
+    expect(within(panel).getByText('duplicate-0.jpg').parentElement).toHaveTextContent('Duplikat')
+    expect(within(panel).getByText('skipped_limit_reached-0.jpg').parentElement).toHaveTextContent('Limit erreicht')
+    await user.click(within(panel).getByRole('button', { name: 'Zu prüfen öffnen →' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/imports?view=review')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('navigates the queue badge to manual review', async () => {
