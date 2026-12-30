@@ -33,8 +33,7 @@ func TestSavedRuleSimulationCascadesBeforeStop(t *testing.T) {
 			savedSimulationTestRule("describe", `[{"field":"title","op":"eq","value":"First"}]`, `[{"action":"set_description","params":{"template":"{title} notes"}}]`, true),
 			savedSimulationTestRule("later", `[{"field":"sport_type","op":"eq","value":"cycling"}]`, `[{"action":"set_name","params":{"template":"Later"}}]`, false),
 		}
-		result := map[string]any{}
-		s.summarize(rules.TemplateOptions{}, 0, 10, result)
+		result := s.summarize(rules.TemplateOptions{}, 0, 10)
 		matches := result["matches"].([]map[string]any)
 		if len(matches) != 1 {
 			t.Fatalf("compare=%v: matches=%v", compare, matches)
@@ -67,8 +66,7 @@ func TestSavedRuleSimulationCascadesBeforeStop(t *testing.T) {
 			}
 			// There is only one matching activity but two comparison changes.
 			// The comparison's page must not be limited by the activity page.
-			page := map[string]any{}
-			s.summarize(rules.TemplateOptions{}, 1, 1, page)
+			page := s.summarize(rules.TemplateOptions{}, 1, 1)
 			pagedDiff := page["comparison"].(comparison)
 			if len(page["matches"].([]map[string]any)) != 0 || !reflect.DeepEqual(pagedDiff.Items, diff.Items[1:]) || pagedDiff.Truncated {
 				t.Fatalf("independent comparison page: %v", page)
@@ -90,8 +88,7 @@ func TestSavedRuleSimulationPagesReportedActivities(t *testing.T) {
 		s.inputs["second"]["start_city"] = "Example Town"
 		s.total = 8
 		s.active = []model.AutomationRule{savedSimulationTestRule("rename", `[{"field":"sport_type","op":"eq","value":"cycling"}]`, `[{"action":"set_name","params":{"template":"Ride"}}]`, false)}
-		result := map[string]any{}
-		s.summarize(rules.TemplateOptions{}, tc.offset, tc.limit, result)
+		result := s.summarize(rules.TemplateOptions{}, tc.offset, tc.limit)
 		matches := result["matches"].([]map[string]any)
 		if len(matches) != tc.wantLen || result["total_matches"] != 2 || result["truncated"] != tc.truncated || result["scanned_activities"] != 3 || result["total_activities"] != 8 || result["scan_capped"] != true {
 			t.Fatalf("page %+v: %v", tc, result)
@@ -109,17 +106,26 @@ func TestSavedRuleSimulationEmptySummary(t *testing.T) {
 	for _, compare := range []bool{false, true} {
 		s := savedSimulationTestInputs()
 		s.compare = compare
-		result := map[string]any{}
-		s.summarize(rules.TemplateOptions{}, 0, 10, result)
+		result := s.summarize(rules.TemplateOptions{}, 0, 10)
 		encoded, err := json.Marshal(result)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result["matches"].([]map[string]any) == nil || result["total_matches"] != 0 || result["suppressed_tag_removals_total"] != 0 || result["suppressed_tag_removal_activities_total"] != 0 {
-			t.Fatalf("empty summary=%s", encoded)
+		want := map[string]any{
+			"matches":                       []map[string]any{},
+			"total_matches":                 0,
+			"truncated":                     false,
+			"scanned_activities":            0,
+			"total_activities":              0,
+			"scan_capped":                   false,
+			"suppressed_tag_removals_total": 0,
+			"suppressed_tag_removal_activities_total": 0,
 		}
-		if compare && result["comparison"].(comparison).Items == nil {
-			t.Fatalf("empty comparison=%s", encoded)
+		if compare {
+			want["comparison"] = comparison{Items: []changeItem{}}
+		}
+		if !reflect.DeepEqual(result, want) {
+			t.Fatalf("compare=%v: empty summary=%s, want=%v", compare, encoded, want)
 		}
 	}
 }
@@ -136,8 +142,7 @@ func TestSavedRuleSimulationCountsRemovalsOutsidePage(t *testing.T) {
 		}
 		s.removed = map[string][]string{"second": {tagOne, tagTwo}, "third": {tagTwo}}
 		s.active = []model.AutomationRule{savedSimulationTestRule("tags", `[{"field":"sport_type","op":"eq","value":"cycling"}]`, `[{"action":"add_tag","params":{"tag_id":"`+tagOne+`"}},{"action":"add_tag","params":{"tag_id":"`+tagTwo+`"}}]`, false)}
-		result := map[string]any{}
-		s.summarize(rules.TemplateOptions{}, 0, 1, result)
+		result := s.summarize(rules.TemplateOptions{}, 0, 1)
 		if result["suppressed_tag_removals_total"] != 3 || result["suppressed_tag_removal_activities_total"] != 2 || result["total_matches"] != 3 {
 			t.Fatalf("compare=%v: suppression totals: %v", compare, result)
 		}

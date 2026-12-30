@@ -106,7 +106,7 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 // summarize counts all evaluated activities but only materializes hits for
 // the requested page. The comparison has its own pagination, independent of
 // the activities reported by the current matcher.
-func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, offset, limit int, result map[string]any) {
+func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, offset, limit int) map[string]any {
 	matches := []map[string]any{}
 	diff := comparison{Items: []changeItem{}}
 	count := 0
@@ -138,11 +138,18 @@ func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, o
 		started, _ := input["started_at"].(time.Time)
 		matches = append(matches, map[string]any{"activity_id": id, "activity_title": title, "rules": activity.hits, "started_at": started.Format("2006-01-02"), "sport_type": sport, "distance_m": rules.ToFloat(input["distance_m"])})
 	}
-	result["matches"], result["total_matches"], result["truncated"] = matches, count, count-offset > limit
-	result["scanned_activities"], result["total_activities"], result["scan_capped"] = len(s.ids), s.total, len(s.ids) < s.total
-	result["suppressed_tag_removals_total"] = suppressedTagRemovalsTotal
-	result["suppressed_tag_removal_activities_total"] = suppressedTagRemovalActivitiesTotal
+	result := map[string]any{
+		"matches":                       matches,
+		"total_matches":                 count,
+		"truncated":                     count-offset > limit,
+		"scanned_activities":            len(s.ids),
+		"total_activities":              s.total,
+		"scan_capped":                   len(s.ids) < s.total,
+		"suppressed_tag_removals_total": suppressedTagRemovalsTotal,
+		"suppressed_tag_removal_activities_total": suppressedTagRemovalActivitiesTotal,
+	}
 	if s.compare {
 		result["comparison"] = diff
 	}
+	return result
 }

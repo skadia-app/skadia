@@ -431,7 +431,7 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 // SimulateSavedRulesWithOptions simulates saved rules for manual preview with
 // explicit ApplyOptions (e.g. OverrideTagRemovals for manual re-run previews).
 func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int, opts ApplyOptions) (map[string]any, error) {
-	result := map[string]any{}
+	var result map[string]any
 	templateOptions, err := templatePreferences(ctx, db, userID)
 	if err != nil {
 		return nil, err
@@ -449,6 +449,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if compare {
 				return ErrGearCompare
 			}
+			result = map[string]any{}
 			return simulateGear(ctx, tx, candidates[0], offset, limit, result)
 		}
 		blocked := map[string]string{}
@@ -476,7 +477,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		if err := simulation.loadActivities(ctx, db, tx, userID, proposals, opts); err != nil {
 			return err
 		}
-		simulation.summarize(templateOptions, offset, limit, result)
+		result = simulation.summarize(templateOptions, offset, limit)
 		return nil
 	})
 	if err != nil {
