@@ -2,7 +2,6 @@ package enrichment
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 
@@ -55,23 +54,25 @@ func addStage1Decoupling(ctx context.Context, db *database.DB, activityID string
 }
 
 func addStage1Intensity(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, profile *model.UserProfile, profileErr error, fields map[string]any) error {
-	var sourceErr error
 	// Without the zones or the profile the FTP is unknown. An intensity based
 	// on another one would stay.
-	ftp, ftpErr := pmc.FTP{}, error(nil)
+	var ftp pmc.FTP
 	if data.NormalizedPowerW > 0 {
 		zones, err := db.GetTrainingZones(ctx, userID, &data.FitSportID, nil)
 		if err != nil {
 			slog.Warn("stage1: could not load training zones", "activity_id", activityID, "error", err)
-			sourceErr = err
+			return err
 		}
-		ftp, ftpErr = pmc.EffectiveFTP(zones, profile, data.FitSportID, data.FitSubSportID), errors.Join(profileErr, err)
+		if profileErr != nil {
+			return nil
+		}
+		ftp = pmc.EffectiveFTP(zones, profile, data.FitSportID, data.FitSubSportID)
 	}
-	if tag := intensityTag(data, ftp); tag != "" && ftpErr == nil {
+	if tag := intensityTag(data, ftp); tag != "" {
 		fields["intensity"] = tag
 	}
 
-	return sourceErr
+	return nil
 }
 
 // intensityTag rates an activity by its power relative to the FTP. Without a
