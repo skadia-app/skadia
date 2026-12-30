@@ -27,6 +27,7 @@ type Change struct {
 // PositionReason is empty for moves recorded before this distinction.
 // Stated has no meaning any more. Recorded entries may still carry it.
 type Move struct {
+	CrankStorage   bool              `json:"crankStorage,omitempty"`
 	PartID         string            `json:"partId"`
 	GearID         string            `json:"gearId,omitempty"`
 	ParentID       string            `json:"parentId,omitempty"`
@@ -44,7 +45,8 @@ type Move struct {
 	// recorded layout. They are derived in every replay and claim no slot.
 	names map[string]string
 	// A local key alone cannot document the side of a shifter.
-	shifter bool
+	shifter     bool
+	armPosition string
 }
 
 // DirectSpan records a physical attachment over [Start, End). At a boundary
@@ -62,6 +64,7 @@ type DirectSpan struct {
 	EndOrder       int64     `json:"endOrder,omitempty"`
 	// A dated clarification opens a new recorded section of the same mount.
 	continuedFrom time.Time
+	stored        bool // an explicit storage stop ended this direct attachment
 }
 
 // MountedSince dates the physical attachment, including any earlier
@@ -71,6 +74,12 @@ func (s DirectSpan) MountedSince() time.Time { return cmp.Or(s.continuedFrom, s.
 // ContinuesMount distinguishes a clarification from a replacement, even
 // when the clarification is dated to the very instant of installation.
 func (s DirectSpan) ContinuesMount() bool { return !s.continuedFrom.IsZero() }
+
+// ContainsOrder reports the attachment immediately after an ordered change.
+func (s DirectSpan) ContainsOrder(at time.Time, order int64) bool {
+	return compareBoundary(s.Start, s.StartOrder, at, order) <= 0 &&
+		(s.End.IsZero() || compareBoundary(s.End, s.EndOrder, at, order) > 0)
+}
 
 // SpansChange reports whether this attachment remains in place across an
 // ordered change, including between changes with the same timestamp.
@@ -163,11 +172,13 @@ func BuildTimeline(changes []Change) (Timeline, error) {
 		if i > 0 && change.At.Equal(ordered[i-1].At) && change.Order == ordered[i-1].Order {
 			return Timeline{}, fmt.Errorf("changes %q and %q have the same time and order", ordered[i-1].ID, change.ID)
 		}
-		if len(change.Moves) == 0 {
-			continue
+		if len(change.Moves) > 0 {
+			if err := graph.apply(change, &timeline); err != nil {
+				return Timeline{}, fmt.Errorf("change %q: %w", change.ID, err)
+			}
 		}
-		if err := graph.apply(change, &timeline); err != nil {
-			return Timeline{}, fmt.Errorf("change %q: %w", change.ID, err)
+		if i+1 == len(ordered) || !change.At.Equal(ordered[i+1].At) {
+			graph.finishCranks(change.At, &timeline)
 		}
 	}
 
@@ -251,10 +262,12 @@ type mountSlot struct {
 }
 
 type mountGraph struct {
-	parts   map[string]*mount
-	ordered []*mount // first appearance order for reproducible conflict reporting
-	slots   map[mountSlot]*mount
-	shared  bool // accepts several parts at an exclusive slot
+	parts      map[string]*mount
+	ordered    []*mount // first appearance order for reproducible conflict reporting
+	slots      map[mountSlot]*mount
+	shared     bool // accepts several parts at an exclusive slot
+	stored     []string
+	meterSides map[string]string
 }
 
 func (g *mountGraph) apply(change Change, t *Timeline) error {
@@ -273,6 +286,7 @@ func (g *mountGraph) apply(change Change, t *Timeline) error {
 			g.parts[m.PartID] = p
 			g.ordered = append(g.ordered, p)
 		}
+		g.noteCrankMove(p.move, m)
 		p.replace(m, change, t)
 	}
 
@@ -289,6 +303,50 @@ func (g *mountGraph) apply(change Change, t *Timeline) error {
 		p.recordEffective(change.At, t)
 	}
 	return nil
+}
+
+func (g *mountGraph) noteCrankMove(old, m Move) {
+	if m.CrankStorage {
+		g.stored = append(g.stored, m.PartID)
+	}
+	if old.armPosition != m.armPosition {
+		if g.meterSides == nil {
+			g.meterSides = map[string]string{}
+		}
+		if _, seen := g.meterSides[m.PartID]; !seen {
+			g.meterSides[m.PartID] = old.armPosition
+		}
+	}
+}
+
+// A transfer may be recorded after its old holder was put away at the
+// very same instant. Only attachments that stayed on that holder share
+// its storage stop. Compare meter sides across the whole instant too.
+func (g *mountGraph) finishCranks(at time.Time, t *Timeline) {
+	for id, before := range g.meterSides {
+		if p := g.parts[id]; before != p.move.armPosition {
+			t.recordBoundary(id, at, interruptMount)
+			// A local slot on the crankset can spell the same as the arm side.
+			p.recordEffective(at, t)
+		}
+	}
+	clear(g.meterSides)
+	if len(g.stored) == 0 {
+		return
+	}
+	children := map[string][]string{}
+	for _, p := range g.ordered {
+		if parent := p.move.ParentID; parent != "" && t.Direct[p.direct].Start.Before(at) {
+			children[parent] = append(children[parent], p.move.PartID)
+		}
+	}
+	for i := 0; i < len(g.stored); i++ {
+		id := g.stored[i]
+		g.stored = append(g.stored, children[id]...)
+		delete(children, id)
+		t.recordBoundary(id, at, interruptMount)
+	}
+	g.stored = g.stored[:0]
 }
 
 // involved lists what brought the parts to their places that a change cannot
@@ -337,6 +395,7 @@ func (p *mount) replace(m Move, change Change, t *Timeline) {
 	if p.direct >= 0 {
 		t.Direct[p.direct].End = change.At
 		t.Direct[p.direct].EndOrder = change.Order
+		t.Direct[p.direct].stored = m.CrankStorage
 		p.direct = -1
 	}
 	if m.GearID != "" || m.ParentID != "" {
@@ -352,13 +411,13 @@ func (p *mount) replace(m Move, change Change, t *Timeline) {
 func (p *mount) recordEffective(at time.Time, t *Timeline) {
 	// A custom name or projection can happen to spell a standard side.
 	// Keep it on the direct attachment, but never count it as evidence.
-	position := p.move.BikePosition
+	position := cmp.Or(p.move.BikePosition, p.move.armPosition)
 	if position == "" && (!p.move.shifter || BikeSide(p.position) == "") {
 		position = p.position
 	}
 	if p.effective >= 0 {
 		open := &t.Effective[p.effective]
-		if open.GearID == p.gear && open.Position == position {
+		if open.GearID == p.gear && open.Position == position && (open.Start.Equal(at) || t.boundaries[partInstant{p.move.PartID, at}] != interruptMount) {
 			return
 		}
 		open.End = at
@@ -374,6 +433,8 @@ func (p *mount) recordEffective(at time.Time, t *Timeline) {
 
 func (m Move) validate() error {
 	switch {
+	case m.CrankStorage && m.PositionReason != "storage":
+		return fmt.Errorf("crank storage requires a removal")
 	case !m.validBikePosition():
 		return fmt.Errorf("invalid bike position or mounting reason")
 	case m.PartID == "":

@@ -270,11 +270,16 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, 
 		// Exclusivity is never taken from the request.
 		normalized := m
 		normalized.shifter = IsBikeShifter(r.registry, part)
+		// A meter follows the arm for usage only, never for slot occupancy.
+		normalized.armPosition = ""
+		if side := r.mounts[m.ParentID].BikePosition; IsBikeArmPosition(side) && IsPowerMeter(r.registry, part) {
+			normalized.armPosition = side
+		}
 		normalized.Exclusive = parent.holdsOne(part, m.Slot)
 		normalized.Positions, normalized.names = pos.positions, pos.names
 		if i, ok := moved[id]; ok {
 			c.Moves[i] = normalized
-		} else if m.shifter != normalized.shifter || m.Exclusive != normalized.Exclusive || !maps.Equal(m.Positions, normalized.Positions) || !maps.Equal(m.names, normalized.names) {
+		} else if m.armPosition != normalized.armPosition || m.shifter != normalized.shifter || m.Exclusive != normalized.Exclusive || !maps.Equal(m.Positions, normalized.Positions) || !maps.Equal(m.names, normalized.names) {
 			c.Moves = append(c.Moves, normalized)
 		}
 		r.mounts[id] = normalized

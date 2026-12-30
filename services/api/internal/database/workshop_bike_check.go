@@ -12,7 +12,7 @@ func (b *bikePlan) correctSides() bool {
 	for i, e := range b.effects {
 		at := b.ops[i].At
 		for j, m := range e.Moves {
-			side := workshop.BikeSide(m.BikePosition)
+			side := workshop.PartSide(m.BikePosition)
 			if side == "" || m.CorrectSide {
 				continue
 			}
@@ -73,10 +73,10 @@ func (b *bikePlan) checkRecordedPositions() {
 func (b *bikePlan) checkPosition(d workshop.DirectSpan, at time.Time) {
 	def := b.after.DefinitionAt(workshopPart(d.PartID), at)
 	family := workshop.BikePart(b.registry, def)
-	// A remote has no pre-position history. A retype or restore must
+	// A remote or crank arm has no pre-position history. A retype or restore must
 	// not introduce an attachment with an unspecified side.
 	if d.BikePosition == "" {
-		if family == workshop.BikeRemote {
+		if family == workshop.BikeRemote || family == workshop.BikeArm {
 			b.ask(bikeQuestion("bikePlace", at, d, "", ""))
 		}
 		return
@@ -88,7 +88,7 @@ func (b *bikePlan) checkPosition(d workshop.DirectSpan, at time.Time) {
 			return
 		}
 	}
-	side := workshop.BikeSide(d.BikePosition)
+	side := workshop.PartSide(d.BikePosition)
 	if family == "" || family != workshop.BikePositionFamily(d.BikePosition) {
 		b.ask(bikeQuestion("bikePlace", at, d, "", ""))
 	} else if side != "" {

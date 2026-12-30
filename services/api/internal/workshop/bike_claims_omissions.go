@@ -77,8 +77,13 @@ func (p Projection) NewBikeOmissions(r catalog.Registry, before Projection) []Bi
 	origins := p.bikeOrigins()
 	for _, d := range p.Timeline.Direct {
 		legacy := d.BikePosition == "" || d.ContinuesMount()
-		if legacy && (before.Definitions == nil || BikePart(r, p.DefinitionAt(Target{PartTarget, d.PartID}, d.Start)) == "") {
-			continue
+		if legacy {
+			// A power meter does not claim a bike position of its own.
+			// A new mount must still respect the outer template. Preserve
+			// existing exclusions on pre-position cranksets during restore.
+			if !p.checkUndatedSlot(r, d, before.Definitions == nil) {
+				continue
+			}
 		}
 		for carrier, w := range p.bikeOmissions(d) {
 			var covered []Window
@@ -91,4 +96,11 @@ func (p Projection) NewBikeOmissions(r catalog.Registry, before Projection) []Bi
 		}
 	}
 	return out
+}
+
+func (p Projection) checkUndatedSlot(r catalog.Registry, d DirectSpan, restoring bool) bool {
+	if restoring {
+		return p.meterOnArm(r, d, d.Start)
+	}
+	return BikePart(r, p.DefinitionAt(Target{PartTarget, d.PartID}, d.Start)) != "" || p.crankMeter(r, d, d.Start)
 }
