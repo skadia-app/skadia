@@ -1,10 +1,10 @@
 import { render as renderForm, screen, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactElement } from 'react'
+import { createRef, type ReactElement } from 'react'
 import '@testing-library/jest-dom'
 import { describe, expect, it, vi } from 'vitest'
 
-import GearForm from './GearForm'
+import GearForm, { type GearFormDraft } from './GearForm'
 import type { Gear, GearComponent } from '@/api/types'
 import { gearSchemaQueryKey, getActiveSchema, type EffectiveGearSchema } from '@/lib/gearSchema'
 import { authSession } from '@/lib/authSession'
@@ -19,6 +19,74 @@ function render(form: ReactElement, schema?: EffectiveGearSchema) {
 }
 
 describe('GearForm', () => {
+  it('continues edited entries from a draft without resetting them to stored equipment', () => {
+    const gear = gearFixture({ type: 'bike.road', weight_g: 9000 })
+    const draftRef = createRef<GearFormDraft>()
+    const onSave = vi.fn()
+    const first = render(<GearForm gear={gear} draftRef={draftRef} onSave={onSave} onCancel={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: ' Continued bike ' } })
+    fireEvent.change(screen.getByLabelText('Marke'), { target: { value: ' Example ' } })
+    fireEvent.change(screen.getByLabelText('Modell'), { target: { value: ' R1 ' } })
+    fireEvent.change(screen.getByLabelText('Kaufdatum'), { target: { value: '2025-03-04' } })
+    fireEvent.change(screen.getByLabelText('Notizen'), { target: { value: ' Continued notes ' } })
+    fireEvent.change(document.getElementById('gear-weight')!, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'E-Antrieb' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Standard-Sportart hinzufügen' }))
+    fireEvent.change(screen.getByLabelText('Standard-Sportart 1'), { target: { value: 'cycling:mountain' } })
+    const draft = draftRef.current!
+    first.unmount()
+
+    render(<GearForm gear={gear} draft={draft} onSave={onSave} onCancel={() => {}} />)
+    expect(screen.getByLabelText('Name *')).toHaveValue(' Continued bike ')
+    expect(screen.getByLabelText('Standard-Sportart 1')).toHaveValue('cycling:mountain')
+    expect(screen.getByRole('checkbox', { name: 'E-Antrieb' })).toBeChecked()
+    expect(document.getElementById('gear-weight')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: 'Continued bike',
+        brand: 'Example',
+        model: 'R1',
+        purchased_at: '2025-03-04',
+        notes: 'Continued notes',
+        weight_g: null,
+        modifiers: { is_electric: true },
+        applicable_sport_predicates: [{ sport_type: 'cycling', sub_type: 'mountain' }],
+      }),
+    )
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('type')
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('components')
+  })
+
+  it('keeps stored extra attributes while clearing split wheels after leaving mullet mode', () => {
+    const onSave = vi.fn()
+    render(
+      <GearForm
+        gear={gearFixture({
+          attributes: {
+            'bike.wheel_size': 'mullet',
+            'bike.wheel_size_front': '29',
+            'bike.wheel_size_rear': '27_5',
+            'legacy.setting': 'kept',
+            'bike.modifier': 'ebike',
+          },
+        })}
+        onSave={onSave}
+        onCancel={() => {}}
+      />,
+    )
+    const wheel = document.getElementById('gear-attr-bike.wheel_size')!
+    fireEvent.focus(wheel)
+    fireEvent.click(screen.getByRole('option', { name: '29 Zoll' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        attributes: { 'bike.wheel_size': '29', 'legacy.setting': 'kept' },
+        modifiers: { is_electric: true },
+      }),
+    )
+  })
+
   it('hides custom subtype input until a type is selected in scoped create forms', () => {
     render(<GearForm categoryScope="diving" onSave={vi.fn()} onCancel={() => {}} />)
 
