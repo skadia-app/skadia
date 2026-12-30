@@ -1,3 +1,5 @@
+import type { BikeChoice } from '../editor/bikePositions'
+import type { TransferResult } from './transfer'
 import type {
   WorkshopIdentityInput,
   WorkshopOperation,
@@ -64,6 +66,10 @@ export interface PickSlot {
   kept?: Partial<Record<NonNullable<PickSlot['mode']>, PickSlot>>
 }
 
+export function hasNestedChoice(picks: Picks, id: string) {
+  return Object.keys(picks).some(key => key.startsWith(id + '/') && picks[key].mode !== 'skip')
+}
+
 /**
  * Another choice for a position; what was entered under the earlier one stays for a return to it. What happens to
  * the part mounted there does not depend on the choice.
@@ -80,4 +86,70 @@ export interface Application extends Context {
   rootType?: string
   /** The target was just created without parts, so its positions start as for new equipment. */
   fresh?: boolean
+}
+
+export type ErrorCode =
+  | 'chooseSide'
+  | 'time'
+  | 'target'
+  | 'name'
+  | 'orphan'
+  | 'occupied'
+  | 'part'
+  | 'excluded'
+  | 'cycle'
+  | 'defaults'
+  | 'history'
+  | 'volume'
+  | 'fill'
+  | 'store'
+  | 'missing'
+  | 'speed'
+  | 'multiple'
+  | 'open'
+/** Something that keeps the template from being applied, with the positions it is about. */
+export interface PlanProblem {
+  code: ErrorCode
+  nodes: string[]
+}
+export interface Node {
+  id: string
+  /** The position; inside an assembly the side it takes on the equipment, e.g. the front tire. */
+  title: string
+  /** The title with the assembly holding the position, which tells it from the same place on the equipment. */
+  label: string
+  depth: number
+  slot?: Slot
+  additional?: boolean
+  bike?: BikeChoice
+  template?: Template
+  pick: PickSlot
+  mode: NonNullable<PickSlot['mode']>
+  available: 'offered' | 'optional' | 'excluded'
+  /** A setting the position depends on is still open, so nothing says yet that a part belongs here. */
+  awaitsSetting: boolean
+  occupant?: WorkshopRow
+  /** A shared device position keeps all its occupants when another one is added. */
+  sharing: WorkshopRow[]
+  /**
+   * Parts mounted on the same owner without a position whose type fits this empty position: one of them may
+   * already be here, so the position is not shown as empty. It stays open until the part is placed.
+   */
+  unplaced: WorkshopRow[]
+  /** Parts mounted on equipment through one of its assemblies at this position, e.g. a tyre on its wheel. */
+  nested: WorkshopRow[]
+  existing?: WorkshopRow
+  candidates: WorkshopRow[]
+  identity?: WorkshopIdentityInput
+  target?: WorkshopRef
+  transfer?: TransferResult
+  fill: boolean
+  /** The position of the equipment that this one inside an assembly takes, e.g. the front tire of the front wheel. */
+  covers?: string
+  /** The position inside a chosen assembly that stands for this one, so that a place is offered only once. */
+  within?: Node
+  /** Whether this position inside an assembly stands for the direct one it covers. */
+  standsIn?: boolean
+  needsClosure?: boolean
+  parent?: Node
 }
