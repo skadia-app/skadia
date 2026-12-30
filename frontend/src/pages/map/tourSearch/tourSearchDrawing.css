@@ -27,3 +27,15 @@
     display: none;
   }
 }
+
+/* Keep the editor mounted while a pinned passage uses its space. Its map
+   overlay is a portal. Starting a drag brings the editing tools back. */
+[data-passage-sheet] .search-toolbar {
+  max-height: 50%;
+}
+[data-passage-sheet] .search-toolbar > div {
+  padding-block: 0.25rem;
+}
+[data-passage-sheet]:has([data-inline-preview]) [data-search-editor] {
+  display: none;
+}

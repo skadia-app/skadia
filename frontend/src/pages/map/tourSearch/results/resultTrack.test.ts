@@ -25,6 +25,18 @@ it('reserves the occupied side or bottom, including a wide preview, and delegate
   expect(panelPadding(map, sheet, element(20, 550, 1200, 290), true)).toEqual(sheetOnly)
   const tight = panelPadding(map, sheet, element(20, 45, 1200, 455), true)
   expect(tight.bottom).toBe(752)
+  const root = document.createElement('div')
+  root.className = 'maplibregl-map'
+  const controls = element(30, 50, 42, 100)
+  controls.className = 'maplibregl-ctrl-top-left'
+  const pickers = document.createElement('div')
+  pickers.dataset.tourSearch = 'true'
+  pickers.append(element(40, 780, 160, 32))
+  root.append(canvas, controls, side, pickers)
+  const section = panelPadding(map, side, null, false, true)
+  expect(section.left).toBe(100)
+  expect(section.right).toBe(408)
+  expect(section.bottom).toBe(96)
   const zoom = vi.fn()
   zoomToResult(map, [179, 2, 181, 4], padding, zoom)
   expect(zoom).toHaveBeenCalledWith([-181, 2, -179, 4], padding)

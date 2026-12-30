@@ -65,3 +65,5 @@
 - Recherche de sorties — outing = sortie, match = correspondance, moving time = temps en mouvement, elapsed time = temps écoulé. find trips = Trouver des sorties, map view = Vue, circle = Cercle, rectangle = Rectangle, show search area = Voir la zone.
 - Area-search map requirements — carte plane (Mercator), relief 3D.
 - Recherche de sorties — intermediate point = point intermédiaire, radius = rayon, control circle = cercle de contrôle.
+- Recherche de sorties — passage = passage, between A and B = Entre A et B, show section = Voir le tronçon.
+- Saved checkpoint course = Parcours à checkpoints enregistré.

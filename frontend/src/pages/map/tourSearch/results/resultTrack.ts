@@ -48,25 +48,50 @@ export function highlightTrack(map: MapLibreMap, geometry: GeoJSON.MultiLineStri
   }
 }
 
+// Navigation controls belong to the map, while the layer and view pickers
+// are siblings of the search panel. Read their current, visible footprint.
+function controlInsets(canvas: HTMLElement, panel: HTMLElement, bounds: DOMRect) {
+  const navigation = canvas.closest('.maplibregl-map')?.querySelector('.maplibregl-ctrl-top-left')
+  const left = navigation ? Math.max(0, navigation.getBoundingClientRect().right - bounds.left) : 0
+  let bottom = 0
+  const pickers = panel.parentElement?.querySelectorAll<HTMLElement>('[data-tour-search="true"] > *')
+  for (const picker of pickers ?? []) {
+    const rect = picker.getBoundingClientRect()
+    if (!rect.height || rect.top < bounds.top + bounds.height / 2 || getComputedStyle(picker).visibility === 'hidden')
+      continue
+    bottom = Math.max(bottom, bounds.bottom - rect.top)
+  }
+  return { left, bottom }
+}
+
+// Leave a positive camera viewport even when a temporary preview and a
+// sheet together cover almost all of the map.
+function axisPadding(size: number, start: number, end: number, margin: number) {
+  const gap = Math.min(margin, size / 10)
+  const before = Math.min(size / 3, start + gap)
+  return [before, Math.min(size - before - gap, Math.max(0, end) + gap)]
+}
+
 export function panelPadding(
   map: MapLibreMap,
   panel: HTMLElement,
   preview: HTMLElement | null,
-  narrow: boolean,
+  bottomSheet: boolean,
+  passages = false,
 ): PaddingOptions {
-  const canvas = map.getCanvas().getBoundingClientRect()
+  const canvas = map.getCanvas()
+  const bounds = canvas.getBoundingClientRect()
   const box = panel.getBoundingClientRect()
   const card = preview && !preview.hidden ? preview.getBoundingClientRect() : null
   const occupied = card?.width && card.height ? card : box
-  const leftEdge = Math.min(box.left, occupied.left)
-  const topEdge = Math.min(box.top, occupied.top)
-  const gap = Math.min(24, canvas.width / 10, canvas.height / 10)
-  return {
-    left: gap,
-    top: gap,
-    right: narrow ? gap : Math.min(canvas.width - 2 * gap, Math.max(gap, canvas.right - leftEdge + gap)),
-    bottom: narrow ? Math.min(canvas.height - 2 * gap, Math.max(gap, canvas.bottom - topEdge + gap)) : gap,
-  }
+  const controls = controlInsets(canvas, panel, bounds)
+  const coveredRight = bottomSheet ? 0 : bounds.right - Math.min(box.left, occupied.left)
+  const coveredBottom = bottomSheet ? bounds.bottom - Math.min(box.top, occupied.top) : controls.bottom
+  // A passage also has labels above its points. Allow for the small offset
+  // between the measured crossing and the corresponding control center.
+  const [left, right] = axisPadding(bounds.width, controls.left, coveredRight, passages ? 48 : 24)
+  const [top, bottom] = axisPadding(bounds.height, 0, coveredBottom, passages ? 36 : 24)
+  return { left, top, right, bottom }
 }
 
 export type ZoomToResult = (bounds: MapArea, padding: PaddingOptions) => void

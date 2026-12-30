@@ -65,3 +65,5 @@
 - Trip search — outing = trip, match, moving time, elapsed time. find trips = Find trips, map view = Map view, circle = Circle, rectangle = Rectangle, show search area = Show search area.
 - Area-search map requirements — flat map (Mercator), 3D terrain.
 - Trip search — intermediate point, radius, control circle.
+- Trip search — passage, Between A and B, Show section.
+- Saved checkpoint course.

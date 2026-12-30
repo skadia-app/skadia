@@ -65,3 +65,5 @@
 - Tourensuche — outing = Tour, match = Treffer, moving time = Bewegungszeit, elapsed time = verstrichene Zeit. find trips = Touren finden, map view = Ausschnitt, circle = Kreis, rectangle = Rechteck, show search area = Zum Suchgebiet.
 - Area-search map requirements — flache Karte (Mercator), 3D-Gelände.
 - Tourensuche — intermediate point = Zwischenpunkt, radius = Radius, control circle = Kontrollkreis.
+- Tourensuche — passage = Durchfahrt, between A and B = Zwischen A und B, show section = Abschnitt zeigen.
+- Saved checkpoint course = Gespeicherter Checkpoint-Kurs.

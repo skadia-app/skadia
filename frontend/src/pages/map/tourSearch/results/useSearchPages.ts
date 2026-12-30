@@ -14,6 +14,18 @@ export interface ResultPosition {
 }
 
 type Direction = 'before' | 'after'
+
+export function searchFailure(cause: unknown) {
+  if (cause instanceof ApiError) {
+    if (cause.status === 422 && cause.json?.code === 'map_passages_limit') return 'limit'
+    if (cause.status === 504 && cause.json?.code === 'map_passages_timeout') return 'timeout'
+  }
+  return 'error'
+}
+
+export type SearchFailure = ReturnType<typeof searchFailure>
+type PageError = { direction: 'initial' | Direction; reason: SearchFailure }
+
 interface Window {
   page: MapSearchPage
   selected: MapSearchItem | null
@@ -60,7 +72,7 @@ async function adjacentWindow(search: MapSearch, page: MapSearchPage, direction:
 export function useSearchPages(search: MapSearch, position: RefObject<ResultPosition>, onChanged: () => void) {
   const [result, setResult] = useState<Window | null>(null)
   const [loading, setLoading] = useState<Direction | null>(null)
-  const [error, setError] = useState<'initial' | Direction | null>(null)
+  const [error, setError] = useState<PageError | null>(null)
   const controller = useRef<AbortController | null>(null)
   useLayoutEffect(() => {
     const request = new AbortController()
@@ -73,8 +85,8 @@ export function useSearchPages(search: MapSearch, position: RefObject<ResultPosi
       .then(data => {
         if (!request.signal.aborted) setResult(data)
       })
-      .catch(() => {
-        if (!request.signal.aborted) setError('initial')
+      .catch(cause => {
+        if (!request.signal.aborted) setError({ direction: 'initial', reason: searchFailure(cause) })
       })
     return () => request.abort()
   }, [search, position])
@@ -90,7 +102,7 @@ export function useSearchPages(search: MapSearch, position: RefObject<ResultPosi
     } catch (cause) {
       if (signal.aborted) return
       if (isConflict(cause)) return onChanged()
-      setError(direction)
+      setError({ direction, reason: searchFailure(cause) })
     }
     setLoading(null)
   }

@@ -1,4 +1,13 @@
-import { memo, useMemo, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { MapSearch, MapSearchItem, MapSearchPage } from '@/api/mapSearch'
@@ -7,7 +16,14 @@ import { Spinner } from '@/components/ui/Spinner'
 import { defaultSportColor } from '@/lib/sportColors'
 import { isKeyboardActivation } from '../activation'
 import { ResultPreview } from './ResultPreview'
-import { EmptyResults, Incomplete, MatchSport, ResultProgress, ResultSummary } from './ResultSummary'
+import {
+  EmptyResults,
+  Incomplete,
+  MatchSport,
+  PassageMeasurements,
+  ResultProgress,
+  ResultSummary,
+} from './ResultSummary'
 import type { ResultView } from './TourSearchResults'
 import { readAnchor, restoreAnchor, outingRow } from './listPosition'
 import { zoomToResult } from './resultTrack'
@@ -16,7 +32,7 @@ import type { ResultPosition, useSearchPages } from './useSearchPages'
 interface Props extends Pick<ReturnType<typeof useSearchPages>, 'load' | 'loading' | 'error'> {
   view: ResultView
   search: MapSearch
-  position: RefObject<ResultPosition>
+  position: RefObject<ResultPosition & { rechecking?: string }>
   page: MapSearchPage
   selected: MapSearchItem | null
   reload: () => void
@@ -24,13 +40,15 @@ interface Props extends Pick<ReturnType<typeof useSearchPages>, 'load' | 'loadin
 
 function LoadPage({
   direction,
+  passages,
   load,
   loading,
   error,
-}: Pick<Props, 'load' | 'loading' | 'error'> & { direction: 'before' | 'after' }) {
+}: Pick<Props, 'load' | 'loading' | 'error'> & { direction: 'before' | 'after'; passages: boolean }) {
   const { t } = useTranslation()
   const Icon = direction === 'before' ? ChevronUp : ChevronDown
-  if (error === direction) return <ResultProgress retry={() => load(direction)} />
+  if (error?.direction === direction)
+    return <ResultProgress reason={error.reason} passages={passages} retry={() => load(direction)} />
   return (
     <button
       type="button"
@@ -39,7 +57,11 @@ function LoadPage({
       className="w-full flex items-center justify-center gap-1 py-2.5 text-xs font-medium text-accent-DEFAULT cursor-pointer disabled:opacity-50 hover:bg-accent-DEFAULT/10 focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
     >
       {loading === direction ? <Spinner /> : <Icon className="size-4" />}
-      {direction === 'before' ? t('map.tourSearch.results.newer') : t('map.tourSearch.results.older')}
+      {passages
+        ? t(direction === 'before' ? 'map.tourSearch.passages.previous' : 'map.tourSearch.passages.next')
+        : direction === 'before'
+          ? t('map.tourSearch.results.newer')
+          : t('map.tourSearch.results.older')}
     </button>
   )
 }
@@ -71,6 +93,7 @@ const ResultRow = memo(function ResultRow({
       data-outing={item.id}
       item={item}
       color={color}
+      measurements={'duration_s' in item ? <PassageMeasurements item={item} /> : undefined}
       subtitle={<MatchSport item={item} />}
       pinned={pinned}
       hovered={hovered}
@@ -85,20 +108,36 @@ const ResultRow = memo(function ResultRow({
   )
 })
 
+// Wait for the pointer or focus to settle before measuring a passage.
+// An explicit pin bypasses this delay and cancels both pending previews.
+function useTemporaryRow(passages: boolean) {
+  const [row, setRow] = useState<MapSearchItem | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const cancel = useCallback(() => window.clearTimeout(timer.current), [])
+  useLayoutEffect(() => cancel, [cancel])
+  const show = useCallback(
+    (item: MapSearchItem | null, grace = 0) => {
+      cancel()
+      const delay = item && passages ? 150 : grace
+      if (item && delay) setRow(null)
+      if (delay) timer.current = window.setTimeout(() => setRow(item), delay)
+      else setRow(item)
+    },
+    [cancel, passages],
+  )
+  return [row, show, cancel] as const
+}
+
 export function ResultsList({ view, search, position, page, selected, reload, ...paging }: Props) {
   const { narrow, collapsed, preview, dismiss, map, styleVersion, getSportColor = defaultSportColor } = view
+  const passages = search.mode === 'passages'
   const list = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(selected)
-  const [hover, setHover] = useState<MapSearchItem | null>(null)
-  const [focused, setFocused] = useState<MapSearchItem | null>(null)
+  const [hover, setHover, keepHover] = useTemporaryRow(passages)
+  const [focused, setFocused] = useTemporaryRow(passages)
   const active = hover ?? focused ?? pinned
   const inline = narrow && !!pinned
   const restoringFocus = useRef<string | null>(null)
-  const hoverTimer = useRef<number | undefined>(undefined)
-  function keepHover() {
-    window.clearTimeout(hoverTimer.current)
-  }
-  useLayoutEffect(() => () => window.clearTimeout(hoverTimer.current), [])
   const focusPreview = useRef(false)
 
   function anchor() {
@@ -106,14 +145,14 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
   }
 
   useLayoutEffect(() => {
-    // Restore after the anchored page arrives and after prepending newer rows.
+    // Keep the anchor as pages arrive or the inline preview resizes the list.
     const element = list.current
     if (!element || collapsed) return
     const saved = position.current.anchor
     const found = page.items.some(item => item.id === saved?.id)
     restoreAnchor(element, found ? saved : null)
     position.current.anchor = readAnchor(element) ?? (found ? saved : null)
-  }, [page.offset, page.next_offset, collapsed, position])
+  }, [page.offset, page.next_offset, collapsed, inline, position])
 
   useLayoutEffect(() => {
     position.current.selectedId = pinned?.id ?? null
@@ -126,12 +165,10 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
   const actions = useMemo<RowActions>(
     () => ({
       hover(item) {
-        window.clearTimeout(hoverTimer.current)
         setHover(item)
       },
       leave() {
-        window.clearTimeout(hoverTimer.current)
-        hoverTimer.current = window.setTimeout(() => setHover(null), 100)
+        setHover(null, 100)
       },
       focus(item) {
         if (restoringFocus.current) return
@@ -143,6 +180,7 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
       },
       pin(item, keyboard) {
         position.current.anchor = anchor()
+        position.current.rechecking = undefined
         setFocused(null)
         setHover(null)
         focusPreview.current = keyboard || narrow
@@ -150,7 +188,7 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
         if (pinned === item && focusPreview.current) preview.current?.focus({ preventScroll: true })
       },
     }),
-    [position, preview, narrow, pinned],
+    [position, preview, narrow, pinned, setHover, setFocused],
   )
 
   useLayoutEffect(() => {
@@ -175,8 +213,14 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
   }
   useImperativeHandle(dismiss, () => close)
 
-  function unavailable(id: string) {
-    if (position.current.selectedId === id) position.current.selectedId = null
+  function revalidate(id: string) {
+    const saved = position.current
+    if (saved.selectedId === id) {
+      // Re-read the pinned row once. A second conflict must not start a
+      // list/detail loop, even if the server still lists the same passage.
+      if (passages && saved.rechecking !== id) saved.rechecking = id
+      else saved.selectedId = null
+    }
     reload()
   }
 
@@ -192,13 +236,13 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
           position.current.anchor = anchor()
         }}
       >
-        {page.incomplete && <Incomplete />}
+        {page.incomplete && <Incomplete passages={passages} />}
         {page.total === 0 ? (
-          <EmptyResults />
+          <EmptyResults passages={passages} />
         ) : (
           <>
             <ResultSummary page={page} />
-            {page.offset > 0 && <LoadPage {...paging} direction="before" />}
+            {page.offset > 0 && <LoadPage passages={passages} {...paging} direction="before" />}
             <div data-outings className="divide-y divide-neutral-100 dark:divide-neutral-800">
               {page.items.map(item => (
                 <ResultRow
@@ -211,13 +255,14 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
                 />
               ))}
             </div>
-            {page.next_offset != null && <LoadPage {...paging} direction="after" />}
+            {page.next_offset != null && <LoadPage passages={passages} {...paging} direction="after" />}
           </>
         )}
       </div>
       {active && (
         <div
           ref={preview}
+          data-inline-preview={inline ? '' : undefined}
           tabIndex={-1}
           hidden={collapsed}
           className={
@@ -235,15 +280,23 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
         >
           <div className="rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
             <ResultPreview
-              key={active.id}
+              key={'outing_id' in active ? [active.id, active.outing_id, active.passage_revision].join(':') : active.id}
               item={active}
               search={search}
               map={map}
               styleVersion={styleVersion}
               getSportColor={getSportColor}
-              onMissing={() => unavailable(active.id)}
+              onChanged={() => revalidate(active.id)}
+              onVerified={() => {
+                if (position.current.rechecking === active.id) position.current.rechecking = undefined
+              }}
               onClose={close}
-              onOpen={() => view.open(active.id, { selectedId: pinned?.id ?? null, anchor: anchor() })}
+              onOpen={() =>
+                view.open('outing_id' in active ? active.outing_id : active.id, {
+                  selectedId: pinned?.id ?? null,
+                  anchor: anchor(),
+                })
+              }
               onZoom={bounds => {
                 const padding = view.padding()
                 if (map && padding) zoomToResult(map, bounds, padding, view.onZoom)
