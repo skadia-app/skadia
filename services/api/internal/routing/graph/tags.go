@@ -41,8 +41,9 @@ type RawTags struct {
 	BicycleRoad     bool
 }
 
-// RawEnrichment holds computed enrichment values from PostGIS (not raw OSM tags).
-// Zero values represent NULL/unknown.
+// RawEnrichment holds the values of a way that are not raw OSM tags: its
+// landscape values, sampled from the coverage reader, and its route
+// membership from the database. Zero values represent unknown.
 type RawEnrichment struct {
 	ForestPct         int
 	NoiseScore        int

@@ -257,6 +257,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.
 - The standalone OSM import script has been removed. Use the map data import in the administration area to update regions.
 - `GET` and `PUT /api/v1/chat/preferences` are gone. `GET` and `PUT /api/v1/agent/accesses/assistant` replace them. Account exports contain `agent_accesses.json` instead of `chat_user_preferences.json`; an import still reads the old file, but only for an account without saved assistant rights.
 - The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.

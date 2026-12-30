@@ -142,8 +142,7 @@ func isStrictOneway(highway string, tags *RawTags) bool {
 // Edges are written to a temp file by StreamTopology, then read back by
 // BuildCSRFromFile in two passes (degree counting + CSR placement).
 // If bbox is non-nil, only ways intersecting the bounding box are included.
-// If coverageReader is non-nil, enrichment values are sampled from coverage
-// grids instead of SQL columns (Phase 2, eliminates DB roundtrip).
+// Landscape values are sampled from coverageReader; without one they stay zero.
 func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 	bbox *[4]float64, demReader dem.Reader,
 	coverageReader CoverageReader,
@@ -291,51 +290,12 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 	return g, nil
 }
 
-// waysQueryBase is the SQL for loading routing-eligible ways from PostGIS,
-// without the ORDER BY clause — allows injecting additional WHERE filters.
-// Includes all enrichment columns (used when coverageReader == nil).
-// W6: No DISTINCT ON — osm_id is unique (Migration 000195).
-const waysQueryBase = `
-	SELECT
-		osm_id,
-		ST_AsBinary(geom) AS geom_wkb,
-		highway,
-		COALESCE(surface, ''), COALESCE(tracktype, ''), COALESCE(smoothness, ''),
-		COALESCE(sac_scale, ''), COALESCE(mtb_scale, ''),
-		COALESCE(access, ''), COALESCE(foot, ''), COALESCE(bicycle, ''), COALESCE(horse, ''),
-		COALESCE(cycleway, ''), COALESCE(cycleway_left, ''), COALESCE(cycleway_right, ''), COALESCE(cycleway_both, ''),
-		COALESCE(maxspeed, ''), COALESCE(lanes, 0),
-		COALESCE(oneway, false), COALESCE(oneway_bicycle, false),
-		COALESCE(oneway_reverse, false),
-		COALESCE(bridge, false), COALESCE(tunnel, false),
-		COALESCE(ford, false), COALESCE(lit, false),
-		COALESCE(segregated, false), COALESCE(bicycle_road, false),
-		COALESCE(forest_pct, 0),
-		COALESCE(noise_score, 0),
-		COALESCE(traffic_class, 0),
-		COALESCE(protected_area, 0),
-		COALESCE(is_cycleroute, false),
-		COALESCE(is_hikeroute, false),
-		COALESCE(cycleroute_network, ''),
-		COALESCE(hikeroute_network, ''),
-		COALESCE(landuse_class, 0),
-		COALESCE(mtb_scale_uphill, ''),
-		COALESCE(via_ferrata_scale, ''),
-		COALESCE(trail_visibility, ''),
-		COALESCE(width, ''),
-		COALESCE(incline, ''),
-		COALESCE(sidewalk, ''),
-		COALESCE(urbanization, 0),
-		COALESCE(river_proximity, 0)
-	FROM osm_ways
-	WHERE highway != 'construction'`
-
-// waysQueryBaseMinimal is like waysQueryBase but omits the 7 enrichment columns
-// (forest_pct, noise_score, traffic_class, protected_area, landuse_class,
-// urbanization, river_proximity) that are overwritten by coverageReader anyway.
-// W5: used in pass 2 when coverageReader != nil to skip JSONB/int column decompression.
-// W6: No DISTINCT ON — osm_id is unique (Migration 000195).
-const waysQueryBaseMinimal = `
+// waysQuery loads the routing-eligible ways from PostGIS: OSM tags and route
+// membership. Landscape values (forest, noise, traffic, protected areas, land
+// use, urbanization, river proximity) are not stored per way; they come from
+// the coverage reader.
+// No ORDER BY or DISTINCT ON: osm_id is unique (migration 000195).
+const waysQuery = `
 	SELECT
 		osm_id,
 		ST_AsBinary(geom) AS geom_wkb,
@@ -363,10 +323,6 @@ const waysQueryBaseMinimal = `
 	FROM osm_ways
 	WHERE highway != 'construction'`
 
-// waysQuery is the full SQL (used by LoadWays).
-// W6: No ORDER BY needed — osm_id is unique (Migration 000195), no DISTINCT ON.
-const waysQuery = waysQueryBase
-
 // StreamTopology streams ways from PostGIS in two passes and builds a compact
 // topology with transfer-node elimination (TNE).
 //
@@ -374,8 +330,7 @@ const waysQuery = waysQueryBase
 // (endpoints, intersections). Pass 2: full query with tags, immediately encoded
 // to uint64 — no string copies in CompactEdge (36 bytes vs ~300 bytes).
 // Intermediate vertices become edge geometry instead of graph nodes.
-// If coverageReader is non-nil, enrichment values are sampled from grids
-// instead of SQL columns (Phase 2 CoverageReader integration).
+// Landscape values are sampled from coverageReader; without one they stay zero.
 func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 	edgeTmpPath string, bbox *[4]float64,
 	coverageReader CoverageReader,
@@ -491,14 +446,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		return 0, false
 	}
 
-	// W5: When coverageReader is provided, use the minimal query that omits the
-	// 7 enrichment columns immediately overwritten from grid data anyway.
-	// W6: No ORDER BY — osm_id is unique (Migration 000195), no DISTINCT ON needed.
-	pass2Base := waysQueryBase
-	if coverageReader != nil {
-		pass2Base = waysQueryBaseMinimal
-	}
-	pass2Query := pass2Base + bboxWhereClause(bbox)
+	pass2Query := waysQuery + bboxWhereClause(bbox)
 	rows2, err := pool.Query(ctx, pass2Query)
 	if err != nil {
 		return nil, fmt.Errorf("pass 2 query: %w", err)
@@ -516,51 +464,25 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		var lanes int
 		var oneway, onewayBicycle, onewayReverse, bridge, tunnel, ford, lit bool
 		var segregated, bicycleRoad bool
-		var forestPct, noiseScore, trafficClass, protectedArea int
 		var isCycleroute, isHikeroute bool
 		var cyclerouteNetwork, hikerouteNetwork string
-		var landuseClass int
-		var urbanization, riverProximity int
 		var mtbScaleUphill, viaFerrataScale, trailVisibility string
 		var width, incline, sidewalk string
 
-		var err error
-		if coverageReader != nil {
-			// Minimal scan: no forest_pct, noise_score, traffic_class,
-			// protected_area, landuse_class, urbanization, river_proximity.
-			err = rows2.Scan(
-				&osmID, &geomWKB,
-				&highway, &surface, &tracktype, &smoothness,
-				&sacScale, &mtbScale,
-				&access, &foot, &bicycle, &horse,
-				&cw, &cwLeft, &cwRight, &cwBoth,
-				&maxspeed, &lanes,
-				&oneway, &onewayBicycle, &onewayReverse, &bridge, &tunnel, &ford, &lit,
-				&segregated, &bicycleRoad,
-				&isCycleroute, &isHikeroute,
-				&cyclerouteNetwork, &hikerouteNetwork,
-				&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
-				&width, &incline, &sidewalk,
-			)
-		} else {
-			err = rows2.Scan(
-				&osmID, &geomWKB,
-				&highway, &surface, &tracktype, &smoothness,
-				&sacScale, &mtbScale,
-				&access, &foot, &bicycle, &horse,
-				&cw, &cwLeft, &cwRight, &cwBoth,
-				&maxspeed, &lanes,
-				&oneway, &onewayBicycle, &onewayReverse, &bridge, &tunnel, &ford, &lit,
-				&segregated, &bicycleRoad,
-				&forestPct, &noiseScore, &trafficClass, &protectedArea,
-				&isCycleroute, &isHikeroute,
-				&cyclerouteNetwork, &hikerouteNetwork,
-				&landuseClass,
-				&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
-				&width, &incline, &sidewalk,
-				&urbanization, &riverProximity,
-			)
-		}
+		err := rows2.Scan(
+			&osmID, &geomWKB,
+			&highway, &surface, &tracktype, &smoothness,
+			&sacScale, &mtbScale,
+			&access, &foot, &bicycle, &horse,
+			&cw, &cwLeft, &cwRight, &cwBoth,
+			&maxspeed, &lanes,
+			&oneway, &onewayBicycle, &onewayReverse, &bridge, &tunnel, &ford, &lit,
+			&segregated, &bicycleRoad,
+			&isCycleroute, &isHikeroute,
+			&cyclerouteNetwork, &hikerouteNetwork,
+			&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
+			&width, &incline, &sidewalk,
+		)
 		if err != nil {
 			rows2.Close()
 			return nil, fmt.Errorf("pass 2 scan: %w", err)
@@ -595,19 +517,12 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			continue
 		}
 
+		// Route membership comes from SQL, the landscape values from the
+		// coverage grids. Without a reader they stay zero.
 		enrichment := RawEnrichment{
-			ForestPct: forestPct, NoiseScore: noiseScore,
-			TrafficClass: trafficClass, ProtectedArea: protectedArea,
 			IsCycleroute: isCycleroute, IsHikeroute: isHikeroute,
 			CyclerouteNetwork: cyclerouteNetwork, HikerouteNetwork: hikerouteNetwork,
-			LanduseClass:   landuseClass,
-			Urbanization:   urbanization,
-			RiverProximity: riverProximity,
 		}
-
-		// Phase 2: override enrichment from coverage grids (no DB roundtrip).
-		// Route-membership (cycleroute/hikeroute) still comes from SQL.
-		// Test-only path: coverageReader==nil reads from SQL columns.
 		if coverageReader != nil {
 			ls := geo.LineStringFromLatLng(coords, func(c Coord) (lat, lng float64) {
 				return c.Lat, c.Lon
@@ -732,97 +647,6 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		NodeTags:  nodeTags,
 		NodeCount: len(nodes),
 	}, nil
-}
-
-// LoadWays queries osm_ways from PostGIS and returns RawWays.
-// Deprecated: Use StreamTopology for large datasets. This function loads
-// everything into memory and is only kept for tests with small synthetic data.
-func LoadWays(ctx context.Context, pool *pgxpool.Pool) ([]RawWay, error) {
-	rows, err := pool.Query(ctx, waysQuery)
-	if err != nil {
-		return nil, fmt.Errorf("query osm_ways: %w", err)
-	}
-	defer rows.Close()
-
-	var ways []RawWay
-	for rows.Next() {
-		var w RawWay
-		var geomWKB []byte
-		var highway, surface, tracktype, smoothness string
-		var sacScale, mtbScale string
-		var access, foot, bicycle, horse string
-		var cw, cwLeft, cwRight, cwBoth string
-		var maxspeed string
-		var lanes int
-		var oneway, onewayBicycle, onewayReverse, bridge, tunnel, ford, lit bool
-		var segregated, bicycleRoad bool
-		var forestPct, noiseScore, trafficClass, protectedArea int
-		var isCycleroute, isHikeroute bool
-		var cyclerouteNetwork, hikerouteNetwork string
-		var landuseClass int
-		var urbanization, riverProximity int
-		var mtbScaleUphill, viaFerrataScale, trailVisibility string
-		var width, incline, sidewalk string
-
-		err := rows.Scan(
-			&w.OSMID, &geomWKB,
-			&highway, &surface, &tracktype, &smoothness,
-			&sacScale, &mtbScale,
-			&access, &foot, &bicycle, &horse,
-			&cw, &cwLeft, &cwRight, &cwBoth,
-			&maxspeed, &lanes,
-			&oneway, &onewayBicycle, &onewayReverse, &bridge, &tunnel, &ford, &lit,
-			&segregated, &bicycleRoad,
-			&forestPct, &noiseScore, &trafficClass, &protectedArea,
-			&isCycleroute, &isHikeroute,
-			&cyclerouteNetwork, &hikerouteNetwork,
-			&landuseClass,
-			&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
-			&width, &incline, &sidewalk,
-			&urbanization, &riverProximity,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("scan way: %w", err)
-		}
-
-		w.Tags = RawTags{
-			Highway: highway, Surface: surface, Tracktype: tracktype,
-			Smoothness: smoothness, SacScale: sacScale, MtbScale: mtbScale,
-			MtbScaleUphill: mtbScaleUphill, ViaFerrataScale: viaFerrataScale,
-			TrailVisibility: trailVisibility,
-			Access:          access, Foot: foot, Bicycle: bicycle, Horse: horse,
-			Cycleway: cw, CyclewayLeft: cwLeft, CyclewayRight: cwRight,
-			CyclewayBoth: cwBoth, Maxspeed: maxspeed,
-			Width: width, Incline: incline, Sidewalk: sidewalk,
-			Lanes:  lanes,
-			Oneway: oneway, OnewayBicycle: onewayBicycle, OnewayReverse: onewayReverse,
-			Bridge: bridge, Tunnel: tunnel, Ford: ford, Lit: lit,
-			Segregated: segregated, BicycleRoad: bicycleRoad,
-		}
-		w.Enrichment = RawEnrichment{
-			ForestPct: forestPct, NoiseScore: noiseScore,
-			TrafficClass: trafficClass, ProtectedArea: protectedArea,
-			IsCycleroute: isCycleroute, IsHikeroute: isHikeroute,
-			CyclerouteNetwork: cyclerouteNetwork, HikerouteNetwork: hikerouteNetwork,
-			LanduseClass:   landuseClass,
-			Urbanization:   urbanization,
-			RiverProximity: riverProximity,
-		}
-		if geomRaw3, err3 := wkb.Unmarshal(geomWKB); err3 == nil {
-			if ls3, ok3 := geomRaw3.(orb.LineString); ok3 {
-				w.Coords = make([]Coord, len(ls3))
-				for i, pt := range ls3 {
-					w.Coords[i] = Coord{Lat: pt[1], Lon: pt[0]}
-				}
-			}
-		}
-		ways = append(ways, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("rows: %w", err)
-	}
-
-	return ways, nil
 }
 
 // edgeDistanceCm calculates total haversine distance along a coordinate

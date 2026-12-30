@@ -70,7 +70,6 @@ func TestGeodataJobsAnswerConflictWhileSlotBusy(t *testing.T) {
 }
 
 func TestDirectMapJobsBound(t *testing.T) {
-	t.Setenv("SKADIA_WRITE_COVERAGE_TO_DB", "")
 	admin := uuid.NewString()
 	pool, _ := strict.OpenFresh(t, func(ctx context.Context, setup *pgxpool.Pool) error {
 		if err := migrate.Run(ctx, setup); err != nil {
