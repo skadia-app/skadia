@@ -36,6 +36,64 @@ function sport(
 function data(...sports: SegmentLeaderboardSport[]): SegmentVersions {
   return { versions: [old, current], reference_version_id: 'two', sports }
 }
+describe('leaderboard filters', () => {
+  const choices = (sub_types: string[], electric = false, non_electric = true) => ({
+    sub_types,
+    electric,
+    non_electric,
+  })
+  function filtered(): SegmentVersions {
+    const cycling = sport('cycling', 1, 0)
+    const [now] = cycling.groups
+    cycling.sub_types = ['gravel_cycling', 'road', 'generic']
+    now.filters = {
+      public: { forward: choices(['road'], true), reverse: choices(['road', 'gravel_cycling']) },
+      own: { forward: choices(['road']) },
+    }
+    cycling.groups.push({
+      ...now,
+      leaderboard_group_id: 'old',
+      filters: { public: { forward: choices(['generic']) }, own: {} },
+    })
+    return data(cycling)
+  }
+  it('offers a filter only where there is a choice for the course, direction and audience', () => {
+    const offer = (choice: object) => resolveLeaderboard(filtered(), { mine: false, ...choice })?.filters
+    expect(offer({ direction: 'forward' })).toEqual({ subTypes: [], electric: true })
+    expect(offer({ direction: 'reverse' })).toEqual({ subTypes: ['gravel_cycling', 'road'], electric: false })
+    expect(offer({ direction: 'forward', period: ALL_VERSIONS })).toEqual({
+      subTypes: ['road', 'generic'],
+      electric: true,
+    })
+    expect(offer({ mine: true })).toEqual({ subTypes: [], electric: false })
+  })
+  it('drops a filter that is no longer on offer and keeps the days', () => {
+    const choice = {
+      mine: false,
+      from: '2026-12-01',
+      to: '',
+      subType: 'gravel_cycling',
+      electric: 'only_electric' as const,
+    }
+    const reverse = resolveLeaderboard(filtered(), { ...choice, direction: 'reverse' })
+    expect(reverse?.query).toMatchObject({ from: '2026-12-01', sub_type: 'gravel_cycling' })
+    expect(reverse?.query).not.toHaveProperty('to')
+    expect(reverse?.query).not.toHaveProperty('electric_mode')
+    const forward = resolveLeaderboard(filtered(), { ...choice, direction: 'forward' })
+    expect(forward?.query).toMatchObject({ from: '2026-12-01', electric_mode: 'only_electric' })
+    expect(forward?.query).not.toHaveProperty('sub_type')
+  })
+  it('sends no filter without an offer', () => {
+    const board = resolveLeaderboard(data(sport('cycling', 1, 0)), {
+      mine: false,
+      from: '2026-12-01',
+      electric: 'only_electric',
+    })
+    expect(board?.filters).toBeUndefined()
+    expect(board?.query).not.toHaveProperty('from')
+    expect(board?.query).not.toHaveProperty('electric_mode')
+  })
+})
 describe('leaderboard choices', () => {
   it('starts with the most frequent own sport across groups, otherwise the first public sport', () => {
     const cycling = sport('cycling', 3, 0)

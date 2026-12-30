@@ -91,12 +91,11 @@ func (f *outingFixture) wantTimes(place string, got, want []int) {
 }
 
 // wantEverywhere compares every place that shows only efforts that count: what
-// others see, what the rider sees and what an admin sees.
+// others see, what the only rider sees and what an admin sees.
 func (f *outingFixture) wantEverywhere(public, own, admin []int) {
 	f.t.Helper()
 	f.rank()
 	f.observe()
-	f.wantTimes("leaderboard", f.times(model.SegmentLeaderboardQuery{}), public)
 	f.wantTimes("rider", f.ownTimes(f.riderID), own)
 	f.wantTimes("observations for others", f.observedTimes(f.ownerID, false, f.versionID), public)
 	f.wantTimes("observations for the rider", f.observedTimes(f.riderID, false, f.versionID), own)
@@ -104,12 +103,15 @@ func (f *outingFixture) wantEverywhere(public, own, admin []int) {
 	f.wantCounts(f.ownerID, len(public), min(1, len(public)), 0)
 	// The rider's number of efforts includes those that others do not see.
 	f.wantCounts(f.riderID, len(own), min(1, len(public)), len(own))
-	stored := []int{}
-	if err := f.db.Pool.QueryRow(f.t.Context(), `SELECT COALESCE(array_agg(elapsed_time_s ORDER BY elapsed_time_s), '{}')
-		FROM segment_efforts WHERE segment_id = $1 AND rank_overall IS NOT NULL`, f.segmentID).Scan(&stored); err != nil {
+	var stored, best []int
+	if err := f.db.Pool.QueryRow(f.t.Context(), `SELECT array_agg(elapsed_time_s ORDER BY elapsed_time_s),
+			array_agg(elapsed_time_s ORDER BY elapsed_time_s) FILTER (WHERE rank_overall = 1)
+		FROM segment_efforts WHERE segment_id = $1 AND rank_overall IS NOT NULL`, f.segmentID).Scan(&stored, &best); err != nil {
 		f.t.Fatal(err)
 	}
 	f.wantTimes("stored ranks", stored, public)
+	// The rider has one place in each direction, with the best of these times.
+	f.wantTimes("leaderboard", f.times(model.SegmentLeaderboardQuery{}), best)
 }
 
 // One recording stands for an outing on a segment, and all its times count.
@@ -297,8 +299,7 @@ func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f := newOutingFixture(t)
 	primary, second := f.device("public", 0), f.device("public", 0)
 	f.group(f.riderID, primary, second)
-	f.ride(primary, 0, 61)
-	f.ride(second, 0, 60)
+	first, other := f.ride(primary, 0, 61), f.ride(second, 0, 60)
 	f.observe()
 	f.exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold) VALUES ($1, $2, true)`, f.riderID, f.segmentID)
 	f.rank()
@@ -307,6 +308,7 @@ func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f.wantTimes("observations for the rider", f.observedTimes(f.riderID, false, f.versionID), []int{61})
 	f.wantTimes("rider", f.ownTimes(f.riderID), []int{61})
 	f.wantCounts(f.ownerID, 1, 1, 0)
+	f.wantStored("while held", map[string]storedEffortRank{first: {1, true, 1, true}, other: {}})
 }
 
 // If the recording that counts does not fit a filter, the outing is missing. No
@@ -352,7 +354,7 @@ func TestRecordingWithoutPlaceKeepsOthersOff(t *testing.T) {
 	f.rank()
 	f.observe()
 	f.wantTimes("leaderboard", f.times(model.SegmentLeaderboardQuery{}), nil)
-	f.wantTimes("leaderboard of the rider", f.times(model.SegmentLeaderboardQuery{OnlyUserID: f.riderID}), nil)
+	f.wantTimes("leaderboard of the rider", f.times(model.SegmentLeaderboardQuery{ViewerID: f.riderID, OnlyOwn: true}), nil)
 	f.wantTimes("observations", f.observedTimes(f.ownerID, false, f.versionID), []int{61})
 	f.wantCounts(f.riderID, 1, 1, 1)
 	var ranked int
@@ -384,6 +386,7 @@ func TestTraversalStoredForTwoVersions(t *testing.T) {
 	if ranked != 2 {
 		t.Errorf("%d copies hold the first place of their version, want 2", ranked)
 	}
+	f.wantCounts(f.ownerID, 1, 1, 0)
 	all := model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling"}
 	f.wantTimes("all versions", f.times(all), []int{60})
 	for _, version := range []string{f.versionID, laterID} {
@@ -432,7 +435,7 @@ func TestOneRecordingCountsOnCheckpointCourse(t *testing.T) {
 	f.exec(`UPDATE activities SET is_electric = true WHERE id = $1`, primary)
 	scope := segmentLeaderboardScope{versionID: f.versionID}
 	for mode, want := range map[string][]int{"all": {61}, "exclude_electric": nil} {
-		query, args := scope.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID, ElectricMode: mode})
+		query, args := scope.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID, ElectricMode: mode}, OutingCalendar{})
 		got := []int{}
 		rows, err := f.db.Pool.Query(t.Context(), `SELECT elapsed_time_s FROM (`+query+`) board`, args...)
 		if err != nil {

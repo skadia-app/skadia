@@ -121,12 +121,28 @@ export interface SegmentEffort {
   control_summary?: CheckpointControlSummary
 }
 
+/** The value of `sub_type` that stands for activities without a subtype. */
+export const NO_SUB_TYPE = 'generic'
+
+/** What there are times for in one direction. */
+interface SegmentLeaderboardChoices {
+  sub_types: string[]
+  electric: boolean
+  non_electric: boolean
+}
+
+type SegmentLeaderboardDirectionChoices = Partial<Record<'forward' | 'reverse', SegmentLeaderboardChoices>>
+
 export interface SegmentLeaderboardSport {
   sport_type: string
+  /** The subtypes of all groups in the order in which to show them. An older server leaves it out. */
+  sub_types?: string[]
   groups: {
     leaderboard_group_id: string
     public: { forward: boolean; reverse: boolean }
     own?: { forward: number; reverse: number }
+    /** An older server leaves it out. It ignores the filters as well. */
+    filters?: { public: SegmentLeaderboardDirectionChoices; own?: SegmentLeaderboardDirectionChoices }
   }[]
 }
 
@@ -212,9 +228,13 @@ export interface LeaderboardEntry {
   is_reverse: boolean
   sport_type: string
   rank_overall?: number
+  /** People on the leaderboard of this row. An older server leaves it out. */
+  participant_count?: number
   is_personal_best: boolean
   is_segment_record: boolean
   started_at: string
+  /** The day the activity started, where it started. An older server leaves it out. */
+  local_date?: string
   display_name: string
   gear_name?: string
 }
@@ -224,6 +244,11 @@ export type SegmentLeaderboardQuery = {
   is_reverse?: boolean
   scope?: 'current_version' | 'version' | 'equivalence_group' | 'sport_overall'
   electric_mode?: 'all' | 'exclude_electric' | 'only_electric'
+  /** NO_SUB_TYPE for activities without one */
+  sub_type?: string
+  /** first and last day as YYYY-MM-DD, both included */
+  from?: string
+  to?: string
   gear_id?: string
   only_mine?: boolean
   version_id?: string
@@ -416,17 +441,11 @@ export async function fetchSegmentLeaderboard(
 ): Promise<LeaderboardEntry[]> {
   const qs = new URLSearchParams()
   if (typeof isReverseOrQuery === 'object' && isReverseOrQuery !== null) {
-    const query = isReverseOrQuery
-    if (query.sport_type) qs.set('sport_type', query.sport_type)
-    if (query.is_reverse !== undefined) qs.set('is_reverse', String(query.is_reverse))
-    if (query.scope) qs.set('scope', query.scope)
-    if (query.electric_mode) qs.set('electric_mode', query.electric_mode)
-    if (query.gear_id) qs.set('gear_id', query.gear_id)
-    if (query.only_mine) qs.set('only_mine', 'true')
-    if (query.version_id) qs.set('version_id', query.version_id)
-    if (query.leaderboard_equivalence_group_id) {
-      qs.set('leaderboard_equivalence_group_id', query.leaderboard_equivalence_group_id)
+    const { only_mine, ...params } = isReverseOrQuery
+    for (const [name, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') qs.set(name, String(value))
     }
+    if (only_mine) qs.set('only_mine', 'true')
   } else {
     if (isReverseOrQuery !== undefined) qs.set('is_reverse', String(isReverseOrQuery))
     if (onlyMine) qs.set('only_mine', 'true')

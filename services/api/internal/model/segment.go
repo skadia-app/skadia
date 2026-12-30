@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -312,6 +313,10 @@ type SegmentEffort struct {
 	IsSegmentRecord                bool      `json:"is_segment_record"`
 	InLeaderboard                  bool      `json:"in_leaderboard"`
 	CreatedAt                      time.Time `json:"created_at"`
+	// ParticipantCount and LocalDate are set on leaderboards only: the number of
+	// people in the ranking and the day the activity began, where it began.
+	ParticipantCount *int   `json:"participant_count,omitempty"`
+	LocalDate        string `json:"local_date,omitempty"`
 	// Joined fields
 	SegmentName     *string                   `json:"segment_name,omitempty"`
 	DisplayName     *string                   `json:"display_name,omitempty"`
@@ -415,13 +420,21 @@ type CheckpointMatchedEffort struct {
 }
 
 type SegmentLeaderboardQuery struct {
-	SegmentID                     string
-	SportType                     string
-	IsReverse                     *bool
-	GearID                        string
-	OnlyUserID                    string
-	Scope                         string
-	ElectricMode                  string
+	SegmentID string
+	SportType string
+	IsReverse *bool
+	GearID    string
+	// ViewerID is the signed-in account, or empty for a guest. OnlyOwn limits
+	// the rows to its efforts and includes those that others do not see.
+	ViewerID     string
+	OnlyOwn      bool
+	Scope        string
+	ElectricMode string
+	// SubType is the subtype of the activity, or sport.ParentOnlySubTypeSentinel
+	// for activities without one. Empty means any.
+	SubType string
+	// Days limits the day on which the activity began, where it began.
+	Days                          calendar.Range
 	VersionID                     string
 	LeaderboardEquivalenceGroupID string
 }
@@ -458,14 +471,40 @@ type SegmentLeaderboardCounts struct {
 	Reverse int `json:"reverse"`
 }
 
+// SegmentLeaderboardChoices is what the times in one direction can be filtered
+// by. SubTypes contains sport.ParentOnlySubTypeSentinel for activities without a
+// subtype.
+type SegmentLeaderboardChoices struct {
+	SubTypes    []string `json:"sub_types"`
+	Electric    bool     `json:"electric"`
+	NonElectric bool     `json:"non_electric"`
+}
+
+// SegmentLeaderboardDirectionChoices leaves out a direction without times.
+type SegmentLeaderboardDirectionChoices struct {
+	Forward *SegmentLeaderboardChoices `json:"forward,omitempty"`
+	Reverse *SegmentLeaderboardChoices `json:"reverse,omitempty"`
+}
+
+// SegmentLeaderboardFilters is always present: a client recognizes by it that the
+// server applies the filters. Own is set for signed-in accounts.
+type SegmentLeaderboardFilters struct {
+	Public SegmentLeaderboardDirectionChoices  `json:"public"`
+	Own    *SegmentLeaderboardDirectionChoices `json:"own,omitempty"`
+}
+
 type SegmentLeaderboardGroup struct {
 	LeaderboardGroupID string                       `json:"leaderboard_group_id"`
 	Public             SegmentLeaderboardDirections `json:"public"`
 	Own                *SegmentLeaderboardCounts    `json:"own,omitempty"`
+	Filters            SegmentLeaderboardFilters    `json:"filters"`
 }
 
+// SegmentLeaderboardSport lists in SubTypes every subtype that one of its groups
+// offers, in the order in which to show them.
 type SegmentLeaderboardSport struct {
 	SportType string                    `json:"sport_type"`
+	SubTypes  []string                  `json:"sub_types"`
 	Groups    []SegmentLeaderboardGroup `json:"groups"`
 }
 

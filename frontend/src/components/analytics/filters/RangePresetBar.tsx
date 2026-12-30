@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import DateRangePicker from '@/components/DateRangePicker'
 import { presetToRange, type DateRange, type RangePreset } from '@/lib/accountDay'
@@ -27,6 +27,7 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [showPicker, setShowPicker] = useState(false)
+  const customRef = useRef<HTMLButtonElement>(null)
 
   const px = dense ? 'px-2 py-0.5' : 'px-2.5 py-1'
   const textSize = 'text-xs'
@@ -83,6 +84,7 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
       {hasCustom && (
         <div className="relative">
           <button
+            ref={customRef}
             onClick={() => handlePresetClick({ value: 'custom', label: customLabel })}
             className={cn(
               textSize,
@@ -104,7 +106,7 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
                 dateTo={customTo}
                 onChange={handleCustomChange}
                 defaultOpen
-                triggerless
+                openerRef={customRef}
                 align="left"
                 onClose={() => setShowPicker(false)}
               />

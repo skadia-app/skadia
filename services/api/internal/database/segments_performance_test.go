@@ -178,7 +178,7 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 	if err := first.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	leaderboard, err := db.GetSegmentLeaderboard(ctx, segmentID, "", nil, "", "")
+	leaderboard, err := db.GetSegmentLeaderboard(ctx, segmentID, "", nil, "", userID)
 	if err != nil {
 		t.Fatalf("GetSegmentLeaderboard: %v", err)
 	}

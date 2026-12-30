@@ -230,14 +230,16 @@ func TestPrimaryDecidesWhoSeesOtherRecordings(t *testing.T) {
 	}
 }
 
-// Leaderboard and stored ranks agree with counting by hand, per direction:
-// everyone sees the public efforts, a rider is ranked among all their own.
+// Leaderboard and stored ranks agree with counting by hand, per direction. The
+// stored ranks give each public effort a place, the leaderboard only the best of
+// each rider. A rider's personal ranks cover all their own efforts.
 func TestEffortRanks(t *testing.T) {
 	type effort struct {
 		id, rider             string
 		reverse, public       bool
 		elapsed               int
 		publicRank, ownRank   int
+		place                 int
 		storedRank, storedOwn *int
 		record, best          bool
 	}
@@ -257,11 +259,15 @@ func TestEffortRanks(t *testing.T) {
 	}
 	// Several have the same time. The earlier ones come first.
 	slices.SortStableFunc(efforts, func(a, b *effort) int { return cmp.Compare(a.elapsed, b.elapsed) })
-	public, own := map[bool]int{}, map[string]int{}
+	public, own, people := map[bool]int{}, map[string]int{}, map[bool][]string{}
 	for _, e := range efforts {
 		if e.public {
 			public[e.reverse]++
 			e.publicRank = public[e.reverse]
+			if !slices.Contains(people[e.reverse], e.rider) {
+				people[e.reverse] = append(people[e.reverse], e.rider)
+				e.place = len(people[e.reverse])
+			}
 		}
 		direction := e.rider + map[bool]string{true: "reverse", false: "forward"}[e.reverse]
 		own[direction]++
@@ -294,7 +300,7 @@ func TestEffortRanks(t *testing.T) {
 	for _, viewer := range append([]string{""}, riders...) {
 		var want []*effort
 		for _, e := range efforts {
-			if viewer == e.rider || viewer == "" && e.public {
+			if viewer == e.rider || viewer == "" && e.place > 0 {
 				want = append(want, e)
 			}
 		}
@@ -303,13 +309,18 @@ func TestEffortRanks(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(shown) != len(want) {
-			t.Fatalf("%d efforts shown to %q, want %d", len(shown), viewer, len(want))
+			t.Fatalf("%d rows shown to %q, want %d", len(shown), viewer, len(want))
 		}
 		for i, e := range want {
 			got := shown[i]
-			if got.ID != e.id || rank(got.RankOverall) != e.publicRank || rank(got.PersonalRank) != podium(e.ownRank) ||
-				got.IsSegmentRecord != (e.publicRank == 1) || got.IsPersonalBest != (e.ownRank == 1) {
-				t.Errorf("place %d of %q: %+v, want %+v", i, viewer, got, *e)
+			ownRank := e.ownRank
+			if viewer != e.rider {
+				ownRank = 0
+			}
+			if got.ID != e.id || rank(got.RankOverall) != e.place || rank(got.PersonalRank) != podium(ownRank) ||
+				got.IsSegmentRecord != (e.place == 1) || got.IsPersonalBest != (ownRank == 1) ||
+				got.ParticipantCount == nil || *got.ParticipantCount != len(people[e.reverse]) {
+				t.Errorf("row %d of %q: %+v, want %+v", i, viewer, got, *e)
 			}
 		}
 	}

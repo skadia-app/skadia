@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 type GetSegmentOptions struct {
@@ -318,37 +320,77 @@ func (db *DB) GetSegmentVersions(ctx context.Context, segmentID, viewerID string
 	return result, err
 }
 
-// Choose the recording across the entire segment before filtering by eligibility,
-// sport, group or converted direction, exactly as for a filtered leaderboard.
+// leaderboardSportsSQL reads which leaderboards of a segment have times and what
+// they can be filtered by. For the filters, the stored copies of a traversal
+// count once per subtype and motor, as on the filtered leaderboard. The other
+// numbers count it once.
 func leaderboardSportsSQL() string {
-	group := leaderboardGroupSQL
-	reverse := effectiveEffortIsReverseSQL("se", "sv", "ref_sv")
-	eligible := "(" + effortEligibleSQL("se") + ") IS TRUE"
-	partition := "se.leaderboard_sport_type, " + group + ", " + reverse + ", " + eligible
+	sel := effortSelection{
+		condition: effortEligibleSQL("se"),
+		copies:    "se.leaderboard_sport_type, " + leaderboardGroupSQL + ", " + effectiveEffortIsReverseSQL("se", "sv", "ref_sv"),
+	}
+	subType, electric := activitySubTypeSQL("act"), activityElectricSQL("act")
+	sel.columns = `se.user_id = NULLIF($2, '')::uuid AS own,
+		       ` + subType + ` AS sub_type, ` + electric + ` AS is_electric,
+		       ` + sel.countsPerKindSQL("("+subType+" || "+electric+")") + ` AS is_choice`
+	var choices strings.Builder
+	for _, offered := range []string{"public_choice", "own_choice"} {
+		for _, direction := range []string{"NOT is_reverse", "is_reverse"} {
+			where := " FILTER (WHERE " + offered + " AND " + direction + ")"
+			choices.WriteString(`,
+		       array_agg(DISTINCT sub_type)` + where + `,
+		       COALESCE(bool_or(is_electric)` + where + `, false),
+		       COALESCE(bool_or(NOT is_electric)` + where + `, false)`)
+		}
+	}
 	return `
-		WITH counted AS (
-			SELECT se.leaderboard_sport_type AS sport, ` + group + ` AS group_id,
-			       ` + reverse + ` AS is_reverse,
-			       se.user_id = NULLIF($2, '')::uuid AS own,
-			       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-			       ` + eligible + ` AND ` + effortCountsSQL(partition) + ` AS counts
-			FROM segment_efforts se
-			JOIN segments s ON s.id = se.segment_id
-			JOIN segment_versions sv ON sv.id = se.segment_version_id
-			` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
-			JOIN activities act ON act.id = se.activity_id
-			` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + `
-			WHERE se.segment_id = $1 AND se.superseded_at IS NULL
+		WITH efforts AS (` + segmentEffortsSQL(sel) + `
+		), traits AS (
+			SELECT leaderboard_sport_type, equivalence_group_id, is_reverse, sub_type, is_electric,
+			       COUNT(*) FILTER (WHERE counts AND counts_publicly) AS public_count,
+			       COUNT(*) FILTER (WHERE counts AND own) AS own_count,
+			       COALESCE(bool_or(is_choice AND counts_publicly), false) AS public_choice,
+			       COALESCE(bool_or(is_choice AND own), false) AS own_choice
+			FROM efforts
+			WHERE (counts OR is_choice) AND (counts_publicly OR own) AND equivalence_group_id IS NOT NULL
+			GROUP BY leaderboard_sport_type, equivalence_group_id, is_reverse, sub_type, is_electric
 		)
-		SELECT sport, group_id,
-		       COUNT(*) FILTER (WHERE counts_publicly AND NOT is_reverse) > 0,
-		       COUNT(*) FILTER (WHERE counts_publicly AND is_reverse) > 0,
-		       COUNT(*) FILTER (WHERE own AND NOT is_reverse),
-		       COUNT(*) FILTER (WHERE own AND is_reverse)
-		FROM counted
-		WHERE counts AND (counts_publicly OR own) AND group_id IS NOT NULL
-		GROUP BY sport, group_id
-		ORDER BY SUM(COUNT(*) FILTER (WHERE counts_publicly)) OVER (PARTITION BY sport) DESC, sport, group_id`
+		SELECT leaderboard_sport_type, equivalence_group_id,
+		       COALESCE(SUM(public_count) FILTER (WHERE NOT is_reverse), 0) > 0,
+		       COALESCE(SUM(public_count) FILTER (WHERE is_reverse), 0) > 0,
+		       COALESCE(SUM(own_count) FILTER (WHERE NOT is_reverse), 0)::bigint,
+		       COALESCE(SUM(own_count) FILTER (WHERE is_reverse), 0)::bigint` + choices.String() + `
+		FROM traits
+		GROUP BY leaderboard_sport_type, equivalence_group_id
+		HAVING SUM(public_count + own_count) > 0
+		ORDER BY SUM(SUM(public_count)) OVER (PARTITION BY leaderboard_sport_type) DESC,
+		         leaderboard_sport_type, equivalence_group_id`
+}
+
+// leaderboardChoices leaves out subtypes that do not belong to the sport. It
+// returns nil if there are no times.
+func leaderboardChoices(sportType string, found model.SegmentLeaderboardChoices) *model.SegmentLeaderboardChoices {
+	if !found.Electric && !found.NonElectric {
+		return nil
+	}
+	found.SubTypes = offeredSubTypes(sportType, found.SubTypes)
+	return &found
+}
+
+// offeredSubTypes returns the subtypes of the sport that are in found, in the
+// order of the sport list and with activities without a subtype last.
+func offeredSubTypes(sportType string, found []string) []string {
+	offered := []string{}
+	def, _ := sport.GetSportDef(sportType)
+	for _, subType := range sport.OrderedSubTypes(def) {
+		if subType.SubType != sport.ParentOnlySubTypeSentinel && slices.Contains(found, subType.SubType) {
+			offered = append(offered, subType.SubType)
+		}
+	}
+	if slices.Contains(found, sport.ParentOnlySubTypeSentinel) {
+		offered = append(offered, sport.ParentOnlySubTypeSentinel)
+	}
+	return offered
 }
 
 func readLeaderboardSports(ctx context.Context, tx pgx.Tx, segmentID, viewerID string, result *model.SegmentVersions) error {
@@ -364,21 +406,39 @@ func readLeaderboardSportsTx(ctx context.Context, tx pgx.Tx, segmentID, viewerID
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sport string
+		var sportType string
 		var group model.SegmentLeaderboardGroup
 		var own model.SegmentLeaderboardCounts
-		if err := rows.Scan(&sport, &group.LeaderboardGroupID, &group.Public.Forward, &group.Public.Reverse,
-			&own.Forward, &own.Reverse); err != nil {
+		// Public forward and reverse, then the same for the viewer.
+		var found [4]model.SegmentLeaderboardChoices
+		dest := []any{&sportType, &group.LeaderboardGroupID, &group.Public.Forward, &group.Public.Reverse, &own.Forward, &own.Reverse}
+		for i := range found {
+			dest = append(dest, &found[i].SubTypes, &found[i].Electric, &found[i].NonElectric)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return fmt.Errorf("scan leaderboard sport: %w", err)
 		}
+		choices := func(forward, reverse model.SegmentLeaderboardChoices) model.SegmentLeaderboardDirectionChoices {
+			return model.SegmentLeaderboardDirectionChoices{
+				Forward: leaderboardChoices(sportType, forward), Reverse: leaderboardChoices(sportType, reverse),
+			}
+		}
+		group.Filters.Public = choices(found[0], found[1])
 		if viewerID != "" {
 			group.Own = &own
+			ownChoices := choices(found[2], found[3])
+			group.Filters.Own = &ownChoices
 		}
-		if len(result.Sports) == 0 || result.Sports[len(result.Sports)-1].SportType != sport {
-			result.Sports = append(result.Sports, model.SegmentLeaderboardSport{SportType: sport})
+		if len(result.Sports) == 0 || result.Sports[len(result.Sports)-1].SportType != sportType {
+			result.Sports = append(result.Sports, model.SegmentLeaderboardSport{SportType: sportType})
 		}
 		last := &result.Sports[len(result.Sports)-1]
 		last.Groups = append(last.Groups, group)
+		all := last.SubTypes
+		for _, choices := range found {
+			all = append(all, choices.SubTypes...)
+		}
+		last.SubTypes = offeredSubTypes(sportType, all)
 	}
 	return rows.Err()
 }

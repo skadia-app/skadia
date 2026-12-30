@@ -159,9 +159,8 @@ export const SEGMENT_RESULT_QUERY_KEYS: readonly string[] = [
   'map-segments',
 ]
 
-/** Marks every cached segment detail, list, map, rank and time query stale. */
-export function invalidateSegmentResults(qc: QueryClient): void {
-  for (const key of SEGMENT_RESULT_QUERY_KEYS) {
+function invalidateSegmentQueries(qc: QueryClient, keys: readonly string[]): void {
+  for (const key of keys) {
     const filters = { queryKey: [key] }
     if (qc.isFetching(filters) === 0) {
       qc.invalidateQueries(filters)
@@ -171,6 +170,16 @@ export function invalidateSegmentResults(qc: QueryClient): void {
     // change, and would count as fresh.
     void qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters))
   }
+}
+
+/** Marks every cached segment detail, list, map, rank and time query stale. */
+export function invalidateSegmentResults(qc: QueryClient): void {
+  invalidateSegmentQueries(qc, SEGMENT_RESULT_QUERY_KEYS)
+}
+
+/** An e-bike tag assignment can change the available sport-filtered segment results. */
+export function invalidateSegmentTagResults(qc: QueryClient): void {
+  invalidateSegmentQueries(qc, ['segment-leaderboard', 'segment-versions', 'segment-performances'])
 }
 
 /**

@@ -29,11 +29,30 @@ var outingZoneLinks = map[string]string{
 
 const outingZonesSQL = `SELECT DISTINCT timezone FROM activities WHERE user_id = $1 AND timezone <> ''`
 
+// segmentZonesSQL covers every activity whose day segmentEffortsSQL may compute,
+// also those that others do not see: one zone the database cannot convert would
+// fail the leaderboard for everyone.
+const segmentZonesSQL = `
+	SELECT DISTINCT a.timezone
+	FROM segment_efforts se
+	JOIN activities a ON a.id = se.activity_id
+	WHERE se.segment_id = $1 AND se.superseded_at IS NULL AND a.timezone <> ''`
+
 // ReadOutingCalendar checks the distinct activity zones in a read-only,
 // repeatable-read transaction. Some invalid offsets are accepted as named
 // zones by the database, so a failed conversion alone is not sufficient.
 func ReadOutingCalendar(ctx context.Context, tx pgx.Tx, accountID string) (OutingCalendar, error) {
-	rows, err := tx.Query(ctx, outingZonesSQL, accountID)
+	return readCalendar(ctx, tx, outingZonesSQL, accountID)
+}
+
+// readSegmentCalendar is ReadOutingCalendar for the activities with a time on a
+// segment. Read it with the rights of the query that uses it.
+func readSegmentCalendar(ctx context.Context, tx pgx.Tx, segmentID string) (OutingCalendar, error) {
+	return readCalendar(ctx, tx, segmentZonesSQL, segmentID)
+}
+
+func readCalendar(ctx context.Context, tx pgx.Tx, zonesSQL, id string) (OutingCalendar, error) {
+	rows, err := tx.Query(ctx, zonesSQL, id)
 	if err != nil {
 		return OutingCalendar{}, err
 	}
@@ -132,16 +151,25 @@ func (f OutingFilter) knownZoneSQL(zone string) string {
 	return "COALESCE(" + f.zoneReplacements + "::jsonb ->> (" + zone + "), " + zone + ")"
 }
 
+// zoneSQL returns the SQL for a recorded zone the database can convert, or NULL.
+// bind adds a parameter to the query and returns its placeholder.
+func (c OutingCalendar) zoneSQL(bind func(any) string) func(zone string) string {
+	f := OutingFilter{}
+	if len(c.replacements) > 0 {
+		f.zoneReplacements = bind(c.replacements)
+	}
+	return func(zone string) string { return "NULLIF(" + f.knownZoneSQL(zone) + ", '')" }
+}
+
 // RecordingDayJoinSQL supplies local_day for activity a with its real parent
 // whole (from ActivityNetJoinSQL or a ranked outing). Only a leg can borrow a
 // zone. Its siblings include legs excluded by any of the caller's filters.
 func (c OutingCalendar) RecordingDayJoinSQL(args *[]any) string {
-	f := OutingFilter{}
-	if len(c.replacements) > 0 {
-		*args = append(*args, c.replacements)
-		f.zoneReplacements = "$" + strconv.Itoa(len(*args))
-	}
-	zone := func(alias string) string { return "NULLIF(" + f.knownZoneSQL(alias+".timezone") + ", '')" }
+	known := c.zoneSQL(func(value any) string {
+		*args = append(*args, value)
+		return "$" + strconv.Itoa(len(*args))
+	})
+	zone := func(alias string) string { return known(alias + ".timezone") }
 	return ` CROSS JOIN LATERAL (
 		SELECT COALESCE(` + zone("a") + `, ` + zone("whole") + `, (
 			SELECT ` + zone("a") + ` FROM activities a

@@ -1,11 +1,11 @@
 import { useEffect, type RefObject } from 'react'
 
-export function useClickOutside(ref: RefObject<HTMLElement | null>, handler: () => void, enabled = true) {
+export function useClickOutside(ref: RefObject<HTMLElement | null>, handler: (e: MouseEvent) => void, enabled = true) {
   useEffect(() => {
     if (!enabled) return
     function onMouseDown(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) {
-        handler()
+        handler(e)
       }
     }
     document.addEventListener('mousedown', onMouseDown)

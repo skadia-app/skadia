@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType string, isReverse *bool, gearID string, onlyUserID string) ([]model.SegmentEffort, error) {
@@ -18,12 +19,18 @@ func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType st
 		SportType:    sportType,
 		IsReverse:    isReverse,
 		GearID:       gearID,
-		OnlyUserID:   onlyUserID,
+		ViewerID:     onlyUserID,
+		OnlyOwn:      onlyUserID != "",
 		Scope:        "current_version",
 		ElectricMode: "all",
 	})
 }
 
+// GetSegmentLeaderboardWithQuery returns the first hundred people of a leaderboard
+// and, after them, the viewer if their place comes later. With OnlyOwn it
+// returns the hundred fastest efforts of the viewer. A query without a sport or
+// direction covers several leaderboards. It returns a hundred rows in all, each
+// with its place on its own leaderboard.
 func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.SegmentLeaderboardQuery) ([]model.SegmentEffort, error) {
 	q.Scope = strings.TrimSpace(q.Scope)
 	if q.Scope == "" {
@@ -36,6 +43,10 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 	if q.ElectricMode != "all" && q.ElectricMode != "exclude_electric" && q.ElectricMode != "only_electric" {
 		return nil, fmt.Errorf("%w: invalid leaderboard electric mode", ErrSegmentValidation)
 	}
+	q.SportType, q.SubType = strings.TrimSpace(q.SportType), strings.TrimSpace(q.SubType)
+	if err := validateLeaderboardSubType(q.SportType, q.SubType); err != nil {
+		return nil, err
+	}
 	scope, err := db.segmentLeaderboardScope(ctx, q)
 	if err != nil {
 		return nil, err
@@ -43,31 +54,54 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 	if scope == nil {
 		return []model.SegmentEffort{}, nil
 	}
-	query, args := scope.leaderboardSQL(q)
+	efforts := []model.SegmentEffort{}
 	// Resolve the course and requested scope with the caller's rights before
 	// calculating the rankings across its participating accounts.
-	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Compare), query, args...)
+	system := dbaccount.System(ctx, dbaccount.Compare)
+	err = pgx.BeginTxFunc(system, db.Pool, requestReadSnapshot, func(tx pgx.Tx) error {
+		cal, err := readSegmentCalendar(system, tx, q.SegmentID)
+		if err != nil {
+			return fmt.Errorf("read time zones: %w", err)
+		}
+		query, args := scope.leaderboardSQL(q, cal)
+		rows, err := tx.Query(system, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e model.SegmentEffort
+			if err := scanSegmentEffort(rows, &e, &e.VersionNumber, &e.LeaderboardEquivalenceGroupID,
+				&e.ParticipantCount, &e.LocalDate); err != nil {
+				return fmt.Errorf("scan effort: %w", err)
+			}
+			efforts = append(efforts, e)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get leaderboard: %w", err)
 	}
-	defer rows.Close()
-
-	var efforts []model.SegmentEffort
-	for rows.Next() {
-		var e model.SegmentEffort
-		err := scanSegmentEffort(rows, &e, &e.VersionNumber, &e.LeaderboardEquivalenceGroupID)
-		if err != nil {
-			return nil, fmt.Errorf("scan effort: %w", err)
-		}
-		efforts = append(efforts, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get segment efforts: %w", err)
-	}
-	if efforts == nil {
-		efforts = []model.SegmentEffort{}
-	}
 	return efforts, nil
+}
+
+// validateLeaderboardSubType accepts the subtypes of the sport, or of any sport
+// if none is given.
+func validateLeaderboardSubType(sportType, subType string) error {
+	if subType == "" || subType == sport.ParentOnlySubTypeSentinel {
+		return nil
+	}
+	sports := sport.AllSports()
+	if sportType != "" {
+		def, _ := sport.GetSportDef(sportType)
+		sports = []sport.SportDef{def}
+	}
+	for _, def := range sports {
+		if _, ok := def.SubTypes[subType]; ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unknown leaderboard subtype", ErrSegmentValidation)
 }
 
 // Line courses rank equivalent versions together. Checkpoint courses use
@@ -126,11 +160,9 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 	return scope, nil
 }
 
-// Prefer the live membership, falling back to the group stored with the effort.
-const leaderboardGroupSQL = "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)"
-
 // conditions selects the efforts q asks for, of all efforts of the segment.
-func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, args *segmentQueryArgs) string {
+// day is the SQL for the day an activity began.
+func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, day string, args *segmentQueryArgs) string {
 	conditions := []string{effortEligibleSQL("se")}
 	if scope.versionID != "" {
 		conditions = append(conditions, "se.segment_version_id = "+args.bind(scope.versionID))
@@ -148,53 +180,50 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 	}
 	switch q.ElectricMode {
 	case "exclude_electric":
-		conditions = append(conditions, "COALESCE(act.is_electric, false) = false")
+		conditions = append(conditions, "NOT "+activityElectricSQL("act"))
 	case "only_electric":
-		conditions = append(conditions, "COALESCE(act.is_electric, false) = true")
+		conditions = append(conditions, activityElectricSQL("act"))
+	}
+	if q.SubType != "" {
+		conditions = append(conditions, activitySubTypeSQL("act")+" = "+args.bind(q.SubType))
+	}
+	if q.Days.From != "" {
+		conditions = append(conditions, day+" >= "+args.bind(q.Days.From)+"::date")
+	}
+	if q.Days.To != "" {
+		conditions = append(conditions, day+" <= "+args.bind(q.Days.To)+"::date")
 	}
 	return strings.Join(conditions, " AND ")
 }
 
-func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery) (string, []any) {
+func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery, cal OutingCalendar) (string, []any) {
 	args := segmentQueryArgs{q.SegmentID}
-	// The recording that counts is chosen before the conditions apply.
-	matches := "(" + scope.conditions(q, &args) + ") IS TRUE"
-	query := `
-		WITH matching AS (
-			SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
-			       se.user_id, se.started_at, se.elapsed_time_s,
-			       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse, se.sport_type, se.sub_type,
+	knownZone := cal.zoneSQL(args.bind)
+	efforts := segmentEffortsSQL(effortSelection{
+		columns: `se.segment_id, se.segment_version_id, se.activity_id, se.sport_type,
+		       ` + activitySubTypeSQL("act") + ` AS sub_type,
 		       COALESCE(act.is_indoor, false) AS is_indoor,
 		       COALESCE(act.is_virtual, false) AS is_virtual,
-		       COALESCE(act.is_electric, false) AS is_electric,
+		       ` + activityElectricSQL("act") + ` AS is_electric,
+		       act.started_at AS activity_started_at, act.timezone,
 		       se.gear_id,
-			       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
-			       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
-			       COALESCE(` + leaderboardGroupSQL + `::text, '') AS equivalence_group_id,
-			       se.leaderboard_sport_type,
-		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
+		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
+		       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 		       sv.version_number,
 		       se.in_leaderboard, se.created_at,
 		       s.name AS segment_name,
 		       u.display_name,
-		       g.name AS gear_name,
-		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS counts_publicly,
-		       ` + effortCountsSQL(matches) + ` AS counts,
-		       ` + matches + ` AS matches
-		FROM segment_efforts se
-		JOIN segments s ON s.id = se.segment_id
-		JOIN segment_versions sv ON sv.id = se.segment_version_id
-		` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
+		       g.name AS gear_name`,
+		joins: `
 		JOIN public.skadia_accounts u ON u.id = se.user_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
-			JOIN activities act ON act.id = se.activity_id
-			` + currentLeaderboardGroupJoin("se.segment_version_id", "current_gv") + effortCountingJoin + `
-		WHERE se.segment_id = $1 AND se.superseded_at IS NULL
-		),
-		ranked AS (
-			SELECT *,` + effortRanksSQL(q.Scope != "sport_overall") + `
-			FROM matching
-			WHERE matches
+		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id`,
+		condition: scope.conditions(q, localDateSQL("act.started_at", knownZone("act.timezone")), &args),
+		// Legs of a multisport activity can hold the same traversal in two sports.
+		copies: "se.leaderboard_sport_type",
+	})
+	viewer := "NULLIF(" + args.bind(q.ViewerID) + ", '')::uuid"
+	query := `
+		WITH ranked AS (` + personPlacesSQL(efforts) + `
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -202,23 +231,29 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       is_indoor, is_virtual, is_electric,
 		       gear_id,
 		       avg_power_w, avg_heart_rate, avg_speed_ms,
-		       public_rank, own_rank = 1,
-		       CASE WHEN own_rank <= 3 THEN own_rank::smallint END,
-		       COALESCE(public_rank = 1, false),
+		       place,
+		       COALESCE(own_rank = 1 AND user_id = ` + viewer + `, false),
+		       CASE WHEN own_rank <= 3 AND user_id = ` + viewer + ` THEN own_rank::smallint END,
+		       COALESCE(place = 1, false),
 		       in_leaderboard, created_at,
 		       segment_name,
 		       display_name,
 		       gear_name,
 		       version_number,
-		       leaderboard_equivalence_group_id
-		FROM ranked
-		WHERE counts`
+		       leaderboard_equivalence_group_id,
+		       participants,
+		       ` + localDateSQL("activity_started_at", knownZone("timezone")) + `::text
+		FROM ranked`
 
 	// Apply the viewer filter after ranking so personal results keep their global ranks.
-	if q.OnlyUserID != "" {
-		query += " AND user_id = " + args.bind(q.OnlyUserID)
-	} else {
-		query += " AND counts_publicly"
+	switch {
+	case q.OnlyOwn:
+		query += " WHERE user_id = " + viewer
+	case q.SportType != "" && q.IsReverse != nil:
+		// A single leaderboard: the viewer follows if a hundred others come first.
+		return query + " WHERE place <= 100 OR (is_entry AND user_id = " + viewer + ") ORDER BY " + effortOrderSQL, args
+	default:
+		query += " WHERE is_entry"
 	}
 	return query + " ORDER BY " + effortOrderSQL + " LIMIT 100", args
 }
@@ -335,21 +370,14 @@ func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	// time. The others are locked in the order of their ids
 	// (lockCurrentEffortsTx). started_at belongs to the key of the hypertable.
 	_, err := tx.Exec(ctx, `
-		WITH canonical AS (
-			SELECT se.id, se.started_at, se.user_id, se.elapsed_time_s,
-			       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
-			       `+leaderboardGroupSQL+` AS equivalence_group_id,
-			       se.leaderboard_sport_type, se.leaderboard_direction,
-			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       se.in_leaderboard IS TRUE
-			         AND `+effortCountsSQL(leaderboardGroupSQL)+` AS counts
-			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id
-			`+currentLeaderboardGroupJoin("se.segment_version_id", "current_gv")+effortCountingJoin+`
-			WHERE se.segment_id = $1
-			  AND se.superseded_at IS NULL
+		WITH canonical AS (`+segmentEffortsSQL(effortSelection{
+		columns:   "se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record",
+		condition: "se.in_leaderboard",
+		copies:    leaderboardGroupSQL,
+		withHeld:  true,
+	})+`
 		), ranked AS (
-			SELECT *,`+effortRanksSQL(true)+`
+			SELECT *,`+effortRanksSQL+`
 			FROM canonical
 		), changed AS MATERIALIZED (
 			SELECT id, started_at, public_rank, own_rank
@@ -380,22 +408,12 @@ func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	// Like the leaderboard, the counts leave out a traversal whose counting
 	// recording is not public, even if another recording of it is.
 	_, err = tx.Exec(ctx, `
-		WITH canonical AS (
-			SELECT se.user_id,
-			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
-			       `+effortCountsSQL("")+` AS counts
-			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id`+effortCountingJoin+`
-			WHERE se.segment_id = $1
-			  AND se.superseded_at IS NULL
+		UPDATE segments SET (effort_count, athlete_count) = (
+			SELECT COUNT(*), COUNT(DISTINCT user_id)
+			FROM (`+segmentEffortsSQL(effortSelection{withHeld: true})+`
+			) efforts
+			WHERE counts AND counts_publicly
 		)
-		UPDATE segments SET
-			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE counts AND counts_publicly
-			),
-			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE counts AND counts_publicly
-			)
 		WHERE id = $1`, segmentID)
 	if err != nil {
 		return fmt.Errorf("update segment counts: %w", err)

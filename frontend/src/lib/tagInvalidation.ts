@@ -1,8 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { ACTIVITY_LIST_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
+import { ACTIVITY_LIST_QUERY_KEYS, invalidateSegmentTagResults } from '@/lib/valueCheckInvalidation'
 
 /**
- * Everything that shows which activities carry a tag. The number at a tag is
+ * Everything that shows or depends on which activities carry a tag. The number at a tag is
  * counted on read, one per outing, so any assignment can change it.
  */
 const TAG_ASSIGNMENT_KEYS: readonly string[] = [
@@ -23,6 +23,7 @@ export function invalidateAfterTagAssignment(qc: QueryClient, writtenActivityId?
   for (const key of TAG_ASSIGNMENT_KEYS) {
     qc.invalidateQueries({ queryKey: [key] })
   }
+  invalidateSegmentTagResults(qc)
   qc.invalidateQueries({
     queryKey: ['activity'],
     predicate: query => writtenActivityId === undefined || query.queryKey[1] !== writtenActivityId,

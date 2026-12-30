@@ -8,7 +8,7 @@ import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
-import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
+import { invalidateSportReaders } from '@/lib/sportConflictInvalidation'
 import { getJobNotificationTitle, isRuleApplyJob, isSegmentRecalculationJob, selectDisplayJobs } from '@/lib/jobLabels'
 import {
   ACTIVITY_LIST_QUERY_KEYS,
@@ -111,9 +111,10 @@ export function invalidateQueriesForCompletedJob(
   }
   if (job.job_type === 'recording_group_sports') {
     // New recordings can open or settle the question of their group, and a
-    // sport chosen for the group answers their import questions.
+    // sport chosen for the group answers their import questions. The segment
+    // results are part of the refresh above, which many jobs in a row share.
     invalidateOpenPairs(queryClient)
-    invalidateAfterSportAnswer(queryClient)
+    invalidateSportReaders(queryClient)
   }
   if (job.job_type === 'recompute_all_tss' || isActivityImport(job) || job.job_type === 'data_import') {
     queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY })
@@ -145,6 +146,8 @@ export function invalidateQueriesForCompletedJob(
     ]) {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
+    // Rules can set the sport, subtype and motor.
+    invalidateSegmentResults(queryClient)
     invalidateGearReads(queryClient)
     return
   }
@@ -239,6 +242,8 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (isActivityImport(job)) {
+    // An import can also correct the sport of an activity that is already there.
+    invalidateSegmentResults(queryClient)
     invalidateOpenPairs(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     invalidateGearReads(queryClient)
@@ -265,7 +270,7 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     queryClient.invalidateQueries({ queryKey: ['tags'] })
     invalidateGearReads(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['segments'] })
+    invalidateSegmentResults(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
   }

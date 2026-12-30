@@ -12,6 +12,25 @@ export interface LeaderboardChoice {
   period?: string
   direction?: Direction
   mine: boolean
+  /** Calendar days, as in the date picker: empty without a limit. */
+  from?: string
+  to?: string
+  subType?: string
+  electric?: ElectricChoice
+}
+
+export type ElectricChoice = 'exclude_electric' | 'only_electric'
+
+export interface LeaderboardFilters {
+  /** In the order in which to show them. Empty unless there is a choice. */
+  subTypes: string[]
+  electric: boolean
+}
+
+export const NO_LEADERBOARD_FILTERS = { from: undefined, to: undefined, subType: undefined, electric: undefined }
+
+export function hasLeaderboardFilters(choice: LeaderboardChoice): boolean {
+  return !!(choice.from || choice.to || choice.subType || choice.electric)
 }
 
 export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, 'versions' | 'sports'>): Period[] {
@@ -70,6 +89,38 @@ function availability(sport: SegmentLeaderboardSport, period: string, mine: bool
   }
 }
 
+/** What can be filtered in one direction, or undefined if the server does not filter. */
+function leaderboardFilters(
+  sport: SegmentLeaderboardSport,
+  period: string,
+  direction: Direction | undefined,
+  mine: boolean,
+): LeaderboardFilters | undefined {
+  if (sport.groups.some(group => !group.filters)) return undefined
+  const subTypes = new Set<string>()
+  let electric = false
+  let nonElectric = false
+  for (const { leaderboard_group_id, filters } of sport.groups) {
+    if (period !== ALL_VERSIONS && period !== leaderboard_group_id) continue
+    const choices = direction && filters?.[mine ? 'own' : 'public']?.[direction]
+    for (const subType of choices?.sub_types ?? []) subTypes.add(subType)
+    electric ||= !!choices?.electric
+    nonElectric ||= !!choices?.non_electric
+  }
+  const offered = (sport.sub_types ?? []).filter(id => subTypes.has(id))
+  return { subTypes: offered.length > 1 ? offered : [], electric: electric && nonElectric }
+}
+
+/** A filter that is no longer on offer must not go on working unseen. */
+function offeredFilters(choice: LeaderboardChoice, filters: LeaderboardFilters): Partial<LeaderboardChoice> {
+  return {
+    ...(choice.from && { from: choice.from }),
+    ...(choice.to && { to: choice.to }),
+    ...(choice.subType && filters.subTypes.includes(choice.subType) && { subType: choice.subType }),
+    ...(choice.electric && filters.electric && { electric: choice.electric }),
+  }
+}
+
 function chooseSport(sports: SegmentLeaderboardSport[], choice: LeaderboardChoice, revalidate: boolean) {
   const selected = sports.find(s => s.sport_type === choice.sport)
   const available = (s: SegmentLeaderboardSport) => availability(s, ALL_VERSIONS, choice.mine).directions.size > 0
@@ -101,16 +152,22 @@ export function resolveLeaderboard(data: SegmentVersions, choice: LeaderboardCho
   const { directions, preferred, total } = availability(sport, period.id, choice.mine)
   const preferences = [choice.direction, preferred, 'forward', 'reverse'] as const
   const chosen = preferences.find(d => d && directions.has(d))
+  const filters = leaderboardFilters(sport, period.id, chosen, choice.mine)
   const selection: LeaderboardChoice = {
     sport: sport.sport_type,
     period: period.id,
     direction: chosen,
     mine: choice.mine,
+    ...(filters && offeredFilters(choice, filters)),
   }
   const query: SegmentLeaderboardQuery | undefined = chosen && {
     sport_type: sport.sport_type,
     is_reverse: chosen === 'reverse',
     only_mine: choice.mine,
+    ...(selection.from && { from: selection.from }),
+    ...(selection.to && { to: selection.to }),
+    ...(selection.subType && { sub_type: selection.subType }),
+    ...(selection.electric && { electric_mode: selection.electric }),
     ...(period.id === ALL_VERSIONS
       ? { scope: 'sport_overall' }
       : { scope: 'equivalence_group', leaderboard_equivalence_group_id: period.id }),
@@ -122,6 +179,7 @@ export function resolveLeaderboard(data: SegmentVersions, choice: LeaderboardCho
     selection,
     periods,
     directions,
+    filters,
     query,
     alternatives,
     privateOnly:

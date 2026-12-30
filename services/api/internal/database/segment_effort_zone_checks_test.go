@@ -68,13 +68,21 @@ func (f *effortCountingFixture) runChecks(userID string) {
 	}
 }
 
+// wantLeaderboard checks a leaderboard whose riders have one time each.
 func (f *effortCountingFixture) wantLeaderboard(when string, want ...string) {
 	f.t.Helper()
-	if got := f.leaderboard(); !slices.Equal(got, want) {
-		f.t.Fatalf("%s: leaderboard shows %v, want %v", when, got, want)
+	f.wantShown(when, want, want)
+}
+
+// wantShown checks which activities are on the leaderboard and which of them an
+// admin sees among the observations. These list every time, not one per person.
+func (f *effortCountingFixture) wantShown(when string, board, observed []string) {
+	f.t.Helper()
+	if got := f.leaderboard(); !slices.Equal(got, board) {
+		f.t.Fatalf("%s: leaderboard shows %v, want %v", when, got, board)
 	}
-	if got := f.observations(f.ownerID, true); !slices.Equal(got, sortedIDs(slices.Clone(want)...)) {
-		f.t.Fatalf("%s: observations of %v, want %v", when, got, want)
+	if got := f.observations(f.ownerID, true); !slices.Equal(got, sortedIDs(slices.Clone(observed)...)) {
+		f.t.Fatalf("%s: observations of %v, want %v", when, got, observed)
 	}
 }
 
@@ -89,7 +97,7 @@ func TestNewZoneHoldsBackEffortsUntilTheyAreChecked(t *testing.T) {
 	f.effort(direct, effortTestStart.Add(time.Hour), 70)
 	f.rank()
 	f.observe()
-	f.wantLeaderboard("without a zone", detour, other, direct)
+	f.wantShown("without a zone", []string{detour, other}, []string{detour, other, direct})
 
 	zoneID := f.newZone(riderID, effortZoneLat, effortZoneLng, 100)
 	f.wantLeaderboard("before the check", other)
@@ -130,7 +138,7 @@ func TestNewZoneHoldsBackEffortsUntilTheyAreChecked(t *testing.T) {
 		t.Errorf("larger zone deleted: %d checks, %d holding", checks, holding)
 	}
 	f.runChecks(riderID)
-	f.wantLeaderboard("zone deleted", detour, other, direct)
+	f.wantShown("zone deleted", []string{detour, other}, []string{detour, other, direct})
 	f.wantCounts(f.ownerID, 3, 2, 0)
 }
 
