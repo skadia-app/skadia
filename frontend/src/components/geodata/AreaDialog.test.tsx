@@ -418,6 +418,47 @@ describe('AreaDialog', () => {
     expect(mocks.create.mock.calls[0][0].categories).not.toContain('summits')
   })
 
+  it('keeps category choices and their open section when presets hide and show map data', async () => {
+    renderDialog({ offered: ['osm_data', 'elevation', 'offline_map'] })
+    await userEvent.click(screen.getByRole('button', { name: 'Erweitert: Kategorien' }))
+    await userEvent.click(checkbox('Alle Kategorien'))
+    await userEvent.click(checkbox('Gipfel'))
+    const offline = screen.getByRole('button', { name: i18n.t('geodata.presets.offlineOnly') })
+    await userEvent.click(offline)
+    expect(screen.queryByRole('button', { name: 'Erweitert: Kategorien' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('geodata.presets.analysis') }))
+    expect(screen.getByRole('button', { name: 'Erweitert: Kategorien' })).toHaveAttribute('aria-expanded', 'true')
+    expect(checkbox('Gipfel')).not.toBeChecked()
+    expect(screen.getByText('27 von 28 Kategorien')).toBeInTheDocument()
+    expect(checkbox(i18n.t('geodata.dialog.autoUpdate'))).not.toBeChecked()
+  })
+
+  it('keeps a rectangle draft and input focus while options change and tabs switch', async () => {
+    renderDialog({ initialBBox: SMALL_RECT })
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await userEvent.type(name, 'Region draft')
+    expect(name).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBe(name)
+    const picker = screen.getByTestId('bbox-picker')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('geodata.presets.analysis') }))
+    expect(screen.getByTestId('bbox-picker')).toBe(picker)
+    expect(name).toHaveValue('Region draft')
+    await userEvent.click(screen.getByRole('tab', { name: 'Land wählen' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Ausschnitt zeichnen' }))
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Region draft')
+    expect(screen.getByTestId('bbox-picker')).toHaveAttribute('data-value', JSON.stringify(SMALL_RECT))
+  })
+
+  it('cancels a changed draft without submitting or planning its removal', async () => {
+    const { onClose } = renderDialog({ initialBBox: SMALL_RECT, initialRectLabel: 'Draft area' })
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('geodata.presets.analysis') }))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.planChange).not.toHaveBeenCalled()
+  })
+
   it('edits functions with a prefilled dialog and needs no plan for automatic updates alone', async () => {
     const area = makeArea()
     renderDialog({ mode: 'edit', area })
@@ -772,6 +813,23 @@ describe('AreaDialog', () => {
       expect(mocks.create.mock.calls[0][0]).toEqual(
         expect.objectContaining({ kind: 'bbox', label: 'Alt', bbox: prefill }),
       )
+    })
+
+    it.each(['name', 'bounds'])('stops previewing and saving when valid rectangle %s become invalid', async field => {
+      renderDialog({ initialBBox: SMALL_RECT, initialRectLabel: 'Draft area' })
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      const planned = mocks.plan.mock.calls.length
+      if (field === 'name') {
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: '   ' } })
+      } else {
+        await userEvent.click(screen.getByRole('button', { name: 'draw large' }))
+      }
+      expect(add).toBeDisabled()
+      await new Promise(resolve => setTimeout(resolve, 700))
+      expect(mocks.plan).toHaveBeenCalledTimes(planned)
+      await userEvent.click(add)
+      expect(mocks.create).not.toHaveBeenCalled()
     })
 
     it('says when the prefilled rectangle was cut to the size limit', () => {
