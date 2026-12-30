@@ -257,7 +257,7 @@ func TestDeletedAccountInLeaderboardScopes(t *testing.T) {
 	f.exec(`UPDATE segments SET course_kind = 'checkpoint_sequence' WHERE id = $1`, f.segmentID)
 	f.exec(`UPDATE segment_efforts SET leaderboard_contract_key = 'checkpoint_sequence_v1', matching_contract_key = 'checkpoint_sequence_v1',
 		leaderboard_version_policy_key = 'checkpoint_sequence_current_version' WHERE segment_id = $1`, f.segmentID)
-	query, args := segmentLeaderboardScope{versionID: f.versionID}.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID})
+	query, args := segmentLeaderboardScope{versionID: f.versionID}.leaderboardSQL(model.SegmentLeaderboardQuery{SegmentID: f.segmentID}, OutingCalendar{})
 	var riders []string
 	if err := f.db.Pool.QueryRow(t.Context(), `SELECT array_agg(user_id::text) FROM (`+query+`) shown`, args...).Scan(&riders); err != nil {
 		t.Fatal(err)
@@ -270,21 +270,13 @@ func TestDeletedAccountInLeaderboardScopes(t *testing.T) {
 // The list is cut after the deleted accounts are left out, not before.
 func TestDeletedAccountDoesNotShortenTheLeaderboard(t *testing.T) {
 	f := newEffortCountingFixture(t)
-	goneID, riderID := f.user(), f.user()
-	var gone []string
-	for i := range 105 {
-		start := effortTestStart.Add(time.Duration(i) * time.Hour)
-		if i < 5 {
-			id := f.activity(goneID, "public", start)
-			f.effort(id, start, 60)
-			gone = append(gone, id)
-		}
-		f.effort(f.activity(riderID, "public", start), start, 70+i)
-	}
+	goneID := f.user()
+	gone := f.activity(goneID, "public", effortTestStart)
+	f.effort(gone, effortTestStart, 60)
+	f.crowd(105, 70)
 	f.deleteAccount(goneID)
-	got := f.leaderboard()
-	if len(got) != 100 || slices.ContainsFunc(got, func(id string) bool { return slices.Contains(gone, id) }) {
-		t.Errorf("%d efforts, want 100 of the other rider: %v", len(got), got)
+	if got := f.leaderboard(); len(got) != 100 || slices.Contains(got, gone) {
+		t.Errorf("%d people, want 100 of the others: %v", len(got), got)
 	}
 }
 
@@ -423,6 +415,7 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                effortsOwn,
 	"internal/database/segments_effort_reads.go:GetUserGlobalTopSegmentEfforts":        effortsOwn,
 	"internal/database/segments_effort_reads.go:GetUserSegmentPRs":                     effortsOwn,
+	"internal/database/outing_calendar.go:segmentZonesSQL":                             effortsUpkeep,
 	"internal/database/counting_refresh.go:LoadCountingBatch":                          effortsUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                       effortsUpkeep,
 	"internal/database/enrichment_results_db.go:clearHiddenLiftsTx":                    effortsUpkeep,

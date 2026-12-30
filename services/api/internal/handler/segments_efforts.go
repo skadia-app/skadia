@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -59,7 +60,9 @@ func (h *Handler) GetSegmentVersions(w http.ResponseWriter, r *http.Request) {
 // GetSegmentLeaderboard returns ranked efforts for a segment.
 // The is_reverse query parameter and response field are relative to the
 // segment's reference version (current version, else last past, else first
-// future; stored direction when all versions are retired).
+// future; stored direction when all versions are retired). from and to are
+// calendar days, compared with the day the activity began where it began.
+// sub_type is the subtype of the activity, or "generic" for none.
 func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := middleware.GetUserID(r.Context())
@@ -85,20 +88,24 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// "only_mine=true" shows the current user's own efforts, including from private activities.
-	var onlyUserID string
-	if r.URL.Query().Get("only_mine") == "true" {
-		onlyUserID = userID
+	days, err := calendar.Parse(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		return
 	}
 
 	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
-		SegmentID:                     id,
-		SportType:                     sportType,
-		IsReverse:                     isReverse,
-		GearID:                        gearID,
-		OnlyUserID:                    onlyUserID,
+		SegmentID: id,
+		SportType: sportType,
+		IsReverse: isReverse,
+		GearID:    gearID,
+		ViewerID:  userID,
+		// Includes efforts from private activities.
+		OnlyOwn:                       userID != "" && r.URL.Query().Get("only_mine") == "true",
 		Scope:                         scope,
 		ElectricMode:                  electricMode,
+		SubType:                       r.URL.Query().Get("sub_type"),
+		Days:                          days,
 		VersionID:                     versionID,
 		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
 	})

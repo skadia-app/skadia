@@ -1,6 +1,11 @@
 package database
 
-import "github.com/skadia-app/skadia/services/api/internal/accesssql"
+import (
+	"cmp"
+
+	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
+)
 
 // Which activities count is decided by the views in activity_counting.go. Several
 // devices can record the same ride, and only one of them counts on a segment.
@@ -41,17 +46,22 @@ const chosenRecordingSQL = `counting.top_id = FIRST_VALUE(counting.top_id) OVER 
 // for it: one that may have a place on the leaderboard, or else the oldest.
 const effortCopyOrderSQL = `se.in_leaderboard IS TRUE DESC, se.created_at, se.id`
 
-// distinctCountingEffortSQL holds for one effort of each traversal within a
-// recording and its legs, unless it is excluded: a repeated match can store the
-// same traversal twice. partition names further columns that keep efforts apart,
-// or is empty.
-func distinctCountingEffortSQL(partition string) string {
+// effortCopiesSQL is the window over the stored copies of a traversal within a
+// recording and its legs: a repeated match can store the same traversal twice.
+// partition names further columns that keep efforts apart, or is empty.
+func effortCopiesSQL(partition string) string {
 	if partition != "" {
 		partition += ", "
 	}
+	return `PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.top_id, se.started_at, se.elapsed_time_s, se.is_reverse
+		ORDER BY ` + effortCopyOrderSQL
+}
+
+// distinctCountingEffortSQL holds for one effort of each traversal
+// (effortCopiesSQL), unless it is excluded.
+func distinctCountingEffortSQL(partition string) string {
 	return `(counting.in_segments IS TRUE AND ROW_NUMBER() OVER (
-		PARTITION BY counting.in_segments, se.segment_id, ` + partition + `counting.top_id, se.started_at, se.elapsed_time_s, se.is_reverse
-		ORDER BY ` + effortCopyOrderSQL + `
+		` + effortCopiesSQL(partition) + `
 	) = 1)`
 }
 
@@ -119,6 +129,17 @@ func effortNotHeldSQL(effort string) string {
 // its version, else the group stored with the effort.
 const leaderboardGroupSQL = "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)"
 
+// activitySubTypeSQL is the subtype of an activity as filters and leaderboards
+// name it. Activities without one are stored in several ways.
+func activitySubTypeSQL(activity string) string {
+	return `COALESCE(NULLIF(` + activity + `.sub_type, ''), '` + sport.ParentOnlySubTypeSentinel + `')`
+}
+
+// activityElectricSQL says whether an activity used an electric motor.
+func activityElectricSQL(activity string) string {
+	return `COALESCE(` + activity + `.is_electric, false)`
+}
+
 // effortSelection says which efforts of a segment a reader takes. What every
 // reader shares is in segmentEffortsSQL; the fields are the intended differences.
 type effortSelection struct {
@@ -137,24 +158,41 @@ type effortSelection struct {
 	withHeld bool
 }
 
+func (sel effortSelection) conditionSQL() string {
+	return "(" + cmp.Or(sel.condition, "true") + ") IS TRUE"
+}
+
+// copiesSQL keeps the copies that meet the condition apart from the others, so
+// that one of them is kept (effortCountsSQL).
+func (sel effortSelection) copiesSQL() string {
+	if sel.copies == "" {
+		return sel.conditionSQL()
+	}
+	return sel.copies + ", " + sel.conditionSQL()
+}
+
+func (sel effortSelection) countsSQL() string {
+	return sel.conditionSQL() + " AND " + effortCountsSQL(sel.copiesSQL())
+}
+
+// countsPerKindSQL holds for the efforts that would count if copies also named
+// kind, a text. It uses the windows of countsSQL, so it needs no further sort.
+func (sel effortSelection) countsPerKindSQL(kind string) string {
+	return sel.conditionSQL() + ` AND counting.in_segments IS TRUE AND ` + chosenRecordingSQL + `
+		AND (` + kind + ` = ANY (array_agg(` + kind + `) OVER (
+			` + effortCopiesSQL(sel.copiesSQL()) + ` ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+		))) IS NOT TRUE`
+}
+
 // segmentEffortsSQL selects the current efforts of the segment $1 for
 // everything that ranks, offers or counts them. Its columns are those a ranking
-// consists of (effortRanksSQL), is_reverse and, for each effort, whether it
-// counts and whether others may see it. The columns and conditions of a reader
-// can use the efforts as se, their activities as act, the segment as s, their
-// versions as sv, the reference version as ref_sv and the live group membership
-// as current_gv. The reference version comes before the efforts, so that it is
-// looked up once and not for each of them.
+// consists of (personPlacesSQL, effortRanksSQL), is_reverse and, for each effort,
+// whether it counts and whether others may see it. The columns and conditions of
+// a reader can use the efforts as se, their activities as act, the segment as s,
+// their versions as sv, the reference version as ref_sv and the live group
+// membership as current_gv. The reference version comes before the efforts, so
+// that it is looked up once and not for each of them.
 func segmentEffortsSQL(sel effortSelection) string {
-	counts := effortCountsSQL(sel.copies)
-	if sel.condition != "" {
-		condition := "(" + sel.condition + ") IS TRUE"
-		copies := condition
-		if sel.copies != "" {
-			copies = sel.copies + ", " + condition
-		}
-		counts = condition + " AND " + effortCountsSQL(copies)
-	}
 	public := effortCountsPubliclySQL("se", "act")
 	if !sel.withHeld {
 		public += " AND " + effortNotHeldSQL("se")
@@ -170,7 +208,7 @@ func segmentEffortsSQL(sel effortSelection) string {
 		       ` + effectiveEffortDirectionSQL("se", "sv", "ref_sv") + ` AS leaderboard_direction,
 		       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse,
 		       ` + public + ` AS counts_publicly,
-		       ` + counts + ` AS counts` + columns + `
+		       ` + sel.countsSQL() + ` AS counts` + columns + `
 		FROM segments s` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed") + `
 		JOIN segment_efforts se ON se.segment_id = s.id
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
@@ -183,30 +221,58 @@ func segmentEffortsSQL(sel effortSelection) string {
 // comes first.
 const effortOrderSQL = `elapsed_time_s, started_at, id`
 
-// effortRanksSQL ranks the efforts of one segment. public_rank covers the
-// efforts everyone may see, own_rank all efforts of one rider: they see their
-// own best time even if others do not see the effort. Efforts that do not count
-// have no rank. It expects the columns counts, counts_publicly,
-// equivalence_group_id, leaderboard_sport_type, leaderboard_direction, user_id
-// and those of effortOrderSQL.
+// personPlacesSQL adds the places of a leaderboard to the efforts of a query with
+// the columns counts, counts_publicly, leaderboard_sport_type,
+// leaderboard_direction, user_id and those of effortOrderSQL. They have to belong
+// to one comparison group, or else the groups share their places. Only efforts
+// that count are left.
 //
-// Ranking takes a single pass. If the ranks were joined to the efforts, the
+// Each person has one place, for their fastest effort that everyone may see.
+// place is set on that effort alone, participants is the number of people. own_rank
+// covers all efforts of one rider: they see their own best time even if others
+// do not see the effort.
+//
+// Ranking takes a single pass. If the places were joined to the efforts, the
 // planner would misjudge the size and take minutes for a large segment.
-func effortRanksSQL(byGroup bool) string {
-	partition := "leaderboard_sport_type, leaderboard_direction, "
-	if byGroup {
-		partition = "equivalence_group_id, " + partition
-	}
+func personPlacesSQL(efforts string) string {
+	const ranking = "leaderboard_sport_type, leaderboard_direction"
 	return `
+		SELECT *,
+		       CASE WHEN is_entry THEN ROW_NUMBER() OVER (
+		           PARTITION BY ` + ranking + `, is_entry
+		           ORDER BY ` + effortOrderSQL + `
+		       ) END AS place,
+		       COUNT(*) FILTER (WHERE is_entry) OVER (PARTITION BY ` + ranking + `) AS participants
+		FROM (
+			SELECT *,
+			       ROW_NUMBER() OVER by_person AS own_rank,
+			       counts_publicly AND COUNT(*) FILTER (WHERE counts_publicly) OVER by_person = 1 AS is_entry
+			FROM (` + efforts + `
+			) efforts
+			WHERE counts
+			WINDOW by_person AS (
+				PARTITION BY ` + ranking + `, user_id
+				ORDER BY ` + effortOrderSQL + ` ROWS UNBOUNDED PRECEDING
+			)
+		) efforts_of_people`
+}
+
+// effortRanksSQL ranks every effort of a segment by itself, so that a person can
+// have several places. Only the stored ranks still use it, and with them the
+// pages that show them. New readers use personPlacesSQL, which is to replace it.
+//
+// public_rank covers the efforts everyone may see, own_rank all efforts of one
+// rider. Efforts that do not count have no rank. It expects the columns of
+// personPlacesSQL and equivalence_group_id.
+const effortRanksSQL = `
 	CASE WHEN counts AND counts_publicly THEN ROW_NUMBER() OVER (
-		PARTITION BY ` + partition + `counts AND counts_publicly
+		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts AND counts_publicly
 		ORDER BY ` + effortOrderSQL + `
 	) END AS public_rank,
 	CASE WHEN counts THEN ROW_NUMBER() OVER (
-		PARTITION BY ` + partition + `counts, user_id
+		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts, user_id
 		ORDER BY ` + effortOrderSQL + `
 	) END AS own_rank`
-}
 
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment that count: ridden_count is their number, private_ridden_count the

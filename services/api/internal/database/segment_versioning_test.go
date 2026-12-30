@@ -414,10 +414,10 @@ func TestSegmentFollowUpVersionContinueGroupPreservesFrozenEffortPartition(t *te
 	}
 
 	efforts, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{
-		SegmentID:  segmentID,
-		Scope:      "current_version",
-		SportType:  "cycling",
-		OnlyUserID: userID,
+		SegmentID: segmentID,
+		Scope:     "current_version",
+		SportType: "cycling",
+		ViewerID:  userID, OnlyOwn: true,
 	})
 	if err != nil {
 		t.Fatalf("GetSegmentLeaderboardWithQuery: %v", err)

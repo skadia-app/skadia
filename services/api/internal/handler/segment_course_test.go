@@ -290,7 +290,7 @@ func TestSegmentCourseDatedResults_DB(t *testing.T) {
 			}
 			for i, own := range []string{early, late} {
 				var board []model.SegmentEffort
-				url := path + "/leaderboard?scope=version&version_id=" + periods.Versions[i].ID
+				url := path + "/leaderboard?only_mine=true&scope=version&version_id=" + periods.Versions[i].ID
 				if err := json.Unmarshal(s.request(t, http.MethodGet, url, s.userID, "", 200), &board); err != nil {
 					t.Fatal(err)
 				}

@@ -99,7 +99,7 @@ func TestExcludedEffortsDoNotCount(t *testing.T) {
 			f.effort(other, effortTestStart, 80)
 			f.observe()
 			f.rank()
-			if got := f.leaderboard(); !slices.Equal(got, []string{best, next, other}) {
+			if got := f.leaderboard(); !slices.Equal(got, []string{best, other}) {
 				t.Fatalf("leaderboard before = %v", got)
 			}
 			if got := f.ownTimes(riderID); !slices.Equal(got, []int{60, 70}) {
@@ -146,7 +146,12 @@ func TestEffortsOfMultisportLegsCountEach(t *testing.T) {
 	f.effort(first, effortTestStart, 60)
 	f.effort(second, effortTestStart.Add(time.Hour), 70)
 	f.rank()
-	if got := f.leaderboard(); !slices.Equal(got, []string{first, second}) {
+	if got := f.ownTimes(riderID); !slices.Equal(got, []int{60, 70}) {
+		t.Fatalf("times = %v", got)
+	}
+	f.wantCounts(f.ownerID, 2, 1, 0)
+	// The rider has one place, with the faster of them.
+	if got := f.leaderboard(); !slices.Equal(got, []string{first}) {
 		t.Fatalf("leaderboard = %v", got)
 	}
 }

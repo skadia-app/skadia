@@ -608,11 +608,17 @@ func TestSegmentLeaderboardCanRequestSportOverallAcrossVersions(t *testing.T) {
 	insertPreparedLeaderboardEffort(t, db, userID, segmentID, v1ID, activity1ID, started1, 80, false)
 	insertPreparedLeaderboardEffort(t, db, userID, segmentID, v2ID, activity2ID, started2, 70, false)
 
-	overall, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{
+	query := model.SegmentLeaderboardQuery{
 		SegmentID: segmentID,
 		SportType: "cycling",
 		Scope:     "sport_overall",
-	})
+	}
+	people, err := db.GetSegmentLeaderboardWithQuery(ctx, query)
+	if err != nil || len(people) != 1 || people[0].SegmentVersionID != v2ID || *people[0].ParticipantCount != 1 {
+		t.Fatalf("sport overall = %#v, %v; want the best time of the rider", people, err)
+	}
+	query.ViewerID, query.OnlyOwn = userID, true
+	overall, err := db.GetSegmentLeaderboardWithQuery(ctx, query)
 	if err != nil {
 		t.Fatalf("GetSegmentLeaderboardWithQuery sport_overall: %v", err)
 	}
@@ -649,8 +655,8 @@ func TestSegmentLeaderboardElectricModeFiltersAndDerivesRanks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSegmentLeaderboardWithQuery only_electric: %v", err)
 	}
-	if len(onlyElectric) != 2 || !onlyElectric[0].IsElectric || onlyElectric[0].RankOverall == nil || *onlyElectric[0].RankOverall != 1 || onlyElectric[1].RankOverall == nil || *onlyElectric[1].RankOverall != 2 {
-		t.Fatalf("only electric leaderboard = %#v, want two electric rows ranked 1/2", onlyElectric)
+	if len(onlyElectric) != 1 || !onlyElectric[0].IsElectric || onlyElectric[0].ElapsedTimeS != 50 || onlyElectric[0].RankOverall == nil || *onlyElectric[0].RankOverall != 1 {
+		t.Fatalf("only electric leaderboard = %#v, want the faster electric time ranked 1", onlyElectric)
 	}
 
 	excludeElectric, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{

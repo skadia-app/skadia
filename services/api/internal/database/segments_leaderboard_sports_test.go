@@ -58,8 +58,11 @@ func TestLeaderboardSportsVisibilityAndOrder(t *testing.T) {
 						t.Errorf("public directions: %+v", g)
 					}
 					if viewer == "" {
+						// Only subtypes of the sport are on offer.
+						subTypes := map[string]string{"cycling": `"mountain"`}[sport.SportType]
 						wire, err := json.Marshal(g)
-						if err != nil || string(wire) != `{"leaderboard_group_id":"`+g.LeaderboardGroupID+`","public":{"forward":true,"reverse":false}}` {
+						if err != nil || string(wire) != `{"leaderboard_group_id":"`+g.LeaderboardGroupID+`","public":{"forward":true,"reverse":false},`+
+							`"filters":{"public":{"forward":{"sub_types":[`+subTypes+`],"electric":false,"non_electric":true}}}}` {
 							t.Errorf("anonymous fields: %s, %v", wire, err)
 						}
 					} else if g.Own == nil || g.Own.Forward != 1 || g.Own.Reverse != 0 {
@@ -104,7 +107,7 @@ func TestLeaderboardSportsEachDirectionHasItsOwnLimit(t *testing.T) {
 		t.Fatalf("group: %+v", group)
 	}
 	for reverse, want := range map[bool]int{true: 100, false: 3} {
-		times := f.times(model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling", IsReverse: &reverse})
+		times := f.times(model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling", IsReverse: &reverse, ViewerID: f.riderID, OnlyOwn: true})
 		if len(times) != want || (!reverse && !slices.Equal(times, []int{151, 152, 153})) {
 			t.Errorf("reverse %v: %v", reverse, times)
 		}

@@ -163,6 +163,8 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 
 	// 2. GetSegmentLeaderboardWithQuery (sport_overall, filtered by converted is_reverse)
 	lbRev, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{
+		ViewerID:  userID,
+		OnlyOwn:   true,
 		SegmentID: segID,
 		SportType: "cycling",
 		Scope:     "sport_overall",
@@ -266,21 +268,22 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 				t.Fatalf("stored group rank = %d, want 1: %v", rank, err)
 			}
 		}
+		// Only the best of the rider's times has a place.
 		check := func(e model.SegmentEffort, id string, rank int) {
 			t.Helper()
-			if e.ID != id || e.RankOverall == nil || *e.RankOverall != rank || e.PersonalRank == nil || *e.PersonalRank != rank ||
+			if e.ID != id || (e.RankOverall != nil) != (rank == 1) || rank == 1 && *e.RankOverall != 1 || e.PersonalRank == nil || *e.PersonalRank != rank ||
 				e.IsPersonalBest != (rank == 1) || e.IsSegmentRecord != (rank == 1) {
-				t.Fatalf("want rank %d for %s, got %+v", rank, id, e)
+				t.Fatalf("want personal rank %d for %s, got %+v", rank, id, e)
 			}
 		}
-		current, err := db.GetSegmentLeaderboard(ctx, segID, "cycling", nil, "", "")
+		current, err := db.GetSegmentLeaderboard(ctx, segID, "cycling", nil, "", userID)
 		if err != nil || len(current) != 1 {
 			t.Fatalf("current leaderboard = %v, %v", current, err)
 		}
 		check(current[0], effortAfter, 1)
 		for _, direction := range []*bool{nil, &revTrue} {
 			overall, err := db.GetSegmentLeaderboardWithQuery(ctx, model.SegmentLeaderboardQuery{
-				SegmentID: segID, SportType: "cycling", Scope: "sport_overall", IsReverse: direction,
+				SegmentID: segID, SportType: "cycling", Scope: "sport_overall", IsReverse: direction, ViewerID: userID, OnlyOwn: true,
 			})
 			if err != nil || len(overall) != 2 {
 				t.Fatalf("overall leaderboard = %v, %v", overall, err)
@@ -316,7 +319,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		query := model.SegmentLeaderboardQuery{SegmentID: segID, SportType: "cycling", Scope: "sport_overall"}
 		places := func(onlyUser string) string {
 			t.Helper()
-			query.OnlyUserID = onlyUser
+			query.ViewerID, query.OnlyOwn = onlyUser, onlyUser != ""
 			efforts, err := db.GetSegmentLeaderboardWithQuery(ctx, query)
 			if err != nil {
 				t.Fatal(err)
@@ -331,8 +334,8 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 			}
 			return strings.Join(got, " ")
 		}
-		if got := places(""); got != "150:1:false 200:2:false 290:1:true 300:2:true" {
-			t.Errorf("places per direction: %s", got)
+		if got := places(""); got != "150:1:false 200:2:false 290:1:true" {
+			t.Errorf("one place per rider and direction: %s", got)
 		}
 		if got := places(other); got != "100:-:false 200:2:false" {
 			t.Errorf("own places: %s", got)

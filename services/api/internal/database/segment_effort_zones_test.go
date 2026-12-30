@@ -212,8 +212,8 @@ func TestEffortZoneCountsEachRecordingByItsOwnPoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(efforts) != 2 || efforts[0].ID != first || efforts[1].ID != later {
-			t.Fatalf("%s: leaderboard = %+v, want both times of the recording outside the zone", link.name, efforts)
+		if len(efforts) != 1 || efforts[0].ID != first {
+			t.Fatalf("%s: leaderboard = %+v, want the best time of the recording outside the zone", link.name, efforts)
 		}
 		f.wantCounts(f.ownerID, 2, 1, 0)
 		if got := f.observations(f.ownerID, true); !slices.Equal(got, []string{bike, bike}) {
