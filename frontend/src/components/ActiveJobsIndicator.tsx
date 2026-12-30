@@ -6,41 +6,14 @@ import { useToast } from '@/lib/toast'
 import { cancelTaskRun, cancelUserTaskRun } from '@/api/tasks'
 import { getCancelErrorToast } from '@/lib/taskLabels'
 
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${fmtNumber(n / 1_000_000, 1)}M`
-  if (n >= 1_000) return `${fmtNumber(n / 1_000, 1)}k`
-  return String(n)
-}
 import { RefreshCw, Check, X, Ban } from 'lucide-react'
-import {
-  getJobMessageLabel,
-  getJobPhaseLabel,
-  getJobRowPhaseLabel,
-  getJobStatusLabel,
-  getJobTypeLabel,
-  isSegmentRecalculationJob,
-} from '@/lib/jobLabels'
+import { getJobStatusLabel, getJobTypeLabel, isSegmentRecalculationJob } from '@/lib/jobLabels'
 import { useActiveJobs, useActiveJobTransitions } from '@/lib/useActiveJobs'
 import type { ActiveJob } from '@/lib/useActiveJobs'
 import { useJobStream } from '@/lib/useJobStream'
 import { useEnrichmentProgress, ENRICHMENT_MODULES, type EnrichmentActivityProgress } from '@/lib/useEnrichmentProgress'
 import { getEnrichmentModuleLabel } from '@/lib/enrichmentModuleLabels'
-import { fmtNumber } from '@/lib/format'
-
-interface JobTranslator {
-  (key: string): string
-  (key: string, options: Record<string, unknown>): string
-}
-
-function formatElapsed(startedAt: string, t: JobTranslator): string {
-  const diff = Date.now() - new Date(startedAt).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return t('jobs.elapsed.justStarted')
-  const hours = Math.floor(mins / 60)
-  const remainMins = mins % 60
-  if (hours === 0) return t('jobs.elapsed.minutes', { count: mins })
-  return t('jobs.elapsed.hoursMinutes', { hours, minutes: remainMins.toString().padStart(2, '0') })
-}
+import { ActiveJobProgress, JobProgressBar } from './ActiveJobProgress'
 
 /** The signed-in user looking at the jobs popover. */
 export interface JobViewer {
@@ -70,71 +43,11 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
   const cancelRequested = cancelState === 'requested' || job.cancel_requested === true
   const cancelRoute = jobCancelRoute(job, viewer)
   const isOSMJob = job.job_type === 'osm_import' || job.job_type === 'osm_enrichment'
-  const isDataImport =
-    job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
-  const isGDPRImport = job.job_type === 'data_import'
   const isSegmentRecalculation = isSegmentRecalculationJob(job)
 
   const label = isSegmentRecalculation
     ? t('jobs.segmentEntity', { name: job.entity_name ?? t('jobs.segmentFallback') })
     : getJobTypeLabel(job.job_type)
-
-  const isEnrichmentWithProgress = job.job_type === 'osm_enrichment' && job.progress_total > 100
-  const pct =
-    (!isOSMJob || isEnrichmentWithProgress) && job.progress_total > 0
-      ? Math.round((job.progress_current / job.progress_total) * 100)
-      : null
-
-  const subLabel =
-    !isOSMJob && !isDataImport && job.status === 'running' && job.progress_total > 0
-      ? isSegmentRecalculation
-        ? t('jobs.progress.activitiesRecompute', { current: job.progress_current, total: job.progress_total })
-        : job.job_type === 'photo_preview_recompute' || job.job_type === 'photo_thumb_recompute'
-          ? t('jobs.progress.photosProcessed', { current: job.progress_current, total: job.progress_total })
-          : job.job_type === 'photo_clip_embed' || job.job_type === 'photo_embed_backfill'
-            ? t('jobs.progress.photosIndexed', { current: job.progress_current, total: job.progress_total })
-            : job.job_type === 'phash_backfill'
-              ? t('jobs.progress.photosAnalyzed', { current: job.progress_current, total: job.progress_total })
-              : job.job_type === 'tile_build'
-                ? job.phase?.startsWith('landmarks:')
-                  ? getJobPhaseLabel(job.phase)
-                  : t('jobs.progress.tiles', { current: job.progress_current, total: job.progress_total })
-                : job.job_type === 'activity_recompute_all' || job.job_type === 'activity_recompute'
-                  ? t('jobs.progress.activities', { current: job.progress_current, total: job.progress_total })
-                  : job.job_type === 'fusion_queue_compute'
-                    ? t('jobs.progress.recordingPairs', { current: job.progress_current, total: job.progress_total })
-                    : `${Math.round((job.progress_current / job.progress_total) * 100)}%`
-      : (job.job_type === 'garmin_import' || job.job_type === 'strava_import') &&
-          job.status === 'running' &&
-          job.progress_total > 0
-        ? t('jobs.progress.categories', { current: job.progress_current, total: job.progress_total })
-        : job.job_type === 'komoot_import' && job.status === 'running' && job.progress_total > 0
-          ? t('jobs.progress.tours', { current: job.progress_current, total: job.progress_total })
-          : null
-
-  const downloadPct =
-    isOSMJob && job.phase === 'download' && job.progress_total > 0
-      ? Math.round((job.progress_current / job.progress_total) * 100)
-      : null
-
-  const isEnrichmentJob = job.job_type === 'osm_enrichment'
-  const rowPhaseLabel = getJobRowPhaseLabel(job)
-  const structuredMessage = getJobMessageLabel(job)
-
-  // Enrichment subLabel: show formatted progress (e.g., "4.4k / 4.5M ways")
-  const enrichmentSubLabel = isEnrichmentWithProgress
-    ? t('jobs.progress.ways', { current: formatCount(job.progress_current), total: formatCount(job.progress_total) })
-    : null
-
-  const phaseLabel =
-    structuredMessage ??
-    (isEnrichmentJob
-      ? job.phase
-        ? getJobPhaseLabel(job.phase)
-        : null
-      : job.phase
-        ? getJobPhaseLabel(job.phase)
-        : null)
 
   return (
     <div className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800 last:border-0">
@@ -150,114 +63,7 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
           {isOSMJob && job.entity_name && <span className="font-normal text-neutral-400"> ({job.entity_name})</span>}
         </p>
 
-        {/* OSM import/enrichment phase display. */}
-        {isOSMJob && job.status === 'running' && (
-          <>
-            {phaseLabel && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{phaseLabel}</p>}
-            {enrichmentSubLabel && (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{enrichmentSubLabel}</p>
-            )}
-            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">{formatElapsed(job.started_at, t)}</p>
-            {downloadPct !== null || pct !== null ? (
-              <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-accent-DEFAULT rounded-full transition-all duration-500"
-                  style={{ width: `${downloadPct ?? pct}%` }}
-                />
-              </div>
-            ) : (
-              <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden relative">
-                <div
-                  className="h-full w-full rounded-full bg-accent-DEFAULT/40 animate-[shimmer_1.5s_ease-in-out_infinite]"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(90deg, transparent 0%, var(--color-accent-DEFAULT) 50%, transparent 100%)',
-                    backgroundSize: '200% 100%',
-                  }}
-                />
-              </div>
-            )}
-          </>
-        )}
-
-        {/* GDPR data import phase progress. */}
-        {isGDPRImport && job.status === 'running' && (
-          <>
-            {job.phase && (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                {phaseLabel ?? t('jobs.phase.generic')}
-              </p>
-            )}
-            <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden">
-              {job.progress_total > 0 ? (
-                <div
-                  className="h-full bg-accent-DEFAULT rounded-full transition-all duration-500"
-                  style={{ width: `${Math.round((job.progress_current / job.progress_total) * 100)}%` }}
-                />
-              ) : (
-                <div
-                  className="h-full w-full rounded-full bg-accent-DEFAULT/40 animate-[shimmer_1.5s_ease-in-out_infinite]"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(90deg, transparent 0%, var(--color-accent-DEFAULT) 50%, transparent 100%)',
-                    backgroundSize: '200% 100%',
-                  }}
-                />
-              )}
-            </div>
-            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">
-              {t('jobs.phaseProgress', {
-                current: job.progress_current + 1,
-                total: job.progress_total,
-                elapsed: formatElapsed(job.started_at, t),
-              })}
-            </p>
-          </>
-        )}
-
-        {/* Standard job progress bar and sub-label. */}
-        {!isOSMJob && !isGDPRImport && (
-          <>
-            {rowPhaseLabel && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{rowPhaseLabel}</p>}
-            {job.status === 'running' && (
-              <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden relative">
-                {pct !== null ? (
-                  <div
-                    className="h-full bg-accent-DEFAULT rounded-full transition-all duration-500"
-                    style={{ width: `${pct}%` }}
-                  />
-                ) : (
-                  <div
-                    className="h-full w-full rounded-full bg-accent-DEFAULT/40 animate-[shimmer_1.5s_ease-in-out_infinite]"
-                    style={{
-                      backgroundImage:
-                        'linear-gradient(90deg, transparent 0%, var(--color-accent-DEFAULT) 50%, transparent 100%)',
-                      backgroundSize: '200% 100%',
-                    }}
-                  />
-                )}
-              </div>
-            )}
-            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">
-              {job.status === 'running'
-                ? subLabel
-                  ? t('jobs.progressWithElapsed', { progress: subLabel, elapsed: formatElapsed(job.started_at, t) })
-                  : (structuredMessage ?? formatElapsed(job.started_at, t))
-                : job.status === 'completed'
-                  ? (structuredMessage ?? getJobStatusLabel('completed'))
-                  : job.status === 'failed'
-                    ? (structuredMessage ?? getJobStatusLabel('failed'))
-                    : getJobStatusLabel(job.status)}
-            </p>
-          </>
-        )}
-
-        {/* Completed/error state for OSM jobs. */}
-        {isOSMJob && job.status !== 'running' && (
-          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">
-            {structuredMessage ?? getJobStatusLabel(job.status)}
-          </p>
-        )}
+        <ActiveJobProgress job={job} t={t} />
       </div>
       {cancelRoute &&
         (cancelRequested ? (
@@ -338,12 +144,7 @@ function EnrichmentRow({ entry }: { entry: EnrichmentActivityProgress }) {
             )
           })}
         </div>
-        <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-accent-DEFAULT rounded-full transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
+        <JobProgressBar percent={pct} />
         <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">
           {allDone
             ? errorCount > 0
