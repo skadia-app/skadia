@@ -212,7 +212,11 @@ function SlotEditor({
   ].filter(Boolean)
   const name = [node.parent?.slot ? undefined : group, node.label].filter(Boolean).join(' · ')
   const active = mode !== 'skip' && mode !== 'store'
-  const item = occupant ? rowTitle(occupant) : ''
+  const item = occupant
+    ? [rowTitle(occupant), !node.additional && bikePositionLabel(occupant.at.bikePosition, language)]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
   // A part inside an assembly is named with the assembly holding it, e.g. the tyre with its wheel.
   const named = (rows: readonly WorkshopRow[]) =>
     rows

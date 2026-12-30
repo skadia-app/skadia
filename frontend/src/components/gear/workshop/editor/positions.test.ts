@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
 import { crankArmSides, gearSchema, remoteSides, shifterSides, type WorkshopTemplate } from '@/lib/generatedGearSchema'
+import { planApplication } from '../apply/plan'
+import { fromInventory, sources } from '../catalog/capture'
+import { validate } from '../catalog/validate'
 import { hasReviewPosition, reviewPosition } from '../review/reviewPosition'
 import { allowsTemplatePart, targets } from './catalog'
 import { attachable } from './AttachPart'
@@ -170,6 +173,86 @@ describe('Cranksets, arms and meters', () => {
     expect(set.changes.at(-1)?.data.moves).toEqual([
       { partId: 'set' },
       { partId: 'newPart', gearId: 'bike', slot: 'crank_arms', bikePosition: 'crank_arms' },
+    ])
+  })
+  it('round-trips both arms through a shared local slot, with independent choices and explicit sides', () => {
+    const holder = row('set', crank.typeKey, stored)
+    holder.identity!.definition.template = {
+      key: 'personal.set',
+      componentType: crank.typeKey,
+      labels: { de: 'Set' },
+      slots: [{ key: left, componentType: armType, multiple: true }],
+    }
+    const arms = [old, row('other', armType, { ...mounted, bikePosition: right })]
+    const templates = fromInventory(gearSchema, holder, sources(gearSchema, holder, arms), {})
+    expect(validate(gearSchema, { templates })).toEqual([])
+    const template = templates[0]
+    expect(template.slots).toMatchObject([{ key: left, componentType: armType, multiple: true }])
+    const input = {
+      schema: gearSchema,
+      template,
+      at,
+      language: 'en' as const,
+      zone: 'UTC',
+      inventory: arms,
+      target: holder,
+    }
+    const kept = planApplication(input, {}).nodes.slice(1)
+    expect(kept.map(n => n.occupant)).toEqual(arms)
+    const fresh = { ...input, target: undefined, inventory: [] }
+    const [a, b] = kept.map(n => n.id)
+    const picks = (side?: string) => ({
+      '': { name: 'Set' },
+      [a]: { mode: 'new' as const, bikePosition: right },
+      [b]: { mode: 'new' as const, bikePosition: side },
+    })
+    expect(planApplication(fresh, picks()).errors).toContain('chooseSide')
+    expect(planApplication(fresh, picks(right)).errors).toContain('occupied')
+    const result = planApplication(fresh, picks(left))
+    expect(result.errors).toEqual([])
+    expect(result.changes.find(c => c.kind === 'move')?.data.moves).toMatchObject([
+      { parentId: 'templateRoot', slot: left, bikePosition: right },
+      { parentId: 'templateRoot', slot: left, bikePosition: left },
+    ])
+  })
+  it('keeps the nested meter positions of both arms when capturing a shared arm slot', () => {
+    const holder = row('set', crank.typeKey, stored)
+    holder.identity!.definition.template = {
+      key: 'personal.set',
+      componentType: crank.typeKey,
+      labels: { de: 'Set' },
+      slots: [{ key: 'arms', componentType: armType, multiple: true }],
+    }
+    const arms = [left, right].map(side => row(side, armType, { parentId: 'set', slot: 'arms', bikePosition: side }))
+    const meters = [left, right].map(side => row(side + '-meter', meter.typeKey, { parentId: side, position: side }))
+    for (const devices of [meters, meters.slice(1)]) {
+      const templates = fromInventory(gearSchema, holder, sources(gearSchema, holder, [...arms, ...devices]), {})
+      expect(validate(gearSchema, { templates })).toEqual([])
+      expect(templates).toHaveLength(2)
+      expect(templates[0].slots[0].template).toBe(templates[1].key)
+      expect(templates[1].slots.map(s => s.labels?.de)).toEqual(devices.map(d => d.name))
+    }
+  })
+
+  it('adds a meter to a shared device slot without removing the previous device', () => {
+    const slot = { key: 'socket', componentType: meter.typeKey, multiple: true }
+    const template = { key: 'personal.arm', componentType: armType, labels: { de: 'Arm' }, slots: [slot] }
+    const installed = row('attached', meter.typeKey, { parentId: 'old', slot: 'socket' })
+    const loose = row('loose', meter.typeKey, stored)
+    const input = {
+      schema: gearSchema,
+      template,
+      at,
+      language: 'en' as const,
+      zone: 'UTC',
+      inventory: [installed, loose],
+      target: old,
+    }
+    const result = planApplication(input, { socket: { mode: 'existing', id: 'loose' } })
+    expect(result.errors).toEqual([])
+    expect(result.nodes[1].sharing).toEqual([installed])
+    expect(result.changes.find(c => c.kind === 'move')?.data.moves).toEqual([
+      { parentId: 'old', slot: 'socket', partId: 'loose' },
     ])
   })
 })

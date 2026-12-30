@@ -25,6 +25,7 @@ import type { CaptureDraft } from './drafts'
 import { type FactContext, positionFacts, taskRule } from './facts'
 import type { Slot, Template } from './model'
 import { targetKey } from '../rows'
+import { bikePositionLabel } from '../partPresentation'
 
 export interface CaptureProps {
   definitions?: Definitions
@@ -128,7 +129,13 @@ export function Capture({
                   rows.map(row => (
                     <CapturedPart
                       key={targetKey(row.target)}
-                      title={[name(slot), rowTitle(row)].join(': ')}
+                      title={[
+                        name(slot),
+                        rowTitle(row),
+                        rows.length > 1 && bikePositionLabel(row.at.bikePosition, language),
+                      ]
+                        .filter(Boolean)
+                        .join(': ')}
                       source={entries.find(entry => entry.row === row)}
                       slot={slot}
                       choice={choices[targetKey(row.target)]}
