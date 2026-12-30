@@ -79,7 +79,8 @@ func TestRuleBoolColumnsExcludeGovernedTotals(t *testing.T) {
 // Collected keys per file:
 //   - keys of a map literal passed directly to an UpdateEnrichmentFields* call;
 //   - for a map variable passed to such a call, every `name["col"] = …`
-//     assignment and every map literal assigned to `name` in the same file.
+//     assignment and every map literal assigned to `name` in the same file;
+//   - stage-1 phase files are scanned together because they share the fields map.
 func TestValidEnrichmentColsCoverEnrichmentWriters(t *testing.T) {
 	keys := collectEnrichmentWriterKeys(t, "..")
 
@@ -100,6 +101,63 @@ func TestValidEnrichmentColsCoverEnrichmentWriters(t *testing.T) {
 	slices.Sort(missing)
 	if len(missing) > 0 {
 		t.Errorf("enrichment writers use columns missing from validEnrichmentCols:\n  %s", strings.Join(missing, "\n  "))
+	}
+}
+
+func TestCollectEnrichmentWriterKeysIncludesStage1Helpers(t *testing.T) {
+	root := t.TempDir()
+	for name, source := range map[string]string{
+		"enrichment/stage1.go": `package enrichment
+func run(db DB) {
+	fields := map[string]any{"title": nil}
+	addTimezone(fields)
+	addEffort(fields)
+	write(db, fields)
+}`,
+		"enrichment/stage1_tags.go": `package enrichment
+func write(db DB, fields map[string]any) {
+	fields["is_commute"] = true
+	db.UpdateEnrichmentFieldsTx(ctx, tx, activityID, fields)
+}`,
+		"enrichment/stage1_timezone.go": `package enrichment
+func addTimezone(fields map[string]any) { fields["timezone"] = "UTC" }`,
+		"enrichment/stage1_effort.go": `package enrichment
+func addEffort(fields map[string]any) {
+	fields["intensity"] = "moderat"
+	fields["trimp"] = 60
+}`,
+		"enrichment/unrelated.go": `package enrichment
+func other(fields map[string]any) { fields["not_enrichment"] = true }`,
+		"enrichment/stage1_helper_test.go": "not Go source",
+		"enrichment/testdata/stage1.go":    "not Go source",
+		"other/writer.go": `package other
+func write(db DB) {
+	values := map[string]any{"start_country": "Example"}
+	values["end_country"] = "Example"
+	db.UpdateEnrichmentFields(ctx, activityID, values)
+	db.UpdateEnrichmentFieldsSafe(ctx, activityID, map[string]any{"end_city": "Example"})
+}`,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := collectEnrichmentWriterKeys(t, root)
+	var got []string
+	for key := range keys {
+		got = append(got, key)
+	}
+	slices.Sort(got)
+	want := []string{"end_city", "end_country", "intensity", "is_commute", "start_country", "timezone", "title", "trimp"}
+	if !slices.Equal(got, want) {
+		t.Errorf("writer keys = %v, want %v", got, want)
+	}
+	if locations := keys["timezone"]; len(locations) != 1 || locations[0] != filepath.ToSlash(filepath.Join(root, "enrichment/stage1_timezone.go"))+":2" {
+		t.Errorf("timezone source = %v, want the helper's source location", locations)
 	}
 }
 
@@ -132,7 +190,8 @@ func TestValidEnrichmentColsExistOnActivities(t *testing.T) {
 }
 
 // collectEnrichmentWriterKeys returns column key → source locations for every
-// non-test Go file below root that calls an UpdateEnrichmentFields* method.
+// non-test Go file below root that calls an UpdateEnrichmentFields* method,
+// including the stage-1 helper files that build its shared column map.
 func collectEnrichmentWriterKeys(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	keys := map[string][]string{}
@@ -163,6 +222,11 @@ func collectEnrichmentWriterKeys(t *testing.T, root string) map[string][]string 
 		}
 	}
 
+	type sourceFile struct {
+		fset *token.FileSet
+		file *ast.File
+	}
+	groups := map[string][]sourceFile{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -180,7 +244,11 @@ func collectEnrichmentWriterKeys(t *testing.T, root string) map[string][]string 
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(string(src), "UpdateEnrichmentFields") {
+		group := path
+		// Stage 1 shares its fields map across the orchestration and phase files.
+		if filepath.Base(filepath.Dir(path)) == "enrichment" && (d.Name() == "stage1.go" || strings.HasPrefix(d.Name(), "stage1_")) {
+			group = filepath.Join(filepath.Dir(path), "stage1.go")
+		} else if !strings.Contains(string(src), "UpdateEnrichmentFields") {
 			return nil
 		}
 		fset := token.NewFileSet()
@@ -189,54 +257,64 @@ func collectEnrichmentWriterKeys(t *testing.T, root string) map[string][]string 
 			return err
 		}
 
-		// Pass 1: map arguments of UpdateEnrichmentFields* calls.
-		mapVars := map[string]bool{}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || !enrichmentWriterMethods[sel.Sel.Name] {
-				return true
-			}
-			switch arg := call.Args[len(call.Args)-1].(type) {
-			case *ast.CompositeLit:
-				mapLiteralKeys(fset, arg)
-			case *ast.Ident:
-				mapVars[arg.Name] = true
-			}
-			return true
-		})
-		if len(mapVars) == 0 {
-			return nil
-		}
-
-		// Pass 2: writes into those map variables anywhere in the file.
-		ast.Inspect(file, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for i, lhs := range assign.Lhs {
-				switch l := lhs.(type) {
-				case *ast.IndexExpr:
-					if id, ok := l.X.(*ast.Ident); ok && mapVars[id.Name] {
-						lit, _ := l.Index.(*ast.BasicLit)
-						add(fset, lit)
-					}
-				case *ast.Ident:
-					if mapVars[l.Name] && i < len(assign.Rhs) {
-						mapLiteralKeys(fset, assign.Rhs[i])
-					}
-				}
-			}
-			return true
-		})
+		groups[group] = append(groups[group], sourceFile{fset: fset, file: file})
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("scan enrichment writers: %v", err)
+	}
+
+	for _, files := range groups {
+		// Pass 1: map arguments of UpdateEnrichmentFields* calls.
+		mapVars := map[string]bool{}
+		for _, source := range files {
+			fset, file := source.fset, source.file
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) == 0 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || !enrichmentWriterMethods[sel.Sel.Name] {
+					return true
+				}
+				switch arg := call.Args[len(call.Args)-1].(type) {
+				case *ast.CompositeLit:
+					mapLiteralKeys(fset, arg)
+				case *ast.Ident:
+					mapVars[arg.Name] = true
+				}
+				return true
+			})
+		}
+		if len(mapVars) == 0 {
+			continue
+		}
+
+		// Pass 2: writes into those map variables anywhere in the source group.
+		for _, source := range files {
+			fset, file := source.fset, source.file
+			ast.Inspect(file, func(n ast.Node) bool {
+				assign, ok := n.(*ast.AssignStmt)
+				if !ok {
+					return true
+				}
+				for i, lhs := range assign.Lhs {
+					switch l := lhs.(type) {
+					case *ast.IndexExpr:
+						if id, ok := l.X.(*ast.Ident); ok && mapVars[id.Name] {
+							lit, _ := l.Index.(*ast.BasicLit)
+							add(fset, lit)
+						}
+					case *ast.Ident:
+						if mapVars[l.Name] && i < len(assign.Rhs) {
+							mapLiteralKeys(fset, assign.Rhs[i])
+						}
+					}
+				}
+				return true
+			})
+		}
 	}
 	return keys
 }
