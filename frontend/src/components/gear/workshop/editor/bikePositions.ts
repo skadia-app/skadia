@@ -31,6 +31,17 @@ export function isBikeSide(position: string | undefined) {
   return !!position && sideKeys.has(position)
 }
 
+export function isCrankArmSide(position: string | undefined) {
+  return position === crankArmSides.left || position === crankArmSides.right
+}
+
+/** A meter follows the arm's side, including on a stored crankset. It has no bike slot of its own. */
+export function meterSide(location: WorkshopRow['at'], holder?: WorkshopRow['at']) {
+  if (!location.parentId) return
+  if (isCrankArmSide(holder?.bikePosition)) return holder?.bikePosition
+  if (!holder && isCrankArmSide(location.position)) return location.position
+}
+
 function bikePosition(family: BikeFamily, requested?: string, attributes?: Record<string, unknown>) {
   const sides = sidesByFamily[family]
   if (!sides) return family

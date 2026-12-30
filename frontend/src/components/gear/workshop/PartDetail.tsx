@@ -20,7 +20,7 @@ import { PartIcon } from './PartIcon'
 import { measurementText, measurementNumber } from './maintenance/conditionText'
 import { careActions } from './careActions'
 import type { CareEditor } from './maintenance/types'
-import { assemblyTemplate, defaultsFor, layoutOf } from './editor/catalog'
+import { assemblyTemplate, crankCarrier, defaultsFor, displayMount, layoutOf } from './editor/catalog'
 import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
 import { PartAssembly } from './PartAssembly'
 import { useCareSummary } from './careSummary'
@@ -79,6 +79,27 @@ export interface PartDetailProps extends AssemblySource {
 
 type DetailTab = 'maintenance' | 'usage' | 'history' | 'measurements' | 'documents'
 
+function useMountHolder(location: WorkshopLocation | undefined, selection: WorkshopSelection, asOf?: string) {
+  // What holds this part: the assembly, with its template and settings, or else the equipment, with its layout.
+  const parentId = location?.parentId
+  const holderGearId = parentId ? undefined : location?.gearId
+  const holderDetail = useWorkshop(
+    parentId
+      ? {
+          view: 'part',
+          part: parentId,
+          section: 'items',
+          limit: 1,
+          asOf: selection.historical ? (selection.range.asOf ?? asOf) : undefined,
+        }
+      : { view: 'equipment', gear: holderGearId, section: 'items', limit: 1 },
+    !!(parentId || holderGearId) && selection.rangeValid && selection.asOfValid,
+  )
+  const parent: WorkshopRow | undefined = parentId ? holderDetail.data?.part : undefined
+  const holderGear = holderGearId ? holderDetail.data?.gear : undefined
+  return { parent, holderGear }
+}
+
 const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
   partId,
@@ -130,21 +151,11 @@ export function PartDetail({
     retryParts,
     mountedSnapshot,
   })
-  const { location, mounted, isAssembly } = assembly
+  const { location, mounted } = assembly
   // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
   const care = useCareSummary(detail.data?.zone)
   const maintenance = listed ?? (row && care.parts([row], []).get(row.target.id))
-  // What holds this part: the assembly, with its template and settings, or else the equipment, with its layout.
-  const parentId = location?.parentId
-  const holderGearId = parentId ? undefined : location?.gearId
-  const holderDetail = useWorkshop(
-    parentId
-      ? { view: 'part', part: parentId, section: 'items', limit: 1 }
-      : { view: 'equipment', gear: holderGearId, section: 'items', limit: 1 },
-    !!(parentId || holderGearId) && selection.rangeValid && selection.asOfValid,
-  )
-  const parent: WorkshopRow | undefined = parentId ? holderDetail.data?.part : undefined
-  const holderGear = holderGearId ? holderDetail.data?.gear : undefined
+  const { parent, holderGear } = useMountHolder(location, selection, detail.data?.asOf)
   const zone = detail.data?.zone ?? 'UTC'
   if (!row || !location) {
     return (
@@ -159,6 +170,7 @@ export function PartDetail({
       </div>
     )
   }
+  const isAssembly = assembly.isAssembly || crankCarrier(schema, row)
   const identity = row.identity
   const namedGearId = location.gearId ?? location.presumedGearId
   const gearName = namedGearId && equipmentNames?.get(namedGearId)
@@ -166,7 +178,8 @@ export function PartDetail({
   const parentName = assembly.parentName ?? parent?.name
   const holderTemplate = parent ? assemblyTemplate(schema, parent) : holderGear && layoutOf(schema, holderGear)
   const shifter = isShifter(schema, row)
-  const position = partDetailPosition(location, holderTemplate, language, schema, shifter, positionLabel)
+  const { mount } = displayMount(schema, row, location, parent, selection.historical)
+  const position = partDetailPosition(mount, holderTemplate, language, schema, shifter, positionLabel)
   // The history names positions on the equipment, e.g. the rear tyre.
   const timelinePosition = (key: string) =>
     positionLabel?.(key) || partPositionLabel(key, holderGear ? holderTemplate : undefined, language, schema)

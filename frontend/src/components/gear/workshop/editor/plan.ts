@@ -598,11 +598,17 @@ function planMoves(schema: EffectiveGearSchema, selection: Selection, d: Draft, 
         : {}),
     })
   }
-  // The preview binds the decision for each handlebar child to the outgoing assembly.
+  // The preview binds each affected child's decision to its outgoing assembly and replacement.
   const handlebarSwap = swap && source && isType(schema, source, 'bike.handlebar')
+  const armSwap = swap && source && bikeFamilyOf(schema, source) === 'crank_arm'
   const children =
     source && !handlebarSwap
-      ? inventory.filter(p => p.at.parentId === source.target.id && !(swap && bikeFamilyOf(schema, p)))
+      ? inventory.filter(
+          p =>
+            p.at.parentId === source.target.id &&
+            !(swap && bikeFamilyOf(schema, p)) &&
+            !(armSwap && isType(schema, p, 'bike.power_meter')),
+        )
       : []
   const companions = companionsOf(schema, selection)
   const projected =

@@ -7216,6 +7216,8 @@
       "mountSide": "Lado de montaje",
       "mountLeft": "Izquierda",
       "mountRight": "Derecha",
+      "singleArm": "Registra cada biela por separado con una cantidad de 1.",
+      "needsCrankset": "Para montar la biela necesitas un juego de bielas con una posición adecuada. También puedes almacenarla por separado.",
       "chooseSide": "Elige el lado de montaje.",
       "previewOld": "Al revisar los cambios, decide qué hacer con la pieza anterior.",
       "preciseSide": "Añadir lado",
@@ -7242,6 +7244,8 @@
       "newCarrier": "el nuevo conjunto",
       "otherPart": "la otra pieza",
       "outgoingCarrier": "Conjunto que se retira · {{name}}",
+      "retiringCarrier": "Se retira del uso · {{name}}",
+      "alreadyMounted": "Componentes ya montados en el destino · {{names}}",
       "incomingCarrier": "Conjunto nuevo · {{name}}",
       "affectedPosition": "Posición afectada · {{name}}",
       "carrierOnBike": "{{carrier}} ({{gear}})",
@@ -7250,6 +7254,10 @@
       "from": "Desde el {{from}}",
       "until": "Hasta el {{through}}",
       "issues": {
+        "bikeCrankMeter": "El medidor de potencia está montado en la biela que vas a sustituir.",
+        "bikeCrankArm": "La biela está montada en el juego de bielas que vas a sustituir. Si la trasladas, se queda en el mismo lado.",
+        "bikeCrankRetire": "La pieza sigue montada y no se retira del uso. Mientras siga ahí, las salidas no cuentan y los recordatorios quedan en pausa.",
+        "bikeCrankGroup": "Corrige el cambio de biela junto con todos los movimientos relacionados y la retirada, si la hubo.",
         "bikeHandlebar": "Se va a sustituir el conjunto. Decide qué hacer con la pieza que lleva montada.",
         "bikeDirect": "Se va a sustituir el conjunto. Esta pieza está montada directamente en la bicicleta.",
         "bikeUnclear": "Aclara el montaje actual antes de montar la pieza nueva.",
@@ -7259,6 +7267,9 @@
         "bikePair": "Corrige conjuntamente la sustitución y la palanca restante del par."
       },
       "questions": {
+        "bikeCrankMeter": "¿Dónde quieres dejar {{name}} al cambiar la biela?",
+        "bikeCrankArm": "¿Qué quieres hacer con {{name}} al cambiar el juego de bielas?",
+        "bikeCrankRetire": "¿Quieres dejar {{name}} en su sitio tras la retirada?",
         "bikeHandlebar": "¿Qué quieres hacer con {{name}} al sustituir el conjunto?",
         "bikeDirect": "¿Dónde quieres montar {{name}} después del cambio?",
         "bikeUnclear": "¿Qué quieres hacer con el montaje actual de {{name}}?",
@@ -7266,6 +7277,7 @@
         "bikeConflict": "¿Qué pieza quieres almacenar?"
       },
       "choices": {
+        "remain": "Dejar {{name}} en {{current}}",
         "stay": "Dejar en {{current}} (opción predeterminada)",
         "transferLeft": "Montar a la izquierda en {{next}}",
         "transferRight": "Montar a la derecha en {{next}}",

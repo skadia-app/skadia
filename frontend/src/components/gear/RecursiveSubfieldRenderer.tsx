@@ -107,6 +107,22 @@ export default function RecursiveSubfieldRenderer({
   )
 }
 
+function OptionalBoolean({ id, value, onChange }: { id: string; value: unknown; onChange: (value?: boolean) => void }) {
+  const { t } = useTranslation()
+  return (
+    <select
+      id={id}
+      className={inputClass}
+      value={typeof value === 'boolean' ? String(value) : ''}
+      onChange={event => onChange(event.target.value === '' ? undefined : event.target.value === 'true')}
+    >
+      <option value="">{t('common.unknown')}</option>
+      <option value="true">{t('common.yes')}</option>
+      <option value="false">{t('common.no')}</option>
+    </select>
+  )
+}
+
 function renderLeafInput(
   sf: Attribute,
   inputId: string,
@@ -188,6 +204,8 @@ function renderLeafInput(
         />
       )
     case 'boolean':
+      if (sf.key === 'bike.integrated_power_meter')
+        return <OptionalBoolean id={inputId} value={currentValue} onChange={value => onChange(sf.key, value)} />
       return (
         <input
           id={inputId}

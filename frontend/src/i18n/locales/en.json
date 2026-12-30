@@ -7216,6 +7216,8 @@
       "mountSide": "Mounting side",
       "mountLeft": "Left",
       "mountRight": "Right",
+      "singleArm": "Record each crank arm separately with a quantity of 1.",
+      "needsCrankset": "To fit the arm, add a crankset with a suitable position. You can also store the arm separately.",
       "chooseSide": "Choose the mounting side.",
       "previewOld": "Choose what happens to the previous part during review.",
       "preciseSide": "Add side",
@@ -7242,6 +7244,8 @@
       "newCarrier": "the new assembly",
       "otherPart": "the other part",
       "outgoingCarrier": "Outgoing assembly · {{name}}",
+      "retiringCarrier": "Being retired · {{name}}",
+      "alreadyMounted": "Already fitted at the destination · {{names}}",
       "incomingCarrier": "Incoming assembly · {{name}}",
       "affectedPosition": "Position concerned · {{name}}",
       "carrierOnBike": "{{carrier}} ({{gear}})",
@@ -7250,6 +7254,10 @@
       "from": "From {{from}}",
       "until": "Until {{through}}",
       "issues": {
+        "bikeCrankMeter": "The power meter is attached to the outgoing crank arm.",
+        "bikeCrankArm": "The crank arm is attached to the outgoing crankset. Transferring it keeps it on the same side.",
+        "bikeCrankRetire": "The part stays attached and remains available for later use. While it stays there, rides do not count and reminders pause.",
+        "bikeCrankGroup": "Correct the crank arm replacement together with all related moves and any retirement.",
         "bikeHandlebar": "The assembly is being replaced. Decide what happens to the part attached to it.",
         "bikeDirect": "The assembly is being replaced. This part is attached directly to the bike.",
         "bikeUnclear": "The current mounting must be clarified before the new part can be fitted.",
@@ -7259,6 +7267,9 @@
         "bikePair": "Correct the replacement and the remaining half of the pair together."
       },
       "questions": {
+        "bikeCrankMeter": "Where should {{name}} go when you replace the arm?",
+        "bikeCrankArm": "What should happen to {{name}} when you replace the crankset?",
+        "bikeCrankRetire": "Should {{name}} stay attached after retirement?",
         "bikeHandlebar": "What should happen to {{name}} when the assembly is replaced?",
         "bikeDirect": "Where should {{name}} be fitted after the change?",
         "bikeUnclear": "What should happen to the current mounting of {{name}}?",
@@ -7266,6 +7277,7 @@
         "bikeConflict": "Which part should be put in storage?"
       },
       "choices": {
+        "remain": "Leave {{name}} on {{current}}",
         "stay": "Keep on {{current}} (default)",
         "transferLeft": "Fit on the left of {{next}}",
         "transferRight": "Fit on the right of {{next}}",

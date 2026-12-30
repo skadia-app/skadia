@@ -7216,6 +7216,8 @@
       "mountSide": "Lato di montaggio",
       "mountLeft": "Sinistra",
       "mountRight": "Destra",
+      "singleArm": "Registra ogni pedivella separatamente con quantità 1.",
+      "needsCrankset": "Per montare la pedivella serve una guarnitura con una posizione adatta. Puoi anche tenere la pedivella in magazzino separatamente.",
       "chooseSide": "Scegli il lato di montaggio.",
       "previewOld": "Durante la verifica, decidi cosa fare del componente precedente.",
       "preciseSide": "Specifica il lato",
@@ -7242,6 +7244,8 @@
       "newCarrier": "nuovo gruppo",
       "otherPart": "l’altro componente",
       "outgoingCarrier": "Gruppo rimosso · {{name}}",
+      "retiringCarrier": "Da ritirare · {{name}}",
+      "alreadyMounted": "Già montati a destinazione · {{names}}",
       "incomingCarrier": "Nuovo gruppo · {{name}}",
       "affectedPosition": "Posizione interessata · {{name}}",
       "carrierOnBike": "{{carrier}} ({{gear}})",
@@ -7250,6 +7254,10 @@
       "from": "Dal {{from}}",
       "until": "Fino al {{through}}",
       "issues": {
+        "bikeCrankMeter": "Il misuratore di potenza è montato sulla pedivella che stai sostituendo.",
+        "bikeCrankArm": "La pedivella è montata sulla guarnitura che stai sostituendo. Se la trasferisci, rimane sullo stesso lato.",
+        "bikeCrankRetire": "Il componente rimane montato e non viene ritirato. Finché resta lì, le uscite non vengono conteggiate e i promemoria sono sospesi.",
+        "bikeCrankGroup": "Correggi la sostituzione della pedivella insieme a tutti gli spostamenti collegati e all’eventuale ritiro.",
         "bikeHandlebar": "Il gruppo viene sostituito. Decidi cosa fare del componente montato sul gruppo.",
         "bikeDirect": "Il gruppo viene sostituito. Questo componente è montato direttamente sulla bicicletta.",
         "bikeUnclear": "Chiarisci il montaggio attuale prima di montare il nuovo componente.",
@@ -7259,6 +7267,9 @@
         "bikePair": "Correggi insieme la sostituzione e la leva rimasta della coppia."
       },
       "questions": {
+        "bikeCrankMeter": "Dove vuoi lasciare {{name}} quando sostituisci la pedivella?",
+        "bikeCrankArm": "Cosa vuoi fare di {{name}} quando sostituisci la guarnitura?",
+        "bikeCrankRetire": "Vuoi lasciare {{name}} in posizione dopo il ritiro?",
         "bikeHandlebar": "Cosa vuoi fare di {{name}} quando sostituisci il gruppo?",
         "bikeDirect": "Dove vuoi montare {{name}} dopo la modifica?",
         "bikeUnclear": "Cosa vuoi fare del montaggio attuale di {{name}}?",
@@ -7266,6 +7277,7 @@
         "bikeConflict": "Quale componente vuoi mettere in magazzino?"
       },
       "choices": {
+        "remain": "Lascia {{name}} su {{current}}",
         "stay": "Lascia su {{current}} (predefinito)",
         "transferLeft": "Monta a sinistra su {{next}}",
         "transferRight": "Monta a destra su {{next}}",

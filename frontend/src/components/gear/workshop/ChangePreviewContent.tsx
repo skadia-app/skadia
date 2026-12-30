@@ -407,10 +407,12 @@ function IssueSummary({
   const partAt = (name: string, where?: string) => (where ? t('workshop.bike.partAt', { name, where }) : name)
   return (
     <>
-      <p>{t(`workshop.bike.issues.${bikeCode}`)}</p>
+      <p>{bike.singleArm ? t('workshop.bike.singleArm') : t(`workshop.bike.issues.${bikeCode}`)}</p>
       {bike.where && <p>{partAt(bike.name, bike.where)}</p>}
       {bike.outgoing && <p>{t('workshop.bike.outgoingCarrier', { name: bike.outgoing })}</p>}
       {bike.incoming && <p>{t('workshop.bike.incomingCarrier', { name: bike.incoming })}</p>}
+      {bike.equipped && <p>{t('workshop.bike.alreadyMounted', { names: bike.equipped })}</p>}
+      {bike.retiring && <p>{t('workshop.bike.retiringCarrier', { name: bike.retiring })}</p>}
       {bike.other && <p>{partAt(bike.other, bike.otherWhere)}</p>}
       {bike.position && <p>{t('workshop.bike.affectedPosition', { name: bike.position })}</p>}
       {bike.period && <p>{bike.period}</p>}
