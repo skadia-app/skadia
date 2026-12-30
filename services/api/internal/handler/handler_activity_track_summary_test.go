@@ -60,6 +60,33 @@ func TestBuildTrackSummary_JSONShapeNullFields(t *testing.T) {
 	}
 }
 
+// A result of the SQL fallback has no forest or protected-area entry. Both
+// shares are then null, not zero.
+func TestBuildTrackSummary_FallbackResultHasNoShares(t *testing.T) {
+	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{
+		{Category: "surface", Type: "gravel", Percentage: 100, LengthM: new(float64(900))},
+		{Category: "highway", Type: "path", Percentage: 100, LengthM: new(float64(900))},
+	}, nil, new("sql"))
+	if err != nil {
+		t.Fatalf("buildTrackSummary: %v", err)
+	}
+	body, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatalf("marshal summary: %v", err)
+	}
+	for _, want := range []string{
+		`"forest_pct":null`,
+		`"protected_pct":null`,
+		`"forest_ranges":null`,
+		`"protected_ranges":null`,
+		`"graph_snap_used":false`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("summary JSON missing %s in %s", want, body)
+		}
+	}
+}
+
 func TestBuildTrackSummary_GroupsScalesAndGeoTags(t *testing.T) {
 	trackPos := 0.42
 	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{

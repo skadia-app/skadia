@@ -11,14 +11,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
-type sqlTrackTagStats struct {
-	totalPoints  int
-	forestPct    float64
-	protectedPct float64
-	scales       scalePercentages
-}
-
 // enrichTrackAnalysisSQL is the PostGIS-lateral-join fallback path.
+//
+// It stores no forest or protected-area share: the fallback has no source that
+// measures them, and a stored zero would read as a measurement. Readers treat
+// the missing rows as unknown. Replacing an earlier graph result therefore
+// drops its shares together with its ranges, so that the stored rows always
+// belong to the path named in activity_enrichment_meta.
 //
 // INVARIANT: this function is the sole writer to activity_enrichments for the
 // given activity within this call. Both the graph path
@@ -51,21 +50,6 @@ func enrichTrackAnalysisSQL(
 		return err
 	}
 
-	var tagStats sqlTrackTagStats
-	tagStatsLoaded := false
-	loadTagStats := func() (sqlTrackTagStats, error) {
-		if tagStatsLoaded {
-			return tagStats, nil
-		}
-		stats, err := computeTrackTagStatsSQLTx(ctx, tx, activityID)
-		if err != nil {
-			return sqlTrackTagStats{}, err
-		}
-		tagStats = stats
-		tagStatsLoaded = true
-		return tagStats, nil
-	}
-
 	if settings.EnableSurfaceDetection {
 		surfaceBreakdowns, highwayBreakdowns, err := computeSurfaceBreakdownsSQLTx(ctx, tx, activityID)
 		if err != nil {
@@ -74,17 +58,10 @@ func enrichTrackAnalysisSQL(
 		if err := writeSurfaceHighwayEnrichments(ctx, tx, activityID, surfaceBreakdowns, highwayBreakdowns); err != nil {
 			return err
 		}
-		stats, err := loadTagStats()
-		if err != nil {
-			return err
-		}
-		if err := writeForestProtectedTx(ctx, tx, activityID, stats.forestPct, stats.protectedPct, nil, nil); err != nil {
-			return err
-		}
 	}
 
 	if settings.EnableDifficultyScales {
-		stats, err := loadTagStats()
+		scales, err := computeScalePercentagesSQLTx(ctx, tx, activityID)
 		if err != nil {
 			return err
 		}
@@ -94,7 +71,7 @@ func enrichTrackAnalysisSQL(
 		// writeDifficultyScalesTx then writes scale percentages with NULL
 		// ranges, which is the contract documented in
 		// activity_enrichment_meta.path = 'sql' (see migration 000329).
-		if err := writeDifficultyScalesTx(ctx, tx, activityID, stats.scales, edgetags.AllRanges{}); err != nil {
+		if err := writeDifficultyScalesTx(ctx, tx, activityID, scales, edgetags.AllRanges{}); err != nil {
 			return err
 		}
 	}
@@ -118,7 +95,9 @@ func enrichTrackAnalysisSQL(
 	return nil
 }
 
-func computeTrackTagStatsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) (sqlTrackTagStats, error) {
+// computeScalePercentagesSQLTx returns the difficulty-scale shares of the
+// track, each as a share of all resampled points.
+func computeScalePercentagesSQLTx(ctx context.Context, tx pgx.Tx, activityID string) (scalePercentages, error) {
 	rows, err := tx.Query(ctx, `
 		WITH route_pts AS (
 		    SELECT (dp).path[1] AS idx, (dp).geom AS pt
@@ -131,41 +110,37 @@ func computeTrackTagStatsSQLTx(ctx context.Context, tx pgx.Tx, activityID string
 		),
 		matched AS (
 		    SELECT rp.idx, w.highway, w.surface, w.sac_scale, w.mtb_scale,
-		           w.via_ferrata_scale, w.forest_pct, w.protected_area,
+		           w.via_ferrata_scale,
 		           ST_Distance(rp.pt::geography, w.geom::geography) AS dist_m
 		    FROM route_pts rp
 		    LEFT JOIN LATERAL (
 		        SELECT w.highway, w.surface, w.sac_scale, w.mtb_scale,
-		               w.via_ferrata_scale, w.forest_pct, w.protected_area, w.geom
+		               w.via_ferrata_scale, w.geom
 		        FROM osm_ways w
 		        WHERE w.geom && ST_Expand(rp.pt, $3)
 		        ORDER BY w.geom <-> rp.pt
 		        LIMIT 1
 		    ) w ON true
 		)
-		SELECT highway, surface, sac_scale, mtb_scale, via_ferrata_scale,
-		       forest_pct, protected_area, dist_m
+		SELECT highway, surface, sac_scale, mtb_scale, via_ferrata_scale, dist_m
 		FROM matched
 		ORDER BY idx
 	`, activityID, surfaceResampleM, surfaceBBoxExpand)
 	if err != nil {
-		return sqlTrackTagStats{}, fmt.Errorf("track_analysis_sql: query tag stats: %w", err)
+		return scalePercentages{}, fmt.Errorf("track_analysis_sql: query tag stats: %w", err)
 	}
 	defer rows.Close()
 
 	var tags1 []uint64
 	var tags2 []uint64
 	var total int
-	var forestSum float64
-	var protectedCount int
 
 	for rows.Next() {
 		total++
 		var highway, surface, sacScale, mtbScale, vfScale *string
-		var forestPct, protectedArea *int16
 		var distM *float64
-		if err := rows.Scan(&highway, &surface, &sacScale, &mtbScale, &vfScale, &forestPct, &protectedArea, &distM); err != nil {
-			return sqlTrackTagStats{}, fmt.Errorf("track_analysis_sql: scan tag stats: %w", err)
+		if err := rows.Scan(&highway, &surface, &sacScale, &mtbScale, &vfScale, &distM); err != nil {
+			return scalePercentages{}, fmt.Errorf("track_analysis_sql: scan tag stats: %w", err)
 		}
 		if distM == nil || *distM > surfaceMatchToleranceM {
 			continue
@@ -178,33 +153,14 @@ func computeTrackTagStatsSQLTx(ctx context.Context, tx pgx.Tx, activityID string
 			MtbScale:        stringValue(mtbScale),
 			ViaFerrataScale: stringValue(vfScale),
 		}
-		rawEnrichment := graph.RawEnrichment{
-			ForestPct:     clampPercentInt16(forestPct),
-			ProtectedArea: intValue(protectedArea),
-		}
-		t1 := graph.EncodeOSMTags(&rawTags)
-		t2 := graph.EncodeEnrichmentTags(&rawEnrichment)
-		tags1 = append(tags1, t1)
-		tags2 = append(tags2, t2)
-
-		forestSum += float64(rawEnrichment.ForestPct)
-		if rawEnrichment.ProtectedArea > 0 {
-			protectedCount++
-		}
+		tags1 = append(tags1, graph.EncodeOSMTags(&rawTags))
+		tags2 = append(tags2, graph.EncodeEnrichmentTags(&graph.RawEnrichment{}))
 	}
 	if err := rows.Err(); err != nil {
-		return sqlTrackTagStats{}, fmt.Errorf("track_analysis_sql: rows tag stats: %w", err)
+		return scalePercentages{}, fmt.Errorf("track_analysis_sql: rows tag stats: %w", err)
 	}
 
-	stats := sqlTrackTagStats{
-		totalPoints: total,
-		scales:      computeScalePercentages(tags1, tags2, total),
-	}
-	if total > 0 {
-		stats.forestPct = forestSum / float64(total)
-		stats.protectedPct = float64(protectedCount) / float64(total) * 100.0
-	}
-	return stats, nil
+	return computeScalePercentages(tags1, tags2, total), nil
 }
 
 func stringValue(v *string) string {
@@ -212,21 +168,4 @@ func stringValue(v *string) string {
 		return ""
 	}
 	return *v
-}
-
-func intValue(v *int16) int {
-	if v == nil {
-		return 0
-	}
-	return int(*v)
-}
-
-func clampPercentInt16(v *int16) int {
-	if v == nil || *v < 0 {
-		return 0
-	}
-	if *v > 100 {
-		return 100
-	}
-	return int(*v)
 }

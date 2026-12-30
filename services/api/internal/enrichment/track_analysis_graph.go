@@ -69,6 +69,7 @@ func enrichTrackAnalysisGraph(
 	allRanges := edgetags.ComputeAllRanges(edgeCoordStart, coalescedTags1, coalescedTags2, lastCoordIdx)
 	scalePct := computeScalePercentagesByDistance(coords, edgeCoordStart, coalescedTags1, coalescedTags2, lastCoordIdx)
 	forestPct, protectedPct := edgetags.AggregateForestProtected(coords, edgeCoordStart, coalescedTags2, lastCoordIdx)
+	sharesMeasured := hasMatchedTrackLength(coords, matchedCoordIdxs)
 
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -97,8 +98,13 @@ func enrichTrackAnalysisGraph(
 		if err := writeSurfaceHighwayEnrichments(ctx, tx, activityID, surfaceBreakdowns, highwayBreakdowns); err != nil {
 			return err
 		}
-		if err := writeForestProtectedTx(ctx, tx, activityID, forestPct*100.0, protectedPct*100.0, allRanges.Forest, allRanges.Protected); err != nil {
-			return err
+		// Without a way under any stretch of the track the shares are not
+		// measured: the aggregate is then zero for lack of data, and storing
+		// it would claim "no forest, no protected area".
+		if sharesMeasured {
+			if err := writeForestProtectedTx(ctx, tx, activityID, forestPct*100.0, protectedPct*100.0, allRanges.Forest, allRanges.Protected); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -172,6 +178,22 @@ func buildMatchedEdgeRanges(edgeIdxs []uint32, tags1, tags2 []uint64, matchedCoo
 	}
 
 	return edgeCoordStart, t1Out, t2Out
+}
+
+// hasMatchedTrackLength reports whether at least one stretch of the track with
+// positive length was assigned to a way. A matched point carries its way up to
+// the next track point (see buildMatchedEdgeRanges), so a match at the last
+// point alone covers no length.
+func hasMatchedTrackLength(coords []edgetags.LatLng, matchedCoordIdxs []int) bool {
+	for _, idx := range matchedCoordIdxs {
+		if idx < 0 || idx+1 >= len(coords) {
+			continue
+		}
+		if geo.DistanceHaversine(coords[idx].Lat, coords[idx].Lng, coords[idx+1].Lat, coords[idx+1].Lng) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func expandCoalescedStarts(edgeCoordStart []int, matchedCoordIdxs []int) []int {

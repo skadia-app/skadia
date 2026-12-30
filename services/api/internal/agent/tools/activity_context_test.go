@@ -521,6 +521,61 @@ func TestQueryActivityTerrainSummaryOverlaysEffectiveGradeStats(t *testing.T) {
 	}
 }
 
+// A track analysis without forest and protected-area entries, as the SQL
+// fallback stores it, reports both shares as null and as not available.
+func TestQueryActivityTerrainSummaryReportsMissingSharesAsUnknown(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	userID := insertActivityToolUser(t, pool)
+	activityID := insertActivityToolActivity(t, pool, userID, "Fallback analysis")
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m) VALUES
+			($1, 'surface', 'gravel', 100, 900), ($1, 'highway', 'path', 100, 900)`, activityID); err != nil {
+		t.Fatalf("insert enrichments: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_enrichment_meta (activity_id, path, resample_spacing_m)
+		VALUES ($1, 'sql', 10)`, activityID); err != nil {
+		t.Fatalf("insert enrichment meta: %v", err)
+	}
+
+	result, err := executeQueryActivityTerrainSummary(ctx, &Deps{DB: &database.DB{Pool: pool}, Readonly: pool}, userID, json.RawMessage(`{"days":30,"limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Through JSON, as the assistant receives it.
+	body, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Activities []map[string]json.RawMessage `json:"activities"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if len(decoded.Activities) != 1 {
+		t.Fatalf("activities = %d, want 1 in %s", len(decoded.Activities), body)
+	}
+	got := decoded.Activities[0]
+	// Both fields are present and hold an explicit null, not a number.
+	for _, field := range []string{"forest_pct", "protected_pct"} {
+		if raw, ok := got[field]; !ok || string(raw) != "null" {
+			t.Errorf("%s = %q (present: %v), want an explicit null", field, raw, ok)
+		}
+	}
+	var status map[string]any
+	if err := json.Unmarshal(got["data_status"], &status); err != nil {
+		t.Fatalf("decode data_status %s: %v", got["data_status"], err)
+	}
+	if status["forest"] != false || status["protected"] != false || status["surfaces"] != true {
+		t.Errorf("data_status = %v, want surfaces without forest and protected", status)
+	}
+	if !strings.Contains(string(got["surfaces"]), "gravel") {
+		t.Errorf("surfaces = %s, want the stored surface", got["surfaces"])
+	}
+}
+
 // The nearest point is one the activity shows, not one of a part cut off.
 func TestBuildWeatherSQLUsesShownPart(t *testing.T) {
 	pool := testdb.Open(t)
