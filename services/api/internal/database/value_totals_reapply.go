@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -185,6 +187,25 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 		}
 	}
 	sort.Strings(changed)
+	var users []string
+	waits, err := dbaccount.FollowUp(ctx, tx, func(ctx context.Context) (err error) {
+		users, err = queueInputFollowUpTx(ctx, tx, userID, changed, movingChanged, powerChanged, bulk)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if waits && len(changed) > 0 {
+		// The rows are queued later, for the user's own activities compared
+		// above: the queue would name exactly this user.
+		users = []string{userID}
+	}
+	return users, nil
+}
+
+// queueInputFollowUpTx queues the work that follows changed check inputs
+// and returns the users to wake after commit.
+func queueInputFollowUpTx(ctx context.Context, tx pgx.Tx, userID string, changed, movingChanged, powerChanged []string, bulk bool) ([]string, error) {
 	users, err := enqueueValueRecheckIDsTx(ctx, tx, changed, bulk)
 	// A threshold change also changes the totals projection, so the same
 	// users will be woken after commit.

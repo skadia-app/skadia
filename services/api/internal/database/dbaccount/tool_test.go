@@ -236,3 +236,131 @@ func TestSavedWork(t *testing.T) {
 		}
 	}
 }
+
+func TestFollowUp(t *testing.T) {
+	setup := testdb.Open(t)
+	owner := uuid.NewString()
+	if _, err := setup.Exec(t.Context(), "INSERT INTO users (id,username,registration_source) VALUES ($1,$1::uuid::text,'test')", owner); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = setup.Exec(context.WithoutCancel(t.Context()), "DELETE FROM users WHERE id=$1", owner)
+	})
+	// Reports: work from a nested transaction, and from a transaction that
+	// the agent began itself.
+	pool, s := switchPool(t, Strict, 2, 2)
+	db := pool.Config().ConnConfig.Database
+	own := As(t.Context(), owner)
+	tx, err := pool.Begin(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context()))
+	tags := func() (n int) {
+		t.Helper()
+		if err := tx.QueryRow(own, "SELECT count(*) FROM tags WHERE user_id=$1", owner).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	var order []string
+	note := func(name string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			order = append(order, name)
+			// The account has its rights back, and its context is accepted.
+			return checkSession(ctx, tx, db, accountStamp(owner))
+		}
+	}
+	if waits, err := FollowUp(own, tx, note("account")); err != nil || waits || len(order) != 1 || AgentBound(tx) {
+		t.Fatalf("outside a lent part: waits=%v order=%v: %v", waits, order, err)
+	}
+	order = nil
+	err = s.InAgent(own, tx, func(c context.Context) error {
+		if !AgentBound(tx) {
+			t.Error("lent part is not bound to the agent")
+		}
+		if _, err := tx.Exec(c, `INSERT INTO tags (user_id,name) VALUES ($1,'kept')`, owner); err != nil {
+			return err
+		}
+		for _, name := range []string{"first", "second"} {
+			if waits, err := FollowUp(c, tx, note(name)); err != nil || !waits {
+				t.Errorf("%s: waits=%v: %v", name, waits, err)
+			}
+		}
+		// A nested transaction can be undone without its follow-up work.
+		err := pgx.BeginFunc(c, tx, func(sp pgx.Tx) error {
+			_, err := FollowUp(c, sp, note("nested"))
+			return err
+		})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("nested transaction: %v", err)
+		}
+		if len(order) != 0 {
+			t.Errorf("ran with the agent's rights: %v", order)
+		}
+		return nil
+	})
+	if err != nil || strings.Join(order, ",") != "first,second" || tags() != 1 || AgentBound(tx) {
+		t.Fatalf("order=%v tags=%d: %v", order, tags(), err)
+	}
+
+	// Failing follow-up work undoes the agent's change. The next part
+	// starts without the work that was left.
+	order = nil
+	failed := errors.New("follow-up failed")
+	err = s.InAgent(own, tx, func(c context.Context) error {
+		if _, err := tx.Exec(c, `INSERT INTO tags (user_id,name) VALUES ($1,'undone')`, owner); err != nil {
+			return err
+		}
+		_, _ = FollowUp(c, tx, func(context.Context) error { return failed })
+		_, err := FollowUp(c, tx, note("after failure"))
+		return err
+	})
+	if !errors.Is(err, failed) || len(order) != 0 || tags() != 1 {
+		t.Fatalf("failed follow-up: order=%v tags=%d: %v", order, tags(), err)
+	}
+	err = s.InAgent(own, tx, func(c context.Context) error {
+		_, _ = FollowUp(c, tx, note("unused"))
+		return failed
+	})
+	if !errors.Is(err, failed) || len(order) != 0 {
+		t.Fatalf("failed write ran follow-up work: %v, %v", order, err)
+	}
+	if err = s.InAgent(own, tx, func(c context.Context) error {
+		_, err := FollowUp(c, tx, note("fresh"))
+		return err
+	}); err != nil || strings.Join(order, ",") != "fresh" {
+		t.Fatalf("next part: %v, %v", order, err)
+	}
+
+	// A transaction of the agent itself never returns to the account.
+	agent := AsAgent(own)
+	alone, err := pool.Begin(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alone.Rollback(context.WithoutCancel(t.Context()))
+	if waits, err := FollowUp(agent, alone, note("alone")); !errors.Is(err, ErrInvalid) || waits || !AgentBound(alone) {
+		t.Fatalf("agent transaction: waits=%v bound=%v: %v", waits, AgentBound(alone), err)
+	}
+
+	// Without binding the work runs where it is called, as before.
+	plain, off := switchPool(t, Off, 1, 0)
+	order = nil
+	err = pgx.BeginFunc(t.Context(), plain, func(tx pgx.Tx) error {
+		return off.InAgent(own, tx, func(c context.Context) error {
+			waits, err := FollowUp(c, tx, func(context.Context) error {
+				order = append(order, "at once")
+				return nil
+			})
+			if waits || len(order) != 1 || AgentBound(tx) {
+				t.Errorf("without binding: waits=%v order=%v", waits, order)
+			}
+			return err
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

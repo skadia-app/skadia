@@ -70,10 +70,12 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 		s.report("invalid transaction identity")
 		return ErrInvalid
 	}
-	return state.runPart(ctx, tx, next, fn)
+	return state.runPart(ctx, tx, next, fn, nil)
 }
 
-func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Context, fn func(context.Context) error) (err error) {
+// runPart runs fn with the identity of next and then after, if any, with
+// the parent identity restored. Both belong to one savepoint.
+func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Context, fn, after func(context.Context) error) (err error) {
 	conn, s, have, want := tx.Conn(), state.policy, state.current, wanted(next)
 	// An unmarked transaction can already carry a local account setting.
 	var previous [5]string
@@ -106,11 +108,8 @@ func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Conte
 		return err
 	}
 	state.current = want
-	if err = fn(next); err != nil {
+	if err = ran(conn, fn(next)); err != nil {
 		return err
-	}
-	if conn.PgConn().TxStatus() == 'E' {
-		return pgx.ErrTxCommitRollback
 	}
 	restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -133,8 +132,30 @@ func (state *session) runPart(ctx context.Context, tx pgx.Tx, next context.Conte
 			}
 		}
 	}
+	if err = state.parentWork(ctx, conn, have, after); err != nil {
+		return err
+	}
 	finish = sp.Commit
 	return nil
+}
+
+// ran is the outcome of work in a part. A failed statement keeps the
+// transaction aborted even when the work swallowed its error.
+func ran(conn *pgx.Conn, err error) error {
+	if err == nil && conn.PgConn().TxStatus() == 'E' {
+		return pgx.ErrTxCommitRollback
+	}
+	return err
+}
+
+// parentWork runs after, if any, in the savepoint of a part. Its
+// statements are checked against the parent identity again.
+func (state *session) parentWork(ctx context.Context, conn *pgx.Conn, have identity, after func(context.Context) error) error {
+	if after == nil {
+		return nil
+	}
+	state.current = have
+	return ran(conn, after(ctx))
 }
 
 // SetLocal uses the transaction's binding policy.

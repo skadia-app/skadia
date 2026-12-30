@@ -85,7 +85,8 @@ func sourceUses(path string, src []byte) (string, error) {
 					case "pgxpool.New", "pgxpool.NewWithConfig", "stdlib.OpenDB", "stdlib.OpenDBFromPool",
 						"pgx.Connect", "pgx.ConnectConfig", "pgx.ConnectWithOptions",
 						"pgconn.Connect", "pgconn.ConnectConfig", "pgconn.ConnectWithOptions", "sql.Open", "sql.OpenDB",
-						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup":
+						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup",
+						"dbaccount.FollowUp":
 						add(op)
 					}
 				}
@@ -200,5 +201,12 @@ func extra(){ _=s.InAgent; s.SavedWork(ctx); _=d.BeginAuditSlot }`))
 	if _, err := sourceUses("extra.go", []byte(`package tools
 func extra(){ d.BeginAuditSlot(); d.BeginAuditSlot() }`)); err == nil {
 		t.Fatal("duplicate audit opener")
+	}
+	// Work that waits for the account's rights is listed by caller.
+	got, err = sourceUses("extra.go", []byte(`package database
+import "github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+func extra(){ _, _ = dbaccount.FollowUp(ctx, tx, nil) }`))
+	if err != nil || got != "extra:dbaccount.FollowUp" {
+		t.Fatalf("untracked follow-up work: %q, %v", got, err)
 	}
 }
