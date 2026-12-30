@@ -240,9 +240,7 @@ export default function AreaDialog({
   const {
     createBodyFor,
     rectangleBody,
-    rectangleReady,
     rectName,
-    addReady,
     patchBody,
     hasChanges,
     planNeeded,
@@ -335,8 +333,8 @@ export default function AreaDialog({
       const accepting = request ? { request_id: request.id, ...(note ? { request_note: note } : {}) } : {}
       const legacy = hasOffline && confirmLegacy ? { confirm_legacy_replace: true } : {}
       if (mode === 'add' && tab === 'bbox') {
-        if (!rectangleReady) throw new Error('no rectangle')
-        const created = await createGeoArea({ ...rectangleBody(), ...override, ...legacy, ...accepting })
+        if (!rectangleBody) throw new Error('no rectangle')
+        const created = await createGeoArea({ ...rectangleBody, ...override, ...legacy, ...accepting })
         const removalsPlanned = await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
         return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)), removalsPlanned }
@@ -455,7 +453,6 @@ export default function AreaDialog({
   const canSubmit =
     hasChanges &&
     features.length > 0 &&
-    (mode === 'edit' || addReady) &&
     !(hasOSM && explicitCategories !== null && explicitCategories.length === 0) &&
     !planBlocks &&
     !planPending &&
@@ -539,7 +536,7 @@ export default function AreaDialog({
               {...{ removeLater, setRemoveLater, removeDate, setRemoveDate, earliestRemoval, removeDateValid }}
             />
           )}
-          <AreaCategoryFields options={options} allCategories={allCategories} />
+          {hasOSM && <AreaCategoryFields options={options} allCategories={allCategories} />}
           <AreaPlanSection
             {...{
               preview,
@@ -558,7 +555,6 @@ export default function AreaDialog({
               needsLegacyConfirm,
               confirmLegacy,
               setConfirmLegacy,
-              offlineUnavailable,
               unavailableWarning,
             }}
           />

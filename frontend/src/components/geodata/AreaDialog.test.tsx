@@ -815,6 +815,23 @@ describe('AreaDialog', () => {
       )
     })
 
+    it.each(['name', 'bounds'])('stops previewing and saving when valid rectangle %s become invalid', async field => {
+      renderDialog({ initialBBox: SMALL_RECT, initialRectLabel: 'Draft area' })
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      const planned = mocks.plan.mock.calls.length
+      if (field === 'name') {
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: '   ' } })
+      } else {
+        await userEvent.click(screen.getByRole('button', { name: 'draw large' }))
+      }
+      expect(add).toBeDisabled()
+      await new Promise(resolve => setTimeout(resolve, 700))
+      expect(mocks.plan).toHaveBeenCalledTimes(planned)
+      await userEvent.click(add)
+      expect(mocks.create).not.toHaveBeenCalled()
+    })
+
     it('says when the prefilled rectangle was cut to the size limit', () => {
       renderDialog({ initialBBox: SMALL_RECT, initialBBoxClamped: true })
       expect(screen.getByRole('note')).toHaveTextContent('Der Ausschnitt ist auf die erlaubte Größe verkleinert')

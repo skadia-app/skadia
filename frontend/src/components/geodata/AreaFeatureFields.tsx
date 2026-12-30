@@ -205,11 +205,8 @@ export function AreaCategoryFields({
 }) {
   const { t } = useTranslation()
   const allCatsId = useId()
-  const { hasOSM, showCategories, explicitCategories, setExplicitCategories, allSelected, toggleCategory, features } =
-    options
-  const selectedCats = explicitCategories ?? [...allCategories]
-  const impacts = explicitCategories ? categoryImpacts(selectedCats, features, allCategories) : []
-  if (!hasOSM) return null
+  const { showCategories, explicitCategories, setExplicitCategories, allSelected, toggleCategory, features } = options
+  const impacts = explicitCategories ? categoryImpacts(explicitCategories, features, allCategories) : []
   return (
     <div>
       <button
@@ -257,7 +254,7 @@ export function AreaCategoryFields({
                           <input
                             type="checkbox"
                             className="shrink-0 accent-accent-DEFAULT"
-                            checked={selectedCats.includes(c)}
+                            checked={explicitCategories.includes(c)}
                             onChange={e => toggleCategory(c, e.target.checked)}
                           />
                           {categoryLabel(c)}

@@ -23,13 +23,13 @@ interface Props {
   needsLegacyConfirm: boolean
   confirmLegacy: boolean
   setConfirmLegacy: (value: boolean) => void
-  offlineUnavailable: boolean
   unavailableWarning: ReturnType<typeof useAreaDialogPlan>['planWarnings'][number] | undefined
 }
 
 export function AreaPlanSection(props: Props) {
   const { t } = useTranslation()
   const legacyConfirmId = useId()
+  const offlineUnavailable = props.unavailableWarning !== undefined
   const { planNeeded, plan, planPending, planQuery, planCurrent } = props.preview
   return (
     <section aria-labelledby={`${props.titleId}-plan`} className="rounded-lg bg-neutral-50 dark:bg-neutral-800/40 p-3">
@@ -84,12 +84,12 @@ export function AreaPlanSection(props: Props) {
             type="checkbox"
             className="mt-0.5 accent-accent-DEFAULT"
             checked={props.confirmLegacy}
-            disabled={props.offlineUnavailable}
+            disabled={offlineUnavailable}
             onChange={e => props.setConfirmLegacy(e.target.checked)}
           />
           <label htmlFor={legacyConfirmId} className="text-xs text-neutral-700 dark:text-neutral-300">
             {t('geodata.offline.legacyConfirm')}
-            {props.offlineUnavailable && (
+            {offlineUnavailable && (
               <span className="block text-neutral-500 dark:text-neutral-400">
                 {t('geodata.offline.legacyConfirmBlocked', {
                   reason: offlineUnavailableText(props.unavailableWarning?.params?.reason),

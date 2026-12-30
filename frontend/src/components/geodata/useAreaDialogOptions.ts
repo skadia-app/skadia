@@ -93,7 +93,11 @@ export function useAreaDialogOptions(props: OptionsProps) {
   const categoriesValue = allSelected ? [] : (explicitCategories ?? [])
 
   function applyPreset(p: Preset) {
-    setOptions(prev => ({ ...prev, features: p.features, autoUpdate: p.autoUpdate ?? prev.autoUpdate }))
+    setOptions(prev => {
+      const autoUpdate = p.autoUpdate ?? prev.autoUpdate
+      if (prev.features === p.features && prev.autoUpdate === autoUpdate) return prev
+      return { ...prev, features: p.features, autoUpdate }
+    })
   }
   function toggleFeature(f: GeoFeature, checked: boolean) {
     setOptions(prev => ({

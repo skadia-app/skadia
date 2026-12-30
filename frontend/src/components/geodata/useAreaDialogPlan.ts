@@ -105,15 +105,11 @@ export function useAreaDialogPlan({
     ...importOptions,
   })
   const rectName = rectLabel.trim()
-  const rectangleReady =
+  const rectangleBody: CreateGeoBBoxAreaRequest | null =
     mode === 'add' && tab === 'bbox' && bbox !== null && validateBBox(bbox, maxSqDeg) === null && rectName !== ''
-  const rectangleBody = (): CreateGeoBBoxAreaRequest => ({
-    kind: 'bbox',
-    label: rectName,
-    bbox: bbox as GeoBBox,
-    ...importOptions,
-  })
-  const addReady = tab === 'catalog' ? regionIds.length > 0 : rectangleReady
+      ? { kind: 'bbox', label: rectName, bbox, ...importOptions }
+      : null
+  const addReady = tab === 'catalog' ? regionIds.length > 0 : rectangleBody !== null
   const patchBody = areaPatch(mode === 'edit' ? area : undefined, options, allCategories)
   // Linking a request to an area is a change of its own, also without a change of the area.
   const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0 || !!request
@@ -125,7 +121,7 @@ export function useAreaDialogPlan({
   function changesForPlan(): GeoPlanChange[] {
     if (!planNeeded) return []
     if (mode === 'edit') return area ? [{ op: 'update', id: area.id, area: patchBody }] : []
-    if (tab === 'bbox') return [{ op: 'add', area: rectangleBody() }]
+    if (tab === 'bbox') return rectangleBody ? [{ op: 'add', area: rectangleBody }] : []
     return regionIds.map(id => ({ op: 'add', id, area: createBodyFor(id) }))
   }
   const changesKey = JSON.stringify(changesForPlan())
@@ -168,9 +164,7 @@ export function useAreaDialogPlan({
   return {
     createBodyFor,
     rectangleBody,
-    rectangleReady,
     rectName,
-    addReady,
     patchBody,
     hasChanges,
     planNeeded,
