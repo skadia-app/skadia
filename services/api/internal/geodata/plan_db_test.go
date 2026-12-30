@@ -60,7 +60,9 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Areas) != 1 || p.Areas[0].ID != "liechtenstein" || p.OK {
 		t.Fatalf("plan = %+v", p)
 	}
-	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBPerSourceByte+startDBEnrichPerSourceByte+startDBPeakPerSourceByte)*3*mb {
+	// The import's peak contains its lasting growth: only the enrichment
+	// comes on top of it.
+	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBEnrichPerSourceByte+startDBPeakPerSourceByte)*3*mb {
 		t.Fatalf("totals = %+v", p.Totals)
 	}
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
@@ -71,7 +73,7 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if fs := p.Totals.FileSystems[0]; fs.MissingBytes != 1 || fs.NeedBytes >= fs.FreeBytes {
 		t.Fatalf("missing bytes = %+v", fs)
 	}
-	if seen.DatabasePersistent != 15*mb || len(seen.Volumes) == 0 {
+	if seen.DatabasePersistent != 15*mb || seen.DatabaseTransient != 27*mb || len(seen.Volumes) == 0 {
 		t.Fatalf("checked need = %+v", seen)
 	}
 	// A preview of a hypothetical add writes nothing: no source row, no area.
@@ -95,6 +97,44 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	}
 	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 2 {
 		t.Fatalf("remembered size: %d calls, %v", sizes.calls, err)
+	}
+}
+
+// Several new areas in one preview: the lasting growth of all of them and the
+// largest transient need, which is the rest of that area's peak.
+func TestPlanDB_NewAreasShareTheLargestTransientNeed(t *testing.T) {
+	tx := adoptTestTx(t)
+	// The largest area is neither the first nor the last one.
+	ids := []string{"liechtenstein", "andorra", "ireland"}
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	for i, bytes := range []int64{3 * mb, 5 * mb, 2 * mb} {
+		region, ok := osm.RegionByID(ids[i])
+		if !ok {
+			t.Fatalf("region %s missing", ids[i])
+		}
+		sizes.sizes[region.URL] = bytes
+	}
+	var seen tasks.DiskNeed
+	check := func(_ context.Context, n tasks.DiskNeed) tasks.DiskCheck {
+		seen = n
+		return tasks.DiskCheck{OK: true}
+	}
+	var changes []PlanChange
+	for _, id := range ids {
+		changes = append(changes, PlanChange{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindCatalog, RegionID: id,
+			Features: []string{"osm_data"}}})
+	}
+	p, err := BuildPlan(context.Background(), planTestEnv(tx, inventoryTestDirs(t), sizes, check), changes)
+	if err != nil || len(p.Areas) != 3 {
+		t.Fatalf("plan = %+v, %v", p, err)
+	}
+	const (
+		persistent = (startDBPerSourceByte + startDBEnrichPerSourceByte) * (3 + 5 + 2) * mb
+		transient  = (startDBPeakPerSourceByte - startDBPerSourceByte) * 5 * mb
+	)
+	if seen.DatabasePersistent != persistent || seen.DatabaseTransient != transient || seen.DatabaseMeasured ||
+		p.Totals.DatabaseBytes != persistent+transient {
+		t.Fatalf("checked need = %+v, total %d MB", seen, p.Totals.DatabaseBytes/mb)
 	}
 }
 
@@ -508,10 +548,12 @@ func TestPlanDB_AddRectangle(t *testing.T) {
 	if !ok || fetch.DownloadBytes != 380*mb || !ap.HasStep(StepOSMImport) {
 		t.Fatalf("steps = %v", stepNames(ap))
 	}
-	// The import reads the rectangle's own file, not the whole sources.
+	// The import reads the rectangle's own file, not the whole sources. Its
+	// lasting growth and its transient need are together the peak.
 	imp, _ := ap.Step(StepOSMImport)
-	if imp.DatabaseTransient >= startDBPeakPerSourceByte*1080*mb || imp.DatabaseTransient <= 0 {
-		t.Fatalf("import peak = %d MB", imp.DatabaseTransient/mb)
+	if peak := imp.DatabasePersistent + imp.DatabaseTransient; peak >= startDBPeakPerSourceByte*1080*mb ||
+		imp.DatabasePersistent <= 0 || peak*startDBPerSourceByte != imp.DatabasePersistent*startDBPeakPerSourceByte {
+		t.Fatalf("import: persistent %d MB, transient %d MB", imp.DatabasePersistent/mb, imp.DatabaseTransient/mb)
 	}
 	if !slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool {
 		return w.Code == WarnApproximateBorder && w.Params["area"] == "new-2"

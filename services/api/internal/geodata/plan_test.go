@@ -74,8 +74,9 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 	if enr := findStep(t, p, StepOSMEnrich); enr.DatabasePersistent != startDBEnrichPerSourceByte*100*mb {
 		t.Fatalf("enrich = %+v", enr)
 	}
+	// The peak of 13 times the source contains the growth of 4 times.
 	imp := findStep(t, p, StepOSMImport)
-	if imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
+	if imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 900*mb || imp.Basis != BasisDefault ||
 		imp.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: int64(startFilteredPerSourceByte * 100 * mb)}) {
 		t.Fatalf("import = %+v", imp)
 	}
@@ -99,7 +100,7 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
 	need := p.DiskNeed()
-	if need.DatabasePersistent != 500*mb || need.DatabaseMeasured || len(need.Volumes) != 7 {
+	if need.DatabasePersistent != 500*mb || need.DatabaseTransient != 900*mb || need.DatabaseMeasured || len(need.Volumes) != 7 {
 		t.Fatalf("need = %+v", need)
 	}
 	// The landmark checkpoints after the tile build: no tiles on disk, two
@@ -126,7 +127,7 @@ func TestPlan_MeasuredRates(t *testing.T) {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1500*mb {
+	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1100*mb {
 		t.Fatalf("import = %+v", imp)
 	}
 	if dem := findStep(t, p, StepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
@@ -557,28 +558,67 @@ func TestPlan_DatabaseFactorsAreFloored(t *testing.T) {
 	// Measured on a 60 MB region (at least half of 100 MB): the lasting
 	// factor stands, the low peak is raised to the start value.
 	s := imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb, dbPeakPerByte: 6})
-	if s.DatabasePersistent != 300*mb || s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || !s.dbMeasured {
+	if s.DatabasePersistent != 300*mb || s.DatabaseTransient != (startDBPeakPerSourceByte-3)*100*mb || !s.dbMeasured {
 		t.Fatalf("representative: %+v", s)
 	}
 	// Measured on a 40 MB region only: the start value is the floor.
 	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
-	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.DatabaseTransient != 1500*mb || !s.dbMeasured {
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.DatabaseTransient != (15-startDBPerSourceByte)*100*mb || !s.dbMeasured {
 		t.Fatalf("small regions: %+v", s)
 	}
 	// A larger measured factor from small regions stands.
 	s = imp(rates{dbPerByte: 6, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
-	if s.DatabasePersistent != 600*mb || !s.dbMeasured {
+	if s.DatabasePersistent != 600*mb || s.DatabaseTransient != 900*mb || !s.dbMeasured {
 		t.Fatalf("larger measured factor: %+v", s)
 	}
 	// A floored figure is measured; only a factor without any measurement
 	// is a start value.
 	s = imp(rates{dbPeakPerByte: 6})
-	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.dbMeasured {
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb ||
+		s.DatabaseTransient != (startDBPeakPerSourceByte-startDBPerSourceByte)*100*mb || s.dbMeasured {
 		t.Fatalf("persistent not measured: %+v", s)
 	}
 	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb})
-	if s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || s.dbMeasured {
+	if s.DatabasePersistent != 300*mb || s.DatabaseTransient != (startDBPeakPerSourceByte-3)*100*mb || s.dbMeasured {
 		t.Fatalf("peak not measured: %+v", s)
+	}
+}
+
+// The peak of an import is counted from the size before it and contains what
+// a first import leaves behind: the transient need is the rest of the peak,
+// and both figures together are the peak.
+func TestPlan_FirstImportPeakContainsGrowth(t *testing.T) {
+	const source = 100 * mb
+	for _, tc := range []struct {
+		name                  string
+		r                     rates
+		persistent, transient int64 // per source byte
+	}{
+		{"start values", rates{}, 4, 9},
+		{"measured", rates{dbPerByte: 3, dbPerByteMaxSource: source, dbPeakPerByte: 15}, 3, 12},
+		{"measured growth, start peak", rates{dbPerByte: 3, dbPerByteMaxSource: source}, 3, 10},
+		{"start growth, measured peak", rates{dbPeakPerByte: 15}, 4, 11},
+		{"growth equal to the peak", rates{dbPerByte: 15, dbPerByteMaxSource: source, dbPeakPerByte: 15}, 15, 0},
+		{"growth above the measured peak", rates{dbPerByte: 16, dbPerByteMaxSource: source, dbPeakPerByte: 15}, 16, 0},
+		{"growth above the start peak", rates{dbPerByte: 14, dbPerByteMaxSource: source}, 14, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, _ := planSteps(newPlanArea(FeatureOSMData), planTestInputs(false), tc.r, nil)
+			s := findStep(t, first, StepOSMImport)
+			if s.DatabasePersistent != tc.persistent*source || s.DatabaseTransient != tc.transient*source {
+				t.Fatalf("first import: persistent %d MB, transient %d MB", s.DatabasePersistent/mb, s.DatabaseTransient/mb)
+			}
+			// An update leaves nothing behind: its transient need is the
+			// whole peak, at least the start value.
+			a := adoptedArea(FeatureOSMData)
+			a.RefreshRequestedAt = new(time.Now())
+			update, _ := planSteps(a, planTestInputs(true), tc.r, nil)
+			s = findStep(t, update, StepOSMImport)
+			peak := max(int64(tc.r.dbPeakPerByte), startDBPeakPerSourceByte) * source
+			if s.DatabasePersistent != 0 || s.DatabaseTransient != peak {
+				t.Fatalf("update: persistent %d MB, transient %d MB", s.DatabasePersistent/mb, s.DatabaseTransient/mb)
+			}
+		})
 	}
 }
 
@@ -686,7 +726,8 @@ func TestPlan_ExtractStep(t *testing.T) {
 	b = &stepBuilder{}
 	b.importStep(a, in, in.importBytes(a))
 	imp, _ := b.plan.Step(StepOSMImport)
-	if imp.Volumes[0].Persistent != 0 || imp.Volumes[0].Transient != 0 || imp.DatabaseTransient != startDBPeakPerSourceByte*60*mb {
+	if imp.Volumes[0].Persistent != 0 || imp.Volumes[0].Transient != 0 || imp.DatabasePersistent != startDBPerSourceByte*60*mb ||
+		imp.DatabaseTransient != (startDBPeakPerSourceByte-startDBPerSourceByte)*60*mb {
 		t.Fatalf("import without extract = %+v", imp)
 	}
 	b = &stepBuilder{}

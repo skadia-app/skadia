@@ -174,6 +174,8 @@ func extractNeed(e extractFile) PlanVolume {
 // importStep estimates osm_import: the filtered copy of the files it reads
 // (the sources of a catalogue area, the own file of a rectangle) on the osm
 // volume, the tables' growth on a first import and their peak on any. The
+// peak is counted from the size before the import and so contains that
+// growth: a first import books only the rest of it as transient. The
 // import keeps the filtered copy: a new one is persistent, one that replaces
 // a stale copy exists beside it until the rename. Only a newer copy with
 // the current filter is reused if the plan keeps the source. A rectangle whose
@@ -236,6 +238,9 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 		persistentF, persistentMeasured := dbFactor(b.r.dbPerByte, startDBPerSourceByte, small)
 		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
 		st.dbMeasured = st.dbMeasured && persistentMeasured
+		// Both figures together are the peak, or the lasting growth alone
+		// where a measured one exceeds it.
+		st.DatabaseTransient = max(st.DatabaseTransient-st.DatabasePersistent, 0)
 	}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
 	if recut {

@@ -34,11 +34,13 @@ const (
 	// 0.79).
 	startFilteredPerSourceByte = 0.8
 	// startDBPeakPerSourceByte is the database's peak growth during any
-	// import per source byte: the staging import exists beside the tables
-	// it replaces. Measured 5.9 for a 48 MB source and 12.6 to 12.7 for a
-	// 308 MB source, whose peak was 2.76 times the region's table size;
-	// the larger value stands, so that a mid-sized import is not
-	// understated.
+	// import per source byte, counted from its size before the import: the
+	// staging import exists beside the tables it replaces. On a first
+	// import the peak contains the lasting growth, which the plan books
+	// separately and takes off the transient need. Measured 5.9 for a 48 MB
+	// source and 12.6 to 12.7 for a 308 MB source, whose peak was 2.76
+	// times the region's table size; the larger value stands, so that a
+	// mid-sized import is not understated.
 	startDBPeakPerSourceByte = 13
 )
 
