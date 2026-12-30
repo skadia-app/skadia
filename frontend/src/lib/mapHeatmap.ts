@@ -71,23 +71,37 @@ function joinSorted(values: Iterable<string>) {
   return Array.from(values).sort().join(',')
 }
 
-function applyHeatmapFilters(params: URLSearchParams, filters: MapFilterState) {
-  const allSelected = filters.sportTypes === null || filters.sportTypes.size === ALL_SPORT_KEYS.length
-  if (!allSelected && filters.sportTypes !== null && filters.sportTypes.size > 0) {
+function applyIdFilters(
+  params: URLSearchParams,
+  type: 'gear' | 'tags',
+  filters: MapFilterState['gearFilters'] | MapFilterState['tagFilters'],
+) {
+  for (const state of ['include', 'exclude']) {
+    const ids = new Set(filters.filter(filter => filter.state === state).map(filter => filter.id))
+    if (ids.size) params.set(`${state}_${type}`, joinSorted(ids))
+  }
+}
+
+/** Data predicates only. An absent sport key means all sports, an empty value means none. */
+export function heatmapFilterParams(filters?: MapFilterState, teleportThresholdM = 0) {
+  const params = new URLSearchParams()
+  if (teleportThresholdM > 0 && teleportThresholdM < HEATMAP_MAX_GAP_M) {
+    params.set('teleport_threshold_m', String(teleportThresholdM))
+  }
+  if (!filters) return params
+  const allSelected =
+    filters.sportTypes === null ||
+    (filters.sportTypes.size === ALL_SPORT_KEYS.length && ALL_SPORT_KEYS.every(key => filters.sportTypes?.has(key)))
+  if (!allSelected && filters.sportTypes !== null) {
     params.set('sport_type', joinSorted(filters.sportTypes))
   }
   if (filters.dateFrom) params.set('date_from', filters.dateFrom)
   if (filters.dateTo) params.set('date_to', filters.dateTo)
-  const effectiveIncludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'include').map(f => f.id))
-  const effectiveExcludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id))
   applyMapModifierParams(params, filters)
-  const includeGear = (filters.gearFilters ?? []).filter(f => f.state === 'include').map(f => f.id)
-  const excludeGear = (filters.gearFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id)
-  if (effectiveIncludeTags.size) params.set('include_tags', joinSorted(effectiveIncludeTags))
-  if (effectiveExcludeTags.size) params.set('exclude_tags', joinSorted(effectiveExcludeTags))
-  if (includeGear.length) params.set('include_gear', joinSorted(includeGear))
-  if (excludeGear.length) params.set('exclude_gear', joinSorted(excludeGear))
+  applyIdFilters(params, 'tags', filters.tagFilters ?? [])
+  applyIdFilters(params, 'gear', filters.gearFilters ?? [])
   if (filters.countryCodes.length) params.set('country_codes', joinSorted(filters.countryCodes))
+  return params
 }
 
 export function buildHeatmapTileUrl(
@@ -98,10 +112,7 @@ export function buildHeatmapTileUrl(
 ): string {
   const version = revision ? `${HEATMAP_TILE_VERSION}.${revision}` : HEATMAP_TILE_VERSION
   const params = new URLSearchParams({ user_id: userID, _v: version })
-  if (teleportThresholdM > 0 && teleportThresholdM < HEATMAP_MAX_GAP_M) {
-    params.set('teleport_threshold_m', String(teleportThresholdM))
-  }
-  if (filters) applyHeatmapFilters(params, filters)
+  for (const [key, value] of heatmapFilterParams(filters, teleportThresholdM)) params.set(key, value)
   return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params}`
 }
 
