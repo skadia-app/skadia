@@ -10,7 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // geoSubmodules lists the modules selected by "geo" for re-enrichment.
@@ -108,11 +107,7 @@ func (h *Handler) ReEnrichActivities(w http.ResponseWriter, r *http.Request) {
 
 	// Dispatch async
 	h.goLocalJob(r.Context(), jobID, jobID, "activity_re_enrich", userID, func(ctx context.Context) {
-		var gr routing.GraphReader
-		if h.GraphManager != nil {
-			gr = h.GraphManager.Reader()
-		}
-		enrichment.ReEnrichBatch(ctx, h.DB, h.AnalyticsInvalidator, userID, req.Modules, ids, jobID, gr)
+		enrichment.ReEnrichBatch(ctx, h.DB, h.AnalyticsInvalidator, userID, req.Modules, ids, jobID, h.TrackSources())
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{

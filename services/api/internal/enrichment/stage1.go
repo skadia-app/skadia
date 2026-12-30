@@ -9,7 +9,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // RunStage1 executes synchronous enrichment for an activity after upload.
@@ -19,14 +18,14 @@ import (
 // When skipStreamEnrichment is true, RunStreamEnrichment is NOT called — the caller is
 // responsible for calling it separately after streams have been written to the DB
 // (import path: activity_streams is empty until InsertStreams completes in Phase 1).
-func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps) {
-	_ = runStage1(ctx, db, userID, activityID, data, asyncWeather, skipStreamEnrichment, graphReader, skipGeo, deps, stage1Standalone)
+func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, sources TrackSources, skipGeo bool, deps *Stage1Deps) {
+	_ = runStage1(ctx, db, userID, activityID, data, asyncWeather, skipStreamEnrichment, sources, skipGeo, deps, stage1Standalone)
 }
 
 // RunImportStage1 prepares only the scalar data. The caller coordinates
 // weather, streams and geo after the track and import rules have committed.
 func RunImportStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
-	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, stage1Import)
+	return runStage1(ctx, db, userID, activityID, data, false, true, TrackSources{}, true, deps, stage1Import)
 }
 
 // RunFusionStage1 determines light, intensity and system tags of a merged
@@ -35,7 +34,7 @@ func RunImportStage1(ctx context.Context, db *database.DB, userID, activityID st
 // because a location set by hand is not part of the recording. The caller
 // fetches weather synchronously before running enrichment rules.
 func RunFusionStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
-	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, stage1Fusion)
+	return runStage1(ctx, db, userID, activityID, data, false, true, TrackSources{}, true, deps, stage1Fusion)
 }
 
 type stage1Mode uint8
@@ -46,7 +45,7 @@ const (
 	stage1Fusion
 )
 
-func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps, mode stage1Mode) error {
+func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, sources TrackSources, skipGeo bool, deps *Stage1Deps, mode stage1Mode) error {
 	coordinated := mode != stage1Standalone
 	weatherFetcher, geocoder := resolveStage1Deps(deps)
 	fields := newStage1Fields(mode)
@@ -117,7 +116,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		return sourceErr
 	}
 
-	runStage1TrackEnrichment(ctx, db, userID, activityID, data, skipStreamEnrichment, graphReader, skipGeo)
+	runStage1TrackEnrichment(ctx, db, userID, activityID, data, skipStreamEnrichment, sources, skipGeo)
 
 	return sourceErr
 }

@@ -25,7 +25,7 @@ func TestReEnrichActivity_SurfacesKeepsSharedSettings(t *testing.T) {
 	settings := &model.EnrichmentSettings{SummitDetectionRadiusM: 75}
 	loaded := *settings
 	var segments database.SegmentCollector
-	if err := reEnrichActivity(ctx, &database.DB{Pool: pool}, userID, activityID, []string{"surfaces"}, settings, nil, &segments); err != nil {
+	if err := reEnrichActivity(ctx, &database.DB{Pool: pool}, userID, activityID, []string{"surfaces"}, settings, TrackSources{}, &segments); err != nil {
 		t.Fatalf("reEnrichActivity: %v", err)
 	}
 

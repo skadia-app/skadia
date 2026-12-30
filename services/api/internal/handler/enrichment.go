@@ -23,7 +23,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // GetGeoTags returns geo tags for an activity.
@@ -300,11 +299,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		_, err := enrichment.SettleWithoutPositions(ctx, h.DB, userID, id, "stops", "laps", "segments")
 		failures = errors.Join(failures, err)
 	}
-	var gr routing.GraphReader
-	if h.GraphManager != nil {
-		gr = h.GraphManager.Reader()
-	}
-	failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, gr))
+	failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, h.TrackSources()))
 	if data.HasGPS {
 		publish("weather", enrichment.RefreshImportWeather(ctx, h.DB, userID, id, &data, h.Stage1Deps))
 	}

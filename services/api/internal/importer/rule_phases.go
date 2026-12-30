@@ -151,7 +151,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 	if err != nil {
 		slog.Warn("import stream enrichment failed", "activity_id", id, "reason", importdiag.LogReason(err))
 	}
-	geoErr := enrichment.RunImportGeo(ctx, s.DB, user, id, a.SportType, a.IsVirtual, s.graphReader())
+	geoErr := enrichment.RunImportGeo(ctx, s.DB, user, id, a.SportType, a.IsVirtual, s.trackSources())
 	countriesErr := s.DB.RefreshActivityVisitedCountries(ctx, id)
 	if err := errors.Join(geoErr, countriesErr); err != nil {
 		slog.Warn("import geo failed", "activity_id", id, "reason", importdiag.LogReason(err))

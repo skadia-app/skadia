@@ -7,7 +7,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // RunImportGeo runs geo-enrichment (summits, settlements, forests, water,
@@ -16,7 +15,7 @@ import (
 // because every geo query reads from activity_tracks.track_full.
 // This is a separate function from RunStage1 so that the import path (service.go)
 // can defer geo work to Phase 2 while still running scalar enrichment in Phase 0.
-func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, graphReader routing.GraphReader) error {
+func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, sources TrackSources) error {
 	if settled, err := SettlePlacesWithoutPositions(ctx, db, userID, activityID); err != nil || settled {
 		return err
 	}
@@ -44,14 +43,14 @@ func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID strin
 			trackSettings = defaultSurfaceTrackAnalysisSettings()
 		}
 		var surfStream []EnrichmentStreamPoint
-		if graphReader != nil {
+		if sources.Graph != nil {
 			var err error
 			surfStream, err = getEnrichmentStream(ctx, db, userID, activityID)
 			if err != nil {
 				return errors.Join(geoErr, err)
 			}
 		}
-		if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
+		if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, sources, surfStream); err != nil {
 			return errors.Join(geoErr, err)
 		}
 		if trackSettings.EnableSurfaceDetection {
@@ -118,7 +117,7 @@ func correctStage1DEM(ctx context.Context, activityID string, data *model.Activi
 	}
 }
 
-func runStage1TrackEnrichment(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool) {
+func runStage1TrackEnrichment(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, skipStreamEnrichment bool, sources TrackSources, skipGeo bool) {
 	var enrichSettings *model.EnrichmentSettings
 	if s, err := db.GetEnrichmentSettings(ctx, userID); err != nil {
 		slog.Warn("stage1: could not load enrichment settings, running all geo modules",
@@ -163,10 +162,10 @@ func runStage1TrackEnrichment(ctx context.Context, db *database.DB, userID, acti
 		trackSettings = defaultSurfaceTrackAnalysisSettings()
 	}
 	var surfStream []EnrichmentStreamPoint
-	if !skipStreamEnrichment && graphReader != nil {
+	if !skipStreamEnrichment && sources.Graph != nil {
 		surfStream, _ = getEnrichmentStream(ctx, db, userID, activityID)
 	}
-	if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
+	if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, sources, surfStream); err != nil {
 		slog.Warn("stage1: surfaces enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
 	}
 }
