@@ -788,3 +788,92 @@ it('shows the part clicked at once while the address still names the one before'
   rerender(page(wheel.target.id))
   expect(screen.getByText(`Detail ${wheel.target.id}`)).toBeInTheDocument()
 })
+
+it('combines all alias and searched pages without listing the same part twice', () => {
+  hooks.schema.current = {
+    gearTypes: [],
+    componentTypes: [{ key: 'bike.tire', labelDe: 'Reifen', labels: { en: 'Tire' } }],
+  }
+  const mainPage = success(view({ items: [tire] }))
+  const otherTire = { ...tire, target: { kind: 'part' as const, id: 'spare-tire' }, name: 'Spare tread' }
+  const aliasPage = {
+    ...success(view({ items: [wheel, tire] })),
+    data: { pages: [view({ items: [wheel, tire] }), view({ items: [otherTire] })] },
+  }
+  hooks.pages.mockImplementation((request: WorkshopQuery) => (request.search ? mainPage : aliasPage))
+  render(<PartsWithSelection query={{ search: 'Tire' }} onSelect={vi.fn()} />, { wrapper: MemoryRouter })
+  expect(screen.getAllByRole('button', { name: 'Front tire' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Spare tread' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Touring wheel' })).toBeNull()
+  expect(screen.getByText(i18n.t('workshop.parts.matches', { count: 2 }))).toBeInTheDocument()
+})
+
+it('retries both reads for an alias search and ignores that failed read when another search does not need it', () => {
+  hooks.schema.current = {
+    gearTypes: [],
+    componentTypes: [{ key: 'bike.tire', labelDe: 'Reifen', labels: { en: 'Tire' } }],
+  }
+  const retryMain = vi.fn()
+  const retryAlias = vi.fn()
+  const tirePage = { ...success(view({ items: [tire] })), refetch: retryMain }
+  const wheelPage = { ...success(view({ items: [wheel] })), refetch: retryMain }
+  const failedAlias = { isError: true, isPending: false, refetch: retryAlias }
+  hooks.pages.mockImplementation((request: WorkshopQuery) =>
+    request.search ? (request.search === 'Tire' ? tirePage : wheelPage) : failedAlias,
+  )
+  render(<PartsWithSelection query={{ search: 'Tire' }} onSelect={vi.fn()} />, { wrapper: MemoryRouter })
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+  expect(retryMain).toHaveBeenCalledOnce()
+  expect(retryAlias).toHaveBeenCalledOnce()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Touring wheel' } })
+  expect(screen.getByRole('button', { name: 'Touring wheel' })).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('uses a historical assembly snapshot only when every loaded page agrees on its revision and time', () => {
+  const props = openWheel(wheel)
+  const wheelWithIdentity = props.rows[0]
+  hooks.workshop.mockReturnValue({ data: view({ part: wheelWithIdentity, asOf: start }) })
+  const fallback = success(view({ items: [wheel, { ...tire, name: 'Equipment tire' }], asOf: start }))
+  const inventoryPage = view({ items: [wheel], asOf: start })
+  let inventory = {
+    ...success(inventoryPage),
+    hasNextPage: true,
+    data: { pages: [inventoryPage] },
+  }
+  hooks.pages.mockImplementation((request: WorkshopQuery) => (request.gear ? fallback : inventory))
+  function History() {
+    return (
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        selectedPartId={wheel.target.id}
+        onSelect={vi.fn()}
+      />
+    )
+  }
+  const page = () => (
+    <MemoryRouter initialEntries={['/?asOf=2026-03-01']}>
+      <History />
+    </MemoryRouter>
+  )
+  const { rerender } = render(page())
+  const assembly = () => within(screen.getByRole('region', { name: i18n.t('workshop.parts.assembly.title') }))
+  expect(assembly().getByRole('button', { name: 'Equipment tire' })).toBeInTheDocument()
+  for (const inconsistent of [{ revision: '3' }, { asOf: later }]) {
+    inventory = {
+      ...inventory,
+      hasNextPage: false,
+      data: { pages: [inventoryPage, view({ items: [tire], asOf: start, ...inconsistent })] },
+    }
+    rerender(page())
+    expect(assembly().getByRole('button', { name: 'Equipment tire' })).toBeInTheDocument()
+  }
+  inventory = {
+    ...inventory,
+    data: { pages: [inventoryPage, view({ items: [tire], asOf: start })] },
+  }
+  rerender(page())
+  expect(assembly().getByRole('button', { name: 'Front tire' })).toBeInTheDocument()
+  expect(assembly().queryByRole('button', { name: 'Equipment tire' })).toBeNull()
+})
