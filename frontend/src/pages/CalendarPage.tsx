@@ -1,3 +1,5 @@
+import { activitiesByDay, dateKey, formatCalendarDayHeading } from '@/components/calendar/calendarDates'
+export { formatCalendarDayHeading } from '@/components/calendar/calendarDates'
 import { useSportColor } from '@/lib/globalSportSettings'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
@@ -32,15 +34,7 @@ import type { PMCDataPoint } from '@/api/stats'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { sumActivities } from '@/lib/activityTotals'
-import {
-  dateFnsLocaleForLanguage,
-  normTz,
-  type DateFnsLocale,
-  dateFormat,
-  fmtDate,
-  fmtDay,
-  fmtNumber,
-} from '@/lib/format'
+import { dateFnsLocaleForLanguage, type DateFnsLocale, dateFormat, fmtDay, fmtNumber } from '@/lib/format'
 import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -70,22 +64,6 @@ const NO_MAINTENANCE: CalendarMaintenanceEntry[] = []
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function dateKey(d: Date): string {
-  return format(d, 'yyyy-MM-dd')
-}
-
-function toDateKey(iso: string, timezone?: string | null): string {
-  const tz = normTz(timezone)
-  if (!tz) return iso.slice(0, 10)
-  try {
-    return dateFormat({ year: 'numeric', month: '2-digit', day: '2-digit', timeZone: tz }, null, 'en-CA').format(
-      new Date(iso),
-    )
-  } catch {
-    return iso.slice(0, 10)
-  }
-}
-
 function formatWeeklyTime(seconds: number): string {
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
@@ -95,19 +73,6 @@ function formatWeeklyTime(seconds: number): string {
 function formatShortDateRange(start: Date, end: Date, locale: string): string {
   const formatter = dateFormat({ day: '2-digit', month: '2-digit' }, undefined, locale)
   return `${formatter.format(start)}–${formatter.format(end)}`
-}
-
-export function formatCalendarDayHeading(day: Date, locale: string): string {
-  return fmtDate(
-    day,
-    {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    },
-    undefined,
-    locale,
-  )
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -181,16 +146,7 @@ export default function CalendarPage() {
   const activities = activitiesData?.activities ?? []
 
   // Group activities by date
-  const activitiesByDate = useMemo(() => {
-    const map = new Map<string, Activity[]>()
-    for (const a of activities) {
-      const key = toDateKey(a.started_at, a.timezone)
-      const list = map.get(key)
-      if (list) list.push(a)
-      else map.set(key, [a])
-    }
-    return map
-  }, [activities])
+  const activitiesByDate = useMemo(() => activitiesByDay(activities), [activities])
 
   // ── Fetch Year Activities (for Calendar + Heatmap) ────────────────────────
   const yearStart = `${selectedYear}-01-01`
@@ -212,16 +168,7 @@ export default function CalendarPage() {
     [maintenance.entries, yearStart, yearEnd],
   )
 
-  const yearActivitiesByDate = useMemo(() => {
-    const map = new Map<string, Activity[]>()
-    for (const a of yearActivities) {
-      const key = toDateKey(a.started_at, a.timezone)
-      const list = map.get(key)
-      if (list) list.push(a)
-      else map.set(key, [a])
-    }
-    return map
-  }, [yearActivities])
+  const yearActivitiesByDate = useMemo(() => activitiesByDay(yearActivities), [yearActivities])
 
   // ── Fetch PMC data ────────────────────────────────────────────────────────
   const { data: pmcData } = useQuery({
