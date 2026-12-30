@@ -124,19 +124,11 @@ func (f recordingFusions) separation(ids []string) *RecordingSeparation {
 
 // Only the outermost results can be undone first. They may be outside the group.
 func (f recordingFusions) outerResults(todo []string) []RecordingFusionResult {
-	seen := map[string]bool{}
 	out := []RecordingFusionResult{}
-	for len(todo) > 0 {
-		id := todo[0]
-		todo = todo[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
+	for id := range reachableRecordings(f.parents, todo) {
 		if len(f.parents[id]) == 0 {
 			out = append(out, f.results[id])
 		}
-		todo = append(todo, f.parents[id]...)
 	}
 	slices.SortFunc(out, func(a, b RecordingFusionResult) int {
 		if c := a.StartedAt.Compare(b.StartedAt); c != 0 {
@@ -184,4 +176,44 @@ func recordingSeparations(ctx context.Context, tx pgx.Tx, userID string, members
 		out[id] = f.separation(group)
 	}
 	return out, nil
+}
+
+// A path through an outside result cannot justify dissolving this group.
+// Walk back from the selected result using only links within the group.
+func (f recordingFusions) checkMultisportResult(result string, ids []string) error {
+	s := f.separation(ids)
+	switch s.Action {
+	case "blocked":
+		return ErrRecordingGroupsChanged
+	case "dissolve":
+		return ErrActivityInRecordingGroup
+	case "release":
+		return ErrUnmergedRecordings
+	}
+	sources := make(map[string][]string)
+	for _, id := range ids {
+		for _, parent := range f.parents[id] {
+			sources[parent] = append(sources[parent], id)
+		}
+	}
+	seen := reachableRecordings(sources, []string{result})
+	if len(seen) != len(ids) {
+		return ErrSeparateFusions
+	}
+	return nil
+}
+
+func reachableRecordings(sources map[string][]string, todo []string) map[string]bool {
+	seen := map[string]bool{}
+
+	for len(todo) > 0 {
+		id := todo[0]
+		todo = todo[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		todo = append(todo, sources[id]...)
+	}
+	return seen
 }

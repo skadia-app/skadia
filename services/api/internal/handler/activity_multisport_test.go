@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -848,5 +850,308 @@ func TestUngroupActivitiesWhileALegIsDeleted(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", w.Code, w.Body)
 			}
 		}
+	}
+}
+
+func TestGroupActivitiesWithFusionResults(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nested=%t", nested), func(t *testing.T) {
+			h, user, legs := multisportGroupTestHandler(t)
+			db := h.DB
+			members := []string{legs[0]}
+			merge := func(result string) string {
+				source := insertMinimalActivity(t, db, user)
+				execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key) VALUES($1,$2,$3,'gps')`, result, source, user)
+				members = append(members, source)
+				return source
+			}
+			source := merge(legs[0])
+			if nested {
+				merge(source)
+			}
+			assertRecordingConflict(t, requestMultisportGroup(t, h, user, []string{source, legs[1]}), "fusion_source")
+			g := mergeTestGroup(t, db, user, members)
+			insertFusionPair(t, db, user, legs[0], source)
+			execFusionTestSQL(t, db, "DELETE FROM activity_derived_recompute_queue WHERE user_id=$1", user)
+			assertRecordingConflict(t, requestMultisportGroup(t, h, user, []string{source, legs[1]}), "fusion_source")
+			check := func(done bool) {
+				t.Helper()
+				var dissolved, dismissed bool
+				var queued int
+				err := db.Pool.QueryRow(t.Context(), `SELECT NOT EXISTS(SELECT FROM recording_groups WHERE id=$1),
+					(SELECT dismissed_at IS NOT NULL FROM fusion_candidates WHERE user_id=$2),
+					(SELECT count(*) FROM activity_derived_recompute_queue WHERE activity_id=ANY($3))`, g, user, members).Scan(&dissolved, &dismissed, &queued)
+				want := 0
+				if done {
+					want = len(members)
+				}
+				if err != nil || dissolved != done || dismissed != done || queued != want {
+					t.Fatalf("dissolved, dismissed, queued: %t %t %d want %t %d (%v)", dissolved, dismissed, queued, done, want, err)
+				}
+			}
+			failing := &Handler{DB: &database.DB{Pool: hookedTestPool(t, queryHook{text: "UPDATE activities SET parent_id = $1", fail: func(string) bool { return true }})}}
+			if rr := requestMultisportGroup(t, failing, user, legs); rr.Code != 500 {
+				t.Fatalf("failed create: %d %s", rr.Code, rr.Body)
+			}
+			check(false)
+			rr := requestMultisportGroup(t, h, user, legs)
+			var parent model.Activity
+			if rr.Code != 201 || json.Unmarshal(rr.Body.Bytes(), &parent) != nil {
+				t.Fatalf("create: %d %s", rr.Code, rr.Body)
+			}
+			saved, err := db.GetActivity(t.Context(), parent.ID)
+			if err != nil || saved == nil || saved.DistanceM == nil || *saved.DistanceM != 200 {
+				t.Fatalf("saved multisport: %v %v", saved, err)
+			}
+			check(true)
+			for i, area := range model.CountingAreas {
+				var valid bool
+				if err := db.Pool.QueryRow(t.Context(), `SELECT count(*)=2 AND bool_and(a.id=ANY($2::uuid[]))
+					FROM activities a WHERE a.user_id=$1 AND `+database.CountedUnitSQL(database.CountingArea(i)), user, legs).Scan(&valid); err != nil || !valid {
+					t.Errorf("%s: wrong counted legs %v", area, err)
+				}
+			}
+			if rr := requestActivityDelete(t, h, user, parent.ID+"/group"); rr.Code != 204 {
+				t.Fatalf("ungroup %d %s", rr.Code, rr.Body)
+			}
+			if group, err := db.GetRecordingGroupForActivity(t.Context(), legs[0]); err != nil || group != nil {
+				t.Fatalf("group restored %v %v", group, err)
+			}
+		})
+	}
+}
+
+func TestGroupActivitiesFusionBlockers(t *testing.T) {
+	f := newReleaseFixture(t)
+	h, ids := f.h, f.body.ActivityIDs
+	standalone := insertMinimalActivity(t, h.DB, f.user)
+	legs := []string{ids[0], standalone}
+	assertRecordingConflict(t, requestMultisportGroup(t, h, f.user, legs), "release_recordings")
+	tx, err := h.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), "SET LOCAL skadia.skip_rgm_cleanup='true'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.InsertFusionMemberships(t.Context(), tx, []database.FusionMembership{{MergedID: ids[2], SourceID: ids[3], FieldKey: "gps", UserID: f.user}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertRecordingConflict(t, requestMultisportGroup(t, h, f.user, legs), "independent_fusions")
+	assertRecordingConflict(t, requestMultisportGroup(t, h, f.user, []string{ids[0], ids[2]}), "independent_fusions")
+	if got, err := h.DB.GetRecordingGroupDetails(t.Context(), f.user, f.group); err != nil || len(got.Members) != 4 || len(got.Separation.RevertResults) != 2 {
+		t.Fatalf("group changed %v %v", got, err)
+	}
+}
+
+func TestGroupActivitiesBusyFusion(t *testing.T) {
+	f := newReleaseFixture(t)
+	h, ids := f.h, f.body.ActivityIDs
+	if rr := f.request(t); rr.Code != 200 {
+		t.Fatalf("release: %d %s", rr.Code, rr.Body)
+	}
+	legs := []string{ids[0], ids[2]}
+	for sql, id := range map[string]string{
+		"": f.user,
+		"SELECT FROM recording_groups WHERE id=$1 FOR UPDATE":                 f.group,
+		"SELECT FROM recording_group_members WHERE activity_id=$1 FOR UPDATE": ids[1],
+		"SELECT FROM activities WHERE id=$1 FOR UPDATE":                       ids[1],
+		"SELECT FROM activities WHERE id=$1 FOR NO KEY UPDATE":                ids[2],
+	} {
+		tx, err := h.DB.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background()) //nolint:errcheck
+		if sql == "" {
+			if ok, err := database.TryFusionLockTx(t.Context(), tx, id); err != nil || !ok {
+				t.Fatalf("fusion lock: %v", err)
+			}
+		} else if _, err := tx.Exec(t.Context(), sql, id); err != nil {
+			t.Fatal(err)
+		}
+		assertRecordingConflict(t, requestMultisportGroup(t, h, f.user, legs), fusionCodeBusy)
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rr := requestMultisportGroup(t, h, f.user, legs); rr.Code != 201 {
+		t.Fatalf("retry %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestGroupActivitiesLegacyFusionSources(t *testing.T) {
+	h, user, legs := multisportGroupTestHandler(t)
+	sources := []string{insertMinimalActivity(t, h.DB, user), insertMinimalActivity(t, h.DB, user)}
+	seedLegacyFusion(t, h.DB, user, legs[0], sources...)
+	check := func(ids []string) {
+		t.Helper()
+		for i, area := range model.CountingAreas {
+			var ok bool
+			if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*)=cardinality($2::uuid[]) AND bool_and(a.id=ANY($2))
+				FROM activities a WHERE a.user_id=$1 AND `+database.CountedActivitySQL(database.CountingArea(i)), user, ids).Scan(&ok); err != nil || !ok {
+				t.Fatalf("legacy %s: wanted %v, %v", area, ids, err)
+			}
+		}
+	}
+	assertRecordingConflict(t, requestMultisportGroup(t, h, user, []string{sources[0], legs[1]}), "fusion_source")
+	check(legs)
+	if rr := requestRecordingGroup(t, h.RevertFusion, user, legs[0], nil); rr.Code != 204 {
+		t.Fatalf("legacy revert %d %s", rr.Code, rr.Body)
+	}
+	check(append(sources, legs[1]))
+}
+
+func TestGroupActivitiesTwoResultGroups(t *testing.T) {
+	h, user, legs := multisportGroupTestHandler(t)
+	for _, leg := range legs {
+		source := insertMinimalActivity(t, h.DB, user)
+		execFusionTestSQL(t, h.DB, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key) VALUES($1,$2,$3,'gps')`, leg, source, user)
+		mergeTestGroup(t, h.DB, user, []string{leg, source})
+	}
+	if rr := requestMultisportGroup(t, h, user, legs); rr.Code != 201 {
+		t.Fatalf("multisport %d %s", rr.Code, rr.Body)
+	}
+	for _, leg := range legs {
+		if g, err := h.DB.GetRecordingGroupForActivity(t.Context(), leg); err != nil || g != nil {
+			t.Fatalf("group left over: %v %v", g, err)
+		}
+	}
+}
+
+func TestGroupActivitiesRejectsBrokenGroup(t *testing.T) {
+	for _, kind := range []string{"foreign", "cycle"} {
+		t.Run(kind, func(t *testing.T) {
+			h, user, legs := multisportGroupTestHandler(t)
+			db := h.DB
+			source := insertMinimalActivity(t, db, user)
+			other := insertMinimalActivity(t, db, user)
+			execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key)
+				VALUES($1,$2,$3,'gps'),($2,$4,$3,'hr')`, legs[0], source, user, other)
+			members := []string{legs[0], source, other}
+			if kind == "foreign" {
+				members = append(members, insertMinimalActivity(t, db, insertTestUser(t, db.Pool)))
+			} else {
+				// Every other member is reachable from the result. A plain
+				// reachability check would incorrectly accept this cycle.
+				execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key) VALUES($1,$2,$3,'gps')`, other, source, user)
+			}
+			g := mergeTestGroup(t, db, user, members)
+			rr := requestMultisportGroup(t, h, user, legs)
+			if kind == "cycle" {
+				assertRecordingConflict(t, rr, "groups_changed")
+			} else if rr.Code != 400 || bytes.Contains(rr.Body.Bytes(), []byte(members[3])) {
+				t.Fatalf("foreign member: %d %s", rr.Code, rr.Body)
+			}
+			var count int
+			if err := db.Pool.QueryRow(t.Context(), "SELECT count(*) FROM recording_group_members WHERE group_id=$1", g).Scan(&count); err != nil || count != len(members) {
+				t.Fatalf("changed group: %d %v", count, err)
+			}
+		})
+	}
+}
+
+func TestGroupActivitiesSecondGroupRollback(t *testing.T) {
+	h, user, legs := multisportGroupTestHandler(t)
+	db := h.DB
+	var last string
+	for _, leg := range legs {
+		source := insertMinimalActivity(t, db, user)
+		execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key) VALUES($1,$2,$3,'gps')`, leg, source, user)
+		g := mergeTestGroup(t, db, user, []string{leg, source})
+		last = max(last, g)
+		insertFusionPair(t, db, user, leg, source)
+	}
+	// Groups are locked and processed in ID order.
+	execFusionTestSQL(t, db, "INSERT INTO recording_group_members(group_id,activity_id) VALUES($1,$2)", last, insertMinimalActivity(t, db, user))
+	execFusionTestSQL(t, db, "DELETE FROM activity_derived_recompute_queue WHERE user_id=$1", user)
+	state := func() string {
+		t.Helper()
+		var snapshot string
+		var queue int
+		err := db.Pool.QueryRow(t.Context(), `SELECT jsonb_build_array(
+			(SELECT jsonb_agg(g ORDER BY id) FROM recording_groups g WHERE user_id=$1),
+			(SELECT jsonb_agg(m ORDER BY activity_id) FROM recording_group_members m JOIN recording_groups g ON m.group_id=g.id WHERE g.user_id=$1),
+			(SELECT jsonb_agg(a ORDER BY id) FROM activities a WHERE user_id=$1),
+			(SELECT jsonb_agg(f ORDER BY merged_id,source_id) FROM activity_fusion_memberships f WHERE user_id=$1),
+			(SELECT jsonb_agg(p ORDER BY activity_id_a) FROM fusion_candidates p WHERE user_id=$1::uuid::text))::text,
+			(SELECT count(*) FROM activity_derived_recompute_queue WHERE user_id=$1)`, user).Scan(&snapshot, &queue)
+		if err != nil || queue != 0 {
+			t.Fatalf("queue %d %v", queue, err)
+		}
+		return snapshot
+	}
+	before := state()
+	assertRecordingConflict(t, requestMultisportGroup(t, h, user, legs), "release_recordings")
+	if state() != before {
+		t.Fatal("failed selection changed groups, activities, links or pairs")
+	}
+}
+
+func TestGroupActivitiesCountingAfterDissolution(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nested=%t", nested), func(t *testing.T) {
+			run := func(previous bool) []string {
+				t.Helper()
+				h, user, legs := multisportGroupTestHandler(t)
+				db := h.DB
+				result := legs[0]
+				members := []string{result}
+				for {
+					source := insertMinimalActivity(t, db, user)
+					execFusionTestSQL(t, db, `INSERT INTO activity_fusion_memberships(merged_id,source_id,user_id,field_key) VALUES($1,$2,$3,'gps')`, result, source, user)
+					members = append(members, source)
+					if !nested || len(members) == 3 {
+						break
+					}
+					result = source
+				}
+				g := mergeTestGroup(t, db, user, members)
+				execFusionTestSQL(t, db, "UPDATE activities SET exclude_from_load=true,exclude_from_heatmap=true WHERE id=$1", legs[0])
+				execFusionTestSQL(t, db, "UPDATE activities SET exclude_from_load=true,exclude_from_records=true WHERE id=$1", legs[1])
+				if previous {
+					// Reproduce the former two-request path directly. The public
+					// dissolution endpoint now protects these groups.
+					execFusionTestSQL(t, db, "UPDATE activities SET is_group_secondary=false WHERE user_id=$1", user)
+					execFusionTestSQL(t, db, "DELETE FROM recording_groups WHERE id=$1", g)
+				}
+				rr := requestMultisportGroup(t, h, user, legs)
+				var parent model.Activity
+				if rr.Code != 201 || json.Unmarshal(rr.Body.Bytes(), &parent) != nil {
+					t.Fatalf("create %d %s", rr.Code, rr.Body)
+				}
+				var observed []string
+				counts := func() {
+					t.Helper()
+					for i, area := range model.CountingAreas {
+						var got string
+						err := db.Pool.QueryRow(t.Context(), `SELECT COALESCE(string_agg(
+							CASE a.id WHEN $2 THEN 'result' WHEN $3 THEN 'other' WHEN $4 THEN 'parent' ELSE 'source' END,
+							',') FILTER (WHERE `+database.CountedActivitySQL(database.CountingArea(i))+`),'')
+							FROM activities a WHERE a.user_id=$1`, user, legs[0], legs[1], parent.ID).Scan(&got)
+						if err != nil || strings.Contains(got, "source") {
+							t.Fatalf("%s %q %v", area, got, err)
+						}
+						roles := strings.Split(got, ",")
+						slices.Sort(roles)
+						observed = append(observed, strings.Join(roles, ","))
+					}
+				}
+				counts()
+				if rr := requestActivityDelete(t, h, user, parent.ID+"/group"); rr.Code != 204 {
+					t.Fatalf("ungroup %d %s", rr.Code, rr.Body)
+				}
+				counts()
+				return observed
+			}
+			previous, current := run(true), run(false)
+			if !slices.Equal(previous, current) || current[database.CountingLoad] != "" || current[len(model.CountingAreas)+int(database.CountingTotals)] != "other,result" {
+				t.Fatalf("former path %v, now %v", previous, current)
+			}
+		})
 	}
 }

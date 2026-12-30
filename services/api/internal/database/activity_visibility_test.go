@@ -422,6 +422,16 @@ func TestDissolveRecordingGroupProtectsPrimarySourceGear(t *testing.T) {
 	if got := usage(); got != 1 {
 		t.Errorf("usage after refused dissolution = %d, want 1", got)
 	}
+	// The allowed dissolution makes the merged result a leg. Its former
+	// primary source no longer contributes to the stored gear totals.
+	parent := &model.Activity{ID: uuid.NewString(), UserID: f.userID, SportType: "multisport"}
+	if err := f.db.CreateMultisportGroup(t.Context(), parent, []string{merged, f.activity(t, 15000)}); err != nil {
+		t.Fatal(err)
+	}
+	applyCountingChanges(t, f.db, f.userID)
+	if got := usage(); got != 0 {
+		t.Errorf("usage after creating multisport = %d, want 0", got)
+	}
 }
 
 func TestRunningFormAndMaxHeartRateSkipHiddenRecordings(t *testing.T) {

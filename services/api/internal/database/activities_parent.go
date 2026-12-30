@@ -734,40 +734,9 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 		defer cancel()
 		_ = tx.Rollback(rollbackCtx)
 	}()
-	// Lock children in a stable order before inserting the new parent.
-	// No stream or decision locks are acquired after these row locks.
-	rows, err := tx.Query(ctx, `SELECT started_at, parent_id FROM activities
-		WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY id FOR UPDATE`, activityIDs, parent.UserID)
+	dissolved, err := prepareMultisportLegsTx(ctx, tx, parent, activityIDs)
 	if err != nil {
 		return err
-	}
-	type groupChild struct {
-		StartedAt time.Time
-		ParentID  *string
-	}
-	children, err := pgx.CollectRows(rows, pgx.RowToStructByPos[groupChild])
-	if err != nil {
-		return err
-	}
-	if len(children) < 2 || len(children) != len(activityIDs) {
-		return pgx.ErrNoRows
-	}
-	parent.StartedAt = children[0].StartedAt
-	for _, child := range children {
-		if child.ParentID != nil {
-			return ErrActivityAlreadyGrouped
-		}
-		if child.StartedAt.Before(parent.StartedAt) {
-			parent.StartedAt = child.StartedAt
-		}
-	}
-	var inRecordingGroup bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM recording_group_members WHERE activity_id = ANY($1::uuid[]))`, activityIDs).Scan(&inRecordingGroup); err != nil {
-		return err
-	}
-	if inRecordingGroup {
-		return ErrActivityInRecordingGroup
 	}
 	var hasLegs bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
@@ -798,10 +767,114 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	if _, err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
 		return err
 	}
+	if err := FinishGroupSportTx(ctx, tx, parent.UserID); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	db.StartCountingRefresh(ctx, parent.UserID)
+	if dissolved {
+		db.StartQueuedRecompute(ctx, parent.UserID)
+	} else {
+		db.StartCountingRefresh(ctx, parent.UserID)
+	}
+	return nil
+}
+
+var (
+	ErrUnmergedRecordings = errors.New("release the remaining recordings before creating a multisport activity")
+	ErrSeparateFusions    = errors.New("the recording group contains independent merges")
+)
+
+// The multisport decision lock precedes the fusion lock. Discover groups
+// before taking any activity locks, then lock all members and standalone
+// legs in one pass. A concurrent import may not have taken the fusion lock.
+func prepareMultisportLegsTx(ctx context.Context, tx pgx.Tx, parent *model.Activity, ids []string) (bool, error) {
+	userID := parent.UserID
+	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
+		return false, err
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT m.group_id::text FROM recording_group_members m
+		JOIN activities a ON a.id=m.activity_id AND a.user_id=$1
+		WHERE m.activity_id=ANY($2::uuid[]) ORDER BY 1`, userID, ids)
+	if err != nil {
+		return false, err
+	}
+	groups, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, err
+	}
+	if err := lockSeparatingGroupsTx(ctx, tx, userID, groups); err != nil {
+		return false, err
+	}
+	members, err := lockCurrentMembersTx(ctx, tx, userID, groups, ids)
+	if errors.Is(err, ErrActivityNotFound) {
+		return false, pgx.ErrNoRows
+	}
+	if err != nil {
+		return false, err
+	}
+	rows, err = tx.Query(ctx, `SELECT a.id::text, a.started_at, a.parent_id, COALESCE(m.group_id::text,'')
+		FROM activities a LEFT JOIN recording_group_members m ON m.activity_id=a.id
+		WHERE a.id=ANY($1::uuid[]) AND a.user_id=$2 ORDER BY a.started_at,a.id`, ids, userID)
+	if err != nil {
+		return false, err
+	}
+	type groupChild struct {
+		ID       string
+		Start    time.Time
+		ParentID *string
+		Group    string
+	}
+	legs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[groupChild])
+	if err != nil {
+		return false, err
+	}
+	if len(legs) < 2 || len(legs) != len(ids) {
+		return false, pgx.ErrNoRows
+	}
+	parent.StartedAt = legs[0].Start
+	fusions, err := loadRecordingFusions(ctx, tx, userID, append(slices.Clone(members.ids), ids...))
+	if err != nil {
+		return false, err
+	}
+	selected := make(map[string]string)
+	for _, leg := range legs {
+		if members.origin[leg.ID] != leg.Group {
+			return false, ErrFusionOperationInProgress
+		}
+		if len(fusions.parents[leg.ID]) > 0 {
+			return false, ErrFusionSource
+		}
+		if leg.ParentID != nil {
+			return false, ErrActivityAlreadyGrouped
+		}
+		if leg.Group != "" {
+			selected[leg.Group] = leg.ID
+		}
+	}
+	return len(groups) > 0, dissolveLegGroupsTx(ctx, tx, userID, groups, members, selected, fusions)
+}
+
+func dissolveLegGroupsTx(ctx context.Context, tx pgx.Tx, userID string, groups []string, members confirmedMembers, selected map[string]string, fusions recordingFusions) error {
+	for _, group := range groups {
+		result, ok := selected[group]
+		if !ok {
+			return ErrFusionOperationInProgress
+		}
+		var groupIDs []string
+		for _, id := range members.ids {
+			if members.origin[id] == group {
+				groupIDs = append(groupIDs, id)
+			}
+		}
+		if err := fusions.checkMultisportResult(result, groupIDs); err != nil {
+			return err
+		}
+		if err := removeRecordingsTx(ctx, tx, userID, group, groupIDs, nil); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
