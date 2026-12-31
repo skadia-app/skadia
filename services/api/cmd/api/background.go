@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/analytics"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -55,7 +57,8 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 		if hostname == "" {
 			hostname = "api"
 		}
-		emailWorker := auth.NewEmailWorker("email-worker-"+hostname, authMailer, 10)
+		// The host name alone is the same for two processes on one host and after a restart.
+		emailWorker := auth.NewEmailWorker("email-worker-"+hostname+"-"+uuid.NewString(), authMailer, 10)
 		shutdown.Service("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, mailInterval) })
 	}
 

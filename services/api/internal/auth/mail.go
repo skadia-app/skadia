@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -145,7 +146,7 @@ func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(key), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(key), rendered.HTMLBody, rendered.TextBody)
 }
 
 // linkMailer carries the validated destination through account mutation and
@@ -253,7 +254,7 @@ func (m *Mailer) sendTemplate(ctx context.Context, to string, templateKey EmailT
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(templateKey), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(templateKey), rendered.HTMLBody, rendered.TextBody)
 }
 
 // SendTestEmail sends a test email synchronously and returns any error
@@ -267,7 +268,8 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	if err != nil {
 		return err
 	}
-	rendered, err := m.templates.Render(context.Background(), EmailTemplateTest, locale, map[string]string{
+	ctx := context.Background()
+	rendered, err := m.templates.Render(ctx, EmailTemplateTest, locale, map[string]string{
 		"AppName":  appName,
 		"AppURL":   frontendURL,
 		"Username": username,
@@ -275,7 +277,7 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
 }
 
 // smtpAuthMethods returns the preferred sign-in methods. The client takes the
@@ -296,9 +298,28 @@ func smtpAuthMethods(cfg settings.SMTPDeliveryConfig) []gomail.SMTPAuthType {
 	return []gomail.SMTPAuthType{gomail.SMTPAuthPlain, gomail.SMTPAuthLogin}
 }
 
+// smtpTimeout bounds each phase of the conversation with the mail server: the
+// connection, the greeting, the sign-in, and the mail with the goodbye.
+const smtpTimeout = 5 * time.Second
+
+// deliver hands the mail to the server. Cancelling ctx ends it before the mail
+// begins; a mail that is being handed over is finished.
+func deliver(ctx context.Context, client *gomail.Client, msg *gomail.Msg) (err error) {
+	conn, err := client.DialToSMTPClientWithContext(ctx)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer func() { err = errors.Join(err, client.CloseWithSMTPClient(conn)) }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return client.SendWithSMTPClient(conn, msg)
+}
+
 // sendRaw creates an SMTP client and dispatches the message.
-// Retries up to 2 times on transient dial/send errors (1s, 3s backoff).
-func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) error {
+// Retries up to 2 times on errors (1s, 3s backoff).
+// Cancelling ctx ends the retries, see deliver.
+func (m *Mailer) sendRaw(ctx context.Context, to, subject, templateName, htmlBody, textBody string) error {
 	if m.deliverRaw != nil {
 		return m.deliverRaw(to, subject, templateName, htmlBody, textBody)
 	}
@@ -321,7 +342,10 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 
 	opts := []gomail.Option{
 		gomail.WithPort(cfg.Port),
-		gomail.WithTimeout(5 * time.Second),
+		gomail.WithTimeout(smtpTimeout),
+		// Each connection carries one mail. These commands would only extend its time.
+		gomail.WithoutNoop(),
+		gomail.WithoutRset(),
 	}
 	switch cfg.TLSMode {
 	case "ssl":
@@ -352,13 +376,17 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 		if err != nil {
 			return fmt.Errorf("create client: %w", err)
 		}
-		if err := client.DialAndSend(msg); err != nil {
+		if err := deliver(ctx, client, msg); err != nil {
 			lastErr = err
 			if attempt < maxAttempts-1 {
 				slog.Warn("email send failed, retrying",
 					"template", templateName, "to", to,
 					"attempt", attempt+1, "backoff", backoff, "error", err)
-				time.Sleep(backoff)
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("dial and send (interrupted after %d attempts): %w", attempt+1, lastErr)
+				case <-time.After(backoff):
+				}
 				backoff *= 3
 				continue
 			}

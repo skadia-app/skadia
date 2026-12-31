@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -183,8 +184,12 @@ func (s *EmailOutboxStore) RequeueStaleRunning(ctx context.Context, staleBefore 
 	return nil
 }
 
-func (s *EmailOutboxStore) MarkSent(ctx context.Context, id string) error {
-	_, err := s.db.Pool.Exec(ctx,
+// errEmailJobNotClaimed says that the job is no longer with the worker: its claim
+// was too old and another process took it, or it expired.
+var errEmailJobNotClaimed = errors.New("email job is no longer claimed by this worker")
+
+func (s *EmailOutboxStore) MarkSent(ctx context.Context, id, workerID string) error {
+	tag, err := s.db.Pool.Exec(ctx,
 		`UPDATE email_outbox
 		    SET status = 'sent',
 		        recipient = '',
@@ -194,17 +199,20 @@ func (s *EmailOutboxStore) MarkSent(ctx context.Context, id string) error {
 		        sent_at = now(),
 		        updated_at = now(),
 		        last_error = NULL
-		  WHERE id = $1`,
-		id,
+		  WHERE id = $1 AND status = 'running' AND claimed_by = $2`,
+		id, workerID,
 	)
 	if err != nil {
 		return fmt.Errorf("mark email sent: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		return errEmailJobNotClaimed
+	}
 	return nil
 }
 
-func (s *EmailOutboxStore) MarkFailed(ctx context.Context, id string, sendErr error, retryAt time.Time) error {
-	_, err := s.db.Pool.Exec(ctx,
+func (s *EmailOutboxStore) MarkFailed(ctx context.Context, id, workerID string, sendErr error, retryAt time.Time) error {
+	tag, err := s.db.Pool.Exec(ctx,
 		`UPDATE email_outbox
 		    SET status = CASE WHEN expires_at <= now() THEN 'failed' ELSE 'pending' END,
 		        recipient = '',
@@ -216,11 +224,39 @@ func (s *EmailOutboxStore) MarkFailed(ctx context.Context, id string, sendErr er
 		        next_attempt_at = CASE WHEN expires_at <= now() THEN next_attempt_at ELSE $2 END,
 		        last_error = $3,
 		        updated_at = now()
-		  WHERE id = $1`,
-		id, retryAt, sendErr.Error(),
+		  WHERE id = $1 AND status = 'running' AND claimed_by = $4`,
+		id, retryAt, sendErr.Error(), workerID,
 	)
 	if err != nil {
 		return fmt.Errorf("mark email failed: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errEmailJobNotClaimed
+	}
+	return nil
+}
+
+// Release gives jobs back that the worker claimed and did not send. They are due
+// at once, and the attempt does not count.
+func (s *EmailOutboxStore) Release(ctx context.Context, workerID string, jobs []EmailJob) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(jobs))
+	for i, job := range jobs {
+		ids[i] = job.ID
+	}
+	if _, err := s.db.Pool.Exec(ctx,
+		`UPDATE email_outbox
+		    SET status = 'pending',
+		        claimed_by = NULL,
+		        claimed_at = NULL,
+		        attempt_count = GREATEST(attempt_count - 1, 0),
+		        updated_at = now()
+		  WHERE id = ANY($1::uuid[]) AND status = 'running' AND claimed_by = $2`,
+		ids, workerID,
+	); err != nil {
+		return fmt.Errorf("release email jobs: %w", err)
 	}
 	return nil
 }

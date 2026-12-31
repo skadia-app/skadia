@@ -38,6 +38,8 @@ type fakeSMTPServer struct {
 	auth string
 	// startTLS offers STARTTLS, implicitTLS speaks TLS from the first byte.
 	startTLS, implicitTLS bool
+	// on is called for every command.
+	on func(command string)
 
 	listener net.Listener
 	tls      *tls.Config
@@ -121,6 +123,9 @@ func (s *fakeSMTPServer) serve(conn net.Conn) {
 			return
 		}
 		verb, rest, _ := strings.Cut(line, " ")
+		if s.on != nil {
+			s.on(verb)
+		}
 		switch strings.ToUpper(verb) {
 		case "EHLO":
 			lines := []string{testSMTPHost}
@@ -263,6 +268,55 @@ func TestSMTPSignIn(t *testing.T) {
 				t.Errorf("connections to %q, want %q", addresses, tc.address)
 			}
 		})
+	}
+}
+
+// A stop prevents a mail that has not begun and lets one finish that has. Nothing
+// but the goodbye follows it, so the stop has time left to store the result.
+func TestSMTPStopDuringConversation(t *testing.T) {
+	t.Parallel()
+	for command, want := range map[string][]string{
+		"AUTH": {"EHLO", "STARTTLS", "EHLO", "AUTH", "QUIT"},
+		"DATA": {"EHLO", "STARTTLS", "EHLO", "AUTH", "MAIL", "RCPT", "DATA", "QUIT"},
+	} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			var mu sync.Mutex
+			var commands []string
+			s := startFakeSMTPServer(t, &fakeSMTPServer{startTLS: true, auth: "PLAIN", on: func(c string) {
+				mu.Lock()
+				defer mu.Unlock()
+				commands = append(commands, c)
+				if c == command {
+					stop()
+				}
+			}})
+			err := s.mailer(nil).sendRaw(ctx, "recipient@example.test", "subject", "test", "<p>x</p>", "x")
+			mu.Lock()
+			defer mu.Unlock()
+			if sent := command == "DATA"; (err == nil) != sent || !slices.Equal(commands, want) {
+				t.Errorf("error %v, commands %q, want %q", err, commands, want)
+			}
+		})
+	}
+}
+
+// A stop ends the retries, so that the queue can release the mail in time.
+func TestSMTPStopEndsRetries(t *testing.T) {
+	t.Parallel()
+	s := startFakeSMTPServer(t, &fakeSMTPServer{})
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	m, attempts := s.mailer(nil), 0
+	m.smtpOptions = append(m.smtpOptions, gomail.WithDialContextFunc(func(context.Context, string, string) (net.Conn, error) {
+		attempts++
+		stop()
+		return nil, net.ErrClosed
+	}))
+	if err := m.sendRaw(ctx, "recipient@example.test", "subject", "test", "<p>x</p>", "x"); err == nil || attempts != 1 {
+		t.Errorf("error %v after %d attempts, want one failed attempt", err, attempts)
 	}
 }
 
