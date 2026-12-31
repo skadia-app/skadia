@@ -571,23 +571,36 @@ type SegmentVersions struct {
 
 // SegmentPerformance represents a single effort on a segment with associated activity metadata.
 // IsReverse is relative to the segment's reference version. Comparable says that
-// the effort's version shares today's leaderboard group with that version.
+// the effort's version shares today's leaderboard group with that version, and
+// Ranked that the segment lets the time into its rankings. A time with both has
+// OwnRank and OwnBestTimeS: its rank among the user's own times in the same sport
+// and direction and the fastest of them. Ranked is always present: a client
+// recognizes by it that the server computes the ranks.
 type SegmentPerformance struct {
-	SegmentEffortID      string    `json:"id"`
-	ActivityID           string    `json:"activity_id"`
-	ElapsedTimeS         int       `json:"elapsed_time_s"`
-	MovingTimeS          *int      `json:"moving_time_s,omitempty"`
-	StartedAt            time.Time `json:"started_at"`
-	SportType            string    `json:"sport_type"`
-	SubType              *string   `json:"sub_type,omitempty"`
-	LeaderboardSportType string    `json:"leaderboard_sport_type"`
-	Comparable           bool      `json:"comparable"`
-	Title                string    `json:"title"`
-	IsReverse            bool      `json:"is_reverse"`
-	GearID               *string   `json:"gear_id,omitempty"`
-	GearName             *string   `json:"gear_name,omitempty"`
-	GearType             *string   `json:"gear_type,omitempty"`
-	Timezone             *string   `json:"timezone,omitempty"`
+	SegmentEffortID    string    `json:"id"`
+	ActivityID         string    `json:"activity_id"`
+	ElapsedTimeS       int       `json:"elapsed_time_s"`
+	MovingTimeS        *int      `json:"moving_time_s,omitempty"`
+	StartedAt          time.Time `json:"started_at"`
+	TraversalStartedAt time.Time `json:"traversal_started_at"`
+	// Day is the day on which the activity began, where it began.
+	Day                  string   `json:"day"`
+	SportType            string   `json:"sport_type"`
+	SubType              *string  `json:"sub_type,omitempty"`
+	IsElectric           bool     `json:"is_electric"`
+	LeaderboardSportType string   `json:"leaderboard_sport_type"`
+	Comparable           bool     `json:"comparable"`
+	Ranked               bool     `json:"ranked"`
+	OwnRank              *int     `json:"own_rank,omitempty"`
+	OwnBestTimeS         *int     `json:"own_best_time_s,omitempty"`
+	Title                string   `json:"title"`
+	IsReverse            bool     `json:"is_reverse"`
+	AvgHeartRate         *float64 `json:"avg_heart_rate,omitempty"`
+	AvgPowerW            *float64 `json:"avg_power_w,omitempty"`
+	GearID               *string  `json:"gear_id,omitempty"`
+	GearName             *string  `json:"gear_name,omitempty"`
+	GearType             *string  `json:"gear_type,omitempty"`
+	Timezone             *string  `json:"timezone,omitempty"`
 }
 
 // DetectedLap represents an automatically detected lap/round within an activity.

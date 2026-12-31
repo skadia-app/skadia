@@ -437,6 +437,10 @@ func TestRiderPagesOnACheckpointCourse(t *testing.T) {
 	f.want("course of today", version(later), "C 51 1/3", "A 52 2/3", "B 53 3/3")
 	f.wantActivity(f.a, earlierRide, "50 own 1/50, place 2/2 best 49")
 	f.wantActivity(f.a, laterRide, "52 own 1/52, place 2/3 best 51")
+	f.wantPerformances("own times", f.a, nil, "52 1/52", "50 other course")
+	if p := f.performances(f.a, nil)[0]; p.AvgHeartRate != nil || p.AvgPowerW != nil {
+		t.Errorf("heart rate or power on a checkpoint course: %+v", p)
+	}
 	f.labelled = true
 	f.wantRows("top", f.global(f.a), "52 place 2/3 cycling forward", "50 place 2/2 cycling forward earlier")
 	f.wantRows("own", f.personal(f.a), "52 own 1 cycling forward", "50 own 1 cycling forward earlier")
