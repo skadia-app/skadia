@@ -10,7 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // AdminBackfillActivityEnrichments starts the global activity track enrichment backfill.
@@ -30,13 +29,10 @@ func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *htt
 		h.writeActivityEnrichmentsBackfillError(w, r, err)
 		return
 	}
-	var graphReader routing.GraphReader
-	if h.GraphManager != nil {
-		graphReader = h.GraphManager.Reader()
-	}
+	sources := h.TrackSources()
 	h.startActivityBackfill(w, r, adminID, backfill.ActivityEnrichmentsJobType, "Track-Anreicherungen", candidates, force, func(ctx context.Context, jobID string) error {
 		opts.OwnedJobID = jobID
-		return backfill.RunActivityEnrichmentsBackfill(ctx, h.DB, graphReader, opts)
+		return backfill.RunActivityEnrichmentsBackfill(ctx, h.DB, sources, opts)
 	})
 }
 

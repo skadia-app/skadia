@@ -20,13 +20,13 @@ func TestEnrichTrackAnalysis_DisabledNoOp(t *testing.T) {
 		EnableDifficultyScales: false,
 	}
 
-	if err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", settings, nil, nil); err != nil {
+	if err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", settings, TrackSources{}, nil); err != nil {
 		t.Fatalf("EnrichTrackAnalysis disabled no-op returned error: %v", err)
 	}
 }
 
 func TestEnrichTrackAnalysis_NilSettingsNoOp(t *testing.T) {
-	if err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", nil, nil, nil); err != nil {
+	if err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", nil, TrackSources{}, nil); err != nil {
 		t.Fatalf("EnrichTrackAnalysis nil settings no-op returned error: %v", err)
 	}
 }
@@ -39,7 +39,7 @@ func TestEnrichTrackAnalysis_NilDBWithActiveSettingsReturnsError(t *testing.T) {
 		EnableDifficultyScales: false,
 	}
 
-	err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", settings, nil, nil)
+	err := EnrichTrackAnalysis(context.Background(), nil, "activity-id", settings, TrackSources{}, nil)
 	if err == nil {
 		t.Fatalf("EnrichTrackAnalysis with nil db + active settings: expected error, got nil")
 	}
@@ -180,7 +180,7 @@ func TestEnrichTrackAnalysis_MissingActivityNoOp(t *testing.T) {
 		EnableDifficultyScales: true,
 	}
 
-	if err := EnrichTrackAnalysis(context.Background(), db, uuid.NewString(), settings, nil, nil); err != nil {
+	if err := EnrichTrackAnalysis(context.Background(), db, uuid.NewString(), settings, TrackSources{}, nil); err != nil {
 		t.Fatalf("EnrichTrackAnalysis for deleted/missing activity returned error: %v", err)
 	}
 }

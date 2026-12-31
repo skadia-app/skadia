@@ -12,7 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 const reEnrichWorkers = 3
@@ -25,7 +24,7 @@ const reEnrichWorkers = 3
 // geoEnrichSem (capacity=1) ensures only one activity runs heavy PostGIS
 // operations at a time — other workers load streams in the meantime.
 func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsInvalidator,
-	userID string, modules, activityIDs []string, jobID string, graphReader routing.GraphReader) {
+	userID string, modules, activityIDs []string, jobID string, sources TrackSources) {
 
 	total := len(activityIDs)
 	var processed, errors atomic.Int64
@@ -58,7 +57,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 		wg.Go(func() {
 			defer func() { <-sem }()
 
-			if err := reEnrichActivity(ctx, db, userID, actID, modules, enrichSettings, graphReader, &segments); err != nil {
+			if err := reEnrichActivity(ctx, db, userID, actID, modules, enrichSettings, sources, &segments); err != nil {
 				slog.Error("re-enrich: activity failed",
 					"activity_id", actID, "error", err)
 				errors.Add(1)
@@ -105,7 +104,7 @@ func ReEnrichBatch(ctx context.Context, db *database.DB, events event.AnalyticsI
 // Each module is self-contained — it deletes its own old data before inserting
 // new data. No pre-delete step is needed here.
 func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID string,
-	modules []string, settings *model.EnrichmentSettings, graphReader routing.GraphReader, segments *database.SegmentCollector) error {
+	modules []string, settings *model.EnrichmentSettings, sources TrackSources, segments *database.SegmentCollector) error {
 
 	// Determine which module types are requested
 	hasStream := containsAny(modules, "ascents", "stops", "intervals")
@@ -218,9 +217,11 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 			shouldRun = ShouldEnrichSurfaces(act)
 		}
 		if shouldRun {
-			trackSettings := settings
-			if trackSettings == nil {
-				trackSettings = defaultSurfaceTrackAnalysisSettings()
+			trackSettings := defaultSurfaceTrackAnalysisSettings()
+			if settings != nil {
+				// A copy: the workers of a batch share settings.
+				own := *settings
+				trackSettings = &own
 			}
 			// User explicitly requested surfaces reprocess — force both gates
 			// regardless of stored preference. Mirrors handler/recompute_enrichment.go for
@@ -230,13 +231,13 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 			trackSettings.EnableSurfaceDetection = true
 			trackSettings.EnableDifficultyScales = true
 			var surfStream []EnrichmentStreamPoint
-			if graphReader != nil {
+			if sources.Graph != nil {
 				if stream == nil {
 					stream, _ = getEnrichmentStream(ctx, db, userID, activityID)
 				}
 				surfStream = stream
 			}
-			if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
+			if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, sources, surfStream); err != nil {
 				slog.Warn("re-enrich: surfaces failed", "activity_id", activityID, "error", err)
 			}
 		}

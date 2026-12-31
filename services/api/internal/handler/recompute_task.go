@@ -112,6 +112,11 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 //     another result than the workers that do: the answer then wraps
 //     tasks.ErrNotThisWorker and the schedule stays due for another worker.
 //     An installation without routing tiles needs no tile volume at all.
+//     The forest and the protected-area share of that other match are the
+//     exception to the same result: they are measured in the coverage files
+//     the running worker has loaded, and no volume is asked for them. A
+//     worker without coverage for a track stores no share, which also
+//     replaces one measured before.
 //     The disk guard watches the tile volume of a worker that needs it,
 //     although the run writes nothing there; it stops a run only below half
 //     the reserve, an emergency for the whole host.

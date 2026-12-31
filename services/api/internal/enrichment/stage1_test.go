@@ -230,10 +230,10 @@ func TestRunStage1_HappyPath_GPS(t *testing.T) {
 	data := minimalData(startedAt)
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, // asyncWeather — synchronous for testability
-		true,  // skipStreamEnrichment
-		nil,   // graphReader
-		true,  // skipGeo — no osm table required
+		false,          // asyncWeather — synchronous for testability
+		true,           // skipStreamEnrichment
+		TrackSources{}, // no graph or coverage reader
+		true,           // skipGeo — no osm table required
 		deps,
 	)
 
@@ -271,7 +271,7 @@ func TestRunStage1StoresEndCountry(t *testing.T) {
 	data.EndLng = 9.0
 	deps := &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoderByLng{}}
 
-	RunStage1(context.Background(), db, userID, activityID, data, false, true, nil, true, deps)
+	RunStage1(context.Background(), db, userID, activityID, data, false, true, TrackSources{}, true, deps)
 
 	act, err := db.GetActivity(context.Background(), activityID)
 	if err != nil {
@@ -300,7 +300,7 @@ func TestRunStage1_WeatherAPIFailure(t *testing.T) {
 
 	// Must not panic.
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, deps)
+		false, true, TrackSources{}, true, deps)
 
 	// Weather fetcher was called (it errored, but was attempted).
 	if fw.called != 1 {
@@ -347,7 +347,7 @@ func TestRunStage1_ReverseGeocodeMiss(t *testing.T) {
 	data := minimalData(startedAt)
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, deps)
+		false, true, TrackSources{}, true, deps)
 
 	// Geocoder was still called (just returned nothing useful).
 	if fg.calls == 0 {
@@ -390,7 +390,7 @@ func TestRunStage1_PreservesManualTitle(t *testing.T) {
 	data.Title = "Source"
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
+		false, true, TrackSources{}, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
 
 	if title := readActivityTitle(t, pool, activityID); title != "Manual" {
 		t.Fatalf("title = %q, want Manual", title)
@@ -414,7 +414,7 @@ func TestRunStage1_UpdatesNonManualSourceTitle(t *testing.T) {
 	data.Title = "New Source"
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
+		false, true, TrackSources{}, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
 
 	if title := readActivityTitle(t, pool, activityID); title != "New Source" {
 		t.Fatalf("title = %q, want New Source", title)
@@ -445,7 +445,7 @@ func TestRunStage1_NoGPS_WeatherAndGeoSkipped(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, deps)
+		false, true, TrackSources{}, true, deps)
 
 	if fw.called != 0 {
 		t.Errorf("weatherFetcher called %d times for no-GPS activity, want 0", fw.called)
@@ -482,7 +482,7 @@ func TestRunStage1_VirtualActivity_WeatherAndGeoSkipped(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, deps)
+		false, true, TrackSources{}, true, deps)
 
 	if fw.called != 0 {
 		t.Errorf("weatherFetcher called %d times for virtual activity, want 0", fw.called)
@@ -513,7 +513,7 @@ func TestRunStage1_AsyncWeatherIdentity(t *testing.T) {
 	db := &database.DB{Pool: pool, Accounts: sw}
 	data := minimalData(time.Now().UTC().Add(-time.Hour))
 	weather := &fakeWeather{readings: []model.WeatherReading{{ReadingType: "single", RecordedAt: data.StartedAt}}}
-	RunStage1(dbaccount.As(t.Context(), user), db, user, id, data, true, true, nil, true, &Stage1Deps{Weather: weather, Geocoder: &fakeGeocoder{}})
+	RunStage1(dbaccount.As(t.Context(), user), db, user, id, data, true, true, TrackSources{}, true, &Stage1Deps{Weather: weather, Geocoder: &fakeGeocoder{}})
 	for start := time.Now(); weatherReadingCount(t, fixture, id) == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > 5*time.Second {
 			t.Fatal("missing weather reading")

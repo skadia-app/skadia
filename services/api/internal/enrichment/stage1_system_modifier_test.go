@@ -128,7 +128,7 @@ func TestStage1SystemModifierTagBlockSyncsCommuteIndoorAndEBike(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, nil)
+		false, true, TrackSources{}, true, nil)
 
 	ctx := context.Background()
 	var (
@@ -210,7 +210,7 @@ func TestStage1SystemModifierTagBlockRollsBackOnInjectedFault(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		false, true, nil, true, nil)
+		false, true, TrackSources{}, true, nil)
 
 	ctx := context.Background()
 	var (
@@ -341,7 +341,7 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		EndedAt:       started.Add(time.Hour),
 		ElapsedTimeS:  3600,
 		IsManualEntry: true,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 
 	var raceActTags []string
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(tags, '{}') FROM activities WHERE id = $1`, actRace).Scan(&raceActTags); err != nil {
@@ -372,7 +372,7 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		StartedAt:    started,
 		EndedAt:      started.Add(30 * time.Minute),
 		ElapsedTimeS: 1800,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 
 	var commuteTags []string
 	var isCommute bool
@@ -400,14 +400,14 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 		StartedAt:    started,
 		EndedAt:      started.Add(30 * time.Minute),
 		ElapsedTimeS: 1800,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 	RunStage1(ctx, db, userID, actEMOM, &model.ActivityData{
 		SportType:    "strength_training",
 		SubType:      "emom",
 		StartedAt:    started,
 		EndedAt:      started.Add(30 * time.Minute),
 		ElapsedTimeS: 1800,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 
 	for _, tc := range []struct {
 		name  string
@@ -482,7 +482,7 @@ func TestStage1RespectsTagRemovalsIncludingMigrationProvenance(t *testing.T) {
 		StartedAt:    started,
 		EndedAt:      started.Add(30 * time.Minute),
 		ElapsedTimeS: 1800,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 
 	var amrapLinked bool
 	var amrapActTags []string
@@ -526,7 +526,7 @@ func TestStage1RespectsTagRemovalsIncludingMigrationProvenance(t *testing.T) {
 		EndedAt:       started.Add(45 * time.Minute),
 		ElapsedTimeS:  2700,
 		IsManualEntry: true,
-	}, false, true, nil, true, nil)
+	}, false, true, TrackSources{}, true, nil)
 
 	var blockedLinks int
 	var blockedTags []string

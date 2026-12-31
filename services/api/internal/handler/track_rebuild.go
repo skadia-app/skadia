@@ -9,7 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // rebuildTrackResults renews what follows from the part of the recording the
@@ -57,11 +56,7 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 		err = r.markSourcesReady(ctx, "geo")
 	}
 	step("locations", err)
-	var gr routing.GraphReader
-	if h.GraphManager != nil {
-		gr = h.GraphManager.Reader()
-	}
-	step("places", enrichment.RunImportGeo(ctx, h.DB, userID, activityID, act.SportType, act.IsVirtual, gr))
+	step("places", enrichment.RunImportGeo(ctx, h.DB, userID, activityID, act.SportType, act.IsVirtual, h.TrackSources()))
 	step("countries", h.DB.RefreshActivityVisitedCountries(ctx, activityID))
 	return act, segments, errors.Join(errs...)
 }

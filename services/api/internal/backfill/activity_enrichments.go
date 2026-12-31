@@ -12,7 +12,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 const (
@@ -63,7 +62,7 @@ type activityEnrichmentBackfillCandidate struct {
 func RunActivityEnrichmentsBackfill(
 	ctx context.Context,
 	db *database.DB,
-	graphReader routing.GraphReader,
+	sources enrichment.TrackSources,
 	opts BackfillOptions,
 ) error {
 	if err := checkActivityEnrichmentsBackfillMutex(ctx, db, opts.OwnedJobID); err != nil {
@@ -87,7 +86,7 @@ func RunActivityEnrichmentsBackfill(
 		return nil
 	}
 
-	return runActivityEnrichmentsBackfill(ctx, db, graphReader, opts, candidates)
+	return runActivityEnrichmentsBackfill(ctx, db, sources, opts, candidates)
 }
 
 func DryRunActivityEnrichmentsBackfill(ctx context.Context, db *database.DB, opts BackfillOptions) (int, error) {
@@ -156,7 +155,7 @@ func checkActivityEnrichmentsBackfillMutex(ctx context.Context, db *database.DB,
 func runActivityEnrichmentsBackfill(
 	ctx context.Context,
 	db *database.DB,
-	graphReader routing.GraphReader,
+	sources enrichment.TrackSources,
 	opts BackfillOptions,
 	candidates []activityEnrichmentBackfillCandidate,
 ) error {
@@ -165,7 +164,7 @@ func runActivityEnrichmentsBackfill(
 	var failedIDs []string // capped at backfillMaxFailedIDs
 
 	for i, candidate := range candidates {
-		iterErr := enrichOneCandidate(ctx, db, graphReader, candidate)
+		iterErr := enrichOneCandidate(ctx, db, sources, candidate)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -235,7 +234,7 @@ func abortActivityBackfill(failed, done int) bool {
 func enrichOneCandidate(
 	ctx context.Context,
 	db *database.DB,
-	graphReader routing.GraphReader,
+	sources enrichment.TrackSources,
 	candidate activityEnrichmentBackfillCandidate,
 ) error {
 	actCtx, cancel := context.WithTimeout(dbaccount.As(ctx, candidate.UserID), backfillPerActivityTimeout)
@@ -255,7 +254,7 @@ func enrichOneCandidate(
 		return fmt.Errorf("load stream: %w", err)
 	}
 
-	if err := enrichment.EnrichTrackAnalysis(actCtx, db, candidate.ActivityID, settings, graphReader, stream); err != nil {
+	if err := enrichment.EnrichTrackAnalysis(actCtx, db, candidate.ActivityID, settings, sources, stream); err != nil {
 		return fmt.Errorf("enrich track analysis: %w", err)
 	}
 	return nil

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
 func TestMapProxyWiring(t *testing.T) {
@@ -68,5 +71,27 @@ func TestOptionalPublisherWiring(t *testing.T) {
 	}
 	if err := h.DB.PublishHealthAnalytics("account"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The import service asks for the readers of the process at every import: it
+// is wired before the routing tiles and the coverage handle exist, and must
+// use them once they do.
+func TestImporterWiring_TrackSourcesOfTheProcess(t *testing.T) {
+	h := &handler.Handler{DB: &database.DB{}}
+	wireImporter(h, &config.Config{}, nil)
+	sources := h.ImportService.TrackSources
+	if sources == nil {
+		t.Fatal("the import service was given no track sources")
+	}
+	if got := sources(); got.Graph != nil || got.Landscape != nil {
+		t.Fatalf("sources before the process has readers = %+v, want none", got)
+	}
+
+	handle := coverage.NewReloadable(filepath.Join(t.TempDir(), "coverage"), 16)
+	defer handle.Close()
+	h.CoverageReader = handle
+	if got := sources(); got.Landscape != enrichment.LandscapeReader(handle) {
+		t.Fatalf("landscape reader of an import = %v, want the coverage handle of the process", got.Landscape)
 	}
 }

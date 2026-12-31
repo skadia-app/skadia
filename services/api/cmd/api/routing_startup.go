@@ -73,12 +73,6 @@ func wireRouting(h *handler.Handler, cfg *config.Config, settingsStore *settings
 		slog.Info("routing: unified router active")
 	}
 
-	// Wire the graph into the import service so surface enrichment can use
-	// the tiled graph during initial import (graph path preferred over SQL).
-	// It is read per import: tiles may appear or change while the process
-	// runs.
-	h.ImportService.GraphReader = graphMgr.Reader
-
 	h.CoverageBaseDir = filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage")
 
 	// Coverage grids: one handle for the life of the process. It loads the

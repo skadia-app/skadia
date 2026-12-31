@@ -22,7 +22,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -85,10 +84,11 @@ type Service struct {
 	// avoid circular imports. Optional (nil is safe – the step is skipped).
 	SegmentMatcher SegmentMatcherFunc
 
-	// GraphReader returns the tile-level graph for surface enrichment, read
-	// per import because routing tiles may appear or change while the
-	// process runs. Optional — nil, or a nil result when no tiles are loaded.
-	GraphReader func() routing.GraphReader
+	// TrackSources returns the readers of this process for the track
+	// analysis, read per import because routing tiles and coverage files may
+	// appear or change while the process runs. Optional: nil stands for a
+	// process without such readers.
+	TrackSources func() enrichment.TrackSources
 
 	// PMC is the PMC service used to immediately compute TSS after import.
 	// Optional — nil is safe; TSS will be populated on the next recompute.
@@ -949,10 +949,10 @@ func nilIfNaN(f float64) *float64 {
 	return &f
 }
 
-// graphReader returns the current tile graph, nil when none is loaded.
-func (s *Service) graphReader() routing.GraphReader {
-	if s.GraphReader == nil {
-		return nil
+// trackSources returns the readers of this process for the track analysis.
+func (s *Service) trackSources() enrichment.TrackSources {
+	if s.TrackSources == nil {
+		return enrichment.TrackSources{}
 	}
-	return s.GraphReader()
+	return s.TrackSources()
 }

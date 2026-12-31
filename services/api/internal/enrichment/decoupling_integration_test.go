@@ -28,7 +28,7 @@ func TestRunStage1StoresAerobicDecoupling(t *testing.T) {
 	run := func(streams []model.StreamPoint, end time.Time) {
 		t.Helper()
 		data := &model.ActivityData{SportType: "cycling", StartedAt: decouplingStart, EndedAt: end, Streams: streams}
-		RunStage1(t.Context(), db, userID, id, data, false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
+		RunStage1(t.Context(), db, userID, id, data, false, true, TrackSources{}, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
 	}
 	end := decouplingStart.Add(time.Hour)
 	// A hard sprint follows the window that a trim left.

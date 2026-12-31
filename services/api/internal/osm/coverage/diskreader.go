@@ -220,14 +220,24 @@ func (r *DiskCoverageReader) getGrid(layer string, tileID uint32) (*MappedGrid, 
 	return r.loadGrid(layer, tileID)
 }
 
-func (m *MappedGrid) samplePoint(lat, lon float64) uint8 {
+// cellOf returns the cell of the grid a point lies in, false when the point
+// lies outside of the grid.
+func (m *MappedGrid) cellOf(lat, lon float64) (row, col int, ok bool) {
 	if lat < float64(m.header.MinLat) || lat >= float64(m.header.MaxLat) ||
 		lon < float64(m.header.MinLon) || lon >= float64(m.header.MaxLon) {
-		return OutOfBounds
+		return 0, 0, false
 	}
-	row := int((lat - float64(m.header.MinLat)) / m.latStep)
-	col := int((lon - float64(m.header.MinLon)) / m.lonStep)
+	row = int((lat - float64(m.header.MinLat)) / m.latStep)
+	col = int((lon - float64(m.header.MinLon)) / m.lonStep)
 	if row < 0 || row >= m.rows || col < 0 || col >= m.cols {
+		return 0, 0, false
+	}
+	return row, col, true
+}
+
+func (m *MappedGrid) samplePoint(lat, lon float64) uint8 {
+	row, col, ok := m.cellOf(lat, lon)
+	if !ok {
 		return OutOfBounds
 	}
 	return m.cells.at(row, col)
@@ -240,18 +250,67 @@ var apiLayerToInternal = map[string]string{
 	"hw_density": "_traffic_hw_density",
 }
 
+// cellAt reads the cell of a layer under a point from the file of the tile
+// the point belongs to. inGrid is false when the point lies outside of the
+// grid of that file.
+func (r *DiskCoverageReader) cellAt(layer string, lat, lon float64) (v uint8, inGrid bool, err error) {
+	m, err := r.getGrid(layer, graphpkg.TileIDFromCoord(lat, lon))
+	if err != nil {
+		return 0, false, err
+	}
+	row, col, ok := m.cellOf(lat, lon)
+	if !ok {
+		return 0, false, nil
+	}
+	return m.cells.at(row, col), true, nil
+}
+
+// SamplePointByLayer returns the cell value of a layer at a point. A point
+// outside of the grid and the cell value 255 give 0, like a cell that holds
+// 0; ValueAt tells them apart.
 func (r *DiskCoverageReader) SamplePointByLayer(ctx context.Context, layer string, lat, lon float64) (uint8, error) {
 	if mapped, ok := apiLayerToInternal[layer]; ok {
 		layer = mapped
 	}
-	tileID := graphpkg.TileIDFromCoord(lat, lon)
-	m, err := r.getGrid(layer, tileID)
+	v, inGrid, err := r.cellAt(layer, lat, lon)
 	if err != nil {
 		return 0, err
 	}
-	v := m.samplePoint(lat, lon)
-	if v == OutOfBounds {
+	if !inGrid || v == OutOfBounds {
 		return 0, nil
+	}
+	return v, nil
+}
+
+// ErrOutsideGrid is returned by ValueAt for a point outside of the grid of
+// the file chosen for it.
+var ErrOutsideGrid = errors.New("coverage: point outside of the grid")
+
+// ErrValueOutOfRange is returned by ValueAt for a cell value the layer does
+// not know.
+var ErrValueOutOfRange = errors.New("coverage: cell value outside of the range of the layer")
+
+// ValueAt returns the value of the forest or the protected layer at a point:
+// 0 or 1 for forest, the protection class 0 to 3 for protected. Without a
+// value it returns an error that says why: the file of the tile is missing
+// or cannot be read, the point lies outside of its grid (ErrOutsideGrid), or
+// the cell holds a value outside of the range of the layer
+// (ErrValueOutOfRange), which includes 255. A failed access is not
+// remembered; the next call tries the file again.
+func (r *DiskCoverageReader) ValueAt(layer string, lat, lon float64) (uint8, error) {
+	maxValue, ok := layerMaxValue[layer]
+	if !ok {
+		return 0, fmt.Errorf("coverage: layer %q has no known value range", layer)
+	}
+	v, inGrid, err := r.cellAt(layer, lat, lon)
+	if err != nil {
+		return 0, err
+	}
+	if !inGrid {
+		return 0, ErrOutsideGrid
+	}
+	if v > maxValue {
+		return 0, fmt.Errorf("%w: %d in layer %s", ErrValueOutOfRange, v, layer)
 	}
 	return v, nil
 }

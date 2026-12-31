@@ -100,7 +100,9 @@ func enrichTrackAnalysisGraph(
 		// measured: the aggregate is then zero for lack of data, and storing
 		// it would claim "no forest, no protected area".
 		if sharesMeasured {
-			if err := writeForestProtectedTx(ctx, tx, activityID, forestPct*100.0, protectedPct*100.0, allRanges.Forest, allRanges.Protected); err != nil {
+			forest := &landscapeShare{Pct: forestPct * 100.0, Ranges: allRanges.Forest}
+			protected := &landscapeShare{Pct: protectedPct * 100.0, Ranges: allRanges.Protected}
+			if err := writeLandscapeSharesTx(ctx, tx, activityID, forest, protected); err != nil {
 				return err
 			}
 		}
@@ -332,25 +334,6 @@ func writeSurfaceHighwayEnrichments(
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("track_analysis: write surface/highway enrichments: %w", err)
-	}
-	return nil
-}
-
-func writeForestProtectedTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	activityID string,
-	forestPct float64,
-	protectedPct float64,
-	forestRanges []edgetags.CoordRange,
-	protectedRanges []edgetags.CoordRange,
-) error {
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m, ranges)
-		VALUES ($1, 'forest_pct', '', $2, NULL, $3),
-		       ($1, 'protected_pct', '', $4, NULL, $5)
-	`, activityID, forestPct, rangesToJSON(forestRanges), protectedPct, rangesToJSON(protectedRanges)); err != nil {
-		return fmt.Errorf("track_analysis: write forest/protected enrichments: %w", err)
 	}
 	return nil
 }

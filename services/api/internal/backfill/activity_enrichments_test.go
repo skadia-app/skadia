@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
 func activityEnrichmentsTestDB(t *testing.T) *database.DB {
@@ -111,7 +115,7 @@ func TestRunActivityEnrichmentsBackfill_DryRunDoesNotCreateSettings(t *testing.T
 	userID := insertBackfillTestUser(t, db)
 	insertBackfillTestActivity(t, db, userID, time.Now())
 
-	if err := RunActivityEnrichmentsBackfill(ctx, strictBackfillDB(t), nil, BackfillOptions{DryRun: true}); err != nil {
+	if err := RunActivityEnrichmentsBackfill(ctx, strictBackfillDB(t), enrichment.TrackSources{}, BackfillOptions{DryRun: true}); err != nil {
 		t.Fatalf("dry-run backfill: %v", err)
 	}
 
@@ -143,7 +147,7 @@ func TestRunActivityEnrichmentsBackfill_RefusesWhenTileBuildRunning(t *testing.T
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, nil, BackfillOptions{DryRun: true})
+	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true})
 	if !errors.Is(err, ErrTileBuildRunning) {
 		t.Fatalf("expected ErrTileBuildRunning, got %v", err)
 	}
@@ -166,7 +170,7 @@ func TestRunActivityEnrichmentsBackfill_RefusesWhenBackfillRunning(t *testing.T)
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, nil, BackfillOptions{DryRun: true})
+	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true})
 	if !errors.Is(err, ErrBackfillRunning) {
 		t.Fatalf("expected ErrBackfillRunning, got %v", err)
 	}
@@ -189,7 +193,7 @@ func TestRunActivityEnrichmentsBackfill_AllowsOwnedBackgroundJob(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, nil, BackfillOptions{DryRun: true, OwnedJobID: jobID})
+	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true, OwnedJobID: jobID})
 	if err != nil {
 		t.Fatalf("owned running job should not self-block: %v", err)
 	}
@@ -207,7 +211,7 @@ func TestRunActivityEnrichmentsBackfill_AllowsOwnedBackgroundJob(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", otherJobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, nil, BackfillOptions{DryRun: true, OwnedJobID: jobID})
+	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true, OwnedJobID: jobID})
 	if !errors.Is(err, ErrBackfillRunning) {
 		t.Fatalf("expected ErrBackfillRunning for another running job, got %v", err)
 	}
@@ -281,12 +285,76 @@ func TestEnrichOneCandidate_NoSettings(t *testing.T) {
 	actID := insertBackfillTestActivity(t, db, userID, time.Now())
 
 	// No user_enrichment_settings row → GetEnrichmentSettings returns nil → should be no-op.
-	err := enrichOneCandidate(ctx, strictBackfillDB(t), nil, activityEnrichmentBackfillCandidate{
+	err := enrichOneCandidate(ctx, strictBackfillDB(t), enrichment.TrackSources{}, activityEnrichmentBackfillCandidate{
 		ActivityID: actID,
 		UserID:     userID,
 	})
 	if err != nil {
 		t.Fatalf("enrichOneCandidate with nil settings should succeed silently, got: %v", err)
+	}
+}
+
+// The installation-wide backfill hands the track analysis the coverage reader
+// of its process: without routing tiles the shares are measured there.
+func TestEnrichOneCandidate_MeasuresSharesInCoverage(t *testing.T) {
+	db := activityEnrichmentsTestDB(t)
+	ctx := context.Background()
+	userID := insertBackfillTestUser(t, db)
+	actID := insertBackfillTestActivity(t, db, userID, time.Now())
+	const line, wayID = "LINESTRING(-140.5 12.6, -140.499 12.6)", -8302001
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_tracks (activity_id, track_full, point_count)
+		VALUES ($1, ST_GeomFromText($2, 4326), 2)`, actID, line); err != nil {
+		t.Fatalf("insert track: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO osm_ways (osm_id, highway, surface, geom)
+		VALUES ($1, 'path', 'gravel', ST_GeomFromText($2, 4326))`, wayID, line); err != nil {
+		t.Fatalf("insert way: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM osm_ways WHERE osm_id = $1`, wayID)
+	})
+
+	// Forest everywhere in the tile of the track, no protected area.
+	dir := t.TempDir()
+	header := coverage.FCOVHeader{Magic: [4]byte{'F', 'C', 'O', 'V'}, ResM: 100, Rows: 1, Cols: 1, MinLat: 12, MinLon: -141, MaxLat: 13, MaxLon: -140}
+	for layer, value := range map[string]uint8{coverage.LayerForest: 1, coverage.LayerProtected: 0} {
+		if err := coverage.WriteFCOV(filepath.Join(dir, layer, "12_-141.bin"), header, []uint8{value}); err != nil {
+			t.Fatalf("write coverage file: %v", err)
+		}
+	}
+	landscape := coverage.NewReloadable(dir, 16)
+	t.Cleanup(landscape.Close)
+
+	err := enrichOneCandidate(ctx, strictBackfillDB(t), enrichment.TrackSources{Landscape: landscape}, activityEnrichmentBackfillCandidate{
+		ActivityID: actID,
+		UserID:     userID,
+	})
+	if err != nil {
+		t.Fatalf("enrichOneCandidate: %v", err)
+	}
+
+	rows, err := db.Pool.Query(ctx, `
+		SELECT category, percentage FROM activity_enrichments
+		WHERE activity_id = $1 AND category IN ('forest_pct', 'protected_pct')`, actID)
+	if err != nil {
+		t.Fatalf("read shares: %v", err)
+	}
+	got := map[string]float64{}
+	var category string
+	var percentage float64
+	if _, err := pgx.ForEachRow(rows, []any{&category, &percentage}, func() error {
+		got[category] = percentage
+		return nil
+	}); err != nil {
+		t.Fatalf("read shares: %v", err)
+	}
+	if forest, ok := got["forest_pct"]; !ok || forest != 100 {
+		t.Errorf("forest share = %v (stored: %v), want 100", forest, ok)
+	}
+	if protected, ok := got["protected_pct"]; !ok || protected != 0 {
+		t.Errorf("protected share = %v (stored: %v), want a measured 0", protected, ok)
 	}
 }
 

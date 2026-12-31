@@ -521,58 +521,74 @@ func TestQueryActivityTerrainSummaryOverlaysEffectiveGradeStats(t *testing.T) {
 	}
 }
 
-// A track analysis without forest and protected-area entries, as the SQL
-// fallback stores it, reports both shares as null and as not available.
-func TestQueryActivityTerrainSummaryReportsMissingSharesAsUnknown(t *testing.T) {
+// The terrain summary reports each share as the track analysis stored it. An
+// entry of the SQL fallback, which has no ranges, counts as available with
+// its number, also when it is zero; a missing entry is null and not
+// available, each share on its own.
+func TestQueryActivityTerrainSummaryReportsSharesAsStored(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
-	userID := insertActivityToolUser(t, pool)
-	activityID := insertActivityToolActivity(t, pool, userID, "Fallback analysis")
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m) VALUES
-			($1, 'surface', 'gravel', 100, 900), ($1, 'highway', 'path', 100, 900)`, activityID); err != nil {
-		t.Fatalf("insert enrichments: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO activity_enrichment_meta (activity_id, path, resample_spacing_m)
-		VALUES ($1, 'sql', 10)`, activityID); err != nil {
-		t.Fatalf("insert enrichment meta: %v", err)
-	}
+	for name, tc := range map[string]struct {
+		shares                string // further rows of activity_enrichments
+		forest, protected     string // the JSON value expected
+		hasForest, hasProtect bool
+	}{
+		"no share stored":      {"", "null", "null", false, false},
+		"both measured":        {", ($1, 'forest_pct', '', 50, NULL), ($1, 'protected_pct', '', 25, NULL)", "50", "25", true, true},
+		"measured as zero":     {", ($1, 'forest_pct', '', 0, NULL), ($1, 'protected_pct', '', 0, NULL)", "0", "0", true, true},
+		"protected share only": {", ($1, 'protected_pct', '', 25, NULL)", "null", "25", false, true},
+		"share below 1 %":      {", ($1, 'forest_pct', '', 0.3125, NULL)", "0.3125", "null", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			userID := insertActivityToolUser(t, pool)
+			activityID := insertActivityToolActivity(t, pool, userID, "Fallback analysis")
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m) VALUES
+					($1, 'surface', 'gravel', 100, 900), ($1, 'highway', 'path', 100, 900)`+tc.shares, activityID); err != nil {
+				t.Fatalf("insert enrichments: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO activity_enrichment_meta (activity_id, path, resample_spacing_m)
+				VALUES ($1, 'sql', 10)`, activityID); err != nil {
+				t.Fatalf("insert enrichment meta: %v", err)
+			}
 
-	result, err := executeQueryActivityTerrainSummary(ctx, &Deps{DB: &database.DB{Pool: pool}, Readonly: pool}, userID, json.RawMessage(`{"days":30,"limit":10}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Through JSON, as the assistant receives it.
-	body, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded struct {
-		Activities []map[string]json.RawMessage `json:"activities"`
-	}
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		t.Fatalf("decode %s: %v", body, err)
-	}
-	if len(decoded.Activities) != 1 {
-		t.Fatalf("activities = %d, want 1 in %s", len(decoded.Activities), body)
-	}
-	got := decoded.Activities[0]
-	// Both fields are present and hold an explicit null, not a number.
-	for _, field := range []string{"forest_pct", "protected_pct"} {
-		if raw, ok := got[field]; !ok || string(raw) != "null" {
-			t.Errorf("%s = %q (present: %v), want an explicit null", field, raw, ok)
-		}
-	}
-	var status map[string]any
-	if err := json.Unmarshal(got["data_status"], &status); err != nil {
-		t.Fatalf("decode data_status %s: %v", got["data_status"], err)
-	}
-	if status["forest"] != false || status["protected"] != false || status["surfaces"] != true {
-		t.Errorf("data_status = %v, want surfaces without forest and protected", status)
-	}
-	if !strings.Contains(string(got["surfaces"]), "gravel") {
-		t.Errorf("surfaces = %s, want the stored surface", got["surfaces"])
+			result, err := executeQueryActivityTerrainSummary(ctx, &Deps{DB: &database.DB{Pool: pool}, Readonly: pool}, userID, json.RawMessage(`{"days":30,"limit":10}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Through JSON, as the assistant receives it.
+			body, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Activities []map[string]json.RawMessage `json:"activities"`
+			}
+			if err := json.Unmarshal(body, &decoded); err != nil {
+				t.Fatalf("decode %s: %v", body, err)
+			}
+			if len(decoded.Activities) != 1 {
+				t.Fatalf("activities = %d, want 1 in %s", len(decoded.Activities), body)
+			}
+			got := decoded.Activities[0]
+			// Both fields are always present: a number, or an explicit null.
+			for field, want := range map[string]string{"forest_pct": tc.forest, "protected_pct": tc.protected} {
+				if raw, ok := got[field]; !ok || string(raw) != want {
+					t.Errorf("%s = %q (present: %v), want %s", field, raw, ok, want)
+				}
+			}
+			var status map[string]any
+			if err := json.Unmarshal(got["data_status"], &status); err != nil {
+				t.Fatalf("decode data_status %s: %v", got["data_status"], err)
+			}
+			if status["forest"] != tc.hasForest || status["protected"] != tc.hasProtect || status["surfaces"] != true {
+				t.Errorf("data_status = %v, want surfaces, forest: %v, protected: %v", status, tc.hasForest, tc.hasProtect)
+			}
+			if !strings.Contains(string(got["surfaces"]), "gravel") {
+				t.Errorf("surfaces = %s, want the stored surface", got["surfaces"])
+			}
+		})
 	}
 }
 

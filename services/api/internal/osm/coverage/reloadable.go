@@ -19,8 +19,8 @@ var ErrNotLoaded = errors.New("coverage: grids not loaded")
 //
 // Without a coverage directory the handle is not loaded: lookups return zero
 // results (SampleWay, PreloadTile), ErrNotLoaded (LoadLayer,
-// SamplePointByLayer), false (HasTile) or "" (BuildTimestamp). Check Loaded
-// where zero weights would be wrong.
+// SamplePointByLayer, ValueAt), false (HasTile) or "" (BuildTimestamp). Check
+// Loaded where zero weights would be wrong.
 //
 // Reloadable implements CoverageReader. All methods are safe for concurrent
 // use.
@@ -103,6 +103,16 @@ func (w *Reloadable) PreloadTile(ctx context.Context, tileID uint32) error {
 func (w *Reloadable) SamplePointByLayer(ctx context.Context, layer string, lat, lon float64) (uint8, error) {
 	if r := w.cur.Load(); r != nil {
 		return r.SamplePointByLayer(ctx, layer, lat, lon)
+	}
+	return 0, ErrNotLoaded
+}
+
+// ValueAt returns the value of the forest or the protected layer at a point,
+// or an error that says why there is none: ErrNotLoaded without a coverage
+// directory, otherwise as DiskCoverageReader.ValueAt.
+func (w *Reloadable) ValueAt(layer string, lat, lon float64) (uint8, error) {
+	if r := w.cur.Load(); r != nil {
+		return r.ValueAt(layer, lat, lon)
 	}
 	return 0, ErrNotLoaded
 }

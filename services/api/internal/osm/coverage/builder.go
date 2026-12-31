@@ -99,6 +99,37 @@ func (tg *TileGrids) Release() {
 // buildGridsForTile
 // ---------------------------------------------------------------------------
 
+// forestCell is the value of a forest cell; every other cell of the layer
+// holds 0.
+const forestCell uint8 = 1
+
+// protectedClasses lists the protection classes of the protected layer with
+// the areas they are written for; 0 stands for no protection. Where areas
+// overlap, the highest class stays.
+var protectedClasses = []struct {
+	clause string
+	val    uint8
+}{
+	{"protect_class IN ('1','1a','1b')", 3},
+	{"protect_class IN ('2','3','4')", 2},
+	{"protect_class IS NOT NULL AND protect_class NOT IN ('1','1a','1b','2','3','4')", 1},
+}
+
+// layerMaxValue holds the highest cell value of the layers whose range
+// ValueAt checks: the build writes no value above it into them.
+var layerMaxValue = map[string]uint8{
+	LayerForest:    forestCell,
+	LayerProtected: highestProtectedClass(),
+}
+
+func highestProtectedClass() uint8 {
+	var highest uint8
+	for _, pc := range protectedClasses {
+		highest = max(highest, pc.val)
+	}
+	return highest
+}
+
 func buildGridsForTile(ctx context.Context, pool *pgxpool.Pool, tileID uint32, ns NoiseSettings) (*TileGrids, *trafficInputs, error) {
 	// 0.1° expansion so urbanization decay reaches into neighboring tiles.
 	bbox := graphpkg.TileBBoxExpanded(tileID, 0.1)
@@ -126,7 +157,7 @@ func buildGridsForTile(ctx context.Context, pool *pgxpool.Pool, tileID uint32, n
 	eg.Go(func() error {
 		if err := rasterizePolygonsFromDB(egCtx, pool, tg.MustGet(LayerForest),
 			fmt.Sprintf(`SELECT ST_AsBinary((ST_Dump(geom)).geom) FROM osm_forests WHERE geom && %s`, env),
-			1, false); err != nil {
+			forestCell, false); err != nil {
 			return fmt.Errorf("forest: %w", err)
 		}
 		return nil
@@ -152,14 +183,7 @@ func buildGridsForTile(ctx context.Context, pool *pgxpool.Pool, tileID uint32, n
 
 	// Protected areas — 3 sequential queries within one goroutine (same grid)
 	eg.Go(func() error {
-		for _, pc := range []struct {
-			clause string
-			val    uint8
-		}{
-			{"protect_class IN ('1','1a','1b')", 3},
-			{"protect_class IN ('2','3','4')", 2},
-			{"protect_class IS NOT NULL AND protect_class NOT IN ('1','1a','1b','2','3','4')", 1},
-		} {
+		for _, pc := range protectedClasses {
 			if err := rasterizePolygonsFromDB(egCtx, pool, tg.MustGet(LayerProtected),
 				fmt.Sprintf(`SELECT ST_AsBinary((ST_Dump(geom)).geom) FROM osm_boundaries WHERE %s AND geom && %s`, pc.clause, env),
 				pc.val, true); err != nil {

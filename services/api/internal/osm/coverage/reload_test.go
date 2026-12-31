@@ -2,6 +2,7 @@ package coverage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,11 +20,18 @@ var testCore = orb.Bound{Min: orb.Point{8.0, 47.0}, Max: orb.Point{9.0, 48.0}}
 // writeForest writes the forest layer of tile 47_8 filled with v.
 func writeForest(t *testing.T, dir string, v uint8) {
 	t.Helper()
+	writeLayerValue(t, dir, LayerForest, v)
+}
+
+// writeLayerValue writes the file of a layer for the test tile, with one
+// value in every cell.
+func writeLayerValue(t *testing.T, dir, layer string, v uint8) {
+	t.Helper()
 	g := NewGrid(testCore, 500)
 	for i := range g.Data {
 		g.Data[i] = v
 	}
-	if err := WriteFCOV(filepath.Join(dir, LayerForest, "47_8.bin"), fcovHeaderFromGrid(g), g.Data); err != nil {
+	if err := WriteFCOV(filepath.Join(dir, layer, "47_8.bin"), fcovHeaderFromGrid(g), g.Data); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -186,6 +194,7 @@ func TestReloadableLifecycle(t *testing.T) {
 func TestReloadableConcurrentReload(t *testing.T) {
 	dir := t.TempDir()
 	writeForest(t, dir, 5)
+	writeLayerValue(t, dir, LayerProtected, 3)
 	w := NewReloadable(dir, 4)
 	w.Reader().retireDelay = 10 * time.Millisecond
 	defer w.Close()
@@ -202,6 +211,17 @@ func TestReloadableConcurrentReload(t *testing.T) {
 				}
 				if err == nil && v != 5 {
 					t.Errorf("sample = %d", v)
+					return
+				}
+				// A reload between two points of a track gives a value
+				// or says that nothing is loaded, never another answer.
+				class, err := w.ValueAt(LayerProtected, 47.5, 8.5)
+				if err != nil && !errors.Is(err, ErrNotLoaded) {
+					t.Error(err)
+					return
+				}
+				if err == nil && class != 3 {
+					t.Errorf("protection class = %d", class)
 					return
 				}
 				w.SampleWay(orb.LineString{{8.5, 47.5}, {8.6, 47.6}})

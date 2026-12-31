@@ -137,6 +137,11 @@ func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *setting
 		return matchErr, handler.DetectAndStoreLaps(ctx, db, act.ID, act.UserID)
 	}
 	importSvc.PostImportHook = h.MaybeTriggerFusionQueueCompute
+	// The track analysis of an import uses the readers of this process: the
+	// tiled graph (preferred over SQL) and the coverage layers. They are read
+	// per import, so readers that are set up after this call, and tiles and
+	// coverage files that appear or change while the process runs, are used.
+	importSvc.TrackSources = h.TrackSources
 	h.ImportService = importSvc
 }
 

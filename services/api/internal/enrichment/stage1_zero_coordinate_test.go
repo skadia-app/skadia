@@ -101,7 +101,7 @@ func TestRunStage1_ZeroCoordinatePositions(t *testing.T) {
 				StartLat: tt.start[0], StartLng: tt.start[1], EndLat: tt.end[0], EndLng: tt.end[1],
 			}
 
-			RunStage1(context.Background(), db, userID, activityID, data, false, true, nil, true, &Stage1Deps{Weather: weather, Geocoder: geocoder})
+			RunStage1(context.Background(), db, userID, activityID, data, false, true, TrackSources{}, true, &Stage1Deps{Weather: weather, Geocoder: geocoder})
 
 			if !slices.Equal(geocoder.positions, tt.wantPositions) {
 				t.Errorf("geocoded positions = %v, want %v", geocoder.positions, tt.wantPositions)

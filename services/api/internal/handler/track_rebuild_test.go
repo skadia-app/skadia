@@ -2,7 +2,10 @@ package handler
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
 // trStale stores results that no point of the activity supports.
@@ -173,5 +176,104 @@ func TestTrackRebuild_LiftTotalsWithoutDetection(t *testing.T) {
 				t.Errorf("%d confirmed lifts without a removed effort, want %d", n, tc.own)
 			}
 		})
+	}
+}
+
+// trCoverage gives the process coverage grids over the tile of the test
+// walk: forest north of a latitude, a protection class everywhere.
+func (e *rvtEnv) trCoverage(forestNorthOf float64) {
+	e.t.Helper()
+	const rows = 1000
+	h := coverage.FCOVHeader{
+		Magic: [4]byte{'F', 'C', 'O', 'V'}, ResM: 100, Rows: rows, Cols: 1,
+		MinLat: -49, MinLon: -128, MaxLat: -48, MaxLon: -127,
+	}
+	forest, protected := make([]uint8, rows), make([]uint8, rows)
+	for row := range forest {
+		if float64(h.MinLat)+(float64(row)+0.5)/rows > forestNorthOf {
+			forest[row] = 1
+		}
+		protected[row] = 2
+	}
+	dir := e.t.TempDir()
+	for layer, cells := range map[string][]uint8{coverage.LayerForest: forest, coverage.LayerProtected: protected} {
+		if err := coverage.WriteFCOV(filepath.Join(dir, layer, "-49_-128.bin"), h, cells); err != nil {
+			e.t.Fatalf("write coverage file: %v", err)
+		}
+	}
+	handle := coverage.NewReloadable(dir, 16)
+	e.t.Cleanup(handle.Close)
+	e.h.CoverageReader = handle
+}
+
+// trShares returns the stored forest and protected shares of an activity
+// that was analysed without routing tiles.
+func (e *rvtEnv) trShares(id string) (forest, protected float64) {
+	e.t.Helper()
+	err := e.pool.QueryRow(e.ctx, `
+		SELECT (SELECT percentage FROM activity_enrichments WHERE activity_id = $1 AND category = 'forest_pct'),
+		       (SELECT percentage FROM activity_enrichments WHERE activity_id = $1 AND category = 'protected_pct')
+		FROM activity_enrichment_meta WHERE activity_id = $1 AND path = 'sql'`, id).Scan(&forest, &protected)
+	if err != nil {
+		e.t.Fatalf("read the shares of a fallback result: %v", err)
+	}
+	return forest, protected
+}
+
+// Without routing tiles a rebuild measures the forest and the protected share
+// with the coverage grids of the process, and so does a recompute of the
+// activity. Only the shown track is measured: the part a trim hides does not
+// count.
+func TestTrackRebuild_MeasuresSharesOfTheShownTrack(t *testing.T) {
+	e, id := newTREnv(t)
+	const wayID = -8303001
+	e.exec(`INSERT INTO osm_ways (osm_id, highway, surface, geom) VALUES ($1, 'path', 'gravel',
+		ST_SetSRID(ST_MakeLine(ST_MakePoint($2::float8, $3::float8), ST_MakePoint($2::float8, $3::float8 + 0.04)), 4326))`,
+		wayID, rvtLng0, rvtLat0)
+	t.Cleanup(func() { e.exec(`DELETE FROM osm_ways WHERE osm_id = $1`, wayID) })
+	// The walk leads 4290 m north. The forest begins after 2780 m; the first
+	// half hour of the walk ends after 1950 m.
+	e.trCoverage(rvtLat0 + 0.025)
+
+	e.trQueueRebuild(id)
+	e.srDrain()
+	forest, protected := e.trShares(id)
+	if forest < 25 || forest > 45 || protected != 100 {
+		t.Fatalf("shares after the rebuild = %v and %v, want about a third forest and 100 protected", forest, protected)
+	}
+
+	// The summary returns the share as it was measured.
+	data, err := e.h.DB.GetOwnedTrackSummary(e.ctx, e.userID, id, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := buildTrackSummary(data.Enrichments, data.GeoTags, data.EnrichmentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ForestPct == nil || *summary.ForestPct != forest || summary.ProtectedPct == nil || *summary.ProtectedPct != 100 ||
+		summary.GraphSnapUsed == nil || *summary.GraphSnapUsed {
+		t.Errorf("summary = %+v, want the stored shares %v and 100 of a fallback result", summary, forest)
+	}
+
+	e.exec(`DELETE FROM activity_enrichments WHERE activity_id = $1 AND category IN ('forest_pct', 'protected_pct')`, id)
+	// The stages of a recompute of the whole activity, entered after its
+	// capability check: the test database has no imported map.
+	r := activityRecompute{h: e.h, activityID: id, userID: e.userID, scope: recomputeScopeFlags{allScope: true, doGeoData: true}}
+	act, err := r.reload(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.enrichFromTotals(e.ctx, storedEnrichmentData(act)); err != nil {
+		t.Fatal(err)
+	}
+	if got, gotProtected := e.trShares(id); got != forest || gotProtected != 100 {
+		t.Errorf("shares after a recompute = %v and %v, want %v and 100 again", got, gotProtected, forest)
+	}
+
+	e.ewtTrim(id, 0, 1800)
+	e.srDrain()
+	if got, gotProtected := e.trShares(id); got != 0 || gotProtected != 100 {
+		t.Errorf("shares of the trimmed track = %v and %v, want a measured 0 and 100", got, gotProtected)
 	}
 }

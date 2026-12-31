@@ -150,8 +150,9 @@ func requirePercentage(t *testing.T, got map[string]storedEnrichment, key string
 	}
 }
 
-// The fallback has no source for forest and protected areas. It stores no
-// share for them, also when the way still carries values in its old columns.
+// Without a coverage reader the fallback has no source for forest and
+// protected areas. It stores no share for them, also when the way still
+// carries values in its old columns: these are not read.
 func TestTrackAnalysisSQL_StoresNoForestOrProtectedShare(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
@@ -159,7 +160,7 @@ func TestTrackAnalysisSQL_StoresNoForestOrProtectedShare(t *testing.T) {
 	insertTrackTestWay(t, pool, -8300001, trackTestLine, "path",
 		", surface, sac_scale, forest_pct, protected_area", ", 'gravel', 'mountain_hiking', 80, 1")
 
-	if err := enrichTrackAnalysisSQL(context.Background(), db, activityID, bothTrackAnalyses); err != nil {
+	if err := enrichTrackAnalysisSQL(context.Background(), db, nil, activityID, bothTrackAnalyses); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
 	}
 
@@ -200,7 +201,7 @@ func TestTrackAnalysisSQL_ReplacesEarlierResult(t *testing.T) {
 	}
 
 	failing := &database.DB{Pool: testdb.OpenFailing(t, "INSERT INTO activity_enrichment_meta")}
-	err := enrichTrackAnalysisSQL(ctx, failing, activityID, bothTrackAnalyses)
+	err := enrichTrackAnalysisSQL(ctx, failing, nil, activityID, bothTrackAnalyses)
 	if err == nil || !strings.Contains(err.Error(), "enrichment meta") {
 		t.Fatalf("enrichTrackAnalysisSQL with a failing meta write: err = %v, want the meta write to fail", err)
 	}
@@ -211,7 +212,7 @@ func TestTrackAnalysisSQL_ReplacesEarlierResult(t *testing.T) {
 		t.Errorf("enrichment path after a failed fallback = %q, want graph", path)
 	}
 
-	if err := enrichTrackAnalysisSQL(ctx, &database.DB{Pool: pool}, activityID, bothTrackAnalyses); err != nil {
+	if err := enrichTrackAnalysisSQL(ctx, &database.DB{Pool: pool}, nil, activityID, bothTrackAnalyses); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
 	}
 	got := readStoredEnrichments(t, pool, activityID)
@@ -237,7 +238,7 @@ func TestTrackAnalysisSQL_DifficultyOnly(t *testing.T) {
 		", surface, sac_scale, forest_pct, protected_area", ", 'gravel', 'mountain_hiking', 80, 1")
 
 	settings := &model.EnrichmentSettings{EnableDifficultyScales: true}
-	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, activityID, settings); err != nil {
+	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, nil, activityID, settings); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
 	}
 
@@ -268,7 +269,7 @@ func TestTrackAnalysisSQL_StoresKnownViaFerrataGrade(t *testing.T) {
 	insertTrackTestWay(t, pool, -8300013, stretch(0.55, 0.65), "via_ferrata", ", via_ferrata_scale", ", 'steep'")
 	insertTrackTestWay(t, pool, -8300014, stretch(0.65, 1), "path", ", via_ferrata_scale, sac_scale", ", '2', 'mountain_hiking'")
 
-	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, activityID, bothTrackAnalyses); err != nil {
+	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, nil, activityID, bothTrackAnalyses); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
 	}
 
@@ -309,7 +310,7 @@ func TestTrackAnalysisSQL_NoResultStillWritesMeta(t *testing.T) {
 	pool := testdb.Open(t)
 	activityID := insertTrackAnalysisActivity(t, pool, "")
 
-	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, activityID, bothTrackAnalyses); err != nil {
+	if err := enrichTrackAnalysisSQL(context.Background(), &database.DB{Pool: pool}, nil, activityID, bothTrackAnalyses); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)
 	}
 

@@ -13,11 +13,13 @@ import (
 
 // enrichTrackAnalysisSQL is the PostGIS-lateral-join fallback path.
 //
-// It stores no forest or protected-area share: the fallback has no source that
-// measures them, and a stored zero would read as a measurement. Readers treat
-// the missing rows as unknown. Replacing an earlier graph result therefore
-// drops its shares together with its ranges, so that the stored rows always
-// belong to the path named in activity_enrichment_meta.
+// It measures the forest and the protected-area share in the coverage layers
+// under its track points (measureLandscapeShares) and stores each one only
+// when it was measured: a stored zero reads as a measurement, a missing row
+// as unknown. landscape is nil in a process without a coverage reader. The
+// fallback stores no ranges. Replacing an earlier graph result therefore
+// drops its ranges and measures its shares anew, so that the stored rows
+// always belong to the path named in activity_enrichment_meta.
 //
 // INVARIANT: this function is the sole writer to activity_enrichments for the
 // given activity within this call. Both the graph path
@@ -29,6 +31,7 @@ import (
 func enrichTrackAnalysisSQL(
 	ctx context.Context,
 	db *database.DB,
+	landscape LandscapeReader,
 	activityID string,
 	settings *model.EnrichmentSettings,
 ) error {
@@ -51,11 +54,21 @@ func enrichTrackAnalysisSQL(
 	}
 
 	if settings.EnableSurfaceDetection {
-		surfaceBreakdowns, highwayBreakdowns, err := computeSurfaceBreakdownsSQLTx(ctx, tx, activityID)
+		points, err := matchTrackPointsSQLTx(ctx, tx, activityID)
 		if err != nil {
 			return err
 		}
+		surfaceBreakdowns, highwayBreakdowns := surfaceBreakdownsOfMatchedPoints(points)
 		if err := writeSurfaceHighwayEnrichments(ctx, tx, activityID, surfaceBreakdowns, highwayBreakdowns); err != nil {
+			return err
+		}
+		// The sampling reads files only. It runs inside the transaction, so
+		// the shares belong to the same result as the surfaces.
+		forest, protected, err := measureLandscapeShares(ctx, landscape, activityID, points)
+		if err != nil {
+			return err
+		}
+		if err := writeLandscapeSharesTx(ctx, tx, activityID, forest, protected); err != nil {
 			return err
 		}
 	}
@@ -99,15 +112,7 @@ func enrichTrackAnalysisSQL(
 // track, each as a share of all resampled points.
 func computeScalePercentagesSQLTx(ctx context.Context, tx pgx.Tx, activityID string) (scalePercentages, error) {
 	rows, err := tx.Query(ctx, `
-		WITH route_pts AS (
-		    SELECT (dp).path[1] AS idx, (dp).geom AS pt
-		    FROM (
-		        SELECT ST_DumpPoints(
-		            ST_Segmentize(ST_Simplify(track_full, 0.00005)::geography, $2)::geometry
-		        ) AS dp
-		        FROM activity_tracks WHERE activity_id = $1
-		    ) sub
-		),
+		WITH `+fallbackRoutePointsCTE+`,
 		matched AS (
 		    SELECT rp.idx, w.highway, w.surface, w.sac_scale, w.mtb_scale,
 		           w.via_ferrata_scale,

@@ -13,7 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // Refresh rule inputs in dependency order. Direct calls to markSourcesReady
@@ -56,17 +55,14 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 
 // enrichFromTotals runs the stages that follow the rechecked totals.
 func (r *activityRecompute) enrichFromTotals(ctx context.Context, finalData *model.ActivityData) error {
-	var gr routing.GraphReader
-	if r.h.GraphManager != nil {
-		gr = r.h.GraphManager.Reader()
-	}
+	sources := r.h.TrackSources()
 	if r.scope.doStreamEnrichment {
 		if err := r.enrichStreams(ctx); err != nil {
 			return err
 		}
 	}
 	if r.scope.doGeoData {
-		if err := r.enrichGeo(ctx, finalData, gr); err != nil {
+		if err := r.enrichGeo(ctx, finalData, sources); err != nil {
 			return err
 		}
 	}
@@ -149,7 +145,7 @@ func (r *activityRecompute) enrichStreams(ctx context.Context) error {
 	return nil
 }
 
-func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.ActivityData, gr routing.GraphReader) error {
+func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.ActivityData, sources enrichment.TrackSources) error {
 	if err := enrichment.RefreshImportLocations(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
 		slog.Warn("reprocess location failed", "activity_id", r.activityID, "error", err)
 	} else if err := r.markSourcesReady(ctx, "geo"); err != nil {
@@ -163,7 +159,7 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 		return nil
 	}
 	if r.scope.allScope {
-		if err := enrichment.RunImportGeo(ctx, r.h.DB, r.userID, r.activityID, finalData.SportType, finalData.IsVirtual, gr); err != nil {
+		if err := enrichment.RunImportGeo(ctx, r.h.DB, r.userID, r.activityID, finalData.SportType, finalData.IsVirtual, sources); err != nil {
 			slog.Warn("reprocess geo enrichment failed", "activity_id", r.activityID, "error", err)
 		}
 		return nil
@@ -193,7 +189,7 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 		return nil
 	}
 	var surfStream []enrichment.EnrichmentStreamPoint
-	if gr != nil {
+	if sources.Graph != nil {
 		surfStream, err = enrichment.GetEnrichmentStream(ctx, r.h.DB, r.userID, r.activityID)
 		if err != nil {
 			return err
@@ -203,7 +199,7 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 	// settings row has the two preferences set independently.
 	userSettings.EnableSurfaceDetection = true
 	userSettings.EnableDifficultyScales = true
-	if err := enrichment.EnrichTrackAnalysis(ctx, r.h.DB, r.activityID, userSettings, gr, surfStream); err != nil {
+	if err := enrichment.EnrichTrackAnalysis(ctx, r.h.DB, r.activityID, userSettings, sources, surfStream); err != nil {
 		slog.Warn("reprocess: surfaces enrichment failed (non-fatal)", "id", r.activityID, "error", err)
 		return nil
 	}
