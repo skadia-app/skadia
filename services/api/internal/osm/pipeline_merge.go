@@ -61,7 +61,8 @@ func (p *Pipeline) publishOrMerge(ctx context.Context, conn *pgxpool.Conn, b *im
 		return published, err
 	}
 	attemptMerge := func() error {
-		return updateRegion(ctx, conn, b.region, b.staging, job, record)
+		_, err := updateRegion(ctx, conn, b.region, b.staging, job, record)
+		return err
 	}
 	err = retryRegionMerge(b.region, attemptMerge,
 		func(err error) (string, string) { return identifyCorruptedRelation(ctx, p.Pool, err) },

@@ -398,7 +398,7 @@ func TestImportRegionFromStaging_StoresWaysInSpatialOrder(t *testing.T) {
 		}
 	}
 
-	if err := importWays(ctx, tx, schema); err != nil {
+	if _, _, err := importWays(ctx, tx, schema); err != nil {
 		t.Fatalf("import ways: %v", err)
 	}
 

@@ -135,10 +135,11 @@ func (p *Pipeline) ImportRegionFromStaging(ctx context.Context, stagingSchema, r
 		return fmt.Errorf("acquire staging import connection: %w", err)
 	}
 	defer conn.Release()
-	return updateRegion(ctx, conn, regionID, stagingSchema, "", nil)
+	_, err = updateRegion(ctx, conn, regionID, stagingSchema, "", nil)
+	return err
 }
 
-func importWays(ctx context.Context, q querier, stagingSchema string) error {
+func importWays(ctx context.Context, q pgx.Tx, stagingSchema string) (inserted, overwritten int64, err error) {
 	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
 	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
 	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
@@ -149,10 +150,10 @@ func importWays(ctx context.Context, q querier, stagingSchema string) error {
 	// nearest-way reads touch fewer of them.
 	wayCols, err := commonColumns(ctx, q, stagingSchema, "osm_ways")
 	if err != nil {
-		return fmt.Errorf("get way columns: %w", err)
+		return 0, 0, fmt.Errorf("get way columns: %w", err)
 	}
 	if len(wayCols) == 0 {
-		return nil
+		return 0, 0, nil
 	}
 	colList := strings.Join(wayCols, ", ")
 
@@ -170,21 +171,25 @@ func importWays(ctx context.Context, q querier, stagingSchema string) error {
 	// conflict until the final refresh considers every remaining source.
 	columns, err := readImportColumns(ctx, q, "public.osm_ways")
 	if err != nil {
-		return fmt.Errorf("read way defaults: %w", err)
+		return 0, 0, fmt.Errorf("read way defaults: %w", err)
 	}
 	routeCols, err := commonColumns(ctx, q, stagingSchema, "osm_routes")
 	if err != nil {
-		return fmt.Errorf("get route columns: %w", err)
+		return 0, 0, fmt.Errorf("get route columns: %w", err)
 	}
 	enrich := routeDefaultsMatch(columns) && slices.Contains(routeCols, "network")
 	rows, derived := wayRows(stagingSchema, colList, enrich)
-	_, err = q.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO public.osm_ways (%s, %s)
-			%s
-			ON CONFLICT (osm_id) DO UPDATE SET %s
-		`, colList, strings.Join(derived, ", "), rows, onConflict))
+	// A row that replaced none has no xmax.
+	err = q.QueryRow(ctx, fmt.Sprintf(`
+			WITH written AS (
+				INSERT INTO public.osm_ways (%s, %s)
+				%s
+				ON CONFLICT (osm_id) DO UPDATE SET %s
+				RETURNING xmax = 0 AS fresh)
+			SELECT count(*) FILTER (WHERE fresh), count(*) FILTER (WHERE NOT fresh) FROM written
+		`, colList, strings.Join(derived, ", "), rows, onConflict)).Scan(&inserted, &overwritten)
 	if err != nil {
-		return fmt.Errorf("import osm_ways: %w", err)
+		return 0, 0, fmt.Errorf("import osm_ways: %w", err)
 	}
-	return nil
+	return inserted, overwritten, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
@@ -48,23 +49,7 @@ w11 v1 t2026-01-01T00:00:00Z Tamenity=parking Nn3,n4,n5,n3
 	}
 	for _, mode := range []string{"ram", "slim"} {
 		id := "rectangle_" + mode
-		schema, err := StagingSchema(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = p.DropStagingSchema(context.Background(), id) })
-		r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
-		if !p.prepareStaging(ctx, id, schema, r) {
-			t.Fatal(r.message)
-		}
-		plan := importMemory{cacheMB: 256}
-		if mode == "ram" {
-			plan.dataLimit = 1280 * mib
-		}
-		result := p.importAttempt(ctx, schema, filtered, lua, p.importEnvironment(PipelineConfig{}, readPGSettings(ctx, p.Pool)), plan, r, nil)
-		if result.err != nil {
-			t.Fatalf("%s: %v %s", mode, result.err, result.tail())
-		}
+		schema := stageFile(t, p, id, filtered, lua, mode == "ram")
 		var indexes int
 		if err := p.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND tablename LIKE 'osm\_%'`, schema).Scan(&indexes); err != nil || indexes != 0 {
 			t.Fatalf("indexes=%d err=%v", indexes, err)
@@ -93,6 +78,78 @@ w11 v1 t2026-01-01T00:00:00Z Tamenity=parking Nn3,n4,n5,n3
 		}
 	}
 	t.Run("fallback", func(t *testing.T) { checkLimitedRetry(t, p, filtered) })
+}
+
+// stageFile reads a file into a new staging schema of the region, in memory
+// or through the database.
+func stageFile(t *testing.T, p Pipeline, id, filtered, lua string, ram bool) string {
+	t.Helper()
+	ctx := t.Context()
+	schema, err := StagingSchema(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.DropStagingSchema(context.Background(), id) })
+	r := &capturingReporter{PhaseReporter: &processPhaseRecorder{}}
+	if !p.prepareStaging(ctx, id, schema, r) {
+		t.Fatal(r.message)
+	}
+	plan := importMemory{cacheMB: 256}
+	if ram {
+		plan.dataLimit = 1280 * mib
+	}
+	result := p.importAttempt(ctx, schema, filtered, lua, p.importEnvironment(PipelineConfig{}, readPGSettings(ctx, p.Pool)), plan, r, nil)
+	if result.err != nil {
+		t.Fatalf("ram=%t: %v %s", ram, result.err, result.tail())
+	}
+	return schema
+}
+
+// Reading the same file again, also in the other mode, changes no row.
+func TestUpdateSameFile(t *testing.T) {
+	osmtest.RequireTools(t, "osmium", "osm2pgsql")
+	if !canLimitData() {
+		osmtest.SkipOrFail(t, "requires prlimit and enforced RLIMIT_DATA")
+	}
+	f := newFirstFixture(t)
+	file := writeExtractSource(t, f.DataDir, "sample", `n1 v1 t2026-01-01T00:00:00Z Tnatural=peak,name=Hill,ele=812.3 x1 y1
+n2 v1 t2026-01-01T00:00:00Z T x1.1 y1
+n3 v1 t2026-01-01T00:00:00Z Tsport=climbing;swimming,name=Hall x1.4 y1.1
+n4 v1 t2026-01-01T00:00:00Z T x1.4 y1
+w10 v1 t2026-01-01T00:00:00Z Thighway=path Nn1,n2
+w11 v1 t2026-01-01T00:00:00Z Tlanduse=forest Nn2,n3,n4,n2
+w12 v1 t2026-01-01T00:00:00Z Tnatural=glacier,name=Ice Nn2,n4,n3,n2
+w13 v1 t2026-01-01T00:00:00Z Taerialway=gondola,name=Lift Nn1,n3
+w14 v1 t2026-01-01T00:00:00Z Tpiste:type=downhill,piste:difficulty=easy,name=Run Nn3,n1
+w15 v1 t2026-01-01T00:00:00Z Trailway=rail Nn1,n4
+r30 v1 t2026-01-01T00:00:00Z Ttype=route,route=hiking,network=nwn,name=Walk,distance=12.3 Mw10@
+r31 v1 t2026-01-01T00:00:00Z Ttype=boundary,boundary=administrative,admin_level=2,name=Island,ISO3166-1=ZZ Mw11@outer
+`)
+	lua := filepath.Join(f.DataDir, "import.lua")
+	if err := os.WriteFile(lua, LuaScript, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, ram := range []bool{true, true, false, false, true} {
+		schema := stageFile(t, *f.Pipeline, "sample", file, lua, ram)
+		u, err := updateRegion(t.Context(), f.publisher, "sample", schema, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.finalizeRegionImport(t.Context(), "sample", nopProgress{})
+		filled := 0
+		for _, table := range osmtables.All() {
+			c := u.count(table.Name)
+			if c.unchanged+c.inserted > 0 {
+				filled++
+			}
+			if i > 0 && table.Region != osmtables.ViaJunction && table.Owned != "osm_ways" && c.deleted+c.inserted > 0 {
+				t.Errorf("run %d, ram=%t: %s %+v", i, ram, table.Name, *c)
+			}
+		}
+		if filled < 11 {
+			t.Fatalf("only %d tables have rows", filled)
+		}
+	}
 }
 
 func checkLimitedRetry(t *testing.T, p Pipeline, filtered string) {
