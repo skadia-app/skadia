@@ -1138,6 +1138,29 @@ describe('LiftReviewModal — F9: recalcMutation 409 error handling', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('says that lift detection is switched off instead of reporting a running job', async () => {
+    mockApiFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/candidates')) return { ok: true, json: async () => twoHeuristicCandidates }
+      if (url.includes('/recalculate-all')) {
+        return new Response(JSON.stringify({ code: 'LIFT_DETECTION_OFF', detail: 'lift detection is switched off' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+    render(
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
+      { wrapper },
+    )
+    fireEvent.click(screen.getByText(/Prüfen/))
+    fireEvent.click(await screen.findByText(/Neu erkennen/))
+    fireEvent.click(await screen.findByText(/Ja, neu erkennen/))
+
+    expect(await screen.findByText(i18n.t('lift.detectionHeader.masterOff'))).toBeTruthy()
+    expect(screen.queryByText(/Job läuft bereits/)).toBeNull()
+  })
+
   it('F9: non-409 error from recalculate-all shows error toast', async () => {
     mockApiFetch.mockImplementation(async (url: string, opts?: RequestInit) => {
       if (url.includes('/candidates')) return { ok: true, json: async () => twoHeuristicCandidates }

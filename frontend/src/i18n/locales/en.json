@@ -7499,8 +7499,13 @@
       "selectedCount_other": "{{count}} selected",
       "recalculate": {
         "title": "Detect again?",
-        "message": "Discard all detected lift rides for this activity and detect them again? Previously rejected lifts may be suggested again.",
+        "message": "Discard all detected lift rides of this activity and detect them again? What you confirmed and rejected is lost, too. The newly detected lifts only count once you confirm them.",
         "confirm": "Yes, detect again"
+      },
+      "turnOff": {
+        "title": "Turn off lift detection?",
+        "message": "Discard all lift rides of this activity and stop detecting them? What you confirmed and rejected is lost, too.",
+        "confirm": "Yes, turn off"
       },
       "title": "Review lifts",
       "openHelp": "Open lift detection help",

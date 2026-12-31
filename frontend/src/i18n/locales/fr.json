@@ -7499,8 +7499,13 @@
       "selectedCount_other": "{{count}} sélectionnés",
       "recalculate": {
         "title": "Détecter à nouveau ?",
-        "message": "Rejeter tous les trajets en remontée détectés pour cette activité et relancer la détection ? Des remontées déjà rejetées peuvent être proposées à nouveau.",
+        "message": "Supprimer tous les trajets en remontée détectés pour cette activité et relancer la détection ? Tes confirmations et tes rejets seront aussi perdus. Les remontées détectées à nouveau ne comptent qu’une fois confirmées.",
         "confirm": "Oui, détecter à nouveau"
+      },
+      "turnOff": {
+        "title": "Désactiver la détection des remontées ?",
+        "message": "Supprimer tous les trajets en remontée de cette activité et ne plus en détecter ? Tes confirmations et tes rejets seront aussi perdus.",
+        "confirm": "Oui, désactiver"
       },
       "title": "Vérifier les remontées",
       "openHelp": "Ouvrir l’aide sur la détection des remontées",

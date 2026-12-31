@@ -14,6 +14,8 @@ import LiftInspectorMap, { splitTrackAtGaps, getConfidenceKey } from './LiftInsp
 import LiftHelpModal from './LiftHelpModal'
 import { liftDisplayLabel } from './liftLabel'
 import LiftDetectionHeader from './LiftDetectionHeader'
+import DiscardLiftsDialog from './DiscardLiftsDialog'
+import { apiErrorCode, isLiftDetectionOff } from './liftErrors'
 import { useLiftCandidates } from './useLiftCandidates'
 import { LoadFailed } from '@/components/gear/workshop/readState'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
@@ -78,15 +80,6 @@ function sourceConfidenceBadge(c: LiftCandidate, t: (key: string) => string) {
       {label}
     </span>
   )
-}
-
-function apiErrorCode(err: unknown): string | undefined {
-  if (err instanceof ApiError) {
-    const code = err.json?.code ?? err.json?.error_code
-    return typeof code === 'string' ? code : undefined
-  }
-  const code = (err as { code?: unknown } | null)?.code
-  return typeof code === 'string' ? code : undefined
 }
 
 function apiErrorStatus(err: unknown): number | undefined {
@@ -210,6 +203,8 @@ export default function LiftReviewModal({
     staleTime: Infinity,
   })
 
+  // Until the list is read nobody knows that there is nothing to lose.
+  const hasLiftsToDiscard = inspectorCandidates?.length !== 0
   const displayedCandidates = mode === 'expanded' ? (inspectorCandidates ?? candidates) : candidates
 
   const candidateHasMapTrack = useMemo(() => {
@@ -307,7 +302,10 @@ export default function LiftReviewModal({
       onClose()
     },
     onError: (err: unknown) => {
-      if (apiErrorStatus(err) === 409 || apiErrorCode(err) === 'LIFT_RECOMPUTE_RUNNING') {
+      if (isLiftDetectionOff(err)) {
+        setShowRecalcConfirm(false)
+        addToast({ type: 'warning', title: t('lift.detectionHeader.masterOff') })
+      } else if (apiErrorStatus(err) === 409 || apiErrorCode(err) === 'LIFT_RECOMPUTE_RUNNING') {
         addToast({ type: 'warning', title: t('lift.review.toasts.jobAlreadyRunning') })
       } else {
         addToast({ type: 'error', title: t('lift.review.toasts.recalculateFailed'), duration: 0 })
@@ -710,33 +708,6 @@ export default function LiftReviewModal({
     </div>
   )
 
-  // ── Recalculate confirm dialog ────────────────────────────────────────────────
-  const recalcDialog = showRecalcConfirm ? (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 rounded-xl">
-      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-2xl p-6 max-w-sm mx-4 space-y-4">
-        <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('lift.review.recalculate.title')}
-        </h3>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('lift.review.recalculate.message')}</p>
-        <div className="flex gap-2 justify-end">
-          <button
-            onClick={() => setShowRecalcConfirm(false)}
-            className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            onClick={() => recalcMutation.mutate()}
-            disabled={recalcMutation.isPending}
-            className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {t('lift.review.recalculate.confirm')}
-          </button>
-        </div>
-      </div>
-    </div>
-  ) : null
-
   // D.2: compute pause-gap count once from the loaded streams.
   const pauseGapCount = (() => {
     if (streams.length === 0) return 0
@@ -748,8 +719,6 @@ export default function LiftReviewModal({
     <>
       <ModalShell onClose={handleClose} maxWidth="!max-w-[95vw] w-[95vw]">
         <div className="relative flex flex-col" style={{ height: 'calc(90dvh - 48px)', minHeight: '480px' }}>
-          {recalcDialog}
-
           {/* Header — HelpCircle (Position 3) opens LiftHelpModal */}
           <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
             <div className="flex items-center gap-2">
@@ -834,6 +803,7 @@ export default function LiftReviewModal({
                     onJobStarted={() => setJobPhase('starting')}
                     compact
                     osmSnapAvailable={osmSnapAvailable}
+                    hasLiftsToDiscard={hasLiftsToDiscard}
                   />
                   {n > 0 && (
                     <button
@@ -910,6 +880,7 @@ export default function LiftReviewModal({
                   onJobStarted={() => setJobPhase('starting')}
                   compact
                   osmSnapAvailable={osmSnapAvailable}
+                  hasLiftsToDiscard={hasLiftsToDiscard}
                 />
                 {bulkFooter}
                 {n > 0 && (
@@ -927,6 +898,13 @@ export default function LiftReviewModal({
       </ModalShell>
       {/* Phase 11.9 / Fix 6: LiftHelpModal rendered AFTER ModalShell so its z-50
           fixed overlay wins over the review modal's z-50 via DOM order. */}
+      {showRecalcConfirm && (
+        <DiscardLiftsDialog
+          isPending={recalcMutation.isPending}
+          onConfirm={() => recalcMutation.mutate()}
+          onClose={() => setShowRecalcConfirm(false)}
+        />
+      )}
       <LiftHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   )

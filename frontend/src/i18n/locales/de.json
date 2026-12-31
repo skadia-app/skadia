@@ -7499,8 +7499,13 @@
       "selectedCount_other": "{{count}} gewählt",
       "recalculate": {
         "title": "Neu erkennen?",
-        "message": "Alle erkannten Liftfahrten dieser Aktivität verwerfen und neu erkennen lassen? Bisher abgelehnte Lifte werden ggf. wieder vorgeschlagen.",
+        "message": "Alle erkannten Liftfahrten dieser Aktivität verwerfen und neu erkennen lassen? Auch deine Bestätigungen und Ablehnungen gehen verloren. Die neu erkannten Lifte zählen erst, wenn du sie bestätigst.",
         "confirm": "Ja, neu erkennen"
+      },
+      "turnOff": {
+        "title": "Lift-Erkennung ausschalten?",
+        "message": "Alle Liftfahrten dieser Aktivität verwerfen und keine mehr erkennen lassen? Auch deine Bestätigungen und Ablehnungen gehen verloren.",
+        "confirm": "Ja, ausschalten"
       },
       "title": "Lifte prüfen",
       "openHelp": "Hilfe zur Lifterkennung öffnen",
