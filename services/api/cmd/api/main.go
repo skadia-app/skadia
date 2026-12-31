@@ -125,7 +125,7 @@ func startWithOwnLogins(ctx context.Context, cfg *config.Config, workerID string
 			os.Exit(code)
 		}
 		cfg.Database.Setup = ""
-	} else if err := database.CheckServerLogins("", cfg.Database.Server, cfg.Database.Maps); err != nil {
+	} else if err := database.CheckServerLogins("", cfg.Database.Server, cfg.Database.Maps, cfg.Database.ML); err != nil {
 		slog.Error("the logins of the server are not configured correctly", "error", err)
 		os.Exit(1)
 	}
