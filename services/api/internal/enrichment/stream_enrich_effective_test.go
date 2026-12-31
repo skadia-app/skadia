@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/climbs"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -213,8 +214,12 @@ func (e *seEnv) climbs(id string) []seClimb {
 
 func seClimbsOf(stream []EnrichmentStreamPoint) []seClimb {
 	var out []seClimb
-	for _, a := range detectAscentsFromStream(stream, ascentMinGradientPct, ascentMinElevationM) {
-		out = append(out, seClimb{a.startDistM, a.endDistM})
+	points := make([]climbs.Point, len(stream))
+	for i, p := range stream {
+		points[i] = climbs.Point{Time: p.Time, DistanceM: p.DistanceM, AltitudeM: p.AltitudeM}
+	}
+	for _, c := range climbs.Detect(points, climbs.DefaultThresholds(), "") {
+		out = append(out, seClimb{c.StartDistanceM, c.EndDistanceM})
 	}
 	return out
 }
