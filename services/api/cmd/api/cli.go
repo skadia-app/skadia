@@ -64,7 +64,7 @@ func openMigratedDatabase(ctx context.Context) (*config.Config, *database.DB, er
 	if err != nil {
 		return nil, nil, fmt.Errorf("config load failed: %w", err)
 	}
-	db, err := database.New(ctx, cfg.DatabaseURL)
+	db, err := database.New(ctx, cfg.Database.Setup)
 	if err != nil {
 		return nil, nil, fmt.Errorf("database connect failed: %w", err)
 	}

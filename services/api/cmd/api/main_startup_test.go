@@ -17,7 +17,7 @@ func TestStorageCheckBeforeWorkerAndDatabasePreparation(t *testing.T) {
 	worker := strings.Index(text, "taskEngine.RegisterWorker(ctx)")
 	prepare := strings.Index(text, "prepareDatabase(ctx, db, cfg)")
 	install := strings.Index(text, "prepareInstallation(ctx, db, cfg)")
-	activate := strings.Index(text, "db.StartRuntime(ctx, cfg.DatabaseURL)")
+	activate := strings.Index(text, "db.StartRuntime(ctx, cfg.Database.Server)")
 	if install <= check || activate <= install || worker <= activate || migrations < 0 || check <= migrations || check >= worker || check >= prepare {
 		t.Fatalf("unsafe startup order: migrations=%d storage=%d worker=%d preparation=%d", migrations, check, worker, prepare)
 	}

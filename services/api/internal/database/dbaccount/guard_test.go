@@ -24,6 +24,10 @@ var sessionSQL = regexp.MustCompile(`(?i)(?:\bset_config\s*\(\s*'|(?:^|;|\bbegin
 var sessionSchema = regexp.MustCompile(`(?i)\bset\s+(?:(?:local|session)\s+)?schema\s+'`)
 var tempSQL = regexp.MustCompile(`(?i)\bcreate\s+temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?([^\s(;]*)[^;]*`)
 var dropOnCommit = regexp.MustCompile(`(?i)\bon\s+commit\s+drop\b`)
+
+// loginVariable matches the names of the environment variables that hold a
+// database login.
+var loginVariable = regexp.MustCompile(`^(?:[A-Z0-9_]+_)?DATABASE_URL$`)
 var chunkSQL = regexp.MustCompile(`(?i)\b(?:_timescaledb_internal|_hyper_|_compressed_hypertable_|compress_hyper_)`)
 
 // purposes are the names of the declared purposes.
@@ -122,6 +126,10 @@ func sourceUses(path string, src []byte) (string, error) {
 			case *ast.BasicLit:
 				if e.Kind == token.STRING {
 					sql, _ := strconv.Unquote(e.Value)
+					// The program takes its logins from config.DatabaseLogins.
+					if loginVariable.MatchString(sql) {
+						add("env:" + sql)
+					}
 					sql = sqlComment.ReplaceAllString(sql, " ")
 					for _, m := range sessionSQL.FindAllStringSubmatch(sql, -1) {
 						add(strings.ToLower(m[1]))
@@ -180,7 +188,7 @@ func TestSessionBoundaries(t *testing.T) {
 			for op := range strings.SplitSeq(uses, "\n") {
 				site := path + " " + op
 				if !allowed[site] {
-					t.Errorf("%s: use the shared database pool and dbaccount helpers. Review any necessary exception in testdata/session-uses.txt", site)
+					t.Errorf("%s: use the shared database pool, the logins of config.DatabaseLogins and the dbaccount helpers. Review any necessary exception in testdata/session-uses.txt", site)
 				}
 				delete(allowed, site)
 			}
@@ -206,7 +214,8 @@ func TestSourceUses(t *testing.T) {
  _="DO $$ BEGIN SET ROLE example; END $$"; _="-- setup\nSET SCHEMA 'abc'" }
  func staging(){ _="CREATE TEMPORARY TABLE IF NOT EXISTS old(i int); CREATE TEMP TABLE tmp(i int) ON COMMIT DROP" }
  func move(){_="ALTER TABLE "+table+" SET SCHEMA public"}
- func ordinary(){_=x.PgConn(); _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
+ func login(){_=os.Getenv("OTHER_DATABASE_URL"); const name = "DATABASE_URL"}
+ func ordinary(){_=x.PgConn(); _="DATABASE_URL is required"; _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
 	got, err := sourceUses("sample.go", src)
 	if err != nil || got != `A.f:app.current_user_id
 A.f:chunk
@@ -216,6 +225,8 @@ A.f:search_path
 B.f:role
 B.f:schema
 B.f:stdlib.OpenDB
+login:env:DATABASE_URL
+login:env:OTHER_DATABASE_URL
 staging:temp:old` {
 		t.Fatalf("got %q: %v", got, err)
 	}

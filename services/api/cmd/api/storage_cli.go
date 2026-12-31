@@ -117,7 +117,7 @@ func runRepairActivityFormatsCLI(args []string) int {
 		return 1
 	}
 	ctx := context.Background()
-	db, err := database.New(ctx, cfg.DatabaseURL)
+	db, err := database.New(ctx, cfg.Database.Setup)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "repair-activity-formats: database connect failed: %v\n", err)
 		return 1

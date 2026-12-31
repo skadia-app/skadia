@@ -119,7 +119,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	if h.DB.Accounts.Enabled() {
 		_, err = pool.Exec(structure, "VACUUM ANALYZE dem.raster_tiles")
 	} else {
-		err = runVacuumAnalyzeDEM(ctx, h.childApplicationName())
+		err = runVacuumAnalyzeDEM(ctx, h.Config.MapDatabaseURL, h.childApplicationName())
 	}
 	if err != nil {
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)
@@ -144,11 +144,7 @@ func (h *Handler) childApplicationName() string {
 // runVacuumAnalyzeDEM runs VACUUM ANALYZE through a psql child process,
 // since VACUUM cannot run inside a pgx transaction. appName, when set,
 // becomes the child's application_name (PGAPPNAME).
-func runVacuumAnalyzeDEM(ctx context.Context, appName string) error {
-	// DATABASE_URL aus Umgebung lesen (wird beim API-Start gesetzt).
-	// Fallback: leerer String → psql nutzt PGDATABASE etc.
-	dbURL := os.Getenv("DATABASE_URL")
-
+func runVacuumAnalyzeDEM(ctx context.Context, dbURL, appName string) error {
 	args := []string{"-c", "VACUUM ANALYZE dem.raster_tiles;"}
 	if dbURL != "" {
 		args = append([]string{dbURL}, args...)

@@ -45,7 +45,7 @@ func taskEngineConfig(cfg *config.Config, workerID string, st tasks.SettingsSour
 		RunsTasks:            runsTasks,
 		Volumes:              volumes,
 		VolumeDirs:           taskVolumeDirs(cfg),
-		DatabaseURL:          cfg.DatabaseURL,
+		DatabaseURL:          cfg.Database.Server,
 		Settings:             st,
 		CapabilityConfigured: capabilityConfiguredFunc(cfg),
 		VolumeProbes:         taskVolumeProbes(cfg),

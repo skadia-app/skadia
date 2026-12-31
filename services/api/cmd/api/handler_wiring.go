@@ -48,6 +48,7 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		LeaseJobConcurrency:     cfg.LeaseJobConcurrency,
 		ImportAllowedDirs:       cfg.ImportAllowedDirs,
 		OSMDataDir:              cfg.OSMDataDir,
+		MapDatabaseURL:          cfg.Database.Maps,
 		GeosearchOnlineURL:      cfg.GeosearchOnlineURL,
 		DEMDataDir:              cfg.DEMDataDir,
 		BRouterSegmentsDir:      cfg.BRouterSegmentsDir,

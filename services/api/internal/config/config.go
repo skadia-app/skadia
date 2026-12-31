@@ -16,19 +16,29 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/storagecleanup"
 )
 
+// DatabaseLogins are the database connection strings of the program, by what
+// the login is for. Load is the only place that reads them from the
+// environment, and every caller takes the entry of its own work. Setup,
+// Server and Maps hold the same login (DATABASE_URL).
+type DatabaseLogins struct {
+	Setup    string // migrations, roles, login passwords, and the commands an operator starts
+	Server   string // requests, jobs and heartbeat of a server process
+	Maps     string // tools that write map data (osm2pgsql, psql)
+	Readonly string // free SQL of the assistant; empty: not set up
+	Tiles    string // tile server; only its password is applied during setup
+}
+
 type Config struct {
-	DatabaseURL         string
-	ReadonlyDatabaseURL string
-	TilesDatabaseURL    string // tile server DSN; only its skadia_tiles password is applied at startup
-	NatsURL             string
-	GarageEndpoint      string
-	GarageAccessKey     string
-	GarageSecretKey     string
-	GarageBucket        string
-	ListenAddr          string
-	DevAuth             bool
-	FrontendURL         string // e.g. "http://localhost:5173"
-	FrontendStaticDir   string // optional directory with built SPA assets
+	Database          DatabaseLogins
+	NatsURL           string
+	GarageEndpoint    string
+	GarageAccessKey   string
+	GarageSecretKey   string
+	GarageBucket      string
+	ListenAddr        string
+	DevAuth           bool
+	FrontendURL       string // e.g. "http://localhost:5173"
+	FrontendStaticDir string // optional directory with built SPA assets
 
 	// Deployment profile
 	DeploymentProfile       string // "core" or "full"
@@ -219,20 +229,25 @@ const (
 )
 
 func Load() (*Config, error) {
+	owner := os.Getenv("DATABASE_URL")
 	cfg := &Config{
-		DatabaseURL:         os.Getenv("DATABASE_URL"),
-		ReadonlyDatabaseURL: os.Getenv("READONLY_DATABASE_URL"),
-		TilesDatabaseURL:    os.Getenv("TILES_DATABASE_URL"),
-		NatsURL:             getEnvDefault("NATS_URL", "nats://localhost:4222"),
-		GarageEndpoint:      getEnvDefault("GARAGE_ENDPOINT", "http://localhost:3900"),
-		GarageAccessKey:     os.Getenv("GARAGE_ACCESS_KEY"),
-		GarageSecretKey:     os.Getenv("GARAGE_SECRET_KEY"),
-		GarageBucket:        getEnvDefault("GARAGE_BUCKET", "skadia-originals"),
-		ListenAddr:          getEnvDefault("LISTEN_ADDR", ":8080"),
-		DevAuth:             os.Getenv("DEV_AUTH") == "true",
-		FrontendURL:         getEnvDefault("FRONTEND_URL", "http://localhost:5173"),
-		FrontendStaticDir:   strings.TrimSpace(os.Getenv("FRONTEND_STATIC_DIR")),
-		JWTSecret:           getSecret("JWT_SECRET", ""),
+		Database: DatabaseLogins{
+			Setup:    owner,
+			Server:   owner,
+			Maps:     owner,
+			Readonly: os.Getenv("READONLY_DATABASE_URL"),
+			Tiles:    os.Getenv("TILES_DATABASE_URL"),
+		},
+		NatsURL:           getEnvDefault("NATS_URL", "nats://localhost:4222"),
+		GarageEndpoint:    getEnvDefault("GARAGE_ENDPOINT", "http://localhost:3900"),
+		GarageAccessKey:   os.Getenv("GARAGE_ACCESS_KEY"),
+		GarageSecretKey:   os.Getenv("GARAGE_SECRET_KEY"),
+		GarageBucket:      getEnvDefault("GARAGE_BUCKET", "skadia-originals"),
+		ListenAddr:        getEnvDefault("LISTEN_ADDR", ":8080"),
+		DevAuth:           os.Getenv("DEV_AUTH") == "true",
+		FrontendURL:       getEnvDefault("FRONTEND_URL", "http://localhost:5173"),
+		FrontendStaticDir: strings.TrimSpace(os.Getenv("FRONTEND_STATIC_DIR")),
+		JWTSecret:         getSecret("JWT_SECRET", ""),
 
 		ShadowFSBasePath: os.Getenv("SHADOW_FS_BASE_PATH"),
 		HotfolderPath:    os.Getenv("HOTFOLDER_PATH"),
@@ -345,10 +360,10 @@ func Load() (*Config, error) {
 		}
 	}
 
-	if cfg.DatabaseURL == "" {
+	if owner == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
-	if cfg.ReadonlyDatabaseURL == "" {
+	if cfg.Database.Readonly == "" {
 		slog.Warn("READONLY_DATABASE_URL not set — most assistant tools that read account data, and the changes that need such a read first, will be unavailable until configured")
 	}
 

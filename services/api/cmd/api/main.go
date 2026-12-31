@@ -85,7 +85,7 @@ func runServer() {
 }
 
 func startServerDatabase(ctx context.Context, cfg *config.Config, workerID string, mode dbaccount.Mode) (*database.DB, *settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
-	db, err := database.NewSetup(ctx, cfg.DatabaseURL, workerID, mode)
+	db, err := database.NewSetup(ctx, cfg.Database.Setup, workerID, mode)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
@@ -114,7 +114,7 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 		if !prepareInstallation(ctx, db, cfg) {
 			os.Exit(1)
 		}
-		if err := db.StartRuntime(ctx, cfg.DatabaseURL); err != nil {
+		if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
 			slog.Error("failed to open runtime pools", "error", err)
 			os.Exit(1)
 		}

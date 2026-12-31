@@ -49,7 +49,7 @@ func runEnsureOSMIndexesCLI(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := database.New(ctx, cfg.DatabaseURL)
+	db, err := database.New(ctx, cfg.Database.Setup)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ensure-osm-indexes: database connect failed: %v\n", err)
 		return exTempFail

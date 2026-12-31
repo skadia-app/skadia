@@ -63,12 +63,12 @@ func prepareInstallation(ctx context.Context, db *database.DB, cfg *config.Confi
 	// without a password. It starts only after the API is healthy, so the
 	// password from TILES_DATABASE_URL is in place before its first login.
 	// Tiles are optional: a failure is logged and the API keeps starting.
-	if cfg.TilesDatabaseURL == "" {
+	if cfg.Database.Tiles == "" {
 		slog.Info("TILES_DATABASE_URL not set; the API does not manage the tile server role password")
-	} else if database.TilesPasswordMatchesOwner(cfg.DatabaseURL, cfg.TilesDatabaseURL) {
+	} else if database.TilesPasswordMatchesOwner(cfg.Database.Setup, cfg.Database.Tiles) {
 		slog.Error("the tile server requires its own password. Run scripts/setup.sh or set TILES_DB_PASSWORD")
 		return false
-	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
+	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.Database.Tiles); err != nil {
 		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", db.TilesRoleName(), "error", err)
 	} else if !applied {
 		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
@@ -105,18 +105,18 @@ func prepareRuntime(ctx context.Context, db *database.DB) bool {
 }
 
 func prepareReadonly(ctx, readerCtx context.Context, db *database.DB, cfg *config.Config) bool {
-	if cfg.ReadonlyDatabaseURL != "" {
-		if err := db.OpenReadonly(readerCtx, cfg.ReadonlyDatabaseURL); err != nil {
+	if cfg.Database.Readonly != "" {
+		if err := db.OpenReadonly(readerCtx, cfg.Database.Readonly); err != nil {
 			if !database.IsReadonlyAuthError(err) {
 				slog.Error("failed to connect to readonly database", "error", err)
 				return false
 			}
 			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
-			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
+			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.Database.Readonly); syncErr != nil {
 				slog.Error("failed to synchronize readonly database role", "error", syncErr)
 				return false
 			}
-			if retryErr := db.OpenReadonly(readerCtx, cfg.ReadonlyDatabaseURL); retryErr != nil {
+			if retryErr := db.OpenReadonly(readerCtx, cfg.Database.Readonly); retryErr != nil {
 				slog.Error("failed to connect to readonly database", "error", retryErr)
 				return false
 			}

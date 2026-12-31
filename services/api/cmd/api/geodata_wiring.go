@@ -128,7 +128,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		Pipeline: &osm.Pipeline{
 			Pool:    pool,
 			DataDir: d.cfg.OSMDataDir,
-			DBURL:   d.cfg.DatabaseURL,
+			DBURL:   d.cfg.Database.Maps,
 			CheckSchema: func(ctx context.Context, tx pgx.Tx) error {
 				return migrate.RequireCurrentSchema(ctx, tx)
 			},

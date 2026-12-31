@@ -53,7 +53,7 @@ func runGeodataAdoptCLI(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ad, err := prepareAdoptionReadOnly(ctx, cfg.DatabaseURL, geodata.AdoptEnv{
+	ad, err := prepareAdoptionReadOnly(ctx, cfg.Database.Setup, geodata.AdoptEnv{
 		Dirs:       geodata.DirsFromVolumes(taskVolumeDirs(cfg)),
 		Configured: capabilityConfiguredFunc(cfg),
 	})

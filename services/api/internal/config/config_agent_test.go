@@ -6,8 +6,11 @@ import (
 )
 
 func TestLoadAgentDefaults(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://skadia:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
-	t.Setenv("READONLY_DATABASE_URL", "postgres://skadia_readonly:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
+	const owner = "postgres://skadia:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable"
+	const reader = "postgres://skadia_readonly:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable"
+	t.Setenv("DATABASE_URL", owner)
+	t.Setenv("READONLY_DATABASE_URL", reader)
+	t.Setenv("TILES_DATABASE_URL", "postgres://tiles")
 	t.Setenv("LLM_CONTEXT_WINDOW", "")
 	t.Setenv("LLM_ALLOWED_ENDPOINTS", "")
 
@@ -16,8 +19,8 @@ func TestLoadAgentDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	if cfg.ReadonlyDatabaseURL == "" {
-		t.Fatal("ReadonlyDatabaseURL is empty")
+	if want := (DatabaseLogins{Setup: owner, Server: owner, Maps: owner, Readonly: reader, Tiles: "postgres://tiles"}); cfg.Database != want {
+		t.Fatal("the logins do not follow the environment")
 	}
 	if cfg.LLMContextWindow != 8000 {
 		t.Fatalf("LLMContextWindow = %d, want 8000", cfg.LLMContextWindow)
