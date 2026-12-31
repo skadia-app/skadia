@@ -484,7 +484,7 @@ export function ActionParams({
           <option value="true">{t('ruleEditor.actionParams.yesHideMap')}</option>
           <option value="false">{t('ruleEditor.actionParams.noShowMap')}</option>
         </select>
-        <p className="text-xs text-amber-600 mt-1">{t('ruleEditor.actionParams.hideMapWarning')}</p>
+        <p className="text-xs text-neutral-500 mt-1">{t('ruleEditor.actionParams.hideMapHint')}</p>
       </div>
     )
   }

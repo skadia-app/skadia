@@ -41,7 +41,7 @@
 - elapsed time = Tiempo transcurrido, device timer = Cronómetro del dispositivo, moving time = Tiempo en movimiento.
 - Potencia: power while pedalling = potencia pedaleando (media sin rueda libre, es decir, sin 0 W).
 - Dibujo (editor de segmentos, planificador): undo = deshacer, redo = rehacer, placed point = punto colocado, done = listo, continue drawing = seguir dibujando. segment details = detalles del segmento (nombre, tipo, visibilidad), selection (parte de un track) = selección.
-- Zonas privadas: private zone = zona privada, hidden by a private zone = oculto por una zona privada (el segmento pasó a ser privado porque tocaba una zona), keep private = dejar privado, share again = volver a compartir.
+- Zonas privadas: private zone = zona privada, hidden by a private zone = oculto por una zona privada (el segmento pasó a ser privado porque tocaba una zona), keep private = dejar privado, share again = volver a compartir. «Ocultar mapa» y las zonas privadas solo afectan a los demás: los tracks propios siempre se ven completos (nunca «mapa de calor público»).
 - Circuito (editor de segmentos): lap course = circuito (segmento de tipo «Vuelta»), lap = vuelta, finish = meta, create lap = crear vuelta, laps detected = vueltas detectadas.
 - Grupos de grabaciones (pares por decidir): keep separate = dejar separadas, kept separate = quedan separadas, undo (una decisión) = deshacer. merge groups = unir grupos, primary recording = grabación primaria. open case = caso abierto (una decisión, incluso para varios pares). overlap = coincidencia, start time difference = diferencia al inicio, fused = fusionada.
 - Partial overlap — Un recorrido cubre parte del otro.

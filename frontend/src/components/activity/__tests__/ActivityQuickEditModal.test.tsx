@@ -506,6 +506,7 @@ describe('ActivityQuickEditModal', () => {
     expect(screen.queryByLabelText('Karte ausblenden')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Details/ }))
+    expect(screen.getByText('Andere sehen die Karte nicht. Du selbst siehst sie weiterhin.')).toBeInTheDocument()
     await user.click(screen.getByLabelText('Karte ausblenden'))
     expect(screen.queryByLabelText('Geschwindigkeit')).not.toBeInTheDocument()
     await user.click(screen.getByLabelText('Leistung ausblenden'))

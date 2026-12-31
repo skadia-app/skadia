@@ -1801,7 +1801,7 @@
       "recordingGroupSports": "Sportarten in Aufnahmegruppen abgleichen",
       "valueTransition": "Wert umstellen",
       "valueBulk": "Werte gesammelt bearbeiten",
-      "privacyTracks": "Private Zonen auf Tracks und Heatmap anwenden",
+      "privacyTracks": "Private Zonen auf die Ansicht für andere anwenden",
       "segmentEffortZones": "Segmentzeiten mit privaten Zonen abgleichen"
     },
     "status": {
@@ -3846,7 +3846,7 @@
       "chooseIntensity": "Intensität wählen...",
       "yesHideMap": "Ja (Karte verstecken)",
       "noShowMap": "Nein (Karte anzeigen)",
-      "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind.",
+      "hideMapHint": "Gilt nur für andere: Sie sehen die Karte nicht, du selbst siehst sie weiterhin. Du kannst das in jeder Aktivität ändern.",
       "runTaskSchedule": "Geplante Aufgabe",
       "chooseSchedule": "Geplante Aufgabe wählen...",
       "scheduleMissingOption": "Nicht mehr vorhanden",
@@ -5366,7 +5366,7 @@
       "title": "Sichtbarkeit",
       "whoCanSee": "Wer kann diese Aktivität sehen?",
       "hideMap": "Karte ausblenden",
-      "hideMapHint": "Karte wird für andere Nutzer nicht angezeigt",
+      "hideMapHint": "Andere sehen die Karte nicht. Du selbst siehst sie weiterhin.",
       "visibleData": "Sichtbare Daten",
       "dataHint": "Nicht ausgewählte Daten werden für andere Nutzer ausgeblendet.",
       "data": {
@@ -5914,7 +5914,7 @@
     "newButton": "Neue Zone",
     "editTitle": "Private Zone bearbeiten",
     "newTitle": "Neue private Zone",
-    "description": "GPS-Daten innerhalb aktiver privater Zonen werden in öffentlichen Ansichten ausgeblendet. Schütze sensible Orte wie dein Zuhause oder deinen Arbeitsplatz.",
+    "description": "GPS-Daten innerhalb aktiver privater Zonen werden für andere ausgeblendet. Du selbst siehst deine Tracks weiterhin vollständig, auch auf der Heatmap und in der Tourensuche. Schütze sensible Orte wie dein Zuhause oder deinen Arbeitsplatz.",
     "loading": "Lade private Zonen…",
     "empty": "Noch keine privaten Zonen definiert.",
     "createFirst": "Erste Zone erstellen",
@@ -5973,7 +5973,7 @@
       "pin": "Pin",
       "zone": "Zone",
       "pinDescription": "genaue Position (für Regeln). Verschiebe den blauen Punkt auf der Karte.",
-      "zoneDescription": "Maskierungsbereich (unsichtbar in öffentlicher Heatmap).",
+      "zoneDescription": "Bereich, den andere auf deinen Tracks nicht sehen. Du selbst siehst ihn weiterhin.",
       "pinOutside": "Pin liegt außerhalb der Zone — beim Speichern wird er automatisch zur Zonenmitte zurückgesetzt.",
       "offsetPinDisabledHint": "Aktiviere diese Option, um den genauen Standort (Pin) vom Maskierungsbereich (Zone) zu trennen.",
       "zoneColor": "Zonenfarbe",
@@ -6272,7 +6272,7 @@
       "automationDescription": "Regeln für automatische Zuweisungen und Tags.",
       "automationRules": "Automatisierungsregeln",
       "privacyTitle": "Privatsphäre",
-      "privacyDescription": "Definiere Zonen, in denen GPS-Daten automatisch aus öffentlichen Ansichten ausgeblendet werden.",
+      "privacyDescription": "Definiere Zonen, in denen deine GPS-Daten automatisch vor anderen verborgen werden.",
       "managePrivateZones": "Private Zonen verwalten"
     },
     "map": {
