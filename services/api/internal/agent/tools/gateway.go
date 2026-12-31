@@ -137,6 +137,12 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 	if tool.Replay == ReplayNever {
 		return false
 	}
+	// A value the tool no longer offers has no area, whatever is granted.
+	if len(tool.Rights.ByValue) > 0 {
+		if _, known := tool.Rights.areasFor(args); !known {
+			return false
+		}
+	}
 	if rights.CanReadEveryArea() {
 		return true
 	}

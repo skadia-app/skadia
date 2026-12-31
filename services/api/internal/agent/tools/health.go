@@ -54,8 +54,8 @@ func HealthTools() []*Tool {
 		},
 		{
 			Name:        "get_analytics",
-			Description: "Retrieve cached analytics results such as anomaly detection, clustering, readiness, correlations, DFA alpha1, and route similarity.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["analysis"],"properties":{"analysis":{"type":"string","enum":["anomaly","clustering","readiness","correlations","dfa_alpha1","route_similarity"]}},"additionalProperties":false}`),
+			Description: "Read a stored analysis: activity clusters, metric correlations or readiness. Readiness does not say if it expired. Correlations are not causes.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["analysis"],"properties":{"analysis":{"type":"string","enum":["clustering","correlations","readiness"]}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeGetAnalytics,
@@ -279,16 +279,28 @@ func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 }
 
 func getAnalytics(ctx context.Context, pool *pgxpool.Pool, userID string, args getAnalyticsArgs) (map[string]any, error) {
+	switch args.Analysis {
+	case "clustering":
+		return getStoredAnalysis(ctx, pool, userID, args.Analysis, "clusters")
+	case "correlations":
+		return getStoredAnalysis(ctx, pool, userID, args.Analysis, "correlations")
+	case "readiness":
+		return getReadinessAnalysis(ctx, pool, userID)
+	}
+	return nil, fmt.Errorf("unknown analysis")
+}
+
+func getReadinessAnalysis(ctx context.Context, pool *pgxpool.Pool, userID string) (map[string]any, error) {
 	row, err := querySingleRowFromPoolForUser(ctx, pool, userID, `
 		SELECT data, computed_at
 		FROM analytics_cache
-		WHERE user_id = $1::uuid AND cache_key = $2
+		WHERE user_id = $1::uuid AND cache_key = 'readiness'
 		ORDER BY computed_at DESC
-		LIMIT 1`, userID, args.Analysis)
+		LIMIT 1`, userID)
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"analysis": args.Analysis}
+	result := map[string]any{"analysis": "readiness"}
 	if row == nil {
 		result["data"] = nil
 		result["note"] = "No cached result available"

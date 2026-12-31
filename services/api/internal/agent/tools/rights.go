@@ -152,12 +152,9 @@ var toolRights = map[string]ToolRights{
 		"route":    agent.ScopeRoutes,
 	}},
 	"get_analytics": {Property: "analysis", ByValue: map[string]agent.ReadScope{
-		"readiness":        agent.ScopeHealth,
-		"correlations":     agent.ScopeHealth,
-		"anomaly":          agent.ScopeActivities,
-		"clustering":       agent.ScopeActivities,
-		"dfa_alpha1":       agent.ScopeActivities,
-		"route_similarity": agent.ScopeActivities,
+		"readiness":    agent.ScopeHealth,
+		"correlations": agent.ScopeHealth,
+		"clustering":   agent.ScopeActivities,
 	}},
 
 	// Writes.

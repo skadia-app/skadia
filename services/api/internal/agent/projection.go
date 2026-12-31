@@ -115,6 +115,8 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		p.describeRuleSample(data)
 	case "run_sql":
 		p.DetailsLimited = p.DetailsLimited || data["has_more"] == true
+	case "get_analytics":
+		p.markStoredList(data)
 	}
 	return p
 }
@@ -156,6 +158,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 	switch {
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)
+	case tool == "get_analytics" && resultCount(obj["version"]) == StoredAnalysisVersion:
+		return fitStoredAnalysis(obj, try)
 	case (tool == "list_automation_rules" || tool == "list_tags") && status.Outcome == OutcomeSucceeded:
 		return fitResultPage(obj, "entries", try)
 	case tool == "record_health_metric" && status.Outcome == OutcomeSucceeded:

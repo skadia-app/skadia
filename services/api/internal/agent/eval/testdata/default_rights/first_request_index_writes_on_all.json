@@ -102,7 +102,7 @@
     "- search_photos_by_content: Search the user's activity photos by visual content using text embeddings.",
     "",
     "### health_training: Health status, training load, analytics summaries, and trend-oriented aggregate reads.",
-    "- get_analytics: Retrieve cached analytics results such as anomaly detection, clustering, readiness…",
+    "- get_analytics: Read a stored analysis: activity clusters, metric correlations or readiness.",
     "- get_health_status: Retrieve health and recovery data: HRV trend, sleep metrics, readiness, body weight, and…",
     "- get_training_load: Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
     "- record_health_metric [write]: Record one health measurement.",

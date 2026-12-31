@@ -63,13 +63,14 @@ type replayOptions struct {
 
 // replayedSteps turns the stored steps of one assistant turn into valid
 // call/result pairs. A step is replayed only when every call of it has a
-// result and is allowed; otherwise the whole step is left out. Call IDs are
-// generated, so they are stable and independent of the provider that made
-// the original calls.
+// result in a current form and is allowed; otherwise the whole step is left
+// out. Call IDs are generated, so they are stable and independent of the
+// provider that made the original calls.
 func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string, json.RawMessage) bool) []conversationMessage {
 	var out []conversationMessage
 	for stepIdx, step := range steps {
-		if !replayableStep(step, allowed) {
+		projections, ok := replayableStep(step, allowed)
+		if !ok {
 			continue
 		}
 		assistant := conversationMessage{Role: "assistant", IsReplay: true}
@@ -81,7 +82,7 @@ func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string, jso
 				args = "{}"
 			}
 			assistant.ToolCalls = append(assistant.ToolCalls, pendingToolCall{Index: int64(callIdx), ID: id, Name: call.Tool, Args: args})
-			p := historicalProjection(call)
+			p := projections[callIdx]
 			results = append(results, conversationMessage{Role: "tool", Content: marshalReplay(p), IsError: p.failed(), ToolCallID: id, IsReplay: true})
 		}
 		out = append(out, assistant)
@@ -90,16 +91,23 @@ func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string, jso
 	return out
 }
 
-func replayableStep(step []HistoryToolCall, allowed func(string, json.RawMessage) bool) bool {
+// replayableStep returns the stored results of a step, or false when one of
+// its calls may not be shown again.
+func replayableStep(step []HistoryToolCall, allowed func(string, json.RawMessage) bool) ([]toolProjection, bool) {
 	if len(step) == 0 {
-		return false
+		return nil, false
 	}
-	for _, call := range step {
+	projections := make([]toolProjection, len(step))
+	for i, call := range step {
 		if call.Tool == "" || call.Result == "" || allowed == nil || !allowed(call.Tool, call.Args) {
-			return false
+			return nil, false
+		}
+		projections[i] = historicalProjection(call)
+		if !currentResultForm(call, projections[i]) {
+			return nil, false
 		}
 	}
-	return true
+	return projections, true
 }
 
 // trimReplayToContext drops replayed steps, oldest first, until the request
