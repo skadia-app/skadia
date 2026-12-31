@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
@@ -39,6 +40,13 @@ func TestEngine_ReaperEndsRowsOfGoneUnstampedWriters(t *testing.T) {
 func (env *engineTestEnv) checkedEngine(mode dbaccount.Mode) *Engine {
 	t := env.t
 	pool, accounts := strict.OpenProbe(t, mode, nil)
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["skadia.worker_id"] = env.key("worker")
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
 	e, err := New(pool, Config{WorkerID: env.key("worker"), DatabaseURL: env.dsn, Accounts: accounts, Catalog: env.cat, Settings: env.set, RunsTasks: true, manualHeartbeat: true, Timing: EngineTiming{ReapSettle: -1}}, Hooks{UserPermitted: OwnerActive})
 	if err != nil {
 		t.Fatal(err)
@@ -138,8 +146,15 @@ func checkWriterSessions(t *testing.T, mode dbaccount.Mode) {
 }
 
 func TestReapOnlyExpiredPeerSessions(t *testing.T) {
+	for _, mode := range []dbaccount.Mode{dbaccount.Off, dbaccount.Strict} {
+		t.Run([]string{"off", "report", "strict"}[mode], func(t *testing.T) { checkPeerSessions(t, mode) })
+	}
+}
+
+func checkPeerSessions(t *testing.T, mode dbaccount.Mode) {
 	env := newEngineTestEnv(t)
-	e := env.checkedEngine(dbaccount.Strict)
+	e := env.checkedEngine(mode)
+	e.skipRegionReset = true
 	ctx := dbaccount.System(t.Context(), dbaccount.Jobs)
 	peer := &Engine{cfg: Config{WorkerID: env.key("peer"), DatabaseURL: env.dsn, Accounts: e.cfg.Accounts}}
 	conn, err := peer.hbConnect(ctx)
@@ -155,19 +170,13 @@ func TestReapOnlyExpiredPeerSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = own.Close(ctx) }()
-	reap := func() {
-		t.Helper()
-		if _, err := own.Exec(ctx, "SELECT public.skadia_reap_worker_sessions($1)", e.leaseSeconds()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	reap()
+	e.reapWorkerRows(ctx)
 	if err := conn.Ping(ctx); err != nil {
 		t.Fatalf("live peer: %v", err)
 	}
 	env.killWorker(peer.WorkerID(), time.Hour)
 	env.killWorker(e.WorkerID(), time.Hour)
-	reap()
+	e.reapWorkerRows(ctx)
 	waitFor(t, "expired peer disconnect", func() bool { return conn.Ping(ctx) != nil })
 	if err := own.Ping(ctx); err != nil {
 		t.Fatalf("own connection: %v", err)

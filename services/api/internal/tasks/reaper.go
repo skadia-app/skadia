@@ -480,20 +480,9 @@ func (e *Engine) reapWorkerRows(ctx context.Context) {
 	sctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
 	// Sessions of registered, dead workers only (never unstamped sessions,
-	// never other applications).
-	var err error
-	if e.cfg.Accounts.Enabled() {
-		_, err = e.pool.Exec(sctx, "SELECT public.skadia_reap_worker_sessions($1)", e.leaseSeconds())
-	} else {
-		_, err = e.pool.Exec(sctx, `
-		SELECT pg_terminate_backend(a.pid)
-		  FROM pg_stat_activity a
-		  JOIN task_workers w ON a.application_name = $3 || w.worker_id
-		 WHERE w.worker_id <> $1
-		   AND w.heartbeat_at <= now() - make_interval(secs => $2)
-		   AND a.pid <> pg_backend_pid()
-		   AND a.usename = current_user`, e.cfg.WorkerID, e.leaseSeconds(), database.WorkerApplicationName(""))
-	}
+	// never other applications). The function takes this worker from the
+	// session, where the pool of the server names it.
+	_, err := e.pool.Exec(sctx, "SELECT public.skadia_reap_worker_sessions($1)", e.leaseSeconds())
 	if err != nil {
 		slog.Warn("tasks: terminating sessions of dead workers failed", "error", err)
 	}
