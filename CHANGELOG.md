@@ -270,7 +270,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Removed
 
 - The setting “Heatmap sampling interval” is gone from the map settings. It had no effect on the map. `GET /api/v1/settings/heatmap` no longer returns `sampling_interval_m`, and `PUT /api/v1/settings/heatmap` ignores it.
-- Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before.
+- Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before. The upgrade deletes the stored points and frees their disk space. If another database session, such as a running backup, is still using the stored points, Skadia keeps them and does not start until that session has ended.
 - `POST /api/v1/admin/backfill-heatmap-points` is gone. It did the same as `POST /api/v1/admin/backfill-heatmap`, which stays.
 - The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
