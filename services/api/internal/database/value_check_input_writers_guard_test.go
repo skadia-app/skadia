@@ -119,6 +119,7 @@ var checkInputWriterExceptions = map[string]string{
 	"internal/database/recording_sport_questions.go:KeepRecordingSports":       "only acknowledges a question via sport_sync and the group decision, leaving the sibling set and all activity values unchanged",
 	"internal/database/counting_settings.go:buildParentCountingSQL":            "only exclusion flags, never inputs to a value check (TestTotalsWriteGuardCountingColumns)",
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
+	"internal/dataimport/lift_candidates.go:detachRestoredLiftsTx":             "changes the source and the effort of restored lifts; a check reads their times and whether they are rejected, both unchanged",
 
 	// Re-check on demand, by design.
 	"internal/database/device_value_rules.go:PutDeviceValueRule": "a stored rule takes effect when the device's activities are re-checked: the explicit apply (ApplyDeviceValueRules starts the value_check job) or the activity's next check",

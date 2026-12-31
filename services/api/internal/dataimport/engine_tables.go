@@ -120,10 +120,8 @@ func (e *Engine) runSingleTXPhase(
 		if err != nil {
 			return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
 		}
-		if spec.Name == "activity_value_decisions" {
-			if err := markImportedDEMDecisionsFallbackTx(ctx, tx, input.TargetUserID); err != nil {
-				return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
-			}
+		if err := settleRestoredTableTx(ctx, tx, spec.Name, input.TargetUserID); err != nil {
+			return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
 		}
 	}
 
@@ -144,6 +142,18 @@ func (e *Engine) runSingleTXPhase(
 	}
 	// Report reference clears only once the rows they belong to are committed.
 	result.flushClearedRefWarnings()
+	return nil
+}
+
+// settleRestoredTableTx adapts the rows of a table that depend on data the
+// export leaves out, in the transaction that inserted them.
+func settleRestoredTableTx(ctx context.Context, tx pgx.Tx, table, userID string) error {
+	switch table {
+	case "activity_lift_candidates":
+		return detachRestoredLiftsTx(ctx, tx, userID)
+	case "activity_value_decisions":
+		return markImportedDEMDecisionsFallbackTx(ctx, tx, userID)
+	}
 	return nil
 }
 
