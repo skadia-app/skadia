@@ -293,6 +293,11 @@ func registerTables(ctx context.Context, db migrationDB) error {
 		return err
 	}
 	limitFreeQueries(ctx, db)
+	// The limit can take a function of the register from the group. The start
+	// check compares the rights with the recorded ones.
+	if _, err := db.Exec(ctx, "SELECT skadia_rules.extras()"); err != nil {
+		return fmt.Errorf("record the rights of registered functions: %w", err)
+	}
 	return nil
 }
 

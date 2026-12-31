@@ -19,7 +19,7 @@ import (
 func TestMigration_WorkerQueryCancel_Grants(t *testing.T) {
 	checkFunctionUpgrade(t, "_worker_query_cancel.up.sql", map[string]string{
 		"skadia_server_logins()": "", "skadia_cancel_worker_queries(text,interval)": "jobs",
-	})
+	}, false)
 	logins := func(db interface {
 		QueryRow(context.Context, string, ...any) pgx.Row
 	}) (listed []string, caller string) {
@@ -48,13 +48,24 @@ func TestMigration_WorkerQueryCancel_Grants(t *testing.T) {
 }
 
 func TestMigration_CountryBoundaryStatistics_Grants(t *testing.T) {
-	checkFunctionUpgrade(t, "_country_boundary_statistics.up.sql", map[string]string{"skadia_analyze_country_boundaries()": "maps"})
+	checkFunctionUpgrade(t, "_country_boundary_statistics.up.sql", map[string]string{"skadia_analyze_country_boundaries()": "maps"}, false)
+}
+
+// The state of the rules and the start check change no right of a role.
+func TestMigration_RuleState_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_rule_state_by_name.up.sql", nil, true)
+}
+
+func TestMigration_AccountStartCheck_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_account_start_check.up.sql", nil, true)
 }
 
 // checkFunctionUpgrade checks a migration that adds functions of the owner.
-// callers names the purpose that may run each of them, or none. Nothing
-// else gains a right, and the way back restores rights and definitions.
-func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]string) {
+// callers names the purpose that may run each of them, or none. With rules,
+// it may also add objects to the schema of the rules, which no role may use.
+// Nothing else gains a right, and the way back restores rights and
+// definitions.
+func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]string, rules bool) {
 	t.Helper()
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testdb.EmptyDSN(t))
@@ -94,6 +105,12 @@ func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]str
 				if err := pool.QueryRow(ctx, "SELECT has_function_privilege($1,$2,'EXECUTE')", role, "public."+signature).Scan(&may); err != nil || may != (id == caller) {
 					t.Errorf("%s may execute %s: %t, %v", id, signature, may, err)
 				}
+			}
+		}
+		for key, value := range after {
+			if _, known := expected[key]; rules && !known && strings.Contains(key, " skadia_rules.") &&
+				(strings.HasPrefix(key, "owner ") || strings.HasSuffix(key, " - EXECUTE")) {
+				expected[key] = value
 			}
 		}
 		requireSame(t, "upgrade", after, expected)

@@ -64,6 +64,22 @@ func setUpSchema(ctx context.Context, db *database.DB) bool {
 	return true
 }
 
+// openRuntime opens the connections with identities, after the check that the
+// database is ready for them. It logs the failing step.
+func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if err := migrate.CheckStart(dbaccount.Setup(ctx), db.Pool); err != nil {
+		slog.Error("the database is not ready for connections with identities, server cannot start",
+			"error", err,
+			"help", "Resolve the problems, or start with SKADIA_ACCOUNT_MODE=off as before.")
+		return false
+	}
+	if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
+		slog.Error("failed to open runtime pools", "error", err)
+		return false
+	}
+	return true
+}
+
 // setUpInstallation is the whole setup of the database for "api setup": the
 // schema and the steps of prepareInstallation. A server starting next to it
 // does the same steps under the same locks. Like a server, it looks for

@@ -220,7 +220,7 @@ func TestExternalReadChargesOnce(t *testing.T) {
 
 func TestReaderRejectsWritesOnBothPools(t *testing.T) {
 	_, owner := executionEnvelopeTestDB(t)
-	pool, sw := strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"permission denied": 3})
+	pool, sw := strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"permission denied": 2, "permission denied on the reader login": 1})
 	db := &database.DB{Pool: pool, Accounts: sw}
 	if err := db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
 		t.Fatal(err)

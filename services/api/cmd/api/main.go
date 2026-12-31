@@ -80,7 +80,8 @@ func loadServerConfig() *config.Config {
 
 func runServer() {
 	startProfiler()
-	serveWithAccounts(dbaccount.Off, loadServerConfig())
+	cfg := loadServerConfig()
+	serveWithAccounts(cfg.AccountMode, cfg)
 }
 
 // startServerDatabase sets the database up and opens it for the server. With
@@ -102,8 +103,7 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 		if !prepareInstallation(ctx, db, cfg) {
 			os.Exit(1)
 		}
-		if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
-			slog.Error("failed to open runtime pools", "error", err)
+		if !openRuntime(ctx, db, cfg) {
 			os.Exit(1)
 		}
 		store = backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
@@ -138,6 +138,10 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	workerID := newTaskWorkerID()
 	db, settingsStore, backends, store := startServerDatabase(ctx, cfg, workerID, mode)
 	defer db.Close()
+	if db.Accounts.Enabled() {
+		prometheus.MustRegister(accountMetrics{db.Accounts})
+		slog.Info("database work is bound to accounts and purposes", "mode", mode.String())
+	}
 
 	// Register the worker before any job can reference its ID. Claims
 	// start only after all task definitions and resume hooks are installed.

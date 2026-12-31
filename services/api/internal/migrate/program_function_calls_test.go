@@ -47,8 +47,12 @@ var purposeCalls = map[string]struct {
 		"tells whether the writer of a job of any account has left the database"},
 	"skadia_rules.apply_rules()": {installation, []string{"internal/migrate/migrate.go: registerTablesWithRules"},
 		"applies the access rules to every table"},
+	"skadia_rules.extras()": {installation, []string{"internal/migrate/migrate.go: registerTables"},
+		"records the rights of registered functions after the limit of the free queries"},
 	"skadia_rules.register_tables(jsonb)": {installation, []string{"internal/migrate/migrate.go: registerTablesWithRules"},
 		"records the visibility conditions of shared tables before the rules are applied"},
+	"skadia_rules.start_problems(bigint)": {installation, []string{"internal/migrate/start_check.go: startProblems"},
+		"checks the installed rules, roles and rights before a server opens its connections"},
 	"skadia_task.configure_activity_streams(text)": {"admin", []string{
 		"internal/handler/admin_settings.go: Handler.disableCompression", "internal/handler/admin_settings.go: Handler.enableCompression"},
 		"changes how the stream table of all accounts is stored"},

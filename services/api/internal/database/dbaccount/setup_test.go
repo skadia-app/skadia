@@ -68,6 +68,17 @@ func TestReaderLogin(t *testing.T) {
 			if err = pool.Ping(FreeSQL(ctx)); err != nil {
 				t.Fatal(err)
 			}
+			// A refused query of this login has its own reason.
+			own := As(ctx, "00000000-0000-4000-8000-000000000001")
+			tx, err := pool.BeginTx(own, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(own) //nolint:errcheck // The refused statement ends the transaction.
+			if _, err = tx.Exec(own, "CREATE TABLE synthetic_refused(id int)"); err == nil ||
+				s.ReportCounts()["permission denied on the reader login"] != 1 || s.ReportCounts()["permission denied"] != 0 {
+				t.Fatal(err, s.ReportCounts())
+			}
 		})
 	}
 }

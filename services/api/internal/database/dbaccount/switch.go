@@ -3,6 +3,8 @@ package dbaccount
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +22,21 @@ const (
 	Report
 	Strict
 )
+
+var modeNames = [...]string{Off: "off", Report: "report", Strict: "strict"}
+
+func (m Mode) String() string { return modeNames[m] }
+
+// ParseMode reads the name of a mode. An empty name means Off.
+func ParseMode(name string) (Mode, error) {
+	if name == "" {
+		return Off, nil
+	}
+	if at := slices.Index(modeNames[:], name); at >= 0 {
+		return Mode(at), nil //nolint:gosec // An index of a list with three entries.
+	}
+	return Off, fmt.Errorf("must be 'off', 'report', or 'strict', got %q", name)
+}
 
 var ErrMissing = errors.New("database work requires an identity")
 
@@ -119,7 +136,12 @@ func (s *Switch) configure(cfg *pgx.ConnConfig) error {
 			// even after its query observer has been replaced.
 			c.CustomData()[boundKey+"Reporting"] = true
 			defer delete(c.CustomData(), boundKey+"Reporting")
-			s.report("permission denied")
+			reason := "permission denied"
+			if st, ok := c.CustomData()[boundKey].(*session); ok && st.reader {
+				// Queries the assistant writes itself run on this login.
+				reason = "permission denied on the reader login"
+			}
+			s.report(reason)
 		}
 		if prior != nil {
 			return prior(c, e)

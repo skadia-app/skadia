@@ -222,6 +222,8 @@ services:
       GDPR_MULTIPART_MAX_PARTS: ${GDPR_MULTIPART_MAX_PARTS:-256}
       BACKGROUND_JOB_RETENTION_DAYS: ${BACKGROUND_JOB_RETENTION_DAYS:-30}
       BACKGROUND_JOB_REPORT_RETENTION_DAYS: ${BACKGROUND_JOB_REPORT_RETENTION_DAYS:-365}
+      # Binding of database work to accounts: off, report or strict (see .env.example).
+      SKADIA_ACCOUNT_MODE: ${SKADIA_ACCOUNT_MODE:-}
       # Scheduled jobs: all = this instance runs cluster-wide jobs, none = only its own.
       # Requires a direct PostgreSQL connection (no transaction-mode pooler).
       SKADIA_TASK_WORKER: ${SKADIA_TASK_WORKER:-all}
