@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 )
@@ -85,9 +86,23 @@ func TestImportCLIStorageMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := t.TempDir()
-	manifest := fmt.Sprintf(`{"format_version":1,"schema_migration":444,"user_id":%q,"exported_at":"2025-01-01T00:00:00Z"}`, uuid.NewString())
-	if err := os.WriteFile(filepath.Join(archive, "manifest.json"), []byte(manifest), 0600); err != nil {
-		t.Fatal(err)
+	source, tag := uuid.NewString(), uuid.NewString()
+	for name, data := range map[string]string{
+		"manifest.json": fmt.Sprintf(`{"format_version":1,"schema_migration":444,"user_id":%q,"exported_at":"2025-01-01T00:00:00Z"}`, source),
+		"profile.json":  fmt.Sprintf(`{"id":%q}`, source),
+		"columns.json":  `{"tags":["id","user_id","name"]}`,
+		"tags.json":     fmt.Sprintf(`[{"id":%q,"user_id":%q,"name":"imported"}]`, tag, source),
+	} {
+		dir := filepath.Join(archive, "data")
+		if name == "manifest.json" {
+			dir = archive
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	args := []string{"-target-user", target, "-archive", archive}
 	msg := storageCLIRejection(t, runImportCLI, args)
@@ -104,6 +119,22 @@ func TestImportCLIStorageMismatch(t *testing.T) {
 	reachable.Store(true)
 	if got := runImportCLI(args); got != 0 {
 		t.Fatalf("override rejected: %d", got)
+	}
+
+	// The connections of the command see only the rows of the account it works for.
+	_, db, err := openForAccount(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for account, want := range map[string]int{target: 1, owner: 0} {
+		var tags int
+		if err := db.Pool.QueryRow(dbaccount.As(t.Context(), account), `SELECT count(*) FROM tags WHERE name='imported' AND user_id=$1`, target).Scan(&tags); err != nil || tags != want {
+			t.Errorf("%d imported tags, want %d: %v", tags, want, err)
+		}
+	}
+	if err := db.Pool.QueryRow(t.Context(), "SELECT 1").Scan(new(int)); err == nil {
+		t.Error("work without an account is allowed")
 	}
 }
 

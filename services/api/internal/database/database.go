@@ -207,6 +207,12 @@ func openServerPool(ctx context.Context, databaseURL, mapsURL, workerID string, 
 	return db, nil
 }
 
+// NewBound opens the database for a command that works like a server: every
+// piece of work is bound to an account or a purpose.
+func NewBound(ctx context.Context, databaseURL, mapsURL string) (*DB, error) {
+	return openServerPool(dbaccount.System(ctx, dbaccount.Jobs), databaseURL, mapsURL, "", dbaccount.NewSwitch(dbaccount.Strict), false)
+}
+
 // StartRuntime closes the setup pool before opening the two runtime pools.
 // The map pool uses the login of mapsURL, which can be the same. The settings
 // cache retains its DB reference across this transition.

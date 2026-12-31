@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -14,7 +16,8 @@ import (
 
 // Usage: api import --archive <path> --target-user <uuid>
 // Imports a GDPR export ZIP or directory into an existing user account.
-// The target account must have no existing activities or uploaded files.
+// The target account must have no existing activities or uploaded files. The
+// import has only the rights of this account, whatever the archive contains.
 func runImportCLI(args []string) int {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	archivePath := fs.String("archive", "", "Path to export ZIP or directory (required)")
@@ -29,12 +32,14 @@ func runImportCLI(args []string) int {
 	}
 
 	ctx := context.Background()
-	cfg, db, err := openMigratedDatabase(ctx)
+	cfg, db, err := openForAccount(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "import: %v\n", err)
 		return 1
 	}
 	defer db.Close()
+	admin := dbaccount.System(ctx, dbaccount.Admin)
+	ctx = dbaccount.As(ctx, *targetUser)
 
 	mapProxy, err := newMapProxy(cfg)
 	if err != nil {
@@ -44,7 +49,7 @@ func runImportCLI(args []string) int {
 	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
 	sfs := newStorageBackends(cfg).store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
 
-	if err := storageReady(ctx, cfg, sfs); err != nil {
+	if err := storageReady(admin, cfg, sfs); err != nil {
 		fmt.Fprintf(os.Stderr, "import: aborted: %v\n", storageFailure(cfg, err, "retry api import"))
 		return 1
 	}
@@ -57,6 +62,7 @@ func runImportCLI(args []string) int {
 	defer source.Close()
 
 	engine := &dataimport.Engine{
+		Accounts:      db.Accounts,
 		DB:            db.Pool,
 		ShadowFS:      sfs,
 		SettingsStore: settingsStore,
@@ -107,6 +113,18 @@ func runImportCLI(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// openForAccount applies the migrations and access rules as the owner of the
+// database and then opens it for work that is bound to an account.
+func openForAccount(ctx context.Context) (*config.Config, *database.DB, error) {
+	cfg, owner, err := openMigratedDatabase(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer owner.Close()
+	db, err := database.NewBound(ctx, cfg.Database.Server, cfg.Database.Maps)
+	return cfg, db, err
 }
 
 // runMarkedImport runs an import that has no data_import job row while it
