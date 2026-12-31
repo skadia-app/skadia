@@ -34,11 +34,14 @@ func (p *Photon) Endpoint() string { return p.BaseURL }
 
 // photonResponse is the subset of the Photon GeoJSON payload we consume.
 // Photon returns a FeatureCollection — we take the first feature only. City
-// may be missing for rural points; we fall back to county. country_code is
+// is missing when the hit is the town itself and may be for rural points; we
+// fall back to the hit's name in the first case and to county. country_code is
 // lowercase in the API, we uppercase it to match the Nominatim convention.
 type photonResponse struct {
 	Features []struct {
 		Properties struct {
+			Name        string `json:"name"`
+			Type        string `json:"type"`
 			City        string `json:"city"`
 			County      string `json:"county"`
 			State       string `json:"state"`
@@ -125,8 +128,13 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	}
 	props := body.Features[0].Properties
 
+	// A hit that is the town itself has its name in name and no city.
+	ownName := ""
+	if props.Type == "city" {
+		ownName = props.Name
+	}
 	r := &Result{
-		City:        firstNonEmpty(props.City, props.County),
+		City:        firstNonEmpty(props.City, ownName, props.County),
 		State:       props.State,
 		Country:     props.Country,
 		CountryCode: strings.ToUpper(props.CountryCode),

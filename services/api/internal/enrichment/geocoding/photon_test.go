@@ -230,3 +230,29 @@ func TestPhotonReverse_AddsReversePath(t *testing.T) {
 		}
 	}
 }
+
+// A town as the hit itself carries its name in name, not in city. The name of
+// any other hit is not a place name.
+func TestPhotonReverse_TakesTheNameOfATownHit(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
+	withRelaxedLimiters(t)
+	for properties, want := range map[string]string{
+		`"type":"city","name":"Exampletown","county":"Example County"`:                        "Exampletown",
+		`"type":"house","name":"Example Shop","county":"Example County"`:                      "Example County",
+		`"type":"house","name":"Example Shop","city":"Exampletown","county":"Example County"`: "Exampletown",
+	} {
+		body = `{"features":[{"properties":{` + properties + `}}]}`
+		got, err := p.Reverse(context.Background(), 47.2, 11.4, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || got.City != want {
+			t.Errorf("%s: result = %+v, want city %q", properties, got, want)
+		}
+	}
+}
