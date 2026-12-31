@@ -139,7 +139,9 @@ func (p *Pipeline) ImportRegionFromStaging(ctx context.Context, stagingSchema, r
 	return err
 }
 
-func importWays(ctx context.Context, q pgx.Tx, stagingSchema string) (inserted, overwritten int64, err error) {
+// importWays writes the ways of the file, except the unchanged ones listed in
+// the table same, if any. It runs even if no way is left to write.
+func importWays(ctx context.Context, q pgx.Tx, stagingSchema, same string) (inserted, overwritten int64, err error) {
 	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
 	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
 	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
@@ -178,7 +180,7 @@ func importWays(ctx context.Context, q pgx.Tx, stagingSchema string) (inserted, 
 		return 0, 0, fmt.Errorf("get route columns: %w", err)
 	}
 	enrich := routeDefaultsMatch(columns) && slices.Contains(routeCols, "network")
-	rows, derived := wayRows(stagingSchema, colList, enrich)
+	rows, derived := wayRows(stagingSchema, colList, same, enrich)
 	// The old conflict key is present only for a row that was overwritten.
 	err = q.QueryRow(ctx, fmt.Sprintf(`
 			WITH written AS (

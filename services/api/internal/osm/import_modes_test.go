@@ -139,10 +139,10 @@ r31 v1 t2026-01-01T00:00:00Z Ttype=boundary,boundary=administrative,admin_level=
 		filled := 0
 		for _, table := range osmtables.All() {
 			c := u.count(table.Name)
-			if c.unchanged+c.inserted > 0 {
+			if c.unchanged+c.inserted+c.overwritten > 0 {
 				filled++
 			}
-			if i > 0 && table.Region != osmtables.ViaJunction && table.Owned != "osm_ways" && c.deleted+c.inserted > 0 {
+			if i > 0 && c.deleted+c.inserted+c.overwritten > 0 {
 				t.Errorf("run %d, ram=%t: %s %+v", i, ram, table.Name, *c)
 			}
 		}

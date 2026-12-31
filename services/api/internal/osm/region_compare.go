@@ -17,6 +17,7 @@ var errNotCompared = errors.New("region comparison unusable")
 
 // comparison names the temporary tables of one compared table: the stored
 // rows of the region with their images, and the images of unchanged rows.
+// Ways have no stock, and their unchanged rows are known by osm_id.
 type comparison struct {
 	stock, same        string
 	unchanged, changed int64
@@ -29,26 +30,58 @@ func rowImage(alias string, cols []string) string {
 	return "sha256(record_send(ROW(" + alias + "." + strings.Join(cols, ","+alias+".") + ")))"
 }
 
-// compareTables finds the unchanged rows of every table with a region on
-// the row. It compares only what the file supplies and predicts no later
-// step, so a repaired area counts as changed. It reads every stored value,
-// unlike a plain replacement: a damaged one must not stop the update.
+// compareTables finds the unchanged ways and, in every table with a region
+// on the row, the unchanged rows. Links need no comparison. It compares only
+// what the file supplies and predicts no later step, so a repaired area
+// counts as changed. It reads every stored value, unlike a plain
+// replacement: a damaged one must not stop the update.
 func (u *regionUpdate) compareTables(ctx context.Context, tx pgx.Tx) error {
 	u.compared = make(map[string]comparison)
-	for _, table := range osmtables.Names(osmtables.SourceRegion) {
-		c, err := u.compareRows(ctx, tx, table)
+	for _, table := range osmtables.All() {
+		compare := u.compareRows
+		switch table.Region {
+		case osmtables.Junction:
+			continue
+		case osmtables.ViaJunction:
+			compare = u.compareWays
+		}
+		c, err := compare(ctx, tx, table.Name)
 		if isCorruptionError(err) {
-			return fmt.Errorf("%w: compare %s: %w", errNotCompared, table, err)
+			return fmt.Errorf("%w: compare %s: %w", errNotCompared, table.Name, err)
 		}
 		if err != nil {
-			return fmt.Errorf("compare %s: %w", table, err)
+			return fmt.Errorf("compare %s: %w", table.Name, err)
 		}
 		// With nothing to keep, the plain statements do the same work.
 		if c.unchanged > 0 {
-			u.compared[table] = c
+			u.compared[table.Name] = c
 		}
 	}
 	return nil
+}
+
+// compareWays finds the ways of the file whose stored row has the same
+// values, whatever regions own it. A way without a length counts as changed,
+// so writing it adds the length.
+func (u *regionUpdate) compareWays(ctx context.Context, tx pgx.Tx, table string) (comparison, error) {
+	c := comparison{same: "_same_" + table}
+	cols, err := commonColumns(ctx, tx, u.staging, table)
+	if err != nil || len(cols) == 0 {
+		return c, err
+	}
+	// Without MATERIALIZED, every parallel worker can read and sort the whole
+	// file.
+	tag, err := tx.Exec(ctx, fmt.Sprintf(`CREATE TEMP TABLE %s ON COMMIT DROP AS
+		WITH f AS MATERIALIZED (%s)
+		SELECT w.osm_id FROM f JOIN %s w ON w.osm_id = f.osm_id
+		WHERE w.length_m IS NOT NULL AND %s = f.image`,
+		c.same, chosenWays(u.staging, "s.osm_id, "+rowImage("s", cols)+" AS image", ""), table, rowImage("w", cols)))
+	if err != nil {
+		return c, err
+	}
+	c.unchanged = tag.RowsAffected()
+	_, err = tx.Exec(ctx, "ANALYZE "+c.same)
+	return c, err
 }
 
 // compareRows matches the stored rows with those the import would insert.
