@@ -97,7 +97,7 @@ type CandidateSegment struct {
 	SportGroup             string
 	DistanceM              float64
 	SegmentType            string
-	TrackWKB               []byte // Segment track as WKB for in-memory Hausdorff
+	TrackWKB               []byte // Segment track as WKB for in-memory matching
 	Bidirectional          bool
 	ActivityTraitBucketKey string
 	RankAllowed            bool

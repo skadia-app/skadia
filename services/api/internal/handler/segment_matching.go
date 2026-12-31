@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	segmentMatchThresholdM     = 30.0 // Hausdorff threshold for sub-track match
+	segmentMatchThresholdM     = 30.0 // largest distance between a ride and the course
 	subTrackLengthTolerancePct = 0.40 // ±40% length tolerance
 	minSegmentEffortTimeS      = 5    // minimum effort duration
 	minSegmentMatchPoints      = 5    // minimum number of GPS points of an activity
@@ -24,7 +24,7 @@ const (
 
 // MatchActivitySegments matches an activity against all segments visible to the user.
 // Uses sub-track extraction: finds traversals through segments by detecting
-// entry/exit points near segment start/end, then verifies with Hausdorff distance.
+// entry/exit points near segment start/end, then verifies the distance between ride and course.
 func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, userID string) error {
 	return matchActivitySegments(ctx, db, activityID, userID, nil)
 }
@@ -181,8 +181,11 @@ func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand da
 		subLS := geo.LineStringFromLatLng(subTrack, func(p database.GPSStreamPoint) (float64, float64) {
 			return p.Lat, p.Lng
 		})
-		hausdorffM := geo.HausdorffDistancePlanar(geo.LineStringToMercator(subLS), course)
-		if hausdorffM > segmentMatchThresholdM {
+		ride := geo.LineStringToMercator(subLS)
+		// Between its points a ride is unknown, while a course has to be ridden
+		// along its whole length.
+		deviationM := geo.FarthestPointPlanar(ride, course)
+		if deviationM > segmentMatchThresholdM || !geo.LineCoveredPlanar(course, ride, segmentMatchThresholdM) {
 			continue
 		}
 		elapsedS := elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx)
@@ -194,7 +197,7 @@ func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand da
 		slog.Info("segment matched",
 			"activity_id", a.activityID,
 			"segment_id", cand.SegmentID,
-			"hausdorff_m", hausdorffM,
+			"deviation_m", deviationM,
 			"elapsed_s", effort.ElapsedTimeS,
 			"is_reverse", trav.isReverse)
 	}
