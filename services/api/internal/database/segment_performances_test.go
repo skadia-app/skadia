@@ -362,3 +362,72 @@ func TestPerformancesShowEachTraversalOnce(t *testing.T) {
 		shown("only the earlier course", earlierCopy, "50 other course")
 	})
 }
+
+// Every page names the gear the activity has now. The copy stored with the time
+// is the one from when it was matched.
+func TestTimesHaveTheGearOfTheActivity(t *testing.T) {
+	f := newRiderPages(t)
+	ride := f.rode(f.a, 48, rideOptions{})
+	f.rode(f.b, 49, rideOptions{})
+	earlier, later := f.gear(f.a, "First test bike"), f.gear(f.a, "Second test bike")
+	f.exec(`UPDATE segment_efforts SET gear_id = $2 WHERE activity_id = $1`, ride, earlier)
+	name := func(id, gearName *string) string {
+		if id == nil || gearName == nil {
+			return fmt.Sprint(id != nil, gearName != nil)
+		}
+		return *gearName + " " + *id
+	}
+	check := func(what, gearID, gearName string) {
+		t.Helper()
+		want := "false false"
+		if gearID != "" {
+			want = gearName + " " + gearID
+		}
+		history, err := f.bound.GetActivitySegmentEffortHistory(f.request(f.a), ride, f.segmentID)
+		if err != nil || len(history) != 1 {
+			t.Fatal(history, err)
+		}
+		own := f.performances(f.a, nil)[0]
+		efforts := map[string]model.SegmentEffort{
+			"activity": f.efforts(f.a, ride)[0], "own best times": f.personalEfforts(f.a)[0],
+			"top places": f.globalEfforts(f.a)[0].SegmentEffort, "history": history[0],
+		}
+		got := map[string]string{"own times": name(own.GearID, own.GearName)}
+		for _, user := range []string{f.a, f.b} {
+			board := mustReadPages(f, user, func(ctx context.Context, db *DB) ([]model.SegmentEffort, error) {
+				q := filter(nil)
+				q.SegmentID, q.ViewerID = f.segmentID, user
+				return db.GetSegmentLeaderboardWithQuery(ctx, q)
+			})
+			efforts["leaderboard for "+map[string]string{f.a: "A", f.b: "B"}[user]] = board[0]
+			if board[1].GearID != nil || board[1].GearName != nil {
+				t.Errorf("%s: gear of B is %s", what, name(board[1].GearID, board[1].GearName))
+			}
+		}
+		for page, e := range efforts {
+			got[page] = name(e.GearID, e.GearName)
+		}
+		for page, gear := range got {
+			if gear != want {
+				t.Errorf("%s, %s: gear %q, want %q", what, page, gear, want)
+			}
+		}
+		for _, id := range []string{earlier, later} {
+			board, own := []string{}, []string{}
+			if id == gearID {
+				board, own = []string{"A 48 1/1"}, []string{"48 1/48"}
+			}
+			f.want(what+", filtered", filter(func(q *model.SegmentLeaderboardQuery) { q.GearID = id }), board...)
+			f.wantPerformances(what+", filtered", f.a, func(q *model.SegmentPerformanceQuery) { q.GearID = id }, own...)
+		}
+	}
+	check("none assigned", "", "")
+	f.assignGear(ride, earlier)
+	check("assigned", earlier, "First test bike")
+	f.exec(`UPDATE gear SET name = 'Renamed test bike' WHERE id = $1`, earlier)
+	check("renamed", earlier, "Renamed test bike")
+	f.assignGear(ride, later)
+	check("replaced", later, "Second test bike")
+	f.exec(`UPDATE activity_gear_assignments SET role_key = 'secondary' WHERE activity_id = $1`, ride)
+	check("no primary gear", "", "")
+}

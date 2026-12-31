@@ -114,7 +114,7 @@ func (db *DB) readRankings(ctx context.Context, userID, activityID string, read 
 // effortRowColumnsSQL are the columns of an effort that a selection hands on
 // for effortRowsSQL, next to those every selection has. They come with the
 // ranking: reading each effort once more would cost more than ranking them.
-const effortRowColumnsSQL = `se.segment_version_id, se.activity_id, se.sport_type, se.sub_type, se.gear_id,
+const effortRowColumnsSQL = `se.segment_version_id, se.activity_id, se.sport_type, se.sub_type,
 		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms, se.in_leaderboard, se.created_at`
 
 // effortRowFieldsSQL names the columns of an effort in a query over a selection
@@ -124,7 +124,7 @@ func effortRowFieldsSQL(efforts string) string {
 	for _, column := range []string{
 		"id", "segment_id", "user_id", "started_at", "elapsed_time_s", "equivalence_group_id",
 		"leaderboard_sport_type", "is_reverse", "segment_version_id", "activity_id", "sport_type", "sub_type",
-		"gear_id", "avg_power_w", "avg_heart_rate", "avg_speed_ms", "in_leaderboard", "created_at",
+		"avg_power_w", "avg_heart_rate", "avg_speed_ms", "in_leaderboard", "created_at",
 	} {
 		fields.WriteString(efforts + "." + column + ", ")
 	}
@@ -147,14 +147,14 @@ func effortRowsSQL(picked, rider, order string) string {
 		       r.user_id, r.started_at, r.elapsed_time_s,
 		       r.is_reverse, r.sport_type, r.sub_type,
 		       COALESCE(act.is_indoor, false), COALESCE(act.is_virtual, false), ` + activityElectricSQL("act") + `,
-		       r.gear_id,
+		       used_gear.gear_id,
 		       r.avg_power_w, r.avg_heart_rate, r.avg_speed_ms,
 		       r.place,
 		       COALESCE(r.own_rank = 1, false),
 		       CASE WHEN r.own_rank <= 3 THEN r.own_rank::smallint END,
 		       COALESCE(r.place = 1, false),
 		       r.in_leaderboard, r.created_at,
-		       s.name, NULL::text, g.name,
+		       s.name, NULL::text, used_gear.gear_name,
 		       r.own_best_time_s, r.participants,
 		       COALESCE(r.leaderboard_sport_type, ''), s.segment_type, s.course_kind,
 		       r.visible,
@@ -169,7 +169,6 @@ func effortRowsSQL(picked, rider, order string) string {
 		referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id") + referenceGroupJoin() + `
 		JOIN segment_versions sv ON sv.id = r.segment_version_id
 		JOIN activities act ON act.id = r.activity_id
-		LEFT JOIN gear g ON g.id = r.gear_id AND g.user_id = r.user_id
 		LEFT JOIN checkpoint_course_projection cp
 		       ON cp.segment_id = s.id AND s.course_kind = 'checkpoint_sequence' AND r.visible
 		LEFT JOIN LATERAL (
@@ -179,7 +178,7 @@ func effortRowsSQL(picked, rider, order string) string {
 			       jsonb_agg(v.valid_from_at ORDER BY v.valid_from_at NULLS FIRST, v.version_number) AS version_starts
 			FROM segment_versions v` + currentLeaderboardGroupJoin("v.id", "gv") + `
 			WHERE v.segment_id = s.id AND ` + segmentTimelineSQL("v", "s.course_kind") + `
-		) course ON r.visible AND r.equivalence_group_id IS NOT NULL AND NOT ` + current + `
+		) course ON r.visible AND r.equivalence_group_id IS NOT NULL AND NOT ` + current + effortGearJoinSQL("r") + `
 		WHERE r.user_id = ` + rider + ` AND ` + rideOnKeptSegmentSQL("r", "s") + `
 		ORDER BY ` + order
 }

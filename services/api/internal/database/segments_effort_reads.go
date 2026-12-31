@@ -101,7 +101,7 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		       COALESCE(a.is_indoor, false) AS is_indoor,
 		       COALESCE(a.is_virtual, false) AS is_virtual,
 		       COALESCE(a.is_electric, false) AS is_electric,
-		       se.gear_id,
+		       used_gear.gear_id,
 		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
 		       se.in_leaderboard, se.created_at,
 		       se.superseded_by_effort_id, se.superseded_at, se.superseded_reason,
@@ -109,12 +109,11 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 		       s.name AS segment_name,
 		       NULL::text AS display_name,
-		       g.name AS gear_name
+		       used_gear.gear_name
 		FROM segment_efforts se
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
 		JOIN segments s ON s.id = se.segment_id
-		JOIN activities a ON a.id = se.activity_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
+		JOIN activities a ON a.id = se.activity_id`+effortGearJoinSQL("se")+`
 		WHERE se.activity_id = $1
 		  AND se.segment_id = $2
 		  AND `+rideOnKeptSegmentSQL("se", "s")+`

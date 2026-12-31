@@ -55,6 +55,7 @@ const performanceColumns = `id, user_id, activity_id, started_at, elapsed_time_s
 func performancesSQL(q model.SegmentPerformanceQuery, cal OutingCalendar) (string, []any) {
 	args := segmentQueryArgs{q.SegmentID}
 	knownZone := cal.zoneSQL(args.bind)
+	filters, filterJoin := effortFilterSQL(q.SegmentEffortFilter, localDateSQL("act.started_at", knownZone("act.timezone")), &args)
 	efforts := segmentEffortsSQL(effortSelection{
 		rider: args.bind(q.UserID),
 		columns: `se.activity_id, se.avg_power_w, se.avg_heart_rate, se.created_at, counting.top_id,
@@ -63,8 +64,8 @@ func performancesSQL(q model.SegmentPerformanceQuery, cal OutingCalendar) (strin
 		       act.started_at AS activity_started_at, act.timezone, act.moving_time_s, act.sport_type, act.sub_type,
 		       ` + activityElectricSQL("act") + ` AS is_electric,
 		       ` + ActivityDisplayTitleSQL("act") + ` AS title`,
-		joins:     referenceGroupJoin(),
-		condition: strings.Join(effortFilterSQL(q.SegmentEffortFilter, localDateSQL("act.started_at", knownZone("act.timezone")), &args), " AND "),
+		joins:     referenceGroupJoin() + filterJoin,
+		condition: strings.Join(filters, " AND "),
 		// Every copy is kept here and one of them chosen below.
 		copies: "se.id",
 	})
@@ -85,7 +86,7 @@ func performancesSQL(q model.SegmentPerformanceQuery, cal OutingCalendar) (strin
 		       ` + localDateSQL("r.activity_started_at", knownZone("r.timezone")) + `::text,
 		       r.sport_type, r.sub_type, r.is_electric, r.leaderboard_sport_type, r.comparable, r.ranked,
 		       r.own_rank, r.own_best_time_s, r.title, r.is_reverse, r.avg_heart_rate, r.avg_power_w,
-		       aga.gear_id, g.name, g.type, r.timezone
+		       used_gear.gear_id, used_gear.gear_name, used_gear.gear_type, r.timezone
 		FROM (
 			SELECT ` + performanceColumns + `, own_rank, own_best_time_s
 			FROM (` + personPlacesSQL(`
@@ -94,9 +95,7 @@ func performancesSQL(q model.SegmentPerformanceQuery, cal OutingCalendar) (strin
 			UNION ALL
 			SELECT ` + performanceColumns + `, NULL, NULL
 			FROM shown WHERE NOT (comparable AND ranked)
-		) r
-		LEFT JOIN activity_gear_assignments aga ON aga.activity_id = r.activity_id AND aga.role_key = 'primary' AND aga.user_id = r.user_id
-		LEFT JOIN gear g ON g.id = aga.gear_id AND g.user_id = r.user_id
+		) r` + effortGearJoinSQL("r") + `
 		ORDER BY r.activity_started_at DESC, r.started_at DESC, r.id DESC`, args
 }
 
