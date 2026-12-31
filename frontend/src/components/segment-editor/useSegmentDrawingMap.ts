@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { isPressable } from '@/lib/heldSpace'
 import { useNoDoubleTapZoom } from '@/lib/mapClicks'
 import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
 import { lngNear } from '@/lib/catmull-rom'
@@ -234,9 +235,4 @@ function arrowStep({ key, shiftKey }: KeyboardEvent): [x: number, y: number] | n
   if (!arrow) return null
   const pixels = shiftKey ? FAST_NUDGE_PX : 1
   return [arrow[0] * pixels, arrow[1] * pixels]
-}
-
-/** Enter presses the control that has the focus. */
-function isPressable(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('button, a[href], input, summary') !== null
 }
