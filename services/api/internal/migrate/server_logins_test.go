@@ -27,6 +27,40 @@ var mapTables = strings.Fields(`dem.raster_tiles osm_boundaries osm_country_boun
 	osm_forests osm_glaciers osm_landuse osm_lifts osm_piste_areas osm_pistes osm_pois osm_railways osm_route_members
 	osm_route_regions osm_routes osm_waters osm_waterways osm_way_regions osm_ways osm_wetlands`)
 
+// apiRoles are the roles the API login assumes: one for each kind of request
+// and one for each purpose.
+var apiRoles = strings.Fields("account tool_ro tool_rw unbound admin cleanup common compare jobs maps rekey removal settings signin upkeep")
+
+// effectiveRights lists what a login can do before it assumes a role,
+// however it came to the right: a grant to it or to everyone, ownership, a
+// function with the rights of its owner. A function with the rights of its
+// caller adds none. The parts of extensions are the same for every login of
+// the server; what they hold about a time series is its name and its periods.
+const effectiveRights = `
+WITH login AS (SELECT oid FROM pg_roles WHERE rolname=skadia_db_role($1)),
+own AS (SELECT classid,objid FROM pg_depend WHERE deptype='e'),
+spaces AS (SELECT oid,nspname FROM pg_namespace WHERE nspname !~ '^(pg_|information_schema$)'),
+rights(object,p,held) AS (
+    SELECT 'database',p,has_database_privilege(l.oid,current_database(),p) FROM login l,unnest(ARRAY['CONNECT','CREATE','TEMPORARY']) p
+    UNION ALL SELECT 'schema '||nspname,p,has_schema_privilege(l.oid,s.oid,p) FROM login l,spaces s,unnest(ARRAY['USAGE','CREATE']) p
+        WHERE NOT EXISTS (SELECT FROM own WHERE classid='pg_namespace'::regclass AND objid=s.oid)
+    UNION ALL SELECT CASE WHEN relowner=l.oid THEN 'own ' ELSE 'relation ' END||c.oid::regclass,p,
+        CASE WHEN relkind='S' THEN p IN ('SELECT','UPDATE','USAGE') AND has_sequence_privilege(l.oid,c.oid,p)
+            WHEN p='USAGE' THEN false
+            ELSE has_table_privilege(l.oid,c.oid,p) OR p IN ('SELECT','INSERT','UPDATE','REFERENCES') AND has_any_column_privilege(l.oid,c.oid,p) END
+        FROM login l,spaces s JOIN pg_class c ON relnamespace=s.oid,
+            unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','USAGE']) p
+        WHERE relkind IN ('r','p','v','m','f','S') AND NOT EXISTS (SELECT FROM own WHERE classid='pg_class'::regclass AND objid=c.oid)
+    UNION ALL SELECT 'function '||f.oid::regprocedure,'EXECUTE',has_function_privilege(l.oid,f.oid,'EXECUTE')
+        FROM login l,pg_proc f JOIN pg_namespace n ON n.oid=pronamespace
+        WHERE (prosecdef OR nspname='pg_catalog' AND proacl IS NOT NULL)
+            AND NOT EXISTS (SELECT FROM own WHERE classid='pg_proc'::regclass AND objid=f.oid)
+    UNION ALL SELECT 'parameter '||parname,'SET',has_parameter_privilege(l.oid,parname,'SET') FROM login l,pg_parameter_acl
+    UNION ALL SELECT 'new objects of '||pg_get_userbyid(defaclrole),defaclacl::text,true FROM pg_default_acl
+    UNION ALL SELECT 'role '||coalesce(i.id,r.rolname),concat_ws(' ',CASE WHEN inherit_option THEN 'INHERIT' END,CASE WHEN set_option THEN 'SET' END,CASE WHEN admin_option THEN 'ADMIN' END),true
+        FROM login l JOIN pg_auth_members m ON m.member=l.oid JOIN pg_roles r ON r.oid=m.roleid LEFT JOIN skadia_rules.identities i ON i.dbrole=r.rolname)
+SELECT object,string_agg(p,' ' ORDER BY p) FROM rights WHERE held GROUP BY object`
+
 // asLogin gives a login a password, as the setup does, and returns its
 // address.
 func asLogin(t *testing.T, pool *pgxpool.Pool, base string) string {
@@ -113,6 +147,41 @@ func TestServerLogins(t *testing.T) {
 	})
 	execRuleSQL(t, pool, "DROP SCHEMA staging_sample, staging_operator CASCADE; DROP TABLE osm_ways_repair, gear_repair")
 
+	t.Run("rights", func(t *testing.T) {
+		execRuleSQL(t, pool, "CREATE TABLE created_later(id int); CREATE FUNCTION created_later() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; REVOKE EXECUTE ON FUNCTION created_later() FROM PUBLIC")
+		defer execRuleSQL(t, pool, "DROP TABLE created_later; DROP FUNCTION created_later()")
+		api := map[string]string{"database": "CONNECT TEMPORARY", "schema public": "USAGE", "function skadia_start_problems(bigint,boolean)": "EXECUTE"}
+		for _, id := range apiRoles {
+			api["role "+id] = "SET"
+		}
+		requireSame(t, "API login", textRows(t, pool, effectiveRights, dbrole.API), api)
+
+		work := map[string]string{"database": "CONNECT CREATE TEMPORARY", "schema public": "CREATE USAGE", "schema dem": "CREATE USAGE", "role maps": "SET",
+			"function set_config(text,text,boolean)": "EXECUTE", "parameter zero_damaged_pages": "SET",
+			"role " + dbrole.ForDatabase("skadia_functions", pool.Config().ConnConfig.Database): "INHERIT"}
+		for _, name := range mapTables {
+			work["own "+name] = "DELETE INSERT REFERENCES SELECT TRIGGER TRUNCATE UPDATE"
+		}
+		for sequence := range textRows(t, pool, "SELECT s.oid::regclass::text,'' FROM pg_class s JOIN pg_depend d ON d.objid=s.oid AND d.deptype IN ('a','i') WHERE s.relkind='S' AND d.refobjid=ANY($1::text[]::regclass[])", mapTables) {
+			work["own "+sequence] = "SELECT UPDATE USAGE"
+		}
+		requireSame(t, "map login", textRows(t, pool, effectiveRights, dbrole.MapWork), work)
+		if open := textRows(t, pool, `SELECT p.oid::regprocedure::text,'' FROM pg_proc p,aclexplode(p.proacl) a
+            WHERE p.prosecdef AND a.grantee=skadia_db_role('skadia_functions')::regrole`); len(open) != 0 {
+			t.Errorf("the group opens functions with the rights of their owner: %v", open)
+		}
+
+		for _, statement := range []string{"SELECT version FROM schema_migrations", "SELECT key FROM server_settings", "SELECT id FROM users", "INSERT INTO system_flags(key) VALUES ('x')",
+			"SELECT * FROM skadia_rules.start_problems(1)", "SELECT set_config('app.current_user_id','x',false)", "CREATE TABLE public.synthetic(id int)"} {
+			_, err := server.Exec(ctx, statement)
+			if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "42501" {
+				t.Errorf("%s: %v", statement, err)
+			}
+		}
+	})
+
+	t.Run("objects", func(t *testing.T) { checkServerLoginObjects(t, pool, server, mapPool) })
+
 	t.Run("start", func(t *testing.T) { checkServerLoginProblems(t, pool) })
 
 	t.Run("repeated and concurrent setup", func(t *testing.T) {
@@ -135,8 +204,6 @@ func TestServerLogins(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("objects", func(t *testing.T) { checkServerLoginObjects(t, pool, server, mapPool) })
 
 	t.Run("table in use", func(t *testing.T) {
 		execRuleSQL(t, pool, "ALTER TABLE osm_ways OWNER TO "+owner)
