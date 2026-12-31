@@ -19,7 +19,7 @@ import (
 type regionUpdate struct {
 	region, staging string
 	// compare leaves rows alone that equal the file. Otherwise every row
-	// counts as changed. Ways and their links are always rewritten.
+	// counts as changed.
 	compare bool
 	// compared holds the tables with rows to keep.
 	compared map[string]comparison
@@ -116,16 +116,17 @@ func (u *regionUpdate) write(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (u *regionUpdate) clear(ctx context.Context, tx pgx.Tx) error {
-	// Check ownership before removing the links. No later step needs a
-	// temporary copy of every exclusive way in a large region.
+	// Check ownership before removing the links.
+	c := u.compared["osm_ways"]
 	tag, err := tx.Exec(ctx, `DELETE FROM osm_ways w USING osm_way_regions own
 		WHERE own.region_id=$1 AND w.osm_id=own.osm_id
 		  AND NOT EXISTS (SELECT FROM osm_way_regions other
-			WHERE other.osm_id=own.osm_id AND other.region_id<>$1)`, u.region)
+			WHERE other.osm_id=own.osm_id AND other.region_id<>$1) AND `+changedWay("w", c.same), u.region)
 	if err != nil {
 		return fmt.Errorf("remove exclusive ways: %w", err)
 	}
-	u.count("osm_ways").deleted = tag.RowsAffected()
+	changes := u.count("osm_ways")
+	changes.deleted, changes.unchanged = tag.RowsAffected(), c.unchanged
 	for _, kind := range []osmtables.Region{osmtables.Junction, osmtables.SourceRegion} {
 		for _, table := range osmtables.All() {
 			if table.Region != kind {
@@ -145,8 +146,7 @@ func (u *regionUpdate) clear(ctx context.Context, tx pgx.Tx) error {
 
 func (u *regionUpdate) clearLinks(ctx context.Context, tx pgx.Tx, table osmtables.Table) error {
 	remove := "DELETE FROM " + table.Name + " l WHERE region_id = $1"
-	keep := u.compare && table.Owned != "osm_ways"
-	if keep {
+	if u.compare {
 		remove += " AND NOT EXISTS (SELECT FROM " + u.staging + "." + table.Owned + " s WHERE s.osm_id = l.osm_id)"
 	}
 	tag, err := tx.Exec(ctx, remove, u.region)
@@ -155,7 +155,7 @@ func (u *regionUpdate) clearLinks(ctx context.Context, tx pgx.Tx, table osmtable
 	}
 	changes := u.count(table.Name)
 	changes.deleted = tag.RowsAffected()
-	if !keep {
+	if !u.compare {
 		return nil
 	}
 	return tx.QueryRow(ctx, "SELECT count(*) FROM "+table.Name+" WHERE region_id = $1", u.region).Scan(&changes.unchanged)
@@ -188,7 +188,7 @@ func (u *regionUpdate) clearRows(ctx context.Context, tx pgx.Tx, table osmtables
 func (u *regionUpdate) load(ctx context.Context, tx pgx.Tx) error {
 	ways := u.count("osm_ways")
 	var err error
-	if ways.inserted, ways.overwritten, err = importWays(ctx, tx, u.staging); err != nil {
+	if ways.inserted, ways.overwritten, err = importWays(ctx, tx, u.staging, u.compared["osm_ways"].same); err != nil {
 		return err
 	}
 	for _, table := range osmtables.All() {

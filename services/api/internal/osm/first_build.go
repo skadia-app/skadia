@@ -165,7 +165,7 @@ func (b *importBuild) planLoad(ctx context.Context, tx pgx.Tx, t *buildTable) er
 			return fmt.Errorf("%w: route defaults differ", errUseMerge)
 		}
 		var derived []string
-		from, derived = wayRows(b.staging, cols, true)
+		from, derived = wayRows(b.staging, cols, "", true)
 		input = append(input, derived...)
 	case osmtables.Junction:
 		from = regionRows(b.staging, t.Owned)

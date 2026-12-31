@@ -43,6 +43,7 @@ func TestExtractCorruptedRelation(t *testing.T) {
 		{"PgError of a staging table", &pgconn.PgError{Code: "XX001", SchemaName: "staging_bavaria", TableName: "osm_ways"}, "staging_bavaria", "osm_ways", relationFile{}},
 		{"PgError with table but no schema", &pgconn.PgError{Code: "XX001", TableName: "osm_ways"}, "", "", relationFile{}},
 		{"PgError naming a data file", &pgconn.PgError{Code: "XX001", Message: "invalid page in block 7 of relation base/16384/24576"}, "", "", relationFile{filenode: 24576}},
+		{"PgError naming a data file in quotes", &pgconn.PgError{Code: "XX001", Message: `invalid page in block 7 of relation "base/16384/24576"`}, "", "", relationFile{filenode: 24576}},
 		{"data file in a tablespace", fmt.Errorf("import osm_ways: %w", &pgconn.PgError{Code: "XX001", Message: "invalid page in block 7 of relation pg_tblspc/16500/PG_17_202406281/16384/24576"}), "", "", relationFile{tablespace: 16500, filenode: 24576}},
 		{"clear prefix", fmt.Errorf("clear osm_pois: %s", "some error"), "public", "osm_pois", relationFile{}},
 		{"import prefix is ambiguous", fmt.Errorf("import osm_ways: %s", "some error"), "", "", relationFile{}},

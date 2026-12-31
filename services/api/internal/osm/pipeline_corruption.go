@@ -26,7 +26,8 @@ func isCorruptionError(err error) bool {
 
 // corruptedRelationFileRe matches the data file a PostgreSQL corruption
 // error names ("invalid page in block 7 of relation base/16384/24576").
-var corruptedRelationFileRe = regexp.MustCompile(`relation (?:base/\d+|pg_tblspc/(\d+)/[^/\s]+/\d+)/(\d+)`)
+// PostgreSQL 18 puts the file in quotes.
+var corruptedRelationFileRe = regexp.MustCompile(`relation "?(?:base/\d+|pg_tblspc/(\d+)/[^/\s]+/\d+)/(\d+)`)
 
 // relationFile is a data file named by a corruption error: the filenode in
 // a tablespace (0 is the database's default tablespace).

@@ -107,12 +107,15 @@ func (f updateFixture) content(t *testing.T) map[string][]string {
 	return got
 }
 
-// places identifies the stored version of each row of the region.
+// places identifies the stored version of each row of the region, and of
+// every way.
 func (f updateFixture) places(t *testing.T, region string) map[string][]string {
 	t.Helper()
 	got := make(map[string][]string)
 	for _, table := range osmtables.All() {
 		switch table.Region {
+		case osmtables.ViaJunction:
+			got[table.Name] = f.texts(t, "SELECT osm_id || ' ' || ctid || '/' || xmin FROM "+table.Name+" ORDER BY osm_id")
 		case osmtables.SourceRegion:
 			got[table.Name] = f.texts(t, "SELECT ctid || '/' || xmin FROM "+table.Name+" WHERE source_region=$1", region)
 		case osmtables.Junction:
@@ -176,8 +179,17 @@ func (f updateFixture) update(t *testing.T, region string) map[string]rowChanges
 	compareContent(t, f.content(t), want)
 
 	changes := make(map[string]rowChanges)
+	written := false
 	for table, c := range u.changes {
 		changes[table] = *c
+		written = written || c.deleted+c.inserted+c.overwritten > 0
+	}
+	// The refresh of route flags is not counted, so ways are checked only if
+	// nothing else was written.
+	if !written && !slices.Equal(after["osm_ways"], before["osm_ways"]) {
+		t.Errorf("ways written without a change\nbefore %q\nafter  %q", before["osm_ways"], after["osm_ways"])
+	}
+	for table, c := range changes {
 		if table == "osm_ways" {
 			continue
 		}
@@ -188,7 +200,7 @@ func (f updateFixture) update(t *testing.T, region string) map[string]rowChanges
 			}
 		}
 		if int64(kept) != c.unchanged || int64(len(after[table])-kept) != c.inserted || int64(len(before[table])-kept) != c.deleted {
-			t.Errorf("%s: counted %+v, but kept %d of %d rows and now has %d", table, *c, kept, len(before[table]), len(after[table]))
+			t.Errorf("%s: counted %+v, but kept %d of %d rows and now has %d", table, c, kept, len(before[table]), len(after[table]))
 		}
 	}
 	return changes
@@ -201,8 +213,8 @@ func checkChanges(t *testing.T, got map[string]rowChanges, table string, want ro
 	}
 }
 
-// Every table of the list takes the content of the file. The tables with a
-// region on the row, and the route owners, write only what differs.
+// Every table of the list takes the content of the file and writes only what
+// differs.
 func TestUpdateEveryTable(t *testing.T) {
 	f := newUpdateFixture(t)
 	for _, table := range fileTables() {
@@ -221,10 +233,7 @@ func TestUpdateEveryTable(t *testing.T) {
 		}
 		for _, table := range osmtables.All() {
 			want := rows
-			switch {
-			case table.Region == osmtables.ViaJunction || table.Owned == "osm_ways":
-				want = rowChanges{deleted: 3, inserted: 3}
-			case table.Region == osmtables.Junction:
+			if table.Region == osmtables.Junction {
 				want = links
 			}
 			if changes[table.Name] != want {
@@ -233,6 +242,10 @@ func TestUpdateEveryTable(t *testing.T) {
 		}
 	}
 	check("same file", rowChanges{unchanged: 3}, rowChanges{unchanged: 3})
+	if err := f.replaceAll(t, "sample"); err != nil {
+		t.Fatal(err)
+	}
+	check("after a full replacement", rowChanges{unchanged: 3}, rowChanges{unchanged: 3})
 	for _, table := range fileTables() {
 		if table.Name == "osm_route_members" {
 			f.exec(t, "UPDATE staging_sample.osm_route_members SET role='' WHERE route_osm_id=2")
@@ -277,6 +290,12 @@ func TestUpdateRowValues(t *testing.T) {
 		{"geometry", "osm_forests", "geom=ST_Translate(geom,0.0000001,0)", "ST_SnapToGrid(o.geom,0.000001)=ST_SnapToGrid(n.geom,0.000001)"},
 		{"order of points", "osm_forests", "geom=ST_Reverse(geom)", "ST_Equals(o.geom,n.geom)"},
 		{"kind of geometry", "osm_forests", "geom=ST_Multi(geom)", "ST_Equals(o.geom,n.geom)"},
+		{"way value", "osm_ways", "name='other'", ""},
+		{"way value to null", "osm_ways", "lanes=NULL", ""},
+		{"way null to empty text", "osm_ways", "ref=''", "coalesce(o.ref,'')=coalesce(n.ref,'')"},
+		{"digits in a tag of a way", "osm_ways", `tags='{"key":1.0}'`, "o.tags=n.tags"},
+		{"smallest step of a point", "osm_ways", "geom=ST_SetPoint(geom,1,ST_Point(1,2.0000000000000004,4326))", "ST_SnapToGrid(o.geom,0.000001)=ST_SnapToGrid(n.geom,0.000001)"},
+		{"order of points of a way", "osm_ways", "geom=ST_Reverse(geom)", "ST_Equals(o.geom,n.geom)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.reset(t)
@@ -288,6 +307,8 @@ func TestUpdateRowValues(t *testing.T) {
 				f.exec(t, "UPDATE "+file+" SET aerialway=NULL")
 			case "osm_routes":
 				f.exec(t, "UPDATE "+file+" SET distance=0")
+			case "osm_ways":
+				f.exec(t, "UPDATE "+file+" SET ref=NULL")
 			}
 			f.update(t, "sample")
 			f.exec(t, "UPDATE "+file+" SET "+tc.set+" WHERE osm_id=1")
@@ -360,7 +381,7 @@ func TestUpdateRepairedAreas(t *testing.T) {
 
 func TestUpdateColumnTypes(t *testing.T) {
 	f := newUpdateFixture(t)
-	for _, name := range []string{"osm_boundaries", "osm_forests", "osm_lifts", "osm_pistes"} {
+	for _, name := range []string{"osm_ways", "osm_boundaries", "osm_forests", "osm_lifts", "osm_pistes"} {
 		i := slices.IndexFunc(osmtables.All(), func(x osmtables.Table) bool { return x.Name == name })
 		f.fill(t, osmtables.All()[i], 1, 3)
 	}
@@ -370,12 +391,14 @@ func TestUpdateColumnTypes(t *testing.T) {
 	// The numbers are equal, only their types differ.
 	f.exec(t, "ALTER TABLE staging_sample.osm_boundaries ALTER admin_level TYPE smallint")
 	f.check(t, "(SELECT bool_and(o.admin_level=n.admin_level) FROM osm_boundaries o JOIN staging_sample.osm_boundaries n USING (osm_id))")
+	f.exec(t, "ALTER TABLE staging_sample.osm_ways ALTER lanes TYPE integer")
 	// A narrower form of the same type accepts the same values.
 	f.exec(t, "ALTER TABLE osm_forests ALTER geom TYPE geometry(MultiPolygon,4326)")
 	f.exec(t, "ALTER TABLE staging_sample.osm_forests ADD only_in_file text DEFAULT 'x'")
 	for range 2 {
 		changes := f.update(t, "sample")
 		checkChanges(t, changes, "osm_boundaries", rowChanges{deleted: 3, inserted: 3})
+		checkChanges(t, changes, "osm_ways", rowChanges{deleted: 3, inserted: 3})
 		checkChanges(t, changes, "osm_forests", rowChanges{unchanged: 3})
 	}
 
@@ -392,11 +415,13 @@ func TestUpdateColumnTypes(t *testing.T) {
 			t.Error("failed update changed rows")
 		}
 	}
-	f.exec(t, "ALTER TABLE osm_pistes ALTER lit DROP DEFAULT, ALTER lit TYPE integer USING lit::integer")
-	fails("42804")
-	f.exec(t, "TRUNCATE staging_sample.osm_pistes")
-	fails("42804")
-	f.exec(t, "ALTER TABLE osm_pistes ALTER lit TYPE boolean USING lit<>0")
+	for _, table := range []string{"osm_pistes", "osm_ways"} {
+		f.exec(t, "ALTER TABLE "+table+" ALTER lit DROP DEFAULT, ALTER lit TYPE integer USING lit::integer")
+		fails("42804")
+		f.exec(t, "TRUNCATE staging_sample."+table)
+		fails("42804")
+		f.exec(t, "ALTER TABLE "+table+" ALTER lit TYPE boolean USING lit<>0")
+	}
 	f.exec(t, "ALTER TABLE osm_boundaries ALTER protect_class TYPE varchar(20); UPDATE staging_sample.osm_boundaries SET protect_class=repeat('x',21)")
 	fails("22001")
 	f.exec(t, "TRUNCATE staging_sample.osm_boundaries")
@@ -427,7 +452,7 @@ func TestUpdateSharedState(t *testing.T) {
 	f.exec(t, "UPDATE staging_sample.osm_pois SET name='of a' WHERE osm_id=1")
 	changes := f.update(t, "a")
 	checkChanges(t, changes, "osm_pois", rowChanges{unchanged: 2, deleted: 1, inserted: 1})
-	checkChanges(t, changes, "osm_ways", rowChanges{overwritten: 3})
+	checkChanges(t, changes, "osm_ways", rowChanges{unchanged: 3})
 	checkChanges(t, changes, "osm_route_regions", rowChanges{unchanged: 3})
 	f.check(t, "(SELECT count(*)=3 FROM osm_pois WHERE source_region='b' AND name<>'of a') AND (SELECT count(*)=1 FROM osm_pois WHERE source_region IS NULL)")
 
@@ -481,13 +506,145 @@ func TestUpdateKeepsBoundaryIndex(t *testing.T) {
 	}
 }
 
+// Every kind of way in the file and in the table. The numbers of the ways say
+// which is which.
+func TestUpdateWays(t *testing.T) {
+	f := newUpdateFixture(t)
+	ways := osmtables.All()[0]
+	f.fill(t, ways, 1, 14)
+	f.update(t, "a")
+	f.exec(t, `
+		-- 1 is new. 3, 7 and 11 belong only to b, 6, 10 and 14 to both, 4, 8 and 12 to none.
+		DELETE FROM osm_ways WHERE osm_id=1;
+		DELETE FROM osm_way_regions WHERE osm_id IN (1,3,4,7,8,11,12);
+		INSERT INTO osm_way_regions SELECT unnest(ARRAY[3,6,7,10,11,14]), 'b';
+		UPDATE staging_sample.osm_ways SET name='new' WHERE osm_id IN (5,6,7,8);
+		DELETE FROM staging_sample.osm_ways WHERE osm_id IN (9,10,11,12);
+		UPDATE osm_ways SET length_m=NULL WHERE osm_id IN (13,14);
+		-- No file supplies this column.
+		UPDATE osm_ways SET forest_pct=7 WHERE osm_id BETWEEN 5 AND 12`)
+	const places = "SELECT osm_id || ' ' || ctid || '/' || xmin FROM osm_ways WHERE osm_id IN (2,3,4,10,11,12) ORDER BY osm_id"
+	changes := f.update(t, "a")
+	checkChanges(t, changes, "osm_ways", rowChanges{unchanged: 3, deleted: 3, inserted: 3, overwritten: 4})
+	checkChanges(t, changes, "osm_way_regions", rowChanges{unchanged: 5, deleted: 2, inserted: 5})
+
+	// Once more from the same state, for the place of each row.
+	f.copyTables(t, false)
+	before := f.texts(t, places)
+	if _, err := updateRegion(t.Context(), f.publisher, "a", "staging_sample", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.texts(t, places); len(after) != 6 || !slices.Equal(after, before) {
+		t.Errorf("ways written without a change\nbefore %q\nafter  %q", before, after)
+	}
+	f.check(t, `(SELECT array_agg(osm_id ORDER BY osm_id)=ARRAY[1,2,3,4,5,6,7,8,10,11,12,13,14]::bigint[]
+		AND bool_and(length_m IS NOT NULL) AND bool_and((name='new')=(osm_id BETWEEN 5 AND 8))
+		AND bool_and((forest_pct IS NOT NULL)=(osm_id IN (6,7,8,10,11,12))) FROM osm_ways)`)
+	f.check(t, `(SELECT array_agg(osm_id ORDER BY osm_id)=ARRAY[1,2,3,4,5,6,7,8,13,14]::bigint[] FROM osm_way_regions WHERE region_id='a')
+		AND (SELECT array_agg(osm_id ORDER BY osm_id)=ARRAY[3,6,7,10,11,14]::bigint[] FROM osm_way_regions WHERE region_id='b')`)
+	// Unlike a full replacement, an unchanged way keeps such a column.
+	f.exec(t, "UPDATE osm_ways SET forest_pct=NULL")
+	changes = f.update(t, "a")
+	checkChanges(t, changes, "osm_ways", rowChanges{unchanged: 10})
+	checkChanges(t, changes, "osm_way_regions", rowChanges{unchanged: 10})
+}
+
+// A way with several rows in the file is compared by the row that is written.
+func TestUpdateRepeatedWays(t *testing.T) {
+	f := newUpdateFixture(t)
+	add := func(values string) {
+		f.exec(t, `INSERT INTO staging_sample.osm_ways(osm_id,name,highway,geom)
+			SELECT id,name,highway,ST_GeomFromText('LINESTRING(1 1,1 2)',4326) FROM (VALUES `+values+`) v(id,name,highway)`)
+	}
+	remove := func(name string) { f.exec(t, "DELETE FROM staging_sample.osm_ways WHERE name='"+name+"'") }
+	same, one := rowChanges{unchanged: 2}, rowChanges{unchanged: 1, deleted: 1, inserted: 1}
+	for _, tc := range []struct {
+		name   string
+		change func()
+		want   rowChanges
+		names  string
+	}{
+		{"none", func() {}, same, "last,boat"},
+		{"rows not taken change", func() {
+			remove("first")
+			remove("last")
+			remove("road")
+			add("(1,'other','path'),(1,'last','track'),(2,'other','track')")
+		}, same, "last,boat"},
+		{"copy of the row taken", func() { add("(1,'last','track'),(2,'boat','ferry')") }, same, "last,boat"},
+		{"another row read last", func() { add("(1,'later','track')") }, one, "later,boat"},
+		{"row read last gone", func() { remove("last") }, one, "first,boat"},
+		{"ferry gone", func() { remove("boat") }, one, "last,road"},
+		{"ferry instead of the row read last", func() { add("(1,'ship','ferry'),(1,'later','track')") }, one, "ship,boat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.reset(t)
+			add("(1,'first','path'),(1,'last','track'),(2,'boat','ferry'),(2,'road','track')")
+			f.update(t, "sample")
+			tc.change()
+			checkChanges(t, f.update(t, "sample"), "osm_ways", tc.want)
+			f.check(t, "(SELECT string_agg(name,',' ORDER BY osm_id)='"+tc.names+"' FROM osm_ways)")
+		})
+	}
+}
+
+// Two regions share ways. The last import decides the content, and a way
+// stays until no region has it.
+func TestUpdateSharedWays(t *testing.T) {
+	f := newUpdateFixture(t)
+	ways := osmtables.All()[0]
+	f.fill(t, ways, 1, 2)
+	step := func(region string, way, links rowChanges) {
+		t.Helper()
+		changes := f.update(t, region)
+		checkChanges(t, changes, "osm_ways", way)
+		checkChanges(t, changes, "osm_way_regions", links)
+	}
+	kept, added := rowChanges{unchanged: 2}, rowChanges{inserted: 2}
+	step("a", added, added)
+	step("b", kept, added)
+	step("a", kept, kept)
+	for _, region := range []string{"a", "b", "a", "b"} {
+		f.exec(t, "UPDATE staging_sample.osm_ways SET name='of "+region+"'")
+		step(region, rowChanges{overwritten: 2}, kept)
+		step(region, kept, kept)
+	}
+	if err := f.ClearRegionData(t.Context(), "b", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t, "(SELECT count(*)=2 AND bool_and(name='of b') FROM osm_ways)")
+	f.exec(t, "UPDATE staging_sample.osm_ways SET name='of a'")
+	step("a", rowChanges{deleted: 2, inserted: 2}, kept)
+
+	step("b", kept, added)
+	f.exec(t, "DELETE FROM staging_sample.osm_ways WHERE osm_id=1")
+	step("a", rowChanges{unchanged: 1}, rowChanges{unchanged: 1, deleted: 1})
+	f.check(t, "EXISTS(SELECT FROM osm_ways WHERE osm_id=1)")
+	step("b", rowChanges{unchanged: 1, deleted: 1}, rowChanges{unchanged: 1, deleted: 1})
+	f.check(t, "NOT EXISTS(SELECT FROM osm_ways WHERE osm_id=1)")
+}
+
+// An unchanged way without a route keeps empty flags. A full replacement
+// would enter the default of the column.
+func TestUpdateKeepsEmptyRouteFlags(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.fill(t, osmtables.All()[0], 1, 2)
+	f.update(t, "sample")
+	f.exec(t, "UPDATE osm_ways SET is_cycleroute=NULL, is_hikeroute=NULL; UPDATE staging_sample.osm_ways SET name='new' WHERE osm_id=2")
+	if _, err := updateRegion(t.Context(), f.publisher, "sample", "staging_sample", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t, "(SELECT bool_and((is_cycleroute IS NULL)=(osm_id=1) AND (is_hikeroute IS NULL)=(osm_id=1)) FROM osm_ways)")
+}
+
 // during starts an update of the region and calls meanwhile once every table
-// is compared and nothing is written yet.
+// is compared and nothing is written yet. It changes every way of the file.
 func (f updateFixture) during(t *testing.T, job string, meanwhile func(ctx context.Context, release, cancel func())) (*regionUpdate, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	// The first write removes ways.
+	// The first write removes changed ways.
+	f.exec(t, "UPDATE staging_sample.osm_ways SET ref='during'")
 	blocker, err := f.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -562,11 +719,24 @@ func TestUpdateConcurrentWriter(t *testing.T) {
 
 // Ways are found by their number, not by their place.
 func TestUpdateConcurrentRouteFlag(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) { checkConcurrentRouteFlag(t, shared) })
+	}
+}
+
+func checkConcurrentRouteFlag(t *testing.T, shared bool) {
 	f := newUpdateFixture(t)
+	want := rowChanges{unchanged: 2, deleted: 1, inserted: 1}
+	if shared {
+		want = rowChanges{unchanged: 2, overwritten: 1}
+	}
 	for _, table := range fileTables() {
 		f.fill(t, table, 1, 3)
 	}
 	f.update(t, "sample")
+	if shared {
+		f.exec(t, "INSERT INTO osm_way_regions SELECT osm_id, 'other' FROM osm_ways")
+	}
 	f.exec(t, "UPDATE staging_sample.osm_ways SET name='new' WHERE osm_id=2")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -581,8 +751,8 @@ func TestUpdateConcurrentRouteFlag(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		u, err := updateRegion(ctx, f.publisher, "sample", "staging_sample", "", nil)
-		if err == nil && !u.compare {
-			err = errNotCompared
+		if got := *u.count("osm_ways"); err == nil && (!u.compare || got != want) {
+			err = fmt.Errorf("compared=%t %+v, want %+v", u.compare, got, want)
 		}
 		done <- err
 	}()
@@ -714,13 +884,34 @@ func (f updateFixture) damagePage(t *testing.T, table string) {
 // The comparison reads every stored value, a plain replacement does not.
 func TestUpdateReplacesDamagedValue(t *testing.T) {
 	f := newUpdateFixture(t)
-	f.fill(t, osmtables.All()[1], 1, 3)
-	f.exec(t, `UPDATE staging_sample.osm_pois SET tags=(SELECT jsonb_object_agg(i,md5(i::text)) FROM generate_series(1,2000) i) WHERE osm_id=1`)
+	for _, tc := range []struct {
+		name, table, counts string
+		shared              bool
+	}{
+		{"region on the row", "osm_pois", "deleted=3 inserted=3 overwritten=0", false},
+		{"own way", "osm_ways", "deleted=3 inserted=3 overwritten=0", false},
+		{"shared way", "osm_ways", "deleted=0 inserted=0 overwritten=3", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.reset(t)
+			f.checkDamagedValue(t, tc.table, tc.counts, tc.shared)
+		})
+	}
+}
+
+func (f updateFixture) checkDamagedValue(t *testing.T, name, counts string, shared bool) {
+	t.Helper()
+	i := slices.IndexFunc(osmtables.All(), func(x osmtables.Table) bool { return x.Name == name })
+	f.fill(t, osmtables.All()[i], 1, 3)
+	f.exec(t, `UPDATE staging_sample.`+name+` SET tags=(SELECT jsonb_object_agg(i,md5(i::text)) FROM generate_series(1,2000) i) WHERE osm_id=1`)
 	f.update(t, "sample")
+	if shared {
+		f.exec(t, "INSERT INTO osm_way_regions SELECT osm_id, 'other' FROM osm_ways")
+	}
 	want := f.content(t)
-	f.damageValue(t, "osm_pois")
+	f.damageValue(t, name)
 	var pg *pgconn.PgError
-	if _, err := f.Pool.Exec(t.Context(), "SELECT md5(tags::text) FROM osm_pois"); !errors.As(err, &pg) || pg.Code != "XX001" {
+	if _, err := f.Pool.Exec(t.Context(), "SELECT md5(tags::text) FROM "+name); !errors.As(err, &pg) || pg.Code != "XX001" {
 		t.Fatalf("value still readable: %v", err)
 	}
 	logged := captureLog(t)
@@ -729,7 +920,7 @@ func TestUpdateReplacesDamagedValue(t *testing.T) {
 		t.Fatalf("%+v %v", u, err)
 	}
 	compareContent(t, f.content(t), want)
-	if line := "table=osm_pois unchanged=0 deleted=3 inserted=3 overwritten=0 repeated_without_comparison=true"; !strings.Contains(logged.String(), line) {
+	if line := "table=" + name + " unchanged=0 " + counts + " repeated_without_comparison=true"; !strings.Contains(logged.String(), line) {
 		t.Errorf("no line %q in\n%s", line, logged)
 	}
 }
@@ -737,13 +928,19 @@ func TestUpdateReplacesDamagedValue(t *testing.T) {
 // A page that also stops the plain replacement leads to the repair of the
 // table, and the attempt after it compares again.
 func TestUpdateRepairsDamagedPage(t *testing.T) {
+	for _, name := range []string{"osm_pois", "osm_ways"} {
+		t.Run(name, func(t *testing.T) { checkDamagedPage(t, name) })
+	}
+}
+
+func checkDamagedPage(t *testing.T, name string) {
 	f := newUpdateFixture(t)
 	for _, table := range fileTables() {
 		f.fill(t, table, 1, 3)
 	}
 	f.update(t, "sample")
 	want, before := f.content(t), f.places(t, "sample")["osm_forests"]
-	f.damagePage(t, "osm_pois")
+	f.damagePage(t, name)
 	if err := f.replaceAll(t, "sample"); !isCorruptionError(err) {
 		t.Fatalf("page still readable: %v", err)
 	}
@@ -887,11 +1084,7 @@ func TestUpdateLog(t *testing.T) {
 		}
 	}
 	for _, table := range osmtables.All() {
-		counts := "unchanged=3 deleted=0 inserted=0"
-		if table.Region == osmtables.ViaJunction || table.Owned == "osm_ways" {
-			counts = "unchanged=0 deleted=3 inserted=3"
-		}
-		if line := "region=sample table=" + table.Name + " " + counts + " overwritten=0 repeated_without_comparison=false"; strings.Count(logged.String(), line) != 1 {
+		if line := "region=sample table=" + table.Name + " unchanged=3 deleted=0 inserted=0 overwritten=0 repeated_without_comparison=false"; strings.Count(logged.String(), line) != 1 {
 			t.Errorf("no line %q in\n%s", line, logged)
 		}
 	}
