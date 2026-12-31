@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // Policy binds one resolved backend/model to its shared capability and quota
@@ -105,7 +107,7 @@ func (c *inference) confirm() {
 func (c *inference) retryHTTP(resp *http.Response) (bool, error) {
 	status := resp.StatusCode
 	header := resp.Header.Get("Retry-After")
-	hint, _ := parseRetryAfterHeader(header)
+	hint, _ := outbound.RetryAfter(header, time.Now())
 	received := time.Now()
 	if status == http.StatusTooManyRequests {
 		// The body may stall or never arrive. Protect other callers now.
@@ -211,7 +213,7 @@ func (c *inference) open(stream bool) (*http.Response, error) {
 func (c *inference) providerFailure(detail *ChatError, header string) error {
 	err := NewUpstreamStreamError(c.endpoint, detail)
 	if e, ok := errors.AsType[*UpstreamStreamError](err); ok {
-		e.RetryAfter, _ = parseRetryAfterHeader(header)
+		e.RetryAfter, _ = outbound.RetryAfter(header, time.Now())
 	}
 	c.recordLimit(Limit(err))
 	return err

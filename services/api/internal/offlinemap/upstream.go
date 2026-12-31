@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const (
@@ -401,7 +402,8 @@ func (u *Upstream) once(ctx context.Context, method, build string, rng *[2]int64
 		// planet. Not retried.
 		return nil, fmt.Errorf("%w: range requests not honoured", ErrUpstreamUnavailable)
 	}
-	return nil, &statusError{status: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), u.now())}
+	wait, _ := outbound.RetryAfter(resp.Header.Get("Retry-After"), u.now())
+	return nil, &statusError{status: resp.StatusCode, retryAfter: wait}
 }
 
 // drainClose reads a little of an unwanted body so the connection can be
@@ -409,25 +411,6 @@ func (u *Upstream) once(ctx context.Context, method, build string, rng *[2]int64
 func drainClose(body io.ReadCloser) {
 	_, _ = io.CopyN(io.Discard, body, 4<<10)
 	_ = body.Close()
-}
-
-func parseRetryAfter(v string, now time.Time) time.Duration {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0
-	}
-	if s, err := strconv.Atoi(v); err == nil {
-		if s < 0 {
-			return 0
-		}
-		return time.Duration(s) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		if d := t.Sub(now); d > 0 {
-			return d
-		}
-	}
-	return 0
 }
 
 // remoteFile is one upstream build as a source backend. Every response must

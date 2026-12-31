@@ -556,19 +556,7 @@ func TestUpstreamOpenSchemaAndErrors(t *testing.T) {
 	}
 }
 
-func TestParseRetryAfterAndContentRange(t *testing.T) {
-	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	if d := parseRetryAfter("12", now); d != 12*time.Second {
-		t.Fatal(d)
-	}
-	if d := parseRetryAfter(now.Add(90*time.Second).Format(http.TimeFormat), now); d != 90*time.Second {
-		t.Fatal(d)
-	}
-	for _, v := range []string{"", "-3", "soon"} {
-		if d := parseRetryAfter(v, now); d != 0 {
-			t.Fatal(v, d)
-		}
-	}
+func TestParseContentRange(t *testing.T) {
 	if s, e, tot, ok := parseContentRange("bytes 10-19/100"); !ok || s != 10 || e != 19 || tot != 100 {
 		t.Fatal(s, e, tot, ok)
 	}

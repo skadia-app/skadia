@@ -6,11 +6,10 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const (
@@ -79,36 +78,11 @@ func isRetryableTransportError(ctx context.Context, err error) bool {
 	return true
 }
 
-func parseRetryAfterHeader(header string) (time.Duration, bool) {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return 0, false
-	}
-	if strings.Trim(header, "0123456789") == "" {
-		seconds, err := strconv.ParseUint(header, 10, 64)
-		if err != nil || seconds > 86400 {
-			// A valid long delay must never wrap around into a short retry.
-			return 24 * time.Hour, true
-		}
-		if seconds == 0 {
-			return 0, false
-		}
-		return time.Duration(seconds) * time.Second, true
-	}
-	if at, err := http.ParseTime(header); err == nil {
-		if delay := time.Until(at); delay > 0 {
-			delay = min(delay, 24*time.Hour)
-			return (delay + time.Second - 1) / time.Second * time.Second, true
-		}
-	}
-	return 0, false
-}
-
 // computeRetryDelay returns (delay, shouldRetry). If Retry-After exceeds
 // MaxRetryAfter, shouldRetry is false so callers abort immediately instead of
 // firing a doomed premature retry or hanging past the budget.
 func (c retryConfig) computeDelay(attempt int, retryAfterHeader string) (time.Duration, bool) {
-	if headerDelay, ok := parseRetryAfterHeader(retryAfterHeader); ok {
+	if headerDelay, ok := outbound.RetryAfter(retryAfterHeader, time.Now()); ok {
 		if headerDelay > min(c.MaxRetryAfter, defaultMaxRetryAfter) {
 			return 0, false
 		}
