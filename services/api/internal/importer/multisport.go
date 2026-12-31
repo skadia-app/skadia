@@ -274,6 +274,9 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 	}
 	m.result = &MultisportResult{Status: "skipped"}
 	if m.parent == nil {
+		if err := m.checkNewParent(ctx); err != nil {
+			return err
+		}
 		if err := m.service.DB.InsertMultisportParent(ctx, m.key); err == nil {
 			m.parent = m.key
 			m.result.ParentCreated = true
@@ -293,6 +296,22 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 		}
 	}
 	m.result.ParentID = m.parent.ID
+	return nil
+}
+
+// ErrLegsKept means that the account deleted a multisport activity but kept its
+// legs as activities of their own. A new one could not take them back.
+var ErrLegsKept = errors.New("the legs of this recording are activities of their own")
+
+// checkNewParent returns an error if the recording must not get a new parent.
+func (m *multisportImport) checkNewParent(ctx context.Context) error {
+	for i := range m.sessions {
+		if leg, err := m.service.DB.CheckDuplicate(ctx, m.userID, MultisportSessionHash(m.fileHash, i)); err != nil {
+			return fmt.Errorf("find multisport legs: %w", err)
+		} else if leg != nil {
+			return ErrLegsKept
+		}
+	}
 	return nil
 }
 
