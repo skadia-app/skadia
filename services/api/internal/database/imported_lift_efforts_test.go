@@ -107,7 +107,7 @@ func TestRecalculateActivityLiftsKeepsDrawnLiftEfforts(t *testing.T) {
 	if got := fx.effortCount(t); got != 1 {
 		t.Fatalf("effort count of the imported lift = %d, want 1", got)
 	}
-	if err := db.RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID, nil); err != nil {
+	if err := db.RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID); err != nil {
 		t.Fatalf("RecalculateActivityLifts: %v", err)
 	}
 	if got := fx.effortCount(t); got != 0 {
@@ -155,7 +155,7 @@ func TestRecalculateActivityLiftsLocksTheActivityFirst(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- (&database.DB{Pool: fx.pool}).RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID, nil)
+		done <- (&database.DB{Pool: fx.pool}).RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID)
 	}()
 	deadline := time.After(30 * time.Second)
 	for waiting := false; !waiting; {
@@ -208,7 +208,7 @@ func TestRecalculateActivityLiftsWaitsForEffortReplacement(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- (&database.DB{Pool: fx.pool}).RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID, nil)
+		done <- (&database.DB{Pool: fx.pool}).RecalculateActivityLifts(t.Context(), fx.userID, fx.activityID)
 	}()
 	deadline := time.After(30 * time.Second)
 	for waiting := false; !waiting; {

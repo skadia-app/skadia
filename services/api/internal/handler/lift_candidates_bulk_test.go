@@ -20,12 +20,8 @@ package handler
 // Test isolation: every test uses testdb.RequireSafeDSN(t) via fusionTestPool,
 // so each parallel worktree runs against its own skadia_test_<slug> database.
 //
-// Recalculate-test scope (Option A, user-confirmed 2026-05-08): this file's
-// recalculate-all test verifies the reset-state semantics (DELETEs,
-// acknowledged_at clearing, lift_count = 0) but NOT the re-detection output —
-// re-enrichment of an empty test stream is a no-op (stream_enrich.go:139
-// short-circuits on len(stream) == 0). End-to-end detection coverage is
-// in Phase 8 smoke against real activity streams.
+// The recalculate-all tests with a detection are in lift_decisions_test.go: the
+// activities of this file have no recording to detect lifts in.
 
 import (
 	"context"
@@ -554,70 +550,10 @@ func TestRestoreLiftCandidate_NonRejectedReturns404(t *testing.T) {
 
 // ----- Recalculate-All ---------------------------------------------------
 
-// TestRecalculateAllLifts_ResetsState: 3 mixed-state heuristic candidates
-// (open, confirmed, rejected) + 1 OSM-confirmed → POST recalculate-all →
-// all rows DELETE'd, lifts_acknowledged_at = NULL, lift_count = 0.
-//
-// Re-detection output is NOT asserted — see file-level comment.
-func TestRecalculateAllLifts_ResetsState(t *testing.T) {
-	h, db := liftCandidatesHandlerSetup(t)
-	userID := insertTestUser(t, db.Pool)
-	activityID := insertMinimalActivity(t, db, userID)
-
-	// Pre-set acknowledged_at so we can prove the endpoint clears it.
-	if _, err := db.Pool.Exec(context.Background(),
-		`UPDATE activities SET lifts_acknowledged_at = NOW() WHERE id = $1`,
-		activityID,
-	); err != nil {
-		t.Fatalf("pre-set acknowledged_at: %v", err)
-	}
-
-	now := time.Now().UTC().Truncate(time.Second)
-	openID := insertHeuristicUnconfirmed(t, db, activityID, now)
-
-	confirmedID := insertHeuristicUnconfirmed(t, db, activityID, now.Add(10*time.Minute))
-	if _, err := db.Pool.Exec(context.Background(),
-		`UPDATE activity_lift_candidates SET confirmed = true WHERE id = $1`,
-		confirmedID,
-	); err != nil {
-		t.Fatalf("set confirmed: %v", err)
-	}
-
-	rejectedID := insertHeuristicUnconfirmed(t, db, activityID, now.Add(20*time.Minute))
-	setRejected(t, db, rejectedID)
-
-	osmID := insertOSMConfirmed(t, db, activityID, now.Add(30*time.Minute), nil)
-
-	// Set lift_count to a non-zero value so we can prove the endpoint clears it.
-	if _, err := db.Pool.Exec(context.Background(),
-		`UPDATE activities SET lift_count = 99 WHERE id = $1`, activityID,
-	); err != nil {
-		t.Fatalf("pre-set lift_count: %v", err)
-	}
-
-	rec := callBulkLifts(t, h, userID, activityID, "recalculate-all")
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("recalculate-all status=%d, want 204; body=%s", rec.Code, rec.Body.String())
-	}
-
-	// All 4 rows must be gone (Hard-Reset includes the rejected row).
-	for _, id := range []string{openID, confirmedID, rejectedID, osmID} {
-		if candidateExists(t, db, id) {
-			t.Errorf("candidate %s still present after recalculate-all", id)
-		}
-	}
-
-	if got := liftAcknowledgedAt(t, db, activityID); got != nil {
-		t.Errorf("lifts_acknowledged_at = %v after recalculate-all, want nil", got)
-	}
-	if got := liftCount(t, db, activityID); got != 0 {
-		t.Errorf("lift_count = %d after recalculate-all, want 0", got)
-	}
-}
-
 // TestRecalculateAllLifts_DeletesCoupledSegmentEfforts: an OSM candidate
 // whose segment_effort_id points at a lift segment_effort row → recalculate
-// must DELETE both the candidate AND the coupled segment_effort.
+// with the detection switched off for the activity must DELETE both the
+// candidate AND the coupled segment_effort.
 func TestRecalculateAllLifts_DeletesCoupledSegmentEfforts(t *testing.T) {
 	h, db := liftCandidatesHandlerSetup(t)
 	userID := insertTestUser(t, db.Pool)
@@ -627,6 +563,9 @@ func TestRecalculateAllLifts_DeletesCoupledSegmentEfforts(t *testing.T) {
 	effortID := insertLiftSegmentEffort(t, db, userID, activityID, now)
 	candID := insertOSMConfirmed(t, db, activityID, now, &effortID)
 
+	if _, err := db.SetLiftDetectionOverride(context.Background(), userID, activityID, new(false), new(false)); err != nil {
+		t.Fatalf("SetLiftDetectionOverride: %v", err)
+	}
 	rec := callBulkLifts(t, h, userID, activityID, "recalculate-all")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("recalculate-all status=%d, want 204; body=%s", rec.Code, rec.Body.String())
@@ -787,21 +726,8 @@ func TestRecalculateAllLifts_Returns204Quickly(t *testing.T) {
 		t.Fatalf("recalculate-all status=%d, want 204; body=%s", rec.Code, rec.Body.String())
 	}
 	// The handler must respond within 5 s on any reasonable test machine.
-	// (Real budget: the DB reset is synchronous; only the re-enrichment goroutine
-	// is detached. For a minimal activity the reset completes in milliseconds.)
 	if elapsed > 5*time.Second {
 		t.Errorf("handler took %v — async dispatch likely not working", elapsed)
-	}
-
-	// DB reset must still be synchronous: all candidates are gone before 204 is sent.
-	var count int
-	if err := db.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM activity_lift_candidates WHERE activity_id = $1`, activityID,
-	).Scan(&count); err != nil {
-		t.Fatalf("count candidates: %v", err)
-	}
-	if count != 0 {
-		t.Errorf("candidates count = %d after recalculate-all (want 0 — reset must be synchronous)", count)
 	}
 }
 

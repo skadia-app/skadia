@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -112,16 +113,40 @@ func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter
 	return result, rows.Err()
 }
 
-// lockActivityOfLiftTx locks the activity of a lift candidate of the user, or
-// returns pgx.ErrNoRows. Every change of lifts locks in the same order, so that
-// two of them cannot block each other: the activity, the efforts
-// (LockImportedLiftEffortsTx) where it replaces them, then the candidates.
+// ErrLiftDetectionRunning refuses a decision about lifts that a detection the
+// user has asked for is about to discard.
+var ErrLiftDetectionRunning = errors.New("the lifts of the activity are being detected again")
+
+// refuseDuringLiftDetectionTx returns ErrLiftDetectionRunning while such a
+// detection of the activity runs. The caller has locked the activity. The
+// detection takes the same lock before it discards the decisions, and its job
+// exists before that, so no decision gets lost in between.
+func refuseDuringLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	running, _, err := runningLiftRecomputeJob(ctx, tx, userID, activityID)
+	if err != nil {
+		return fmt.Errorf("check for a running lift detection: %w", err)
+	}
+	if running {
+		return ErrLiftDetectionRunning
+	}
+	return nil
+}
+
+// lockActivityOfLiftTx locks the activity of a lift candidate of the user for a
+// decision about the lift. It returns pgx.ErrNoRows without such a candidate and
+// ErrLiftDetectionRunning if the decision would be discarded. Every change of
+// lifts locks in the same order, so that two of them cannot block each other: the
+// activity, the efforts (LockImportedLiftEffortsTx) where it replaces them, then
+// the candidates.
 func lockActivityOfLiftTx(ctx context.Context, tx pgx.Tx, userID, candidateID string) error {
-	var one int
-	return tx.QueryRow(ctx, `
-		SELECT 1 FROM activities a
+	var activityID string
+	if err := tx.QueryRow(ctx, `
+		SELECT a.id::text FROM activities a
 		WHERE a.id = (SELECT activity_id FROM activity_lift_candidates WHERE id = $1) AND a.user_id = $2
-		FOR NO KEY UPDATE`, candidateID, userID).Scan(&one)
+		FOR NO KEY UPDATE`, candidateID, userID).Scan(&activityID); err != nil {
+		return err
+	}
+	return refuseDuringLiftDetectionTx(ctx, tx, userID, activityID)
 }
 
 // ConfirmLiftCandidate flips a candidate's confirmed flag and recomputes the
