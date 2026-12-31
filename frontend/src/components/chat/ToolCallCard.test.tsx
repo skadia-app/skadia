@@ -68,6 +68,33 @@ describe('ToolCallCard', () => {
   )
 
   it.each(Object.entries({ de, en, es, fr, it: itLocale }))(
+    'shows a change with an unproven outcome neither as failed nor as declined in %s',
+    async (language, locale) => {
+      const previous = i18n.language
+      const { status, reason } = locale.chatPage.toolCard
+      try {
+        await i18n.changeLanguage(language)
+        const card = render(
+          <ToolCallCard
+            call={{ call_index: 1, tool: 'bulk_tag_activities', outcome: 'unknown', reason_code: 'outcome_unknown' }}
+            active={false}
+            waiting={false}
+          />,
+        )
+        const toggle = screen.getByRole('button')
+        expect(toggle).toHaveTextContent(status.unknown)
+        expect(toggle).not.toHaveTextContent(status.declined)
+        expect(toggle).not.toHaveTextContent(status.failed)
+        fireEvent.click(toggle)
+        expect(screen.getByText(reason.outcome_unknown)).toBeInTheDocument()
+        card.unmount()
+      } finally {
+        await i18n.changeLanguage(previous)
+      }
+    },
+  )
+
+  it.each(Object.entries({ de, en, es, fr, it: itLocale }))(
     'tells a simulated rule from a condition check in %s',
     async (language, locale) => {
       const previous = i18n.language

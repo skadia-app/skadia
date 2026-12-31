@@ -11436,6 +11436,7 @@
         "invalid_input": "Die Angaben für das Tool sind ungültig oder fehlen.",
         "route_preview_gone": "Die Routenvorschau ist nicht mehr verfügbar. Vielleicht ist die Route schon gespeichert.",
         "call_conflict": "Die Aufrufkennung war bereits vergeben.",
+        "outcome_unknown": "Ob die Änderung gespeichert wurde, ist unklar. Prüfe es, bevor du sie erneut anforderst.",
         "timeout": "Das Zeitlimit wurde erreicht.",
         "cancelled": "Der Vorgang wurde abgebrochen.",
         "declined": "Du hast den Vorgang abgelehnt.",

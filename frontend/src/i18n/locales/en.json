@@ -11436,6 +11436,7 @@
         "invalid_input": "The tool arguments are missing or invalid.",
         "route_preview_gone": "The route preview is no longer available. The route may already be saved.",
         "call_conflict": "The call ID was already in use.",
+        "outcome_unknown": "It is unclear whether the change was saved. Check before asking for it again.",
         "timeout": "The time limit was reached.",
         "cancelled": "The operation was cancelled.",
         "declined": "You declined the operation.",

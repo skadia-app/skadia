@@ -11436,6 +11436,7 @@
         "invalid_input": "Faltan parámetros de la herramienta o no son válidos.",
         "route_preview_gone": "La vista previa de la ruta ya no está disponible. Es posible que la ruta ya esté guardada.",
         "call_conflict": "El identificador de la llamada ya estaba en uso.",
+        "outcome_unknown": "No está claro si el cambio se ha guardado. Compruébalo antes de volver a pedirlo.",
         "timeout": "Se ha agotado el tiempo.",
         "cancelled": "La operación se ha cancelado.",
         "declined": "Has rechazado la operación.",

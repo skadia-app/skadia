@@ -11436,6 +11436,7 @@
         "invalid_input": "I parametri dello strumento mancano o non sono validi.",
         "route_preview_gone": "L’anteprima del percorso non è più disponibile. Il percorso potrebbe essere già salvato.",
         "call_conflict": "L’identificativo della chiamata era già in uso.",
+        "outcome_unknown": "Non è chiaro se la modifica sia stata salvata. Controlla prima di richiederla di nuovo.",
         "timeout": "Il tempo a disposizione è scaduto.",
         "cancelled": "L’operazione è stata annullata.",
         "declined": "Hai rifiutato l’operazione.",

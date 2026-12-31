@@ -11436,6 +11436,7 @@
         "invalid_input": "Les paramètres de l’outil sont absents ou incorrects.",
         "route_preview_gone": "L’aperçu de l’itinéraire n’est plus disponible. L’itinéraire est peut-être déjà enregistré.",
         "call_conflict": "L’identifiant de l’appel était déjà utilisé.",
+        "outcome_unknown": "On ignore si la modification a été enregistrée. Vérifie avant de la redemander.",
         "timeout": "Le délai est dépassé.",
         "cancelled": "L’opération a été annulée.",
         "declined": "Tu as refusé l’opération.",
