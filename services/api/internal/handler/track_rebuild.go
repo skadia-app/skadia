@@ -64,7 +64,7 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 // rebuildLifts detects the lifts again and checks the totals against them.
 func (r *activityRecompute) rebuildLifts(ctx context.Context, act *model.Activity) error {
 	// The lifts outside the shown part are gone, whether or not a detection follows.
-	if err := r.h.DB.RecomputeLiftStats(ctx, r.userID, r.activityID); err != nil {
+	if err := r.h.DB.RecomputeLiftStats(ctx, r.userID, r.activityID, database.WithDerivedFollows()); err != nil {
 		return err
 	}
 	settings, err := r.h.DB.GetEnrichmentSettings(ctx, r.userID)

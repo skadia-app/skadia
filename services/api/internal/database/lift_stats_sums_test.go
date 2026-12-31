@@ -239,6 +239,19 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 			}
 		})
 	}
+
+	// The best efforts leave out the same rides that the totals count.
+	info, err := db.GetBestEffortActivityInfo(ctx, fx.activityID)
+	if err != nil || info == nil {
+		t.Fatalf("GetBestEffortActivityInfo: %v, %v", info, err)
+	}
+	var seconds float64
+	for _, ride := range info.Lifts {
+		seconds += ride.End.Sub(ride.Start).Seconds()
+	}
+	if len(info.Lifts) != 9 || seconds != 1320 {
+		t.Errorf("best efforts leave out %d rides of %.0f s, want 9 rides of 1320 s", len(info.Lifts), seconds)
+	}
 }
 
 // Stale totals become zeros when no ride counts: without any rides, and with

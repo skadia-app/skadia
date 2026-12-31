@@ -362,7 +362,7 @@ const (
 var effortReaders = map[string]effortReaderClass{
 	"internal/database/segment_effort_counting.go:segmentEffortsSQL":                   effortsOfOthers,
 	"internal/database/target_overlay_observations.go:observedEffortSQL":               effortsOfOthers,
-	"internal/database/lift_stats_db.go:liftStatsUpdateSQL":                            effortsOwn,
+	"internal/database/lift_stats_db.go:countedSnappedLiftsSQL":                        effortsOwn,
 	"internal/database/rule_input_batch.go:getRuleSegmentEfforts":                      effortsOwn,
 	"internal/database/rule_preview.go:LegacyRuleEfforts":                              effortsOwn,
 	"internal/database/segment_effort_counting.go:CountedEffortsOfUserSQL":             effortsOwn,

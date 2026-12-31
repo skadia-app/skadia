@@ -241,9 +241,9 @@ type StreamEnrichmentSettings struct {
 
 	// DerivedFollows: the caller recomputes every result derived from the
 	// effective stream right after the enrichment (the importer's
-	// post-processing), so the totals re-evaluation after lift detection
-	// does not enqueue the stream-only recompute
-	// (database.TotalsOptions.DerivedFollows).
+	// post-processing), so neither the lift detection nor the totals
+	// re-evaluation after it enqueues the stream-only recompute
+	// (database.WithDerivedFollows, database.TotalsOptions.DerivedFollows).
 	DerivedFollows bool
 
 	// Bulk marks a run over many activities (a batch job or CLI): the
@@ -263,6 +263,8 @@ func (s StreamEnrichmentSettings) liftRun() liftRun {
 		forceDisableOSMSnap: s.ForceDisableOSMSnap,
 		replace:             s.ReplaceLifts,
 		segments:            s.Segments,
+		derivedFollows:      s.DerivedFollows,
+		bulk:                s.Bulk,
 	}
 }
 

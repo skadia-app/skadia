@@ -679,12 +679,11 @@ func (db *DB) DeleteBestEffortExclusion(ctx context.Context, userID, activityID,
 	})
 }
 
-// GetBestEffortRecalcActivities returns all activities of a user that best
-// efforts are computed for, with full ActivityInfo, in chronological order. It
-// is GetBestEffortActivityInfo for all activities in a single query.
-func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
-	rows, err := db.bestEffortExecutor(ctx).Query(ctx,
-		`SELECT
+// bestEffortActivityInfoSQL returns the query for the ActivityInfo of the
+// activities "a" that meet the condition where, without the sources of the
+// stream and the lifts. The last column tells whether lifts have to be left out.
+func bestEffortActivityInfoSQL(where string) string {
+	return `SELECT
 		     a.id,
 		     a.user_id,
 		     a.sport_type,
@@ -693,56 +692,65 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 		     COALESCE(a.is_virtual, false),
 		     COALESCE(a.is_electric, false),
 		     a.started_at,
-		     COALESCE(a.distance_m, 0),
-		     COALESCE(a.elevation_gain_m, 0),
+		     COALESCE(net.net_distance_m, 0),
+		     COALESCE(net.net_elevation_gain_m, 0),
 		     COALESCE(a.elapsed_time_s, 0),
-		     COALESCE(cl.biggest_climb, 0)
-		 FROM activities a
-		 LEFT JOIN LATERAL (
-		     SELECT MAX(elevation_gain_m) AS biggest_climb
-		     FROM activity_climbs
-		     WHERE activity_id = a.id
-		 ) cl ON true
-		 WHERE a.user_id = $1
-`+bestEffortSingleSportSQL+`
-		 ORDER BY a.started_at ASC, a.id ASC`,
-		userID,
-	)
+		     COALESCE((
+		         SELECT jsonb_agg(jsonb_build_object(
+		             'start', c.start_distance_m, 'end', c.end_distance_m, 'gain', c.elevation_gain_m))
+		         FROM activity_climbs c
+		         WHERE c.activity_id = a.id
+		     ), '[]'),
+		     COALESCE(a.lift_count, 0) > 0 AND ` + keepsLiftsSQL + ` IS NOT TRUE
+		 FROM activities a` + ActivityNetJoinSQL() + `
+		 WHERE ` + where + bestEffortSingleSportSQL
+}
+
+// loadBestEffortActivities runs a query of bestEffortActivityInfoSQL and adds
+// the lifts whose distance and ascent do not count.
+func loadBestEffortActivities(ctx context.Context, q Querier, sql string, args ...any) ([]bestefforts.ActivityInfo, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	activities := []bestefforts.ActivityInfo{}
+	var info bestefforts.ActivityInfo
+	var leaveOutLifts bool
+	var withLifts []string
+	_, err = pgx.ForEachRow(rows, []any{
+		&info.ID, &info.UserID, &info.SportType, &info.SubType,
+		&info.IsIndoor, &info.IsVirtual, &info.IsElectric, &info.StartedAt,
+		&info.DistanceM, &info.ElevationGainM, &info.ElapsedTimeS, &info.Climbs, &leaveOutLifts,
+	}, func() error {
+		activities = append(activities, info)
+		info.Climbs = nil
+		if leaveOutLifts {
+			withLifts = append(withLifts, info.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	lifts, err := loadCountedLifts(ctx, q, withLifts)
+	if err != nil {
+		return nil, err
+	}
+	for i := range activities {
+		activities[i].Lifts = lifts[activities[i].ID]
+	}
+	return activities, nil
+}
+
+// GetBestEffortRecalcActivities returns all activities of a user that best
+// efforts are computed for, with full ActivityInfo, in chronological order. It
+// is GetBestEffortActivityInfo for all activities in a fixed number of queries.
+func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
+	activities, err := loadBestEffortActivities(ctx, db.bestEffortExecutor(ctx),
+		bestEffortActivityInfoSQL("a.user_id = $1")+` ORDER BY a.started_at ASC, a.id ASC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get best effort recalc activities: %w", err)
 	}
-	defer rows.Close()
-
-	var activities []bestefforts.ActivityInfo
-	for rows.Next() {
-		var info bestefforts.ActivityInfo
-		if err := rows.Scan(
-			&info.ID,
-			&info.UserID,
-			&info.SportType,
-			&info.SubType,
-			&info.IsIndoor,
-			&info.IsVirtual,
-			&info.IsElectric,
-			&info.StartedAt,
-			&info.DistanceM,
-			&info.ElevationGainM,
-			&info.ElapsedTimeS,
-			&info.BiggestClimbM,
-		); err != nil {
-			return nil, fmt.Errorf("scan best effort recalc activity: %w", err)
-		}
-		activities = append(activities, info)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if activities == nil {
-		return []bestefforts.ActivityInfo{}, nil
-	}
-	// One context query for the whole run; the sources are read after the
-	// list rows are closed.
-	rows.Close()
 	ids := make([]string, len(activities))
 	for i := range activities {
 		ids[i] = activities[i].ID
@@ -764,52 +772,15 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 // GetBestEffortActivityInfo loads the activity metadata required to compute
 // best efforts for a single activity.
 func (db *DB) GetBestEffortActivityInfo(ctx context.Context, activityID string) (*bestefforts.ActivityInfo, error) {
-	row := db.bestEffortExecutor(ctx).QueryRow(ctx,
-		`SELECT
-		     a.id,
-		     a.user_id,
-		     a.sport_type,
-		     COALESCE(a.sub_type, ''),
-		     COALESCE(a.is_indoor, false),
-		     COALESCE(a.is_virtual, false),
-		     COALESCE(a.is_electric, false),
-		     a.started_at,
-		     COALESCE(a.distance_m, 0),
-		     COALESCE(a.elevation_gain_m, 0),
-		     COALESCE(a.elapsed_time_s, 0),
-		     COALESCE(cl.biggest_climb, 0)
-		 FROM activities a
-		 LEFT JOIN LATERAL (
-		     SELECT MAX(elevation_gain_m) AS biggest_climb
-		     FROM activity_climbs
-		     WHERE activity_id = a.id
-		 ) cl ON true
-		 WHERE a.id = $1
-`+bestEffortSingleSportSQL,
-		activityID,
-	)
-	var info bestefforts.ActivityInfo
-	err := row.Scan(
-		&info.ID,
-		&info.UserID,
-		&info.SportType,
-		&info.SubType,
-		&info.IsIndoor,
-		&info.IsVirtual,
-		&info.IsElectric,
-		&info.StartedAt,
-		&info.DistanceM,
-		&info.ElevationGainM,
-		&info.ElapsedTimeS,
-		&info.BiggestClimbM,
-	)
+	activities, err := loadBestEffortActivities(ctx, db.bestEffortExecutor(ctx),
+		bestEffortActivityInfoSQL("a.id = $1"), activityID)
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("get best effort activity info: %w", err)
 	}
-	return &info, nil
+	if len(activities) == 0 {
+		return nil, nil
+	}
+	return &activities[0], nil
 }
 
 // GetBestEffortsForActivityRec returns ranked best efforts as bestefforts.BestEffortRankedRecord

@@ -84,6 +84,15 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 			return nil, fmt.Errorf("update activity: resolve sport conflict queue: %w", err)
 		}
 	}
+	if update.ExcludeLiftSubtraction != nil && *update.ExcludeLiftSubtraction != before.ExcludeLiftSubtraction {
+		// The best efforts leave lifts out only if they are subtracted. The legs
+		// of a multisport activity follow its switch.
+		if _, err := enqueueDerivedRecomputeOfTx(ctx, tx, false, `SELECT id FROM activities
+			WHERE user_id = $2 AND (id = $1 OR parent_id = $1) AND lift_count > 0`, id, userID); err != nil {
+			return nil, fmt.Errorf("update activity: %w", err)
+		}
+		recheckUsers = append(recheckUsers, userID)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("update activity: commit: %w", err)
 	}

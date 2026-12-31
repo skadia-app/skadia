@@ -101,59 +101,72 @@ const gpsJumpThresholdM = 200.0
 // GPS jumps >200 m between consecutive points cause the left pointer to advance
 // past the jump so the window never straddles a glitch.
 // Nil DistanceM points are skipped (not counted toward the window).
+// The way covered in a lift (assistedSteps) does not count, its time does.
 // Returns nil when the stream is shorter than the target distance.
-func ComputeDistanceBestEffort[T model.BestEffortPoint](stream []T, cat Category) *EffortResult {
+func ComputeDistanceBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool) *EffortResult {
 	target := cat.DistanceM
 	n := len(stream)
 	if n == 0 || target <= 0 {
 		return nil
 	}
 
-	// Build index of valid points (non-nil DistanceM).
-	type validPt struct {
-		orig  int
-		distM float64
-	}
-	valid := make([]validPt, 0, n)
+	return fastestWindow(stream, distancePoints(stream, assisted), cat, target)
+}
+
+// windowPoint is a point of the stream with the amount reached there.
+type windowPoint struct {
+	orig    int // index in the stream
+	amountM float64
+	// jump marks an implausible step from the point before. No window
+	// contains it.
+	jump bool
+}
+
+// distancePoints returns the points with a usable distance. The way covered in
+// lifts is left out.
+func distancePoints[T model.BestEffortPoint](stream []T, assisted []bool) []windowPoint {
+	points := make([]windowPoint, 0, len(stream))
+	var lifted, previous float64
+	inLift := false
 	for i, p := range stream {
-		if acc := p.BEGpsAccuracyM(); acc != nil && *acc > 50 {
+		inLift = inLift || (assisted != nil && assisted[i])
+		d := p.BEDistanceM()
+		if acc := p.BEGpsAccuracyM(); d == nil || acc != nil && *acc > 50 {
 			continue
 		}
-		if d := p.BEDistanceM(); d != nil {
-			valid = append(valid, validPt{orig: i, distM: *d})
+		point := windowPoint{orig: i}
+		switch {
+		case len(points) == 0:
+		case inLift:
+			lifted += *d - previous
+		default:
+			point.jump = *d-previous > gpsJumpThresholdM
 		}
+		point.amountM = *d - lifted
+		points = append(points, point)
+		previous, inLift = *d, false
 	}
-	if len(valid) < 2 {
-		return nil
-	}
+	return points
+}
 
-	var bestElapsed = math.MaxInt32
+// fastestWindow finds the shortest time between two points whose amounts differ
+// by at least target. It returns nil if there are none.
+func fastestWindow[T model.BestEffortPoint](stream []T, points []windowPoint, cat Category, target float64) *EffortResult {
+	bestElapsed := math.MaxInt32
 	var bestStart, bestEnd int
 
 	left := 0
-	for right := 1; right < len(valid); right++ {
-		// GPS-jump detection: if the raw delta between consecutive valid points
-		// exceeds the threshold, advance left past the jump point.
-		delta := valid[right].distM - valid[right-1].distM
-		if delta > gpsJumpThresholdM {
+	for right := 1; right < len(points); right++ {
+		if points[right].jump {
 			left = right
 			continue
 		}
-
-		// Shrink window from the left if it straddles a jump.
-		for left < right {
-			windowDist := valid[right].distM - valid[left].distM
-			if windowDist >= target {
-				elapsed := int(stream[valid[right].orig].BETime().Sub(stream[valid[left].orig].BETime()).Seconds())
-				if elapsed < bestElapsed {
-					bestElapsed = elapsed
-					bestStart = valid[left].orig
-					bestEnd = valid[right].orig
-				}
-				left++
-			} else {
-				break
+		for left < right && points[right].amountM-points[left].amountM >= target {
+			start, end := points[left].orig, points[right].orig
+			if elapsed := int(stream[end].BETime().Sub(stream[start].BETime()).Seconds()); elapsed < bestElapsed {
+				bestElapsed, bestStart, bestEnd = elapsed, start, end
 			}
+			left++
 		}
 	}
 
@@ -171,19 +184,17 @@ func ComputeDistanceBestEffort[T model.BestEffortPoint](stream []T, cat Category
 
 // ComputeElevationBestEffort finds the fastest elapsed time to accumulate
 // cat.ElevationM of positive elevation gain using a two-pointer scan.
-// liftIndices contains stream indices corresponding to ski-lift or similar
-// assisted ascent segments; positive deltas at those indices are excluded.
+// The ascent in a lift (assistedSteps) does not count, its time does.
 // Returns nil when the stream never reaches the target gain.
-func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Category, liftIndices map[int]bool) *EffortResult {
+func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool) *EffortResult {
 	target := cat.ElevationM
 	n := len(stream)
 	if n == 0 || target <= 0 {
 		return nil
 	}
 
-	// Precompute cumulative positive gain array (excluding lift indices).
-	cumGain := make([]float64, n)
-	cumGain[0] = 0
+	// Precompute cumulative positive gain array.
+	points := make([]windowPoint, n)
 	for i := 1; i < n; i++ {
 		prev := stream[i-1].BEAltitudeM()
 		curr := stream[i].BEAltitudeM()
@@ -191,46 +202,16 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 		accI := stream[i].BEGpsAccuracyM()
 		accPrev := stream[i-1].BEGpsAccuracyM()
 		gpsOK := (accI == nil || *accI <= 50) && (accPrev == nil || *accPrev <= 50)
-		if prev != nil && curr != nil && !liftIndices[i] && gpsOK {
+		if prev != nil && curr != nil && gpsOK && (assisted == nil || !assisted[i]) {
 			d := *curr - *prev
 			if d > 0 {
 				delta = d
 			}
 		}
-		cumGain[i] = cumGain[i-1] + delta
+		points[i] = windowPoint{orig: i, amountM: points[i-1].amountM + delta}
 	}
 
-	var bestElapsed = math.MaxInt32
-	var bestStart, bestEnd int
-
-	left := 0
-	for right := 1; right < n; right++ {
-		for left < right {
-			windowGain := cumGain[right] - cumGain[left]
-			if windowGain >= target {
-				elapsed := int(stream[right].BETime().Sub(stream[left].BETime()).Seconds())
-				if elapsed < bestElapsed {
-					bestElapsed = elapsed
-					bestStart = left
-					bestEnd = right
-				}
-				left++
-			} else {
-				break
-			}
-		}
-	}
-
-	if bestElapsed == math.MaxInt32 {
-		return nil
-	}
-	return &EffortResult{
-		Category:       cat.Key,
-		ElapsedTimeS:   bestElapsed,
-		ValueNumeric:   target,
-		StreamStartIdx: bestStart,
-		StreamEndIdx:   bestEnd,
-	}
+	return fastestWindow(stream, points, cat, target)
 }
 
 // PowerTimeline is the power of a recording over time. Build it once per

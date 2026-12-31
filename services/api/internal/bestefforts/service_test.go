@@ -167,7 +167,7 @@ func TestComputeBestEffortRecordsDoesNotPersist(t *testing.T) {
 		DistanceM:      10_000,
 		ElevationGainM: 200,
 		ElapsedTimeS:   3_600,
-		BiggestClimbM:  100,
+		Climbs:         []Climb{{GainM: 100}},
 	}
 
 	records := computeBestEffortRecords[model.StreamPointLight](info, nil)
@@ -190,7 +190,7 @@ func TestComputeForActivityPersistsComputedRecords(t *testing.T) {
 		DistanceM:      10_000,
 		ElevationGainM: 200,
 		ElapsedTimeS:   3_600,
-		BiggestClimbM:  100,
+		Climbs:         []Climb{{GainM: 100}},
 	}
 
 	store.activityInfo = &info
@@ -329,7 +329,7 @@ func testBestEffortActivity(id, sportType string, distanceM float64, elapsedTime
 		DistanceM:      distanceM,
 		ElevationGainM: elevationGainM,
 		ElapsedTimeS:   elapsedTimeS,
-		BiggestClimbM:  biggestClimbM,
+		Climbs:         []Climb{{GainM: biggestClimbM}},
 	}
 }
 

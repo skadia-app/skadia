@@ -36,7 +36,7 @@ func makeStream(n int, speedMs float64) []model.StreamPoint {
 func TestComputeDistanceBestEffort_Basic(t *testing.T) {
 	stream := makeStream(2000, 3.0)
 	cat := Category{Key: "5km", Type: TypeTimeLower, DistanceM: 5000}
-	result := ComputeDistanceBestEffort(stream, cat)
+	result := ComputeDistanceBestEffort(stream, cat, nil)
 	if result == nil {
 		t.Fatal("expected non-nil result for 5 km in 2000-pt stream at 3 m/s")
 	}
@@ -55,7 +55,7 @@ func TestComputeDistanceBestEffort_TooShort(t *testing.T) {
 	// 100 pts at 3 m/s → total 297 m, target 5 km
 	stream := makeStream(100, 3.0)
 	cat := Category{Key: "5km", Type: TypeTimeLower, DistanceM: 5000}
-	result := ComputeDistanceBestEffort(stream, cat)
+	result := ComputeDistanceBestEffort(stream, cat, nil)
 	if result != nil {
 		t.Errorf("expected nil for stream shorter than target, got elapsed=%d", result.ElapsedTimeS)
 	}
@@ -85,7 +85,7 @@ func TestComputeDistanceBestEffort_GPSJump(t *testing.T) {
 	}
 
 	cat := Category{Key: "3km", Type: TypeTimeLower, DistanceM: 3000}
-	result := ComputeDistanceBestEffort(pts, cat)
+	result := ComputeDistanceBestEffort(pts, cat, nil)
 	// The first segment covers only 0–2997 m (< 3 km target), so the best 3 km
 	// effort must come entirely from the second segment (indices >= 1000).
 	if result == nil {

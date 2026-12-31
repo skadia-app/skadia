@@ -111,12 +111,7 @@ func computeBestEffortRecords[T model.BestEffortPoint](info ActivityInfo, stream
 
 func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info ActivityInfo, stream []T, sportGroup string) []BestEffortRecord {
 	categories := CategoriesFor(sportGroup)
-	// TODO(lift-indices): populate liftIndices from ski-lift segment stream indices once
-	// the Python ML "lifts" enrichment module is migrated to Go and stores per-stream
-	// start/end indices in the database. Currently activity_climbs stores only
-	// distance-based ranges (start_distance_m / end_distance_m) with no stream index
-	// mapping, so lift exclusion for elevation best efforts cannot be applied yet.
-	liftIndices := map[int]bool{}
+	assisted := assistedSteps(stream, info.Lifts)
 
 	// Compute stuck-power regions once for the whole stream so that every power
 	// category can reuse the result without re-scanning.
@@ -124,19 +119,21 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 	power := NewPowerTimeline(stream)
 	stuckRegions := findStuckPowerRegions(stream, medianPower, 120.0, 2.0)
 
+	climbM := biggestClimb(stream, info.Climbs, assisted)
+
 	var efforts []BestEffortRecord
 	for _, cat := range categories {
 		var result *EffortResult
 
 		switch {
 		case cat.DistanceM > 0:
-			result = ComputeDistanceBestEffort(stream, cat)
+			result = ComputeDistanceBestEffort(stream, cat, assisted)
 		case cat.ElevationM > 0:
-			result = ComputeElevationBestEffort(stream, cat, liftIndices)
+			result = ComputeElevationBestEffort(stream, cat, assisted)
 		case cat.DurationS > 0:
 			result = ComputePowerBestEffort(power, cat, stuckRegions)
 		case cat.Type == TypeValueSuperlative:
-			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, info.BiggestClimbM, float64(info.ElapsedTimeS))
+			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, climbM, float64(info.ElapsedTimeS))
 		}
 
 		if result == nil {

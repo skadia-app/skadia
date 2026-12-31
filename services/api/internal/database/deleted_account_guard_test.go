@@ -27,7 +27,7 @@ const (
 var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/agent/tools/rule_confirmation.go:ruleTargetNames":                             contentOwn,
 	"internal/auth/export_tables.go:gdprExportTables":                                       contentOwn,
-	"internal/database/lift_stats_db.go:liftStatsUpdateSQL":                                 contentOwn,
+	"internal/database/lift_stats_db.go:countedSnappedLiftsSQL":                             contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationTargetForUpdateTx":         contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationByOperationTx":             contentOwn,
 	"internal/database/route_publications.go:loadRoutePublicationByIDTx":                    contentOwn,

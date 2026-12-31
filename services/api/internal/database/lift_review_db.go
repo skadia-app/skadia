@@ -57,7 +57,7 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 
 	gearByActivity := make(map[string][]string, len(affectedActivityIDs))
 	for _, activityID := range affectedActivityIDs {
-		gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
+		gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID, WithBulk())
 		if err != nil {
 			return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: recompute %s: %w", activityID, err)
 		}
@@ -120,7 +120,7 @@ func (db *DB) ConfirmAllLiftCandidates(ctx context.Context, userID, activityID s
 		return fmt.Errorf("confirm-all lift candidates: update candidates: %w", err)
 	}
 
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (db *DB) RejectAllLiftCandidates(ctx context.Context, userID, activityID st
 		return fmt.Errorf("reject-all lift candidates: update candidates: %w", err)
 	}
 
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func (db *DB) AcknowledgeLifts(ctx context.Context, userID, activityID string) e
 // Tx would introduce a deadlock risk against the lift advisory lock used
 // by enrichStreamLifts.
 //
-// Owner check is enforced via the activities UPDATE (RETURNING id);
+// Owner check is enforced via the activities UPDATE (RETURNING);
 // 0-row UPDATE → pgx.ErrNoRows → handler maps to 404.
 //
 // lift review workflow
@@ -238,9 +238,7 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 	var ownedID string
 	if err := tx.QueryRow(ctx, `
 		UPDATE activities
-		SET    lifts_acknowledged_at = NULL,
-		       lift_count = 0, lift_distance_m = 0,
-		       lift_ascent_m = 0, lift_descent_m = 0, lift_duration_s = 0
+		SET    lifts_acknowledged_at = NULL
 		WHERE  id = $1 AND user_id = $2
 		RETURNING id
 	`, activityID, userID).Scan(&ownedID); err != nil {
@@ -275,14 +273,18 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 		return fmt.Errorf("recalculate activity lifts: delete lift segment_efforts: %w", err)
 	}
 
-	gearIDs, err := db.refreshActivityGearStatsTx(ctx, tx, userID, activityID)
+	// Without rides the totals become zero.
+	gearIDs, queued, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
-		return fmt.Errorf("recalculate activity lifts: refresh gear stats: %w", err)
+		return fmt.Errorf("recalculate activity lifts: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("recalculate activity lifts: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	if queued {
+		db.StartQueuedRecompute(ctx, userID)
+	}
 	// The next detection only sees the lifts it finds, not the ones removed here.
 	if err := db.SegmentEffortsChanged(ctx, segments, liftIDs...); err != nil {
 		slog.Warn("recalculate activity lifts: refresh of the segments failed", "activity_id", activityID, "error", err)

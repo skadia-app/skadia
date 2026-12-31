@@ -132,9 +132,13 @@ var liftMeasures = []liftMeasure{
 	{"elevation_loss_m", "lift_descent_m"},
 }
 
+// keepsLiftsSQL tells whether the lifts of activity a stay in its values, by its
+// own switch or by the one of its whole. It is not true if both are missing.
+const keepsLiftsSQL = `(a.exclude_lift_subtraction OR whole.exclude_lift_subtraction)`
+
 // The deduction is bounded per unit, including a leg with no measurement.
 func (m liftMeasure) deductionSQL() string {
-	return fmt.Sprintf(`CASE WHEN a.exclude_lift_subtraction OR whole.exclude_lift_subtraction THEN 0
+	return fmt.Sprintf(`CASE WHEN `+keepsLiftsSQL+` THEN 0
  ELSE LEAST(COALESCE(a.%s, 0), COALESCE(a.%s, 0)) END`, m.value, m.lift)
 }
 

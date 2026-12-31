@@ -148,8 +148,28 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 		return deletion, fmt.Errorf("delete activities: collect photo attachments: %w", err)
 	}
 
+	// Lifts that counted only by the switch of a multisport activity are left
+	// out of the results of its legs from now on.
+	rows, err = tx.Query(ctx, `
+		SELECT leg.id::text FROM activities leg JOIN activities whole ON whole.id = leg.parent_id AND whole.user_id = leg.user_id
+		WHERE leg.user_id = $1 AND whole.id = ANY($2::uuid[]) AND leg.id <> ALL($2::uuid[])
+		  AND whole.exclude_lift_subtraction AND leg.lift_count > 0`, userID, ids)
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: collect legs with lifts: %w", err)
+	}
+	withLifts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: collect legs with lifts: %w", err)
+	}
 	if _, err := detachMultisportLegs(ctx, tx, userID, ids); err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	// Only now: other writers also lock an activity before its queue row.
+	if len(withLifts) > 0 {
+		if _, err := enqueueDerivedRecomputeOfTx(ctx, tx, false, `SELECT unnest($1::uuid[])`, withLifts); err != nil {
+			return deletion, fmt.Errorf("delete activities: %w", err)
+		}
+		deletion.recheckUsers = append(deletion.recheckUsers, userID)
 	}
 	rows, err = tx.Query(ctx, `DELETE FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) RETURNING id::text`, userID, ids)
 	if err != nil {
