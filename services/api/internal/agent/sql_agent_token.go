@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/queryrights"
 )
@@ -90,7 +88,7 @@ func extractTablesAndCTEs(tokens []string) (*sqlTableCollector, error) {
 func argumentFromKeywords(tokens []string) map[int]bool {
 	found := map[int]bool{}
 	for open := 1; open < len(tokens); open++ {
-		if tokens[open] != "(" || open > 1 && strings.HasSuffix(tokens[open-2], ".") {
+		if tokens[open] != "(" {
 			continue
 		}
 		switch pgFoldASCII(tokens[open-1]) {
@@ -176,7 +174,15 @@ func (c *sqlTableCollector) scanQuery(start, end int, outerCTEs map[string]bool,
 	for i := start; i < end; i++ {
 		tok := c.tokens[i]
 
-		if isKeyword(tok, "with") {
+		// A label may be any word, also one that is a keyword elsewhere.
+		if isKeyword(tok, "as") && i+1 < end && c.tokens[i+1] != "(" {
+			i++
+			continue
+		}
+
+		// WITH opens a list of named queries only where a query begins, not in
+		// WITH TIME ZONE or WITH ORDINALITY.
+		if isKeyword(tok, "with") && (i == 0 || c.tokens[i-1] == "(") {
 			nextIdx, err := c.parseWithClause(i+1, end, visibleCTEs)
 			if err != nil {
 				return err
@@ -197,13 +203,18 @@ func (c *sqlTableCollector) scanQuery(start, end int, outerCTEs map[string]bool,
 			continue
 		}
 
-		if endsFromClause(tok) {
+		// WITHIN GROUP (...) belongs to an aggregate and ends no FROM clause.
+		withinGroup := isKeyword(tok, "group") && i+1 < end && c.tokens[i+1] == "("
+		if endsFromClause(tok) && !withinGroup {
 			inFrom = false
 		}
 
 		if isKeyword(tok, "table") {
 			next := skipRelationModifiers(c.tokens, i+1, end)
-			if next < end && c.tokens[next] != "(" {
+			if next < end && c.tokens[next] == "(" { // TABLE ONLY (name)
+				next++
+			}
+			if next < end {
 				c.addTableIfNotCTE(next, visibleCTEs)
 			}
 			continue
@@ -274,7 +285,8 @@ func (c *sqlTableCollector) scanParenthesizedFrom(start, end int, visibleCTEs ma
 func (c *sqlTableCollector) parseWithClause(start, end int, visibleCTEs map[string]bool) (int, error) {
 	j := start
 	recursive := false
-	if j < end && isKeyword(c.tokens[j], "recursive") {
+	// The word is also a valid name of a query: WITH recursive AS (...).
+	if j+1 < end && isKeyword(c.tokens[j], "recursive") && !isKeyword(c.tokens[j+1], "as") && c.tokens[j+1] != "(" {
 		recursive = true
 		j++
 	}
@@ -428,7 +440,7 @@ func relationNameAt(tokens []string, index int) string {
 		return ""
 	}
 	name := pgNormalizeIdentifier(tokens[index])
-	if name == "" || endsFromClause(name) {
+	if name == "" || endsFromClause(tokens[index]) {
 		return ""
 	}
 	return name
@@ -568,276 +580,9 @@ func disallowedSQLFunctions(tokens []string, cteColParenIdx map[int]bool) []stri
 	return out
 }
 
-// sqlToken is a word, quoted name or punctuation mark with its position in the
-// query. Comments and values in quotes are no tokens.
-type sqlToken struct {
-	text       string
-	start, end int
-}
-
-type sqlScan struct {
-	sql    string
-	tokens []sqlToken
-	values [][2]int // contents of '...' values
-	// plain says that every value can only be read as text: in '...' without a
-	// prefix or a backslash, and not joined to the value before it.
-	plain bool
-	multi bool
-}
-
-// commandText is the query with its values blanked out, for the check for
-// command words. The quotes stay, so that no new words arise. If one value is
-// not plain, all of them stay.
-func (s sqlScan) commandText() string {
-	if !s.plain {
-		return s.sql
-	}
-	text := []byte(s.sql)
-	for _, value := range s.values {
-		for i := value[0]; i < value[1]; i++ {
-			text[i] = '.'
-		}
-	}
-	return string(text)
-}
-
-func (s sqlScan) words() []string {
-	var out []string
-	for _, token := range s.tokens {
-		out = append(out, token.text)
-	}
-	return out
-}
-
-func scanSQL(sql string) (sqlScan, error) {
-	scan := sqlScan{sql: sql, plain: true}
-	var b strings.Builder
-	valueEnd := -1 // end of the last quoted value
-
-	// flush ends the word that reaches up to end.
-	flush := func(end int) {
-		if b.Len() == 0 {
-			return
-		}
-		scan.tokens = append(scan.tokens, sqlToken{b.String(), end - b.Len(), end})
-		b.Reset()
-	}
-
-	for i := 0; i < len(sql); {
-		ch := sql[i]
-
-		// Line comment: -- ... (\n or \r; PostgreSQL terminates line comments on CR too).
-		if ch == '-' && i+1 < len(sql) && sql[i+1] == '-' {
-			flush(i)
-			i += 2
-			for i < len(sql) && sql[i] != '\n' && sql[i] != '\r' {
-				i++
-			}
-			continue
-		}
-
-		// Block comment (PostgreSQL supports nesting): /* ... /* ... */ ... */
-		if ch == '/' && i+1 < len(sql) && sql[i+1] == '*' {
-			flush(i)
-			i += 2
-			commentDepth := 1
-			for i < len(sql) && commentDepth > 0 {
-				if i+1 < len(sql) && sql[i] == '/' && sql[i+1] == '*' {
-					commentDepth++
-					i += 2
-					continue
-				}
-				if i+1 < len(sql) && sql[i] == '*' && sql[i+1] == '/' {
-					commentDepth--
-					i += 2
-					continue
-				}
-				i++
-			}
-			if commentDepth != 0 {
-				return sqlScan{}, fmt.Errorf("unterminated block comment")
-			}
-			continue
-		}
-
-		// Reject Unicode-escaped quoted identifiers U&"..." (e.g. U&"set\005fconfig")
-		// and preserve U&'...' unicode string literal prefix before operator handling.
-		if ch == '&' && b.Len() == 1 && (b.String() == "U" || b.String() == "u") && i+1 < len(sql) {
-			if sql[i+1] == '"' {
-				return sqlScan{}, fmt.Errorf("unicode-escaped quoted identifiers are not allowed")
-			}
-			if sql[i+1] == '\'' {
-				b.WriteByte('&')
-				i++
-				continue
-			}
-		}
-
-		// Double-quoted identifier: "..." (with "" escapes).
-		// Keeps schema.table attached when preceded or followed by '.'.
-		if ch == '"' {
-			keepAttached := b.Len() > 0 && b.String()[b.Len()-1] == '.'
-			if !keepAttached {
-				flush(i)
-			}
-			b.WriteByte('"')
-			i++
-			closed := false
-			for i < len(sql) {
-				if sql[i] == '"' {
-					if i+1 < len(sql) && sql[i+1] == '"' {
-						b.WriteString(`""`)
-						i += 2
-						continue
-					}
-					b.WriteByte('"')
-					i++
-					closed = true
-					break
-				}
-				b.WriteByte(sql[i])
-				i++
-			}
-			if !closed {
-				return sqlScan{}, fmt.Errorf("unterminated quoted identifier")
-			}
-			if i >= len(sql) || sql[i] != '.' {
-				flush(i)
-			}
-			continue
-		}
-
-		// Single-quoted string literal (standard '...', E'...', B'...', X'...', N'...', U&'...').
-		if ch == '\'' {
-			prefix := b.String()
-			isEscape := len(prefix) == 1 && (prefix == "E" || prefix == "e")
-			isTypedPrefix := isEscape ||
-				(len(prefix) == 1 && (prefix == "B" || prefix == "b" || prefix == "X" || prefix == "x" || prefix == "N" || prefix == "n")) ||
-				strings.EqualFold(prefix, "U&")
-			if isTypedPrefix {
-				b.Reset()
-			} else {
-				flush(i)
-			}
-			joined := valueEnd >= 0 && strings.TrimSpace(sql[valueEnd:i]) == ""
-			i++
-			contentStart := i
-			closed := false
-			for i < len(sql) {
-				if isEscape && sql[i] == '\\' {
-					if i+1 >= len(sql) {
-						return sqlScan{}, fmt.Errorf("unterminated string literal")
-					}
-					i += 2
-					continue
-				}
-				if sql[i] == '\'' {
-					if i+1 < len(sql) && sql[i+1] == '\'' {
-						i += 2
-						continue
-					}
-					i++
-					closed = true
-					break
-				}
-				i++
-			}
-			if !closed {
-				return sqlScan{}, fmt.Errorf("unterminated string literal")
-			}
-			scan.values = append(scan.values, [2]int{contentStart, i - 1})
-			if prefix != "" || joined || strings.ContainsRune(sql[contentStart:i-1], '\\') {
-				scan.plain = false
-			}
-			valueEnd = i
-			continue
-		}
-
-		// Dollar-quoted string: $$...$$ or $tag$...$tag$.
-		// Only valid when NOT continuing an identifier (b.Len() == 0).
-		if ch == '$' && b.Len() == 0 {
-			if tag, ok := parseDollarQuoteTag(sql, i); ok {
-				restStart := i + len(tag)
-				endOffset := strings.Index(sql[restStart:], tag)
-				if endOffset < 0 {
-					return sqlScan{}, fmt.Errorf("unterminated dollar quote")
-				}
-				i = restStart + endOffset + len(tag)
-				scan.plain = false
-				continue
-			}
-		}
-
-		if ch == ';' {
-			flush(i)
-			scan.multi = true
-			i++
-			continue
-		}
-
-		if ch == '(' || ch == ')' || ch == ',' {
-			flush(i)
-			scan.tokens = append(scan.tokens, sqlToken{string(ch), i, i + 1})
-			i++
-			continue
-		}
-
-		if isSQLOperatorPunct(ch) {
-			flush(i)
-			scan.tokens = append(scan.tokens, sqlToken{string(ch), i, i + 1})
-			i++
-			continue
-		}
-
-		r, width := utf8.DecodeRuneInString(sql[i:])
-		if unicode.IsSpace(r) {
-			flush(i)
-			i += width
-			continue
-		}
-
-		b.WriteString(sql[i : i+width])
-		i += width
-	}
-	flush(len(sql))
-	return scan, nil
-}
-
-func parseDollarQuoteTag(sql string, pos int) (string, bool) {
-	if pos >= len(sql) || sql[pos] != '$' {
-		return "", false
-	}
-	if pos+1 < len(sql) && sql[pos+1] == '$' {
-		return "$$", true
-	}
-	if pos+1 >= len(sql) {
-		return "", false
-	}
-	first := sql[pos+1]
-	if !isDollarTagStartByte(first) {
-		return "", false
-	}
-	j := pos + 2
-	for j < len(sql) && isDollarTagContByte(sql[j]) {
-		j++
-	}
-	if j < len(sql) && sql[j] == '$' {
-		return sql[pos : j+1], true
-	}
-	return "", false
-}
-
-func isDollarTagStartByte(b byte) bool {
-	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_' || b >= 0x80
-}
-
-func isDollarTagContByte(b byte) bool {
-	return isDollarTagStartByte(b) || (b >= '0' && b <= '9')
-}
-
 func isSQLOperatorPunct(ch byte) bool {
 	switch ch {
-	case '+', '-', '*', '/', '=', '<', '>', '!', '|', '&', '^', '%', '~', '@', '#', ':', '?', '[', ']':
+	case '+', '-', '*', '/', '=', '<', '>', '!', '|', '&', '^', '%', '~', '@', '#', '`', ':', '?', '[', ']':
 		return true
 	default:
 		return false
@@ -866,40 +611,38 @@ func pgFoldASCII(s string) string {
 
 // pgNormalizeIdentifier normalizes an SQL identifier the way PostgreSQL does:
 // unquoted parts fold ASCII A-Z -> a-z; double-quoted parts preserve exact case
-// and unescape doubled quotes ("").
+// and unescape doubled quotes (""). A part that itself contains a dot keeps its
+// quotes, so that "a.b" stays different from a.b.
 func pgNormalizeIdentifier(token string) string {
-	token = strings.TrimSpace(token)
 	if token == "" || token == "(" || token == ")" || token == "," {
 		return ""
 	}
 	if len(token) == 1 && isSQLOperatorPunct(token[0]) {
 		return ""
 	}
-	var parts []string
-	var cur strings.Builder
+	var name, quoted strings.Builder
 	inQuote := false
 	for i := 0; i < len(token); i++ {
 		ch := token[i]
-		if ch == '"' {
-			if inQuote && i+1 < len(token) && token[i+1] == '"' {
-				cur.WriteByte('"')
-				i++
-				continue
+		switch {
+		case !inQuote && ch == '"':
+			inQuote = true
+			quoted.Reset()
+		case !inQuote:
+			name.WriteString(pgFoldASCII(token[i : i+1]))
+		case ch != '"':
+			quoted.WriteByte(ch)
+		case i+1 < len(token) && token[i+1] == '"':
+			quoted.WriteByte('"')
+			i++
+		default:
+			inQuote = false
+			part := quoted.String()
+			if strings.ContainsAny(part, `."`) {
+				part = `"` + strings.ReplaceAll(part, `"`, `""`) + `"`
 			}
-			inQuote = !inQuote
-			continue
-		}
-		if ch == '.' && !inQuote {
-			parts = append(parts, cur.String())
-			cur.Reset()
-			continue
-		}
-		if !inQuote && ch >= 'A' && ch <= 'Z' {
-			cur.WriteByte(ch + ('a' - 'A'))
-		} else {
-			cur.WriteByte(ch)
+			name.WriteString(part)
 		}
 	}
-	parts = append(parts, cur.String())
-	return strings.Join(parts, ".")
+	return name.String()
 }

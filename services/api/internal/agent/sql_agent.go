@@ -25,6 +25,8 @@ var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|DO\s+\$|pg_
 // text value and nowhere else.
 var sqlCommandWords = regexp.MustCompile(`(?i)\b(copy|set\s+role|set\s+session)\b`)
 var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
+
+// sqlUserIDFilter also covers values and comments. SQLQuery.scan reads the names.
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)
 var sqlRoleKeywords = regexp.MustCompile(`(?i)\b(current_user|session_user|current_role)\b`)
 var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|alter|create)\b`)
@@ -118,7 +120,7 @@ func (q SQLQuery) Validate() error {
 		commands = q.scan.commandText()
 	}
 	if sqlBlocklist.MatchString(sql) || sqlCommandWords.MatchString(commands) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
-		sqlRoleKeywords.MatchString(sql) || sqlWriteKeywords.MatchString(sql) {
+		q.scan.comparesUserID() || sqlRoleKeywords.MatchString(sql) || sqlWriteKeywords.MatchString(sql) {
 		return sqlOperation
 	}
 
@@ -168,6 +170,10 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
+	// scanSQL reads a backslash in '...' as an ordinary character.
+	if tx.Conn().PgConn().ParameterStatus("standard_conforming_strings") != "on" {
+		return nil, false, errors.New("free queries need standard_conforming_strings = on")
+	}
 	agentRole, err := verifyReadonlyRole(ctx, tx)
 	if err != nil {
 		return nil, false, err

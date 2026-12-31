@@ -51,7 +51,7 @@ func TestAnalyzeSQLTokenizer(t *testing.T) {
 		{name: "lateral join parsed", sql: `SELECT * FROM activities a JOIN LATERAL (SELECT * FROM gear g WHERE g.id = a.gear_id) x ON true`, wantTables: []string{"activities", "gear"}},
 		{name: "union", sql: `SELECT * FROM activities UNION SELECT * FROM gear`, wantTables: []string{"activities", "gear"}},
 		{name: "case insensitive", sql: " select * \n FrOm activities \t JoIn gear on true ", wantTables: []string{"activities", "gear"}},
-		{name: "utf8 rune handling without byte splitting", sql: "SELECT title AS \u00e0_label FROM\u00a0activities", wantTables: []string{"activities"}},
+		{name: "utf8 rune handling without byte splitting", sql: "SELECT title AS \u00e0_label FROM activities", wantTables: []string{"activities"}},
 		{name: "carriage return terminates line comment (C4)", sql: "SELECT 1 --x\r, (SELECT count(*) FROM users)", wantTables: []string{"users"}},
 		{name: "unicode escaped quoted identifier rejected (C1)", sql: `SELECT U&"set\005fconfig"('role','none',true)`, wantTokenError: true},
 		{name: "quoted uppercase CTE does not shadow lowercase table (H1)", sql: `WITH "USERS" AS (SELECT 1) SELECT * FROM users`, wantTables: []string{"users"}, wantCTEs: []string{"USERS"}},
