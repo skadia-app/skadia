@@ -108,6 +108,7 @@
     "- gear_summary aggregates km/elevation gain across several gear items.",
     "- gear_component_detail shows components (chain, tires, …) with their mileage.",
     "- gear_service_events shows the maintenance history per component or gear item.",
+    "- get_gear_documents: partial=true means the total leaves documents out. currencies above 0 without a total field means the totals did not fit, not that there are none. Never add amounts from extracted text.",
     "",
     "## Context: Summits, passes, waters, stops, refreshment stops, routes, elevation",
     "",

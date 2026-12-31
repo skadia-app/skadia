@@ -70,7 +70,7 @@ func TestGetGearDocumentsIncludesExtractedDataAndCostSummaryWhenOptedIn(t *testi
 	if result["count"] != 1 {
 		t.Fatalf("count = %v, want 1", result["count"])
 	}
-	if result["total_cost"] != 12.34 {
+	if result["total_cost"] != "12.34" {
 		t.Fatalf("total_cost = %#v, want 12.34", result["total_cost"])
 	}
 	docs := result["documents"].([]map[string]any)
@@ -106,7 +106,7 @@ func TestGetGearDocumentsHidesExtractedDataByDefault(t *testing.T) {
 	if docs[0]["extracted_data"] != nil {
 		t.Fatalf("extracted_data = %#v, want nil by default", docs[0]["extracted_data"])
 	}
-	if got.(map[string]any)["total_cost"] != 12.34 {
+	if got.(map[string]any)["total_cost"] != "12.34" {
 		t.Fatalf("total_cost = %#v, want 12.34", got.(map[string]any)["total_cost"])
 	}
 }
@@ -731,18 +731,5 @@ func TestGearMaintenanceOrderingAndFreshPages(t *testing.T) {
 	result = fx.maintenanceQuery(t, `{"limit":1,"offset":1}`)
 	if result["count"] != 0 || result["summary"].(map[string]any)["components_total"] != 0 || result["next_offset"] != nil {
 		t.Fatalf("stale page after retirement: %v", result)
-	}
-}
-
-func TestDocumentCostsPerCurrency(t *testing.T) {
-	got := documentCosts([]map[string]any{
-		{"document_amount": 10.1, "document_currency": "EUR"},
-		{"document_amount": 0.2, "document_currency": "eur"},
-		{"document_amount": 5.0},
-		{"document_currency": "EUR", "extracted_data": map[string]any{"total_amount": 7.0, "currency": "CHF"}},
-		{"document_currency": "USD"},
-	})
-	if want := map[string]float64{"EUR": 10.3, "CHF": 7, unknownCurrency: 5}; !maps.Equal(got, want) {
-		t.Fatalf("documentCosts = %v, want %v", got, want)
 	}
 }

@@ -82,7 +82,7 @@
     "- gear_list: List the user's gear items with usage totals, optionally filtered by status, type…",
     "- gear_service_events: List service and maintenance events for a gear item's components.",
     "- gear_summary: Aggregate total kilometers, elevation, and activity count across gear items.",
-    "- get_gear_documents: Retrieve documents for a specific gear item, including parsed extracted_data when…",
+    "- get_gear_documents: Retrieve one gear item's documents and the sum of their stored amounts.",
     "- get_gear_for_activity: Retrieve the primary gear/equipment used in a specific activity.",
     "- get_gear_stats: Retrieve gear/equipment statistics: name, type, brand, model, total distance, total…",
     "- query_gear_maintenance: Count maintenance intervals, urgent first.",

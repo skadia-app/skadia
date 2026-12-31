@@ -36,6 +36,7 @@ domain_knowledge: |
   - gear_summary aggregates km/elevation gain across several gear items.
   - gear_component_detail shows components (chain, tires, …) with their mileage.
   - gear_service_events shows the maintenance history per component or gear item.
+  - get_gear_documents: partial=true means the total leaves documents out. currencies above 0 without a total field means the totals did not fit, not that there are none. Never add amounts from extracted text.
 tools:
   - get_gear_stats
   - get_gear_for_activity
@@ -50,7 +51,7 @@ few_shot_examples:
     tool: get_gear_stats
     args: '{}'
     answer: "3 active running shoes: Nike Pegasus 41 (623 km), Hoka Mach 6 (234 km), Brooks Ghost 16 (89 km)."
-  - q: "What did my running shoes cost?"
+  - q: "What do the documents for my running shoes add up to?"
     steps:
       - tool: gear_list
         args: {"scope": "shoes", "status": "active"}

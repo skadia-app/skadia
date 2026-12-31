@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -235,7 +233,7 @@ func GetGearForActivityTool() *Tool {
 func GetGearDocumentsTool() *Tool {
 	return &Tool{
 		Name:        "get_gear_documents",
-		Description: "Retrieve documents for a specific gear item, including parsed extracted_data when available.",
+		Description: "Retrieve one gear item's documents and the sum of their stored amounts. Not all costs.",
 		InputSchema: getGearDocumentsInputSchema,
 		Permission:  PermissionRead,
 		AuditMode:   AuditNone,
@@ -398,51 +396,6 @@ func executeGetGearForActivity(ctx context.Context, deps *Deps, userID string, a
 		return map[string]any{"gear": nil, "note": "No gear assigned to this activity"}, nil
 	}
 	return nil, fmt.Errorf("get gear for activity: %w", err)
-}
-
-type getGearDocumentsArgs struct {
-	GearID string `json:"gear_id"`
-}
-
-func executeGetGearDocuments(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error) {
-	var req getGearDocumentsArgs
-	if err := json.Unmarshal(args, &req); err != nil {
-		return nil, fmt.Errorf("parse get_gear_documents args: %w", err)
-	}
-	if strings.TrimSpace(req.GearID) == "" {
-		return nil, fmt.Errorf("get_gear_documents requires gear_id")
-	}
-	pool, err := requireReadPool(deps, "get_gear_documents")
-	if err != nil {
-		return nil, err
-	}
-
-	docs, err := listGearDocumentsForTool(ctx, pool, userID, req.GearID)
-	if err != nil {
-		return nil, err
-	}
-	if !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeDocumentsText) {
-		for i := range docs {
-			docs[i]["extracted_data"] = nil
-		}
-	}
-	totals := documentCosts(docs)
-	result := map[string]any{
-		"documents": docs,
-		"count":     len(docs),
-	}
-	if len(totals) > 1 {
-		result["total_cost_by_currency"] = totals
-	}
-	if len(totals) == 1 {
-		for currency, total := range totals {
-			result["total_cost"] = total
-			if currency != unknownCurrency {
-				result["total_cost_currency"] = currency
-			}
-		}
-	}
-	return result, nil
 }
 
 type gearListArgs struct {
@@ -849,84 +802,6 @@ func scanGearListRows(rows pgx.Rows) ([]map[string]any, error) {
 	return out, nil
 }
 
-func listGearDocumentsForTool(ctx context.Context, pool *pgxpool.Pool, userID, gearID string) ([]map[string]any, error) {
-	docs := []map[string]any{}
-	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT doc_type, original_filename, document_date::text, document_amount::double precision,
-			       document_currency, extracted_data, processing_status, created_at::date::text AS date
-			  FROM gear_documents
-			 WHERE gear_id = $1
-			   AND user_id = $2
-			 ORDER BY created_at`, gearID, userID)
-		if err != nil {
-			return fmt.Errorf("get gear documents: %w", err)
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var (
-				docType, originalFilename, processingStatus, createdDate string
-				documentDate, documentCurrency                           *string
-				documentAmount                                           *float64
-				extractedRaw                                             []byte
-			)
-			if err := rows.Scan(&docType, &originalFilename, &documentDate, &documentAmount, &documentCurrency, &extractedRaw, &processingStatus, &createdDate); err != nil {
-				return fmt.Errorf("scan gear document: %w", err)
-			}
-			doc := map[string]any{
-				"doc_type":          docType,
-				"original_filename": originalFilename,
-				"document_date":     nullableString(documentDate),
-				"document_amount":   nullableFloat(documentAmount),
-				"document_currency": nullableString(documentCurrency),
-				"processing_status": processingStatus,
-				"date":              createdDate,
-			}
-			if len(extractedRaw) > 0 {
-				var extracted any
-				if err := json.Unmarshal(extractedRaw, &extracted); err != nil {
-					return fmt.Errorf("parse gear document extracted_data: %w", err)
-				}
-				doc["extracted_data"] = extracted
-			} else {
-				doc["extracted_data"] = nil
-			}
-			docs = append(docs, doc)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("get gear documents: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return docs, nil
-}
-
-const unknownCurrency = "unknown"
-
-// documentCosts sums the amounts per currency; different currencies have no
-// common total.
-func documentCosts(docs []map[string]any) map[string]float64 {
-	totals := map[string]float64{}
-	for _, doc := range docs {
-		amount := numberValue(doc["document_amount"])
-		currency := stringValue(doc["document_currency"])
-		if extracted, ok := doc["extracted_data"].(map[string]any); ok && amount == 0 {
-			amount = cmp.Or(numberValue(extracted["total_amount"]), numberValue(extracted["amount"]))
-			currency = cmp.Or(stringValue(extracted["currency"]), currency)
-		}
-		if amount != 0 {
-			totals[cmp.Or(strings.ToUpper(strings.TrimSpace(currency)), unknownCurrency)] += amount
-		}
-	}
-	for currency, total := range totals {
-		totals[currency] = math.Round(total*100) / 100
-	}
-	return totals
-}
-
 func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
 	out := []map[string]any{}
 	for rows.Next() {
@@ -962,13 +837,6 @@ func scanGearComponentRows(rows pgx.Rows) ([]map[string]any, error) {
 }
 
 func nullableString(value *string) any {
-	if value == nil {
-		return nil
-	}
-	return *value
-}
-
-func nullableFloat(value *float64) any {
 	if value == nil {
 		return nil
 	}

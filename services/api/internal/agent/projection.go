@@ -113,6 +113,8 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		}
 	case "dry_run_rule":
 		p.describeRuleSample(data)
+	case "get_gear_documents":
+		p.Coverage = "complete" // Every linked document was read.
 	case "run_sql":
 		p.DetailsLimited = p.DetailsLimited || data["has_more"] == true
 	case "get_analytics":
@@ -172,6 +174,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fitCountedRows(obj, "rows", "visible_count", 0, try)
 	case tool == "get_activity_tags" && obj["tags"] != nil:
 		return fitResultPage(obj, "tags", try)
+	case tool == "get_gear_documents" && obj["basis"] != nil:
+		return fitGearDocuments(obj, try)
 	case tool == "query_records" && obj["records"] != nil:
 		return fitCountedRows(obj, "records", "count", 1, try)
 	default:
@@ -470,6 +474,45 @@ func fitMaintenance(data map[string]any, try func(any) bool) bool {
 		return true
 	}
 	return try(base)
+}
+
+// Counts and totals cover every document, so details and rows are left out
+// first. The totals stay together: one of several would read as the only one.
+// A currency count without sums says that they were left out.
+func fitGearDocuments(data map[string]any, try func(any) bool) bool {
+	page := maps.Clone(data)
+	if rows, ok := data["documents"].([]any); ok {
+		page["visible_count"] = len(rows)
+		for _, field := range []string{"extracted_data", "original_filename"} {
+			short := make([]any, len(rows))
+			for i, item := range rows {
+				row, _ := item.(map[string]any)
+				row = maps.Clone(row)
+				delete(row, field)
+				short[i] = row
+			}
+			rows = short
+			page["documents"] = rows
+			if try(page) {
+				return true
+			}
+		}
+		if fitPrefix(len(rows), 1, func(n int) bool {
+			page["documents"], page["visible_count"] = rows[:n], n
+			return try(page)
+		}) {
+			return true
+		}
+		delete(page, "documents")
+		page["visible_count"] = 0
+	}
+	if try(page) {
+		return true
+	}
+	for _, key := range []string{"total_cost", "total_cost_currency", "total_cost_by_currency"} {
+		delete(page, key)
+	}
+	return try(page) || try(pickFields(data, "count", "missing", "unknown", "basis", "text", "currencies"))
 }
 
 // RuleSamplePage describes only the examples that fit this projection.
