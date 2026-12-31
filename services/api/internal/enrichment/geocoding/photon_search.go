@@ -21,6 +21,9 @@ const DefaultPhotonSearchURL = "https://photon.komoot.io/api"
 // photonSearchTimeout bounds one online search request.
 const photonSearchTimeout = 4 * time.Second
 
+// photonSearchMaxLimit is the most results one search asks for.
+const photonSearchMaxLimit = 20
+
 // photonSearchLimiter is the process-wide rate limiter of the interactive
 // place search, separate from photonLimiter so background reverse geocoding
 // never delays a search. Each user is limited further by the search quota.
@@ -85,10 +88,10 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 	params := url.Values{}
 	params.Set("q", opts.Query)
 	limit := opts.Limit
-	if limit <= 0 || limit > 20 {
+	if limit <= 0 {
 		limit = 5
 	}
-	params.Set("limit", fmt.Sprint(limit))
+	params.Set("limit", fmt.Sprint(min(limit, photonSearchMaxLimit)))
 	if opts.Near != nil {
 		pt := geosearch.RoundOnlinePoint(*opts.Near)
 		params.Set("lat", fmt.Sprintf("%.1f", pt.Lat))

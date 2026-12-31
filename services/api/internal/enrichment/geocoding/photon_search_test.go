@@ -120,6 +120,25 @@ func TestPhotonSearchAddsTheSearchPathToABareAddress(t *testing.T) {
 	}
 }
 
+// A caller may ask for more results than the search takes.
+func TestPhotonSearchCapsTheLimit(t *testing.T) {
+	withRelaxedSearchLimiter(t)
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	for limit, want := range map[int]string{0: "5", 1: "1", 20: "20", 21: "20", 100: "20"} {
+		if _, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x", Limit: limit}); err != nil {
+			t.Fatal(err)
+		}
+		if got.Get("limit") != want {
+			t.Errorf("limit %d: sent %q, want %q", limit, got.Get("limit"), want)
+		}
+	}
+}
+
 // O5: errors, slow and oversized responses fail the search, so the service
 // reports the online search as unreachable.
 func TestPhotonSearchFailures(t *testing.T) {
