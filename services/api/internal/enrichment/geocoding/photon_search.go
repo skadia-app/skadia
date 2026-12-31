@@ -58,6 +58,7 @@ type photonSearchResponse struct {
 			State       string `json:"state"`
 			Country     string `json:"country"`
 			CountryCode string `json:"countrycode"`
+			OSMType     string `json:"osm_type"`
 			OSMKey      string `json:"osm_key"`
 			OSMValue    string `json:"osm_value"`
 			Type        string `json:"type"`
@@ -135,6 +136,10 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 		if r, ok := photonSearchResult(f.Properties.Name, f.Properties.Street, f.Properties.Housenumber,
 			f.Properties.Type, f.Properties.OSMValue, f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]); ok {
 			props := f.Properties
+			r.Object.Geometry = photonSearchGeometry(props.Type, props.OSMType)
+			if r.Type == "address" {
+				r.Object.Geometry = geosearch.GeometryPoint
+			}
 			r.Area = photonArea(props.Locality, props.District, props.City, props.County, props.State,
 				props.Country, props.CountryCode, props.Postcode)
 			if r.Type == "address" && props.Name != "" && props.Street != "" {
@@ -168,6 +173,22 @@ func photonSearchResult(name, street, housenumber, featureType, osmValue string,
 		r.Name = street
 	}
 	return r, r.Name != ""
+}
+
+// Search coordinates represent the result even when it is a whole region.
+// A node identifies a point only when the feature itself is not a region.
+func photonSearchGeometry(featureType, osmType string) string {
+	switch featureType {
+	case "country", "state", "county", "city", "district", "locality":
+		return geosearch.GeometryPolygon
+	case "street":
+		return geosearch.GeometryLine
+	case "house", "other":
+		if osmType == "N" {
+			return geosearch.GeometryPoint
+		}
+	}
+	return ""
 }
 
 func photonArea(locality, district, city, county, state, country, countryCode, postcode string) *geosearch.Area {

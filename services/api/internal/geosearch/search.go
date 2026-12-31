@@ -87,8 +87,8 @@ type Result struct {
 	Source     Source   `json:"source"`
 	Area       *Area    `json:"area,omitempty"`
 
-	// Object is the map object of a local result, for callers that hand the
-	// result on as a reference; it is not part of the response.
+	// Object describes the geometry behind the result and identifies local map
+	// objects for callers that create references; it is not part of the response.
 	Object MapObject `json:"-"`
 
 	// match is how the name matches the query; it ranks local results

@@ -488,11 +488,12 @@ func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]an
 	if result.Object.OsmID != 0 {
 		ref.SourceOSMID = strconv.FormatInt(result.Object.OsmID, 10)
 	}
-	if result.Source == geosearch.SourceExternal {
-		// An external service names one point for an address or a place. Its
-		// point of a street is somewhere along it.
-		ref.GeometryKind = geosearch.GeometryPoint
-		if result.Type == "street" {
+	if result.Source == geosearch.SourceExternal && ref.GeometryKind == "" {
+		// A generic place can be a whole region, not a precise destination.
+		switch result.Type {
+		case "address":
+			ref.GeometryKind = geosearch.GeometryPoint
+		case "street":
 			ref.GeometryKind = geosearch.GeometryLine
 		}
 	}

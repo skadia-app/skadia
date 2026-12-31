@@ -316,3 +316,53 @@ func TestGeocodePlacePassesTheReferenceOnAndMarksStreets(t *testing.T) {
 		t.Errorf("the source was asked %d times, want no search with an unusable reference", provider.calls)
 	}
 }
+
+func TestGeocodePlaceKeepsExternalGeometryForRouting(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		kind        string
+		geometry    string
+		want        string
+		blockReason string
+	}{
+		{"administrative area", "place", geosearch.GeometryPolygon, geosearch.GeometryPolygon, "orientation_point"},
+		{"point of interest", "place", geosearch.GeometryPoint, geosearch.GeometryPoint, ""},
+		{"unresolved place", "place", "", "unknown", "unclear_place"},
+		{"street", "street", geosearch.GeometryLine, geosearch.GeometryLine, "orientation_point"},
+		{"street without geometry", "street", "", geosearch.GeometryLine, "orientation_point"},
+		{"address", "address", "", geosearch.GeometryPoint, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &geocodePlaceForwardProvider{results: []geosearch.Result{{
+				Name: "Synthetic Place", Type: tt.kind, Lat: 48, Lng: 11, Source: geosearch.SourceExternal,
+				Object: geosearch.MapObject{Geometry: tt.geometry},
+			}}}
+			deps := &Deps{
+				GeoSearchExternal: provider,
+				GeoSearchPolicy:   geosearch.ExternalPolicyAllowed,
+				GeoSearchCache:    geosearch.NewCache(time.Minute),
+				GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
+			}
+			result, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(`{"query":"Synthetic Place","sources":"external"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := result.(map[string]any)["candidates"].([]map[string]any)[0]
+			if row["geometry_kind"] != tt.want || (row["orientation_only"] == true) != (tt.blockReason == "orientation_point") {
+				t.Errorf("candidate = %v, want geometry %q and orientation only for streets and areas", row, tt.want)
+			}
+			ref, err := decodeRouteResolverRef(row["ref"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			block := placePointBlock([]routeResolverRef{ref})
+			if tt.blockReason == "" {
+				if block != nil {
+					t.Fatalf("point candidate blocked: %+v", block)
+				}
+			} else if block == nil || block.reason != tt.blockReason {
+				t.Fatalf("block = %+v, want reason %q", block, tt.blockReason)
+			}
+		})
+	}
+}

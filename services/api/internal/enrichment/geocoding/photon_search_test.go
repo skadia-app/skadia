@@ -2,6 +2,7 @@ package geocoding
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -166,5 +167,57 @@ func TestPhotonSearch_ErrorsDoNotRepeatTheAddress(t *testing.T) {
 	_, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(t.Context(), geosearch.SearchOptions{Query: "secret", Limit: 1})
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPhotonSearchKeepsPlaceGeometry(t *testing.T) {
+	withRelaxedSearchLimiter(t)
+	tests := []struct {
+		featureType string
+		osmType     string
+		housenumber string
+		want        string
+	}{
+		{"country", "R", "", geosearch.GeometryPolygon},
+		{"state", "R", "", geosearch.GeometryPolygon},
+		{"county", "R", "", geosearch.GeometryPolygon},
+		{"city", "N", "", geosearch.GeometryPolygon},
+		{"district", "R", "", geosearch.GeometryPolygon},
+		{"locality", "N", "", geosearch.GeometryPolygon},
+		{"street", "W", "", geosearch.GeometryLine},
+		{"house", "W", "4", geosearch.GeometryPoint},
+		{"house", "N", "", geosearch.GeometryPoint},
+		{"house", "W", "", ""},
+		{"", "N", "", ""},
+		{"other", "N", "", geosearch.GeometryPoint},
+		{"other", "W", "", ""},
+		{"other", "", "", ""},
+	}
+	features := make([]any, len(tests))
+	for i, tt := range tests {
+		features[i] = map[string]any{
+			"geometry":   map[string]any{"type": "Point", "coordinates": []float64{11, 48}},
+			"properties": map[string]any{"name": "Synthetic Place", "type": tt.featureType, "osm_type": tt.osmType, "housenumber": tt.housenumber},
+		}
+	}
+	body, err := json.Marshal(map[string]any{"features": features})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	results, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(t.Context(), geosearch.SearchOptions{Query: "Synthetic Place", Limit: len(tests)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != len(tests) {
+		t.Fatalf("got %d results, want %d", len(results), len(tests))
+	}
+	for i, tt := range tests {
+		if got := results[i].Object.Geometry; got != tt.want {
+			t.Errorf("type %q, OSM type %q, house number %q: geometry = %q, want %q", tt.featureType, tt.osmType, tt.housenumber, got, tt.want)
+		}
 	}
 }
