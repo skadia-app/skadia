@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
@@ -179,6 +180,10 @@ type Config struct {
 	// Env: SKADIA_OSM_INDEX_MAINTENANCE ("on" default, "off" disables it,
 	// for example when an operator schedules `api ensure-osm-indexes`).
 	OSMIndexMaintenance bool
+
+	// AccountMode is SKADIA_ACCOUNT_MODE: whether the server binds its
+	// database work to the account or purpose it runs for.
+	AccountMode dbaccount.Mode
 
 	// TaskWorker is the raw SKADIA_TASK_WORKER value: "all" (default) lets
 	// this instance run cluster-wide scheduled jobs, "none" keeps it out of
@@ -430,6 +435,9 @@ func Load() (*Config, error) {
 		cfg.OSMIndexMaintenance = false
 	default:
 		return nil, fmt.Errorf("SKADIA_OSM_INDEX_MAINTENANCE must be 'on' or 'off', got %q", v)
+	}
+	if cfg.AccountMode, err = dbaccount.ParseMode(strings.ToLower(strings.TrimSpace(os.Getenv("SKADIA_ACCOUNT_MODE")))); err != nil {
+		return nil, fmt.Errorf("SKADIA_ACCOUNT_MODE %w", err)
 	}
 	cfg.TaskWorker = strings.TrimSpace(os.Getenv("SKADIA_TASK_WORKER"))
 	cfg.TaskVolumes = strings.TrimSpace(os.Getenv("SKADIA_TASK_VOLUMES"))

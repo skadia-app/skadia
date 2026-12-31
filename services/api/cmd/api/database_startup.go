@@ -69,7 +69,8 @@ func setUpSchema(ctx context.Context, db *database.DB) bool {
 func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool {
 	if err := migrate.CheckStart(dbaccount.Setup(ctx), db.Pool); err != nil {
 		slog.Error("the database is not ready for connections with identities, server cannot start",
-			"error", err)
+			"error", err,
+			"help", "Resolve the problems, or start with SKADIA_ACCOUNT_MODE=off as before.")
 		return false
 	}
 	if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {

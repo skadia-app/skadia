@@ -241,6 +241,9 @@ func serveAccountChild(t *testing.T, mode dbaccount.Mode) {
 		t.Setenv(key, "")
 	}
 	cfg := loadServerConfig()
+	if os.Getenv(settingChildEnv) == "1" {
+		mode = cfg.AccountMode
+	}
 	if testdb.ValidateDSN(cfg.Database.Server, "") != nil {
 		t.Fatal("expected isolated test database")
 	}

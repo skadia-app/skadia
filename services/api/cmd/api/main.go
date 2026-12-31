@@ -80,7 +80,8 @@ func loadServerConfig() *config.Config {
 
 func runServer() {
 	startProfiler()
-	serveWithAccounts(dbaccount.Off, loadServerConfig())
+	cfg := loadServerConfig()
+	serveWithAccounts(cfg.AccountMode, cfg)
 }
 
 // startServerDatabase sets the database up and opens it for the server. With

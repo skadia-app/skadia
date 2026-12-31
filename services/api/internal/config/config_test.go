@@ -1,12 +1,14 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 )
 
@@ -51,6 +53,7 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("BACKGROUND_JOB_RETENTION_DAYS", "")
 	t.Setenv("BACKGROUND_JOB_REPORT_RETENTION_DAYS", "")
 	t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", "")
+	t.Setenv("SKADIA_ACCOUNT_MODE", "")
 	t.Setenv("SKADIA_TASK_WORKER", "")
 	t.Setenv("SKADIA_TASK_VOLUMES", "")
 	t.Setenv("OFFLINE_MAP_DIR", "")
@@ -58,6 +61,29 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("S3_BUCKET_OFFLINE_MAP", "")
 	t.Setenv("OFFLINE_MAP_UPSTREAM_URL", "")
 	t.Setenv("LEASE_JOB_CONCURRENCY", "")
+}
+
+func TestLoadAccountMode(t *testing.T) {
+	withBaseEnv(t)
+	for value, want := range map[string]dbaccount.Mode{
+		"": dbaccount.Off, "off": dbaccount.Off, " report ": dbaccount.Report, "Strict": dbaccount.Strict,
+	} {
+		t.Setenv("SKADIA_ACCOUNT_MODE", value)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if cfg.AccountMode != want {
+			t.Errorf("%q = %s, want %s", value, cfg.AccountMode, want)
+		}
+	}
+	for _, value := range []string{"on", "strict,report"} {
+		t.Setenv("SKADIA_ACCOUNT_MODE", value)
+		want := fmt.Sprintf("SKADIA_ACCOUNT_MODE must be 'off', 'report', or 'strict', got %q", value)
+		if _, err := Load(); err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %s", value, err, want)
+		}
+	}
 }
 
 func TestLoadTaskWorkerEnv(t *testing.T) {
