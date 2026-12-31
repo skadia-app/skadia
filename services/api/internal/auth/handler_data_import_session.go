@@ -88,7 +88,7 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	manifestRef, err := h.writeImportArtifactObject(ctx, userID, jobID, gdprartifacts.RoleManifest, "manifest.json", "application/json", expiresAt, bytes.NewReader(manifestRaw))
 	if err != nil {
 		slog.Error("multipart import: write manifest artifact failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "manifest_write_failed")
+		h.markImportJobFailed(ctx, jobID, "manifest_write_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
@@ -96,7 +96,7 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	upload.Manifest = &manifestRef
 	if err := h.storeImportUploadMetadata(ctx, jobID, metadata, upload, nil); err != nil {
 		slog.Error("multipart import: store manifest metadata failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
+		h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return

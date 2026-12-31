@@ -69,8 +69,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 
 	multipartReader, err := r.MultipartReader()
 	if err != nil {
-		_ = h.markImportJobFailed(ctx, jobID, "file_required")
-		_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+		h.failImportWithoutFiles(ctx, jobID, userID, "file_required")
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "file_required"})
 		return
 	}
@@ -81,8 +80,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			_ = h.markImportJobFailed(ctx, jobID, "file_required")
-			_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+			h.failImportWithoutFiles(ctx, jobID, userID, "file_required")
 			if writeImportUploadEnded(w, err) {
 				return
 			}
@@ -96,8 +94,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if file == nil {
-		_ = h.markImportJobFailed(ctx, jobID, "file_required")
-		_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+		h.failImportWithoutFiles(ctx, jobID, userID, "file_required")
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "file_required"})
 		return
 	}
@@ -113,8 +110,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		slog.Error("data import: create artifact writer failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "artifact_writer_failed")
-		_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+		h.failImportWithoutFiles(ctx, jobID, userID, "artifact_writer_failed")
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
@@ -128,7 +124,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	}()
 	if _, err := io.Copy(writer, h.renewImportUpload(ctx, file, jobID, userID)); err != nil {
 		slog.Error("data import: write artifact failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "artifact_write_failed")
+		h.markImportJobFailed(ctx, jobID, "artifact_write_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		if writeImportUploadEnded(w, err) {
 			return
@@ -143,7 +139,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	ref, err := writer.Commit(ctx)
 	if err != nil {
 		slog.Error("data import: commit artifact failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "artifact_commit_failed")
+		h.markImportJobFailed(ctx, jobID, "artifact_commit_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
@@ -158,7 +154,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.commitGDPRArtifactCapacity(ctx, jobID, userID, ref.SizeBytes); err != nil {
 		slog.Error("data import: commit artifact capacity failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "artifact_quota_exceeded")
+		h.markImportJobFailed(ctx, jobID, "artifact_quota_exceeded")
 		h.finishImportCleanup(ctx, jobID, userID)
 		if isArtifactCapacityError(err) {
 			httputil.WriteJSONNoCache(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "artifact_quota_exceeded"})
@@ -170,7 +166,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	metadataJSON, err := buildImportUploadMetadata(artifact, ref)
 	if err != nil {
 		slog.Error("data import: encode artifact metadata failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "metadata_encode_failed")
+		h.markImportJobFailed(ctx, jobID, "metadata_encode_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
@@ -182,7 +178,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 		WHERE id = $1 AND user_id = $3 AND job_type = 'data_import' AND status = 'uploading'`,
 		jobID, metadataJSON, userID); err != nil {
 		slog.Error("data import: store queued artifact metadata failed", "error", err)
-		_ = h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
+		h.markImportJobFailed(ctx, jobID, "metadata_update_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
@@ -290,7 +286,7 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 	partMarked, lostClaim := false, false
 	defer func() {
 		if !partMarked {
-			_ = h.clearImportUploadPartReceiving(context.WithoutCancel(ctx), jobID, userID, part.Name, part.ReceivingID)
+			_ = h.clearImportUploadPartReceiving(ctx, jobID, userID, part.Name, part.ReceivingID)
 		}
 	}()
 	role := gdprartifacts.RoleFilesZIP

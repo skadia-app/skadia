@@ -144,8 +144,11 @@ func (h *Handler) claimImportUploadPart(ctx context.Context, jobID, userID, part
 }
 
 // clearImportUploadPartReceiving lets the part be sent again. It leaves the
-// claim of a request alone that has taken over the part.
+// claim of a request alone that has taken over the part, and also works when
+// the client of ctx has left.
 func (h *Handler) clearImportUploadPartReceiving(ctx context.Context, jobID, userID, partName, receivingID string) error {
+	ctx, cancel := importUploadEndContext(ctx)
+	defer cancel()
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err

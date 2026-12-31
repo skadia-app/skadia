@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
 // checkedImportHandlerForTest returns a handler whose queries are checked for
@@ -87,6 +89,81 @@ func sendStart(t *testing.T, conn net.Conn, req *http.Request, body []byte, leng
 	if _, err := fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: test\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s",
 		req.Header.Get("Content-Type"), length, body); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An upload that breaks off cancels its request. The job must end all the same,
+// or it would block the next import of the account.
+func TestBrokenImportUploadEndsItsJob(t *testing.T) {
+	for name, sent := range map[string]int{"before the file": 10, "in the file": 60 << 10} {
+		for _, leaves := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, client leaves %v", name, leaves), func(t *testing.T) {
+				h, userID, fixture := checkedImportHandlerForTest(t)
+				req := asAccount(newDataImportUploadRequest(t, userID, []byte(strings.Repeat("x", 100<<10))), userID)
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn, ended := importConnection(t, req, h.DataImport)
+				sendStart(t, conn, req, body[:sent], len(body))
+				breakOff(t, conn, ended, leaves)
+
+				var status string
+				var released bool
+				if err := fixture.DB.Pool.QueryRow(t.Context(), `
+					SELECT j.status, r.released_at IS NOT NULL
+					FROM background_jobs j JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+					WHERE j.user_id = $1`, userID).Scan(&status, &released); err != nil {
+					t.Fatal(err)
+				}
+				if status != "failed" || !released {
+					t.Errorf("job is %q, capacity released: %v; want failed and released", status, released)
+				}
+			})
+		}
+	}
+}
+
+func TestBrokenImportPartCanBeSentAgain(t *testing.T) {
+	for _, leaves := range []bool{false, true} {
+		t.Run(fmt.Sprintf("client leaves %v", leaves), func(t *testing.T) {
+			h, userID, fixture := checkedImportHandlerForTest(t)
+			data := minimalImportZip(t)
+			jobID := createMultipartImportSessionForTest(t, fixture, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+			req := asAccount(newPartUploadRequest(t, userID, jobID, "metadata.zip", nil), userID)
+			conn, ended := importConnection(t, req, h.DataImportMultipartPart)
+			sendStart(t, conn, req, data[:5], len(data))
+			breakOff(t, conn, ended, leaves)
+			uploadMultipartPartForTest(t, fixture, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+		})
+	}
+}
+
+// breakOff ends an upload that has started: the client leaves, or it stays and
+// gets the answer for a stalled one.
+func breakOff(t *testing.T, conn net.Conn, ended <-chan error, leaves bool) {
+	t.Helper()
+	if leaves {
+		conn.Close()
+	} else {
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("no answer: %v", err)
+		}
+		defer res.Body.Close()
+		answer, _ := io.ReadAll(res.Body)
+		if res.StatusCode != httputil.UploadStalledStatus || !strings.Contains(string(answer), `"upload_stalled"`) {
+			t.Errorf("answer %d %s, want 400 upload_stalled", res.StatusCode, answer)
+		}
+	}
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("the request was not cancelled, so this test shows nothing")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the handler did not end")
 	}
 }
 
