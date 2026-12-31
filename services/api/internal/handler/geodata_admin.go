@@ -133,7 +133,7 @@ const (
 )
 
 // Routes registers the admin routes on r, the router of /api/v1/admin (the
-// caller applies RequireAdmin).
+// caller applies RequireAdmin and then the admin purpose).
 func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Get("/geodata/catalog", g.GetCatalog)
 	r.Get("/geodata/areas", g.ListAreas)

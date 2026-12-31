@@ -47,8 +47,9 @@ func mountAdminRoutes(
 		r.Get("/osm-disk-usage", h.GetOSMDiskUsage)
 		r.Post("/osm-import/retry-enrichment", h.RetryOSMEnrichment)
 
-		// Geodata areas: catalogue, areas, plan, storage, defaults
-		geodataH.Routes(r)
+		// Geodata areas: catalogue, areas, plan, storage, defaults. The areas,
+		// the requests of all users and the settings belong to the instance.
+		geodataH.Routes(manage)
 
 		// DEM
 		r.Get("/dem-status", h.GetDEMStatus)

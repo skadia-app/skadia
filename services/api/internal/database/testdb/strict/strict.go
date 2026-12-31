@@ -42,6 +42,21 @@ func OpenFresh(t testing.TB, install func(context.Context, *pgxpool.Pool) error)
 	return open(t, dsn, dbaccount.Strict, nil)
 }
 
+// OpenPrepared opens a copy of an installation in the given mode, so that a
+// test can compare the modes on equal data. It also returns a connection
+// pool of the owner for the setup and the inspection of the copy.
+func OpenPrepared(t testing.TB, installation *testdb.Prepared, mode dbaccount.Mode) (*pgxpool.Pool, *dbaccount.Switch, *pgxpool.Pool) {
+	t.Helper()
+	dsn := installation.DSN(t)
+	owner, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	pool, sw := open(t, dsn, mode, nil)
+	return pool, sw, owner
+}
+
 func open(t testing.TB, dsn string, mode dbaccount.Mode, expected map[string]uint64, observers ...pgx.QueryTracer) (*pgxpool.Pool, *dbaccount.Switch) {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(dsn)
