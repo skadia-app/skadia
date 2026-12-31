@@ -289,6 +289,26 @@ describe('LiftSection', () => {
     expect(await screen.findByText(/1 Liftfahrt unbestätigt/)).toBeTruthy()
   })
 
+  it('stays visible with a way to the review when all lifts are rejected', async () => {
+    const candidates = makeCandidates([{ rejected_by_user: true }, { rejected_by_user: true, source: 'osm' }])
+    mockApiFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(candidates) })
+    const onOpenReview = vi.fn()
+
+    render(
+      <LiftSection
+        activity={makeActivity({ lift_count: 0 })}
+        onToggleExclude={async () => {}}
+        onOpenReview={onOpenReview}
+      />,
+      { wrapper },
+    )
+
+    expect(await screen.findByText('2 Liftfahrten abgelehnt')).toBeTruthy()
+    expect(screen.queryByText(/unbestätigt|erkannte Fahrten/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Prüfen' }))
+    expect(onOpenReview).toHaveBeenCalled()
+  })
+
   it('shows singular "1 Liftfahrt unbestätigt" when unreviewedCount === 1', async () => {
     const candidates = makeCandidates([{ id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false }])
     mockApiFetch.mockImplementation((url: string) => {

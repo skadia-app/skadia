@@ -71,7 +71,6 @@ function invalidateActivityRecomputeQueries(queryClient: QueryClient, activityId
     'activity-sensors',
     'activity-track-summary',
     'lift-candidates',
-    'lift-candidates-inspector',
   ]) {
     queryClient.invalidateQueries({ queryKey: [key, activityId] })
   }

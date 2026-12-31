@@ -12882,6 +12882,8 @@
     "detectionDisabled": "Lift detection is disabled for this activity",
     "unconfirmedCount_one": "1 lift ride unconfirmed",
     "unconfirmedCount_other": "{{count}} lift rides unconfirmed",
+    "rejectedCount_one": "{{count}} lift ride rejected",
+    "rejectedCount_other": "{{count}} lift rides rejected",
     "review": "Review",
     "rideCount_one": "1 lift ride",
     "rideCount_other": "{{count}} lift rides",

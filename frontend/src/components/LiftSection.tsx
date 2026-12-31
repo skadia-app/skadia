@@ -90,11 +90,24 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
     activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
   const showReviewBanner = detectionDisabledForActivity || unreviewedCandidateCount > 0
 
-  if (liftCount === 0 && unconfirmed.length === 0 && !showReviewBanner && !isLoadingError) return null
+  const rejectedCandidateCount = candidates.filter(c => c.rejected_by_user).length
+
+  if (liftCount === 0 && candidates.length === 0 && !showReviewBanner && !isLoadingError) return null
 
   return (
     <section className="space-y-3">
-      <h3 className="font-semibold text-sm">{t('liftSection.title')}</h3>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-semibold text-sm">{t('liftSection.title')}</h3>
+        {/* Restoring and detecting again stay in reach when nothing is left to confirm. */}
+        {!showReviewBanner && candidates.length > 0 && onOpenReview && (
+          <button
+            onClick={onOpenReview}
+            className="cursor-pointer rounded border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            {t('liftSection.review')}
+          </button>
+        )}
+      </div>
 
       {isLoadingError && <LoadFailed onRetry={refetch} text={t('liftSection.loadFailed')} />}
 
@@ -116,6 +129,12 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
             </button>
           )}
         </div>
+      )}
+
+      {rejectedCandidateCount > 0 && (
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          {t('liftSection.rejectedCount', { count: rejectedCandidateCount })}
+        </p>
       )}
 
       {liftCount > 0 && (

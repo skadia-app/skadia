@@ -217,6 +217,22 @@ describe('LiftReviewModal', () => {
     expect(screen.queryByText('Liftfahrten erkannt')).toBeNull()
   })
 
+  it('opens directly in review mode when nothing is left to review', async () => {
+    const reviewed = makeCandidates([
+      { id: 'c-confirmed', confirmed: true },
+      { id: 'c-rejected', rejected_by_user: true },
+    ])
+    mockApiFetch.mockResolvedValue({ ok: true, json: async () => reviewed })
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={reviewed} />, {
+      wrapper,
+    })
+
+    expect(screen.getByText(/Lifte prüfen/)).toBeTruthy()
+    expect(screen.getByLabelText(/Wiederherstellen/)).toBeTruthy()
+    expect(screen.getByText('Neu erkennen')).toBeTruthy()
+    expect(screen.queryByText('Zurück zur Übersicht')).toBeNull()
+  })
+
   it('uses compact single-lift review wording without all-labels or long dash', () => {
     render(
       <LiftReviewModal
@@ -507,8 +523,6 @@ describe('LiftReviewModal', () => {
       { wrapper },
     )
 
-    fireEvent.click(screen.getByText(/Prüfen/))
-
     await waitFor(() => {
       expect(screen.getByLabelText(/Rückgängig/)).toBeTruthy()
     })
@@ -536,8 +550,6 @@ describe('LiftReviewModal', () => {
       { wrapper },
     )
 
-    fireEvent.click(screen.getByText(/Prüfen/))
-
     await waitFor(() => {
       expect(screen.getByLabelText(/Ablehnen/)).toBeTruthy()
     })
@@ -563,8 +575,6 @@ describe('LiftReviewModal', () => {
       <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={rejectedCandidates} />,
       { wrapper },
     )
-
-    fireEvent.click(screen.getByText(/Prüfen/))
 
     await waitFor(() => {
       expect(screen.getByLabelText(/Wiederherstellen/)).toBeTruthy()
@@ -1019,8 +1029,6 @@ describe('LiftReviewModal — Fix 6a: badge title tooltips', () => {
     render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={osmCandidates} />, {
       wrapper,
     })
-
-    fireEvent.click(screen.getByText(/Prüfen/))
 
     await waitFor(() => {
       // OSM-Treffer badge must be present

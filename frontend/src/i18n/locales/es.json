@@ -12882,6 +12882,8 @@
     "detectionDisabled": "Detección de remontes desactivada para esta actividad",
     "unconfirmedCount_one": "1 trayecto en remonte sin confirmar",
     "unconfirmedCount_other": "{{count}} trayectos en remonte sin confirmar",
+    "rejectedCount_one": "{{count}} trayecto en remonte rechazado",
+    "rejectedCount_other": "{{count}} trayectos en remonte rechazados",
     "review": "Revisar",
     "rideCount_one": "1 trayecto en remonte",
     "rideCount_other": "{{count}} trayectos en remonte",

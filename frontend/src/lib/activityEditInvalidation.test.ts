@@ -16,7 +16,6 @@ it('refreshes totals, lists and the parent after a change of the lift rides', ()
     qc => invalidateAfterLiftChange(qc, 'a'),
     [
       ['lift-candidates', 'a'],
-      ['lift-candidates-inspector', 'a'],
       ['activity', 'a'],
       ['activity', 'parent'],
       ['activity-children', 'parent'],

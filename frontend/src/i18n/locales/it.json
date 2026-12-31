@@ -12882,6 +12882,8 @@
     "detectionDisabled": "Rilevamento impianti disattivato per questa attività",
     "unconfirmedCount_one": "1 corsa in impianto non confermata",
     "unconfirmedCount_other": "{{count}} corse in impianto non confermate",
+    "rejectedCount_one": "{{count}} corsa in impianto rifiutata",
+    "rejectedCount_other": "{{count}} corse in impianto rifiutate",
     "review": "Controlla",
     "rideCount_one": "1 corsa in impianto",
     "rideCount_other": "{{count}} corse in impianto",
